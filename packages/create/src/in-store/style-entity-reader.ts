@@ -34,7 +34,9 @@ export function refList(value: unknown): number[] {
 /** Read one live entity as the next export will write it (#5249). */
 export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor): (id: number) => StyleEntity | null {
   const view = editor.getMutationView();
-  const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(store.schemaVersion === 'IFC2X3' ? 'IFC2X3' : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  const version = store.schemaVersion === 'IFC2X3' ? 'IFC2X3'
+    : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
+  const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(version));
   const extractor = store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
   return (id) => {
     if (!editor.hasEntity(id)) return null;
@@ -50,9 +52,9 @@ export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor
     return resolveEffectiveEntityRecord(entity, {
       retype,
       named: view.getAttributeMutationsForEntity(id)
-        .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, store.schemaVersion)] as const),
+        .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, version)] as const),
       positional: view.getPositionalMutationsForEntity(id) ?? [],
-    }, store.schemaVersion, snapshot);
+    }, version, snapshot);
   };
 }
 

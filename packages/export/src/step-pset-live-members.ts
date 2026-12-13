@@ -39,6 +39,7 @@ export interface LiveMember {
   readonly sourceName?: string;
   readonly record: IfcEntity;
   readonly reusable?: boolean;
+  readonly removed?: boolean;
 }
 
 /** A member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
@@ -117,8 +118,9 @@ export function refuseUnwritableMembers(
       const movedTo = moved?.get(id);
       const setName = movedTo ?? destination(sourceName);
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
-      // A moved member's source tombstone does not delete its live destination.
-      if (!movedTo && name && view.getPropertyMutation?.(entityId, setName, name)?.operation === 'DELETE') continue;
+      // A moved member's source tombstone does not delete its live destination or another member sharing that path.
+      const removal = name ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
+      if (!movedTo && removal?.operation === 'DELETE' && (removal.removedId === undefined || removal.removedId === id)) continue;
       if (deltaOnly) {
         let ids = reused.get(setName);
         if (!ids) {
@@ -235,39 +237,59 @@ export function liveSetMembers(
       const extracted = (sourceBase
         ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties
         : undefined) ?? (present ? current[at].properties : undefined);
-      let liveNames: Set<string> | undefined;
       let extractedById: Map<number, string> | undefined;
-      members.forEach((member, i) => {
-        const { name, sourceName } = member;
-        if (!sourceName) return;
-        const original = view.getPropertyMutation(entityId, setName, sourceName);
-        const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
-        liveNames ??= new Set(members.map(m => m.name));
-        if (!extractedById) {
-          extractedById = new Map();
-          for (const row of extracted ?? []) {
-            const rowId = (row as Property & { expressId?: number }).expressId;
-            if (rowId !== undefined) extractedById.set(rowId, row.name);
-          }
+      const removedIds = new Set<number>();
+      if (renamed && typeof view.getPropertyMutation === 'function') {
+        const names = new Set<string>();
+        for (const m of members) {
+          names.add(m.name);
+          if (m.sourceName) names.add(m.sourceName);
         }
-        // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
-        const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
-          && extractedById.get(member.id) === name && (liveNames.has(sourceName) || !original?.renameRemoval));
-        if (useLive) members[i] = { ...member, sourceName: undefined };
-        else properties[i].name = overlayMemberName(view, entityId, setName, member);
+        for (const m of view.getMutationsForEntity?.(entityId) ?? []) {
+          if (m.psetName === setName && m.propName && m.renameRemoval) names.add(m.propName);
+        }
+        for (const propName of names) {
+          const mut = view.getPropertyMutation(entityId, setName, propName);
+          if (mut?.operation === 'DELETE' && mut.renameRemoval && mut.removedId !== undefined) removedIds.add(mut.removedId);
+        }
+      }
+      const retainedProperties: Property[] = [];
+      members.forEach((member, i) => {
+        if (removedIds.has(member.id)) {
+          members[i] = { ...member, removed: true };
+          return;
+        }
+        const { name, sourceName } = member;
+        if (sourceName) {
+          const original = view.getPropertyMutation(entityId, setName, sourceName);
+          const originalForeign = original?.operation === 'DELETE' && !!original.renameRemoval
+            && original.removedId !== undefined && original.removedId !== member.id;
+          if (!extractedById) {
+            extractedById = new Map();
+            for (const row of extracted ?? []) {
+              const rowId = (row as Property & { expressId?: number }).expressId;
+              if (rowId !== undefined) extractedById.set(rowId, row.name);
+            }
+          }
+          // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
+          const useLive = extractedById.get(member.id) === name && (originalForeign || !original?.renameRemoval);
+          if (useLive) members[i] = { ...member, sourceName: undefined };
+          else properties[i].name = overlayMemberName(view, entityId, setName, member);
+        }
+        retainedProperties.push(properties[i]);
       });
       base ??= [...current];
       if (present) {
         base[at] = {
           ...base[at],
-          properties,
+          properties: retainedProperties,
         };
       } else {
         // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
         base.push({
           name: setName,
           globalId: '',
-          properties,
+          properties: retainedProperties,
         });
       }
     }

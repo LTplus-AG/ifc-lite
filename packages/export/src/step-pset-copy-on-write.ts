@@ -191,10 +191,14 @@ export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (So
 /** Apply a rename's removal to the extractor's row, even when another
  * member has since acquired that name. Unrelated edits keep their live keys. */
 export function overlayMemberName(
-  view: MutablePropertyView, entityId: number, setName: string, { name, sourceName }: LiveMember,
+  view: MutablePropertyView, entityId: number, setName: string, { id, name, sourceName }: LiveMember,
 ): string {
-  if (sourceName && (view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval
-    || view.getPropertyMutation(entityId, setName, name)?.renameRemoval)) return sourceName;
+  if (!sourceName) return name;
+  const orig = view.getPropertyMutation(entityId, setName, sourceName);
+  const curr = view.getPropertyMutation(entityId, setName, name);
+  const origApplies = !!orig?.renameRemoval && (orig.removedId === undefined || orig.removedId === id);
+  const currForeign = !!curr?.renameRemoval && curr.removedId !== id;
+  if (origApplies || currForeign) return sourceName;
   return name;
 }
 
@@ -212,9 +216,11 @@ export function unmodifiedSourceMembers(
   const found = new Map<string, Array<SourceMember | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
   for (const member of members) {
+    if (member.removed) continue;
     const { id, reusable } = member;
     const name = overlayMemberName(view, entityId, setName, member);
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const mut = view.getPropertyMutation(entityId, setName, name);
+    if (mut !== undefined && !(mut.operation === 'DELETE' && mut.removedId !== undefined && mut.removedId !== id)) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);
@@ -328,7 +334,8 @@ export function editedSourceMemberUnits(
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
   if (typeof view.getPropertyMutation !== 'function') return units;
-  for (const { name, record, reusable } of members) {
+  for (const { name, record, reusable, removed } of members) {
+    if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (!mutation) continue;
     if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;

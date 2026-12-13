@@ -67,7 +67,8 @@ export function editedSourceEnumerations(
   const seen = new Set<string>();
   // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
-  for (const { id: memberId, name, record, reusable } of members) {
+  for (const { id: memberId, name, record, reusable, removed } of members) {
+    if (removed) continue;
     // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
     if (seen.has(name)) { found.delete(name); continue; }
     seen.add(name);

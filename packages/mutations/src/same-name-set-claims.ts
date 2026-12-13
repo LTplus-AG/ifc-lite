@@ -81,8 +81,8 @@ export function targetedMutation<Mut>(
  */
 export function mutatedMembersForInstance<
   S extends { name: string },
-  M extends { name: string },
-  Mut extends { operation: 'SET' | 'DELETE' },
+  M extends { name: string; expressId?: number },
+  Mut extends { operation: 'SET' | 'DELETE'; removedId?: number },
   Out extends { name: string },
 >(
   entityId: number,
@@ -112,7 +112,12 @@ export function mutatedMembersForInstance<
     const key = memberKey(entityId, set.name, member.name);
     const mutation = forSet(key);
     if (mutation) {
-      if (mutation.operation === 'DELETE') continue;
+      if (mutation.operation === 'DELETE') {
+        if (mutation.removedId !== undefined && member.expressId !== undefined && mutation.removedId !== member.expressId) {
+          mutatedMembers.push(passthrough(member));
+        }
+        continue;
+      }
       mutatedMembers.push(applySet(member, mutation));
     } else {
       mutatedMembers.push(passthrough(member));

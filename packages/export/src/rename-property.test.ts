@@ -430,3 +430,73 @@ it('uses readBase on aliased overlay-created owners when the file extractor omit
   view.renameProperty([wall2], path('A'), path('B'));
   expect(write()).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
 });
+
+// #13362 review round 8 finding 1
+it('retains #4 and keeps moved #6 enumerated when #6 is renamed after a swap (also kills M2, #13362 review round 8 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  view.setAttribute(6, 'Name', 'Phase');
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Size',$,(IFCLABEL('NEW')),#5)");
+  expect.soft(out).not.toContain("'Phase'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Breadth', value: 35 }]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 'NEW', structure: 'enumerated' }]);
+});
+
+it('retains #4 when moved #6 is deleted after a swap (#13362 review round 8 finding 1)', async () => {
+  const { store, view, write } = await setup('', fixture.replace(
+    "#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);",
+    "#6=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('NEW'),$);",
+  ));
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  view.deleteEntity(6);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Breadth', value: 35 }]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 'NEW' }]);
+});
+
+it.each(['kept renamed', 'restored to source name'])('retains #4 when #6 is renamed after duplicate native names (%s, #13362 review round 8 finding 1)', async mode => {
+  const { store, view, write } = await setup('', fixture.replace("'Status'", "'Width'"));
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  if (mode === 'restored to source name') view.setAttribute(4, 'Name', 'Width');
+  view.setAttribute(6, 'Name', 'Phase');
+  const out = write();
+  const expectedA = mode === 'restored to source name' ? 'Width' : 'Breadth';
+  expect.soft(out).toContain(`IFCPROPERTYSINGLEVALUE('${expectedA}','Nominal',IFCLENGTHMEASURE(35.),#3)`);
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Size',$,(IFCLABEL('NEW')),#5)");
+  expect.soft(out).not.toContain("'Phase'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: expectedA, value: 35 }]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 'NEW', structure: 'enumerated' }]);
+});
+
+it.each(['Final', 'Width'])('does not duplicate a single-member native rename to %s after a move (#13362 review round 8 finding 1)', async nextName => {
+  const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
+  const { store, view, write } = await setup('', single);
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Mid');
+  view.renameProperty([1], path('A', 'Mid'), path('B', 'Size'));
+  view.setAttribute(4, 'Name', nextName);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain(`'${nextName}'`);
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
+});

@@ -46,7 +46,7 @@ export function collectRenameSources(
       if (origin.edited) {
         // Read Unit and EnumerationReference on the source record, but look
         // up the effective value edit under the destination path.
-        edits.set(prop.name, { ...source, name: prop.name });
+        edits.set(prop.name, { ...source, name: prop.name, removed: undefined });
         continue;
       }
       let members = reused.get(set.name);

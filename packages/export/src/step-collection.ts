@@ -134,7 +134,7 @@ export function collectModifications(
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
       if (!mutation.psetName) continue;
-      if (mutation.propertyRename) renamedOwners.add(mutation.entityId);
+      if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';

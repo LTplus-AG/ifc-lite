@@ -3,12 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The property-set/quantity-set collection phase of `StepExporter.export()`
- * (#2475 step 2b's collection half): reads the overlay's pset/qset edits and
- * fills the `ExportPass` fields the generation phase
- * (`step-property-set-generators.ts`) and the type-owned rewrite
- * (`generatePropertyAndQuantitySetEntities` in `step-property-sets.ts`)
- * consume. Split out of `step-property-sets.ts` (#3184).
+ * Collect overlay property and quantity edits into ExportPass for generation
+ * and type-owned rewrites (#2475, #3184).
  */
 
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';

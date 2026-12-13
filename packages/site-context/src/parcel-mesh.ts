@@ -25,7 +25,7 @@ export interface ParcelRibbon {
   undraped: number;
 }
 
-type Pt = [number, number];
+export type Pt = [number, number];
 
 /** Ring vertices densified to at most `step` apart; the closing duplicate is dropped. */
 export function densifyRing(ring: number[][], step = DENSIFY_STEP): Pt[] {
@@ -44,7 +44,7 @@ export function densifyRing(ring: number[][], step = DENSIFY_STEP): Pt[] {
   return out;
 }
 
-function leftNormal(p: Pt, q: Pt): Pt {
+export function leftNormal(p: Pt, q: Pt): Pt {
   const dx = q[0] - p[0];
   const dy = q[1] - p[1];
   const len = Math.hypot(dx, dy) || 1;
@@ -55,14 +55,14 @@ export function parcelRings(geometry: PolygonGeometry | MultiPolygonGeometry): n
   return geometry.type === 'Polygon' ? geometry.coordinates : geometry.coordinates.flat();
 }
 
-/** Centre of the geometry's bounding box. */
-export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): Pt {
+/** Centre of the bounding box of some rings or lines. */
+export function boxCentre(paths: number[][][]): Pt {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const ring of parcelRings(geometry)) {
-    for (const p of ring) {
+  for (const path of paths) {
+    for (const p of path) {
       minX = Math.min(minX, p[0]);
       maxX = Math.max(maxX, p[0]);
       minY = Math.min(minY, p[1]);
@@ -70,6 +70,19 @@ export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): 
     }
   }
   return [(minX + maxX) / 2, (minY + maxY) / 2];
+}
+
+/** Centre of the geometry's bounding box. */
+export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): Pt {
+  return boxCentre(parcelRings(geometry));
+}
+
+/** An up-facing mesh from flat position and index lists, every triangle kept. */
+export function flatMesh(pos: number[], idx: number[]): SiteContextMesh {
+  const positions = Float32Array.from(pos);
+  const normals = new Float32Array(positions.length);
+  for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
+  return { positions, normals, indices: Uint32Array.from(idx) };
 }
 
 export function buildParcelRibbon(
@@ -122,9 +135,6 @@ export function buildParcelRibbon(
       idx.push(a + 1, b + 1, b, a + 1, b, a);
     }
   }
-  if (idx.length === 0) return { mesh: null, points, undraped };
-  const positions = Float32Array.from(pos);
-  const normals = new Float32Array(positions.length);
-  for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
-  return { mesh: { positions, normals, indices: Uint32Array.from(idx) }, points, undraped };
+  // Six indices per quad, every one kept: the viewer's parcel outline reads them in that layout.
+  return { mesh: idx.length === 0 ? null : flatMesh(pos, idx), points, undraped };
 }

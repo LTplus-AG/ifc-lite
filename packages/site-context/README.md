@@ -41,6 +41,7 @@ it too. **Show it wherever the context is shown.**
 | parcel | `© Cadastral surveying (CS) and the cantons` | **Not verified.** The cantons own the data; the terms page geocat points to returned 404. Check the canton's terms before redistributing parcel geometry. The parcel layer always carries a `terms-unverified` issue saying so. |
 | parcel (ÖREB link) | `© swisstopo` | ÖREB availability register, no restriction stated |
 | buildings | `© swisstopo (swissBUILDINGS3D)` | swisstopo OGD, as terrain; the text comes from the `@ifc-lite/tiles3d` swisstopo preset |
+| vegetation | `© swisstopo` | swisstopo OGD, as terrain. VECTOR25 hedges and tree rows, data status 1998-2006; lines without width or species, drawn as 1 m display ribbons |
 
 The FSDI fair-use terms apply to every geo.admin.ch request.
 
@@ -52,11 +53,11 @@ The FSDI fair-use terms apply to every geo.admin.ch request.
 |---|---|
 | `centre` | `{ x, y }` in EPSG:2056. Outside the Swiss coverage → `SiteContextCoverageError`, before any request. |
 | `radius` | Half the side of the square site, in metres (0 < r ≤ 5000). |
-| `layers` | `'terrain' \| 'parcel' \| 'buildings'`. |
+| `layers` | `'terrain' \| 'parcel' \| 'buildings' \| 'vegetation'`. |
 | `resolution` | Terrain node spacing in metres, or `'auto'` (default): `max(0.5, extent / 500)` rounded up to 1/16 m, where `extent = 2 · radius`. That keeps the terrain near 501 × 501 nodes (≈ 250 000 vertices, 500 000 triangles): 200 m → 0.5 m, 500 m → 1 m, 1 km → 2 m. The rounding makes every node coordinate exact in float32, so chunk seams are bit-identical. Grids over 4 000 000 nodes are refused. |
 | `subject` | `{ footprint?, egid?, egrid? }`: `egrid` takes the parcel by EGRID; otherwise the parcel is the one at the footprint's centroid, or at the centre. In the buildings layer the model's own building is marked `subject: true` (every object of it when the tiles split it, kept past the caps): the one whose `EGID` equals `egid`, else the one whose footprint overlaps `footprint` (EPSG:2056 rings, outer first) by at least `SUBJECT_MIN_OVERLAP` (0.5) of the smaller of the two areas. |
 | `buildings` | `BuildingsOptions`: `reader` (default `readSwisstopoBuildings` of `@ifc-lite/tiles3d`), `fetch` and `cache` passed to it (the CLI's on-disk cache, the viewer's own), `release`, `maxRequests` / `maxBytes` (preset defaults 64 / 32 MiB), `tileCullMarginMetres` (preset 100 m), `dracoModuleOptions` (a browser's `locateFile` for `@ifc-lite/tiles3d/draco_decoder.wasm`), and the caps `maxFeatures` (5000) and `maxTriangles` (2 000 000). |
-| `geodata` | A `SwissGeodata` from `@ifc-lite/geodata-ch` (or anything with its `elevationGrid`, `parcelById`, `parcelsAtPoint`, `oerebExtract`). |
+| `geodata` | A `SwissGeodata` from `@ifc-lite/geodata-ch` (or anything with its `elevationGrid`, `parcelById`, `parcelsAtPoint`, `oerebExtract`; the vegetation layer also needs `features`, and reports a `vegetation-unavailable` error without it). |
 | `signal`, `onProgress`, `onLayer` | Abort; progress messages; each finished layer in document order. |
 
 It also exports `summarizeSiteContext(doc)` (per-layer feature, triangle and
@@ -83,9 +84,9 @@ interface SiteContextDocument {
   origin: [E0, N0, H0];          // whole metres
   originHeight?: { terrainHeight: number | null; reason?: string }; // what H0 is
   layers: {
-    kind: 'terrain' | 'parcel' | 'buildings';
+    kind: 'terrain' | 'parcel' | 'buildings' | 'vegetation';
     features: {
-      id: string;                // 'terrain:chunk:r0c1', 'terrain:skirt', 'parcel:CH…', 'building:egid:…' | 'building:egid:…:uuid:…' (EGID shared by several objects) | 'building:uuid:…'
+      id: string;                // 'terrain:chunk:r0c1', 'terrain:skirt', 'parcel:CH…', 'building:egid:…' | 'building:egid:…:uuid:…' (EGID shared by several objects) | 'building:uuid:…' | 'vegetation:<VECTOR25 id>'
       ifcType: string;           // 'IfcGeographicElement' | 'IfcSite' | 'IfcBuilding'
       name: string;
       origin: [E, N, H];         // f64, EPSG:2056 / EPSG:5728
@@ -212,6 +213,30 @@ centre and lowest point, and float32 positions east-north-up.
   `tiles-missing-attributes`, …) with a count and example URLs; a truncated
   read is `buildings-read-truncated`. Either makes the layer incomplete
   when the reader says the read was not complete.
+
+**Vegetation.** VECTOR25 hedges and tree rows (`ch.swisstopo.vec25-heckenbaeume`)
+read with `geodata.features` for the site square, each line drawn as a 1 m
+ribbon 0.1 m above the terrain, with joins on the outside of every bend
+(a closed line's start corner included). The source has no width, species or
+height, so nothing else is inferred. A ribbon segment or bend join is left
+out when any of its corners would fall outside the site square: a hedge
+running parallel to the boundary less than half the ribbon width (0.5 m)
+inside is not drawn, one exactly 0.5 m inside is. That is intended and is
+not counted: the layer stays `complete: true`, since the square itself is
+the request. `complete` turns false, with an issue, when:
+
+- the client has no `features` lookup (`vegetation-unavailable`) or the
+  feature query failed (`vegetation-fetch-failed`); the layer then has no
+  features;
+- the feature query was truncated (`vegetation-truncated`);
+- the elevation grid could not be read (`terrain-fetch-failed`), even when
+  there are no hedges on the site;
+- there was no terrain to drape on (`vegetation-not-draped`);
+- ribbon segments or bend join tips lie over missing terrain, so those
+  pieces are left out (`vegetation-undraped-segments`,
+  `vegetation-undraped-joins`); no height is filled in;
+- a feature was not a usable line (`vegetation-unsupported-geometry`);
+- the triangle budget ran out (`vegetation-triangle-cap`).
 
 **Honesty rules.** A layer that could not be completed has `complete: false`
 and says why in `issues`. Nothing is substituted: no fallback heights, no

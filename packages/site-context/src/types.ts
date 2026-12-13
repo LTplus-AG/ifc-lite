@@ -18,7 +18,7 @@ import type { Attribution, SwissGeodata } from '@ifc-lite/geodata-ch';
 import type { FetchLike, readSwisstopoBuildings, TilesCache } from '@ifc-lite/tiles3d';
 
 /** The layers a site context can hold. */
-export type SiteContextLayerKind = 'terrain' | 'parcel' | 'buildings';
+export type SiteContextLayerKind = 'terrain' | 'parcel' | 'buildings' | 'vegetation';
 
 /** A JSON value: what feature attributes and provenance are made of. */
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -124,12 +124,14 @@ export interface SiteContextOriginHeight {
 }
 
 /** The part of the `SwissGeodata` client the build uses. A `SwissGeodata` satisfies it. */
-export type SiteContextGeodata = Pick<SwissGeodata, 'elevationGrid' | 'parcelById' | 'parcelsAtPoint' | 'oerebExtract'> & {
-  readonly requestCount?: number;
-};
+export type SiteContextGeodata = Pick<SwissGeodata, 'elevationGrid' | 'parcelById' | 'parcelsAtPoint' | 'oerebExtract'> &
+  /** Needed only by the vegetation layer, which reports an issue without it. */
+  Partial<Pick<SwissGeodata, 'features'>> & {
+    readonly requestCount?: number;
+  };
 
 export interface SiteContextProgress {
-  stage: 'terrain-grid' | 'terrain-mesh' | 'parcel' | 'oereb' | 'buildings' | 'done';
+  stage: 'terrain-grid' | 'terrain-mesh' | 'parcel' | 'oereb' | 'buildings' | 'vegetation' | 'done';
   message: string;
 }
 

@@ -228,6 +228,7 @@ export const pack45It = {
   "siteContext.category.terrain": "Terreno",
   "siteContext.category.parcel": "Particella",
   "siteContext.category.buildings": "Edifici",
+  "siteContext.category.vegetation": "Vegetazione",
   "siteContext.section.imagery": "Applica l’ortofoto",
   "siteContext.section.load": "Carica il contesto del sito",
   "siteContext.section.cancel": "Annulla",

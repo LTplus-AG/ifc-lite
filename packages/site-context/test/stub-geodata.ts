@@ -9,7 +9,7 @@
  * lookup that can succeed, find nothing or fail. No network.
  */
 
-import { attributionFor, type BBox, type ElevationGrid, type OerebExtractRef, type SwissParcel } from '@ifc-lite/geodata-ch';
+import { attributionFor, type BBox, type ElevationGrid, type Feature, type FeatureQueryResult, type OerebExtractRef, type SwissParcel } from '@ifc-lite/geodata-ch';
 import type { SiteContextGeodata } from '../src/types.js';
 
 export type HeightFn = (x: number, y: number) => number;
@@ -24,6 +24,10 @@ export interface StubOptions {
   missingTiles?: string[];
   parcel?: SwissParcel | null;
   oereb?: 'ok' | 'none' | 'fail';
+  /** What `features()` answers: these features (default none), a truncated answer, or a failure. */
+  features?: Feature[];
+  featuresTruncated?: boolean;
+  featuresFail?: boolean;
 }
 
 export interface Stub extends SiteContextGeodata {
@@ -134,6 +138,25 @@ export function stubGeodata(opts: StubOptions = {}): Stub {
       if (opts.oereb === 'fail') throw new Error('stub ÖREB service unavailable');
       if (opts.oereb === 'none') return null;
       return oerebRef(egrid);
+    },
+    async features(layer, area) {
+      const b = area as BBox;
+      calls.push(`features ${layer} ${b.minX},${b.minY},${b.maxX},${b.maxY}`);
+      if (opts.featuresFail) throw new Error('stub feature service unavailable');
+      const truncated = opts.featuresTruncated === true;
+      return {
+        features: opts.features ?? [],
+        requests: 1,
+        networkRequests: 1,
+        truncatedCells: truncated ? [b] : [],
+        requestLimitReached: false,
+        unqueriedCells: [],
+        truncated,
+        bboxFallbackCells: [],
+        unverifiedFeatureIds: [],
+        crs: 'EPSG:2056',
+        attribution: [attributionFor('vector25')],
+      } satisfies FeatureQueryResult;
     },
   };
 }

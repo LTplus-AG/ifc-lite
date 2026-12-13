@@ -103,8 +103,9 @@ export function readCurrentEntityQuantities(
     return { sets: current, refused, ids };
 }
 
-/** Native quantities and their nested members share one unit cache and read budget (#7379). */
-function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView, budget: 'shared' | 'per-set' = 'shared') {
+/** Native quantities and their nested members share one unit cache and read budget (#7379).
+ * `startSet` gives the next set a fresh member budget; unit reads stay shared. */
+function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView) {
     const readEntity: QuantityEntityReader = id => {
         const record = effectiveMetadataRecord(store, id, view);
         return record ? { ...record, expressId: id } : null;
@@ -144,10 +145,8 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
     };
     return {
         readEntity, resolveUnit,
-        memberRefs: (refs: unknown, refuseSet?: () => void) => {
-            if (budget === 'per-set') members = 0;
-            return charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet);
-        },
+        startSet: () => { members = 0; },
+        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet),
         childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_MEMBERS)),
     };
 }
@@ -163,7 +162,7 @@ export function readOccurrenceQuantities(
     const native = view ? nativeReaders(store, extractor, view) : undefined;
     // Each deleted candidate can supply the replacement independently. They
     // share a unit cache and dependency limit, separate from the live sets.
-    const sources = view && unitSources?.size ? nativeReaders(store, extractor, view, 'per-set') : undefined;
+    const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -179,6 +178,7 @@ export function readOccurrenceQuantities(
         const attributes = [...record.attributes];
         const reader = removed ? sources : native;
         try {
+            if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
                 visit && ((_source, publish) => publish(visit)), reader?.childRefs);

@@ -27,7 +27,7 @@ describe('sharesFromVolumes', () => {
     ]);
   });
 
-  it('takes the most detailed association, in any order, and an unresolved one makes a gap (github-actions on 2f2121b953)', () => {
+  it('takes the most detailed association, in any order, and an unresolved one makes a gap (#13361 review)', () => {
     const reversed = { ...wall, associations: [...wall.associations].reverse() };
     expect(sharesFromVolumes([reversed])).toEqual(sharesFromVolumes([wall]));
     const unresolvedLast = { ...wall, associations: [...wall.associations, { unresolved: true, shares: [] }] };

@@ -190,13 +190,13 @@ export function tokens(text: string): string[] {
 }
 
 export interface NameNumber {
-  /** Canonical decimal: `12,5` and `12.50` give `12.5`. */
+  /** Canonical decimal: `12,5` and `12.50` give `12.5`. A percentage keeps its sign (`30 %` gives `30%`), so it never pairs with a bare number. */
   value: string;
   /** The same length in mm when a length unit follows (`25cm` gives `250`). */
   mm?: string;
 }
 
-const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(${UNITS})\b)?`, 'g');
+const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})\b|(%)))?`, 'g');
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
 /**
@@ -207,10 +207,10 @@ export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
     .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
     .matchAll(NUMBER);
-  return [...found].map(([, raw, unit]) => {
+  return [...found].map(([, raw, unit, percent]) => {
     const n = Number(raw.replace(',', '.'));
     const value = canonical(n);
-    return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value };
+    return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value: percent ? `${value}%` : value };
   });
 }
 

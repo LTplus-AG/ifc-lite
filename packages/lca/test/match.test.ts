@@ -73,6 +73,7 @@ describe('lexicalMatch', () => {
     expect(numbers('Beton 25 cm')).toEqual([{ value: '25', mm: '250' }]);
     expect(numbers('Beton C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
+    expect(numbers('Recyclingbeton 30 %')).toEqual([{ value: '30%' }]);
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
@@ -121,9 +122,13 @@ describe('lexicalMatch', () => {
     expect(top1('EPS 200', 'IfcSlab', ...eps)).toBe('10.902');
     expect(top1('EPS 100', 'IfcSlab', ...eps)).toBe('10.901');
     expect(top1('EPS200', 'IfcSlab', ...eps)).toBe('10.902');
-    // A shared number beats a shorter name, in any language (github-actions on 2f2121b953).
+    // A shared number beats a shorter name, in any language (#13361 review).
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200 recycle'))).toBe('10.902');
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 panneau' } })).toBe('10.902');
+    // A percentage only matches a percentage: C25/30 is no 30% recycled share.
+    const recycled = [variant('01.002', '01.931', 'Hochbaubeton 30% Recycling'), variant('01.002', '01.932', 'Hochbaubeton 50% Recycling')];
+    expect(top1('Hochbaubeton C25/30', 'IfcSlab', recycled[0])).toBe('01.002');
+    expect(top1('Hochbaubeton 50 %', 'IfcSlab', ...recycled)).toBe('01.932');
     // Siblings with more numbers still win when they share them.
     const boards = [variant('03.006', '03.901', 'Gipskartonplatte 12.5'), variant('03.006', '03.902', 'Gipskartonplatte 2x12.5')];
     expect(top1('Gipskartonplatte 2x12.5', 'IfcWall', ...boards)).toBe('03.902');

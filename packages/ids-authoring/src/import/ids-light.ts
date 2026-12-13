@@ -213,6 +213,7 @@ const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(nod
 
 /** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
+  // Text is bounded by its length, which bounds the work; the viewer bounds a file by its size before decoding it.
   if (text.length > MAX_IMPORT_BYTES) return { ok: false, errors: [TOO_LARGE] };
   let value: unknown;
   const lines = new LineCounter();

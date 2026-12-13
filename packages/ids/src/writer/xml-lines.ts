@@ -4,10 +4,10 @@
 
 /** XML escaping and the indented line buffer behind `writeIdsXml`. */
 
-/** Characters XML 1.0 cannot carry, even as character references. */
+/** Characters XML 1.0 cannot carry, even as character references; a lone surrogate has no UTF-8 form. */
 // Matching control characters is the point: they are refused, not allowed through.
 // eslint-disable-next-line no-control-regex
-const NOT_XML_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
+const NOT_XML_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** The first character of `text` XML 1.0 cannot carry, as `U+0000`. */
 export function notXmlChar(text: string): string | undefined {

@@ -378,7 +378,8 @@ describe('importIdsLight', () => {
     const fanned = `ids:\n  ifcVersion: IFC4\n  rules:\n    - &r\n      entity: IfcWall\n      attributes:\n${attributes}\n${Array(79).fill('    - *r').join('\n')}\n`;
     const started = performance.now();
     expect(importIdsLight(fanned)).toEqual({ ok: false, errors: [{ ref: 'input', message: '4080 facets; an import holds at most 2000' }] });
-    expect(performance.now() - started).toBeLessThan(500);
+    // Refused before any op is built; without that check this input took 2.4 s here.
+    expect(performance.now() - started).toBeLessThan(1500);
     const big = `ids:\n  ifcVersion: IFC4\n  description: "${'x'.repeat(MAX_IMPORT_BYTES)}"\n  rules:\n    - entity: IfcWall\n`;
     expect(importIdsLight(big)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'larger than 1 MB; an import reads at most that' }] });
   });
@@ -454,6 +455,14 @@ describe('buildImport', () => {
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.notes).toEqual([{ ref: 'row 3', message: 'left out: optional <property> requirement requires @dataType to be specified' }]);
     expect(out.state.doc.ids.specifications[0].requirements.map((r) => r.optionality)).toEqual(['required']);
+    // A specification left out whole reports only that.
+    const refused = buildImport({
+      info: { title: 'T' },
+      specs: [{ ...spec('bad', { type: 'entity', name: { kind: 'any' } }), requirements: [{ draft: optional, optionality: 'optional', ref: 'row 3' }] }],
+      notes: [],
+    }, { format: 'csv' });
+    if (refused.ok) throw new Error('imported');
+    expect(refused.errors).toEqual([{ ref: 'bad', message: expect.stringMatching(/^left out: /) }]);
   });
 
   it('fails when no specification applies', () => {

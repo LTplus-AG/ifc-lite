@@ -165,10 +165,11 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   let specCount = 0;
   for (const s of plan.specs) {
     try {
+      const refused: ImportNote[] = [];
       const requirements = s.requirements.filter((f) => {
         const issues: IDSAuditIssue[] = [];
         auditRequirementCardinality({ id: '', facet: facetFromDraft(f.draft), optionality: optionalityOf(f) }, '', issues);
-        if (issues[0]) notes.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
+        if (issues[0]) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
         return !issues[0];
       });
       const batch = specOps({ ...s, requirements }, newId);
@@ -179,6 +180,7 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
           notes.push({ ref: s.ref, message: `${issue.code} ${issue.message}${hint}` });
         }
       }
+      notes.push(...refused);
       ops.push(...batch);
       specCount++;
     } catch (err) {

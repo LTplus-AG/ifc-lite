@@ -17,13 +17,12 @@ export function fold(text: string): string {
 }
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
-/** Negation keywords, shared with the negation reader: French `pas de`/`pas d'` read as `sans`. */
+/** Negation keywords, shared with the negation reader. */
 export const KEYWORDS = 'ohne|without|senza|kein|keine|keinen|keiner|keinem|keines';
-export const PAS = String.raw`pas(?=\s+de?(?![a-z]))`;
-/** From a negation keyword to the end of a `:` part: no stem there names the part's material. */
-const NEGATED_TAIL = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans|${PAS})(?![a-z]).*$`, 's');
-/** A part ending on its keyword negates the next part (`Mauerwerk ohne: Beton`). */
-const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans|pas\s+de?)[^a-z0-9]*$`);
+/** A negation to where the reader's scope ends (`;()` or a comma): no stem there names the part's material. */
+const NEGATED_TAIL = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)(?![a-z])[^;(),]*`, 'g');
+/** A part ending on its keyword negates the next part that has a word (`Mauerwerk ohne: Beton`). */
+const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)[^a-z0-9]*$`);
 /** A run of element ids (6+ digits) and RGB triples. */
 const IDS = /(?:(?:\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b)\s*)+/;
 const isSpace = (ch: string) => /\s/.test(ch);
@@ -99,7 +98,9 @@ export function cleaning(name: string): Cleaned {
   const parts = q.split(':');
   const folded = parts.length > 1 ? parts.map(fold) : [];
   const kept = parts.length > 1 ? folded.findIndex((p, i) => {
-    if (i > 0 && DANGLING.test(folded[i - 1])) return false;
+    let before = i - 1;
+    while (before >= 0 && !/[a-z0-9;]/.test(folded[before])) before--;
+    if (before >= 0 && DANGLING.test(folded[before])) return false;
     const affirmed = p.replace(NEGATED_TAIL, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));
   }) : -1;

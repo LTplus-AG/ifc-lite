@@ -280,13 +280,17 @@ describe('matchMaterials', () => {
     // A line break reads like a space, also inside `:` parts.
     expect(negated('Beton ohne\nBewehrung').excluded).toContain('bewehrung');
     expect(await assigned('Wall:Waermedaemmung ohne Kaschierung\nund EPS')).toBeUndefined();
+    // What one `:` part affirms holds in the others.
+    expect((await matched('Wall:Dichtungsbahn:ohne EPDM')).listed).toContain('09.003');
     // A negated `:` part is never kept as the material.
     expect((await matched('Wall:Polystyrol:ohne Glaswolle')).listed.length).toBeGreaterThan(0);
     expect((await matched('Mauerwerk ohne: Beton')).listed).not.toContain('01.002');
-    // More German and French forms.
+    expect((await matched('Mauerwerk ohne:#1234567:Beton')).listed).not.toContain('01.002');
+    // A negation ends at `;`, so the material after it still names the part.
+    expect(cleanMaterialName('Wall:Ohne Putz; Beton:Exterior')).toBe('Ohne Putz; Beton');
+    // Every German declension of kein; French `pas` stays a noun (`pas de vis`).
     expect(await assigned('Beton mit keiner Bewehrung')).toBe('01.002');
-    expect((await matched('Polystyrène (pas de XPS)')).listed).not.toContain('10.004');
-    expect(await assigned("Béton pas d'armature")).toBe('01.002');
+    expect(negated('Vis acier pas de vis').excluded).toEqual([]);
     // An excluded word also drops the compounds that contain it.
     expect((await matched('Beton ohne Stahl')).listed).not.toContain('01.050');
   });
@@ -362,9 +366,11 @@ describe('matchMaterials', () => {
     // Articles of every supported language may stand before the negated word.
     for (const name of ['Beton senza il ferro', 'Concrete without an insulation']) expect(negated(name).unclear, name).toBe(false);
     // Parts without a letter or digit are skipped; trailing marks do not end a carry (/code-review on 0c0caadcc5).
-    for (const name of ['Kalksandstein ohne Putz:[1234567]:Beton', 'Kalksandstein ohne Putz:#1234567:Beton', 'Kalksandstein ohne:-:Beton']) {
+    for (const name of ['Kalksandstein ohne Putz:[1234567]:Beton', 'Kalksandstein ohne Putz:#1234567:Beton']) {
       expect(nameNegations(name).unclear, name).toBe(true);
     }
+    // The keyword carries over the mark-only part; cleaning keeps neither (Neon r3 on #13361).
+    expect(nameNegations('Kalksandstein ohne:-:Beton')).toMatchObject({ excluded: ['beton'], unclear: false });
     for (const name of ['Beton ohne,:Putz', 'Beton ohne -:Putz']) expect(nameNegations(name).excluded, name).toEqual(['putz']);
     // A negation that excludes nothing leaves the name unclear, carried or not.
     expect(negated('Beton ohne 200').unclear).toBe(true);

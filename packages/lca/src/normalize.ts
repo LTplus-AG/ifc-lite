@@ -8,7 +8,7 @@
  * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, fold, KEYWORDS, PAS, trimEndWhile } from './clean.js';
+import { cleaning, fold, KEYWORDS, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
@@ -49,16 +49,16 @@ const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polyst
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
-const FRENCH = String.raw`sans|${PAS}|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'gs');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
  * (`und ohne`, French `ni`) starts a sure item, a plain conjunction an
  * unclear one.
  */
-const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|${PAS}|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
-const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|pas|nor|noch)$`);
-const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' || opener === 'pas' : SURE_BREAK.test(sep));
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
+const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
+const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -92,14 +92,16 @@ interface Reading extends Negated {
   dangling: boolean;
 }
 
-function read(text: string): Reading {
+/** Words a name affirms, with the KBOB tokens their synonyms imply: a negated synonym never excludes them. */
+const affirmedBy = (text: string) => new Set([...tokens(text), ...synonymTokensFor(text)]);
+
+function read(text: string, implied = affirmedBy(text)): Reading {
   const folded = fold(text);
   const excluded = new Set<string>();
   const swallowed: string[] = [];
   let unclear = false;
   let open = false;
   let dangling = false;
-  let implied: Set<string> | undefined;
   for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
@@ -131,7 +133,6 @@ function read(text: string): Reading {
       if (sansless) continue;
       for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
       // Synonyms of the negated word, not of words it swallowed, and never one the part affirms (`Dichtungsbahn ohne EPDM`).
-      implied ??= new Set([...tokens(text), ...synonymTokensFor(text)]);
       const ofRest = new Set(synonymTokensFor(rest.join(' ')));
       for (const t of synonymTokensFor(parts[i + 1])) if (!implied.has(t) && !ofRest.has(t)) excluded.add(t);
     }
@@ -162,10 +163,12 @@ export function negated(name: string): Negated {
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
   if (parts.length === 1) return negated(text);
-  const readings = parts.map(read);
+  // Read whole, so a keyword before `:` still negates what follows (`Holz ohne: Steel`).
+  const implied = affirmedBy(parts.join(':'));
+  const readings = parts.map((p) => read(p, implied));
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.
-  const clean = kept === -1 ? read(text) : readings[kept];
+  const clean = kept === -1 ? read(text, implied) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
@@ -177,7 +180,7 @@ export function nameNegations(name: string): Negated {
       else if (r.dangling) {
         // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
-        const c = read(`${trimEndWhile(parts[j], nonWord)} ${parts[next]}`);
+        const c = read(`${trimEndWhile(parts[j], nonWord)} ${parts[next]}`, implied);
         for (const t of c.excluded) excluded.add(t);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);

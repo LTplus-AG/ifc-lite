@@ -196,7 +196,9 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
       `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
     );
   }
-  // The tiles are exactly those under the mosaic: every pixel some node reads, and no more.
+  // The tiles are those under the mosaic, the pixels a node's bilinear support can touch (an edge
+  // row or column may carry zero weight). Its reach past the box, at most a level pixel plus half a
+  // source pixel (5 m in live data), stays inside the 50 m the STAC search pads by.
   const footprint = mosaicBBox(mosaic);
   const { tiles, missing } = selectTiles(items, footprint, options.year);
   const opened: Array<{ tile: Tile; url: string; tiff: GeoTIFF }> = [];

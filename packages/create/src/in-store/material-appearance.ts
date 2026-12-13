@@ -109,7 +109,7 @@ export function emitMaterialAppearance(
   }
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
   const detached = existing && replace
-    ? prepareLayerReconciliation(editor, replace.store, replace.read, layers, existing.id, existing.representations, retainedPlans, replacedReps, replacedItems)
+    ? prepareLayerReconciliation(editor, replace.store, replace.read, schema, layers, existing.id, existing.representations, retainedPlans, replacedReps, replacedItems)
     : new Set<number>();
   for (const plan of retainedPlans) representations.push(ref(emitRetainedRepresentation(editor, plan, copied)));
   // A material name such as '#42' must stay text, not become a reference.
@@ -190,7 +190,7 @@ function styledRepItems(rep: StyleEntity | null): number[] {
 // Verify affected source layers can be written before emitting any entities, and
 // compute detached representations/items that will lose all non-layer parents.
 function prepareLayerReconciliation(
-  editor: StoreEditor, store: IfcDataStore, read: ReadEntity,
+  editor: StoreEditor, store: IfcDataStore, read: ReadEntity, schema: string,
   layers: readonly PresentationLayer[], definitionId: number, oldReps: readonly number[],
   retainedPlans: readonly RetainedRep[], replacedReps: readonly number[], replacedItems: readonly number[],
 ): Set<number> {
@@ -235,7 +235,7 @@ function prepareLayerReconciliation(
   for (const { expressId, assigned } of layers) {
     const changed = assigned.some(id => detached.has(id) || willHaveCopy.has(id));
     if (changed && assigned.some(id => !detached.has(id) || willHaveCopy.has(id))) {
-      assertWritableSourceRecord(store, editor, expressId, store.schemaVersion);
+      assertWritableSourceRecord(store, editor, expressId, schema);
     }
   }
   return detached;

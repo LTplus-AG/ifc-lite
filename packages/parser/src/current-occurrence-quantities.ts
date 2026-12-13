@@ -224,6 +224,11 @@ export function readOccurrenceQuantities(
     });
     const result: CollectedQuantitySet[] = [];
     let complexChildRefs = 0;
+    const refuseComplex = (): void => {
+        if (refuseSet) refuseSet();
+        else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
+        else throw new MissingQuantityChild('Source quantity child is unavailable');
+    };
     for (const id of new Set(qsetIds)) {
         const record = readSet(id);
         if (!record) {
@@ -277,13 +282,8 @@ export function readOccurrenceQuantities(
                     reader?.readEntity, reader?.resolveUnit, validateGroup, setContext);
                 const entry: ComplexSetValidity = { valid: setValid, childRefs: setValid ? setChildRefs : 0 };
                 validityCache.sets.set(id, entry);
-                if (!entry.valid) {
-                    if (refuseSet) refuseSet();
-                    else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
-                    else throw new MissingQuantityChild('Source quantity child is unavailable');
-                } else {
-                    complexChildRefs += entry.childRefs;
-                }
+                if (!entry.valid) refuseComplex();
+                else complexChildRefs += entry.childRefs;
                 if (set) result.push(set);
                 continue;
             }
@@ -293,13 +293,8 @@ export function readOccurrenceQuantities(
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
                 complexReader, removed ? undefined : context);
             if (cached) {
-                if (!cached.valid) {
-                    if (refuseSet) refuseSet();
-                    else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
-                    else throw new MissingQuantityChild('Source quantity child is unavailable');
-                } else {
-                    complexChildRefs += cached.childRefs;
-                }
+                if (!cached.valid) refuseComplex();
+                else complexChildRefs += cached.childRefs;
             }
             if (set) result.push(set);
         } catch (error) {

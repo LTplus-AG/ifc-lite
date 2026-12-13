@@ -124,13 +124,15 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       { properties: { typ_gde_abkuerzung: 'D' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X + 1, Y], [X - 1, Y]]] } },
       { properties: { typ_gde_abkuerzung: 'N' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1], [X - 1, Y - 1]]] } },
       { properties: { typ_gde_abkuerzung: 'H' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1]]] } },
+      // Three positions on one line through the point enclose nothing (#13358 review).
+      { properties: { typ_gde_abkuerzung: 'C' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X, Y], [X + 1, Y], [X - 1, Y]]] } },
       // One broken member makes the whole MultiPolygon untested, even next to a valid one.
       { properties: { typ_gde_abkuerzung: 'P' }, geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] } },
     ];
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 0 });
+    expect(r.untestedFeatures).toEqual({ zones: 10, noiseSensitivity: 0 });
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {

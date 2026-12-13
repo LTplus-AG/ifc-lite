@@ -148,7 +148,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   requestUrls: string[];
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
-   * Polygon/MultiPolygon geometry, or a ring without three finite positions besides a closing duplicate.
+   * Polygon/MultiPolygon geometry, a non-finite position, or a ring that encloses no area.
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
@@ -173,11 +173,17 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** A ring that can enclose a point: finite positions, at least three besides a closing duplicate. */
+/** Below this a ring encloses nothing (m²): too few points, or all on one line. */
+const MIN_RING_AREA = 1e-6;
+
+/** A ring that can enclose a point: finite positions around more than `MIN_RING_AREA`. */
 function isRing(r: unknown): boolean {
-  if (!Array.isArray(r) || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
-  const closed = r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
-  return r.length - (closed ? 1 : 0) >= 3;
+  if (!Array.isArray(r) || r.length === 0 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
+  // Shoelace about the first position, so LV95 magnitudes do not swamp a small area.
+  const [ox, oy] = r[0];
+  let twice = 0;
+  for (let i = 1; i + 1 < r.length; i++) twice += (r[i][0] - ox) * (r[i + 1][1] - oy) - (r[i + 1][0] - ox) * (r[i][1] - oy);
+  return Math.abs(twice) / 2 > MIN_RING_AREA;
 }
 
 /** Polygon or MultiPolygon geometry whose every ring can be tested; anything else is untested as a whole. */

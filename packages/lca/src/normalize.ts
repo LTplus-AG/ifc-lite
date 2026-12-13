@@ -29,6 +29,11 @@ export function tokens(text: string): string[] {
     .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
 }
 
+/** Digit runs in a name (`EPS 200`). Not scored; they break word ties. */
+export function numbers(text: string): string[] {
+  return text.match(/\d+/g) ?? [];
+}
+
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
@@ -49,7 +54,7 @@ export function cleanMaterialName(name: string): string {
     });
     if (part) q = part;
   }
-  q = q.replace(/\s+/g, ' ').trim().replace(/\s+\d+$/, '').trim();
+  q = q.replace(/\s+/g, ' ').trim();
   return q || name;
 }
 

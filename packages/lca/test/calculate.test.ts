@@ -98,8 +98,14 @@ describe('calculate', () => {
   });
 
   it('orders materials by GWP, largest first', () => {
-    const gwp = result.byMaterial.map((m) => m.impacts.gwp.total);
-    expect([...gwp].sort((a, b) => b - a)).toEqual(gwp);
+    // Smaller total first in the input, so only the sort can put Beton first (CodeRabbit on #13361).
+    const two: MaterialQuantity[] = [
+      { elementId: 1, materialName: 'Holz', quantities: { m3: 1 } },
+      { elementId: 2, materialName: 'Beton', quantities: { m3: 10 } },
+    ];
+    const r = calculate(two, ds, new Map([['Holz', { code: timber.code }], ['Beton', { code: concrete.code }]]));
+    expect(r.byMaterial.map((m) => m.materialName)).toEqual(['Beton', 'Holz']);
+    expect(r.byMaterial[1].impacts.gwp.total).toBeGreaterThan(0);
   });
 });
 

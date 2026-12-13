@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName, synonymTokensFor } from '../src/normalize.js';
-import { synthetic } from './helpers.js';
+import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
 
@@ -17,7 +17,7 @@ describe('cleanMaterialName', () => {
     ['Holz - generisch 140-100-70', 'Holz - generisch'],
     ['h2_staal_ S235', 'staal S235'],
     ['DD staal Jordahl', 'staal Jordahl'],
-    ['Floor:STB 25cm, Beton C30/37 Bodenplatte 2:2515405', 'STB 25cm, Beton C30/37 Bodenplatte'],
+    ['Floor:STB 25cm, Beton C30/37 Bodenplatte 2:2515405', 'STB 25cm, Beton C30/37 Bodenplatte 2'],
     ['Holz_140-100-70_Fichte', 'Holz Fichte'],
     ['Beton_1234567_C25', 'Beton C25'],
     ['   ', '   '],
@@ -66,6 +66,14 @@ describe('lexicalMatch', () => {
     const [best] = lexicalMatch({ name: 'Stahlprofil, blank', ifcType: 'IfcWall' }, ds, 1);
     expect(best.code).toBe('06.004');
     expect(best.score).toBeCloseTo(0.9);
+  });
+
+  it('breaks a word tie on the numbers in the name (#13361 review)', () => {
+    const eps = material(ds, '10.004');
+    const grade = (code: string, name: string) => ({ ...eps, code, name: { de: name, fr: name } });
+    const graded = { ...ds, materials: [...ds.materials, grade('10.901', 'EPS 100'), grade('10.902', 'EPS 200')] };
+    expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
+    expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
   });
 
   it('returns nothing for a name with no usable tokens', () => {

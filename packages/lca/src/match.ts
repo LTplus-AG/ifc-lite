@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, fold, groupHintsFor, synonymTokensFor, tokens } from './normalize.js';
+import { cleanMaterialName, fold, groupHintsFor, numbers, synonymTokensFor, tokens } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -81,6 +81,7 @@ interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
   groupTokens: string[];
+  numbers: ReadonlySet<string>;
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -92,6 +93,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
       material,
       nameTokens: [...tokens(material.name.de), ...tokens(material.name.fr)],
       groupTokens: tokens(material.group.de),
+      numbers: new Set(numbers(material.name.de)),
     }));
     index.set(dataset, entries);
   }
@@ -106,16 +108,23 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
+  const queryNumbers = numbers(cleaned);
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
+    const sharedNumbers = queryNumbers.filter((n) => e.numbers.has(n)).length;
+    return { e, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)" over a niche variant.
-    .sort((a, b) => b.score - a.score || a.e.nameTokens.length - b.e.nameTokens.length || (a.e.material.code < b.e.material.code ? -1 : 1))
+    // Ties go to the entry sharing the query's numbers (`EPS 200`), then to the
+    // shorter, more generic name: "Hochbaubeton (ohne Bewehrung)" over a niche variant.
+    .sort((a, b) =>
+      b.score - a.score ||
+      b.sharedNumbers - a.sharedNumbers ||
+      a.e.nameTokens.length - b.e.nameTokens.length ||
+      (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)
     .map((s) => ({ code: s.e.material.code, score: s.score }));
 }

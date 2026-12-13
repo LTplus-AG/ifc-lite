@@ -117,7 +117,7 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
     } };
 }
 
-const materialUnitTypes = new Set(['LENGTHUNIT', 'AREAUNIT', 'VOLUMEUNIT']);
+const materialUnitTypes = new Set(['LENGTHUNIT', 'VOLUMEUNIT']);
 
 function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: VolumeCache, view?: MetadataReadView) {
     if (view && !cache.projects) {

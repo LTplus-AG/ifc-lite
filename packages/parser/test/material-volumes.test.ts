@@ -60,6 +60,20 @@ function constituents(...fractions: string[]) {
 }
 
 describe('extractMaterialVolumes', () => {
+    it('#13363 ignores a broken area conversion when resolving project volumes and widths', async () => {
+        const store = await parse(`${constituents('$', '$')}
+#7=IFCCONVERSIONBASEDUNIT($,.AREAUNIT.,'square feet',#999);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,0.125,$);
+#63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);
+${quantities('#22,#60,#61')}`, '#5,#4,#7');
+        const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+    });
+
     it('keeps repeated layers separate and scales mm independently of the project volume unit', async () => {
         const store = await parse(`${layers}
 #37=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#10),#34);

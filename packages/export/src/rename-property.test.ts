@@ -651,3 +651,21 @@ it('keeps renamed #4 removed in STEP when editing a passthrough #6 under the vac
   ]);
   expect.soft(sets2.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('keeps renamed #4 removed in STEP after plain deleteProperty of passthrough #6 (#13362 code review round 10 finding 2)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setAttribute(4, 'Name', 'Ghost');
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Ghost'");
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

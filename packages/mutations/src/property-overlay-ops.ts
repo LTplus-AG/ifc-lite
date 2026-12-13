@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance, nextRemovedIdentity, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, nextDeleteMutation, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -256,12 +256,9 @@ export function removePropertyOverlay(
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
   const baseMember = survivingBaseMember(baseSets, propName, prior);
   const removal = renameRemoval && { renameRemoval };
-  if (baseMember || (renameRemoval === 'vacated' && baseSets.length > 0 && !ctx.deletedPsets.has(`${entityId}:${psetName}`))) {
-    const identity = renameRemoval ? nextRemovedIdentity(prior, baseMember?.expressId) : undefined;
-    ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal, ...identity }, [psetName, propName]);
-  } else {
-    ctx.deletePropertyMutation(entityId, key);
-  }
+  const next = nextDeleteMutation(prior, baseMember, baseSets.length > 0 && !ctx.deletedPsets.has(`${entityId}:${psetName}`), renameRemoval);
+  if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
+  else ctx.deletePropertyMutation(entityId, key);
 
   const entityPsets = ctx.newPsets.get(entityId);
   const newPset = entityPsets?.get(psetName);

@@ -111,10 +111,10 @@ export function removedMemberIds(
 
 /** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
 export function deletePassesThroughMember(
-  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[]; readonly deleteAll?: boolean } | undefined,
   expressId: number | undefined,
 ): boolean {
-  if (mutation?.operation !== 'DELETE' || expressId === undefined) return false;
+  if (mutation?.operation !== 'DELETE' || mutation.deleteAll || expressId === undefined) return false;
   const ids = removedMemberIds(mutation);
   return ids !== undefined && !ids.includes(expressId);
 }
@@ -140,11 +140,11 @@ export function preservedRenameRemoval(
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,
-  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[]; readonly deleteAll?: boolean } | undefined,
 ): (Property & { expressId?: number }) | undefined {
   const removed = removedMemberIds(mutation);
   if (mutation?.operation === 'DELETE') {
-    if (!removed) return undefined;
+    if (!removed || mutation.deleteAll) return undefined;
     for (const set of sets) {
       if (set.predefined) continue;
       const match = set.properties.find(
@@ -172,11 +172,35 @@ export function nextRemovedIdentity(
   prior: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
   expressId: number | undefined,
 ): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
-  if (expressId === undefined) return undefined;
   const existing = removedMemberIds(prior);
+  if (expressId === undefined) return removedIdentity(existing);
   if (!existing) return { removedId: expressId };
   const ids = existing.includes(expressId) ? existing : [...existing, expressId];
   return removedIdentity(ids);
+}
+
+/** Build the overlay DELETE row for a property removal, or undefined when the key should be cleared. */
+export function nextDeleteMutation(
+  prior: Pick<PropertyMutation, 'operation' | 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined,
+  baseMember: { expressId?: number } | undefined,
+  hasBaseSet: boolean,
+  renameRemoval: PropertyMutation['renameRemoval'] | undefined,
+): PropertyMutation | undefined {
+  const effectiveRemoval = renameRemoval === 'vacated' || prior?.renameRemoval === 'vacated'
+    ? 'vacated'
+    : (renameRemoval ?? prior?.renameRemoval);
+  const priorRemoved = removedMemberIds(prior);
+  if (!baseMember && !(effectiveRemoval === 'vacated' && hasBaseSet) && !priorRemoved) return undefined;
+  const identity = renameRemoval
+    ? nextRemovedIdentity(prior, baseMember?.expressId)
+    : removedIdentity(priorRemoved);
+  const deleteAll = !renameRemoval && baseMember && priorRemoved ? { deleteAll: true as const } : undefined;
+  return {
+    operation: 'DELETE',
+    ...(effectiveRemoval && { renameRemoval: effectiveRemoval }),
+    ...identity,
+    ...deleteAll,
+  };
 }
 
 /**
@@ -194,7 +218,7 @@ export function nextRemovedIdentity(
 export function mutatedMembersForInstance<
   S extends { name: string },
   M extends { name: string; expressId?: number },
-  Mut extends { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[] },
+  Mut extends { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[]; deleteAll?: boolean },
   Out extends { name: string },
 >(
   entityId: number,

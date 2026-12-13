@@ -271,7 +271,7 @@ export function liveSetMembers(
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
           const originalRemoved = removedIdsOf(original);
-          const originalApplies = original?.operation === 'DELETE' && !!original.renameRemoval
+          const originalApplies = original?.operation === 'DELETE' && !!original.renameRemoval && !original.deleteAll
             && (originalRemoved === undefined || originalRemoved.includes(member.id));
           if (!extractedById) {
             extractedById = new Map();

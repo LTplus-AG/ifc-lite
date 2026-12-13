@@ -196,9 +196,9 @@ export function removedIdsOf(m: { operation: string; removedId?: number; removed
 
 /** A tombstone that names a different member's id leaves `id` alive (shared storage key). */
 export function removesOtherMember(
-  mutation: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined, id: number,
+  mutation: { operation: string; removedId?: number; removedIds?: readonly number[]; deleteAll?: boolean } | undefined, id: number,
 ): boolean {
-  if (mutation?.operation !== 'DELETE') return false;
+  if (mutation?.operation !== 'DELETE' || mutation.deleteAll) return false;
   const ids = removedIdsOf(mutation);
   return ids !== undefined && !ids.includes(id);
 }
@@ -213,8 +213,9 @@ export function overlayMemberName(
   const curr = view.getPropertyMutation(entityId, setName, name);
   const origIds = removedIdsOf(orig);
   const currIds = removedIdsOf(curr);
-  const origApplies = orig?.operation === 'DELETE' && !!orig.renameRemoval && (origIds === undefined || origIds.includes(id));
-  const currForeign = !!curr?.renameRemoval && !currIds?.includes(id);
+  const origApplies = orig?.operation === 'DELETE' && !!orig.renameRemoval && !orig.deleteAll
+    && (origIds === undefined || origIds.includes(id));
+  const currForeign = !!curr?.renameRemoval && !curr.deleteAll && !currIds?.includes(id);
   if (origApplies || currForeign) return sourceName;
   return name;
 }

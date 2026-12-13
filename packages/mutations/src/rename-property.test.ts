@@ -1196,3 +1196,96 @@ it('preserves removed id and vacated marker across setProperty when recreating a
   expect(view.propertyPathStatus(1, set('P'))).toBe('missing-property-set');
   expect(snapshot(view)).toEqual(before);
 });
+
+it('preserves vacated renameRemoval and removedId on plain deleteProperty over a passthrough member and restores exact row on undo (#13362 code review round 10 finding 2)', () => {
+  let exposeSecond = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      properties: exposeSecond
+        ? [
+            { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+            { expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String },
+          ]
+        : [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSecond = true;
+
+  const priorRow = structuredClone(view.getPropertyMutation(1, 'P', 'X'));
+  const before = snapshot(view);
+
+  const deletion = view.deleteProperty(1, 'P', 'X');
+  expect(deletion).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: 'from11' });
+  expect(deletion?.renameRemoval).toBeUndefined();
+  expect(view.propertyPathStatus(1, set('P'))).toBe('missing-property-set');
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getForEntity(1).find(s => s.name === 'P')).toBeUndefined();
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedId: 10,
+  });
+
+  undo(view);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(priorRow);
+  expect(Object.hasOwn(view.getPropertyMutation(1, 'P', 'X')!, 'deleteAll')).toBe(false);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('from11');
+  expect(snapshot(view)).toEqual(before);
+});
+
+it('preserves member renameRemoval and removedId on plain deleteProperty and after recreating then deleting (#13362 code review round 10 finding 2)', () => {
+  let member11Name = 'Z';
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      properties: [
+        { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+        { expressId: 11, name: member11Name, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  member11Name = 'X';
+  const priorRow = structuredClone(view.getPropertyMutation(1, 'P', 'X'));
+  const before = snapshot(view);
+
+  const deletion = view.deleteProperty(1, 'P', 'X');
+  expect(deletion).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: 'from11' });
+  expect(deletion?.renameRemoval).toBeUndefined();
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+    removedId: 10,
+  });
+
+  undo(view);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(priorRow);
+  expect(Object.hasOwn(view.getPropertyMutation(1, 'P', 'X')!, 'deleteAll')).toBe(false);
+  expect(snapshot(view)).toEqual(before);
+
+  // Recreate a moved-away single member then plain-delete it: vacated tombstone and removedId stay intact.
+  const recreated = new MutablePropertyView(null, 'model');
+  recreated.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+  ]);
+  recreated.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  recreated.setProperty(1, 'P', 'X', 'fresh');
+  const priorSetRow = structuredClone(recreated.getPropertyMutation(1, 'P', 'X'));
+  recreated.deleteProperty(1, 'P', 'X');
+  expect(recreated.getForEntity(1).find(s => s.name === 'P')).toBeUndefined();
+  expect(recreated.propertyPathStatus(1, set('P'))).toBe('missing-property-set');
+  expect(recreated.getPropertyMutation(1, 'P', 'X')).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedId: 10,
+  });
+  undo(recreated);
+  expect(recreated.getPropertyMutation(1, 'P', 'X')).toEqual(priorSetRow);
+});

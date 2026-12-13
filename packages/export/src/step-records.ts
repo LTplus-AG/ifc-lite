@@ -3,5 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Schema-only consumers need the writer's STEP rules without loading geometry or WASM.
+export { effectiveReferencers } from './edit-ownership.js';
 export { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 export { serializeStepValue } from './step-serialization.js';

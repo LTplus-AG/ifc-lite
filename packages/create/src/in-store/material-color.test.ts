@@ -469,6 +469,50 @@ describe('setMaterialColorInStore', () => {
       api.free();
     }
   });
+
+  it('#13360 code review 2 loads material-color and group-graph without the export barrel or WASM', async () => {
+    vi.resetModules();
+    vi.doMock('@ifc-lite/export', () => { throw new Error('must not import @ifc-lite/export barrel'); });
+    vi.doMock('@ifc-lite/geometry', () => { throw new Error('must not import @ifc-lite/geometry'); });
+    vi.doMock('@ifc-lite/wasm', () => { throw new Error('must not import @ifc-lite/wasm'); });
+    try {
+      const [{ IfcParser }, { MutablePropertyView, StoreEditor }, { setMaterialColorInStore }, { GroupGraph }] = await Promise.all([
+        import('@ifc-lite/parser'),
+        import('@ifc-lite/mutations'),
+        import('./material-color.js'),
+        import('./group-graph.js'),
+      ]);
+      const step = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);
+#5=IFCCARTESIANPOINT((0.,0.,0.));
+#6=IFCAXIS2PLACEMENT3D(#5,$,$);
+#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);
+#9=IFCUNITASSIGNMENT((#10));
+#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#20=IFCMATERIAL('Brick',$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'model');
+      const editor = new StoreEditor(store, view);
+      setMaterialColorInStore(editor, store, 20, '#0f0');
+      const second = setMaterialColorInStore(editor, store, 20, '#00f');
+      expect(editor.hasEntity(second.surfaceStyleId)).toBe(true);
+      const graph = new GroupGraph(store, view);
+      expect(graph.entities.has(20)).toBe(true);
+    } finally {
+      vi.doUnmock('@ifc-lite/export');
+      vi.doUnmock('@ifc-lite/geometry');
+      vi.doUnmock('@ifc-lite/wasm');
+      vi.resetModules();
+    }
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

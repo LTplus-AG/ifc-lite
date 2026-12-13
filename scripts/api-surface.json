@@ -6330,6 +6330,7 @@
   ],
   "@ifc-lite/export/step-records": [
     "effectiveCreatedRecord: function",
+    "effectiveReferencers: function",
     "effectiveSourceRecord: function",
     "serializeStepValue: function"
   ],

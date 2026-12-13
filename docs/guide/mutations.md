@@ -416,7 +416,7 @@ Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. The
 
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten`.
 
-To use `effectiveSourceRecord`, `effectiveCreatedRecord` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
+To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 

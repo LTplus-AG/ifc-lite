@@ -325,6 +325,8 @@ describe('importIdsLight', () => {
     // A datatype alias outside allowed_values is read as what it names.
     const typed = parseIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      properties:\n        - name: P.A\n          datatype: &d boolean\n          allowed_values: [True]\n        - name: P.B\n          datatype: *d\n          allowed_values: [True]\n');
     expect(typed.ok && typed.value.ids.rules[0].properties?.map((r) => r.allowed_values)).toEqual([[true], [true]]);
+    const text = parseIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      properties:\n        - name: P.A\n          datatype: &d string\n          allowed_values: [True]\n        - name: P.B\n          datatype: *d\n          allowed_values: [True]\n');
+    expect(text.ok && text.value.ids.rules[0].properties?.map((r) => r.allowed_values)).toEqual([['True'], ['True']]);
     const used = shared.replace('&s [True]', '[&v 30]').replace('allowed_values: *s', 'instructions: *v');
     expect(importIdsLight(used)).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &v in allowed_values; write the values out' }] });
     expect(importIdsLight('ids:\n  ifcVersion: IFC5\n  rules:\n    - entity: IfcWall\n      colour: red\n')).toEqual({

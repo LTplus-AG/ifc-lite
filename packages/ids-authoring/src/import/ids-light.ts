@@ -216,12 +216,14 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const allowed = isSeq(path[path.length - 1]) && isAllowedValues(path[path.length - 2]);
+        if (!allowed || typeof node.value !== 'boolean') {
+          if (!allowed || node.source !== String(node.value)) node.value = node.source;
+          return;
+        }
         const rule = path[path.length - 3];
         const written = isMap(rule) ? rule.get('datatype', true) : undefined;
         const resolved = isAlias(written) ? written.resolve(doc) : written;
-        const datatype = isScalar(resolved) ? resolved.value : undefined;
-        const keep = allowed && (typeof node.value === 'boolean' ? written === undefined || datatype === 'boolean' : node.source === String(node.value));
-        if (!keep) node.value = node.source;
+        if (written !== undefined && !(isScalar(resolved) && resolved.value === 'boolean')) node.value = node.source;
       },
     });
     value = doc.toJS();

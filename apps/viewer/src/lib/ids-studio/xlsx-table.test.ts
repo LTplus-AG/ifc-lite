@@ -186,11 +186,37 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(zipSync(base).slice().buffer, 'two sheets')).headers[0], 'Entity');
   });
 
-  it('reads a zip with bytes after its end record', async () => {
+  it('reads a zip with bytes after its end record, or zip64 records before it', async () => {
     const zip = zipSync({ 'xl/styles.xml': new Uint8Array(3) });
     const padded = new Uint8Array(zip.length + 5);
     padded.set(zip);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(padded))), ['xl/styles.xml']);
+    // 76 bytes of zip64 end record and locator between the directory and the end record.
+    const end = new TextDecoder('latin1').decode(zip).lastIndexOf('PK\x05\x06');
+    const zip64 = new Uint8Array(zip.length + 76);
+    zip64.set(zip.subarray(0, end));
+    zip64.set([0x50, 0x4b, 6, 6], end);
+    zip64.set([0x50, 0x4b, 6, 7], end + 56);
+    zip64.set(zip.subarray(end), end + 76);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
+  });
+
+  it('reads back the text it writes: line breaks in attributes, a CR in text; no CDATA, no XML 1.1', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Requirements').addRow(['Entity']);
+    const base = unzipSync(new Uint8Array(await bytesOf(wb)));
+    const text = (b: Uint8Array): string => new TextDecoder().decode(b);
+    const sheet = 'xl/worksheets/sheet1.xml';
+    const edited = (xml: string) => zipSync({ ...base, [sheet]: new TextEncoder().encode(xml) });
+    const cell = '<c r="B1" t="str"><v>a&#13;b</v></c><c r="C1" t="str"><v><![CDATA[hidden]]></v></c>';
+    const xml = text(base[sheet]).replace('</row>', `${cell}</row>`);
+    assert.notEqual(xml, text(base[sheet]));
+    const cut = text(unzipSync(await boundedXlsx(edited(xml)))[sheet]);
+    assert.ok(cut.includes('<v>a&#13;b</v>') && !cut.includes('hidden'), cut);
+    const named = text(base['xl/workbook.xml']).replace(/name="Requirements"/, 'name="Re&#10;q&#9;s"');
+    const book = text(unzipSync(await boundedXlsx(zipSync({ ...base, 'xl/workbook.xml': new TextEncoder().encode(named) })))['xl/workbook.xml']);
+    assert.ok(book.includes('name="Re&#10;q&#9;s"'), book);
+    await assert.rejects(boundedXlsx(edited(`<?xml version="1.1"?>${text(base[sheet]).replace(/^<\?xml[^>]*\?>/, '')}`)), /not a zip it can read/);
   });
 
   it('stops reading a row once its text passes the limit, not after the row', async () => {

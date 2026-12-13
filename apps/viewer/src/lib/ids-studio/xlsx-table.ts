@@ -93,7 +93,11 @@ const TREES: Record<'worksheet' | 'workbook', Record<string, Kept>> = {
 };
 
 const local = (name: string): string => name.slice(name.indexOf(':') + 1);
-const escaped = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Text escaped so it parses back as it was read: a CR, and in an attribute a line break or tab, as references. */
+const escaped = (text: string, attribute = false): string => {
+  const marked = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
+  return attribute ? marked.replace(/"/g, '&quot;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;') : marked;
+};
 
 /**
  * A worksheet or workbook part parsed with the parser exceljs uses and written again with only the elements and
@@ -127,14 +131,17 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
     // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
     const attrs = Object.entries(node.attributes as Record<string, string>).filter(([k]) =>
       parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!tree[name].attrs?.includes(local(k)));
-    out.push(`<${node.name}${attrs.map(([k, v]) => ` ${k}="${escaped(v)}"`).join('')}>`);
+    out.push(`<${node.name}${attrs.map(([k, v]) => ` ${k}="${escaped(v, true)}"`).join('')}>`);
   });
-  const text = (t: string): void => {
+  // exceljs reads no CDATA, so none is kept.
+  parser.on('text', (t) => {
     const at = open.at(-1);
     if (at && tree[at].text) out.push(escaped(t));
-  };
-  parser.on('text', text);
-  parser.on('cdata', text);
+  });
+  // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
+  parser.on('xmldecl', (decl) => {
+    if (decl.version !== undefined && decl.version !== '1.0') throw new Error(`XML ${decl.version}`);
+  });
   parser.on('closetag', (node) => {
     if (open.pop()) out.push(`</${node.name}>`);
   });
@@ -155,11 +162,16 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
-  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last whose directory ends
-  // where it starts. A comment may hold the signature, and bytes may follow the record.
+  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last that names a
+  // directory before it. A comment may hold the signature, bytes may follow the record, and zip64 records may
+  // stand between it and its directory.
+  const names = (at: number): boolean => {
+    const from = u32(bytes, at + 16);
+    return u16(bytes, at + 10) > 0 && from + u32(bytes, at + 12) <= at && u32(bytes, from) === 0x02014b50;
+  };
   let eocd = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
-    if (u32(bytes, at) === 0x06054b50 && u32(bytes, at + 16) + u32(bytes, at + 12) === at) eocd = at;
+    if (u32(bytes, at) === 0x06054b50 && names(at)) eocd = at;
   }
   if (eocd < 0) throw broken();
   const count = u16(bytes, eocd + 10);

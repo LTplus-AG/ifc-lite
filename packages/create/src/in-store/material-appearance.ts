@@ -59,10 +59,12 @@ export function emitMaterialAppearance(
   const representations: string[] = [];
   const existing = replace?.existing;
   const copies = new Map<number, number[]>();
-  const copied = (source: number, copy: number) => {
+  const copiedItems = new Set<number>();
+  const copied = (source: number, copy: number, isItem = false) => {
     const ids = copies.get(source);
     if (ids) ids.push(copy);
     else copies.set(source, [copy]);
+    if (isItem) copiedItems.add(copy);
   };
   const replacedReps: number[] = [];
   const replacedItems: number[] = [];
@@ -84,8 +86,8 @@ export function emitMaterialAppearance(
   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
   if (replace) {
     for (const id of replacedReps) copied(id, representation.expressId);
-    for (const id of replacedItems) copied(id, item.expressId);
-    if (copies.size) copyLayerMembership(editor, replace.store, replace.read, copies);
+    for (const id of replacedItems) copied(id, item.expressId, true);
+    if (copies.size) copyLayerMembership(editor, schema, replace.store, replace.read, copies, copiedItems);
   }
   representations.unshift(ref(representation.expressId));
   if (existing) {
@@ -99,29 +101,56 @@ export function emitMaterialAppearance(
 // AssignedItems points back to representations and items. Keep the originals
 // assigned too, since other materials may still use the same branch.
 function copyLayerMembership(
-  editor: StoreEditor, store: IfcDataStore, read: ReadEntity, copies: Map<number, number[]>,
+  editor: StoreEditor, schema: string, store: IfcDataStore, read: ReadEntity,
+  copies: Map<number, number[]>, copiedItems: ReadonlySet<number>,
 ): void {
+  const layers: { expressId: number; assigned: number[] }[] = [];
   for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
     for (const { expressId } of iterateEffectiveEntityIds(store, editor.getMutationView(), [type])) {
-      const assigned = refList(read(expressId)?.attributes[2]);
-      const seen = new Set(assigned);
-      const added: number[] = [];
-      for (const id of assigned) {
+      layers.push({ expressId, assigned: refList(read(expressId)?.attributes[2]) });
+    }
+  }
+  if (!layers.length) return;
+  if (schema.toUpperCase() !== 'IFC2X3') {
+    const itemLayers = new Map<number, Set<number>>();
+    for (const layer of layers) {
+      for (const id of layer.assigned) {
         for (const copy of copies.get(id) ?? []) {
-          if (seen.has(copy)) continue;
-          seen.add(copy);
-          added.push(copy);
+          if (!copiedItems.has(copy)) continue;
+          let target = itemLayers.get(copy);
+          if (!target) itemLayers.set(copy, target = new Set());
+          target.add(layer.expressId);
         }
       }
-      if (added.length) editor.setPositionalAttribute(expressId, 2, [...assigned, ...added].map(ref));
     }
+    for (const target of itemLayers.values()) {
+      if (target.size > 1) {
+        const ids = [...target].map(ref).join(', ');
+        throw new Error(
+          `setMaterialColorInStore: replaced styled items belong to multiple presentation layers (${ids}); `
+          + `IfcRepresentationItem permits at most one layer assignment in ${schema}`,
+        );
+      }
+    }
+  }
+  for (const { expressId, assigned } of layers) {
+    const seen = new Set(assigned);
+    const added: number[] = [];
+    for (const id of assigned) {
+      for (const copy of copies.get(id) ?? []) {
+        if (seen.has(copy)) continue;
+        seen.add(copy);
+        added.push(copy);
+      }
+    }
+    if (added.length) editor.setPositionalAttribute(expressId, 2, [...assigned, ...added].map(ref));
   }
 }
 
 /** Copy only mixed branches. Never mutate or delete potentially shared source records. */
 function withoutSurfaceStyles(
   editor: StoreEditor, read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
-  copied: (source: number, copy: number) => void,
+  copied: (source: number, copy: number, isItem?: boolean) => void,
   replacedRep: (source: number) => void,
   replacedItem: (source: number) => void,
 ): number | null {
@@ -160,7 +189,7 @@ function withoutSurfaceStyles(
     changed = true;
     if (others.length) {
       const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), materialText(item.attributes[2])]);
-      copied(itemId, copy.expressId);
+      copied(itemId, copy.expressId, true);
       kept.push(ref(copy.expressId));
     }
   }

@@ -799,7 +799,7 @@ const step = new StepExporter(dataStore, view).export({
 }).content;
 ```
 
-The operation refuses a missing or deleted material, a different entity type, invalid colour channels, a missing geometric representation context or multiple definitions for one material. IFC2X3 uses `IfcPresentationStyleAssignment` and stores transparency on `IfcSurfaceStyleRendering`. IFC4 and IFC4X3 link directly to `IfcSurfaceStyle`.
+The operation refuses a missing or deleted material, a different entity type, invalid colour channels, a missing geometric representation context or multiple definitions for one material. In IFC4 and IFC4X3, it also refuses replaced styled items whose presentation layer assignments disagree, since `IfcRepresentationItem` permits at most one layer. IFC2X3 uses `IfcPresentationStyleAssignment` and stores transparency on `IfcSurfaceStyleRendering`. IFC4 and IFC4X3 link directly to `IfcSurfaceStyle`.
 
 #### Generate spaces — IfcSpace from a storey's walls
 

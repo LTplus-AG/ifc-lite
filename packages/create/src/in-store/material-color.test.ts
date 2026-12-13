@@ -130,6 +130,79 @@ describe('setMaterialColorInStore', () => {
     expect(new Set(bothLayer).size).toBe(bothLayer.length);
   });
 
+  it.each(['IFC4', 'IFC4X3'] as const)('#13360 review 4904854916 refuses %s item assignment across multiple layers atomically', async schema => {
+    for (const secondLayer of [
+      "#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#44),$);",
+      "#47=IFCPRESENTATIONLAYERWITHSTYLE('Layer2',$,(#44),$,.T.,.F.,.F.,(#28));",
+    ]) {
+      const { editor, store, view } = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDITEM($,(#27),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43),$);
+${secondLayer}`);
+      const before = [view.getMutationRevision(), view.peekNextExpressId(), view.getMutationCount(), view.getNewEntityCount()];
+      expect(() => setMaterialColorInStore(editor, store, 40, '#abc')).toThrow(/presentation layers/);
+      expect([view.getMutationRevision(), view.peekNextExpressId(), view.getMutationCount(), view.getNewEntityCount()]).toEqual(before);
+    }
+  });
+
+  it.each(['IFC4', 'IFC4X3'] as const)('#13360 review 4904854916 keeps a single layer when %s items agree or only one is layered', async schema => {
+    for (const layerSpec of [
+      "#46=IFCPRESENTATIONLAYERASSIGNMENT('SharedLayer',$,(#43,#44),$);",
+      "#46=IFCPRESENTATIONLAYERASSIGNMENT('OnlyFirst',$,(#43),$);",
+    ]) {
+      const { editor, store, save } = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDITEM($,(#27),$);
+${layerSpec}`);
+      setMaterialColorInStore(editor, store, 40, '#abc');
+      const reopened = (await open(save())).store;
+      const [newRep] = appearance(reopened, 40).definition[2] as number[];
+      const [newItem] = reopened.getEntity(newRep)!.attributes[3] as number[];
+      const assigned = reopened.getEntity(46)!.attributes[2] as number[];
+      expect(assigned.filter(id => id === newItem)).toHaveLength(1);
+    }
+  });
+
+  it.each(['IFC4', 'IFC4X3'] as const)('#13360 review 4904854916 allows multiple layers on %s representations and IFC2X3 items', async schema => {
+    const { editor, store, save } = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#44),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDREPRESENTATION(#7,'Style2','Material',(#45));
+#45=IFCSTYLEDITEM($,(#27),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer1',$,(#42),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer2',$,(#44),$);`);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const [newRep] = appearance(reopened, 40).definition[2] as number[];
+    expect(reopened.getEntity(46)!.attributes[2]).toContain(newRep);
+    expect(reopened.getEntity(47)!.attributes[2]).toContain(newRep);
+
+    const ifc2x3 = await fixture('IFC2X3', `
+#40=IFCMATERIAL('Mat');
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44));
+#43=IFCSTYLEDITEM($,(#45),$);
+#44=IFCSTYLEDITEM($,(#45),$);
+#45=IFCPRESENTATIONSTYLEASSIGNMENT((#27));
+#46=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#44),$);`);
+    setMaterialColorInStore(ifc2x3.editor, ifc2x3.store, 40, '#abc');
+    const reopened2x3 = (await open(ifc2x3.save())).store;
+    const [newRep2x3] = appearance(reopened2x3, 40).definition[2] as number[];
+    const [newItem2x3] = reopened2x3.getEntity(newRep2x3)!.attributes[3] as number[];
+    expect(reopened2x3.getEntity(46)!.attributes[2]).toContain(newItem2x3);
+    expect(reopened2x3.getEntity(47)!.attributes[2]).toContain(newItem2x3);
+  });
+
   it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {
     const { editor, store, save } = await fixture('IFC4');
     const { surfaceStyleId } = setMaterialColorInStore(editor, store, 20, '#0f0');

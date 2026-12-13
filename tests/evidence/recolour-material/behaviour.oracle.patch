@@ -1,7 +1,7 @@
 --- a/packages/create/src/in-store/material-appearance.ts
 +++ b/packages/create/src/in-store/material-appearance.ts
-@@ -88,7 +88,7 @@
-     if (copies.size) copyLayerMembership(editor, replace.store, replace.read, copies);
+@@ -89,7 +89,7 @@
+     if (copies.size) copyLayerMembership(editor, schema, replace.store, replace.read, copies, copiedItems);
    }
    representations.unshift(ref(representation.expressId));
 -  if (existing && false) {

@@ -81,7 +81,7 @@ export const IMPLIES: Readonly<Record<string, readonly string[]>> = { stahlbeton
  * `unbewehrt`, `unarmiert` and `unreinforced` imply nothing.
  */
 export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
-  ['bewehrt', 'armiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
+  ['bewehrt', 'armiert', 'stahlbewehrt', 'stahlarmiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
 );
 
 const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);

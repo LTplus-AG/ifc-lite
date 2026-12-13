@@ -118,6 +118,7 @@ describe('addRelConnectsElementsToStore', () => {
     });
   });
 
+  // #13357 adversarial review finding 2.
   it.each(['named', 'positional', 'created'])('refuses a duplicate with a padded %s reference', async kind => {
     const { editor, connect, exported } = await setup();
     const padded = ' #102 ';
@@ -131,6 +132,7 @@ describe('addRelConnectsElementsToStore', () => {
     expect(() => connect(102, 100)).toThrow(/already connected/);
   });
 
+  // #13357 adversarial review finding 3.
   it.each(['IFC4', 'IFC2X3'] as const)('refuses a foreign IFC4 store for an %s editor', async schema => {
     const { editor, exported } = await setup(schema);
     const other = await setup();
@@ -159,7 +161,7 @@ describe('addRelConnectsElementsToStore', () => {
     expect(() => mismatched.connect(100, 102)).toThrow(/anchor schema IFC4 does not match the IFC2X3 store/);
   });
 
-  // #13357 review threads PRRT_kwDOQ3UF-87DbRtp, PRRT_kwDOQ3UF-87Dbpy7, PRRT_kwDOQ3UF-87Dcp8S.
+  // #13357 adversarial review finding 1.
   it('restores literal connection text from an overlay snapshot', async () => {
     const { editor, connect, exported } = await setup();
     connect(100, 102, { Name: '#42', Description: 'welded' });
@@ -169,6 +171,7 @@ describe('addRelConnectsElementsToStore', () => {
     expect(exported(restored)).toContain(",'#42','welded',$,#100,#102);");
   });
 
+  // #13357 review threads PRRT_kwDOQ3UF-87DbRtp, PRRT_kwDOQ3UF-87Dbpy7, PRRT_kwDOQ3UF-87Dcp8S.
   it('writes reference-like and unset-like text as literal labels', async () => {
     const { connect, exported } = await setup();
     connect(100, 102, { Name: '#42', Description: '$' });

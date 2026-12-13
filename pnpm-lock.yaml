@@ -1561,9 +1561,6 @@ importers:
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
-      '@ifc-lite/validate':
-        specifier: workspace:^
-        version: link:../validate
     devDependencies:
       '@ifc-lite/wasm':
         specifier: workspace:^

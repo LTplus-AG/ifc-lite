@@ -25,8 +25,7 @@
     "@ifc-lite/export": "workspace:^",
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/mutations": "workspace:^",
-    "@ifc-lite/parser": "workspace:^",
-    "@ifc-lite/validate": "workspace:^"
+    "@ifc-lite/parser": "workspace:^"
   },
   "devDependencies": {
     "@ifc-lite/wasm": "workspace:^",

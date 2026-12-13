@@ -15,7 +15,6 @@ import { generateIfcGuid } from '@ifc-lite/encoding';
 import { effectiveReferencers, serializeStepValue } from '@ifc-lite/export';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore, SchemaRegistry } from '@ifc-lite/parser';
-import { conformsText } from '@ifc-lite/validate/runtime';
 import { ownerHistoryRef } from './_emit-helpers.js';
 import type { SpatialAnchorSchema } from './anchor.js';
 import { requireEntityType } from './cost-reference-validation.js';
@@ -37,6 +36,9 @@ const RELATED_SLOT = 6;
 
 const OP = 'addRelConnectsElementsToStore';
 
+/** IfcLabel is STRING(255) from IFC4 on, counted in characters; IFC2X3 leaves it unbounded. */
+const IFC4_LABEL_WIDTH = 255;
+
 /** IfcLabel / IfcText: '#42' or '$' stay text, not a reference or unset. */
 const text = (value: string | undefined) => (value === undefined ? undefined : stepString(value));
 
@@ -53,8 +55,8 @@ export function addRelConnectsElementsToStore(
     throw new Error(`${OP}: anchor schema ${anchor.schema} does not match the ${storeSchema} store`);
   }
   const registry = schemaRegistry(storeSchema, OP);
-  if (storeSchema !== 'IFC2X3' && params.Name !== undefined && !conformsText('STRING', params.Name, 255)) {
-    throw new Error(`${OP}: Name must be an IfcLabel of at most 255 characters`);
+  if (storeSchema !== 'IFC2X3' && params.Name !== undefined && Array.from(params.Name).length > IFC4_LABEL_WIDTH) {
+    throw new Error(`${OP}: Name must be an IfcLabel of at most ${IFC4_LABEL_WIDTH} characters`);
   }
   const ownerHistoryId = anchor.ownerHistoryId;
   if (ownerHistoryId != null) requireEntityType(editor, ownerHistoryId, 'IfcOwnerHistory', 'OwnerHistory', OP);

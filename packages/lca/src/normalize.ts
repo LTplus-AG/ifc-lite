@@ -54,6 +54,22 @@ const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
 const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
 /**
+ * Case joins split a word before folding: a word of 3+ letters into a capital
+ * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
+ * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole). */
+const CAPITAL = /\p{Lu}/u;
+function unglued(text: string): string {
+  return text.replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
+    let from = at;
+    while (from > 0 && CAPITAL.test(s[from - 1])) from--;
+    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
+  });
+}
+
+// Every reader folds after the case split, so they all see the same words.
+const folded = (text: string) => fold(unglued(text));
+
+/**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
  * `sans l'armature` and `without rebar` describe what a material lacks, so
  * they must not count as a match for it. `ohne Kaschierung, EPS 200` keeps
@@ -61,21 +77,9 @@ const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 's
  * purpose: stripping too much loses precision, too little matches what the
  * material lacks.
  */
-/**
- * Case joins split a word before folding: a word of 3+ letters into a capital
- * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
- * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole).
- */
-function unglued(text: string): string {
-  return text.replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
-    let from = at;
-    while (from > 0 && /\p{Lu}/u.test(s[from - 1])) from--;
-    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
-  });
-}
 
 export function affirmed(text: string): string {
-  return fold(unglued(text)).replace(NEGATION, ' ');
+  return folded(text).replace(NEGATION, ' ');
 }
 
 export interface Negated {
@@ -109,7 +113,7 @@ interface Reading extends Negated {
  */
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
-  const pieces = fold(unglued(t)).replace(NEGATION, ',').split(/([^a-z]+)/);
+  const pieces = folded(t).replace(NEGATION, ',').split(/([^a-z]+)/);
   const cancelled = (i: number) => i >= 2 && /^(?:[ \t\u00a0]+|[-\u00ad\u2010-\u2015\u2212])$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
@@ -147,7 +151,7 @@ function headedBy(t: string, w: string): boolean {
 const INFLECTIONS = new Set(['', 'e', 'en', 'n', 's', 'es', 'er', 'ern']);
 
 function read(text: string): Reading {
-  const folded = fold(unglued(text));
+  const flat = folded(text);
   const excluded = new Set<string>();
   const synonyms: string[] = [];
   const swallowed: string[] = [];
@@ -155,16 +159,16 @@ function read(text: string): Reading {
   let open = false;
   let dangling = false;
   let tail = '';
-  for (const match of folded.matchAll(NEGATION)) {
+  for (const match of flat.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
-    open = match.index + match[0].length === folded.length;
+    open = match.index + match[0].length === flat.length;
     // The last keyword or conjunction has no object: carried from the next `:`
     // part when open (`dangling`), lost when a mark closed it (`ohne; Putz`).
     const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
     dangling = open && objectless;
     // From the negation's keyword, so a carried `ohne Farbe noch` keeps its next part negated.
-    if (dangling) tail = trimEndWhile(folded.slice(match.index), nonWord);
+    if (dangling) tail = trimEndWhile(flat.slice(match.index), nonWord);
     if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
@@ -335,13 +339,16 @@ const WHOLE_WORD_MAX = 4;
 // inside compounds (`stahlbeton` in `Leichtstahlbeton`).
 const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
-  .map(([key, terms]) => ({
-    needle: key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key),
-    /** The key when it is one word, which must head a negated compound to count there. */
-    word: spaced(key).includes(' ') ? undefined : spaced(key),
-    terms: terms.flatMap(tokens),
-    implies: IMPLIES[key] ?? [],
-  }));
+  .map(([key, terms]) => {
+    const words = spaced(key);
+    return {
+      needle: key.length <= WHOLE_WORD_MAX ? ` ${words} ` : words,
+      /** The key when it is one word, which must head a negated compound to count there. */
+      word: words.includes(' ') ? undefined : words,
+      terms: terms.flatMap(tokens),
+      implies: IMPLIES[key] ?? [],
+    };
+  });
 
 /** Padded text has a space at both ends, so the head's neighbours always exist. */
 const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';

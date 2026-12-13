@@ -22,7 +22,7 @@ import type { FacetDraft } from '../ops/types.js';
 import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
 import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 import { booleanValues, inferValue } from './value-infer.js';
-import { detectSheetColumns, isNoValue, isPlaceholder, isPunctuation, lookup, markOf, optionalityOf, type MarkReading, type SheetField, type SheetTable } from './sheet-columns.js';
+import { detectSheetColumns, isNoName, isNoValue, isPlaceholder, lookup, markOf, optionalityOf, type MarkReading, type SheetField, type SheetTable } from './sheet-columns.js';
 
 export { detectSheetColumns, findHeaderRow, sheetTableFromGrid, type SheetTable } from './sheet-columns.js';
 
@@ -92,13 +92,13 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
-/**
- * Cells that read as blank: a placeholder (`-`, `?`, `n/a`, `TBD`) in a keyword cell (no IFC entity, predefined
- * type or property set is named `?` or `NA`); in a name or text cell only a no-value mark or bare punctuation, as
- * `NA` may be a name. A value cell reads its marks per value.
- */
+/** Keyword cells blank any placeholder (`-`, `?`, `n/a`, `TBD`): no IFC entity, predefined type or set is named so. */
 const KEYWORD_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'facet', 'system', 'cardinality', 'dataType', 'uri', 'ifcVersion']);
+/** Name and text cells blank only what `isNoName` reads. A value cell reads its marks per value (`valuesOf`). */
 const NAME_FIELDS = new Set<SheetField>(['property', 'specification', 'description', 'instructions']);
+
+/** The values a cell lists, one per line or separated by semicolons. */
+const valuesOf = (cell: Row['cell']): string[] => cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== '');
 
 /** What a specification name gives every specification under it (one per entity). */
 interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
@@ -189,8 +189,8 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   if (uriRow && !uri) notes.push({ ref: cite(uriRow), message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
   const instructions = firstRow('instructions')?.cell('instructions') ?? '';
   const prohibited = optionality === 'prohibited';
-  // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
-  const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
+  // A mark `isNoValue` reads is no value.
+  const listed = g.rows.map((r) => valuesOf(r.cell));
   // One mention per mark, in its first spelling.
   const seen = new Set<string>();
   const key = (v: string): string => v.toLowerCase().replace(/[\s./]+/g, '');
@@ -199,7 +199,10 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
   // Attribute, classification and material values are names and codes: never a range.
   const read = g.facet === 'property' ? base : 'xs:string';
-  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, cells.some((c) => c.length > 1), prohibited || cells.every((c) => c.length !== 1));
+  // A row listing several values names them; with no row giving a single example, no other value is meant.
+  const someList = cells.some((c) => c.length > 1);
+  const exact = prohibited || cells.every((c) => c.length !== 1);
+  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, someList, exact);
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
@@ -256,7 +259,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const cell = (f: SheetField): string => {
       const c = columns[f];
       const text = c === undefined ? '' : (cells[c] ?? '').trim();
-      return (KEYWORD_FIELDS.has(f) && isPlaceholder(text)) || (NAME_FIELDS.has(f) && (isNoValue(text) || isPunctuation(text))) ? '' : text;
+      return (KEYWORD_FIELDS.has(f) && isPlaceholder(text)) || (NAME_FIELDS.has(f) && isNoName(text)) ? '' : text;
     };
     if (cells.every((c) => c.trim() === '')) return;
     const rawEntity = cell('entity');
@@ -321,7 +324,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     // Once per word and reading in each specification, as the other notes about its rows.
     if (rawFacet && !word) note(`facet:${rawFacet}:${facet}`, `facet "${cell('facet')}" not recognised; read as ${facet}`);
     // A row naming only the entity adds the specification and no requirement.
-    if (!rawFacet && !pset && !name && !system && cell('value').split(/[;\n]/).every((v) => !v.trim() || isNoValue(v.trim()) || isPunctuation(v))) return;
+    if (!rawFacet && !pset && !name && !system && valuesOf(cell).every(isNoName)) return;
     const card = cell('cardinality');
     const mark = markOf(card);
     if (mark) seen[mark] = true;

@@ -106,6 +106,9 @@ export const isNoValue = (cell: string): boolean => /^([-–—]+|[.…]+|_+|n\s
 /** Bare punctuation (`?`, `-/-`, `...`): no name or code. */
 export const isPunctuation = (cell: string): boolean => /^[\s.\-–—_/?…]+$/.test(cell);
 
+/** A name cell that names nothing: a no-value mark or bare punctuation. `NA` may be a name. */
+export const isNoName = (cell: string): boolean => isNoValue(cell) || isPunctuation(cell);
+
 /** A cell that says nothing (`-`, `---`, `...`, `?`, `n/a`, `tbd`): it reads as blank. */
 export const isPlaceholder = (cell: string): boolean => isPunctuation(cell) || /^(n\.?\s*[./]?\s*a\.?|tb[dca])$/i.test(cell);
 

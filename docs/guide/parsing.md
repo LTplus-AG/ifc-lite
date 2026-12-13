@@ -935,7 +935,9 @@ member, they split equally. Width and volume inheritance are independent.
 Widths from a quantity set the journal deletes, or from a duplicate set the
 type merge rejects, do not count.
 Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
-the reader uses `ForProfileSet` and ignores `ForProfileEndSet`.
+the reader reads both `ForProfileSet` and `ForProfileEndSet` and marks the
+association `unresolved` (`complete: false`) because endpoint profile sets
+do not define volume proportions along the taper.
 A single material receives the whole volume.
 
 Check both `complete` and `elementVolume !== null` before using the result

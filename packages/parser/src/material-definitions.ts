@@ -29,6 +29,30 @@ export function decodeConstituentFraction(value: unknown): number | undefined {
     return fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined;
 }
 
+const TAPERING_PROFILE_SET_ENDPOINTS = [[0, 'Start'], [3, 'End']] as const;
+
+/**
+ * Read the legal `IfcMaterialProfileSet` endpoints (`ForProfileSet`, `ForProfileEndSet`)
+ * of an `IfcMaterialProfileSetUsageTapering`. Only a profile set is legal at either
+ * endpoint; invalid or self-referential targets mark `unresolved` instead of recursing.
+ */
+export function readTaperingProfileSetEndpoints(
+    read: MaterialRecordReader,
+    attrs: readonly unknown[],
+): { endpoints: Array<{ position: 'Start' | 'End'; setId: number }>; unresolved: boolean } {
+    const endpoints: Array<{ position: 'Start' | 'End'; setId: number }> = [];
+    let unresolved = false;
+    for (const [slot, position] of TAPERING_PROFILE_SET_ENDPOINTS) {
+        const id = getReference(attrs[slot]);
+        if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') {
+            unresolved = true;
+            continue;
+        }
+        endpoints.push({ position, setId: id });
+    }
+    return { endpoints, unresolved };
+}
+
 /**
  * Resolve a material entity by ID, handling all IFC material types. `visited`
  * guards cyclic *Usage references; `originEntityId` (the calling element/type)
@@ -75,11 +99,11 @@ export function resolveMaterial(
     if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') {
         // Only a set is legal at either endpoint. Never recurse into another
         // usage, even if a malformed file points back at this relationship.
+        const { endpoints, unresolved: endpointUnresolved } = readTaperingProfileSetEndpoints(read, attrs);
+        if (endpointUnresolved) unresolved = true;
         const profiles: MaterialProfileInfo[] = [];
-        for (const [slot, position] of [[0, 'Start'], [3, 'End']] as const) {
-            const id = getReference(attrs[slot]);
-            if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') { unresolved = true; continue; }
-            const set = resolveMaterial(store, read, id, new Set(), originEntityId);
+        for (const { position, setId } of endpoints) {
+            const set = resolveMaterial(store, read, setId, new Set(), originEntityId);
             // An endpoint without profiles is a gap, as the server counts it.
             if (!set?.profiles?.length || set.unresolved) unresolved = true;
             for (const profile of set?.profiles ?? []) profiles.push({ ...profile, position, setName: set?.name });

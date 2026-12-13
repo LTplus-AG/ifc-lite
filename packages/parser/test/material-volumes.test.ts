@@ -356,19 +356,69 @@ ${quantities('#22')}`);
 });
 
 describe('material volume resolution and coverage', () => {
-    it('uses ForProfileSet and ignores the different ForProfileEndSet of a tapered usage', async () => {
-        const store = await parse(`#31=IFCMATERIALPROFILE('Start',$,#11,#39,$,$);
+    it('includes Start and End sets of a tapered usage in usage leaves/index and marks volumes incomplete (#13363 merge review finding 3)', async () => {
+        const store = await parse(`#15=IFCBEAM('beam',$,'TaperedBeam',$,$,$,$,$,$);
+#31=IFCMATERIALPROFILE('Start',$,#11,#39,$,$);
 #32=IFCMATERIALPROFILE('End',$,#12,#39,$,$);
 #33=IFCMATERIALPROFILESET('Start set',$,(#31),$);
 #34=IFCMATERIALPROFILESET('End set',$,(#32),$);
 #35=IFCMATERIALPROFILESETUSAGETAPERING(#33,$,$,#34,$);
-#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#35);
-#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);`);
-        expect(extractMaterialVolumes(store, 10)).toMatchObject({
-            complete: true, associations: [{ definitionId: 35, unresolved: false,
-                shares: [{ kind: 'profile', memberName: 'Start', materialId: 11, fraction: 1 }] }],
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#15),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#20=IFCELEMENTQUANTITY('q',$,'Qto_BeamBaseQuantities',$,$,(#22));
+#21=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#15),#20);`);
+        expect(extractAllMaterialsOnDemand(store, 15)[0].profiles?.map(p => [p.position, p.setName, p.materialName]))
+            .toEqual([['Start', 'Start set', 'A'], ['End', 'End set', 'B']]);
+        expect(collectMaterialLeaves(store, 35)).toMatchObject([
+            { id: 11, name: 'A', weight: 0.5 },
+            { id: 12, name: 'B', weight: 0.5 },
+        ]);
+        const usage = buildMaterialUsageIndex(store);
+        expect(usage.get(11)?.entries).toEqual([{ entityId: 15, weight: 0.5 }]);
+        expect(usage.get(12)?.entries).toEqual([{ entityId: 15, weight: 0.5 }]);
+
+        // Endpoint profile sets do not define how volume splits along the taper, so volumes report complete: false.
+        expect(extractMaterialVolumes(store, 15)).toMatchObject({
+            elementVolume: 8,
+            complete: false,
+            associations: [{
+                definitionId: 35,
+                unresolved: true,
+                shares: [
+                    expect.objectContaining({ kind: 'profile', index: 0, memberName: 'Start', materialId: 11, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                    expect.objectContaining({ kind: 'profile', index: 1, memberName: 'End', materialId: 12, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                ],
+            }],
         });
-        expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+
+        const sameMaterial = await parse(`#15=IFCBEAM('beam',$,'TaperedBeam',$,$,$,$,$,$);
+#31=IFCMATERIALPROFILE('Start',$,#11,#39,$,$);
+#32=IFCMATERIALPROFILE('End',$,#11,#39,$,$);
+#33=IFCMATERIALPROFILESET('Start set',$,(#31),$);
+#34=IFCMATERIALPROFILESET('End set',$,(#32),$);
+#35=IFCMATERIALPROFILESETUSAGETAPERING(#33,$,$,#34,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#15),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);`);
+        expect(collectMaterialLeaves(sameMaterial, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+        expect(buildMaterialUsageIndex(sameMaterial).get(11)?.entries).toEqual([{ entityId: 15, weight: 1 }]);
+        expect(extractMaterialVolumes(sameMaterial, 15)).toMatchObject({
+            complete: false,
+            associations: [{ definitionId: 35, unresolved: true }],
+        });
+
+        const selfRefEnd = await parse(`#15=IFCBEAM('beam',$,'TaperedBeam',$,$,$,$,$,$);
+#31=IFCMATERIALPROFILE('Start',$,#11,#39,$,$);
+#33=IFCMATERIALPROFILESET('Start set',$,(#31),$);
+#35=IFCMATERIALPROFILESETUSAGETAPERING(#33,$,$,#35,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#15),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);`);
+        expect(collectMaterialLeaves(selfRefEnd, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+        expect(buildMaterialUsageIndex(selfRefEnd).get(11)?.entries).toEqual([{ entityId: 15, weight: 1 }]);
+        expect(extractMaterialVolumes(selfRefEnd, 15)).toMatchObject({
+            complete: false,
+            associations: [{ definitionId: 35, unresolved: true }],
+        });
     });
 
     it('resolves direct member and offset material associations including wrapped normalized ratios', async () => {

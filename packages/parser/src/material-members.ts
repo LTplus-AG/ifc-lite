@@ -4,7 +4,7 @@
 
 import { getInheritanceChain } from './ifc-schema.js';
 import { getReference } from './attribute-helpers.js';
-import { decodeConstituentFraction, isMaterialMemberOf } from './material-definitions.js';
+import { decodeConstituentFraction, isMaterialMemberOf, readTaperingProfileSetEndpoints } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
 
 interface MemberIdentity {
@@ -74,7 +74,6 @@ const FRACTION_EPSILON = 1e-9;
 function usageTarget(typeUpper: string) {
     if (typeUpper === 'IFCMATERIALLAYERSETUSAGE') return 'IFCMATERIALLAYERSET';
     if (typeUpper === 'IFCMATERIALPROFILESETUSAGE') return 'IFCMATERIALPROFILESET';
-    if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') return 'IFCMATERIALPROFILESET';
     return undefined;
 }
 
@@ -128,6 +127,61 @@ function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
     return normalize(rows, mode) && !exhausted;
 }
 
+function decodeLayoutMembers(
+    read: MaterialRecordReader,
+    definition: NonNullable<ReturnType<MaterialRecordReader>>,
+    definitionId: number,
+    layout: Layout,
+    mode: Mode,
+    indexOffset = 0,
+) {
+    const { kind, membersSlot, memberType, materialSlot, nameSlot } = layout;
+    const direct = membersSlot === null;
+    const source = direct ? [definitionId] : definition.attributes[membersSlot];
+    const slots: readonly unknown[] = Array.isArray(source) ? source : [];
+    const members: RawMember[] = [];
+    let needsWidths = false;
+    let unresolved = slots.length === 0;
+    let count = 0;
+    // Keep source positions: a skipped slot must not renumber later members.
+    for (const [index, slot] of slots.entries()) {
+        const ref = getReference(slot);
+        if (ref === undefined) {
+            unresolved = true;
+            continue;
+        }
+        count++;
+        const record = direct ? definition : read(ref);
+        if (kind !== 'list' && (!record || (mode === 'strict' && !isMaterialMemberOf(record.type.toUpperCase(), memberType)))) {
+            unresolved = true;
+            continue;
+        }
+        const fields = record?.attributes ?? [];
+        let materialId = materialSlot === null ? ref : getReference(fields[materialSlot]);
+        let material = materialSlot === null ? record : materialId === undefined ? null : read(materialId);
+        if (materialId !== undefined && material?.type.toUpperCase() !== 'IFCMATERIAL') {
+            unresolved = true;
+            if (mode === 'strict') {
+                materialId = undefined;
+                material = null;
+            }
+        }
+        if (materialId === undefined && kind === 'constituent') unresolved = true;
+        const fraction = kind === 'constituent' ? decodeConstituentFraction(fields[3]) : undefined;
+        if (kind === 'constituent' && fraction === undefined) needsWidths = true;
+        const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
+        // A layer without a usable thickness would silently take a zero share.
+        if (mode === 'strict' && kind === 'layer' && thickness === undefined) unresolved = true;
+        members.push({
+            kind, index: indexOffset + index, materialId: materialId ?? null,
+            memberName: nameSlot === null ? undefined : name(fields[nameSlot]),
+            materialName: name(material?.attributes[0]), category: name(material?.attributes[2]),
+            thickness, fraction,
+        });
+    }
+    return { members, count, needsWidths, unresolved, slotCount: slots.length };
+}
+
 /** Decode only definition data. The same set can serve elements with different units and widths. */
 export function readMaterialDefinition(
     read: MaterialRecordReader, definitionId: number, mode: Mode,
@@ -141,13 +195,33 @@ export function readMaterialDefinition(
         if (!definition) return unavailable;
         const typeUpper = definition.type.toUpperCase();
         const attrs = definition.attributes;
+        if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING'
+            || (mode === 'strict' && isMaterialMemberOf(typeUpper, 'IFCMATERIALPROFILESETUSAGETAPERING'))) {
+            const { endpoints, unresolved: endpointUnresolved } = readTaperingProfileSetEndpoints(read, attrs);
+            const members: RawMember[] = [];
+            let count = 0;
+            let indexOffset = 0;
+            // Strict volumes cannot split a tapered element from endpoint sets alone.
+            let unresolved = mode === 'strict' || endpointUnresolved;
+            for (const { setId } of endpoints) {
+                const setRecord = read(setId);
+                if (!setRecord) {
+                    unresolved = true;
+                    continue;
+                }
+                const part = decodeLayoutMembers(read, setRecord, setId, PROFILE_LAYOUT, mode, indexOffset);
+                members.push(...part.members);
+                count += part.count;
+                indexOffset += part.slotCount;
+                if (part.unresolved || part.members.length === 0) unresolved = true;
+            }
+            return { mode, members, count, needsWidths: false, unresolved };
+        }
         // Both modes dispatch the same usage kinds. Strict reads also admit schema subtypes.
         const expected = usageTarget(typeUpper) ?? (mode === 'strict'
             ? getInheritanceChain(typeUpper).map(type => usageTarget(type.toUpperCase())).find(Boolean)
             : undefined);
         if (expected) {
-            // Tapering uses ForProfileSet. ForProfileEndSet describes the other
-            // end of the same element and must not contribute a second set.
             const next = getReference(attrs[0]);
             if (next === undefined) return unavailable;
             // ForLayerSet and ForProfileSet must name a set, never a bare material.
@@ -166,50 +240,7 @@ export function readMaterialDefinition(
             }] };
         }
 
-        const { kind, membersSlot, memberType, materialSlot, nameSlot } = layout;
-        const direct = membersSlot === null;
-        const source = direct ? [id] : attrs[membersSlot];
-        const slots: readonly unknown[] = Array.isArray(source) ? source : [];
-        const members: RawMember[] = [];
-        let needsWidths = false;
-        let unresolved = slots.length === 0;
-        let count = 0;
-        // Keep source positions: a skipped slot must not renumber later members.
-        for (const [index, slot] of slots.entries()) {
-            const ref = getReference(slot);
-            if (ref === undefined) {
-                unresolved = true;
-                continue;
-            }
-            count++;
-            const record = direct ? definition : read(ref);
-            if (kind !== 'list' && (!record || (mode === 'strict' && !isMaterialMemberOf(record.type.toUpperCase(), memberType)))) {
-                unresolved = true;
-                continue;
-            }
-            const fields = record?.attributes ?? [];
-            let materialId = materialSlot === null ? ref : getReference(fields[materialSlot]);
-            let material = materialSlot === null ? record : materialId === undefined ? null : read(materialId);
-            if (materialId !== undefined && material?.type.toUpperCase() !== 'IFCMATERIAL') {
-                unresolved = true;
-                if (mode === 'strict') {
-                    materialId = undefined;
-                    material = null;
-                }
-            }
-            if (materialId === undefined && kind === 'constituent') unresolved = true;
-            const fraction = kind === 'constituent' ? decodeConstituentFraction(fields[3]) : undefined;
-            if (kind === 'constituent' && fraction === undefined) needsWidths = true;
-            const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
-            // A layer without a usable thickness would silently take a zero share.
-            if (mode === 'strict' && kind === 'layer' && thickness === undefined) unresolved = true;
-            members.push({
-                kind, index, materialId: materialId ?? null,
-                memberName: nameSlot === null ? undefined : name(fields[nameSlot]),
-                materialName: name(material?.attributes[0]), category: name(material?.attributes[2]),
-                thickness, fraction,
-            });
-        }
+        const { members, count, needsWidths, unresolved } = decodeLayoutMembers(read, definition, id, layout, mode);
         return { mode, members, count, needsWidths, unresolved };
     }
     return unavailable;

@@ -204,7 +204,8 @@ function widthCollector(units: ProjectUnits | null) {
 const hasWidth = (slots?: readonly WidthSlot[]) => !!slots?.some(value => value !== undefined);
 
 /** Each association independently apportions the full element volume.
- * IfcMaterialProfileSetUsageTapering uses ForProfileSet and ignores ForProfileEndSet. */
+ * IfcMaterialProfileSetUsageTapering reads both ForProfileSet and ForProfileEndSet and
+ * marks the association unresolved (complete: false) rather than guessing taper proportions. */
 export function extractMaterialVolumes(
     store: IfcDataStore, entityId: number, view?: MaterialReadView | null,
 ): ElementMaterialVolumes {

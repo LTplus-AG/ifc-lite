@@ -195,9 +195,12 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
     OUTPUTFORMAT: 'geojson',
     COUNT: String(MAX_FEATURES),
   })}`;
-  const body = await http.getJson<{ features?: Array<WfsFeature | null>; numberMatched?: unknown } | null>(url, { signal });
+  const body = await http.getJson<{ features?: Array<WfsFeature | null>; numberMatched?: unknown; crs?: { properties?: { name?: unknown } } | null } | null>(url, { signal });
   const features = body?.features;
   if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);
+  // GeoJSON names its CRS as `urn:ogc:def:crs:EPSG::2056`; a different one would make every point test wrong.
+  const crs = body?.crs?.properties?.name;
+  if (crs !== undefined && !/(?:^|\D)2056$/.test(String(crs))) throw new Error(`${typeName}: the WFS answered in ${String(crs)}, not EPSG:2056 (${url})`);
   const matched = num(body?.numberMatched);
   if (matched !== undefined && matched > features.length) {
     throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);

@@ -171,8 +171,8 @@ and returns every zone and noise sensitivity level whose polygon contains the
 point: code, name, cantonal type, legal status, and the limits the
 municipality recorded. The cadastre also stores 0 where a zone sets no value,
 so 0 means "0 or not set". Features it cannot test against the point are
-counted in `untestedFeatures`, and a truncated WFS answer throws. This is
-cadastre content, not a legally binding extract.
+counted in `untestedFeatures`. A truncated WFS answer throws, and so does one
+in another CRS. This is cadastre content, not a legally binding extract.
 
 ## Licence and attribution
 

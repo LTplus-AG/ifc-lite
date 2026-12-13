@@ -58,12 +58,49 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.crs).toBe('EPSG:2056');
   });
 
+  it('maps every recorded limit to its own field', async () => {
+    const fields = ['vollgeschosse_max', 'dachgeschosse_max', 'untergeschosse_max', 'attikageschosse', 'ausnuetzungsziffer_max', 'ueberbauungsziffer_max', 'baumassenziffer_max', 'freiflaechenziffer_min', 'gruenflaechenziffer_min', 'gebaeudehoehe_max', 'gesamthoehe', 'firsthoehe_max', 'fassadenhoehe', 'wohnanteil_min', 'wohnanteil_max'];
+    const zone = { properties: Object.fromEntries(fields.map((f, i) => [f, i + 1])), geometry: square(X, Y, 5) };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [zone] }));
+    expect((await zoningAt(m.fetch, X, Y)).zones[0].limits).toEqual({
+      maxFullStoreys: 1,
+      maxAtticStoreys: 2,
+      maxBasementStoreys: 3,
+      setBackStoreys: 4,
+      maxFloorAreaRatioPercent: 5,
+      maxSiteCoveragePercent: 6,
+      maxBuildingVolumeRatio: 7,
+      minOpenSpacePercent: 8,
+      minGreenSpacePercent: 9,
+      maxBuildingHeight: 10,
+      totalHeight: 11,
+      maxRidgeHeight: 12,
+      facadeHeight: 13,
+      minResidentialSharePercent: 14,
+      maxResidentialSharePercent: 15,
+    });
+  });
+
+  it('throws when the WFS answers in another CRS instead of testing its coordinates', async () => {
+    const m = mockFetch(wfs({ ...ZONES, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::21781' } } }));
+    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/EPSG::21781, not EPSG:2056/);
+  });
+
+  it('sends nothing when the caller has already aborted', async () => {
+    const m = mockFetch(wfs(ZONES));
+    const signal = AbortSignal.abort();
+    const geo = createSwissGeodata({ fetch: m.fetch, sleep: async () => {}, random: () => 0 });
+    await expect(geo.zurichZoningAtPoint(X, Y, { signal })).rejects.toThrow();
+    expect(m.calls).toHaveLength(0);
+  });
+
   it('sends a WFS 2.0 GeoJSON GetFeature in EPSG:2056, easting first, for both layers', async () => {
     const m = mockFetch(wfs(ZONES));
     const r = await zoningAt(m.fetch, X, Y);
     expect(m.calls.map((u) => u.searchParams.get('TYPENAMES')).sort()).toEqual(['ms:laermempfindlichkeitsstufen', 'ms:nutzungsplanung']);
     for (const u of m.calls) {
       expect(u.origin + u.pathname).toBe('https://maps.zh.ch/wfs/OerebKatasterZHWFS');
+      expect([u.searchParams.get('SERVICE'), u.searchParams.get('REQUEST')]).toEqual(['WFS', 'GetFeature']);
       expect([u.searchParams.get('VERSION'), u.searchParams.get('OUTPUTFORMAT'), u.searchParams.get('SRSNAME')]).toEqual(['2.0.0', 'geojson', 'EPSG:2056']);
       expect(u.searchParams.get('BBOX')).toBe(`${X - 0.5},${Y - 0.5},${X + 0.5},${Y + 0.5},EPSG:2056`);
       expect(u.searchParams.get('COUNT')).toBe('100');
@@ -83,7 +120,8 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('keeps both zones for a point on their shared boundary, and reads MultiPolygons', async () => {
-    const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates: [square(X - 5, Y, 5).coordinates] } };
+    // The hit is in the MultiPolygon's second member.
+    const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates: [square(X - 50, Y, 5).coordinates, square(X - 5, Y, 5).coordinates] } };
     const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
     const m = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
     const r = await zoningAt(m.fetch, X, Y);

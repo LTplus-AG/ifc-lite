@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { StepExporter } from '@ifc-lite/export';
-import { iterateEffectiveEntityIds, MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
 import {
@@ -85,6 +85,21 @@ function appearance(store: IfcDataStore, materialId: number) {
 }
 
 describe('setMaterialColorInStore', () => {
+  it.each(['existing', 'created'])('#13360 review 1 restores the %s material colour from a snapshot', async kind => {
+    const { store, view, editor } = await fixture('IFC4', "#40=IFCMATERIAL('Paint',$,$);");
+    const id = kind === 'existing' ? 40 : addMaterialToStore(editor,
+      { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 },
+      { Name: 'Paint', Color: '#0f0' }, { representationContextId: 7 }).materialId;
+    if (kind === 'existing') setMaterialColorInStore(editor, store, id, '#0f0');
+    const options = { sourceContentHash: `sha256:${'0'.repeat(64)}` };
+    const restored = new MutablePropertyView(null, 'model');
+    restoreOverlay(restored, snapshotOverlay(view, options), options);
+    const { content } = new StepExporter(store, restored).export({ schema: 'IFC4', applyMutations: true });
+    const { surface, rgb } = appearance((await open(content)).store, id);
+    expect(surface[0]).toBe('Paint');
+    expect(rgb).toEqual([0, 1, 0]);
+  });
+
   for (const schema of ['IFC2X3', 'IFC4'] as const) {
     it(`${schema} replaces the shared surface twice without changing Tile or the curve`, async () => {
       const { editor, store, save } = await fixture(schema);

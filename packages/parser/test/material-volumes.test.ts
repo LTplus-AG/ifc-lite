@@ -460,21 +460,23 @@ ${quantities('#22')}`);
         expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
     });
 
-    it('rejects out-of-range constituent fractions as absent (#13363 merge review finding 1)', async () => {
+    it('rejects out-of-range constituent fractions as absent in panel/usage and unresolved in strict volumes (#13363 merge review finding 1)', async () => {
         const store = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,IFCNORMALISEDRATIOMEASURE(1.5),$);
 #41=IFCMATERIALCONSTITUENT('Second',$,#12,$,$);
 #50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
 #51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
 ${quantities('#22')}`);
-        expect(extractAllMaterialsOnDemand(store, 10)[0].constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        const panel = extractAllMaterialsOnDemand(store, 10)[0];
+        expect(panel.unresolved).toBeUndefined();
+        expect(panel.constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
         const result = extractMaterialVolumes(store, 10);
         expect(result).toMatchObject({
             elementVolume: 8,
-            complete: true,
+            complete: false,
             associations: [{
                 definitionId: 50,
-                unresolved: false,
+                unresolved: true,
                 shares: [
                     expect.objectContaining({ materialId: 11, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
                     expect.objectContaining({ materialId: 12, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
@@ -489,17 +491,20 @@ ${quantities('#22')}`);
 #51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
 ${quantities('#22')}`);
-        expect(extractAllMaterialsOnDemand(bareOutOfRange, 10)[0].constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        const barePanel = extractAllMaterialsOnDemand(bareOutOfRange, 10)[0];
+        expect(barePanel.unresolved).toBeUndefined();
+        expect(barePanel.constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
         expect(extractMaterialVolumes(bareOutOfRange, 10)).toMatchObject({
-            complete: true,
+            complete: false,
             associations: [{
-                unresolved: false,
+                unresolved: true,
                 shares: [
                     expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
                     expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
                 ],
             }],
         });
+        expect(collectMaterialLeaves(bareOutOfRange, 50).map(l => [l.id, l.weight])).toEqual([[11, 0.5], [12, 0.5]]);
 
         const bounds = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,IFCNORMALISEDRATIOMEASURE(0.),$);
 #41=IFCMATERIALCONSTITUENT('Second',$,#12,IFCNORMALISEDRATIOMEASURE(1.),$);
@@ -517,6 +522,63 @@ ${quantities('#22')}`);
                     expect.objectContaining({ fraction: 1, fractionSource: 'fraction', volume: 8 }),
                 ],
             }],
+        });
+    });
+
+    it('marks present invalid constituent fractions unresolved in strict mode while usage and panel treat them as absent (#13363 merge review round 2 finding 1)', async () => {
+        const percentStore = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,70.,$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,30.,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const panelPercent = extractAllMaterialsOnDemand(percentStore, 10)[0];
+        expect(panelPercent.unresolved).toBeUndefined();
+        expect(panelPercent.constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        expect(collectMaterialLeaves(percentStore, 50).map(l => [l.id, l.weight])).toEqual([[11, 0.5], [12, 0.5]]);
+        const result = extractMaterialVolumes(percentStore, 10);
+        expect(result.elementVolume).toBe(8);
+        expect(result.complete).toBe(false);
+        expect(result.associations).toHaveLength(1);
+        expect(result.associations[0]).toMatchObject({
+            definitionId: 50,
+            unresolved: true,
+        });
+        expect(result.associations[0].shares.map(s => [s.materialId, s.fraction, s.fractionSource, s.volume])).toEqual([
+            [11, 0.5, 'equal', 4],
+            [12, 0.5, 'equal', 4],
+        ]);
+
+        const wrappedPercentStore = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,IFCNORMALISEDRATIOMEASURE(70.),$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,IFCNORMALISEDRATIOMEASURE(30.),$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const panelWrapped = extractAllMaterialsOnDemand(wrappedPercentStore, 10)[0];
+        expect(panelWrapped.unresolved).toBeUndefined();
+        expect(panelWrapped.constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        expect(collectMaterialLeaves(wrappedPercentStore, 50).map(l => [l.id, l.weight])).toEqual([[11, 0.5], [12, 0.5]]);
+        expect(extractMaterialVolumes(wrappedPercentStore, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: false,
+            associations: [{ definitionId: 50, unresolved: true }],
+        });
+
+        const nonNumericStore = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,'bad',$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const panelNonNumeric = extractAllMaterialsOnDemand(nonNumericStore, 10)[0];
+        expect(panelNonNumeric.unresolved).toBeUndefined();
+        expect(panelNonNumeric.constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        expect(collectMaterialLeaves(nonNumericStore, 50).map(l => [l.id, l.weight])).toEqual([[11, 0.5], [12, 0.5]]);
+        expect(extractMaterialVolumes(nonNumericStore, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: false,
+            associations: [{ definitionId: 50, unresolved: true }],
         });
     });
 

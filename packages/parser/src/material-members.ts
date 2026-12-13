@@ -161,7 +161,11 @@ function decodeLayoutMembers(
             }
         }
         if (materialId === undefined && kind === 'constituent') unresolved = true;
-        const fraction = kind === 'constituent' ? decodeConstituentFraction(fields[3]) : undefined;
+        const rawFraction = kind === 'constituent' ? fields[3] : undefined;
+        const fraction = kind === 'constituent' ? decodeConstituentFraction(rawFraction) : undefined;
+        // Present invalid fractions (e.g. percent-style 70/30) fail strict resolution
+        // rather than silently switching volumes to an equal or width-based split.
+        if (mode === 'strict' && rawFraction != null && fraction === undefined) unresolved = true;
         if (kind === 'constituent' && fraction === undefined) needsWidths = true;
         const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
         // A layer without a usable thickness would silently take a zero share.

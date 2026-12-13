@@ -322,9 +322,15 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'Polygon', coordinates: [featureRing] }, queryTouchClosing)).toBe(true);
     // An unclosed LineString with the same vertices has no closing segment along x = 0.
     expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: featureRing }, queryTouchClosing)).toBe(false);
-    // An unclosed query ring wraps its last-to-first segment too.
-    const unclosedQuery = { type: 'Polygon' as const, coordinates: [[[-2, 4], [-2, 6], [-5e-7, 5]]] };
-    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[-1, 3], [-1, 5.5]] }, unclosedQuery)).toBe(true);
+    // An unclosed query outer+hole polygon wraps both closing edges (neither endpoint lies inside the area).
+    const unclosedWithHole = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [[0, 0], [10, 0], [10, 10], [0, 10]],
+        [[2, 2], [8, 2], [8, 8], [2, 8]],
+      ],
+    };
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[-1, 5], [5, 5]] }, unclosedWithHole)).toBe(true);
   });
 
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };

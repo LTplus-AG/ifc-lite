@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Rename SourceProject.id to projectId so domain-model type assertions in types.test.ts fail to type-check.",
+  "key": "packages/plugin-api/src/source-model-types.ts",
+  "mutation": "tests/evidence/plugin-api-source-model-types/rename-project-id.oracle.patch",
+  "test": "packages/plugin-api/test/types.test.ts"
+}

@@ -137,13 +137,13 @@ export function readFilterGlobs(workflowText) {
     const declarations = jobDeclarations(jobs, id);
     const blocker = jobBlockers(jobs, declarations, filters, gatingFilters)(id);
     if (!blocker || !blocker(() => false)) return ['**'];
-    const gating = gatingFilters(job.text, id, filters, declarations);
-    if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
-    return gating.flatMap((name) => {
-      const globs = filters.get(name);
-      if (!globs) throw new Error(`${id} is gated on filter ${name}, which test.yml does not define`);
-      return globs;
-    });
+    const gating = [...filters.keys()].filter((name) => !blocker((n) => n === name));
+    const rest = new Set(Object.keys(declarations).filter((k) => declarations[k].needs)
+      .flatMap((k) => gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations) ?? [])
+      .filter((n) => !gating.includes(n)));
+    if (rest.size && !blocker((n) => rest.has(n))) gating.push(...rest);
+    if (!gating.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
+    return gating.flatMap((name) => filters.get(name));
   };
   const perfGlobs = jobGlobs('perf-ratchet');
   const nativeGlobs = jobGlobs('native-instructions');

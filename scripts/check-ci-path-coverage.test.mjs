@@ -200,6 +200,14 @@ test('#13321 only the changes producer can supply paths to the audit, mirror and
   }
   const intersection = workflow('**', true);
   assert.throws(() => readFilterGlobs(intersection), /predicate-quantifier: every/);
+  const multiEvery = workflow('packages/**', true).replace("              - 'docs/**'", "              - '**/*.ts'");
+  assert.throws(() => readFilterGlobs(multiEvery), /Cannot flatten predicate-quantifier: every/);
+  assert.throws(() => ciJobSkipReason(multiEvery, 'perf-ratchet', ['packages/cli/package.json']), /Cannot flatten predicate-quantifier: every/);
+  withTree({ workflow: multiEvery }, (root) => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /Cannot flatten predicate-quantifier: every/);
+  });
   const inline = workflow('**').replace(/        id: filter[\s\S]*?\n  perf-ratchet:/,
     `        id: filter\n        with: {filters: "frontend: ['docs/**']"}\n  perf-ratchet:`);
   assert.throws(() => ciJobSkipReason(inline, 'perf-ratchet', ['src/a']), /paths-filter.*with/);
@@ -1576,13 +1584,24 @@ test('#13321 audit rejects gates that skip on mixed diffs across separate positi
   checkWorkflow(workflow, 1);
 });
 
-test('#13321 readFilterGlobs rejects measurement jobs whose prerequisite is disabled', () => {
-  const workflow = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
-    .replace('  gated:', '  build:\n    if: false\n    runs-on: ubuntu-latest\n  perf-ratchet:')
-    .replace('    needs: changes', '    needs: [changes, build]')
-    .replace("needs.changes.outputs.frontend == 'true'", "always() && needs.build.result != 'skipped'")
+test('#13321 readFilterGlobs derives prerequisite filter globs when measurement job has no own filter', () => {
+  const mk = (perfGuard, buildGuard = "needs.changes.outputs.frontend == 'true'") => WORKFLOW(
+    DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'",
+    DEFAULT_STEPS,
+  ).replace('    needs: changes', '    needs: [changes, build]')
+    .replace("    if: needs.changes.outputs.frontend == 'true'", perfGuard ? `    if: ${perfGuard}` : '    needs-perf: true')
+    .replace('    needs-perf: true\n', '')
+    .replace('  gated:', `  build:\n    needs: changes\n    if: ${buildGuard}\n    runs-on: ubuntu-latest\n  perf-ratchet:`)
     + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
-  assert.throws(() => readFilterGlobs(workflow), /not path-gated/);
+
+  assert.deepEqual(readFilterGlobs(mk(null)).perfGlobs, ['src/**', 'scripts/**', '.github/workflows/**']);
+  assert.deepEqual(readFilterGlobs(mk("needs.changes.outputs.rust == 'true'")).perfGlobs, ['src/**', 'scripts/**', '.github/workflows/**', 'rust/**']);
+  assert.deepEqual(
+    readFilterGlobs(mk("always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.changes.outputs.rust == 'true'")).perfGlobs,
+    ['rust/**'],
+  );
+  assert.throws(() => readFilterGlobs(mk(null, 'false')), /not path-gated/);
+  assert.throws(() => readFilterGlobs(mk("always() && needs.build.result != 'skipped'", 'false')), /not path-gated/);
 });
 
 test('#13321 skipped changes producer does not fold constant outputs to true on PR', () => {

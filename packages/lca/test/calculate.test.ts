@@ -77,6 +77,19 @@ describe('calculate', () => {
     expect(result.datasetVersion).toBe('synthetic-test-1');
   });
 
+  it('reports a negative or non-finite quantity instead of poisoning the totals', () => {
+    const bad: MaterialQuantity[] = [
+      { elementId: 1, materialName: 'Beton', quantities: { m3: Number.NaN } },
+      { elementId: 2, materialName: 'Beton', quantities: { m3: -1 } },
+      { elementId: 3, materialName: 'Beton', quantities: { m3: 1 } },
+    ];
+    const r = calculate(bad, ds, assignments);
+    expect(r.rows.map((x) => x.issue)).toEqual(['invalid-quantity', 'invalid-quantity', undefined]);
+    expect(r.totals.gwp.total).toBeCloseTo(2300 * concrete.impacts.gwp.total);
+    const inf = calculate([bad[2]], ds, new Map([['Beton', { code: '01.002', quantityFactor: Number.POSITIVE_INFINITY }]]));
+    expect(inf.rows[0].issue).toBe('invalid-quantity');
+  });
+
   it('orders materials by GWP, largest first', () => {
     const gwp = result.byMaterial.map((m) => m.impacts.gwp.total);
     expect([...gwp].sort((a, b) => b - a)).toEqual(gwp);

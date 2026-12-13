@@ -173,13 +173,21 @@ export async function matchMaterials(
   const queries = [...typeCounts].map(([name, counts]) => ({ name, ifcType: mostFrequent(counts) }));
   const matches: MaterialMatch[] = new Array(queries.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < queries.length) {
+    // Stop pulling work once any worker failed: the caller already has the rejection.
+    while (!failed && next < queries.length) {
       const i = next++;
-      matches[i] = { materialName: queries[i].name, candidates: await matcher.match(queries[i], dataset, topK) };
+      try {
+        matches[i] = { materialName: queries[i].name, candidates: await matcher.match(queries[i], dataset, topK) };
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queries.length)) }, worker));
+  const workers = Math.min(Math.max(1, Math.floor(concurrency) || 1), Math.max(1, queries.length));
+  await Promise.all(Array.from({ length: workers }, worker));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const best = m.candidates[0];

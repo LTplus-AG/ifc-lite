@@ -40,7 +40,9 @@ export type RowIssue =
   /** The element has no quantity convertible to the declared unit. */
   | 'unit-mismatch'
   /** Conversion needs a single mass from a published range; pass `massRange`. */
-  | 'mass-range';
+  | 'mass-range'
+  /** A negative or non-finite quantity or quantity factor. */
+  | 'invalid-quantity';
 
 export interface LcaRow {
   elementId: number;
@@ -132,7 +134,10 @@ function issueOr(
   if (share.unquantified) return share.unquantified;
   if (!assignment) return 'unassigned';
   if (!material) return 'unknown-code';
-  return toDeclaredUnit(share.quantities, material, options);
+  const converted = toDeclaredUnit(share.quantities, material, options);
+  if (typeof converted !== 'number') return converted;
+  const value = converted * (assignment.quantityFactor ?? 1);
+  return Number.isFinite(value) && value >= 0 ? value : 'invalid-quantity';
 }
 
 function row(
@@ -143,12 +148,11 @@ function row(
 ): LcaRow {
   const out: LcaRow = { elementId: share.elementId, materialName: share.materialName, code: assignment?.code ?? null, quantity: null, impacts: null };
   const material = assignment ? byCode.get(assignment.code) : undefined;
-  const converted = issueOr(share, assignment, material, options);
-  if (typeof converted !== 'number' || !material) {
-    if (typeof converted !== 'number') out.issue = converted;
+  const value = issueOr(share, assignment, material, options);
+  if (typeof value !== 'number' || !material) {
+    if (typeof value !== 'number') out.issue = value;
     return out;
   }
-  const value = converted * (assignment?.quantityFactor ?? 1);
   out.quantity = { value, unit: material.unit };
   out.impacts = mapImpacts((key) => {
     const f = material.impacts[key];

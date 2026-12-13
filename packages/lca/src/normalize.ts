@@ -11,6 +11,7 @@
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 export function fold(text: string): string {
   return text
+    .normalize('NFC')
     .toLowerCase()
     .replace(/ä/g, 'ae')
     .replace(/ö/g, 'oe')

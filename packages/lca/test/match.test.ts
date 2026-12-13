@@ -43,8 +43,9 @@ describe('lexicalMatch', () => {
     expect(top(name, ifcType)).toBe(code);
   });
 
-  it('folds umlauts both ways', () => {
+  it('folds umlauts both ways, precomposed or decomposed', () => {
     expect(top('Dichtungsbahn bituminoes')).toBe('09.003');
+    expect(top('D\u0061\u0308mmung - weich', 'IfcWall')).toBe('10.001');
   });
 
   it('returns nothing for a name with no usable tokens', () => {
@@ -105,5 +106,20 @@ describe('matchMaterials', () => {
     const { matches } = await matchMaterials(many, ds, { matcher, concurrency: 2 });
     expect(matches.map((m) => m.materialName)).toEqual(names);
     expect(peak).toBe(2);
+  });
+
+  it('stops calling the matcher after the first failure and tolerates a non-numeric concurrency', async () => {
+    const many: MaterialQuantity[] = ['A', 'B', 'C', 'D'].map((n, i) => ({ elementId: i, materialName: n, quantities: { m3: 1 } }));
+    const called: string[] = [];
+    const failing: Matcher = {
+      match: (q) => {
+        called.push(q.name);
+        return Promise.reject(new Error('429'));
+      },
+    };
+    await expect(matchMaterials(many, ds, { matcher: failing, concurrency: 1 })).rejects.toThrow('429');
+    expect(called).toEqual(['A']);
+    const { matches } = await matchMaterials(many, ds, { concurrency: Number.NaN });
+    expect(matches).toHaveLength(4);
   });
 });

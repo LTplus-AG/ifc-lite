@@ -8,6 +8,7 @@ import { synthetic } from './helpers.js';
 
 const wall: ElementVolumesInput = {
   entityId: 10,
+  elementVolume: 3.5,
   complete: true,
   associations: [
     { unresolved: false, shares: [{ materialName: 'Beton', volume: 2 }, { materialName: 'Daemmung', volume: 1 }, { materialName: 'Beton', volume: 0.5 }] },
@@ -26,17 +27,25 @@ describe('sharesFromVolumes', () => {
     ]);
   });
 
-  it('turns incomplete stores, unresolved associations and missing volumes into gaps, not zeros', () => {
+  it('turns incomplete stores, unresolved or missing materials and missing volumes into gaps, not zeros', () => {
     const shares = sharesFromVolumes([
-      { entityId: 1, complete: false, associations: [] },
-      { entityId: 2, complete: true, associations: [{ unresolved: true, shares: [] }] },
-      { entityId: 3, complete: true, associations: [{ unresolved: false, shares: [{ materialName: 'Beton', volume: null }] }] },
-      { entityId: 4, complete: true, associations: [] },
+      { entityId: 1, elementVolume: 1, complete: false, associations: [] },
+      { entityId: 2, elementVolume: 1, complete: true, associations: [{ unresolved: true, shares: [] }] },
+      { entityId: 3, elementVolume: null, complete: true, associations: [{ unresolved: false, shares: [{ materialName: 'Beton', volume: null }] }] },
+      { entityId: 4, elementVolume: 2, complete: true, associations: [] },
+      { entityId: 5, elementVolume: null, complete: true, associations: [] },
     ]);
-    expect(shares.map((s) => [s.elementId, s.unquantified])).toEqual([[1, 'incomplete'], [2, 'unresolved'], [3, 'no-quantity']]);
+    expect(shares.map((s) => [s.elementId, s.materialName, s.unquantified])).toEqual([
+      [1, null, 'incomplete'],
+      [2, null, 'unresolved'],
+      [3, 'Beton', 'no-quantity'],
+      [4, null, undefined],
+      [5, null, 'no-quantity'],
+    ]);
 
     const result = calculate(shares, synthetic(), new Map<string, Assignment>([['Beton', { code: '01.002' }]]));
-    expect(result.incompleteRows).toBe(3);
+    expect(result.rows.map((r) => r.issue)).toEqual(['incomplete', 'unresolved', 'no-quantity', 'unassigned', 'no-quantity']);
+    expect(result.incompleteRows).toBe(5);
     expect(result.totals.gwp.total).toBe(0);
     expect(result.rows.every((r) => r.impacts === null)).toBe(true);
   });

@@ -5,7 +5,10 @@ KBOB factors, with what-if overrides. Headless and IFC-free at its core; the
 caller supplies material shares (one row per element and material layer).
 
 ```ts
-import { calculate, lcadataSource, matchMaterials, applyOverrides } from '@ifc-lite/lca';
+import { calculate, lcadataSource, matchMaterials, applyOverrides, type MaterialQuantity } from '@ifc-lite/lca';
+
+declare const shares: MaterialQuantity[]; // one row per element and material layer
+declare const proxyUrl: string; // keeps the lcadata.ch key out of browser code
 
 const dataset = await lcadataSource({ version: '2009-1-2022-v8.02', baseUrl: proxyUrl }).load();
 const { matches, assignments } = await matchMaterials(shares, dataset);

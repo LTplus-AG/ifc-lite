@@ -26,7 +26,13 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       const response = await fetch(url, { headers, signal });
       if (!response.ok) throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
-      const dataset = parseDataset(await response.json());
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (err) {
+        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const dataset = parseDataset(body);
       if (version !== 'latest' && dataset.version !== version) {
         throw new DatasetError(`asked lcadata.ch for '${version}', got '${dataset.version}'`);
       }

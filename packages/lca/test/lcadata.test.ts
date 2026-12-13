@@ -33,6 +33,9 @@ describe('lcadataSource', () => {
   it('surfaces HTTP errors and invalid bodies as DatasetError', async () => {
     await expect(lcadataSource({ fetch: fakeFetch(403, { error: 'Invalid API key' }).fetch }).load()).rejects.toThrow(/answered 403/);
     await expect(lcadataSource({ fetch: fakeFetch(200, { schema: 'other' }).fetch }).load()).rejects.toBeInstanceOf(DatasetError);
+    const html: typeof fetch = () => Promise.resolve(new Response('<html>proxy error</html>', { status: 200 }));
+    await expect(lcadataSource({ fetch: html }).load()).rejects.toThrow(/not JSON/);
+    await expect(lcadataSource({ fetch: html }).load()).rejects.toBeInstanceOf(DatasetError);
   });
 
   it('sends no Authorization header without a key', async () => {

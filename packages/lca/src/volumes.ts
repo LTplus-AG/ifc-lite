@@ -5,9 +5,9 @@
 /**
  * Turn per-element material volumes into {@link MaterialQuantity} shares.
  *
- * The input is the subset of `@ifc-lite/parser`'s `ElementMaterialVolumes`
- * that LCA reads, declared structurally so this package stays IFC-free: pass
- * `extractMaterialVolumes(store, id)` results straight in.
+ * The input is the subset of the per-element material-volume shape agreed for
+ * `@ifc-lite/parser` (`extractMaterialVolumes`, in progress), declared
+ * structurally so this package stays IFC-free.
  */
 
 import type { MaterialQuantity } from './calculate.js';
@@ -20,6 +20,8 @@ export interface VolumeShareInput {
 
 export interface ElementVolumesInput {
   entityId: number;
+  /** m3. Carried onto the unnamed share of an element with no material. */
+  elementVolume: number | null;
   associations: ReadonlyArray<{ shares: readonly VolumeShareInput[]; unresolved: boolean }>;
   /** `false` when the store cannot resolve material membership (server-parsed). */
   complete: boolean;
@@ -46,7 +48,15 @@ export function sharesFromVolumes(
       out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
       continue;
     }
-    if (!first) continue;
+    if (!first) {
+      // No material at all: keep the element visible as an unassigned share.
+      out.push(
+        el.elementVolume === null
+          ? { ...base, materialName: null, quantities: {}, unquantified: 'no-quantity' }
+          : { ...base, materialName: null, quantities: { m3: el.elementVolume } },
+      );
+      continue;
+    }
     for (const share of first.shares) {
       const materialName = share.materialName ?? null;
       out.push(

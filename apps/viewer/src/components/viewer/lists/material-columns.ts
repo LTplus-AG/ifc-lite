@@ -5,6 +5,19 @@
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 
+// Imported IDs are arbitrary. Mode changes and picker chips must agree on
+// which material field owns an ID before a toggle can remove that column.
+export function createMaterialIdResolver(columns: readonly ColumnDefinition[], occupied: ReadonlySet<string>) {
+  const byField = new Map(columns.filter(c => c.source === 'material').map(c => [c.propertyName, c.id]));
+  return (defaultId: string, propertyName: string): string => {
+    const existing = byField.get(propertyName);
+    if (existing !== undefined) return existing;
+    let id = defaultId;
+    for (let suffix = 2; occupied.has(id); suffix++) id = `${defaultId}-${suffix}`;
+    return id;
+  };
+}
+
 export function canSumMaterialColumn(column: ColumnDefinition): boolean {
   return column.source === 'material' && ['LayerThickness', 'LayerIndex', 'Fraction'].includes(column.propertyName);
 }

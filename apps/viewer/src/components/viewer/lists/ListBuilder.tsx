@@ -38,7 +38,7 @@ import { collectScopeTypes } from '@/lib/lists/scope-types';
 import { rebuildGrouping } from './list-table-utils';
 import { GroupingBody } from './ListGroupingBody';
 import { CapturedScopeControl } from '../result/CapturedScopeControl';
-import { canSumMaterialColumn, materialColumns } from './material-columns';
+import { canSumMaterialColumn, createMaterialIdResolver, materialColumns } from './material-columns';
 import { Section, Chip } from './ListBuilder.parts';
 import { ListModelTagScopeEditor } from './ListModelTagScopeEditor';
 import { FilterGroupEditor, type FilterGroupEditorState } from '../FilterGroupEditor';
@@ -186,6 +186,8 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
     });
   }, []);
 
+  const selectedColumnIds = useMemo(() => new Set(columns.map(c => c.id)), [columns]);
+  const materialId = createMaterialIdResolver(columns, selectedColumnIds);
   const layerColumns = materialColumns(materialLayers === 'components', t);
   const toggleLayers = (mode: true | 'components') => {
     const next = materialLayers === mode ? false : mode;
@@ -197,10 +199,10 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
       else setColumns(prev => prev.map(c => c.id === col.id ? { ...c, label: replacement.label } : c));
     }
     if (next && !columns.some(col => col.source === 'material' && col.propertyName === 'Material')) {
-      addColumn({ id: 'col-material', source: 'material', propertyName: 'Material', label: t('lists.builder.layerMaterial') });
+      addColumn({ id: materialId('col-material', 'Material'), source: 'material', propertyName: 'Material', label: t('lists.builder.layerMaterial') });
     }
     for (const field of fields) {
-      if (!columns.some(col => col.source === 'material' && col.propertyName === field.propertyName)) addColumn(field);
+      addColumn({ ...field, id: materialId(field.id, field.propertyName) });
     }
     setMaterialLayers(next);
   };
@@ -271,8 +273,8 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
 
   const buildDefinition = useCallback((): ListDefinition => {
     const validGroupIds = groupByColumnIds.filter(id => columns.some(c => c.id === id));
-    const sumCols = columns.filter(c => sumColumnIds.has(c.id)
-      && (!materialLayers || canSumMaterialColumn(c))).map(c => c.id);
+    // Parent measures are blank on expanded rows, but retain their saved settings.
+    const sumCols = columns.filter(c => sumColumnIds.has(c.id)).map(c => c.id);
     // Keep grouping when there's a valid group column OR any sum column — sums
     // alone still produce grand totals, and may have been set from the table.
     // The Builder form has no `view` control of its own (that toggle lives on
@@ -301,7 +303,6 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
   const handleSave = useCallback(() => onSave(buildDefinition()), [buildDefinition, onSave]);
   const handleRun = useCallback(() => onExecute(buildDefinition()), [buildDefinition, onExecute]);
 
-  const selectedColumnIds = useMemo(() => new Set(columns.map(c => c.id)), [columns]);
   const totalSelectedEntities = useMemo(() => {
     let count = 0;
     for (const type of selectedTypes) count += typeCounts.get(type) ?? 0;
@@ -411,7 +412,7 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
               zoneSets={zoneSets}
               layerColumns={materialLayers ? layerColumns : []}
               selectedIds={selectedColumnIds}
-              materialIds={new Map(columns.filter(c => c.source === 'material').map(c => [c.propertyName, c.id]))}
+              materialId={materialId}
               onAdd={addColumn}
               onToggle={toggleColumn}
               isDuplicate={isDuplicateColumn}
@@ -582,13 +583,13 @@ interface ColumnPickerProps {
    *  set, so "Zone: Sections" is as reachable as Material / Storey. */
   zoneSets: ZoneSet[];
   selectedIds: Set<string>;
-  materialIds: ReadonlyMap<string, string>;
+  materialId: ReturnType<typeof createMaterialIdResolver>;
   onAdd: (col: ColumnDefinition) => void;
   onToggle: (col: ColumnDefinition) => void;
   isDuplicate: (draft: ColumnDraft, excludeId?: string) => boolean;
 }
 
-function ColumnPicker({ layerColumns, discovered, zoneSets, selectedIds, materialIds, onAdd, onToggle, isDuplicate }: ColumnPickerProps) {
+function ColumnPicker({ layerColumns, discovered, zoneSets, selectedIds, materialId, onAdd, onToggle, isDuplicate }: ColumnPickerProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggleSection = (id: string) =>
     setExpanded(prev => {
@@ -615,11 +616,11 @@ function ColumnPicker({ layerColumns, discovered, zoneSets, selectedIds, materia
       {/* Quick-add grid of the first-class columns */}
       <div className="flex flex-wrap gap-1.5">
         {[...COMMON_COLUMNS, ...layerColumns, ...dynamicColumns].map(({ id: defaultId, source, psetName, propertyName, label }) => {
-          const id = source === 'material' ? materialIds.get(propertyName) ?? defaultId : defaultId;
+          const id = source === 'material' ? materialId(defaultId, propertyName) : defaultId;
           const selected = selectedIds.has(id);
           return (
             <Chip
-              key={id}
+              key={defaultId}
               selected={selected}
               onClick={() => onToggle({ id, source, psetName, propertyName, label })}
             >

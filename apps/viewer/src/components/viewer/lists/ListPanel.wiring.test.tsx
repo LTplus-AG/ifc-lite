@@ -199,6 +199,43 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.deepEqual(saved.grouping?.sumColumnIds, ['LayerIndex', 'Fraction', 'LayerThickness']);
   });
 
+  for (const [id, mode, label, field] of [
+    ['layer-thickness', 'layer', 'Thickness', 'LayerThickness'],
+    ['component-fraction', 'component', 'Fraction', 'Fraction'],
+  ] as const) {
+    it(`keeps the imported quantity, grouping and sum when toggling ${label} over an occupied ID`, () => {
+      const imported = {
+        id, source: 'quantity' as const, psetName: 'Qto_WallBaseQuantities', propertyName: 'NetVolume', label: 'Imported volume',
+      };
+      const definition: ListDefinition = {
+        ...definitionWithNoMatch(), columns: [{ ...imported }],
+        grouping: { columnId: id, columnIds: [id], sumColumnIds: [id] },
+      };
+      seedStore([definition]);
+      useViewerStore.setState({ pendingListDraft: definition });
+      const container = render(<ListPanel />);
+      const button = (text: string) => {
+        const match = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+        assert.ok(match, text);
+        return match;
+      };
+      click(button(`One row per material ${mode}`));
+      // Enabling the mode adds the field. Remove it, add it again, then leave it off.
+      for (const selected of [true, false, true]) {
+        const chip = button(label);
+        assert.equal(chip.getAttribute('aria-pressed'), String(selected));
+        click(chip);
+      }
+      assert.equal(button(label).getAttribute('aria-pressed'), 'false');
+      click(button('Save'));
+      const saved = useViewerStore.getState().listDefinitions[0];
+      assert.equal(saved.materialLayers, mode === 'layer' ? true : 'components');
+      assert.deepEqual(saved.columns.filter(column => column.id === id), [imported]);
+      assert.ok(!saved.columns.some(column => column.source === 'material' && column.propertyName === field));
+      assert.deepEqual(saved.grouping, { columnId: id, columnIds: [id], sumColumnIds: [id] });
+    });
+  }
+
   it('toggles an imported thickness by field and clears its original sum without duplicating it', () => {
     const definition: ListDefinition = {
       ...definitionWithNoMatch(), materialLayers: true,
@@ -206,7 +243,7 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
         { id: 'parent', source: 'attribute', propertyName: 'Name' },
         { id: 'imported', source: 'material', propertyName: 'LayerThickness', label: 'Depth' },
       ],
-      grouping: { columnId: 'parent', sumColumnIds: ['imported'] },
+      grouping: { columnId: 'parent', columnIds: ['parent', 'imported'], sumColumnIds: ['imported'] },
     };
     seedStore([definition]);
     useViewerStore.setState({ pendingListDraft: definition });
@@ -221,7 +258,7 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     click(save);
     const saved = useViewerStore.getState().listDefinitions[0];
     assert.deepEqual(saved.columns.map(col => col.id), ['parent']);
-    assert.deepEqual(saved.grouping?.sumColumnIds, []);
+    assert.deepEqual(saved.grouping, { columnId: 'parent', columnIds: ['parent'], sumColumnIds: [] });
   });
 
   it('numbers workbook sheets in selection order and closes without changing the active list', () => {

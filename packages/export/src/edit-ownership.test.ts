@@ -318,3 +318,29 @@ it('#13360 code review round 8 finding 1 keeps authored refs when a positional o
   expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(rep)).toContain(item);
 });
+
+it('#13360 code review round 8 finding 3 serializes fallback overrides against the authored slot token', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const target = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
+
+  const clean = editor.addEntity('IfcStyledItem', ['abc', [`#${style}`], null]).expressId;
+  editor.setAttribute(clean, 'Item', `#${target}`);
+  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`'#${target}'`);
+  expect(effectiveReferencers(store, view)(target)).not.toContain(clean);
+
+  const broken = editor.addEntity('IfcStyledItem', ['abc', [`#${style}`], '.0.']).expressId;
+  editor.setAttribute(broken, 'Item', `#${target}`);
+  expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(target)).toContain(broken);
+  expect(effectiveReferencers(store, view)(target)).not.toContain(broken);
+
+  const retyped = editor.addEntity('IfcSurfaceStyleShading', ['abc', '.0.']).expressId;
+  editor.setEntityType(retyped, 'IfcSurfaceStyleRendering');
+  editor.setAttribute(retyped, 'SurfaceColour', `#${target}`);
+  expect(() => effectiveCreatedRecord(view, retyped, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).not.toContain(retyped);
+});

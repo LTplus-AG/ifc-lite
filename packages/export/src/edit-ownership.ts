@@ -4,7 +4,7 @@
 
 import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
-import { getRealTypedSlots } from './attribute-real-slots.js';
+import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 import { authoredEntityRefs } from './effective-index.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
@@ -122,6 +122,18 @@ function fallbackCreatedReferences(
   const retyped = effectiveType.toUpperCase() !== row.type.toUpperCase();
   const attrNames = (named && named.length > 0) || retyped ? getAttributeNamesAcrossSchemas(effectiveType) : null;
   const coveredSlots = new Set<number>();
+  const sourceNames = retyped ? getAttributeNamesAcrossSchemas(row.type) : [];
+  const byName = sourceNames.length > 0 && !!attrNames?.length;
+  const authoredToken = (targetIndex: number): string => {
+    const sourceIndex = byName ? sourceNames.indexOf(attrNames![targetIndex] ?? '') : targetIndex;
+    if (sourceIndex < 0 || sourceIndex >= row.attributes.length) return '$';
+    try {
+      return serializeAttributeSlot(row.type, sourceIndex, row.attributes[sourceIndex], schema);
+    } catch {
+      // swallow-ok: an unwritable authored slot carries no usable current token; fall back to '$'
+      return '$';
+    }
+  };
   // An override that cannot serialize is checked on its authored value; if that misses, membership stays undecided.
   const mentionsId = (
     index: number,
@@ -144,19 +156,17 @@ function fallbackCreatedReferences(
   if (positional) {
     for (const [index, value] of positional) {
       if (index < 0) continue;
-      if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value)) return true;
+      if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
     }
   }
   if (named && attrNames) {
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || positional?.has(index)) continue;
-      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
     }
   }
   // A retyped row's authored slots map to the new type by attribute name; slots an override already decided are skipped.
-  const sourceNames = retyped ? getAttributeNamesAcrossSchemas(row.type) : [];
-  const byName = sourceNames.length > 0 && !!attrNames?.length;
   for (let i = 0; i < row.attributes.length; i++) {
     const target = byName ? attrNames!.indexOf(sourceNames[i] ?? '') : i;
     if (target < 0 || coveredSlots.has(target)) continue;

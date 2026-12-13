@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { QuantityType } from '@ifc-lite/data';
+import { edgeSurvives, QuantityType, relationshipTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
@@ -11,7 +11,10 @@ import { readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
-import { resolveOwningIfcProjectId } from './owning-project.js';
+import { effectiveRelationshipEdges } from './effective-relationship-overlay.js';
+import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
+import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
+import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits, ProjectUnits } from './project-units.js';
 import { quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
 
@@ -50,6 +53,7 @@ interface VolumeCache {
     source: IfcDataStore['source'];
     revision: number | undefined;
     units: Map<number | undefined, ProjectUnits | null>;
+    ownership?: RelatedLookup;
     definitions: Map<number, MaterialDefinition>;
     typeQuantities: SourceTypeQuantityCache;
     read?: MaterialRecordReader;
@@ -70,8 +74,38 @@ function volumeCache(store: IfcDataStore, view?: MaterialReadView | null): Volum
     return fresh;
 }
 
+// Built lazily on the first ownership hop, only for multi-project stores.
+function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedLookup {
+    const isDeleted = (id: number) => view.isDeleted(id);
+    const overlay = selectionRelationshipOverlay(store, view, {
+        createdEntities: () => view.getNewEntities(),
+        mutatedEntityIds: () => {
+            const edits = selectionRelationshipEditIds(store, view);
+            if (view.getAttributeOverrideEntityIds || view.getEffectiveChanges) return edits;
+            // Partial views cannot list edits. Resolve all possible ownership rows once per revision.
+            const types = ['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELDEFINESBYTYPE'];
+            // @raw-entity-enumeration-ok source relationship candidates are resolved through the effective overlay
+            return [...edits, ...types.flatMap(type => store.entityIndex.byType.get(type) ?? [])];
+        },
+        namedAttributes: id => view.getAttributeMutationsForEntity(id).map(row => [row.name, row.value] as const),
+        positionalAttributes: id => view.getPositionalMutationsForEntity(id) ?? [],
+        entityType: id => view.getTypeMutations?.().get(id)?.newType,
+        isDeleted,
+    });
+    const superseded = (id: number) => isDeleted(id) || overlay.supersededSourceIds.has(id);
+    return { getRelated(id, type, direction) {
+        const saved = store.relationships[direction].getEdges(id, type)
+            .filter(edge => !isDeleted(edge.target) && edgeSurvives(edge, superseded)).map(edge => edge.target);
+        const edited = effectiveRelationshipEdges(overlay, isDeleted, id, relationshipTypeName(type))
+            .filter(edge => edge.direction === direction).map(edge => edge.targetId);
+        return saved.concat(edited);
+    } };
+}
+
 function projectUnits(store: IfcDataStore, id: number, cache: VolumeCache, view?: MetadataReadView) {
-    const project = resolveOwningIfcProjectId(store.entityIndex, store.relationships, id);
+    const project = resolveOwningIfcProjectId(store.entityIndex, view ? {
+        getRelated: (...args) => (cache.ownership ??= currentOwnership(store, view)).getRelated(...args),
+    } : store.relationships, id);
     const cached = cache.units.get(project);
     if (cached !== undefined) return cached;
     const units = view ? readCurrentProjectUnits(store, view, project).value

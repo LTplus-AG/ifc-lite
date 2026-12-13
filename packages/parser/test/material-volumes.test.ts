@@ -623,6 +623,33 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         }
     });
 
+    // #13363 PRRT_kwDOQ3UF-87Dc3vn
+    it('converts volumes and widths against the project after a spatial move', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8000000000.,$);
+${quantities('#22')}
+#80=IFCUNITASSIGNMENT((#5,#6));
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);
+#82=IFCBUILDINGSTOREY('s1',$,'First',$,$,$,$,$,.ELEMENT.,$);
+#83=IFCBUILDINGSTOREY('s2',$,'Second',$,$,$,$,$,.ELEMENT.,$);
+#84=IFCRELAGGREGATES('a1',$,$,$,#1,(#82));
+#85=IFCRELAGGREGATES('a2',$,$,$,#81,(#83));
+#86=IFCRELCONTAINEDINSPATIALSTRUCTURE('c',$,$,$,(#10),#82);`);
+        const view = new MutablePropertyView(null, 'm');
+        const read = () => extractMaterialVolumes(store, 10, view);
+        expect(read().elementVolume).toBe(8e9);
+        view.setPositionalAttribute(86, 5, '#83');
+        expect(read().elementVolume).toBeCloseTo(8);
+        expect(read().associations[0].shares[0].width).toBe(50);
+        view.setPositionalAttribute(85, 4, '#1');
+        expect(read().elementVolume).toBe(8e9);
+        view.deleteEntity(85);
+        view.createEntity('IFCRELAGGREGATES', ['a3', null, null, null, 81, [83]]);
+        expect(read().elementVolume).toBeCloseTo(8);
+        expect(read().complete).toBe(true);
+        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(8e9);
+    });
+
     it('reads a refused native type once across occurrences and retries after a revision', async () => {
         const store = await parse(model.replace(',#4,8.', ',#999,8.'));
         const view = new MutablePropertyView(null, 'm');

@@ -1870,6 +1870,50 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(0);
     });
 
+    // #13363 review 4905356611: fallback valueless placeholder check compares projected type and unit as well as value.
+    it('#13363 review 4905356611 checks projected type and unit before keeping valueless placeholder unchanged', async () => {
+        const makeStore = (unit: string) => parse(`${occurrenceModel}
+#70=IFCQUANTITYVOLUME('GrossVolume',$,#4,9.,$);`.replace('(#33,#60,#61)', '(#33,#70,#60,#61)').replace("#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);", `#33=IFCQUANTITYVOLUME('NetVolume',$,${unit},$,$);`));
+
+        const withProjection = (
+            netOverride: Partial<{ type: QuantityType; value: number; unit: string | undefined }>,
+        ) => {
+            const view = new MutablePropertyView(null, 'm');
+            Object.defineProperty(view, 'getQuantityMutation', { value: undefined });
+            const read = view.getQuantitiesForEntity.bind(view);
+            Object.defineProperty(view, 'getQuantitiesForEntity', {
+                value: (id: number, baseProvider?: Parameters<typeof read>[1], includeEmpty?: boolean) =>
+                    read(id, baseProvider, includeEmpty).map(set => ({
+                        ...set,
+                        quantities: set.quantities.map(q => q.name === 'NetVolume' ? { ...q, ...netOverride } : q),
+                    })),
+            });
+            return view;
+        };
+
+        const unitlessStore = await makeStore('$');
+        expect(extractMaterialVolumes(unitlessStore, 10, withProjection({ type: QuantityType.Area, value: 0, unit: undefined }))).toMatchObject({
+            elementVolume: 9, volumeSource: 'GrossVolume', complete: false,
+        });
+        expect(extractMaterialVolumes(unitlessStore, 10, withProjection({ type: QuantityType.Volume, value: 0, unit: 'm³' }))).toMatchObject({
+            elementVolume: 9, volumeSource: 'GrossVolume', complete: false,
+        });
+        expect(extractMaterialVolumes(unitlessStore, 10, withProjection({ type: QuantityType.Volume, value: 0, unit: undefined }))).toMatchObject({
+            elementVolume: 9, volumeSource: 'GrossVolume', complete: true,
+        });
+
+        const explicitStore = await makeStore('#6');
+        expect(extractMaterialVolumes(explicitStore, 10, withProjection({ type: QuantityType.Volume, value: 0, unit: 'm³' }))).toMatchObject({
+            elementVolume: 9, volumeSource: 'GrossVolume', complete: false,
+        });
+        expect(extractMaterialVolumes(explicitStore, 10, withProjection({ type: QuantityType.Volume, value: 0, unit: undefined }))).toMatchObject({
+            elementVolume: 0, volumeSource: 'NetVolume', complete: true,
+        });
+        expect(extractMaterialVolumes(explicitStore, 10, withProjection({ type: QuantityType.Volume, value: 0, unit: 'mm³' }))).toMatchObject({
+            elementVolume: 9, volumeSource: 'GrossVolume', complete: true,
+        });
+    });
+
     it('#13363 X1 refuses a valueless type NetVolume', async () => {
         const store = await valueless(model);
         expect(extractTypeEntityOwnQuantities(store, 31)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);

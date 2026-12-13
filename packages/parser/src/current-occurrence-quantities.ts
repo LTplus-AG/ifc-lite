@@ -105,7 +105,7 @@ export function readCurrentEntityQuantities(
                     // Without mutation history, an unchanged placeholder cannot prove a measured zero.
                     const edited = view.getQuantityMutation
                         ? view.getQuantityMutation(entityId, set.name, q.name)
-                        : q.value !== original.value;
+                        : q.value !== original.value || q.type !== original.type || q.unit !== original.explicitUnit;
                     if (!edited) return [original];
                 }
                 if (original.type === q.type) {

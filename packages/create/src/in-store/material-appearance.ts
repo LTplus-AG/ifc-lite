@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { serializeStepValue } from '@ifc-lite/export';
 import { stepString } from '@ifc-lite/data';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
@@ -38,8 +39,10 @@ export type ReadEntity = (id: number) => StyleEntity | null;
 type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
-/** Copied IfcLabel text, kept as a literal so '#42' is never read as a reference. */
-export const materialText = (value: unknown): IfcAttributeValue => typeof value === 'string' ? stepString(value) : null;
+export function materialText(value: unknown): IfcAttributeValue {
+  if (typeof value !== 'string') return null;
+  return serializeStepValue(value).startsWith("'") ? value : stepString(value);
+}
 
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(

@@ -95,6 +95,15 @@ describe('setMaterialColorInStore', () => {
     expect(save()).toEqual(before);
   });
 
+  it('#13360 round 2 finding R2 exposes plain material text and quotes STEP tokens on export', async () => {
+    const { editor, view, save } = await fixture('IFC4');
+    const { materialId } = addMaterialToStore(editor,
+      { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 },
+      { Name: 'Concrete', Description: 'Cast in place', Category: '.stone.' });
+    expect(view.getNewEntity(materialId)?.attributes.slice(0, 2)).toEqual(['Concrete', 'Cast in place']);
+    expect((await open(save())).store.getEntity(materialId)?.attributes).toEqual(['Concrete', 'Cast in place', '.stone.']);
+  });
+
   it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {
     const { editor, store, save } = await fixture('IFC4');
     editor.setAttribute(27, 'Side', 'NEGATIVE');

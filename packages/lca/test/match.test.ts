@@ -258,6 +258,13 @@ describe('matchMaterials', () => {
     // An excluded descriptor removes every entry it names, synonyms and abbreviations included.
     expect((await matched('Polystyrol (ohne XPS)')).code).toBe(EPS);
     expect((await matched('Wärmedämmung ohne EPS')).listed).not.toContain(EPS);
+    // An excluded abbreviation also rules out the entry that spells it out (KBOB `Polystyrol extrudiert, JACKODUR EVO`).
+    const spelled = (code: string, de: string, fr: string) => ({ ...material(ds, '10.004'), code, name: { de, fr } });
+    const brands = { ...ds, materials: [...ds.materials, spelled('10.901', 'Polystyrol extrudiert, JACKODUR EVO', 'Polystyrène extrudé, JACKODUR EVO'), spelled('10.902', 'Polystyrol expandiert, Marke', 'Polystyrène expansé, Marke')] };
+    const listed = (name: string) => lexicalMatch({ name }, brands, 20).map((c) => c.code);
+    expect(listed('Polystyrol (ohne XPS)')).not.toContain('10.901');
+    expect(listed('Polystyrol (ohne XPS)')).toContain('10.902');
+    expect(listed('Polystyrène (sans EPS)')).not.toContain('10.902');
     // Each item of a list is excluded; what is left of the insulation synonyms ranks first.
     expect((await matched('Wärmedämmung ohne Glaswolle und ohne EPS')).listed[0]).toBe('10.008');
     expect((await matched('Béton sans armature, ni acier')).code).toBe('01.002');

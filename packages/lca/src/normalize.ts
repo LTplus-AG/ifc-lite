@@ -38,6 +38,9 @@ const GENERIC = new Set([
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
 
+/** Words that name an excluded abbreviation's variant (KBOB `Polystyrol extrudiert, JACKODUR EVO` is XPS). */
+const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['extrudiert', 'extrude'], eps: ['expandiert', 'expanse'] };
+
 /**
  * Where a negation ends: `;()`, or `,` or a spaced dash between words
  * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
@@ -127,7 +130,7 @@ function read(text: string): Reading {
       const shortFirst = first !== head && first?.length === 2 && !GENERIC.has(first);
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
-      for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
+      for (const t of [head, ...(SPELLED_OUT[head] ?? []), ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling };

@@ -16,7 +16,7 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import { deletePassesThroughMember, memberHiddenByRemoval, renameHiddenIds, type MutablePropertyView, type RenameHiddenIds } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, memberHiddenByRemoval, removedMemberIds, renameHiddenIds, type MutablePropertyView, type RenameHiddenIds } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
@@ -231,10 +231,23 @@ export function liveSetMembers(
     const setMutations = view.getPropertyMutationsForSet(entityId, setName);
     const mutationsByName = new Map(setMutations);
     const setHiddenIds = renameHiddenIds(setMutations, setName);
+    let claimedSourceNames: Set<string> | undefined;
+    for (const [, mut] of setMutations) {
+      if (mut.operation === 'SET' && mut.renamedFrom && mut.renamedFrom.sourceId === undefined && mut.renamedFrom.psetName === setName) {
+        (claimedSourceNames ??= new Set()).add(mut.renamedFrom.property.name);
+      }
+    }
     for (let i = 0; i < members.length; i++) {
-      const mut = mutationsByName.get(members[i].name);
-      if (memberHiddenByRemoval(mut, members[i].id, setName, setHiddenIds)) {
-        members[i] = { ...members[i], removed: true };
+      const member = members[i];
+      const mut = mutationsByName.get(member.name);
+      const orig = member.sourceName !== undefined ? mutationsByName.get(member.sourceName) : undefined;
+      const claimedBySourceName = member.sourceName !== undefined
+        && claimedSourceNames?.has(member.sourceName)
+        && !(mut?.operation === 'SET' && mut.renamedFrom !== undefined && mut.renamedFrom.sourceId === undefined
+          && mut.renamedFrom.psetName === setName && mut.renamedFrom.property.name === member.sourceName);
+      const removedBySourceName = orig !== undefined && !!orig.renameRemoval && !removedMemberIds(orig);
+      if (memberHiddenByRemoval(mut, member.id, setName, setHiddenIds) || claimedBySourceName || removedBySourceName) {
+        members[i] = { ...member, removed: true };
       }
     }
     if (touched) {
@@ -261,12 +274,26 @@ export function liveSetMembers(
         : undefined);
       const extracted = matchedView?.properties ?? (present ? current[at].properties : undefined);
       let extractedById: Map<number, string> | undefined;
+      const extractedName = (id: number) => {
+        if (!extractedById) {
+          extractedById = new Map();
+          for (const row of extracted ?? []) {
+            const rowId = (row as Property & { expressId?: number }).expressId;
+            if (rowId !== undefined) extractedById.set(rowId, row.name);
+          }
+        }
+        return extractedById.get(id);
+      };
       const retainedProperties: Property[] = [];
       const retainedRemovedNames = new Set<string>();
       members.forEach((member, i) => {
         if (member.removed) {
-          if (mutationsByName.get(member.name)?.operation === 'SET' && !retainedRemovedNames.has(member.name)) {
-            retainedRemovedNames.add(member.name);
+          const viewName = member.sourceName && extractedName(member.id) !== member.name
+            ? member.sourceName
+            : member.name;
+          if (mutationsByName.get(viewName)?.operation === 'SET' && !retainedRemovedNames.has(viewName)) {
+            retainedRemovedNames.add(viewName);
+            properties[i].name = viewName;
             retainedProperties.push(properties[i]);
           }
           return;
@@ -274,15 +301,8 @@ export function liveSetMembers(
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
-          if (!extractedById) {
-            extractedById = new Map();
-            for (const row of extracted ?? []) {
-              const rowId = (row as Property & { expressId?: number }).expressId;
-              if (rowId !== undefined) extractedById.set(rowId, row.name);
-            }
-          }
           // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
-          const useLive = extractedById.get(member.id) === name && !renameRemovalHidesMember(original, member.id);
+          const useLive = extractedName(member.id) === name && !renameRemovalHidesMember(original, member.id);
           if (useLive) members[i] = { ...member, sourceName: undefined };
           else properties[i].name = overlayMemberName(view, entityId, setName, member);
         }

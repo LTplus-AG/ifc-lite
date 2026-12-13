@@ -1226,3 +1226,136 @@ it('retains a single Width matching the view when two removed members are native
   ]);
   expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('N1a view-aware cross-set rename-back after native Name edit keeps one member (#13362 Neon r9 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(4, 'Name', 'Other');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  expect(view.getPropertyValue(1, 'A', 'Other')).toBeNull();
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe(35);
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 35 },
+  ]);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Other'");
+  expect.soft(out).not.toMatch(/^#4=/m);
+  const { store: parsed } = await setup('', out);
+  const exportSets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = exportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
+  expect(exportSets.find(s => s.name === 'Q')).toBeUndefined();
+});
+
+it('N1b view-aware same-set rename-back after native Name edit keeps one member (#13362 Neon r9 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  view.setAttribute(4, 'Name', 'Other');
+  view.renameProperty([1], path('A', 'Size'), path('A', 'Width'));
+
+  expect(view.getPropertyValue(1, 'A', 'Other')).toBeNull();
+  expect(view.getPropertyValue(1, 'A', 'Size')).toBeNull();
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe(35);
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 35 },
+  ]);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Other'");
+  expect.soft(out).not.toContain("'Size'");
+  expect.soft(out).not.toMatch(/^#4=/m);
+  const { store: parsed } = await setup('', out);
+  const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
+});
+
+it('N1c file-only extractor cross-set rename-back agrees between view and export (with expressId, #13362 Neon r9 finding 1)', async () => {
+  const { view, write } = await setup();
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(4, 'Name', 'Other');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([
+    { name: 'Width', value: 35 },
+    { name: 'Status', value: 'NEW' },
+  ]);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Other'");
+  expect.soft(out).not.toMatch(/^#4=/m);
+  const { store: parsed } = await setup('', out);
+  const exportSets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = exportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
+  expect(exportSets.find(s => s.name === 'Q')).toBeUndefined();
+});
+
+it('N1c file-only extractor cross-set rename-back agrees between view and export (id-less, #13362 Neon r9 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id).map(set => ({
+    ...set,
+    properties: set.properties.map(prop => ({ ...prop })),
+  })));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(4, 'Name', 'Other');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  const idlessViewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(idlessViewA).toEqual([
+    { name: 'Width', value: 35 },
+    { name: 'Status', value: 'NEW' },
+  ]);
+  const idlessOut = write();
+  expect.soft(idlessOut).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(idlessOut).not.toContain("'Other'");
+  expect.soft(idlessOut).not.toMatch(/^#4=/m);
+  const { store: parsedIdless } = await setup('', idlessOut);
+  const idlessExportSets = extractPropertiesOnDemand(parsedIdless, 1);
+  const idlessExportA = idlessExportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(idlessExportA).toEqual(idlessViewA);
+  expect(idlessExportSets.find(s => s.name === 'Q')).toBeUndefined();
+});
+
+it('N1d deleteAll rename-back after native Name edit keeps one member (#13362 Neon r9 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.setAttribute(4, 'Name', 'Other');
+  view.deleteProperty(1, 'A', 'Width');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  expect(view.getPropertyValue(1, 'A', 'Other')).toBeNull();
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe(35);
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([{ name: 'Width', value: 35 }]);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Other'");
+  expect.soft(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  expect.soft(out).not.toMatch(/^#4=/m);
+  const { store: parsed } = await setup('', out);
+  const exportSets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = exportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
+  expect(exportSets.find(s => s.name === 'Q')).toBeUndefined();
+});

@@ -2610,3 +2610,35 @@ test('stripScheduleEntities drops non-resynced relations whose paired stray apos
   assert.ok(controlOut.includes(cleanCommentSeq), 'clean literal after comma + comment trivia keeps #30');
   assert.ok(controlOut.includes(cleanNests), 'clean literal in IfcRelNests keeps #31');
 });
+
+test('stripScheduleEntities keeps resynced non-strip records mentioning a schedule id while still refusing resynced schedule relations (#13370 code review round 13 finding 2)', () => {
+  const task12 = "#12=IFCTASK('t12',#10,'T12',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const framedWall = "#40=IFCWALL('g',#10,'Bob's door #12',$,$,$,$,$,$);";
+  const splitWalls = "#41=IFCWALL('Bob's door #12,');#42=IFCWALL(',',1);";
+  const wallSrc = SAMPLE_STEP.replace(
+    "#12=IFCWALL('wall-B-gid',#10,'B',$,$,$,$,$,$);",
+    `${task12}\n${framedWall}\n${splitWalls}`,
+  );
+
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+  ] as const) {
+    const out = injectScheduleIntoStep(wallSrc, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#12=IFCTASK'), `resynced walls (${label}): strips #12=IFCTASK`);
+    assert.ok(out.includes(framedWall), `resynced walls (${label}): keeps framed resynced #40 untouched`);
+    assert.ok(out.includes(splitWalls), `resynced walls (${label}): keeps cleanly split resynced #41/#42 untouched`);
+  }
+
+  // Negative control: resynced schedule-strip relation mentioning #12 still refuses.
+  const resyncedSeq = "#30=IFCRELSEQUENCE('g',#10,'Bob's ref #12',$,#20,#21,$,$,.FINISH_START.);";
+  const seqSrc = SAMPLE_STEP.replace(
+    "#12=IFCWALL('wall-B-gid',#10,'B',$,$,$,$,$,$);",
+    `${task12}\n${resyncedSeq}`,
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(seqSrc, null, STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    'resynced IfcRelSequence mentioning #12 still refuses',
+  );
+});

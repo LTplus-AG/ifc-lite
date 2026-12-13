@@ -43,13 +43,13 @@ export { scheduleSourceIds };
  * serializer re-emits the task side of IfcRelAssignsToProduct (task
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
  *
- * Comment-free framed or cleanly split always-schedule records strip normally.
- * Every other resynced record or unsplit span (framed or unsplit, or containing
- * block-comment markers anywhere in its raw text including trailing records a
- * split would emit) is kept untouched only when nothing schedule-related is at
- * stake: no always-schedule head anywhere in its raw text, and when
- * `scheduleIds` is non-empty, no block-comment markers and no raw `#id` match
- * against `scheduleIds` (even inside a clean leading string). Otherwise
+ * Comment-free framed or cleanly split always-schedule records strip normally,
+ * and comment-free framed or cleanly split non-strip records stay untouched.
+ * Every resynced schedule-strip relation or unsplit/comment-marked span is
+ * kept untouched only when nothing schedule-related is at stake: no
+ * always-schedule head anywhere in its raw text, and when `scheduleIds` is
+ * non-empty, no block-comment markers and no raw `#id` match against
+ * `scheduleIds` (even inside a clean leading string). Otherwise
  * `stripScheduleEntities` refuses with an Error instead of guessing: dropping
  * risks losing data if the `#id` was string text or deleting swallowed records,
  * while keeping risks dangling references or duplicate GlobalIds.
@@ -115,9 +115,10 @@ function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
 /**
  * Strip all schedule entities and schedule-only relations from STEP text:
  * comment-free framed or cleanly split always-schedule records strip normally,
- * while any other resynced record or unsplit span refuses when its raw text has
- * an always-schedule head or (when `scheduleIds` is non-empty) contains
- * block-comment markers or any raw `#N` match in `scheduleIds`.
+ * comment-free framed or cleanly split non-strip records stay untouched, and
+ * resynced strip relations or unsplit/comment-marked spans refuse when their
+ * raw text has an always-schedule head or (when `scheduleIds` is non-empty)
+ * contains block-comment markers or any raw `#N` match in `scheduleIds`.
  */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
@@ -126,11 +127,11 @@ export function stripScheduleEntities(stepContent: string): string {
   const scheduleIds = new Set<string>();
   const resyncedSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
+    if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (stmt.resynced && !ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) {
       resyncedSpans.push({ stmt, raw: stepContent.slice(stmt.start, stmt.end) });
       return;
     }
-    if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     statements.push(stmt);
   };

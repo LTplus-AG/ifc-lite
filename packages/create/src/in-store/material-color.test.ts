@@ -58,6 +58,17 @@ describe('setMaterialColorInStore', () => {
     expect(appearance((await open(save())).store, 40).shading.attributes[1]).toBe(before);
   });
 
+  it('#13360 preflight preserves exported transparency after a rejected edit on a created rendering', async () => {
+    const { editor, view, store, save } = await glassFixture('IFC4');
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
+    const rendering = Number(String((view.getNewEntity(surfaceStyleId)?.attributes[2] as string[])[0]).slice(1));
+    editor.setAttribute(rendering, 'Transparency', 'n/a');
+    const before = appearance((await open(save())).store, 40).shading.attributes[1];
+    expect(before).toBe(0.7);
+    setMaterialColorInStore(editor, store, 40, '#123');
+    expect(appearance((await open(save())).store, 40).shading.attributes[1]).toBe(before);
+  });
+
   it.each(['source', 'created'])('#13360 round 2 finding 2 keeps omissions and literal text on a mixed %s style', async kind => {
     const { editor, store, save } = await fixture('IFC4');
     if (kind === 'source') {

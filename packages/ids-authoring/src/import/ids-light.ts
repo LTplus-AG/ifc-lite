@@ -70,18 +70,25 @@ function guessQuantity(base: string): IdsLightDatatype {
   return 'number';
 }
 
+const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
+
+/** Allowed values as XSD boolean words, when every one reads as a boolean; an untyped number is not one. */
+function asBooleans(values: (string | number | boolean)[], typed: boolean): string[] | undefined {
+  const read = values.map((v) => (typed || typeof v !== 'number' ? BOOLEAN[String(v).toLowerCase()] : undefined));
+  return read.every((v) => v !== undefined) ? [...new Set(read as string[])] : undefined;
+}
+
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
   const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const parts: ConstraintDraft[] = [];
   const written = r.allowed_values && [...new Set(r.allowed_values)];
-  // YAML booleans arrive as written (`True`); they read as booleans only where the type allows one.
-  const booleans = (!datatype || base === 'xs:boolean') && written?.every((v) => /^(true|false)$/i.test(String(v)));
-  const allowed = booleans ? [...new Set(written!.map((v) => String(v).toLowerCase() === 'true'))] : written;
+  // YAML booleans arrive as written (`True`); they read as booleans only for a boolean or missing datatype.
+  const allowed = (written && (base === 'xs:boolean' || !datatype) && asBooleans(written, base === 'xs:boolean')) || written;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (booleans || base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
     else parts.push({ kind: 'oneOf', values: allowed, base });
   }
   if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });

@@ -265,16 +265,24 @@ describe('importIdsLight', () => {
         - name: Pset_X.Status
           datatype: string
           allowed_values: [True]
+        - name: Pset_X.Open
+          allowed_values: [True, false]
+        - name: Pset_X.Lit
+          datatype: boolean
+          allowed_values: ['true', 1]
 `);
     const spec = state.doc.ids.specifications[0];
     expect(spec.name).toBe('IfcDoor');
-    const [eBKP, code, external, exit, rating, flag, status] = spec.requirements.map((r) => r.facet);
+    const [eBKP, code, external, exit, rating, flag, status, open, lit] = spec.requirements.map((r) => r.facet);
     // No datatype: the values give the base; a YAML boolean stays a boolean.
     expect(rating).toMatchObject({ value: { type: 'enumeration', values: ['30', '60'] } });
     expect((rating as IDSPropertyFacet).value).not.toMatchObject({ base: 'xs:string' });
     expect(flag).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     // A text type keeps the boolean as written.
     expect(status).toMatchObject({ value: { type: 'simpleValue', value: 'True' } });
+    // No datatype: both booleans still restrict the value. `1` is the boolean true.
+    expect(open).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
+    expect(lit).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.

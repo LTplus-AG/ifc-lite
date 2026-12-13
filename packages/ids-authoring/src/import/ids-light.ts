@@ -61,13 +61,16 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
 };
 
-/** Quantities without a datatype: guessed from the name, as the IDS-Light editor does. */
-function guessQuantity(base: string): IdsLightDatatype {
+/**
+ * Quantities without a datatype: guessed from the name, as the IDS-Light editor does. A name
+ * the guess does not know (a weight, a slope, a count) demands no type, where the editor said IFCREAL.
+ */
+function guessQuantity(base: string): IdsLightDatatype | undefined {
   const b = base.toLowerCase();
-  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter'].some((w) => b.includes(w))) return 'length';
+  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'].some((w) => b.includes(w))) return 'length';
   if (b.includes('area')) return 'area';
   if (b.includes('volume')) return 'volume';
-  return 'number';
+  return undefined;
 }
 
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */

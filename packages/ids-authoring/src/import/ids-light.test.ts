@@ -120,9 +120,10 @@ describe('importIdsLight', () => {
     expect((space.requirements[1].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCAREAMEASURE' });
     // No datatype on a quantity: guessed from its name, as the editor does.
     expect((wall.requirements[0].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCLENGTHMEASURE' });
-    // Height, depth and perimeter are lengths in the base quantity sets too.
-    const tall = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      quantities:\n        - name: Qto_WallBaseQuantities.Height\n        - name: Qto_SlabBaseQuantities.Depth\n        - name: Qto_SlabBaseQuantities.Perimeter\n');
-    expect(tall.state.doc.ids.specifications[0].requirements.map((q) => (q.facet as IDSPropertyFacet).dataType?.value)).toEqual(['IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
+    // Height, depth, perimeter, diameter and radius are lengths in the base quantity sets too.
+    const tall = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      quantities:\n        - name: Qto_WallBaseQuantities.Height\n        - name: Qto_SlabBaseQuantities.Depth\n        - name: Qto_SlabBaseQuantities.Perimeter\n        - name: Qto_PileBaseQuantities.Diameter\n        - name: Qto_X.Radius\n        - name: Qto_BeamBaseQuantities.NetWeight\n');
+    // A name the guess does not know demands no data type rather than IFCREAL.
+    expect(tall.state.doc.ids.specifications[0].requirements.map((q) => (q.facet as IDSPropertyFacet).dataType?.value)).toEqual(['IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', undefined]);
   });
 
   it('commits one import transaction, and one undo empties it', () => {

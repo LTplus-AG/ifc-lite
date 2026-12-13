@@ -219,7 +219,8 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
 
 /**
  * The mesh without the triangles that have no area seen from above once the positions are float32:
- * far from the origin a bend sliver a fraction of a millimetre wide collapses. Null when nothing is left.
+ * far from the origin a bend sliver a fraction of a millimetre wide collapses. Only exactly flat ones go:
+ * a sliver rounding turns clockwise stays, so its neighbours keep their shared edges. Null when nothing is left.
  */
 function withPlanArea(pos: number[], idx: number[]): SiteContextMesh | null {
   const mesh = flatMesh(pos, idx);

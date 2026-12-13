@@ -114,7 +114,7 @@ describe('featuresInArea', () => {
   });
 
   it('attributes VECTOR25 hedges and tree rows to vector25, with its data status', async () => {
-    // A wrong dataset in the layer mapping must fail a test.
+    // #13364: a wrong dataset in the layer mapping must fail a test.
     const res = await featuresInArea(testClient(identifyServer([]).fetch), VECTOR_LAYERS.hedgesAndTrees, ROOT);
     expect(res.attribution).toHaveLength(1);
     expect(res.attribution[0]).toMatchObject({ datasetId: 'vector25', licence: 'swisstopo OGD: open use, commercial use allowed, source reference mandatory' });

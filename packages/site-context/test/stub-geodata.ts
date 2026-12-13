@@ -12,7 +12,7 @@
 import { attributionFor, type BBox, type ElevationGrid, type Feature, type FeatureQueryResult, type OerebExtractRef, type SwissParcel } from '@ifc-lite/geodata-ch';
 import type { SiteContextGeodata } from '../src/types.js';
 
-export type HeightFn = (x: number, y: number) => number;
+type HeightFn = (x: number, y: number) => number;
 
 export const plane = (x: number, y: number): number => 500 + 0.02 * (x - 2_600_000) - 0.01 * (y - 1_200_000);
 export const paraboloid = (x: number, y: number): number => 600 - ((x - 2_600_000) ** 2 + (y - 1_200_000) ** 2) / 1000;
@@ -81,7 +81,7 @@ function oerebRef(egrid: string): OerebExtractRef {
   };
 }
 
-export function stubGrid(bbox: BBox, resolution: number, opts: StubOptions = {}): ElevationGrid {
+function stubGrid(bbox: BBox, resolution: number, opts: StubOptions = {}): ElevationGrid {
   const height = opts.height ?? plane;
   const width = Math.floor((bbox.maxX - bbox.minX) / resolution + 1e-9) + 1;
   const rows = Math.floor((bbox.maxY - bbox.minY) / resolution + 1e-9) + 1;

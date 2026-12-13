@@ -118,7 +118,7 @@ interface Version {
 }
 
 /** Every `referencedId` in an object's own JSON tree, except under display keys. */
-export function referencedIds(value: unknown, out: Set<string> = new Set()): Set<string> {
+function referencedIds(value: unknown, out: Set<string> = new Set()): Set<string> {
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const v = stack.pop();

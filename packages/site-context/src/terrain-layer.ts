@@ -16,7 +16,7 @@ function sourceYear(s: ElevationGrid['sources'][number]): number | null {
   return y ? Number(y) : null;
 }
 
-export function terrainProvenance(grid: ElevationGrid): { [key: string]: JsonValue } {
+function terrainProvenance(grid: ElevationGrid): { [key: string]: JsonValue } {
   return {
     dataset: 'swissALTI3D',
     crs: grid.crs,

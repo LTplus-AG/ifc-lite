@@ -45,7 +45,7 @@ const withArticle = (word: string): string => `${/^[AEIOU]/i.test(word) ? 'an' :
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** A Speckle point in metres; its own `units` win over the owner's. */
-export function pointOf(resolve: Resolver, value: unknown, ownerUnits: unknown): Vec3 | undefined {
+function pointOf(resolve: Resolver, value: unknown, ownerUnits: unknown): Vec3 | undefined {
   const p = resolve(value);
   if (!p || !finite(p.x) || !finite(p.y) || !finite(p.z)) return undefined;
   const s = lengthScale(p.units) ?? lengthScale(ownerUnits);

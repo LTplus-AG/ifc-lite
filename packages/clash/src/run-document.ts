@@ -27,7 +27,7 @@ import type { ClashRunExclusionRule, ClashRunExclusionTypes } from './run-exclus
 import { clashRuleRevision, clashRuleSetRevision, effectiveRule, ruleSemantics } from './run-rules.js';
 import type { Clash, ClashDistanceKind, ExclusionSet, ClashResult, ClashReview, ClashRule, ClashSeverity, ClashStatus, Vec3 } from './types.js';
 
-export { matchesExclusionRule, slotExclusionId, type ClashRunExclusionRule, type ClashRunExclusionTypes } from './run-exclusions.js';
+export { matchesExclusionRule, slotExclusionId, type ClashRunExclusionRule } from './run-exclusions.js';
 export { clashRuleRevision, clashRuleSetRevision } from './run-rules.js';
 
 /** `$id` of the run-document schema; also the document's `schema` field. */

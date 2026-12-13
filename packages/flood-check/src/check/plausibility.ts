@@ -69,7 +69,7 @@ export interface PlausibilityOptions {
   entryAbove?: number;
 }
 
-export const PLAUSIBILITY_DEFAULTS = { below: 1.5, above: 2.5, entryAbove: 2.5 } as const;
+const PLAUSIBILITY_DEFAULTS = { below: 1.5, above: 2.5, entryAbove: 2.5 } as const;
 
 export interface HeightPlausibility {
   /** `within-widened-band`: outside the default band, inside the caller's wider one. */

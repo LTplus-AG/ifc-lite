@@ -29,7 +29,7 @@ function fixture(name: string): string {
 export const CORPUS_PROJECT = 'p5634corpus';
 export const CORPUS_HOST = 'speckle.example.com';
 
-export interface RecordedRequest {
+interface RecordedRequest {
   readonly method: string;
   readonly url: string;
   readonly headers: Record<string, string>;

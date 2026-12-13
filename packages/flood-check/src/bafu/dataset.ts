@@ -26,10 +26,10 @@ export const BAFU_WMS_URL = 'https://wms.geo.admin.ch/';
 export const BAFU_CRS = 'EPSG:2056';
 export const BAFU_DATASET_DATE = '2018-05-22';
 export const BAFU_METADATA_UPDATED = '2026-03-19';
-export const BAFU_INFO_URL = 'https://www.bafu.admin.ch/en/surface-runoff';
-export const BAFU_TECHNICAL_REPORT_URL =
+const BAFU_INFO_URL = 'https://www.bafu.admin.ch/en/surface-runoff';
+const BAFU_TECHNICAL_REPORT_URL =
   'https://www.bafu.admin.ch/dam/en/sd-web/DEm7R2xCdfPk/gefaehrdungskarte-oberflaechenabfluss-schweiz-technischer-bericht.pdf';
-export const BAFU_TERMS_URL = 'https://www.geo.admin.ch/en/general-terms-of-use-fsdi';
+const BAFU_TERMS_URL = 'https://www.geo.admin.ch/en/general-terms-of-use-fsdi';
 /** Layer bounding box in EPSG:2056 from the WMS capabilities. */
 export const BAFU_EXTENT: MapBBox = { minX: 2_300_000, minY: 900_000, maxX: 3_100_000, maxY: 1_450_000 };
 /**

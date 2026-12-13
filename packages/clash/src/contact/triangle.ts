@@ -45,15 +45,6 @@ export function triangleArea(t: Triangle): number {
   return length3(triangleNormalRaw(t)) / 2;
 }
 
-/** Triangle centroid. */
-export function triangleCentroid(t: Triangle): Vec3 {
-  return [
-    (t.v0[0] + t.v1[0] + t.v2[0]) / 3,
-    (t.v0[1] + t.v1[1] + t.v2[1]) / 3,
-    (t.v0[2] + t.v1[2] + t.v2[2]) / 3,
-  ];
-}
-
 /** Tight AABB of a triangle. */
 export function triangleAabb(t: Triangle): AABB {
   return {

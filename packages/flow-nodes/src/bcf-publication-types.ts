@@ -43,7 +43,7 @@ export interface NativeBcfPublicationEntry {
   check?: NativeBcfPublicationCheck;
   ownerStatus?: NativeBcfOwnerStatus;
 }
-export interface NativeBcfPublicationPage {
+interface NativeBcfPublicationPage {
   entries: NativeBcfPublicationEntry[];
   nextCursor?: string;
 }
@@ -66,13 +66,6 @@ export interface StoredBcfAttempt {
   intent: BcfWriteIntent;
   queuedAt: string;
   owner: { pid: number; host: string; boot?: string; domain?: string; instance?: string };
-}
-export interface StoredBcfOwnerConfirmation {
-  version: 1;
-  id: string;
-  digest: string;
-  at: string;
-  assertion: 'owner-stopped';
 }
 export interface StoredBcfOutcome {
   version: 1;

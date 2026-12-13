@@ -212,7 +212,7 @@ export interface GeoreferencingBackendMethods {
 }
 
 export type {
-  GeorefCheckOptions, GeorefCheckReport,   GeorefFixPlan, GeorefFixPlanOptions, GeorefFixResult,
+  GeorefCheckOptions, GeorefCheckReport, GeorefFixPlan, GeorefFixPlanOptions, GeorefFixResult,
   GeorefPlannedFix,
 } from './doctor/types.js';
 import type { GeorefCheckOptions, GeorefCheckReport, GeorefFixPlan, GeorefFixResult } from './doctor/types.js';

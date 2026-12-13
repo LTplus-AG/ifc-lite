@@ -2,6 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** Terms spelling out an excluded abbreviation (KBOB `Polystyrol extrudiert, JACKODUR EVO`); `ohne EPS` keeps `Perlite expansée`. */
+export const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polystyrol extrudiert', 'polystyrene extrude'], eps: ['polystyrol expandiert', 'polystyrene expanse'] };
+/** Abbreviations product names glue into compounds (`XPSDämmplatte`), too short for plain containment. */
+export const ABBREVIATIONS: ReadonlySet<string> = new Set(Object.keys(SPELLED_OUT));
+
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
 export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // Dutch
@@ -44,6 +49,8 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   verre: ['Glas'],
   // German generic to KBOB specific
   bewehrung: ['Armierungsstahl'],
+  bewehrungsstahl: ['Armierungsstahl'],
+  bewehrungseisen: ['Armierungsstahl'],
   'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
   'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
   'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],

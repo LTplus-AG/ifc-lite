@@ -334,9 +334,17 @@ describe('matchMaterials', () => {
     expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toContain('armierungsstahl');
     expect(negated('Beton ohne Stahlbetonbewehrung').excluded).not.toContain('hochbaubeton');
     expect(negated('Stahlbeton ohne Bewehrungsmatten').excluded).not.toContain('armierungsstahl');
+    // Rebar named as steel or iron is the rebar itself (/code-review on c7ff89b9a2).
+    for (const authored of ['Beton ohne Bewehrungsstahl', 'Stahlbeton ohne Bewehrungseisen']) {
+      expect(negated(authored).excluded, authored).toContain('armierungsstahl');
+      expect(nameAffirms(authored), authored).not.toContain('armierungsstahl');
+    }
     // Cleaning and the reader agree on what dangles (/code-review on 35f6382667).
     expect(cleanMaterialName('Wall:Mauer ohne ø:Glaswolle')).toBe('Glaswolle');
     expect(cleanMaterialName('Wall:EPS200ohne:Glaswolle')).toBe('Glaswolle');
+    // Both split case joins the same way (/code-review on c7ff89b9a2).
+    expect(cleanMaterialName('Wall:PutzOhneBeton:Glaswolle')).toBe('Glaswolle');
+    expect(cleanMaterialName('Wall:MauerOhne:Glaswolle')).toBe('Wall:MauerOhne:Glaswolle');
     // A part ending on a conjunction inside a negation carries it into the next part, so that part is never kept.
     for (const name of ['Wall:Polystyrol sans XPS ni:Glaswolle', 'Wall:Polystyrol ohne XPS noch:Glaswolle', 'Wall:Polystyrol ohne XPS und:Glaswolle']) {
       expect(cleanMaterialName(name), name).not.toBe('Glaswolle');
@@ -605,6 +613,9 @@ describe('matchMaterials', () => {
     expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
     // A caps run that is no known abbreviation, or one glued to lowercase, stays whole; so does a short word.
     expect(tokens('XPSplatte EPSdaemmplatte BETONplatte TiZn')).toEqual(['xpsplatte', 'epsdaemmplatte', 'betonplatte', 'tizn']);
+    // Decomposed accents split like precomposed ones (/code-review on c7ff89b9a2).
+    expect(tokens('Isole\u0301EPS')).toEqual(tokens('Isol\u00e9EPS'));
+    expect(tokens('Isol\u00e9EPS')).toEqual(['isole', 'eps']);
     for (const code of ['10.910', '10.911']) {
       const plates = { ...glues, materials: [...glues.materials, xps('10.910', 'Daemmung XPSplatte'), xps('10.911', 'Daemmung EPSdaemmplatte')] };
       expect(lexicalMatch({ name: 'Daemmung ohne XPS ohne EPS' }, plates, 30).map((c) => c.code), code).not.toContain(code);

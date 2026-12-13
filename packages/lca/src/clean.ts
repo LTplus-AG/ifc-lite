@@ -4,6 +4,8 @@
 
 /** Cleanup of authored material names: case and accent folding, authoring-tool noise, `:` wrappers. */
 
+import { ABBREVIATIONS } from './synonyms.js';
+
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 export function fold(text: string): string {
   // One NFD pass handles precomposed and decomposed input alike: a vowel plus
@@ -15,6 +17,23 @@ export function fold(text: string): string {
     .replace(/ß/g, 'ss')
     .replace(/[̀-ͯ]/g, '');
 }
+
+/**
+ * Case joins split a word before folding: a word of 3+ letters into a capital
+ * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
+ * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole). */
+const CAPITAL = /\p{Lu}/u;
+function unglued(text: string): string {
+  // NFC first, so a decomposed accent before a capital still counts as a letter.
+  return text.normalize('NFC').replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
+    let from = at;
+    while (from > 0 && CAPITAL.test(s[from - 1])) from--;
+    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
+  });
+}
+
+// Every reader folds after the case split, so they all see the same words.
+export const folded = (text: string) => fold(unglued(text));
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
@@ -123,9 +142,9 @@ export function cleaning(name: string): Cleaned {
   q = q.replace(/_/g, ' ');
   q = dropIds(q);
   const parts = q.split(':');
-  const folded = parts.length > 1 ? parts.map(fold) : [];
-  const carried = carriedParts(folded);
-  const kept = folded.findIndex((p, i) => {
+  const flat = parts.length > 1 ? parts.map(folded) : [];
+  const carried = carriedParts(flat);
+  const kept = flat.findIndex((p, i) => {
     // A part a dangling keyword negates is never kept: the reader joins it to that keyword.
     const affirmed = carried[i] ? '' : p.replace(NEGATED, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));

@@ -8,8 +8,8 @@
  * are in hints.ts). Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
-import { cancelsImplied, IMPLIED_BY_WORD, IMPLIES, SYNONYMS } from './synonyms.js';
+import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
+import { cancelsImplied, IMPLIED_BY_WORD, IMPLIES, SPELLED_OUT, SYNONYMS } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -36,11 +36,6 @@ const GENERIC = new Set([
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
 
-/** Terms spelling out an excluded abbreviation (KBOB `Polystyrol extrudiert, JACKODUR EVO`); `ohne EPS` keeps `Perlite expansée`. */
-const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polystyrol extrudiert', 'polystyrene extrude'], eps: ['polystyrol expandiert', 'polystyrene expanse'] };
-/** Abbreviations product names glue into compounds (`XPSDämmplatte`), too short for plain containment. */
-export const ABBREVIATIONS: ReadonlySet<string> = new Set(Object.keys(SPELLED_OUT));
-
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
 const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'gs');
@@ -54,22 +49,6 @@ const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
 const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
 /**
- * Case joins split a word before folding: a word of 3+ letters into a capital
- * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
- * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole). */
-const CAPITAL = /\p{Lu}/u;
-function unglued(text: string): string {
-  return text.replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
-    let from = at;
-    while (from > 0 && CAPITAL.test(s[from - 1])) from--;
-    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
-  });
-}
-
-// Every reader folds after the case split, so they all see the same words.
-const folded = (text: string) => fold(unglued(text));
-
-/**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
  * `sans l'armature` and `without rebar` describe what a material lacks, so
  * they must not count as a match for it. `ohne Kaschierung, EPS 200` keeps
@@ -77,7 +56,6 @@ const folded = (text: string) => fold(unglued(text));
  * purpose: stripping too much loses precision, too little matches what the
  * material lacks.
  */
-
 export function affirmed(text: string): string {
   return folded(text).replace(NEGATION, ' ');
 }

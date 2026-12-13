@@ -284,15 +284,24 @@ export function liveSetMembers(
         }
         return extractedById.get(id);
       };
+      const viewNameOf = (member: LiveMember) => (member.sourceName && extractedName(member.id) !== member.name
+        ? member.sourceName
+        : member.name);
       const retainedProperties: Property[] = [];
+      const retainedRemovedNames = new Set<string>();
       members.forEach((member, i) => {
         if (member.removed) {
-          const viewName = member.sourceName && extractedName(member.id) !== member.name
-            ? member.sourceName
-            : member.name;
-          if (mutationsByName.get(viewName)?.operation === 'SET') {
-            properties[i].name = viewName;
-            retainedProperties.push(properties[i]);
+          const viewName = viewNameOf(member);
+          const viewMut = mutationsByName.get(viewName);
+          if (viewMut?.operation === 'SET' && !retainedRemovedNames.has(viewName)) {
+            const restoredId = viewMut.renamedFrom?.psetName === setName ? viewMut.renamedFrom.sourceId : undefined;
+            const deferredToRestored = restoredId !== undefined && restoredId !== member.id
+              && members.some((other) => other.removed && other.id === restoredId && viewNameOf(other) === viewName);
+            if (!deferredToRestored) {
+              retainedRemovedNames.add(viewName);
+              properties[i].name = viewName;
+              retainedProperties.push(properties[i]);
+            }
           }
           return;
         }

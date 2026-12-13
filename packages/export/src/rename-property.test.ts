@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
-import { PropertyValueType } from '@ifc-lite/data';
+import { describe, expect, it, vi } from 'vitest';
+import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
@@ -1490,4 +1490,48 @@ it('N2d does not inherit unit #2 from a deleted destination member (#13362 Neon 
   expect.soft(mixedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(12\.?0*\),\$\)/);
   expect.soft(mixedOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Size',[^;]*#2\)/);
   expect.soft(mixedOut).not.toContain("'Deleted'");
+});
+
+it('deduplicates retained removed members by viewName when one is natively renamed and another natively matches under deleteAll SET (#13362 code review round 20 finding 1)', async () => {
+  const { store, view, write } = await setup("#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('dup'),$);");
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setPositionalAttribute(7, 4, ['#4', '#9', '#6']);
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'fresh');
+  view.setAttribute(4, 'Name', 'Other');
+
+  // Switch to the file-only extractor so #4 is extracted under its file Name 'Width' while #9 is natively 'Width'.
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+
+  let capturedBase: PropertySet[] | undefined;
+  const origGetForEntity = view.getForEntity.bind(view);
+  const spy = vi.spyOn(view, 'getForEntity').mockImplementation((entityId, baseProvider) => {
+    if (entityId === 1 && baseProvider) capturedBase = baseProvider(entityId);
+    return origGetForEntity(entityId, baseProvider);
+  });
+  let out: string;
+  try {
+    out = write();
+  } finally {
+    spy.mockRestore();
+  }
+
+  const baseA = capturedBase?.find(s => s.name === 'A');
+  expect(baseA).toBeDefined();
+  const baseWidthRows = baseA!.properties.filter(p => p.name === 'Width');
+  expect(baseWidthRows).toHaveLength(1);
+  expect((baseWidthRows[0] as { expressId?: number }).expressId).toBe(4);
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([
+    { name: 'Width', value: 'fresh' },
+    { name: 'Status', value: 'NEW' },
+  ]);
+
+  const { store: parsed } = await setup('', out);
+  const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
 });

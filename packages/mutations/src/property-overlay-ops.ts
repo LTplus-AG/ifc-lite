@@ -109,16 +109,16 @@ export function readPropertyMutation(
   return targetedMutation(mutations, targets, propertyKey(entityId, psetName, propName), psetName);
 }
 
-/** Read a single effective property value (overlay override -> newPsets -> base). */
+/** Undefined means absent. A present property can have an explicit null value. */
 export function readPropertyValue(
   ctx: PropertyOverlayContext,
   entityId: number,
   psetName: string,
   propName: string,
-): PropertyValue | null {
+): PropertyValue | undefined {
   const mutation = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   if (mutation) {
-    return mutation.operation === 'DELETE' ? null : (mutation.value ?? null);
+    return mutation.operation === 'DELETE' ? undefined : (mutation.value ?? null);
   }
 
   const newPset = ctx.newPsets.get(entityId)?.get(psetName);
@@ -127,12 +127,12 @@ export function readPropertyValue(
     if (prop) return prop.value;
   }
 
-  if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return null;
+  if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
   const owner = editableOwner(
     ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName),
     propName,
   );
-  return owner?.properties.find(p => p.name === propName)?.value ?? null;
+  return owner?.properties.find(p => p.name === propName)?.value;
 }
 
 /** Set or create a single property value in the overlay, returning the recorded Mutation. */
@@ -158,11 +158,6 @@ export function writePropertyOverlay(
   const setMasked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
   const psetExistsInBase = !setMasked && basePsets.some(p => p.name === psetName);
   const psetExistsInNew = ctx.newPsets.get(entityId)?.has(psetName);
-
-  const maskedInSession = setMasked || prior?.operation === 'DELETE';
-  const propExistedBefore = oldValue !== null || (!maskedInSession && (
-    basePsets.some(p => p.name === psetName && p.properties.some(prop => prop.name === propName)) ||
-    !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName)));
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {
@@ -197,14 +192,14 @@ export function writePropertyOverlay(
 
   const mutation: Mutation = {
     id: generateMutationId(),
-    type: propExistedBefore ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
+    type: oldValue !== undefined ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
     ...(renamedFrom && { propertyRename: true }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,
     psetName,
     propName,
-    oldValue,
+    oldValue: oldValue ?? null,
     newValue: value,
     valueType,
     ...(unit !== undefined && { unit }),
@@ -227,7 +222,7 @@ export function removePropertyOverlay(
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
   const key = propertyKey(entityId, psetName, propName);
-  const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
+  const oldValue = readPropertyValue(ctx, entityId, psetName, propName) ?? null;
   const row = skipHistory
     ? undefined
     : editableOwner(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName)

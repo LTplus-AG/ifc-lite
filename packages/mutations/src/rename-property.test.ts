@@ -558,3 +558,29 @@ it('captures a vacated destination before masking it for set replacement (#13362
   undo(view);
   expect(view.getPropertyValue(2, 'Other', 'Width')).toBe(0);
 });
+
+function singleMember() {
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [{ name: 'A', properties: [{ name: 'X', value: 'original', type: PropertyValueType.String }] }]);
+  return view;
+}
+
+function undoProperty(view: MutablePropertyView) {
+  undoRecordedMutationOperations(view, 1, (draft, m) => {
+    if (m.type === 'CREATE_PROPERTY') draft.deleteProperty(m.entityId, m.psetName!, m.propName!, true);
+    else draft.setProperty(m.entityId, m.psetName!, m.propName!, m.oldValue!, m.valueType, undefined, true, m.oldDataType);
+  });
+}
+
+it.each(['rename', 'delete', 'add'])('restores an explicitly null property after an update (%s, #13362)', action => {
+  const view = singleMember();
+  if (action === 'rename') view.renameProperty([1], set('A'), set('C'));
+  if (action === 'delete') view.deletePropertySet(1, 'A');
+  if (action === 'add') view.setProperty(1, 'A', 'Unset', null);
+  else view.createPropertySet(1, 'A', [{ name: 'Unset', value: null }, { name: 'Keep', value: 'k' }]);
+  const before = structuredClone(view.getForEntity(1));
+  const update = view.setProperty(1, 'A', 'Unset', 'specified');
+  undoProperty(view);
+  expect.soft(update.type).toBe('UPDATE_PROPERTY');
+  expect(view.getForEntity(1)).toEqual(before);
+});

@@ -221,6 +221,7 @@ try {
     const download = page.waitForEvent('download');
     await panel.getByText('Save committed IFCX').click();
     const file = await download;
+    assert.equal(file.suggestedFilename(), 'silencers-edited.ifcx');
     assert.ok(readFileSync(await file.path()).equals(readFileSync(resolve(dir, 'five-four.ifcx'))));
     await select('B');
     await see('SPL80-04');
@@ -299,7 +300,9 @@ try {
     assert.ok(await panel.getByText('Undo edit').isDisabled());
     const copy = page.waitForEvent('download');
     await recovery.click();
-    assert.ok(readFileSync(await (await copy).path()).equals(readFileSync(resolve(dir, 'five-four.ifcx'))));
+    const previous = await copy;
+    assert.equal(previous.suggestedFilename(), 'silencers-recovery-1.ifcx');
+    assert.ok(readFileSync(await previous.path()).equals(readFileSync(resolve(dir, 'five-four.ifcx'))));
     await page.getByText('Discard copy 1', { exact: true }).click();
     await recovery.waitFor({ state: 'hidden' });
     console.log('PASS double fault, reopen, recovery download and discard');

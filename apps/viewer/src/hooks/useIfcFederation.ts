@@ -36,10 +36,11 @@ import type { ModelLoadSource } from './ingest/processedModel.js';
 
 const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
   showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
-// A Retry button's re-run of a composition. A rejection no other path reported (loadFile's
-// workflow assert) gets the card back, with the same Retry, instead of vanishing.
+class CompositionBusy extends Error {}
+// Only unexpected, unreported rejections should put the Retry card back.
 const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
   run().catch((error: unknown) => {
+    if (error instanceof CompositionBusy) return;
     if (!useViewerStore.getState().error) reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run));
     else console.warn('[useIfc] composition retry refused:', error); // the card already showing says why
   });
@@ -107,7 +108,7 @@ export function useIfcFederation(
     // Check before loadFile claims primary admission. At commit, loading belongs to us.
     if (requireIdle && useViewerStore.getState().loading) {
       useViewerStore.getState().setLastLoadRetry(null);
-      throw new Error('Another load in progress');
+      throw new CompositionBusy('Another load in progress');
     }
     const seen: { refusal?: { error: unknown }; committed: boolean } = { committed: false };
     const check = () => { try { assertWorkflowOwner(); guard?.(); seen.committed = true; } catch (error) { seen.refusal = { error }; throw error; } };
@@ -476,7 +477,6 @@ export function useIfcFederation(
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
     refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
     const ifcxOverlays = [...existingOverlays, ...newBuffers];
-    // Each run, Retry included, gets its own commit check and settles it.
     const recompose = async (): Promise<CompositionOutcome> => {
       const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
       await loadFile(base, { kind: 'primary', modelId }, { ifcxOverlays, beforePrimaryReset: commit.check, onPrimaryReset, retryOperation: offerRetry && !beforePrimaryReset ? retryComposition(recompose) : null });

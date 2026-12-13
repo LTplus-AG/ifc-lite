@@ -21,6 +21,7 @@ import { createCollabSession, createEntity, setAttribute, type CollabSession } f
 import { useViewerStore } from '@/store';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { bindLoadRecovery } from '@/hooks/loadRecoveryActions';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
@@ -286,15 +287,34 @@ for (const source of ['preflight', 'workflow', 'missing base']) for (const busy 
       return bytes;
     };
     try {
-      await act(async () => { retry(); });
+      // Loading a missing base retires its original card, so exercise the
+      // captured operation there and the actual Retry button in both other cases.
+      const action = source === 'missing base' ? retry : bindLoadRecovery().retry;
+      await act(async () => { action(); });
       assert.ok(retried);
       assert.equal(useViewerStore.getState().ifcDataStore === owner, busy);
       assert.equal(resets, busy ? 0 : 1);
+      if (busy) {
+        assert.equal(useViewerStore.getState().lastLoadRetry, null);
+        assert.equal(useViewerStore.getState().error, null);
+      }
     } finally {
       useViewerStore.getState().setLoading(false);
     }
   });
 }
+
+it('#13347 an unexpected Retry read error still gets a card even with the same message', async (t) => {
+  const file = ifcxFile('unreadable.ifcx');
+  failPreflightRead(t);
+  assert.equal(await act(async () => hookApi!.loadFederatedIfcx([file])), 'failed');
+  const card = bindLoadRecovery();
+  assert.equal(card.unavailable('retry'), null);
+  file.arrayBuffer = async () => { throw new Error('Another load in progress'); };
+  await act(async () => { card.retry(); });
+  assert.equal(useViewerStore.getState().error, 'Another load in progress');
+  assert.equal(bindLoadRecovery().unavailable('retry'), null);
+});
 
 it('#13347 workflow refusal respects offerRetry even without a guard', async () => {
   const run = startWorkflowRun();

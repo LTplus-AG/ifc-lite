@@ -12,7 +12,7 @@ import { files, PreviewClient, readProduct, sameStack, type Preview } from '@/li
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
 import { toast } from '../ui/toast.js';
-import { downloadBlob } from '@/lib/export/download.js';
+import { buildExportFilename, downloadBlob } from '@/lib/export/download.js';
 
 function active() {
   const state = useViewerStore.getState();
@@ -24,8 +24,8 @@ function globalId(store: IfcxDataStore, side: Side) {
   const local = store.productPaths?.get(paths[side]);
   if (local !== undefined) return toGlobalIdFromModels(models, models.keys().next().value ?? 'legacy', local);
 }
-function download(text: string, name = 'silencers-edited.ifcx') {
-  downloadBlob(new Blob([text], { type: 'application/json' }), name);
+function download(text: string, stem = 'silencers-edited') {
+  downloadBlob(new Blob([text], { type: 'application/json' }), buildExportFilename(stem, 'ifcx'));
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 type History = { owner: IfcxDataStore; before: string[]; after: string[]; side: Side };
@@ -92,7 +92,7 @@ export function ProductEditor() {
       {t('productEditor.interrupted')}
       {copies.map((copy, i) => (
         <div key={i}>
-          <Button size="sm" variant="outline" onClick={() => download(copy, `silencers-recovery-${i + 1}.ifcx`)}>
+          <Button size="sm" variant="outline" onClick={() => download(copy, `silencers-recovery-${i + 1}`)}>
             {t('productEditor.download', { index: i + 1 })}
           </Button>
           <Button size="sm" variant="outline" onClick={() => discardProductCopy(copy)}>

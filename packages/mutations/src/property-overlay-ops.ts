@@ -152,10 +152,11 @@ function guardRenameKey(
   psetName: string,
   propName: string,
   action: string,
+  subject = `${psetName}.${propName}`,
 ): string {
   const key = propertyKey(entityId, psetName, propName);
   if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, entityId, key, psetName)) {
-    throw new Error(`Cannot ${action} "${psetName}.${propName}" on #${entityId}: the paths share a storage key`);
+    throw new Error(`Cannot ${action} "${subject}" on #${entityId}: the paths share a storage key`);
   }
   return key;
 }
@@ -303,7 +304,7 @@ export function createPropertySetOverlay(
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'replace');
-  for (const prop of properties) guardRenameKey(ctx, entityId, psetName, prop.name, 'edit');
+  for (const prop of properties) guardRenameKey(ctx, entityId, psetName, prop.name, 'create property set', psetName);
   const before = ctx.captureSetOverlay('property', entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);

@@ -55,7 +55,10 @@ export function renamePropertyOverlay(
     if (!source.name.includes(':') && !name.includes(':')) return;
     const key = propertyKey(id, source.name, name);
     // Whole-set deletion skips tombstones for keys held by a foreign rename row.
-    if (wholeSet && hasForeignRenameRow(ctx, id, key, source.name)) return;
+    if (hasForeignRenameRow(ctx, id, key, source.name)) {
+      if (!wholeSet) conflict();
+      return;
+    }
     const row = ctx.propertyMutations.get(key);
     if (!row || targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, source.name)) return;
     // A whole-set mask keeps the base hidden even if its tombstone is replaced.

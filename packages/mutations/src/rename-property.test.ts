@@ -676,6 +676,25 @@ describe('colliding property paths', () => {
     expect(() => movedOut.createPropertySet(1, 'A:B', [{ name: 'C', value: 'edited' }])).toThrow(/share a storage key/);
     expect(() => movedOut.renameProperty([1], member('Z', 'w'), member('A:B', 'C'))).toThrow(/share a storage key/);
   });
+
+  it('reports the exact operation in storage-key conflict errors (#13362 code review B5)', () => {
+    const view1 = colliding();
+    view1.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
+    expect(() => view1.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }]))
+      .toThrow(/Cannot create property set "A:B" on #1: the paths share a storage key/);
+
+    const view2 = new MutablePropertyView(null, 'model');
+    view2.setOnDemandExtractor(() => [
+      { name: 'A', properties: [{ name: 'B:C', type: PropertyValueType.String, value: 'first' }] },
+      { name: 'A:B', properties: [{ name: 'Other', type: PropertyValueType.String, value: 'o' }] },
+      { name: 'X', properties: [{ name: 'y', type: PropertyValueType.String, value: 'third' }] },
+    ]);
+    view2.deletePropertySet(1, 'A');
+    view2.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
+    cooperativeOverlay(view2).capture().propertyTargets.delete('1:A:B:C');
+    expect(() => view2.renameProperty([1], member('A:B', 'C'), member('Dest2', 'Z')))
+      .toThrow(/Cannot rename "A:B" to "Dest2" on #1: the paths share a storage key/);
+  });
 });
 
 it('preserves set identity when reusing a vacated native name (#13362 I)', () => {

@@ -5,10 +5,7 @@
 /**
  * The mutation-replay engine behind `MutablePropertyView.applyMutations` —
  * pulled out into its own module since the switch over `Mutation['type']`
- * is a large, self-contained dispatcher that only calls the view's already
- * PUBLIC methods (`setProperty`, `deleteProperty`, ...). The two spots that
- * touch the view's private state (`newEntities`, `deletedQsets`) are passed
- * in as narrow callbacks so this file never needs those fields exposed.
+ * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
 import type { QuantityType } from '@ifc-lite/data';
@@ -33,7 +30,6 @@ export interface MutationApplyTarget {
     skipHistory?: boolean,
     dataType?: string,
   ): unknown;
-  deleteProperty(entityId: number, psetName: string, propName: string): unknown;
   deletePropertySet(entityId: number, psetName: string): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -179,11 +175,7 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          // Older moves recorded a whole-set deletion for the last visible
-          // member. An incomplete operation cannot assume the same siblings.
-          const from = mutation.renamedPath?.from;
-          if (from?.propName) target.deleteProperty(mutation.entityId, from.psetName, from.propName);
-          else target.deletePropertySet(mutation.entityId, mutation.psetName);
+          target.deletePropertySet(mutation.entityId, mutation.psetName);
         }
         break;
 

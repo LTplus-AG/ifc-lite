@@ -330,9 +330,8 @@ describe('property paths on the effective overlay', () => {
       { name: 'Width', type: PropertyValueType.Real, value: 0 },
       { name: 'Height', type: PropertyValueType.Real, value: 20 },
     ] }]);
-    // Earlier journals encoded a move out of the last slot as a set deletion.
     const [, removal] = view.getMutations();
-    replayed.applyMutations([{ ...removal, type: 'DELETE_PROPERTY_SET', propName: undefined }]);
+    replayed.applyMutations([removal]);
     expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBeNull();
     expect(replayed.getPropertyValue(2, 'Other', 'Height')).toBe(20);
   });
@@ -442,4 +441,14 @@ it('keeps an incomplete move removal vacated across replay (#13362 K)', () => {
   expect(replayed.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
   replayed.renameProperty([2], set('Common'), set('Other'));
   expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(35);
+});
+
+it('uses the recorded set deletion target even with an unpaired move hint (#13362 O)', () => {
+  const view = fixture();
+  view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
+  const replayed = fixture();
+  const deletion = fixture().deletePropertySet(2, 'Common');
+  replayed.applyMutations([{ ...deletion, renamedPath: view.getMutations()[0].renamedPath }]);
+  expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(0);
+  expect(replayed.propertyPathStatus(2, set('Common'))).toBe('missing-property-set');
 });

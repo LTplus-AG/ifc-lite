@@ -87,7 +87,7 @@ function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
     if (missing.length) {
         const total = rows.reduce((sum, row) => sum + row.fraction, 0);
         // Fractions such as 0.7 + 0.2 + 0.1 sum to 1 only within rounding, in member order.
-        const remaining = total > 1 - FRACTION_EPSILON ? 0 : 1 - total;
+        const remaining = mode === 'strict' && total > 1 - FRACTION_EPSILON ? 0 : Math.max(0, 1 - total);
         exhausted = mode === 'strict' && remaining === 0;
         const byWidth = missing.every(row => row.width !== undefined) && missing.some(row => row.width);
         if (byWidth) {

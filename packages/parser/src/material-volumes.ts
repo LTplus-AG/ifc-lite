@@ -195,12 +195,12 @@ export function extractMaterialVolumes(
     let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
     let refused = (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
-        && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, store.onDemandQuantityMap?.get(baseId) ?? []));
+        && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
     // Width precedence is per constituent name: a name with any usable
     // occurrence width takes all its slots from the occurrence, and the
     // type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
-        member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));
+        member.kind === 'constituent' && member.fraction === undefined && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {
         const inherited = missingWidths ? widthCollector(units) : undefined;
         // Always visit: a visiting read admits complex members, which the plain read refuses (#7353).

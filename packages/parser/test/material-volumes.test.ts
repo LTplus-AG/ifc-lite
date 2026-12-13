@@ -590,6 +590,64 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
 
+    // #13363 review regressions
+    const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
+
+    it('CR1 ignores oversized children of a deleted occurrence set', async () => {
+        const store = await parse(`${occurrenceModel}
+#70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${Array(4097).fill('#62').join(',')}),'Part',$,$);
+#72=IFCQUANTITYCOUNT('Count',$,$,1.,$);
+#73=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);`);
+        const view = viewWithQuantities(store);
+        view.deleteQuantitySet(10, 'Deleted');
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        expect(result.complete).toBe(true);
+    });
+
+    it('CR3 only requires inherited widths for implicit fractions', async () => {
+        const store = await parse(`${model.replace(',#4,8.', ',#999,8.').replace('#11,$,$);', '#11,0.25,$);')
+            .replace("#41=IFCMATERIALCONSTITUENT('Skin'", "#41=IFCMATERIALCONSTITUENT('Core'")
+            .replace("#61=IFCPHYSICALCOMPLEXQUANTITY('Skin'", "#61=IFCPHYSICALCOMPLEXQUANTITY('Core'")}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22,#61')}`);
+        const view = new MutablePropertyView(null, 'm');
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        expect(result.complete).toBe(true);
+        view.deleteEntity(61);
+        expect(extractMaterialVolumes(store, 10, view).complete).toBe(false);
+    });
+
+    it('Fqn visits each transported occurrence set once', async () => {
+        const store = await parse(`${occurrenceModel.replace('(#33,#60,#61)', '(#33,#60)')}
+#36=IFCELEMENTQUANTITY('q2',$,'Other',$,$,(#61));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#10),#36);`);
+        store.onDemandQuantityMap?.set(10, [32, 32, 36]);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
+    it('Frr preserves tiny positive usage remainders', async () => {
+        const store = await parse(constituents('0.9999999995', '$').replace('#41=IFCMATERIALCONSTITUENT(\'Skin\',$,#11', "#41=IFCMATERIALCONSTITUENT('Core',$,#12"));
+        expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([0.9999999995, 1 - 0.9999999995]);
+    });
+
+    it('Fr4 recovers explicit units when the occurrence map is absent', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
+${quantities('#22')}`);
+        const table = new QuantityTableBuilder(store.strings);
+        table.add({ entityId: 10, qsetName: 'Base', quantityName: 'NetVolume', quantityType: QuantityType.Volume, value: 8e9 });
+        const restored = { ...store, onDemandQuantityMap: undefined, quantities: table.build() };
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(restored, 10, view).elementVolume).toBeCloseTo(8);
+        }
+    });
+
+
     // #13363 PRRT_kwDOQ3UF-87Dc3v4
     it('refuses missing native children but allows tombstones and keeps NetVolume', async () => {
         const occurrence = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";

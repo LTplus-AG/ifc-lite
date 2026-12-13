@@ -318,7 +318,8 @@ export function readQuantitySetRecord(
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
-        if (typeof name !== 'string' || !Array.isArray(refs)) return;
+        if (typeof name !== 'string') return;
+        if (!Array.isArray(refs)) { members?.onMissingMember?.(); return; }
         onComplex(source, visit => {
             const children = context ? context.childRefs(refs) : refs;
             // Stop at direct children even if the model contains cyclic groups.

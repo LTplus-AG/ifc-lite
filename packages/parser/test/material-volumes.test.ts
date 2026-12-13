@@ -865,6 +865,57 @@ ${quantities('#22')}`);
         }
     });
 
+    // #13363 review 4904788914: null HasQuantities on a complex group refuses width coverage without failing intact non-Width groups.
+    it.each(['occurrence', 'type'])('#13363 refuses null HasQuantities on a %s complex group while keeping normal fallback', async owner => {
+        const body = owner === 'type' ? model : occurrenceModel;
+        const nullStore = await parse(body.replace('(#62)', '$'));
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(nullStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+
+        const liveStore = await parse(body);
+        const liveView = new MutablePropertyView(null, 'm');
+        liveView.setPositionalAttribute(60, 2, null);
+        const liveResult = extractMaterialVolumes(liveStore, 10, liveView);
+        expect(liveResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        expect(liveResult.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+
+        if (owner === 'occurrence') {
+            const noWidthStore = await parse(`${occurrenceModel.replace('(#62)', '(#64)').replace('(#63)', '(#64)')}
+#64=IFCQUANTITYCOUNT('Count',$,$,1.,$);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const intact = extractMaterialVolumes(noWidthStore, 10, view);
+                expect(intact).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(intact.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            }
+
+            const withTypeFallback = await parse(`${occurrenceModel.replace('(#62)', '(#64)').replace('(#63)', '(#64)').replace("'Type',$,$,$,", "'Type',$,$,(#70),")}
+#64=IFCQUANTITYCOUNT('Count',$,$,1.,$);
+#70=IFCELEMENTQUANTITY('tq',$,'TypeWidths',$,$,(#71,#72));
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#73),'Part',$,$);
+#72=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#74),'Part',$,$);
+#73=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#74=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const fallback = extractMaterialVolumes(withTypeFallback, 10, view);
+                expect(fallback).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(fallback.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            }
+        } else {
+            const rejectedDuplicate = await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#38));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Part',$,$);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(rejectedDuplicate, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, complete: true });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            }
+        }
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

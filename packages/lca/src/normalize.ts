@@ -29,9 +29,14 @@ export function tokens(text: string): string[] {
     .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
 }
 
-/** Distinct digit runs in a name (`EPS 200`). Not scored; they break word ties. */
+/**
+ * Distinct tokens that carry a digit, with their unit or prefix attached
+ * (`200`, `25cm`, `c30`, `12.5`). Not scored; they break word ties, so
+ * `Beton 25cm` does not pick a `C25/30` variant.
+ */
 export function numbers(text: string): string[] {
-  return [...new Set(text.match(/\d+/g))];
+  const found = fold(text).replace(/(\d),(\d)/g, '$1.$2').split(/[^a-z0-9.]+/).map((t) => t.replace(/^\.+|\.+$/g, ''));
+  return [...new Set(found.filter((t) => /\d/.test(t)))];
 }
 
 /**

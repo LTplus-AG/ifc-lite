@@ -74,6 +74,10 @@ describe('lexicalMatch', () => {
     const graded = { ...ds, materials: [...ds.materials, grade('10.901', 'EPS 100'), grade('10.902', 'EPS 200')] };
     expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
+    // A thickness is not a grade: `25cm` shares nothing with `C25/30`, so the generic entry still wins.
+    const concrete = material(ds, '01.002');
+    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30`, fr: `${concrete.name.fr} C25/30` } };
+    expect(lexicalMatch({ name: 'Beton 25cm', ifcType: 'IfcSlab' }, { ...ds, materials: [...ds.materials, variant] }, 1)[0].code).toBe('01.002');
   });
 
   it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {

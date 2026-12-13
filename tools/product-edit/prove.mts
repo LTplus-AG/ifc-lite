@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { fixture, edit, restore, paths, key } from '../../apps/viewer/src/lib/product/pair.ts';
@@ -153,6 +153,8 @@ bad.attributes['ifcxparam::ref'] = {
 reject('override-ref', bad, 'typeOverride on ifcxparam::ref');
 assert.deepEqual(attempted, expected);
 assert.deepEqual(completed, expected);
+// A partial rewrite must never retain a previous run’s success manifest.
+rmSync(dir + '/result.json', { force: true });
 save('silencers.ifcx', base.file);
 save('change-A.ifcx', delta);
 save('five-four.ifcx', next.file);

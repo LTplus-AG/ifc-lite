@@ -47,28 +47,28 @@ export class PreviewClient {
       return Promise.reject(new Error('Evaluator cooling down. Retry in 30 seconds.'));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
-      const worker = (this.worker ??= this.create());
       this.pending = { reject, timer: setTimeout(() => this.failed('Product evaluation timed out'), 15000) };
-      worker.onerror = () => {
-        if (id === this.serial) this.failed('Product evaluator unavailable');
-      };
-      worker.onmessage = ({ data }) => {
-        if (id !== this.serial || data?.id !== id) return;
-        clearTimeout(this.pending?.timer);
-        this.pending = undefined;
-        if (data.error) reject(new Error(data.error));
-        else if (
-          !Array.isArray(data.result?.presentation?.records?.representations?.Body) ||
-          !data.result.presentation.derived ||
-          !data.result.presentation.checks ||
-          typeof data.result.committed !== 'string' ||
-          typeof data.result.file !== 'string' ||
-          (n !== undefined && typeof data.result.delta !== 'string')
-        )
-          reject(new Error('Invalid evaluation'));
-        else resolve(data.result);
-      };
       try {
+        const worker = (this.worker ??= this.create());
+        worker.onerror = () => {
+          if (id === this.serial) this.failed('Product evaluator unavailable');
+        };
+        worker.onmessage = ({ data }) => {
+          if (id !== this.serial || data?.id !== id) return;
+          clearTimeout(this.pending?.timer);
+          this.pending = undefined;
+          if (data.error) reject(new Error(data.error));
+          else if (
+            !Array.isArray(data.result?.presentation?.records?.representations?.Body) ||
+            !data.result.presentation.derived ||
+            !data.result.presentation.checks ||
+            typeof data.result.committed !== 'string' ||
+            typeof data.result.file !== 'string' ||
+            (n !== undefined && typeof data.result.delta !== 'string')
+          )
+            reject(new Error('Invalid evaluation'));
+          else resolve(data.result);
+        };
         worker.postMessage({ id, layers, side, n });
       } catch (error) {
         this.failed(error instanceof Error ? error.message : 'Failed to start evaluation');

@@ -18,6 +18,7 @@ try {
     args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
   });
   const page = await browser.newPage({ viewport: { width: 1400, height: 930 } });
+  page.setDefaultTimeout(30000);
   page.on('pageerror', (e) => console.error(e.message.slice(0, 220)));
   await page.goto('http://127.0.0.1:46180/', { waitUntil: 'domcontentloaded' });
   await page.locator('#file-input-open').setInputFiles(resolve(dir, 'cases/1500-left.ifcx'));
@@ -57,7 +58,7 @@ try {
   }
   for (const [i, offset] of route.entries()) {
     await page.evaluate(
-      async ({ view, offset }) => {
+      ({ view, offset }) => {
         const target = { x: view.target.x + 0.65, y: view.target.y + 0.1, z: view.target.z };
         const position = { x: target.x + offset[0], y: target.y + offset[1], z: target.z + offset[2] };
         window.productStore
@@ -73,10 +74,15 @@ try {
             },
             false,
           );
-        for (let n = 0; n < 6; n++) await new Promise(requestAnimationFrame);
+        window.productFramesRemaining = 6;
       },
       { view, offset },
     );
+    // Playwright enforces the deadline even if the renderer stops scheduling frames.
+    await page.waitForFunction(() => --window.productFramesRemaining < 0, undefined, {
+      polling: 'raf',
+      timeout: 10000,
+    });
     await canvas.screenshot({ path: resolve(dir, 'frames/' + String(i).padStart(2, '0') + '.png') });
   }
   console.log('Captured', route.length);

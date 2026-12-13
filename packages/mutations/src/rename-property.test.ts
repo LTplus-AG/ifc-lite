@@ -2389,3 +2389,88 @@ it('agrees between getPropertyValue, deleteProperty, and getForEntity when a sib
   expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
   expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
 });
+
+it('does not attach removed sourceId or refuse falsely when a renamed member is natively renamed into a fresh SET key (#13362 code review round 16 finding 1)', () => {
+  // 1. origin() ignores #10 hidden by P.Y's rename removal after #10 is natively renamed to X.
+  let tenName = 'Y';
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [{ expressId: 10, name: tenName, value: 35, type: PropertyValueType.Real, unit: 'mm' }],
+  }]);
+
+  view.renameProperty([1], member('P', 'Y'), member('Q', 'Y'));
+  tenName = 'X';
+  view.setProperty(1, 'P', 'X', 'v');
+  view.renameProperty([1], member('P', 'X'), member('R', 'X'));
+
+  const moved = view.getPropertyMutation(1, 'R', 'X');
+  expect(moved?.renamedFrom).toBeUndefined();
+  expect(moved?.renamedFrom?.sourceId).toBeUndefined();
+  expect(view.getPropertyMutation(1, 'Q', 'Y')?.renamedFrom?.sourceId).toBe(10);
+  expect(view.getPropertyValue(1, 'R', 'X')).toBe('v');
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+
+  undo(view);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('v');
+  expect(view.getPropertyValue(1, 'R', 'X')).toBeNull();
+
+  // 2. Guard refuses renaming an id-less sibling when a same-name sibling is hidden only via setRemovedIds.
+  let exposeInst1 = false;
+  let guardTenName = 'X';
+  let guardElevenName = 'Y';
+  const guardView = new MutablePropertyView(null, 'model');
+  guardView.setOnDemandExtractor(() => [
+    ...(exposeInst1
+      ? [{
+          name: 'P',
+          globalId: 'inst1',
+          properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+        }]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst2',
+      properties: [
+        { expressId: 10, name: guardTenName, value: 'from10', type: PropertyValueType.String },
+        { expressId: 11, name: guardElevenName, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+
+  guardView.renameProperty([1], member('P', 'X'), member('S', 'X'));
+  guardView.renameProperty([1], member('P', 'Y'), member('Q', 'Y'));
+  guardTenName = 'OldX';
+  guardElevenName = 'X';
+  exposeInst1 = true;
+
+  expect(() => guardView.renameProperty([1], member('P', 'X'), member('R', 'X'))).toThrow(/no expressId/);
+
+  // 3. No false refusal when P.X has no prior removedId while sibling #11 is hidden via setRemovedIds.
+  let exposeCleanInst1 = false;
+  let cleanElevenName = 'Y';
+  const cleanView = new MutablePropertyView(null, 'model');
+  cleanView.setOnDemandExtractor(() => [
+    ...(exposeCleanInst1
+      ? [{
+          name: 'P',
+          globalId: 'inst1',
+          properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+        }]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst2',
+      properties: [{ expressId: 11, name: cleanElevenName, value: 'from11', type: PropertyValueType.String }],
+    },
+  ]);
+
+  cleanView.renameProperty([1], member('P', 'Y'), member('Q', 'Y'));
+  cleanElevenName = 'X';
+  exposeCleanInst1 = true;
+  cleanView.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  expect(cleanView.getPropertyValue(1, 'R', 'X')).toBe('idless');
+  expect(cleanView.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(cleanView.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+});

@@ -7,7 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
   readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
-import { hasUnidentifiableHiddenSibling, survivingBaseMember, targetedMutation } from './same-name-set-claims.js';
+import { hasUnidentifiableHiddenSibling, removedIdsForSet, survivingBaseMember, targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
 
 /** Resolve the same effective source for selection and for the atomic edit. */
@@ -99,13 +99,16 @@ export function renamePropertyOverlay(
   const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
   const baseSets = ctx.deletedPsets.has(`${id}:${source.name}`) ? [] : base.filter(set => set.name === source.name && !set.predefined);
+  const sourceRemovedIds = baseSets.length
+    ? removedIdsForSet(id, source.name, ctx.propertyKeysByEntity, ctx.propertyMutations, ctx.propertyTargets)
+    : undefined;
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
     const propId = (property as Property & { expressId?: number }).expressId;
     const member = ((propId !== undefined
       ? baseSets.flatMap(set => set.properties).find(p => (p as Property & { expressId?: number }).expressId === propId)
-      : undefined) ?? survivingBaseMember(baseSets, property.name, prior)) as (Property & { expressId?: number }) | undefined;
+      : undefined) ?? survivingBaseMember(baseSets, property.name, prior, sourceRemovedIds)) as (Property & { expressId?: number }) | undefined;
     if (!member) return undefined;
     const edited = prior?.operation === 'SET';
     return {
@@ -128,7 +131,7 @@ export function renamePropertyOverlay(
     throw new Error(`Property "${to.propName}" already exists in "${target.name}" on #${id}`);
   }
   const sourcePrior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
-  if (hasUnidentifiableHiddenSibling(baseSets, property.name, sourcePrior)) {
+  if (hasUnidentifiableHiddenSibling(baseSets, property.name, sourcePrior, sourceRemovedIds)) {
     throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: surviving base property has no expressId to distinguish it from a previously removed sibling`);
   }
   const original = origin(property);

@@ -1129,3 +1129,28 @@ it('preserves hidden-owner SET property order on export after deleteAll (#13362 
   ]);
   expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('does not reuse a removed source record or unit when natively renamed into a fresh SET key (#13362 code review round 16 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(4, 'Name', 'X');
+  view.setProperty(1, 'A', 'X', 'v');
+  view.renameProperty([1], path('A', 'X'), path('R', 'X'));
+
+  const out = write();
+  expect.soft(view.getPropertyMutation(1, 'R', 'X')?.renamedFrom).toBeUndefined();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('X',$,IFCLABEL('v'),$)");
+  expect.soft(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('X',[^;]*#3\)/);
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect(sets.find(s => s.name === 'R')?.properties.map(p => ({ name: p.name, value: p.value, unit: p.unit }))).toEqual([
+    { name: 'X', value: 'v', unit: undefined },
+  ]);
+  expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([
+    { name: 'Width', value: 35 },
+  ]);
+  expect(sets.find(s => s.name === 'A')?.properties.map(p => p.name)).toEqual(['Status']);
+});

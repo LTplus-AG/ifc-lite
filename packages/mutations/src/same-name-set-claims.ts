@@ -140,14 +140,14 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
-  setName?: string,
+  setName: string,
   setRemovedIds?: ReadonlySet<number>,
 ): boolean {
   if (expressId !== undefined && setRemovedIds?.has(expressId)) return true;
   if (mutation?.deleteAll) {
     return !(mutation.operation === 'SET' && expressId !== undefined
       && mutation.renamedFrom?.sourceId === expressId
-      && (setName === undefined || mutation.renamedFrom.psetName === setName));
+      && mutation.renamedFrom.psetName === setName);
   }
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);

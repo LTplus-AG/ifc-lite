@@ -1049,3 +1049,50 @@ it('restores renamed-back member backed by original record in place across delet
   ]);
   expect(sets.find(s => s.name === 'Q')).toBeUndefined();
 });
+
+it('carries renamed member own unit and enumeration across a cross-set rename into a deleteAll key (#13362 code review round 15 finding 5)', async () => {
+  const extraB = [
+    "#9=IFCPROPERTYENUMERATION('Modes',(IFCLABEL('AUTO'),IFCLABEL('MANUAL')),$);",
+    "#10=IFCPROPERTYSINGLEVALUE('Span',$,IFCLENGTHMEASURE(50.),#2);",
+    "#11=IFCPROPERTYENUMERATEDVALUE('Mode',$,(IFCLABEL('AUTO')),#9);",
+    "#12=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B',$,(#10,#11));",
+    "#13=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#12);",
+  ].join('\n');
+
+  // 1. Unit: B.Span(#10, unit #2) moved into A.Width (deleteAll over #4 unit #3 and #6 enum #5) keeps #2.
+  const unitCase = await setup(extraB);
+  unitCase.view.setOnDemandExtractor(id => extractPropertiesOnDemand(unitCase.store, id, unitCase.view));
+  unitCase.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  unitCase.view.setAttribute(6, 'Name', 'Width');
+  unitCase.view.deleteProperty(1, 'A', 'Width');
+  unitCase.view.renameProperty([1], path('B', 'Span'), path('A', 'Width'));
+
+  const uneditedUnitOut = unitCase.write();
+  expect.soft(uneditedUnitOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(50.),#2)");
+  expect.soft(uneditedUnitOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width'/);
+
+  unitCase.view.setProperty(1, 'A', 'Width', 75, PropertyValueType.Real);
+  const editedUnitOut = unitCase.write();
+  expect.soft(editedUnitOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(75\.?0*\),#2\)/);
+  expect.soft(editedUnitOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width'/);
+
+  // 2. Enumeration: B.Mode(#11, enum #9 'AUTO'/'MANUAL') moved into A.Width keeps #9 and rejects hidden #6's #5.
+  const enumCase = await setup(extraB);
+  enumCase.view.setOnDemandExtractor(id => extractPropertiesOnDemand(enumCase.store, id, enumCase.view));
+  enumCase.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  enumCase.view.setAttribute(6, 'Name', 'Width');
+  enumCase.view.deleteProperty(1, 'A', 'Width');
+  enumCase.view.renameProperty([1], path('B', 'Mode'), path('A', 'Width'));
+
+  const uneditedEnumOut = enumCase.write();
+  expect.soft(uneditedEnumOut).toContain("IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLABEL('AUTO')),#9)");
+
+  enumCase.view.setProperty(1, 'A', 'Width', 'MANUAL');
+  const editedEnumOut = enumCase.write();
+  expect.soft(editedEnumOut).toContain("IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLABEL('MANUAL')),#9)");
+
+  enumCase.view.setProperty(1, 'A', 'Width', 'EXISTING');
+  const fallbackOut = enumCase.write();
+  expect.soft(fallbackOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('EXISTING'),$)");
+  expect.soft(fallbackOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width',[^;]*#5\)/);
+});

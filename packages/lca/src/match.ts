@@ -272,9 +272,10 @@ export async function matchMaterials(
       return e !== undefined && admitted(e, excludedWords);
     });
     const best = m.candidates[0];
-    const affirmed = tokens(cleanMaterialName(m.materialName));
-    const sure = best && !unclear && !lacksAffirmed(byCode.get(best.code)!, affirmed);
-    if (sure && best.score >= minScore) assignments.set(m.materialName, { code: best.code });
+    const top = best && byCode.get(best.code);
+    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, tokens(cleanMaterialName(m.materialName)))) {
+      assignments.set(m.materialName, { code: best.code });
+    }
   }
   return { matches, assignments };
 }

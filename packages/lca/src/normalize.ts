@@ -288,7 +288,8 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
-const isLetter = (ch: string | undefined) => ch !== undefined && ch >= 'a' && ch <= 'z';
+/** Padded text has a space at both ends, so the head's neighbours always exist. */
+const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
 
 /** Affirmed words, one space apart and at both ends, as {@link SYNONYM_KEYS} expects. */
 const padded = (name: string) => ` ${spaced(affirmed(name))} `;

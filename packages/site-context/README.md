@@ -214,6 +214,21 @@ centre and lowest point, and float32 positions east-north-up.
   read is `buildings-read-truncated`. Either makes the layer incomplete
   when the reader says the read was not complete.
 
+**Vegetation.** VECTOR25 hedges and tree rows (`ch.swisstopo.vec25-heckenbaeume`)
+read with `geodata.features` for the site square, each line drawn as a 1 m
+ribbon 0.1 m above the terrain, with joins on the outside of every bend
+(a closed line's start corner included). The source has no width, species or
+height, so nothing else is inferred. A ribbon segment or bend join that would
+reach past the site square is left out, so a hedge within half the ribbon
+width (0.5 m) of the boundary, or running along it, is not drawn. That is
+intended and is not counted: the layer stays `complete: true`, since the
+square itself is the request. `complete` turns false, with an issue, when
+the feature query was truncated (`vegetation-truncated`), there was no
+terrain to drape on (`vegetation-not-draped`), segments lie over missing
+terrain (`vegetation-undraped-segments`), a feature was not a usable line
+(`vegetation-unsupported-geometry`), or the triangle budget ran out
+(`vegetation-triangle-cap`).
+
 **Honesty rules.** A layer that could not be completed has `complete: false`
 and says why in `issues`. Nothing is substituted: no fallback heights, no
 guessed parcel. Attribution travels with each layer. A site where the

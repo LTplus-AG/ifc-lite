@@ -644,6 +644,38 @@ describe('colliding property paths', () => {
     expect(ren2.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
     expect(ren2.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
   });
+
+  it('treats rename rows without recorded target metadata as foreign (#13362 code review B4)', () => {
+    const makeUnmappedMove = (withABMemberC = false) => {
+      const view = new MutablePropertyView(null, 'model');
+      view.setOnDemandExtractor(() => [
+        { name: 'A', properties: [{ name: 'B:C', type: PropertyValueType.String, value: 'first' }] },
+        {
+          name: 'A:B',
+          properties: [{ name: withABMemberC ? 'C' : 'Other', type: PropertyValueType.String, value: withABMemberC ? 'second' : 'o' }],
+        },
+        { name: 'X', properties: [{ name: 'y', type: PropertyValueType.String, value: 'third' }] },
+        { name: 'Z', properties: [{ name: 'w', type: PropertyValueType.String, value: 'fourth' }] },
+      ]);
+      return view;
+    };
+
+    const movedIn = makeUnmappedMove(false);
+    movedIn.deletePropertySet(1, 'A');
+    movedIn.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
+    cooperativeOverlay(movedIn).capture().propertyTargets.delete('1:A:B:C');
+    expect(() => movedIn.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
+    expect(() => movedIn.createPropertySet(1, 'A:B', [{ name: 'C', value: 'new' }])).toThrow(/share a storage key/);
+    expect(() => movedIn.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
+    expect(() => movedIn.renameProperty([1], member('Z', 'w'), member('A:B', 'C'))).toThrow(/share a storage key/);
+
+    const movedOut = makeUnmappedMove(true);
+    movedOut.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
+    cooperativeOverlay(movedOut).capture().propertyTargets.delete('1:A:B:C');
+    expect(() => movedOut.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
+    expect(() => movedOut.createPropertySet(1, 'A:B', [{ name: 'C', value: 'edited' }])).toThrow(/share a storage key/);
+    expect(() => movedOut.renameProperty([1], member('Z', 'w'), member('A:B', 'C'))).toThrow(/share a storage key/);
+  });
 });
 
 it('preserves set identity when reusing a vacated native name (#13362 I)', () => {

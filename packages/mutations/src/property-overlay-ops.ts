@@ -141,9 +141,9 @@ export function hasForeignRenameRow(
 ): boolean {
   const row = ctx.propertyMutations.get(key);
   if (!row || (!row.renamedFrom && !row.renameRemoval)) return false;
-  if (targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName)) return false;
   const owner = ctx.propertyTargets.get(key)?.[0];
-  return !(row.operation === 'DELETE' && ctx.deletedPsets.has(`${entityId}:${owner}`));
+  if (owner === psetName) return false;
+  return !(owner !== undefined && row.operation === 'DELETE' && ctx.deletedPsets.has(`${entityId}:${owner}`));
 }
 
 function guardRenameKey(

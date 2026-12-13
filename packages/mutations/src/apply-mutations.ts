@@ -134,9 +134,7 @@ export function applyMutationsBatch(
       continue;
     }
     if (mutation.type !== 'CREATE_ENTITY' && orphaned(mutation.entityId)) continue;
-    if (mutation.psetName && mutation.type.includes('PROPERTY') && skipped.overlaps(mutation.entityId, {
-      psetName: mutation.psetName, propName: mutation.propName,
-    }, true)) continue;
+    if (skipped.shouldSkip(mutation)) continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.

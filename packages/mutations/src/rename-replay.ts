@@ -81,12 +81,20 @@ export class SkippedRenames {
     }
   }
 
-  /** A set-level path overlaps any skipped member unless `wholeSetOnly`: a
-   * set deletion still applies when only a member move into it was skipped. */
-  overlaps(id: number, { psetName, propName }: PropertyPath, wholeSetOnly = false): boolean {
+  /** A deletion ends the skipped set's lifetime. Suppress the deletion
+   * itself only for a skipped whole set, never for a skipped member alone. */
+  shouldSkip({ entityId, psetName, propName, type }: Mutation): boolean {
+    if (!psetName || !type.includes('PROPERTY')) return false;
+    const sets = this.paths.get(entityId);
+    const members = sets?.get(psetName);
+    if (!members) return false;
+    if (type === 'DELETE_PROPERTY_SET') sets?.delete(psetName);
+    return members.has(undefined) || (propName !== undefined && members.has(propName));
+  }
+
+  overlaps(id: number, { psetName, propName }: PropertyPath): boolean {
     const members = this.paths.get(id)?.get(psetName);
     if (!members) return false;
-    if (propName === undefined) return !wholeSetOnly || members.has(undefined);
-    return members.has(undefined) || members.has(propName);
+    return propName === undefined || members.has(undefined) || members.has(propName);
   }
 }

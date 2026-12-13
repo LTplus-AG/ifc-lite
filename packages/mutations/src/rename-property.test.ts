@@ -282,6 +282,21 @@ describe('property paths on the effective overlay', () => {
     expect(replayed.propertyPathStatus(1, set('B'))).toBe('missing-property-set');
   });
 
+  // #13362 review 4904616954. Deleting a skipped destination ends its lifetime.
+  it('replays a replacement set after a skipped set rename and deletion', () => {
+    const view = fixture();
+    view.renameProperty([1], set('Common'), set('Dimensions'));
+    view.setProperty(1, 'Dimensions', 'Width', 42, PropertyValueType.Real);
+    view.deletePropertySet(1, 'Dimensions');
+    view.createPropertySet(1, 'Dimensions', [{ name: 'Code', value: 'replacement' }]);
+    const replayed = new MutablePropertyView(null, 'model');
+    replayed.importMutations(view.exportMutations());
+    expect(replayed.getForEntity(1)).toMatchObject([
+      { name: 'Dimensions', properties: [{ name: 'Code', value: 'replacement' }] },
+    ]);
+    expect(replayed.getMutations().map(row => row.type)).toEqual(['CREATE_PROPERTY_SET']);
+  });
+
   // #13362: owners can be serialized separately even for a shared operation.
   it('orders edits on both sides of a grouped rename in owner-major history', () => {
     const view = fixture();

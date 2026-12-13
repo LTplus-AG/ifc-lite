@@ -590,6 +590,20 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
 
+    it('#13363 uses the project containing the alias through a storey', async () => {
+        const store = await parse(`${spatial}
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);
+#83=IFCBUILDINGSTOREY('s',$,'Level',$,$,$,$,$,.ELEMENT.,0.);
+#84=IFCRELAGGREGATES('a2',$,$,$,#81,(#83));`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', ['c', null, null, null, [alias], 83]);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBeCloseTo(8);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(8e9);
+    });
+
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
 

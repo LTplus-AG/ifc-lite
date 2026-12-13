@@ -52,23 +52,40 @@ describe('vegetation layer', () => {
     expect(layer.issues.map((i) => i.code)).toEqual(['vegetation-data-status']);
   });
 
-  it('keeps the full width at a bend and at a repeated vertex', async () => {
-    const bend = hedge(13, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x, CENTRE.y], [CENTRE.x, CENTRE.y + 10]], 20);
-    const repeated = hedge(14, [[CENTRE.x - 10, CENTRE.y - 5], [CENTRE.x - 10, CENTRE.y - 5], [CENTRE.x + 10, CENTRE.y - 5]], 20);
-    const { layer } = await vegetation({ features: [bend, repeated] });
-    // Every ribbon vertex stays half the width from the centre line: a chord normal narrows the bend to cos 45° of it.
+  it('never folds or spikes, at a hairpin, a short zigzag or a repeated vertex', async () => {
+    const x = CENTRE.x;
+    const y = CENTRE.y;
+    const shapes = [
+      hedge(13, [[x - 10, y], [x, y], [x, y + 10]], 20),
+      hedge(14, [[x - 10, y - 5], [x - 10, y - 5], [x + 10, y - 5]], 20),
+      hedge(15, [[x - 10, y + 12], [x, y + 12], [x - 10, y + 13.5]], 20),
+      hedge(16, Array.from({ length: 30 }, (_, i) => [x - 15 + 0.3 * i, y - 15 + (i % 2) * 0.3]), 9),
+    ];
+    const { layer } = await vegetation({ features: shapes });
+    expect(layer.features.map((f) => f.id)).toEqual(shapes.map((f) => `vegetation:${f.id}`));
     const segDist = (p: number[], a: number[], b: number[]) => {
       const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
       const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
       return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
     };
-    for (const [f, src] of [[layer.features[0], bend], [layer.features[1], repeated]] as const) {
-      const line = (src.geometry as { coordinates: number[][][] }).coordinates[0];
-      for (const p of worldOf(f)) {
-        const d = Math.min(...line.slice(1).map((q, i) => segDist(p, line[i], q)));
-        expect(d).toBeGreaterThanOrEqual(0.5 - 1e-6);
+    layer.features.forEach((f, n) => {
+      const line = (shapes[n].geometry as { coordinates: number[][][] }).coordinates[0];
+      const pts = worldOf(f);
+      // Every ribbon vertex is within half the width of the line: no spike.
+      for (const p of pts) expect(Math.min(...line.slice(1).map((q, i) => segDist(p, line[i], q)))).toBeLessThanOrEqual(0.5 + 1e-6);
+      // Every triangle is counter-clockwise from above with real area: no fold, no zero-width sliver.
+      const ix = f.mesh!.indices;
+      for (let i = 0; i < ix.length; i += 3) {
+        const [a, b, c] = [pts[ix[i]], pts[ix[i + 1]], pts[ix[i + 2]]];
+        expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeGreaterThan(1e-6);
       }
-    }
+    });
+  });
+
+  it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {
+    const { layer } = await vegetation({ features: [hedge(17, [[CENTRE.x, CENTRE.y], [CENTRE.x, CENTRE.y]], 0)] });
+    expect(layer.features).toEqual([]);
+    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(1);
   });
 
   it('keeps only the part of a crossing hedge inside the site, with no issue for the rest', async () => {

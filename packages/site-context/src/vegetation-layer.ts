@@ -13,8 +13,9 @@
  * the layer states.
  *
  * Lines are whole features, not clipped to the site: the parts outside the
- * site box are left out without an issue. Vertices inside the box over
- * missing terrain are counted as undraped.
+ * site box are left out without an issue. Ribbon segments (at most
+ * `DENSIFY_STEP` long) inside the box over missing terrain are counted as
+ * undraped.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
@@ -73,58 +74,43 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   return runs;
 }
 
-/** A ribbon along open polylines; vertices outside `bbox` are skipped, those over missing terrain counted. */
+/**
+ * A ribbon along open polylines: one quad per densified segment, offset by
+ * that segment's own normal. Joins are butt joins, so a bend overlaps a
+ * little on the inside and leaves a small gap outside, but the width never
+ * changes and no triangle folds over, however sharp the turn or short the
+ * segment. A segment with an edge point outside `bbox` is skipped; one over
+ * missing terrain is counted as undraped.
+ */
 function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, origin: [number, number, number]) {
   const half = RIBBON_WIDTH / 2;
   const pos: number[] = [];
   const idx: number[] = [];
-  let samples = 0;
+  let segments = 0;
   let undraped = 0;
   for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half))) {
-    const n = pts.length;
-    if (n < 2) continue;
-    let prev = -1;
-    for (let i = 0; i < n; i++) {
-      const p = pts[i];
-      // Miter at each sample, limited like the parcel ribbon so a hairpin does not shoot out.
-      const n1 = leftNormal(pts[Math.max(i - 1, 0)], pts[Math.max(i, 1)]);
-      const n2 = leftNormal(pts[Math.min(i, n - 2)], pts[Math.min(i + 1, n - 1)]);
-      let mx = n1[0] + n2[0];
-      let my = n1[1] + n2[1];
-      const ml = Math.hypot(mx, my);
-      if (ml < 1e-9) [mx, my] = n2;
-      else [mx, my] = [mx / ml, my / ml];
-      const len = half / Math.max(mx * n2[0] + my * n2[1], 0.25);
-      const lx = p[0] + mx * len;
-      const ly = p[1] + my * len;
-      const rx = p[0] - mx * len;
-      const ry = p[1] - my * len;
-      if (!inBox(bbox, lx, ly) || !inBox(bbox, rx, ry)) {
-        prev = -1;
-        continue;
-      }
-      samples++;
-      const hl = sampleTerrain(grid, lx, ly);
-      const hr = sampleTerrain(grid, rx, ry);
-      if (!Number.isFinite(hl) || !Number.isFinite(hr)) {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [nx, ny] = leftNormal(pts[i], pts[i + 1]);
+      const corners = [pts[i], pts[i + 1]].flatMap(([x, y]) => [[x + nx * half, y + ny * half], [x - nx * half, y - ny * half]]);
+      if (!corners.every(([x, y]) => inBox(bbox, x, y))) continue;
+      segments++;
+      const heights = corners.map(([x, y]) => sampleTerrain(grid, x, y));
+      if (!heights.every(Number.isFinite)) {
         undraped++;
-        prev = -1;
         continue;
       }
-      const cur = pos.length / 3;
-      pos.push(lx - origin[0], ly - origin[1], hl + DRAPE_OFFSET - origin[2]);
-      pos.push(rx - origin[0], ry - origin[1], hr + DRAPE_OFFSET - origin[2]);
-      // prev/cur: left, +1 right. Counter-clockwise seen from above.
-      if (prev >= 0) idx.push(prev + 1, cur + 1, cur, prev + 1, cur, prev);
-      prev = cur;
+      const base = pos.length / 3;
+      corners.forEach(([x, y], k) => pos.push(x - origin[0], y - origin[1], heights[k] + DRAPE_OFFSET - origin[2]));
+      // base: start left, +1 start right, +2 end left, +3 end right. Counter-clockwise seen from above.
+      idx.push(base + 1, base + 3, base + 2, base + 1, base + 2, base);
     }
   }
-  if (idx.length === 0) return { mesh: null, samples, undraped };
+  if (idx.length === 0) return { mesh: null, segments, undraped };
   const positions = Float32Array.from(pos);
   const normals = new Float32Array(positions.length);
   for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
   const mesh: SiteContextMesh = { positions, normals, indices: Uint32Array.from(idx) };
-  return { mesh, samples, undraped };
+  return { mesh, segments, undraped };
 }
 
 function lineCentre(paths: number[][][]): Pt {
@@ -173,21 +159,22 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   const features: SiteContextFeature[] = [];
-  let samples = 0;
+  let segments = 0;
   let undraped = 0;
   let unsupported = 0;
   for (const f of result.features) {
     const paths = lines(f);
-    if (paths.length === 0) {
+    // A line with no segment of non-zero length is as unusable as a point.
+    if (!paths.some((path) => path.some((p, i) => i > 0 && (p[0] !== path[i - 1][0] || p[1] !== path[i - 1][1])))) {
       unsupported++;
       continue;
     }
     const [cx, cy] = lineCentre(paths);
     const origin: [number, number, number] = [Math.round(cx), Math.round(cy), h0];
     const ribbon = grid ? buildLineRibbon(paths, grid, bbox, origin) : null;
-    // A line with no vertex inside the site has nothing to show.
-    if (ribbon && !ribbon.mesh && ribbon.undraped === 0) continue;
-    samples += ribbon?.samples ?? 0;
+    // A line with no ribbon segment inside the site has nothing to show.
+    if (ribbon && ribbon.segments === 0) continue;
+    segments += ribbon?.segments ?? 0;
     undraped += ribbon?.undraped ?? 0;
     const length = typeof f.properties.length === 'number' ? f.properties.length : null;
     features.push({
@@ -201,11 +188,11 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     });
   }
   if (undraped > 0) {
-    issues.push({ code: 'vegetation-undraped-vertices', severity: 'warning', message: `${undraped} of ${samples} ribbon samples (about 1 m apart) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
+    issues.push({ code: 'vegetation-undraped-vertices', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
     complete = false;
   }
   if (unsupported > 0) {
-    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines and are left out`, count: unsupported });
+    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length and are left out`, count: unsupported });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

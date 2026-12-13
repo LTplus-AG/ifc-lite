@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
+import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError, type Scalar as YamlScalar } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -202,7 +202,7 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     if (doc.errors[0]) throw doc.errors[0];
     // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
     // Every field but `allowed_values` is text. An allowed value stays a number only when it reads back the same,
-    // and a boolean only under a boolean or missing datatype: `True` is text for a string.
+    // and a boolean only under a boolean or missing datatype: `True` is text for any other.
     // An allowed value is read under its own rule's datatype, which an anchor would share with another field.
     visit(doc, (key, node, path) => {
       if (key === 'key' || !isNode(node) || !path.some(isAllowedValues)) return;
@@ -217,8 +217,9 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const allowed = isSeq(path[path.length - 1]) && isAllowedValues(path[path.length - 2]);
         const rule = path[path.length - 3];
-        const datatype = isMap(rule) ? rule.get('datatype') : undefined;
-        const keep = allowed && (typeof node.value === 'boolean' ? datatype === undefined || datatype === 'boolean' : node.source === String(node.value));
+        const written = isMap(rule) ? rule.get('datatype', true) : undefined;
+        const datatype = (isAlias(written) ? written.resolve(doc) : written) as YamlScalar | undefined;
+        const keep = allowed && (typeof node.value === 'boolean' ? datatype === undefined || datatype.value === 'boolean' : node.source === String(node.value));
         if (!keep) node.value = node.source;
       },
     });

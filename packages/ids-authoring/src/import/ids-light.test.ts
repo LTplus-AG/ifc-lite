@@ -17,7 +17,7 @@ import { commit, undo } from '../history/history.js';
 import { createLintContext } from '../lint/context.js';
 import type { LintContext } from '../lint/types.js';
 import { apply } from '../reducer/apply.js';
-import { importIdsLight } from './ids-light.js';
+import { importIdsLight, parseIdsLight } from './ids-light.js';
 import { buildImport, type ImportSpec } from './plan.js';
 
 let lint: LintContext;
@@ -322,6 +322,9 @@ describe('importIdsLight', () => {
     expect(importIdsLight(shared)).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &s in allowed_values; write the values out' }] });
     expect(importIdsLight(shared.replace('&s [True]', '[True]').replace('allowed_values: *s', 'allowed_values: [[*x]]'))).toMatchObject({ ok: false, errors: [{ ref: 'line 10', message: 'alias *x in allowed_values; write the values out' }] });
     expect(importIdsLight(shared.replace('*s', '[*s]'))).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &s in allowed_values; write the values out' }] });
+    // A datatype alias outside allowed_values is read as what it names.
+    const typed = parseIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      properties:\n        - name: P.A\n          datatype: &d boolean\n          allowed_values: [True]\n        - name: P.B\n          datatype: *d\n          allowed_values: [True]\n');
+    expect(typed.ok && typed.value.ids.rules[0].properties?.map((r) => r.allowed_values)).toEqual([[true], [true]]);
     const used = shared.replace('&s [True]', '[&v 30]').replace('allowed_values: *s', 'instructions: *v');
     expect(importIdsLight(used)).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &v in allowed_values; write the values out' }] });
     expect(importIdsLight('ids:\n  ifcVersion: IFC5\n  rules:\n    - entity: IfcWall\n      colour: red\n')).toEqual({

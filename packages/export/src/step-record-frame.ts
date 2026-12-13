@@ -18,8 +18,8 @@
  * This is the matched half of `rust/export/src/step_record_frame.rs`; the two
  * are changed together and pinned by the shared parity vectors in
  * `rust/export/tests/fixtures/step_record_frame_vectors.json`. Trivia follows
- * core's `skip_step_trivia` / `is_step_space` (`skipTrivia` / `isSpaceByte` in
- * `@ifc-lite/parser`'s `step-lexing.ts`): ASCII whitespace only, and an
+ * core's `skip_step_trivia` / `is_step_space` (`skipStepTrivia` in
+ * `./step-slot-grammar.ts`): ASCII whitespace only, and an
  * unterminated comment ends the scan with nothing found.
  *
  * Scan forward so comment delimiters in strings and apparent openers inside
@@ -56,14 +56,19 @@ export interface StepRecordFrame {
  * passed over (#7682 review).
  */
 export function opensStepRecord(text: string): boolean {
+  return recordEq(text) !== -1;
+}
+
+/** The `=` of a `#digits TRIVIA =` opening, or -1. */
+function recordEq(text: string): number {
   let i = skipStepTrivia(text, 0);
-  if (i === -1 || text[i] !== '#') return false;
+  if (i === -1 || text[i] !== '#') return -1;
   i++;
   const digits = i;
   while (i < text.length && text[i] >= '0' && text[i] <= '9') i++;
-  if (i === digits) return false;
+  if (i === digits) return -1;
   const eq = skipStepTrivia(text, i);
-  return eq !== -1 && text[eq] === '=';
+  return eq !== -1 && text[eq] === '=' ? eq : -1;
 }
 
 function isKeywordChar(c: string | undefined): boolean {
@@ -71,14 +76,8 @@ function isKeywordChar(c: string | undefined): boolean {
 }
 
 function keywordRange(text: string): Omit<StepRecordHead, 'open'> | null {
-  let i = skipStepTrivia(text, 0);
-  if (i === -1 || text[i] !== '#') return null;
-  i++;
-  const digits = i;
-  while (i < text.length && text[i] >= '0' && text[i] <= '9') i++;
-  if (i === digits) return null;
-  const eq = skipStepTrivia(text, i);
-  if (eq === -1 || text[eq] !== '=') return null;
+  const eq = recordEq(text);
+  if (eq === -1) return null;
   const typeStart = skipStepTrivia(text, eq + 1);
   if (typeStart === -1) return null;
   let typeEnd = typeStart;
@@ -128,21 +127,22 @@ export function stepRecordFrame(text: string, { allowMissingSemicolon = false } 
   if (head === null) return null;
   let i = head.open + 1;
   while (i < text.length) {
-    if (text[i] === "'") {
+    const c = text.charCodeAt(i);
+    if (c === 0x27 /* ' */) {
       // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
       const end = stepStringLiteralEnd(text, i);
       i = end < 0 ? i + 1 : end;
-    } else if (text.startsWith('/*', i)) {
+    } else if (c === 0x2f /* / */ && text.charCodeAt(i + 1) === 0x2a /* * */) {
       i = skipStepTrivia(text, i);
       if (i < 0) return null;
-    } else if (text[i] === ')') {
+    } else if (c === 0x29 /* ) */) {
       const close = i;
       const semi = skipStepTrivia(text, i + 1);
       if (semi < 0) return null;
       if (semi === text.length) return allowMissingSemicolon ? { head, close, semi } : null;
       if (text[semi] === ';') return skipStepTrivia(text, semi + 1) === text.length ? { head, close, semi } : null;
       i = semi;
-    } else if (text[i] === ';') {
+    } else if (c === 0x3b /* ; */) {
       return null;
     } else i++;
   }

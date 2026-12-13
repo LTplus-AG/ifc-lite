@@ -65,8 +65,12 @@ export function stripScheduleEntities(stepContent: string): string {
   const scheduleIds = new Set<number>();
   for (const stmt of stepDeclarations(stepContent)) {
     if (stmt.attrEnd < 0 || !stmt.typeUpper) continue;
-    statements.push(stmt);
-    if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.id);
+    const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
+    if (always) scheduleIds.add(stmt.id);
+    // Only these types can be dropped or rewritten in pass 2.
+    if (always || SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || PRUNED_RELATION_LAYOUTS.has(stmt.typeUpper)) {
+      statements.push(stmt);
+    }
   }
 
   if (scheduleIds.size === 0) {
@@ -221,6 +225,7 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     const match = head.exec(text);
     if (match) i = head.lastIndex;
     const attrStart = i;
+    const hasArgs = text[attrStart] === '(';
     let attrEnd = -1;
     let depth = 0;
     while (i < text.length) {
@@ -236,7 +241,7 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         i = end + 2;
       } else if (c === ';') break;
       else if (c === '(') depth++;
-      else if (c === ')' && --depth === 0 && text[attrStart] === '(') {
+      else if (c === ')' && --depth === 0 && hasArgs) {
         tail.lastIndex = i;
         if (tail.test(text)) {
           attrEnd = i;

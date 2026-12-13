@@ -107,13 +107,17 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     // An end record counting fewer records than its directory holds.
     const two = (): Uint8Array => zipSync({ 'xl/styles.xml': new Uint8Array(1), 'xl/sharedStrings.xml': new Uint8Array(1) });
     const fewer = two();
-    set16(fewer, eocd(fewer) + 8, 1);
     set16(fewer, eocd(fewer) + 10, 1);
     await assert.rejects(boundedXlsx(fewer), /not a zip it can read/);
-    // Disk numbers are not read, as JSZip does not read them.
+    // Disk numbers are not read, as JSZip does not read them, but for all ones, its zip64 mark.
     const disk = two();
     for (const field of [4, 6, 8]) set16(disk, eocd(disk) + field, 3);
     assert.equal(Object.keys(unzipSync(await boundedXlsx(disk))).length, 2);
+    for (const field of [4, 6, 8]) {
+      const marked = two();
+      set16(marked, eocd(marked) + field, 0xffff);
+      await assert.rejects(boundedXlsx(marked), /not a zip it can read/, `field ${field}`);
+    }
     for (const forge of forged) {
       const z = zip();
       forge(z);
@@ -211,6 +215,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64[end + 72] = 1; // of one disk
     zip64.set(zip.subarray(end), end + 76);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
+    // A locator's disk fields are read as JSZip reads them: any start disk, at most one disk.
+    for (const [at, byte] of [[end + 60, 1], [end + 72, 0]]) {
+      const loose = zip64.slice();
+      loose[at] = byte;
+      assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(loose))), ['xl/styles.xml']);
+    }
     // Any other gap is not a directory the record names: no record, no locator, or a locator pointing elsewhere.
     for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end + 72, end + 73, 2], [end, end + 76, 0]]) {
       const gap = zip64.slice();

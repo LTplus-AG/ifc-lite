@@ -406,6 +406,8 @@ describe('matchMaterials', () => {
       expect(await assignedTo(name), name).toBeUndefined();
     }
     expect(await assignedTo('Beton ohne:Putz ohne:Bewehrung')).toEqual({ code: '01.002' });
+    // A carry that dangles on a conjunction keeps its object negated (/code-review on 9a52983495); a plain `und` list stays unclear, as in one part.
+    expect(await assignedTo('Beton ohne:Putz ohne Farbe noch:Bewehrung')).toEqual({ code: '01.002' });
     // An affirmed Dichtungsbahn spares the synonym a negated EPDM implies.
     for (const name of ['Dichtungsbahn ohne:EPDM', 'Beton ohne:Putz ohne:EPDM, Dichtungsbahn']) expect(nameNegations(name).excluded, name).not.toContain('dichtungsbahn');
   });
@@ -415,6 +417,12 @@ describe('matchMaterials', () => {
     expect(await assignedTo('Stahlbeton')).toBeUndefined();
     expect((await run('Stahlbeton')).matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
     expect(nameNegations('Kunststoffdichtungsbahn ohne EPDM').excluded).not.toContain('dichtungsbahn');
+    // Only a compound headed by the synonym spares it, and an implied word never does; a negated implied word is not affirmed (/code-review on 9a52983495).
+    expect(nameNegations('Stahlbeton without steel').excluded).toContain('stahl');
+    expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
+    expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
+    // A dropped wrapper part does not make the name negate itself.
+    expect(nameNegations('Steel Frame:Beton ohne Steel').unclear).toBe(false);
     const compound = { ...material(ds, '10.001'), code: '09.901', name: { de: 'Kunststoffdichtungsbahn', fr: 'Kunststoffdichtungsbahn' } };
     expect(lexicalMatch({ name: 'Kunststoffdichtungsbahn ohne EPDM' }, { ...ds, materials: [...ds.materials, compound] }, 20).map((c) => c.code)).toContain('09.901');
     // A name that negates a word it affirms spares nothing and never assigns.
@@ -705,5 +713,9 @@ describe('matchMaterials', () => {
     const pending = matchMaterials(many, ds, { matcher: { match: () => new Promise(() => {}) }, signal: stuck.signal });
     stuck.abort(new Error('cancelled while stuck'));
     await expect(pending).rejects.toThrow('cancelled while stuck');
+    // Also when the matcher aborts the caller's signal as the batch starts.
+    const early = new AbortController();
+    const aborting: Matcher = { match: () => (early.abort(new Error('aborted at start')), new Promise(() => {})) };
+    await expect(matchMaterials(many.slice(0, 1), ds, { matcher: aborting, signal: early.signal })).rejects.toThrow('aborted at start');
   });
 });

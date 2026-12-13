@@ -215,6 +215,11 @@ function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
 
 /** `work`, rejected as soon as `signal` aborts: a matcher that ignores the signal cannot hold a cancelled batch. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    // The pool still settles; its rejection is the one already reported.
+    work.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   let stop = () => {};
   const aborted = new Promise<never>((_, reject) => {
     stop = () => reject(signal.reason);

@@ -83,14 +83,15 @@ interface Reading extends Negated {
   open: boolean;
   /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
   dangling: boolean;
-  /** When dangling, the folded text from that keyword on (`ohne` of `Putz ohne`). */
+  /** When dangling, the folded text from that negation's keyword on (`ohne` of `Putz ohne`, `ohne Farbe noch`). */
   tail: string;
   /** Synonym tokens of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
   synonyms: string[];
 }
 
-/** Words the texts affirm, with the KBOB tokens their synonyms imply and the words those keys imply (`Stahlbeton` has rebar). */
-const affirmedBy = (texts: readonly string[]) => new Set(texts.flatMap((t) => [...tokens(t), ...keysIn(t).flatMap((k) => [...k.terms, ...k.implies])]));
+/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits (`Stahlbeton` has rebar). */
+const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =>
+  new Set(texts.flatMap((t) => [...tokens(t), ...keysIn(t).flatMap((k) => [...k.terms, ...k.implies.filter(implied)])]));
 
 /** Containment needs at least this many characters on the shorter side. */
 export const MIN_CONTAINED = 4;
@@ -100,12 +101,13 @@ export const within = (outer: string, inner: string): boolean => inner.length >=
 
 /**
  * The excluded words plus the negated synonyms the name does not affirm,
- * alone or in a compound: `Dichtungsbahn ohne EPDM` and
- * `Kunststoffdichtungsbahn ohne EPDM` keep Dichtungsbahn.
+ * alone or as the head of a compound: `Dichtungsbahn ohne EPDM` and
+ * `Kunststoffdichtungsbahn ohne EPDM` keep Dichtungsbahn; `Stahlbeton
+ * without steel` keeps `stahl` excluded.
  */
 function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
   const spared = synonyms.length > 0 ? [...affirmed()] : [];
-  return [...new Set([...excluded, ...synonyms.filter((w) => !spared.some((t) => t === w || within(t, w)))])];
+  return [...new Set([...excluded, ...synonyms.filter((w) => !spared.some((t) => t === w || (w.length >= MIN_CONTAINED && t.endsWith(w))))])];
 }
 
 function read(text: string): Reading {
@@ -125,9 +127,8 @@ function read(text: string): Reading {
     // part when open (`dangling`), lost when a mark closed it (`ohne; Putz`).
     const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
     dangling = open && objectless;
-    // The split keeps its separators, so the last one starts this far into the text.
-    const lastBreak = match.index + match[0].length - parts[parts.length - 1].length - parts[parts.length - 2].length;
-    if (dangling) tail = folded.slice(lastBreak);
+    // From the negation's keyword, so a carried `ohne Farbe noch` keeps its next part negated.
+    if (dangling) tail = folded.slice(match.index);
     if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
@@ -171,13 +172,15 @@ interface PartsReading extends Negated {
   synonyms: string[];
   /** The texts that affirm: parts no dangling keyword carries into, a dangling part read as one with its object. */
   texts: string[];
+  /** The cleaned name, the part matched on. */
+  named: string;
 }
 
 /** One text read alone. */
 function readAlone(text: string): PartsReading {
   const r = read(text);
   // `Beton ohne`: nothing follows to carry the object from.
-  return { ...r, unclear: r.unclear || r.dangling, texts: [text] };
+  return { ...r, unclear: r.unclear || r.dangling, texts: [text], named: text };
 }
 
 /**
@@ -185,11 +188,12 @@ function readAlone(text: string): PartsReading {
  * (`Wall:Dichtungsbahn:ohne EPDM`). A name that negates a word it affirms
  * (`EPDM ohne EPDM`) is unclear: which one holds is a guess.
  */
-function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated {
-  const words = new Set(texts.flatMap(tokens));
-  // Negating a word it affirms (`Steel without steel`) spares nothing.
+function toNegated({ excluded, synonyms, swallowed, unclear, texts, named }: PartsReading): Negated {
+  // Negating a word the matched text affirms (`Steel without steel`) spares nothing; a dropped wrapper part does not count.
+  const words = new Set(tokens(named));
   const self = excluded.some((w) => words.has(w));
-  return { excluded: withSynonyms(excluded, synonyms, self ? () => new Set() : () => affirmedBy(texts)), swallowed, unclear: unclear || self };
+  // Implied words only say what the name has, so they spare nothing.
+  return { excluded: withSynonyms(excluded, synonyms, self ? () => new Set() : () => affirmedBy(texts, () => false)), swallowed, unclear: unclear || self };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -211,7 +215,12 @@ export const negated = (name: string): Negated => toNegated(readAlone(name));
 export const nameNegations = (name: string): Negated => toNegated(readParts(name));
 
 /** Words an authored name affirms in any `:` part, outside its negations: `Beton:mit Bewehrung` affirms bewehrung. */
-export const nameAffirms = (name: string): string[] => [...affirmedBy(readParts(name).texts)];
+export function nameAffirms(name: string): string[] {
+  const { texts, excluded, synonyms } = readParts(name);
+  // An implied word the name negates is not affirmed: `Stahlbeton ohne Bewehrung` has no rebar.
+  const negatedWords = new Set([...excluded, ...synonyms]);
+  return [...affirmedBy(texts, (w) => !negatedWords.has(w))];
+}
 
 function readParts(name: string): PartsReading {
   const { text, parts, kept } = cleaning(name);
@@ -253,7 +262,7 @@ function readParts(name: string): PartsReading {
     ...parts.filter((_, i) => !joined.has(i) && !carried.has(i)),
     ...[...joined].map(([from, { both, tail }]) => (carried.has(from) ? tail : both)),
   ];
-  return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts };
+  return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts, named: text };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */

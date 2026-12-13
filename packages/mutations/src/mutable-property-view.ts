@@ -224,6 +224,9 @@ export class MutablePropertyView extends MutableOverlayState {
   // --- Entity Lifecycle & Queries ---
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
+    if (!Array.isArray(attributes)) {
+      throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
+    }
     return this.withDeferredAllocatorNotification(() => {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();

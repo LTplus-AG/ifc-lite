@@ -424,4 +424,26 @@ describe('StoreEditor', () => {
 
     expect(stored[3]).toBe(date);
   });
+
+  it('createEntity and addEntity throw TypeError on non-array attributes without mutating state (#13360 code review round 15 finding 4)', () => {
+    const store = makeStore(5);
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(store, view);
+
+    const state = () => [
+      view.getNewEntityCount(),
+      view.getMutationCount(),
+      view.getMutationRevision(),
+      view.peekNextExpressId(),
+    ];
+    const before = state();
+
+    for (const bad of [null, undefined, '#1', 42, { literal: '#9' }]) {
+      expect(() => view.createEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(TypeError);
+      expect(() => view.createEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/attributes must be an array/);
+      expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(TypeError);
+      expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/attributes must be an array/);
+    }
+    expect(state()).toEqual(before);
+  });
 });

@@ -132,6 +132,33 @@ export function readPropertyValue(
   return prop ? (prop.value ?? null) : undefined;
 }
 
+/** Whether a rename or move row at `key` belongs to a different `(psetName, propName)` path. */
+export function hasForeignRenameRow(
+  ctx: Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets'>,
+  key: string,
+  psetName: string,
+  propName: string,
+): boolean {
+  const row = ctx.propertyMutations.get(key);
+  if (!row || (!row.renamedFrom && !row.renameRemoval)) return false;
+  const owner = ctx.propertyTargets.get(key);
+  return owner !== undefined && (owner[0] !== psetName || owner[1] !== propName);
+}
+
+function guardRenameKey(
+  ctx: PropertyOverlayContext,
+  entityId: number,
+  psetName: string,
+  propName: string,
+  action: string,
+): string {
+  const key = propertyKey(entityId, psetName, propName);
+  if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, key, psetName, propName)) {
+    throw new Error(`Cannot ${action} "${psetName}.${propName}" on #${entityId}: the paths share a storage key`);
+  }
+  return key;
+}
+
 /** Set or create a single property value in the overlay, returning the recorded Mutation. */
 export function writePropertyOverlay(
   ctx: PropertyOverlayContext,
@@ -146,7 +173,7 @@ export function writePropertyOverlay(
   renamedFrom?: PropertyMutation['renamedFrom'],
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
-  const key = propertyKey(entityId, psetName, propName);
+  const key = guardRenameKey(ctx, entityId, psetName, propName, 'edit');
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   const oldDataType = prior?.dataType;
@@ -221,6 +248,7 @@ export function removePropertyOverlay(
   const key = propertyKey(entityId, psetName, propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
   if (oldValue === undefined) return null;
+  guardRenameKey(ctx, entityId, psetName, propName, 'delete');
   const row = skipHistory
     ? undefined
     : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
@@ -275,6 +303,7 @@ export function createPropertySetOverlay(
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  for (const prop of properties) guardRenameKey(ctx, entityId, psetName, prop.name, 'edit');
   const before = ctx.captureSetOverlay('property', entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
@@ -335,6 +364,9 @@ export function deletePropertySetOverlay(
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'delete');
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName);
+  for (const pset of baseSets) {
+    for (const prop of pset.properties) guardRenameKey(ctx, entityId, psetName, prop.name, 'delete');
+  }
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 
   const entityPsets = ctx.newPsets.get(entityId);

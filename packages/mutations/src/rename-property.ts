@@ -4,8 +4,8 @@
 
 import type { Property } from '@ifc-lite/data';
 import {
-  createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity, readPropertyMutation,
-  removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
+  createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
+  readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import { targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
@@ -65,9 +65,8 @@ export function renamePropertyOverlay(
   const reserveDestination = (name: string) => {
     if (!to.psetName.includes(':') && !name.includes(':')) return;
     const key = propertyKey(id, to.psetName, name);
-    // The last visible member may have existed only in the overlay.
-    // Its vacated marker owns the key even though neither row list has it.
-    if (ctx.propertyMutations.get(key)?.renameRemoval === 'vacated' && ctx.propertyTargets.get(key)?.[0] !== to.psetName) conflict();
+    // A move row at this key owns it even when its source set is no longer visible.
+    if (hasForeignRenameRow(ctx, key, to.psetName, name)) conflict();
     destinations.add(key);
   };
   if (from.propName === undefined || to.propName === undefined) {

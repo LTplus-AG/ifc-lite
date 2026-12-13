@@ -498,12 +498,52 @@ describe('colliding property paths', () => {
     expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Width', 'Unset']);
   });
 
-  it('does not inherit a different target’s rename on a later write', () => {
+  it('refuses a later write over a different target’s moved property (#13362 review 4904922500)', () => {
     const view = colliding();
     view.deletePropertySet(1, 'A:B');
     view.deletePropertySet(1, 'A');
     view.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
-    expect(view.setProperty(1, 'A:B', 'C', 'new').propertyRename).toBeUndefined();
+    const before = snapshot(view);
+    const provenance = view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom;
+    expect(provenance).toMatchObject({ psetName: 'X', property: { name: 'y', value: 'third' } });
+    expect(() => view.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
+    expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'new' }])).toThrow(/share a storage key/);
+    expect(() => view.deletePropertySet(1, 'A:B')).toThrow(/share a storage key/);
+    expect(view.deleteProperty(1, 'A:B', 'C')).toBeNull();
+    expect(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('refuses edits and deletes that would overwrite a colliding rename removal (#13362 review 4904922500)', () => {
+    const view = colliding();
+    view.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
+    const before = snapshot(view);
+    expect(() => view.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
+    expect(() => view.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
+    expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }])).toThrow(/share a storage key/);
+    expect(() => view.deletePropertySet(1, 'A:B')).toThrow(/share a storage key/);
+    expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+    expect(snapshot(view)).toEqual(before);
+
+    const multi = new MutablePropertyView(null, 'model');
+    multi.setOnDemandExtractor(() => [
+      {
+        name: 'A',
+        properties: [
+          { name: 'B:C', type: PropertyValueType.String, value: 'first' },
+          { name: 'Keep', type: PropertyValueType.String, value: 'keep' },
+        ],
+      },
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'second' }] },
+    ]);
+    multi.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
+    const multiBefore = snapshot(multi);
+    expect(() => multi.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
+    expect(() => multi.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
+    expect(multi.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+    expect(multi.getPropertyValue(1, 'A', 'Keep')).toBe('keep');
+    expect(snapshot(multi)).toEqual(multiBefore);
   });
 });
 

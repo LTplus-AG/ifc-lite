@@ -17,7 +17,7 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { PropertySet } from '@ifc-lite/data';
+import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
@@ -244,16 +244,23 @@ export function liveSetMembers(
         ? current[at].properties
         : (sourceBase ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties : undefined);
       let liveNames: Set<string> | undefined;
+      let extractedById: Map<number, string> | undefined;
       members.forEach((member, i) => {
         const { name, sourceName } = member;
         if (!sourceName) return;
         const original = view.getPropertyMutation(entityId, setName, sourceName);
         const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
         liveNames ??= new Set(members.map(m => m.name));
-        // Apply the tombstone to the original id, even if the live
-        // extractor now reports another member at its old path.
+        if (!extractedById) {
+          extractedById = new Map();
+          for (const row of extracted ?? []) {
+            const rowId = (row as Property & { expressId?: number }).expressId;
+            if (rowId !== undefined) extractedById.set(rowId, row.name);
+          }
+        }
+        // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
         const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
-          && extracted?.[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
+          && extractedById.get(member.id) === name && (liveNames.has(sourceName) || !original?.renameRemoval));
         if (useLive) members[i] = { ...member, sourceName: undefined };
         else properties[i].name = overlayMemberName(view, entityId, setName, member);
       });

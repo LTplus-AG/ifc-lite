@@ -347,3 +347,29 @@ it('filters vacated moved members from rebuilt fallback base rows (#13362 code r
   expect(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
   expect(sets.find(s => s.name === 'A')?.properties.map(p => p.name)).toEqual(['Status', 'Extra']);
 });
+
+it('does not alias deleted members by index when file extractor omits ids (#13362 code review 3)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id).map(set => ({
+    ...set,
+    properties: set.properties.map(prop => ({ ...prop })),
+  })));
+  view.deleteEntity(4);
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([1], path('A'), path('B'));
+  expect(write()).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
+});
+
+it('matches reordered live extractor rows by expressId (#13362 code review 3)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view).map(set => ({
+    ...set,
+    properties: set.properties.slice().reverse(),
+  })));
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  const out = write();
+  expect(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(out).toContain("IFCPROPERTYENUMERATEDVALUE('Size',$,(IFCLABEL('NEW')),#5)");
+});

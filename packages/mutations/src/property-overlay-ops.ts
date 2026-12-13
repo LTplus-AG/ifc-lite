@@ -7,7 +7,7 @@
  */
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
-import { editableOwner } from './base-property-sets.js';
+import { editableMember } from './base-property-sets.js';
 import { computeSetClaims, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
@@ -128,11 +128,7 @@ export function readPropertyValue(
   }
 
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
-  const owner = editableOwner(
-    ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName),
-    propName,
-  );
-  return owner?.properties.find(p => p.name === propName)?.value;
+  return editableMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName)?.value;
 }
 
 /** Set or create a single property value in the overlay, returning the recorded Mutation. */
@@ -226,13 +222,11 @@ export function removePropertyOverlay(
   if (oldValue === undefined) return null;
   const row = skipHistory
     ? undefined
-    : editableOwner(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName)
-      ?.properties.find(prop => prop.name === propName);
+    : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
 
-  const basePsets = ctx.getBasePropertiesForEntity(entityId);
-  const baseMember: (Property & { expressId?: number }) | undefined = editableOwner(
-    basePsets.filter(set => set.name === psetName && !set.predefined), propName,
-  )?.properties.find(prop => prop.name === propName);
+  const baseMember: (Property & { expressId?: number }) | undefined = editableMember(
+    ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined), propName,
+  );
   const removal = renameRemoval && { renameRemoval };
   if (baseMember || renameRemoval === 'vacated') {
     const identity = renameRemoval && baseMember?.expressId !== undefined && { removedId: baseMember.expressId };

@@ -201,7 +201,7 @@ export function liveSetMembers(
       continue;
     }
     const setId = setIds[0];
-    let members: LiveMember[] = [];
+    const members: LiveMember[] = [];
     const setUnwritable: UnwritableMember[] = [];
     let touched = attributeEdit(view, setId, HAS_PROPERTIES_SLOT, 'HasProperties') !== undefined;
     let ids: number[];
@@ -235,27 +235,23 @@ export function liveSetMembers(
       if (at >= 0) {
         if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
         const properties = memberRows(setId, members);
-        if (members.some(m => m.sourceName)) {
-          // Both extractors list HasProperties in order. A live extractor
-          // owns a reused name only when it reports that name on the new id.
-          const extracted = current[at].properties;
-          const liveNames = new Set(members.map(m => m.name));
-          members = members.map((member, i) => {
-            const { name, sourceName } = member;
-            if (!sourceName) return member;
-            const original = view.getPropertyMutation(entityId, setName, sourceName);
-            const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
-            // Apply the tombstone to the original id, even if the live
-            // extractor now reports another member at its old path.
-            const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
-              && extracted[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
-            if (useLive) {
-              return { ...member, sourceName: undefined };
-            }
-            properties[i].name = overlayMemberName(view, entityId, setName, member);
-            return member;
-          });
-        }
+        // Both extractors list HasProperties in order. A live extractor
+        // owns a reused name only when it reports that name on the new id.
+        const extracted = current[at].properties;
+        let liveNames: Set<string> | undefined;
+        members.forEach((member, i) => {
+          const { name, sourceName } = member;
+          if (!sourceName) return;
+          const original = view.getPropertyMutation(entityId, setName, sourceName);
+          const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
+          liveNames ??= new Set(members.map(m => m.name));
+          // Apply the tombstone to the original id, even if the live
+          // extractor now reports another member at its old path.
+          const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
+            && extracted[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
+          if (useLive) members[i] = { ...member, sourceName: undefined };
+          else properties[i].name = overlayMemberName(view, entityId, setName, member);
+        });
         base ??= [...current];
         base[at] = {
           ...base[at],

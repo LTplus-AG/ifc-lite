@@ -103,3 +103,8 @@ export function editableOwner(
     ?? (preferOrdinary ? named.find(set => !set.predefined) : undefined)
     ?? named.find(has);
 }
+
+/** The member `editableOwner` claims for `propName`. */
+export function editableMember(named: readonly PropertySet[], propName: string): Property | undefined {
+  return editableOwner(named, propName)?.properties.find(prop => prop.name === propName);
+}

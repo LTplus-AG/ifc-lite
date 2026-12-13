@@ -94,10 +94,14 @@ export class OrderedOverlayMap<K, V> extends Map<K, V> {
   }
   override clear() { this.order = undefined; super.clear(); }
   override keys() { return this.order?.keys(super.keys()) ?? super.keys(); }
-  override *values(): MapIterator<V> { for (const key of this.keys()) yield this.get(key)!; }
-  override *entries(): MapIterator<[K, V]> { for (const key of this.keys()) yield [key, this.get(key)!]; }
+  // Without displaced keys, native order is already right.
+  override values(): MapIterator<V> { return this.order ? this.orderedValues() : super.values(); }
+  override entries(): MapIterator<[K, V]> { return this.order ? this.orderedEntries() : super.entries(); }
   override [Symbol.iterator]() { return this.entries(); }
   override forEach(callback: (value: V, key: K, map: Map<K, V>) => void, self?: unknown) {
+    if (!this.order) return super.forEach(callback, self);
     for (const [key, value] of this) callback.call(self, value, key, this);
   }
+  private *orderedValues(): MapIterator<V> { for (const key of this.keys()) yield this.get(key)!; }
+  private *orderedEntries(): MapIterator<[K, V]> { for (const key of this.keys()) yield [key, this.get(key)!]; }
 }

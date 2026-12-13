@@ -39,17 +39,19 @@ describe('lcadataSource', () => {
   });
 
   it('reports the HTTP status even when the body cannot be cancelled (#13361 review)', async () => {
-    const locked: typeof fetch = () => {
+    const denied = (tamper: (body: ReadableStream<Uint8Array>) => void): typeof fetch => () => {
       const response = new Response('denied', { status: 403 });
-      response.body?.getReader(); // a locked stream rejects cancel()
+      if (!response.body) throw new Error('test needs a body');
+      tamper(response.body);
       return Promise.resolve(response);
     };
-    await expect(lcadataSource({ fetch: locked }).load()).rejects.toThrow(/answered 403/);
-    const throwing: typeof fetch = () => {
-      const response = new Response('denied', { status: 403 });
-      if (response.body) response.body.cancel = () => { throw new Error('sync cancel'); };
-      return Promise.resolve(response);
-    };
+    // A locked stream rejects cancel(); a polyfill's cancel may throw synchronously.
+    await expect(lcadataSource({ fetch: denied((body) => body.getReader()) }).load()).rejects.toThrow(/answered 403/);
+    const throwing = denied((body) => {
+      body.cancel = () => {
+        throw new Error('sync cancel');
+      };
+    });
     await expect(lcadataSource({ fetch: throwing }).load()).rejects.toThrow(/answered 403/);
   });
 

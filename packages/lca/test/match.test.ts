@@ -77,20 +77,18 @@ describe('lexicalMatch', () => {
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {
-    const eps = material(ds, '10.004');
-    const grade = (code: string, name: string) => ({ ...eps, code, name: { de: name, fr: name } });
-    const graded = { ...ds, materials: [...ds.materials, grade('10.901', 'EPS 100'), grade('10.902', 'EPS 200')] };
-    expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
-    expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
-    expect(lexicalMatch({ name: 'EPS200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
+    const variant = (base: string, code: string, name: string) => ({ ...material(ds, base), code, name: { de: name, fr: name } });
+    const top1 = (name: string, ifcType: string, ...extra: ReturnType<typeof variant>[]) =>
+      lexicalMatch({ name, ifcType }, { ...ds, materials: [...ds.materials, ...extra] }, 1)[0].code;
+    const eps = [variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200')];
+    expect(top1('EPS 200', 'IfcSlab', ...eps)).toBe('10.902');
+    expect(top1('EPS 100', 'IfcSlab', ...eps)).toBe('10.901');
+    expect(top1('EPS200', 'IfcSlab', ...eps)).toBe('10.902');
     // Siblings with more numbers still win when they share them.
-    const board = material(ds, '03.006');
-    const boards = [grade('03.901', 'Gipskartonplatte 12.5'), grade('03.902', 'Gipskartonplatte 2x12.5')].map((m) => ({ ...m, group: board.group }));
-    expect(lexicalMatch({ name: 'Gipskartonplatte 2x12.5', ifcType: 'IfcWall' }, { ...ds, materials: [...ds.materials, ...boards] }, 1)[0].code).toBe('03.902');
+    const boards = [variant('03.006', '03.901', 'Gipskartonplatte 12.5'), variant('03.006', '03.902', 'Gipskartonplatte 2x12.5')];
+    expect(top1('Gipskartonplatte 2x12.5', 'IfcWall', ...boards)).toBe('03.902');
     // A number never beats the generic-name rule: `Beton 25cm` keeps the plain entry over a C25/30 variant.
-    const concrete = material(ds, '01.002');
-    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30`, fr: `${concrete.name.fr} C25/30` } };
-    expect(lexicalMatch({ name: 'Beton 25cm', ifcType: 'IfcSlab' }, { ...ds, materials: [...ds.materials, variant] }, 1)[0].code).toBe('01.002');
+    expect(top1('Beton 25cm', 'IfcSlab', variant('01.002', '01.902', `${material(ds, '01.002').name.de} C25/30`))).toBe('01.002');
   });
 
   it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {

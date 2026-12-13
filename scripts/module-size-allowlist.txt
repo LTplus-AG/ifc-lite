@@ -243,7 +243,7 @@
    430 scripts/check-git-lfs.mjs
    560 scripts/check-isolate-expansion-routing.mjs
    957 scripts/check-issue-queue.mjs
-  1145 scripts/check-loader-hook-specifier-match.mjs
+   745 scripts/check-loader-hook-specifier-match.mjs
    512 scripts/check-module-size.mjs
   1066 scripts/check-pr-review-signal.mjs
    855 scripts/check-review-posted.mjs

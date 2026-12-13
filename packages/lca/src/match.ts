@@ -128,18 +128,22 @@ function numberKeys(cleaned: string): NumberKeys {
   return { groups: valueGroups(cleaned), lengths: [...new Set(lengthsIn(numbers(cleaned)))] };
 }
 
+/** `25` and `25%`: the same value whether or not the percent sign was written. */
+const unsigned = (k: string): string => (k.endsWith('%') ? k.slice(0, -1) : `${k}%`);
+
 /**
  * How many of the name's number groups and lengths an entry shares. Both
- * naming a grade, class or value while sharing no number is a conflict:
- * `EPS 100` for `EPS 200`, `C30/37` for `C25/30`. Lengths alone never
+ * naming a grade, class or value while sharing none is a conflict: `EPS 100`
+ * for `EPS 200`, `C30/37` for `C25/30`, even at a shared length. Lengths never
  * conflict, since an authored length is the modelled thickness rather than a
  * product variant: `Beton 20 cm` stays open to `Beton C25/30` and `Beton 30 cm`.
- * A shared length settles it (`Beton C25/30 200 mm` for `Beton 20 cm`).
+ * A bare number agrees with its percentage (`RC 25` with `25 %`).
  */
 function agreement(e: Indexed, keys: NumberKeys): { sharedGroups: number; sharedLengths: number; conflict: boolean } {
   const sharedGroups = keys.groups.filter((k) => e.groupKeys.has(k)).length;
   const sharedLengths = keys.lengths.filter((mm) => e.lengths.has(mm)).length;
-  return { sharedGroups, sharedLengths, conflict: keys.groups.length > 0 && e.valued && sharedGroups === 0 && sharedLengths === 0 };
+  const conflict = keys.groups.length > 0 && e.valued && sharedGroups === 0 && !keys.groups.some((k) => e.groupKeys.has(unsigned(k)));
+  return { sharedGroups, sharedLengths, conflict };
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();

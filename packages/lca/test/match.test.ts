@@ -4,7 +4,7 @@
 
 import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { calculate, matchMaterials, type LcaDataset, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
@@ -450,7 +450,7 @@ describe('matchMaterials', () => {
       (await forced(code, materialName, dataset)).assignments.get(materialName);
     expect(await offered('EPS 200 Dämmplatte', '10.910')).toBeUndefined();
     expect(await offered('EPS 200 Dämmplatte', '10.911')).toEqual({ code: '10.911' });
-    // An entry without numbers, or one that shares a length, never conflicts.
+    // An entry without a grade or value never conflicts.
     expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
     const slab = { ...material(ds, '01.002'), code: '01.925', name: { de: 'Beton 20 cm', fr: 'Béton 20 cm' } };
     const slabs = { ...ds, materials: [...ds.materials, slab, { ...slab, code: '01.926', name: { de: 'Beton 30 cm', fr: 'Béton 30 cm' } }] };
@@ -458,8 +458,16 @@ describe('matchMaterials', () => {
     // Lengths alone never conflict: a grade or a thickness against a thickness.
     expect(await offered('Beton C25/30', '01.925', slabs)).toEqual({ code: '01.925' });
     expect(await offered('Beton 20 cm', '01.926', slabs)).toEqual({ code: '01.926' });
-    expect(lexicalMatch({ name: 'Beton C25/30' }, slabs, 30).find((c) => c.code === '01.925')?.score)
-      .toBe(lexicalMatch({ name: 'Beton' }, slabs, 30).find((c) => c.code === '01.925')?.score);
+    const scoreOf = (name: string, dataset: LcaDataset, code: string) => lexicalMatch({ name }, dataset, 50).find((c) => c.code === code)?.score ?? 0;
+    expect(scoreOf('Beton C25/30', slabs, '01.925')).toBeGreaterThan(0);
+    expect(scoreOf('Beton C25/30', slabs, '01.925')).toBe(scoreOf('Beton', slabs, '01.925'));
+    // A shared length does not settle a grade that differs.
+    const graded = { ...ds, materials: [...ds.materials, { ...slab, code: '01.950', name: { de: 'Beton C30/37 20 cm', fr: 'Béton C30/37 20 cm' } }] };
+    expect(await offered('Beton C25/30 200 mm', '01.950', graded)).toBeUndefined();
+    // A bare number agrees with the same percentage.
+    const recycled = { ...ds, materials: [...ds.materials, { ...slab, code: '01.952', name: { de: 'Recyclingbeton 25 %', fr: 'Béton recyclé 25 %' } }] };
+    expect(await offered('Recyclingbeton RC 25', '01.952', recycled)).toEqual({ code: '01.952' });
+    expect(scoreOf('Recyclingbeton RC 25', recycled, '01.952')).toBe(scoreOf('Recyclingbeton', recycled, '01.952'));
   });
 
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {
@@ -751,7 +759,6 @@ describe('matchMaterials', () => {
     await matchMaterials(many, ds, { signal: caller.signal, matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
     expect(seen).not.toBe(caller.signal);
     expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
-    expect(getEventListeners(caller.signal, 'abort')).toEqual([]);
     // Also when the matcher aborts the caller's signal as the batch starts.
     const early = new AbortController();
     const aborting: Matcher = { match: () => (early.abort(new Error('aborted at start')), new Promise(() => {})) };

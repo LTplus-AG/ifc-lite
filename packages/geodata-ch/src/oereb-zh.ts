@@ -129,8 +129,9 @@ export interface ZurichNoiseSensitivity {
 }
 
 /**
- * What the Zurich ÖREB cadastre records at a point. Both lists empty means it
- * has no zone there, which includes every point outside the canton.
+ * What the Zurich ÖREB cadastre records at a point. Both lists empty with
+ * both `untestedFeatures` counts 0 means it has no zone there, which includes
+ * every point outside the canton.
  */
 export interface ZurichZoningAtPoint extends Sourced {
   crs: 'EPSG:2056';
@@ -138,11 +139,11 @@ export interface ZurichZoningAtPoint extends Sourced {
   noiseSensitivity: ZurichNoiseSensitivity[];
   /** The GetFeature URLs that were read. */
   requestUrls: string[];
-  /** Features the WFS returned without Polygon/MultiPolygon geometry, so they could not be tested against the point; not in the lists. */
-  untestedFeatures: number;
+  /** Per list, features the WFS returned without Polygon/MultiPolygon geometry: they could not be tested against the point and are not in the list. */
+  untestedFeatures: { zones: number; noiseSensitivity: number };
 }
 
-/** A WFS feature as the mappers read it; one without area geometry cannot be tested against the point and is dropped. */
+/** A WFS feature as the mappers read it; one without area geometry is counted in `untestedFeatures`. */
 interface Hit {
   props: Record<string, unknown>;
   geometry: AreaGeometry | null;
@@ -184,8 +185,9 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   const body = await http.getJson<{ features?: Array<WfsFeature | null>; numberMatched?: unknown } | null>(url, { signal });
   const features = body?.features;
   if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);
-  if (typeof body?.numberMatched === 'number' && body.numberMatched > features.length) {
-    throw new Error(`${typeName}: the WFS matched ${body.numberMatched} features but returned ${features.length} (${url})`);
+  const matched = num(body?.numberMatched);
+  if (matched !== undefined && matched > features.length) {
+    throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);
   }
   const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
   const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
@@ -244,7 +246,7 @@ export async function zurichZoningAtPoint(
     zones: zones.hits.map(toZone),
     noiseSensitivity: noise.hits.map(toNoise),
     requestUrls: [zones.url, noise.url],
-    untestedFeatures: zones.untested + noise.untested,
+    untestedFeatures: { zones: zones.untested, noiseSensitivity: noise.untested },
     crs: LV95,
     attribution: [attributionFor('oerebZh')],
   };

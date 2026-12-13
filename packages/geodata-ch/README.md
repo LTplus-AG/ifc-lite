@@ -171,10 +171,14 @@ verification state and date.
 returns every zone and noise sensitivity level whose polygon contains the
 point (the WFS BBOX filter matches envelopes, so each feature is tested here),
 with the zone's code, name, cantonal type, legal status, and the limits the
-municipality recorded (`vollgeschosse_max`, `ausnuetzungsziffer_max`, …). A
-limit that was not recorded is absent. There are no per-zone defaults. Outside
-the canton both lists are empty. This is cadastre content, not a legally
-binding extract.
+municipality recorded (`vollgeschosse_max`, `ausnuetzungsziffer_max`, …). An
+empty field is absent. A recorded 0 is passed through, but the cadastre also
+stores 0 where a zone sets no value, so 0 means "0 or not set". There are no
+per-zone defaults. Features without area geometry cannot be tested against the
+point; they are counted per list in `untestedFeatures`. A WFS answer with fewer
+features than its `numberMatched` throws. Outside the canton both lists are
+empty and both counts 0. This is cadastre content, not a legally binding
+extract.
 
 ## Licence and attribution
 

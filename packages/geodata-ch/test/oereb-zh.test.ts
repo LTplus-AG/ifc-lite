@@ -94,12 +94,14 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toBe(2);
+    expect(r.untestedFeatures).toEqual({ zones: 2, noiseSensitivity: 0 });
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {
-    const m = mockFetch(wfs({ ...ZONES, numberMatched: 5 }));
-    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/matched 5 features but returned 1/);
+    for (const numberMatched of [5, '5']) {
+      const m = mockFetch(wfs({ ...ZONES, numberMatched }));
+      await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/matched 5 features but returned 1/);
+    }
   });
 
   it('throws a descriptive error on a null body', async () => {
@@ -111,7 +113,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const empty = { type: 'FeatureCollection', numberMatched: 0, features: [] };
     const m = mockFetch(wfs(empty, empty));
     const r = await zoningAt(m.fetch, 2_600_000, 1_200_000);
-    expect([r.zones, r.noiseSensitivity, r.untestedFeatures]).toEqual([[], [], 0]);
+    expect([r.zones, r.noiseSensitivity, r.untestedFeatures]).toEqual([[], [], { zones: 0, noiseSensitivity: 0 }]);
   });
 
   it('throws on an OGC exception report instead of reporting no zone', async () => {

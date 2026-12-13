@@ -1757,6 +1757,45 @@ ${quantities('#70')}`);
         }
     });
 
+    // #13363 review 4905356634: complex group with missing Name ($/null) reports incomplete without consuming a width slot.
+    it('#13363 review 4905356634 reports complex quantities with missing Name without consuming a width slot', async () => {
+        for (const owner of ['occurrence', 'type'] as const) {
+            const body = owner === 'type' ? model : occurrenceModel;
+            const unnamedStore = await parse(body.replace("'Skin',$,(#62)", '$,$,(#62)'));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(unnamedStore, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            }
+
+            const liveStore = await parse(body);
+            const liveView = new MutablePropertyView(null, 'm');
+            liveView.setPositionalAttribute(60, 0, null);
+            const liveResult = extractMaterialVolumes(liveStore, 10, liveView);
+            expect(liveResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(liveResult.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+
+        const prefixedStore = await parse(`${occurrenceModel.replace('(#33,#60,#61)', '(#33,#59,#60,#61)')}
+#59=IFCPHYSICALCOMPLEXQUANTITY($,$,(#64),'Part',$,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,0.9,$);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(prefixedStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+
+        const rejectedDuplicate = await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#38));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
+#38=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'Part',$,$);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(rejectedDuplicate, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, complete: true });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

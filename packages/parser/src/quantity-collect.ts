@@ -320,7 +320,7 @@ export function readQuantitySetRecord(
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
-        if (typeof name !== 'string') return;
+        if (typeof name !== 'string') { members?.onMissingMember?.(); return; }
         if (!Array.isArray(refs) || refs.length === 0) { members?.onMissingMember?.(); return; }
         onComplex(source, visit => {
             const children = context ? context.childRefs(refs) : refs;

@@ -7,7 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
   readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
-import { survivingBaseMember, targetedMutation } from './same-name-set-claims.js';
+import { hasUnidentifiableHiddenSibling, survivingBaseMember, targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
 
 /** Resolve the same effective source for selection and for the atomic edit. */
@@ -126,6 +126,10 @@ export function renamePropertyOverlay(
   }
   if (target?.properties.some(p => p.name === to.propName)) {
     throw new Error(`Property "${to.propName}" already exists in "${target.name}" on #${id}`);
+  }
+  const sourcePrior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
+  if (hasUnidentifiableHiddenSibling(baseSets, property.name, sourcePrior)) {
+    throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: surviving base property has no expressId to distinguish it from a previously removed sibling`);
   }
   const original = origin(property);
   // Write first so a one-member in-session set keeps its identity when

@@ -162,6 +162,29 @@ function hiddenOwnerInSets(
   ));
 }
 
+/**
+ * True when `propName`'s surviving base member is id-less while a sibling
+ * set instance holds a concrete removed id at this key, so another rename
+ * removal cannot record a distinct `removedId` and would leave the member visible.
+ */
+export function hasUnidentifiableHiddenSibling(
+  sets: readonly PropertySet[],
+  propName: string,
+  mutation: DeleteIdentity | undefined,
+): boolean {
+  if (!removedMemberIds(mutation)) return false;
+  const hiddenOwner = hiddenOwnerInSets(sets, propName, mutation);
+  if (!hiddenOwner) return false;
+  for (const set of sets) {
+    if (set.predefined) continue;
+    const match = set.properties.find(
+      p => p.name === propName && !memberHiddenByRemoval(mutation, (p as Property & { expressId?: number }).expressId),
+    );
+    if (match) return (match as Property & { expressId?: number }).expressId === undefined && set !== hiddenOwner;
+  }
+  return false;
+}
+
 /** Encode removed native member id(s) as `removedId` (single) or `removedIds` (multiple). */
 function removedIdentity(
   ids: readonly number[] | undefined,

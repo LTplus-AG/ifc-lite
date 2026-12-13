@@ -1858,3 +1858,86 @@ it('drops renameRemoval on round-trip rename of an id-less member (#13362 code r
   recreated.renameProperty([1], member('B', 'x'), member('A', 'x'));
   expect(recreated.getPropertyMutation(1, 'A', 'x')?.renameRemoval).toBeUndefined();
 });
+
+it('refuses renameProperty on an id-less sibling visible only past a removed sibling id (#13362 code review round 13 finding 2)', () => {
+  // 1. Cross-set rename after concrete #10 moved away refuses and leaves state unchanged.
+  let exposeSecond = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeSecond
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSecond = true;
+
+  const beforeSets = structuredClone(view.getForEntity(1));
+  const beforeMut = structuredClone(view.getPropertyMutation(1, 'P', 'X'));
+  const beforeCount = view.getMutations().length;
+
+  expect(() => view.renameProperty([1], member('P', 'X'), member('R', 'X'))).toThrow(/P.*X/);
+  expect(view.getPropertyValue(1, 'R', 'X')).toBeNull();
+  expect(view.getForEntity(1)).toEqual(beforeSets);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(beforeMut);
+  expect(view.getMutations()).toHaveLength(beforeCount);
+
+  // 2. Reversed instance order and in-set rename also refuse without mutating state.
+  let exposeFirst = false;
+  const reversed = new MutablePropertyView(null, 'model');
+  reversed.setOnDemandExtractor(() => [
+    ...(exposeFirst
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst1',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst2',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+  ]);
+  reversed.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeFirst = true;
+
+  const reversedBefore = structuredClone(reversed.getForEntity(1));
+  expect(() => reversed.renameProperty([1], member('P', 'X'), member('P', 'Y'))).toThrow(/P.*X/);
+  expect(reversed.getPropertyValue(1, 'P', 'Y')).toBeNull();
+  expect(reversed.getForEntity(1)).toEqual(reversedBefore);
+
+  // 3. Editing the id-less sibling first still refuses rename (would drop to DELETE with removedId: 10).
+  view.setProperty(1, 'P', 'X', 'edited');
+  expect(() => view.renameProperty([1], member('P', 'X'), member('R', 'X'))).toThrow(/P.*X/);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('edited');
+  expect(view.getPropertyValue(1, 'R', 'X')).toBeNull();
+
+  // 4. Control: single instance with concrete #10 moved away allows recreating and renaming P.X.
+  const control = new MutablePropertyView(null, 'model');
+  control.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+  ]);
+  control.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  control.setProperty(1, 'P', 'X', 'fresh');
+  control.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  expect(control.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(control.getPropertyValue(1, 'R', 'X')).toBe('fresh');
+  expect(control.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+});

@@ -58,7 +58,7 @@ mod retained_browser;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate_input;
 #[cfg(any(feature = "core", not(feature = "extras")))] pub(crate) mod styling;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod symbolic;
-#[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh;
+mod unbounded_mesh;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_pack;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_wire;
 mod unbounded_scan;

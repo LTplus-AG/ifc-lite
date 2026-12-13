@@ -11,6 +11,8 @@
 //! and at `count == 1` per leaf tile, and packs outputs into 20 B/vertex
 //! `u16`-indexed flat pages + 16 B/vertex canonical prototypes + 56 B instances.
 
+#![cfg(any(feature = "core", not(feature = "extras")))]
+
 use super::unbounded_mesh_pack::{
     append_instance_record, pack_canonical_prototype, pack_rgba8,
     zup_world_to_yup_tile_rows, Bounds3, FlatTileBuffers, PackedPrototype,

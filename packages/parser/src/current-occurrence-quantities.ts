@@ -19,13 +19,13 @@ const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
 const MAX_UNIT_READS = 512;
 
-/** Use the same occurrence inventory for flat quantities and optional complex groups. */
+/** Read flat occurrence quantities from the on-demand index or stored table. */
 export function readEntityQuantities(
-    store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
+    store: IfcDataStore, entityId: number, view?: MetadataReadView,
 ): CollectedQuantitySet[] {
     if (!store.onDemandQuantityMap || !store.source?.length) return store.quantities.getForEntity(entityId);
     const ids = store.onDemandQuantityMap.get(entityId);
-    return ids?.length ? readOccurrenceQuantities(store, ids, view, onComplex) : [];
+    return ids?.length ? readOccurrenceQuantities(store, ids, view) : [];
 }
 
 /** Occurrence quantities with the view's quantity journal applied. An edit that

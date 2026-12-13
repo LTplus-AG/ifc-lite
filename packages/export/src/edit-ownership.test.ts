@@ -305,3 +305,16 @@ it('#13360 code review round 7 finding 5 skips overridden authored slots in fall
   expect(() => effectiveCreatedRecord(view, realRejected, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(unrelated)).toContain(realRejected);
 });
+
+it('#13360 code review round 8 finding 1 keeps authored refs when a positional override fails to serialize', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const rep = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
+  const item = editor.addEntity('IfcStyledItem', [`#${rep}`, [`#${style}`], null]).expressId;
+  editor.setPositionalAttribute(item, 0, [Number.NaN]);
+  expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(rep)).toContain(item);
+});

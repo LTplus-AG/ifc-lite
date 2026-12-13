@@ -144,8 +144,6 @@ function fallbackCreatedReferences(
   if (positional) {
     for (const [index, value] of positional) {
       if (index < 0) continue;
-      // A positional override replaces the authored slot even when it serializes to nothing or fails.
-      coveredSlots.add(index);
       if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value)) return true;
     }
   }

@@ -147,8 +147,7 @@ function capabilitiesLayers(xml, type) {
   }
   const layers = new Map();
   for (const [, id, block] of found.sort((a, b) => a[0] - b[0])) if (!layers.has(id)) layers.set(id, block);
-  // A cut right after a `</Layer>` leaves the stack balanced, so the root's close tag must end the text too.
-  return { layers, truncated: stack.length > 0 || !/<\/(?:WMS_)?Capabilities>\s*$/.test(xml) };
+  return layers;
 }
 
 await step('map layer descriptors match the live capabilities', async () => {
@@ -159,7 +158,10 @@ await step('map layer descriptors match the live capabilities', async () => {
       urls.map(async (u) => {
         const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
         expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
-        return [u, await res.text()];
+        const xml = await res.text();
+        // A cut-off document fails even when every layer was found: no XML client could read it.
+        expect(/<\/(?:WMS_)?Capabilities>\s*$/.test(xml), `GET ${u}: the document looks truncated (no root close tag at the end)`);
+        return [u, xml];
       }),
     ),
   );
@@ -168,13 +170,8 @@ await step('map layer descriptors match the live capabilities', async () => {
   for (const l of layers) {
     for (const s of l.services) {
       const key = `${s.type} ${s.capabilitiesUrl}`;
-      if (!parsed.has(key)) {
-        const doc = capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type);
-        // A cut-off document fails even when every layer was found: no XML client could read it.
-        if (doc.truncated) problems.push(`${key}: the document looks truncated (a <Layer> never closes, or it does not end with its root close tag)`);
-        parsed.set(key, doc);
-      }
-      const block = parsed.get(key).layers.get(l.id);
+      if (!parsed.has(key)) parsed.set(key, capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type));
+      const block = parsed.get(key).get(l.id);
       if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
       else if (s.type === 'WMTS') {
         if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);

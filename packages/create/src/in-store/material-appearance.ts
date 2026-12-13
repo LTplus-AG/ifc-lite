@@ -4,7 +4,8 @@
 
 import { serializeStepValue } from '@ifc-lite/export/step-records';
 import { stepString } from '@ifc-lite/data';
-import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import { asRef, refList, type StyleEntity } from './style-entity-reader.js';
 
@@ -52,18 +53,25 @@ export function emitMaterialAppearance(
   name: string | undefined,
   color: SurfaceStyleColor,
   contextId: number,
-  replace?: { existing: Definition; read: ReadEntity },
+  replace?: { existing: Definition; read: ReadEntity; store: IfcDataStore },
 ) {
   let previous: SurfaceAppearance | undefined;
   const representations: string[] = [];
   const existing = replace?.existing;
   if (replace) {
     const { read } = replace;
+    const copies = new Map<number, number[]>();
+    const copied = (source: number, copy: number) => {
+      const ids = copies.get(source);
+      if (ids) ids.push(copy);
+      else copies.set(source, [copy]);
+    };
     const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(read, style); };
     for (const id of replace.existing.representations) {
-      const retained = withoutSurfaceStyles(editor, read, id, contextId, remember);
+      const retained = withoutSurfaceStyles(editor, read, id, contextId, remember, copied);
       if (retained !== null) representations.push(ref(retained));
     }
+    if (copies.size) copyLayerMembership(editor, replace.store, read, copies);
   }
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
@@ -78,9 +86,24 @@ export function emitMaterialAppearance(
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };
 }
 
+// AssignedItems points back to representations and items. Keep the originals
+// assigned too, since other materials may still use the same branch.
+function copyLayerMembership(
+  editor: StoreEditor, store: IfcDataStore, read: ReadEntity, copies: Map<number, number[]>,
+): void {
+  for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
+    for (const { expressId } of iterateEffectiveEntityIds(store, editor.getMutationView(), [type])) {
+      const assigned = refList(read(expressId)?.attributes[2]);
+      const added = assigned.flatMap(id => copies.get(id) ?? []);
+      if (added.length) editor.setPositionalAttribute(expressId, 2, [...assigned, ...added].map(ref));
+    }
+  }
+}
+
 /** Copy only mixed branches. Never mutate or delete potentially shared source records. */
 function withoutSurfaceStyles(
   editor: StoreEditor, read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
+  copied: (source: number, copy: number) => void,
 ): number | null {
   const rep = read(id);
   if (!rep) return null;
@@ -107,14 +130,17 @@ function withoutSurfaceStyles(
     changed = true;
     if (others.length) {
       const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), materialText(item.attributes[2])]);
+      copied(itemId, copy.expressId);
       kept.push(ref(copy.expressId));
     }
   }
   if (!changed) return id;
   if (!kept.length) return null;
-  return editor.addEntity('IfcStyledRepresentation', [
+  const copy = editor.addEntity('IfcStyledRepresentation', [
     ref(liveContext ?? contextId), materialText(identifier), materialText(type), kept,
-  ]).expressId;
+  ]);
+  copied(id, copy.expressId);
+  return copy.expressId;
 }
 
 // IFC2X3 requires an assignment. Some IFC4 writers still wrap styles too.

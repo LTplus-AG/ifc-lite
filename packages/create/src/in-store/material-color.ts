@@ -83,7 +83,7 @@ export function setMaterialColorInStore(
   const name = typeof material.attributes[0] === 'string' ? material.attributes[0] : undefined;
   const result = editor.runAtomic(draft => {
     const live = createStyleEntityReader(store, draft, 'exported');
-    const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing && { existing, read: live });
+    const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing && { existing, read: live, store });
     if (existing) removeDetachedAppearance(draft, store, live, existing.representations);
     return appearance;
   });

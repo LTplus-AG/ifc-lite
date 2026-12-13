@@ -61,7 +61,8 @@ describe('setMaterialColorInStore', () => {
   it('#13360 preflight preserves exported transparency after a rejected edit on a created rendering', async () => {
     const { editor, view, store, save } = await glassFixture('IFC4');
     const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
-    const rendering = Number(String((view.getNewEntity(surfaceStyleId)?.attributes[2] as string[])[0]).slice(1));
+    const [renderingRef] = view.getNewEntity(surfaceStyleId)!.attributes[2] as string[];
+    const rendering = Number(renderingRef.slice(1));
     editor.setAttribute(rendering, 'Transparency', 'n/a');
     const before = appearance((await open(save())).store, 40).shading.attributes[1];
     expect(before).toBe(0.7);
@@ -85,6 +86,24 @@ describe('setMaterialColorInStore', () => {
     setMaterialColorInStore(editor, store, 20, '#abc');
     const after = appearance((await open(save())).store, 20);
     expect([after.items[1][2], ...after.reps[1].slice(1, 3)]).toEqual([null, null, '$']);
+  });
+
+  it.each([false, true])('#13360 round 3 finding 3: retained IFC2X3 curves keep layer membership (shared=%s)', async shared => {
+    const { editor, store, save } = await fixture('IFC2X3', `
+#43=IFCPRESENTATIONLAYERASSIGNMENT('PaintLayer',$,(#24,#25),$);`);
+    if (!shared) editor.removeEntity(23);
+    setMaterialColorInStore(editor, store, 20, '#abc');
+    const reopened = (await open(save())).store;
+    const layer = reopened.getEntity(43)!.attributes[2] as number[];
+    const brick = appearance(reopened, 20);
+    const curveRep = (brick.definition[2] as number[])[1];
+    const [curveItem] = reopened.getEntity(curveRep)!.attributes[3] as number[];
+    expect(brick.styles).toContain(28);
+    expect(layer).toEqual(expect.arrayContaining([curveRep, curveItem]));
+    if (shared) {
+      expect(appearance(reopened, 21).definition[2]).toEqual([24]);
+      expect(layer).toEqual(expect.arrayContaining([24, 25]));
+    }
   });
 
   it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {

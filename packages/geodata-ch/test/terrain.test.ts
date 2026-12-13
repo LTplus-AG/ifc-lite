@@ -161,6 +161,21 @@ describe('elevationGrid', () => {
     expect(grid.values[last]).toBeCloseTo(plane(edge.maxX, edge.maxY), 3);
   });
 
+  it('opens only the tiles the samples come from, however coarse the spacing (#13371)', async () => {
+    const far = 'https://cog.test/swissalti3d_2025_2601-1199_2.tif';
+    const server = terrainServer(
+      { 'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane), [far]: tile(2_601_000, 1_199_000, plane) },
+      [item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    // 750 m spacing, 125 m level, every node on an overview sample (31.25 m in from a pixel corner), all in tile 2600.
+    const box: BBox = { minX: 2_600_031.25, minY: 1_199_218.75, maxX: 2_600_781.25, maxY: 1_199_968.75 };
+    const grid = await elevationGrid(testClient(server.fetch), box, { resolution: 750 });
+    expect(grid.noDataCount).toBe(0);
+    expect(grid.missingTiles).toEqual([]);
+    expect(grid.sources.map((s) => s.id)).toEqual(['swissalti3d_2025_2600-1199']);
+    expect(server.calls.some((u) => u.href === far)).toBe(false);
+  });
+
   it('pins an acquisition year when asked', async () => {
     const server = terrainServer(
       {

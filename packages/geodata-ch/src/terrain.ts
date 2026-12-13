@@ -172,13 +172,33 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   // The 2 m product with its 4 m overview serves anything ≥ 2 m; finer requests read the 0.5 m product.
   const gsd = resolution >= 2 ? 2 : 0.5;
   const items = await stacItems(http, SWISSALTI3D_COLLECTION, bbox, { signal });
-  // Margin for bilinear support: a node reads samples less than one level pixel away, and the level
-  // read is never coarser than `resolution` (an overview's samples sit off its pixel centres, #13371).
-  const pad = Math.max(gsd, resolution);
-  const needed = { minX: bbox.minX - pad, minY: bbox.minY - pad, maxX: bbox.maxX + pad, maxY: bbox.maxY + pad };
-  const { tiles, missing } = selectTiles(items, needed, options.year);
   const gt = await import('geotiff');
+  const cogs = new Map<string, Promise<GeoTIFF>>();
+  const open = (url: string): Promise<GeoTIFF> => {
+    let tiff = cogs.get(url);
+    if (!tiff) cogs.set(url, (tiff = openCog(gt, http, url, signal)));
+    return tiff;
+  };
 
+  // One tile at the box (padded, so a single-node box finds one) tells the level and the source pixel size.
+  const near = { minX: bbox.minX - gsd, minY: bbox.minY - gsd, maxX: bbox.maxX + gsd, maxY: bbox.maxY + gsd };
+  const probeTile = selectTiles(items, near, options.year).tiles.find((t) => cogAsset(t.item, gsd));
+  const probe = probeTile ? await open(cogAsset(probeTile.item, gsd)!) : null;
+  const g = probe ? await pickLevel(probe, resolution) : gsd;
+  // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
+  // values sit at the full-resolution pixel centre of its block, half a source pixel in (#13371).
+  // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
+  // the live smoke checks both against full resolution.
+  const fullPixel = probe ? (await probe.getImage(0)).getResolution()[0] : gsd;
+  const mosaic = createMosaic(bbox, g, fullPixel / 2);
+  if (mosaic.width * mosaic.height > maxSourcePixels) {
+    throw new RangeError(
+      `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
+    );
+  }
+  // The tiles are exactly those under the mosaic: every pixel some node reads, and no more.
+  const footprint = mosaicBBox(mosaic);
+  const { tiles, missing } = selectTiles(items, footprint, options.year);
   const opened: Array<{ tile: Tile; url: string; tiff: GeoTIFF }> = [];
   for (const tile of tiles) {
     const url = cogAsset(tile.item, gsd);
@@ -186,26 +206,11 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
       missing.push(tile.key);
       continue;
     }
-    opened.push({ tile, url, tiff: await openCog(gt, http, url, signal) });
+    opened.push({ tile, url, tiff: await open(url) });
   }
-
-  const g = opened.length > 0 ? await pickLevel(opened[0].tiff, resolution) : gsd;
-  // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
-  // values sit at the full-resolution pixel centre of its block, half a source pixel in (#13371).
-  // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
-  // the live smoke checks both against full resolution.
-  const fullPixel = opened.length > 0 ? (await opened[0].tiff.getImage(0)).getResolution()[0] : gsd;
-  const mosaic = createMosaic(bbox, g, fullPixel / 2);
-  if (mosaic.width * mosaic.height > maxSourcePixels) {
-    throw new RangeError(
-      `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
-    );
-  }
-  const footprint = mosaicBBox(mosaic);
   const sources: ElevationGrid['sources'] = [];
 
   for (const { tile, url, tiff } of opened) {
-    if (!bboxIntersects(tile.bbox, footprint)) continue;
     const img = await imageAtResolution(tiff, g);
     if (!img) throw new Error(`${url} has no image at ${g} m; tiles disagree on overview levels`);
     const full = await tiff.getImage(0);

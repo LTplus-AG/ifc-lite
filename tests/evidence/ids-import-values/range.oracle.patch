@@ -1,5 +1,5 @@
 diff --git b/packages/ids-authoring/src/import/value-infer.ts a/packages/ids-authoring/src/import/value-infer.ts
-index 7aab3cf61a..b978ccbce8 100644
+index ac11c6041f..18e87a9671 100644
 --- b/packages/ids-authoring/src/import/value-infer.ts
 +++ a/packages/ids-authoring/src/import/value-infer.ts
 @@ -111,7 +111,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
@@ -9,5 +9,5 @@ index 7aab3cf61a..b978ccbce8 100644
 -    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'oneOf', values: unique, ...withBase } };
 +    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
    }
-   if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
+   if (listed || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
    const shapes = distinct(unique.map(shape));

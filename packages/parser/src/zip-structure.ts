@@ -5,7 +5,6 @@
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_ENTRY = 0x02014b50;
 const CENTRAL_DIRECTORY_SIGNATURE = 0x05054b50;
-const MAX_ZIP_COMMENT_BYTES = 0xffff;
 
 /** IFCZIP has one model and a bounded set of resources; larger directory
  * structures are not useful model containers and are unsafe to materialize. */
@@ -16,13 +15,12 @@ function invalidStructure(detail: string): Error {
   return new Error(`This .ifcZIP archive has an invalid ZIP structure: ${detail}.`);
 }
 
+/** Locate the end record exactly as JSZip does (the LAST signature in the
+ * buffer), so the record validated here is the one JSZip will parse. */
 function findEndRecord(view: DataView): number {
-  const minimum = Math.max(0, view.byteLength - 22 - MAX_ZIP_COMMENT_BYTES);
-  for (let offset = view.byteLength - 22; offset >= minimum; offset--) {
-    if (
-      view.getUint32(offset, true) === END_OF_CENTRAL_DIRECTORY &&
-      offset + 22 + view.getUint16(offset + 20, true) === view.byteLength
-    ) {
+  for (let offset = view.byteLength - 4; offset >= 0; offset--) {
+    if (view.getUint32(offset, true) === END_OF_CENTRAL_DIRECTORY) {
+      if (offset + 22 > view.byteLength) throw invalidStructure('the end-of-directory record is truncated');
       return offset;
     }
   }
@@ -57,12 +55,16 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
     throw invalidStructure('the central directory exceeds the 16 MiB limit');
   }
 
-  const directoryEnd = directoryOffset + directoryBytes;
-  if (directoryEnd !== endRecord) {
+  // Like JSZip, treat a gap before the end record as prepended data (e.g. a
+  // self-extracting stub) and shift the directory by it; the directory must
+  // still end exactly at the end record.
+  const prepended = endRecord - (directoryOffset + directoryBytes);
+  if (prepended < 0) {
     throw invalidStructure('the central directory bounds do not match the end record');
   }
+  const directoryEnd = endRecord;
 
-  let cursor = directoryOffset;
+  let cursor = directoryOffset + prepended;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {
       throw invalidStructure('a central-directory entry is missing or truncated');

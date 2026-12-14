@@ -186,22 +186,24 @@ export async function unwrapIfcZipWithResources(
   for (const res of Object.values(zip.files)) {
     if (res.dir || !IMAGE_ENTRY_RE.test(res.name)) continue;
     if (originalResources.size >= MAX_IMAGE_ENTRIES) { resourcesIncomplete = true; break; }
-    const size = declaredUncompressedSize(res);
-    if (typeof size === 'number' && size > MAX_IMAGE_BYTES) { resourcesIncomplete = true; continue; }
     const basename = res.name.split('/').pop()?.toLowerCase();
     if (!basename) continue;
-    const remaining = MAX_TOTAL_IMAGE_BYTES - totalImageBytes;
+    const limit = Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES - totalImageBytes);
     let bytes: Uint8Array;
     try {
-      bytes = await extractEntryWithLimit(res, Math.min(MAX_IMAGE_BYTES, remaining));
+      bytes = await extractEntryWithLimit(res, limit);
     } catch (error) {
       if (!(error instanceof ZipEntryLimitError)) throw error;
       resourcesIncomplete = true;
-      if (remaining <= MAX_IMAGE_BYTES) break;
+      // Charge a failed attempt's inflated bytes too, so many entries sharing
+      // one forged stream cannot multiply decompression work.
+      const attempted = declaredUncompressedSize(res);
+      if (attempted !== undefined && attempted <= limit && attempted <= (maxProducibleSize(res) ?? -1)) {
+        totalImageBytes += attempted;
+      }
       continue;
     }
-    // Extraction output is exactly the declared size, which was capped by
-    // `Math.min(MAX_IMAGE_BYTES, remaining)`, so both budgets already hold.
+    // Output is exactly the declared size, already capped by `limit`.
     totalImageBytes += bytes.byteLength;
     originalResources.set(res.name, bytes);
     // Preserve basename first-wins compatibility, retaining every original.
@@ -257,7 +259,13 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       output.set(chunk, offset);
       offset = next;
     });
-    stream.on('error', (error: Error) => { if (!settled) { settled = true; reject(error); } });
+    stream.on('error', (error: Error) => {
+      if (settled) return;
+      settled = true;
+      // JSZip's own length probe fires here before our 'end' check; classify
+      // it with the other forged/corrupt-entry refusals.
+      reject(Object.assign(fail('could not be inflated'), { cause: error }));
+    });
     stream.on('end', () => {
       if (settled) return;
       settled = true;
@@ -278,7 +286,15 @@ function zipEntryData(entry: JSZip.JSZipObject): {
   uncompressedSize?: number;
   compression?: { magic?: string };
 } | undefined {
-  return (entry as unknown as { _data?: ReturnType<typeof zipEntryData> })._data;
+  const data = (entry as unknown as { _data?: unknown })._data;
+  if (typeof data !== 'object' || data === null) return undefined;
+  // JSZip drops the metadata of a zero-length entry and keeps its (empty)
+  // content as a promise. Sizing it as 0 is safe: any streamed byte would
+  // overrun the empty output and be refused.
+  if (typeof (data as { then?: unknown }).then === 'function') {
+    return { compressedSize: 0, uncompressedSize: 0, compression: { magic: STORE_MAGIC } };
+  }
+  return data;
 }
 
 function asSize(value: unknown): number | undefined {

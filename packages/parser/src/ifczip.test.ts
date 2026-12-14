@@ -198,7 +198,7 @@ describe('unwrapIfcZip', () => {
   it('rejects a deflated model shorter than its declared size', async () => {
     const zip = await makeDeflatedZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, STEP_HEADER.length + 10);
-    await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|size mismatch/);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|could not be inflated/);
   });
 
   it('skips an image whose declared size is forged and still loads the model', async () => {
@@ -227,6 +227,50 @@ describe('unwrapIfcZip', () => {
       view.setUint32(offset + 12, 16 * 1024 * 1024 + 1, true);
     });
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/central directory exceeds the 16 MiB limit/);
+  });
+
+  it('accepts trailing bytes after the end record, as JSZip does', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const padded = new Uint8Array(zip.byteLength + 1);
+    padded.set(zip);
+    expect(new TextDecoder().decode(await unwrapIfcZip(padded.buffer))).toBe(STEP_HEADER);
+  });
+
+  it('validates the same end record JSZip parses when a fake one hides in the comment', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const fake = new Uint8Array(22);
+    const fakeView = new DataView(fake.buffer);
+    fakeView.setUint32(0, 0x06054b50, true);
+    fakeView.setUint16(8, 5000, true);
+    fakeView.setUint16(10, 5000, true);
+    const forged = new Uint8Array(zip.byteLength + fake.byteLength);
+    forged.set(zip);
+    forged.set(fake, zip.byteLength);
+    new DataView(forged.buffer).setUint16(zip.byteLength - 2, fake.byteLength, true);
+    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/more than 4096 entries/);
+  });
+
+  it('extracts zero-byte model and image entries', async () => {
+    const zip = new JSZip();
+    zip.file('model.ifc', '');
+    zip.file('empty.png', new Uint8Array(0));
+    const result = await unwrapIfcZipWithResources(await zip.generateAsync({ type: 'arraybuffer' }));
+    expect(result.model.byteLength).toBe(0);
+    expect(result.resources.get('empty.png')?.byteLength).toBe(0);
+    expect(result.resourcesIncomplete).toBe(false);
+  });
+
+  it('skips a deflated image shorter than its declared size and still loads the model', async () => {
+    const zip = new JSZip();
+    zip.file('texture.png', 'x'.repeat(5000));
+    zip.file('model.ifc', STEP_HEADER);
+    zip.file('later.png', 'kept');
+    const deflated = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+    const result = await unwrapIfcZipWithResources(forgeCentralUncompressedSize(deflated, 6000));
+    expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
+    expect(result.resources.has('texture.png')).toBe(false);
+    expect(result.resources.has('later.png')).toBe(true);
+    expect(result.resourcesIncomplete).toBe(true);
   });
 
   it('aborts inflation when forged metadata understates the actual model size', async () => {

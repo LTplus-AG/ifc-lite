@@ -56,7 +56,8 @@ export class UnboundedSessionCoordinator {
     signal.throwIfAborted();
     if (this.opfs) throw new Error('IFC session has already started');
     const started = performance.now();
-    const opfs = this.opfs = new OpfsStorageClient();
+    // Share cancellation so a blocked write can yield to the scan driver’s bounded rollback.
+    const opfs = this.opfs = new OpfsStorageClient(signal);
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
       const support = await checkUnboundedStorageSupport(file.size, {

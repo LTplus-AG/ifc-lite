@@ -35,21 +35,26 @@ export function scanTypeTokenEnd(text: string, from: number, end = text.length):
   return i;
 }
 
-const isUpperAsciiCode = (code: number): boolean => code >= 0x41 && code <= 0x5a;
+const isAsciiLetterCode = (code: number): boolean =>
+  (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+
+const isKeywordLeadCode = (code: number): boolean =>
+  isAsciiLetterCode(code) || code >= 0x80;
 
 const isStepKeywordContCode = (code: number): boolean =>
-  isUpperAsciiCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
+  isKeywordLeadCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
 
 /**
- * End offset of an ISO 10303-21 entity type keyword starting at `from` within
- * `[from, end)`: uppercase `A-Z` followed by `[A-Z0-9_]*`, optionally prefixed
- * with `!` for a user-defined keyword. Returns -1 when `from` does not start
- * a valid STEP keyword.
+ * End offset of a STEP entity type keyword starting at `from` within
+ * `[from, end)`: lead `[A-Za-z]` or non-ASCII (`>= 0x80`, matching the Rust
+ * `EntityScanner`), optionally prefixed with `!` for a user-defined keyword,
+ * followed by `[A-Za-z0-9_]` or non-ASCII (`>= 0x80`). Returns -1 when `from`
+ * does not start a valid keyword.
  */
 function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
   let i = from;
   if (i < end && text.charCodeAt(i) === 0x21 /* ! */) i++;
-  if (i >= end || !isUpperAsciiCode(text.charCodeAt(i))) return -1;
+  if (i >= end || !isKeywordLeadCode(text.charCodeAt(i))) return -1;
   i++;
   while (i < end && isStepKeywordContCode(text.charCodeAt(i))) i++;
   return i;
@@ -105,7 +110,7 @@ function createCommentCloserFinder(body: string): (search: number) => number {
   };
 }
 
-/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]UPPER_KEYWORD (` modulo STEP trivia. */
+/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]KEYWORD (` (any case or non-ASCII, as the parser reads keywords) modulo STEP trivia. */
 export function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   if (end - start < 4) return false;
   const body = text.slice(start, end);

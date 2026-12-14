@@ -159,9 +159,11 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * early stop on an unterminated literal or unclosed comment, malformed
  * unmatched/HEADER statements, or a literal spanning a record boundary.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
- * followed by an uppercase STEP keyword (`[!]A-Z` + `A-Z0-9_`, per
- * ISO 10303-21) and `(` (or `#N=(` for a complex instance) is refused,
- * because it cannot be told apart from a swallowed record without guessing.
+ * followed by any keyword/word in any case (`[A-Za-z]` or non-ASCII, optionally
+ * `!`-prefixed, then `[A-Za-z0-9_]` / non-ASCII — as the parser reads keywords,
+ * including prose like `'Room #3 = Kitchen (north)'`) and `(` (or `#N=(` for a
+ * complex instance) is refused, because it cannot be told apart from a swallowed
+ * record without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];

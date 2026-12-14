@@ -2018,6 +2018,10 @@ test('stripScheduleEntities allows valid literals with ;#id= while refusing lite
       label: 'valid-position literal spanning into user-defined !KEYWORD record head',
       snippet: "#5=IFCWALL('5'',$);#6=!USERDEF(',',');",
     },
+    {
+      label: 'valid-position literal spanning into non-ASCII record head',
+      snippet: "#5=IFCWALL('5'',$);#6=ÄWALL(',',');",
+    },
   ];
   for (const { label, snippet } of refusalCases) {
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${snippet}\n#12=IFCWALL`);
@@ -2342,6 +2346,10 @@ test('stripScheduleEntities refuses literals spanning a line-break record bounda
     {
       label: 'LF boundary before user-defined !KEYWORD',
       snippet: "#5=IFCWALL('5'',$)\n#6=!USERDEF(',',');",
+    },
+    {
+      label: 'LF boundary before non-ASCII keyword',
+      snippet: "#5=IFCWALL('5'',$)\n#6=ÄWALL(',',');",
     },
     {
       label: 'well-formed literal matching line-break boundary triggers accepted false refusal',
@@ -2697,7 +2705,7 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
   }
 });
 
-test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so prose passes (#13370)', () => {
+test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII keywords while allowing non-boundary #N text (#13370)', () => {
   const makeMinimalStep = (body: string): string => [
     'ISO-10303-21;',
     'HEADER;',
@@ -2713,13 +2721,11 @@ test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so 
   ].join('\n');
 
   const passWallLines = [
-    "#11=IFCWALL('w',#10,'Room #3 = Kitchen (north)',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'see #5=IfcWall(x)',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'see #5=ifcwall(x)',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'see #5=!userDef(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'note;#5=old',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'item #5 done',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'#12',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'see #5=!(x)',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'see #5=_WALL(x)',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'see #5=IFCWALL_a(x)',$,$,$,$,$,$);",
   ];
   for (const wallLine of passWallLines) {
     const source = SAMPLE_STEP
@@ -2727,7 +2733,7 @@ test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so 
       .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
-      assert.ok(out.includes(wallLine), `prose/non-STEP-keyword literal survives edited export: ${wallLine}`);
+      assert.ok(out.includes(wallLine), `non-boundary/non-keyword literal survives edited export: ${wallLine}`);
       assert.ok(!out.includes('#20=IFCTASK'), `trailing #20=IFCTASK must be stripped alongside: ${wallLine}`);
     }
   }
@@ -2742,6 +2748,18 @@ test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so 
     "#5=IFCWALL('w',#10,'#6=!USERDEF(',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#6 = /* c */ !USER_DEF2 /* d */ (',$,$,$,$,$,$);",
     "#5=IFCWALL('5'',$);#6=!USERDEF(',',');",
+    "#5=IFCWALL('w',#10,'Room #3 = Kitchen (north)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'see #5=IfcWall(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'see #5=ifcwall(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'see #5=!userDef(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'see #5=IFCWALL_a(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('5'',$);#6=ifcwall(',',');",
+    "#5=IFCWALL('5'',$);#6=IfcTask(',',');",
+    "#5=IFCWALL('5'',$);#6=ifctask(',',');",
+    "#5=IFCWALL('5'',$);#6=!userDef(',',');",
+    "#5=IFCWALL('5'',$);#6=ÄWALL(',',');",
+    "#5=IFCWALL('5'',$);#6=äWall(',',');",
+    "#5=IFCWALL('5'',$);#6=IFCWÄLL(',',');",
   ];
   for (const snippet of refuseSnippets) {
     const source = makeMinimalStep(snippet);

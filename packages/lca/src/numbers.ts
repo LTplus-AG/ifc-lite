@@ -4,7 +4,8 @@
 
 /** Numbers in authored and KBOB names: values, lengths in mm, and the keys that compare them. */
 
-import { affirmed, UNITS } from './normalize.js';
+import { UNITS } from './normalize.js';
+import { affirmed } from './words.js';
 
 /** Length units and their size in mm. */
 const MM_PER: Record<string, number> = { mm: 1, cm: 10, dm: 100, m: 1000 };

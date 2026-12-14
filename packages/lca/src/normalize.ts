@@ -8,8 +8,9 @@
  * are in hints.ts). Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
-import { cancelsImplied, IMPLIED_BY_WORD, IMPLIES, SPELLED_OUT, SYNONYMS } from './synonyms.js';
+import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, trimEndWhile } from './clean.js';
+import { affirmed, GENERIC, NEGATION, spaced, tokens } from './words.js';
+import { ALSO_EXCLUDES, cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -25,21 +26,6 @@ function unitless(text: string): string {
 }
 
 /**
- * Words that name no material (`ab Werk`, articles, units): matching on them
- * would pair unrelated entries. The two-letter ones only matter to the short
- * negated word check in `read`, since tokens are 3+ letters.
- */
-const GENERIC = new Set([
-  'la', 'le', 'de', 'du', 'un', 'en', 'au', 'il', 'lo', 'di', 'da', 'an', 'of', 'im', 'am', 'zu', 'cm', 'mm', 'dm',
-  'gli', 'una', 'uno', 'del', 'dei', 'della', 'dello', 'degli',
-  'material', 'materials', 'materiau', 'materiaux', 'werk', 'und', 'mit', 'fuer', 'pour', 'avec',
-  'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
-]);
-
-/** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
-const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
-const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'gs');
-/**
  * Splits a negation into items, keeping the separator: a repeated negation
  * (`und ohne`, French `ni`) starts a sure item, a plain conjunction an
  * unclear one.
@@ -48,20 +34,11 @@ const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${ITEM_WORDS})(?![a-z])`);
 const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
 const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
-/**
- * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
- * `sans l'armature` and `without rebar` describe what a material lacks, so
- * they must not count as a match for it. `ohne Kaschierung, EPS 200` keeps
- * `EPS 200`; without the comma it goes too. The delimiters lean that way on
- * purpose: stripping too much loses precision, too little matches what the
- * material lacks.
- */
-export function affirmed(text: string): string {
-  return folded(text).replace(NEGATION, ' ');
-}
-
 export interface Negated {
-  /** Terms the name says it lacks, with the KBOB tokens their synonyms imply; a term of several words needs them all. */
+  /**
+   * Terms the name says it lacks, and the KBOB terms their synonyms imply;
+   * a multi-word term (`osb platte`) excludes only entries with all its words.
+   */
   excluded: string[];
   /**
    * Words after the head of a negated item, which the negation may have
@@ -80,7 +57,7 @@ interface Reading extends Negated {
   dangling: boolean;
   /** When dangling, the folded text from that negation's keyword on, trailing marks trimmed (`ohne` of `Putz ohne,`, `ohne Farbe noch`). */
   tail: string;
-  /** Synonym tokens of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
+  /** Synonym terms of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
   synonyms: string[];
 }
 
@@ -96,11 +73,17 @@ function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): s
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
 
-/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits. */
+/**
+ * Words the texts affirm, with what their synonym keys affirm: the words of
+ * a lone term, the family word all alternatives share, and the implied words
+ * `implied` admits. A key with alternatives affirms none of them: `Masonry`
+ * does not say which of Backstein, Kalksandstein or Zementstein; `Timber`
+ * does say holz.
+ */
 const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =>
   new Set(texts.flatMap((t) => {
-    const keys = keysIn(t);
-    return [...tokens(t), ...keys.flatMap((k) => k.terms), ...impliedIn(t, keys).filter(implied)];
+    const { keys } = matchConcepts(t);
+    return [...tokens(t), ...keys.flatMap((k) => k.affirms), ...impliedIn(t, keys).filter(implied)];
   }));
 
 /** Containment needs at least this many characters on the shorter side. */
@@ -110,14 +93,16 @@ export const MIN_CONTAINED = 4;
 export const within = (outer: string, inner: string): boolean => inner.length >= MIN_CONTAINED && outer.includes(inner);
 
 /**
- * The excluded words plus the negated synonyms the name does not affirm,
- * alone or as the head of a compound: `Dichtungsbahn ohne EPDM` and
- * `Kunststoffdichtungsbahnen ohne EPDM` keep Dichtungsbahn; `Stahlbeton
- * without steel` keeps `stahl` excluded.
+ * The excluded words plus the negated synonym terms the name does not affirm
+ * in full, each word alone or as the head of a compound: `Dichtungsbahn ohne
+ * EPDM` and `Kunststoffdichtungsbahnen ohne EPDM` keep Dichtungsbahn;
+ * `Stahlbeton without steel` keeps `stahl` excluded. `spared`: the name
+ * affirms a negated term in full, which {@link toNegated} reads as unclear.
  */
-function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
+function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): { terms: string[]; spared: boolean } {
   const spared = synonyms.length > 0 ? [...affirmed()] : [];
-  return [...new Set([...excluded, ...synonyms.filter((w) => !spared.some((t) => headedBy(t, w)))])];
+  const kept = synonyms.filter((term) => !term.split(' ').every((w) => spared.some((t) => headedBy(t, w))));
+  return { terms: [...new Set([...excluded, ...kept])], spared: kept.length < synonyms.length };
 }
 
 /** Whether `t` is `w` or a compound headed by it, inflected too (`Kunststoffdichtungsbahnen`), not one it starts (`Stahlbeton`). */
@@ -201,15 +186,27 @@ function readAlone(text: string): PartsReading {
 
 /**
  * What any text affirms spares a negated synonym in every part
- * (`Wall:Dichtungsbahn:ohne EPDM`). A name that negates a word it affirms
- * (`EPDM ohne EPDM`) is unclear: which one holds is a guess.
+ * (`Wall:Dichtungsbahn:ohne EPDM`). A name that negates what it affirms,
+ * itself, a synonym or its family, is unclear: which part wins is a guess. Negating the
+ * word itself (`Steel without steel`) spares nothing; a negated compound head
+ * excludes nothing, as a negated synonym would not (`Sperrholz ohne Holz`
+ * reads like `Sperrholz ohne wood`).
  */
 function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated {
-  // Negating a word any part affirms (`Steel without steel`) spares nothing; a contradicting wrapper label is a guess too.
-  const words = new Set(texts.flatMap(tokens));
-  const self = excluded.some((w) => words.has(w));
+  const words = texts.flatMap(tokens);
+  const self = excluded.some((w) => words.includes(w));
+  const inside = (w: string | undefined) => w !== undefined && words.some((t) => within(t, w));
+  const contradicts = self || excluded.some((w) => inside(w) || inside(Object.hasOwn(FAMILY, w) ? FAMILY[w] : undefined));
+  const headed = (w: string) => words.some((t) => t !== w && headedBy(t, w));
   // Implied words only say what the name has, so they spare nothing.
-  return { excluded: withSynonyms(excluded, synonyms, self ? () => new Set() : () => affirmedBy(texts, () => false)), swallowed, unclear: unclear || self };
+  const spare = self ? () => new Set<string>() : () => affirmedBy(texts, () => false);
+  const { terms, spared } = withSynonyms(excluded.filter((w) => !headed(w)), synonyms, spare);
+  // A spared term or family is affirmed and negated at once: `Timber without wood`, `Rigips ohne Gipsplatte`.
+  // So is a key whose every term the negation rules out: `Edelstahl ohne Blech` leaves no stainless steel.
+  const excludedWords = terms.map((x) => x.split(' '));
+  const ruledOut = (term: readonly string[]) => excludedWords.some((x) => x.every((w) => term.some((t) => t === w || within(t, w))));
+  const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some((k) => k.concept.terms.every(ruledOut)));
+  return { excluded: terms, swallowed, unclear: unclear || contradicts || spared || emptied };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -247,7 +244,7 @@ export function nameAffirms(name: string): string[] {
   return [...affirmedBy(texts, kept)];
 }
 
-const impliedBy = (t: string) => impliedIn(t, keysIn(t));
+const impliedBy = (t: string) => impliedIn(t, matchConcepts(t).keys);
 
 /** The words a name implies outside its negations: armierungsstahl for `Stahlbeton` or `Beton, bewehrt`, none for `Stahlbeton ohne Bewehrung`. */
 export function nameImplies(name: string): string[] {
@@ -298,32 +295,49 @@ function readParts(name: string): PartsReading {
   return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts };
 }
 
-/** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
-const isToken = (t: string): boolean => t.length >= 3 && !GENERIC.has(t);
-
-export function tokens(text: string): string[] {
-  return affirmed(text).split(/[^a-z]+/).filter(isToken);
+export interface SynonymConcept {
+  /** Alternative KBOB terms, each as tokens. */
+  terms: readonly string[][];
+  /** The family word every alternative of several contains (`holz` for `wood`), which also covers the concept. */
+  shared?: string;
+  /** The key's own words (`beton`), which name the concept too. */
+  words: readonly string[];
 }
 
-function spaced(text: string): string {
-  return text.replace(/[^a-z0-9]+/g, ' ').trim();
+interface SynonymExpansion {
+  /** One entry per matched key. */
+  concepts: SynonymConcept[];
+  /** The keys explain every authored token: the name is a known generic term. */
+  complete: boolean;
 }
 
-/** Keys this short only match whole words: `hout` must not fire inside `Schoutafel`. */
-const WHOLE_WORD_MAX = 4;
+const FAMILIES = [...new Set(Object.values(FAMILY))];
 
 // Longest key first. Separators collapse to one space on both sides, so
-// `Dämmung - weich` meets the `daemmung weich` key; longer keys also match
-// inside compounds (`stahlbeton` in `Leichtstahlbeton`).
+// `Dämmung - weich` meets the `daemmung weich` key.
 const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
-  .map(([key, terms]) => {
+  .map(([key, names]) => {
     const words = spaced(key);
+    const start = IN_COMPOUND.has(key) ? '' : ' ';
+    const end = WHOLE_WORD.has(key) ? ' ' : '';
+    // Consumes every occurrence, adjacent ones too (`stahl stahl`): the lookarounds leave the spaces between them.
+    const all = new RegExp(`${start && '(?<= )'}${words}${end && '(?= )'}`, 'g');
+    const terms = names.map(tokens);
+    // A lone term names its family itself; alternatives may share one (`holz` in every TIMBER term).
+    const shared = terms.length > 1 ? FAMILIES.find((f) => terms.every((t) => t.some((w) => w.includes(f)))) : undefined;
+    // What the key affirms: a lone term and the family word all its alternatives share; `implies` what it has besides.
+    const affirms = [...(terms.length === 1 ? terms[0] : []), ...(shared ? [shared] : [])];
     return {
-      needle: key.length <= WHOLE_WORD_MAX ? ` ${words} ` : words,
+      needle: start + words + end,
+      all,
       /** The key when it is one word, which must head a negated compound to count there. */
       word: words.includes(' ') ? undefined : words,
-      terms: terms.flatMap(tokens),
+      concept: { terms, shared, words: tokens(key) },
+      /** What a negation of the key rules out. */
+      excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
+      family: FAMILY[key],
+      affirms,
       implies: IMPLIES[key] ?? [],
     };
   });
@@ -335,10 +349,11 @@ const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
 const padded = (name: string) => ` ${spaced(affirmed(name))} `;
 
 /**
- * Synonym tokens of the keys that start in the negated head word (`cast in
- * situ`; only `bewehrung`, which heads it, in `Stahlbetonbewehrung`), so a word
- * the negation only swallowed adds none (`ohne Putz / cast in situ`). As in
- * {@link synonymTokensFor}, a matched key consumes its text.
+ * Terms of the keys that start in the negated head word (`cast in situ`;
+ * only `bewehrung`, which heads it, in `Stahlbetonbewehrung`), so a word the
+ * negation only swallowed adds none (`ohne Putz / cast in situ`). A matched
+ * key is blanked to keep positions, so its leftover (`beton` of `Betonbewehrung`)
+ * still reads as a word; only the `headedBy` check on one-word keys rejects it.
  */
 function headSynonyms(item: string, head: string): string[] {
   const text = padded(item);
@@ -350,29 +365,35 @@ function headSynonyms(item: string, head: string): string[] {
   // A key must start inside the head word; a digit-glued `Putz200Concrete` ends it at `putz`.
   const headEnd = 1 + head.length;
   const out = new Set<string>();
-  for (const { needle, word, terms } of SYNONYM_KEYS) {
+  for (const { needle, word, excludes, family } of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
     // A one-word key must head the word: `Stahlbetonbewehrung`, not the modifier of `Bewehrungsmatten`.
     if (k === -1 || k >= headEnd || (word !== undefined && !headedBy(head, word))) continue;
-    for (const t of terms) out.add(t);
+    for (const t of excludes) out.add(t);
+    if (family) out.add(family);
     from = from.slice(0, k) + ' '.repeat(needle.length) + from.slice(k + needle.length);
   }
   return [...out];
 }
 
-/** The synonym keys in a cleaned name (folded here). */
-function keysIn(name: string): (typeof SYNONYM_KEYS)[number][] {
-  let text = padded(name);
-  const found = [];
+/** Keys found in a name, and the text they leave. */
+function matchConcepts(name: string): { keys: (typeof SYNONYM_KEYS)[number][]; rest: string } {
+  let rest = padded(name);
+  const keys: (typeof SYNONYM_KEYS)[number][] = [];
   for (const key of SYNONYM_KEYS) {
-    if (!text.includes(key.needle)) continue;
-    found.push(key);
+    const { needle, all } = key;
+    if (!rest.includes(needle)) continue;
+    keys.push(key);
     // A matched key consumes its text, so the generic `rigid insulation`
     // inside `semi-rigid insulation` adds nothing of its own.
-    text = text.split(key.needle).join(' ');
+    // A mark, not a space, so what a compound leaves (`beton` of `Betonbewehrung`) forms no whole word of its own.
+    rest = rest.replace(all, '#');
   }
-  return found;
+  return { keys, rest };
 }
 
-/** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
-export const synonymTokensFor = (name: string): string[] => [...new Set(keysIn(name).flatMap((k) => k.terms))];
+/** KBOB terms implied by a cleaned name (folded and negations removed here). */
+export function expandSynonyms(name: string): SynonymExpansion {
+  const { keys, rest } = matchConcepts(name);
+  return { concepts: keys.map((k) => k.concept), complete: keys.length > 0 && tokens(rest).length === 0 };
+}

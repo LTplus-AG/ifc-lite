@@ -1,0 +1,444 @@
+{
+ "description": "Material names from IFC-Bench models and one Swiss Revit model, labelled with acceptable KBOB 9.0 codes. A match is correct when its code equals an accepted code, is a variant of it (01.002 accepts 01.002.03), or starts with an accepted group prefix ending in a dot (07.). `cases` were used to tune the lexical matcher; `holdout` was labelled before it was first run and must not be tuned on.",
+ "dataset": "2009-1-2022-v9.0",
+ "cases": [
+  {
+   "query": "Ortbeton - bewehrt",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Ortbeton - bewehrt Verputzt",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Concrete",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["01.002", "01.001"]
+  },
+  {
+   "query": "Concrete - Cast In Situ",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Beton, tragend 268571148",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Stahlbeton 65690",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Stahlbeton 2816491304",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "_Beton_C30-37_wg",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "_Beton_C30-37_Erdebebenwände_wg",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "_Beton_C50-60_vorfabrizierte_Elemente_wg",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["01.041", "01.042"]
+  },
+  {
+   "query": "f2_beton ihwg_C35/45",
+   "ifcType": "IfcSlab",
+   "lang": "nl",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "f2_beton ihwg_C30/37",
+   "ifcType": "IfcFooting",
+   "lang": "nl",
+   "accept": ["01.002", "01.004"]
+  },
+  {
+   "query": "f2_beton prefab_C45/55",
+   "ifcType": "IfcColumn",
+   "lang": "nl",
+   "accept": ["01.041", "01.042"]
+  },
+  {
+   "query": "DD prefabbeton gevel",
+   "ifcType": "IfcWall",
+   "lang": "nl",
+   "accept": ["01.041", "01.042"]
+  },
+  {
+   "query": "Leichtbeton - Mauerwerk",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["02.006", "02.004", "02.005"]
+  },
+  {
+   "query": "Leichtbeton 102890359",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["02.006", "02.004", "02.005"]
+  },
+  {
+   "query": "_Mauerwerk - Kalksandstein_wg",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["02.002"]
+  },
+  {
+   "query": "Kalksandstein 268899148",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["02.002"]
+  },
+  {
+   "query": "Masonry - Brick",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "en",
+   "accept": ["02.001"]
+  },
+  {
+   "query": "Masonry - Concrete Block",
+   "ifcType": "IfcWall",
+   "lang": "en",
+   "accept": ["02.007", "03.001"]
+  },
+  {
+   "query": "Mauerwerk - Naturstein",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["03.009", "03.017", "11.015", "11.016", "11.017", "05.025"]
+  },
+  {
+   "query": "_Wärmedaemmung_druckfest_wg",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["10.004", "10.005", "10.006", "10.007"]
+  },
+  {
+   "query": "Dämmung - hart",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["10.004", "10.005", "10.006", "10.007"]
+  },
+  {
+   "query": "Dämmung - weich",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["10.001", "10.008", "10.009", "10.010"]
+  },
+  {
+   "query": "Isolierung, hart 275646950",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["10.004", "10.005", "10.006"]
+  },
+  {
+   "query": "Steinwolle (Rockwool Fixrock033 VS)",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["10.008"]
+  },
+  {
+   "query": "AT_Isolatie_140mm",
+   "ifcType": "IfcSlab",
+   "lang": "nl",
+   "accept": ["10.004", "10.005", "10.006", "10.008", "10.001"]
+  },
+  {
+   "query": "Insulation / Thermal Barriers - Rigid insulation",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "en",
+   "accept": ["10.004", "10.005", "10.006"]
+  },
+  {
+   "query": "Insulation / Thermal Barriers - Semi-rigid insulation",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["10.001", "10.008"]
+  },
+  {
+   "query": "Holz",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["07."]
+  },
+  {
+   "query": "Holz - generisch 140-100-70",
+   "ifcType": "IfcDoor",
+   "lang": "de",
+   "accept": ["07."]
+  },
+  {
+   "query": "Wood - Dimensional Lumber",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["07.023", "07.009", "07.010", "07.011", "07.021", "07.002", "07.003"]
+  },
+  {
+   "query": "Wood - Sheathing - plywood",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["07.017", "07.018", "07.022"]
+  },
+  {
+   "query": "Wood - Flooring",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["07.", "11.018", "11.019", "11.020", "11.009", "11.013"]
+  },
+  {
+   "query": "Stahl",
+   "ifcType": "IfcRailing",
+   "lang": "de",
+   "accept": ["06.012", "06.010", "06.011"]
+  },
+  {
+   "query": "Metal - Steel - 345 MPa",
+   "ifcType": "IfcBeam",
+   "lang": "en",
+   "accept": ["06.012"]
+  },
+  {
+   "query": "h2_staal_ S235",
+   "ifcType": "IfcBeam",
+   "lang": "nl",
+   "accept": ["06.012"]
+  },
+  {
+   "query": "h2_staal_ S355",
+   "ifcType": "IfcBeam",
+   "lang": "nl",
+   "accept": ["06.012"]
+  },
+  {
+   "query": "DD staal Jordahl",
+   "ifcType": "IfcBuildingElementProxy",
+   "lang": "nl",
+   "accept": ["06.012", "06.010", "06.011", "06.003"]
+  },
+  {
+   "query": "Metall - Edelstahl gebürstet",
+   "ifcType": "IfcDoor",
+   "lang": "de",
+   "accept": ["06.004", "06.005", "06.006", "06.007"]
+  },
+  {
+   "query": "Metall - Zink",
+   "ifcType": "IfcBuildingElementProxy",
+   "lang": "de",
+   "accept": ["06.013"]
+  },
+  {
+   "query": "Aluminium 587913947",
+   "ifcType": "IfcSlab",
+   "lang": "de",
+   "accept": ["06.001", "06.002"]
+  },
+  {
+   "query": "Trockenbau - Gipsplatte",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["03.008", "03.007", "03.016"]
+  },
+  {
+   "query": "Trockenbau - Rigips Die Blaue RFI",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["03.008", "03.007", "03.016"]
+  },
+  {
+   "query": "Trockenbau - Rigips Die Dicke RFI",
+   "ifcType": "IfcCovering",
+   "lang": "de",
+   "accept": ["03.008", "03.007", "03.016"]
+  },
+  {
+   "query": "Gips 275646950",
+   "ifcType": "IfcWallStandardCase",
+   "lang": "de",
+   "accept": ["03.008", "03.007", "03.016", "04.001"]
+  },
+  {
+   "query": "Plasterboard",
+   "ifcType": "IfcWall",
+   "lang": "en",
+   "accept": ["03.008", "03.007", "03.016"]
+  },
+  {
+   "query": "Glas",
+   "ifcType": "IfcWindow",
+   "lang": "de",
+   "accept": ["05.001", "05.002", "05.003", "05.009", "05.010", "05.011", "05.012", "05.013", "05.014", "05.015", "05.016"]
+  },
+  {
+   "query": "Glas - Isolierverglasung klar",
+   "ifcType": "IfcWindow",
+   "lang": "de",
+   "accept": ["05.001", "05.002", "05.003", "05.009", "05.010", "05.011", "05.012", "05.013", "05.014", "05.015", "05.016"]
+  },
+  {
+   "query": "Glas - klar",
+   "ifcType": "IfcPlate",
+   "lang": "de",
+   "accept": ["05.001", "05.002", "05.003", "05.009", "05.010", "05.011", "05.012", "05.013", "05.014", "05.015", "05.016", "03.005", "03.006"]
+  },
+  {
+   "query": "Dachdeckung - Bitumenbahn",
+   "ifcType": "IfcRoof",
+   "lang": "de",
+   "accept": ["09.003"]
+  },
+  {
+   "query": "Roofing - EPDM Membrane",
+   "ifcType": "IfcRoof",
+   "lang": "en",
+   "accept": ["09.004", "09.005"]
+  },
+  {
+   "query": "Faserzementplatte (Equitone - natura)",
+   "ifcType": "IfcWall",
+   "lang": "de",
+   "accept": ["03.003", "03.002", "03.004"]
+  },
+  {
+   "query": "Ceramic Tile",
+   "ifcType": "IfcSlab",
+   "lang": "en",
+   "accept": ["11.008", "03.010"]
+  },
+  {
+   "query": "Naturstein - Granit grau",
+   "ifcType": "IfcBuildingElementProxy",
+   "lang": "de",
+   "accept": ["11.015", "11.016", "11.017", "03.009", "03.017", "05.025"]
+  },
+  {
+   "query": "Dachdeckung - Kies",
+   "ifcType": "IfcBuildingElementProxy",
+   "lang": "de",
+   "accept": ["03.011", "03.012"]
+  }
+ ],
+ "holdout": [
+  {
+   "query": "Brick",
+   "ifcType": "IfcWall",
+   "accept": ["02.001"]
+  },
+  {
+   "query": "Concrete C30",
+   "ifcType": "IfcSlab",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Mortar",
+   "ifcType": "IfcWall",
+   "accept": ["04."]
+  },
+  {
+   "query": "Steel S235",
+   "ifcType": "IfcBeam",
+   "accept": ["06.012"]
+  },
+  {
+   "query": "Dampfsperre",
+   "ifcType": "IfcSlab",
+   "accept": ["09.001", "09.002"]
+  },
+  {
+   "query": "Fensterglas",
+   "ifcType": "IfcWindow",
+   "accept": ["05.001", "05.002", "05.003", "05.009", "05.010", "05.011", "05.012", "05.013", "05.014", "05.015", "05.016", "03.006"]
+  },
+  {
+   "query": "Holzstaender",
+   "ifcType": "IfcWall",
+   "accept": ["07."]
+  },
+  {
+   "query": "Gipskartonplatte",
+   "ifcType": "IfcWall",
+   "accept": ["03.008"]
+  },
+  {
+   "query": "Stahlbeton",
+   "ifcType": "IfcColumn",
+   "accept": ["01.002"]
+  },
+  {
+   "query": "Brettschichtholz GL24h",
+   "ifcType": "IfcBeam",
+   "accept": ["07.002", "07.003"]
+  },
+  {
+   "query": "Mineralwolle",
+   "ifcType": "IfcWall",
+   "accept": ["10.001", "10.008"]
+  },
+  {
+   "query": "EPS 30",
+   "ifcType": "IfcSlab",
+   "accept": ["10.004"]
+  },
+  {
+   "query": "Kupfer",
+   "ifcType": "IfcCovering",
+   "accept": ["06.008"]
+  },
+  {
+   "query": "Linoleum",
+   "ifcType": "IfcCovering",
+   "accept": ["11.014"]
+  },
+  {
+   "query": "Zementputz",
+   "ifcType": "IfcWall",
+   "accept": ["04."]
+  },
+  {
+   "query": "OSB",
+   "ifcType": "IfcWall",
+   "accept": ["07.013"]
+  },
+  {
+   "query": "Timber - CLT",
+   "ifcType": "IfcWall",
+   "accept": ["07.020"]
+  },
+  {
+   "query": "Reinforcement steel",
+   "ifcType": "IfcReinforcingBar",
+   "accept": ["06.003"]
+  },
+  {
+   "query": "Parkett Eiche",
+   "ifcType": "IfcCovering",
+   "accept": ["11.018", "11.019", "11.020"]
+  },
+  {
+   "query": "Concrete, Precast",
+   "ifcType": "IfcBeam",
+   "accept": ["01.041", "01.042"]
+  }
+ ]
+}

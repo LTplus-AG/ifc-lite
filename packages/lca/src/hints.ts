@@ -16,7 +16,7 @@ const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
   IfcRamp: ['01', '03', '11'],
   IfcRoof: ['01', '03', '07', '09', '10'],
   IfcWindow: ['03', '05'],
-  IfcDoor: ['05', '12'],
+  IfcDoor: ['05', '06', '07', '12'],
   IfcCurtainWall: ['05', '06'],
   IfcCovering: ['03', '04', '07', '10', '11'],
   IfcStair: ['01', '03', '07'],

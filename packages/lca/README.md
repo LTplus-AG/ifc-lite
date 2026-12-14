@@ -39,5 +39,35 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 - **Overrides** (`applyOverrides`): swap a material's factor and scale its
   quantity. Undo and redo belong to the caller's state.
 
+## Bundled edition
+
+`@ifc-lite/lca/datasets/kbob-2009-1-2022-v9.0.json` is KBOB/ecobau-Liste
+2022, Version 9.0 (346 Baumaterialien), for offline use and for browsers
+without an lcadata.ch key:
+
+```ts
+import { staticSource } from '@ifc-lite/lca';
+import kbob from '@ifc-lite/lca/datasets/kbob-2009-1-2022-v9.0.json' with { type: 'json' };
+
+const dataset = await staticSource(kbob).load();
+```
+
+In this repository, download the workbook from the URL pinned in
+`scripts/kbob-to-dataset.mjs`, then run, from the repository root,
+`pnpm --filter @ifc-lite/lca dataset:kbob <workbook.xlsx> 2009-1-2022-v9.0 datasets/kbob-2009-1-2022-v9.0.json`.
+Paths are relative to `packages/lca`.
+It refuses a workbook whose SHA-256 differs from the pinned one. The
+converter is a maintainer tool and is not part of the npm package.
+
+## Matching accuracy
+
+`test/fixtures/match-benchmark.json` holds authored names from IFC-Bench
+models and one Swiss Revit model, labelled with acceptable KBOB 9.0 codes.
+The lexical matcher was tuned on its 56 `cases` (top-1 56/56). It scored
+11/20 top-1 on the 20 `holdout` names, which were labelled before it first
+ran on them, 13/20 after later review fixes and 14/20 with the final
+negation reading, none tuned on them. Treat the holdout number as the
+realistic one.
+
 KBOB data: Koordinationskonferenz der Bau- und Liegenschaftsorgane der
 öffentlichen Bauherren. Credit `dataset.attribution` in reports.

@@ -13,9 +13,11 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { groupHintsFor } from './hints.js';
-import { lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
+import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 import { ABBREVIATIONS } from './synonyms.js';
+import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
+import { tokens } from './words.js';
 
 export interface MatchQuery {
   name: string;
@@ -33,58 +35,13 @@ export interface Matcher {
   match(query: MatchQuery, dataset: LcaDataset, topK: number, signal?: AbortSignal): Promise<readonly MatchCandidate[]>;
 }
 
-/**
- * Lexical scoring weights. They are tuned together with `minScore` in
- * {@link matchMaterials}; change them as a set and re-run the benchmark.
- */
-const WEIGHTS = {
-  /** One token contains the other (German compounds: `hochbaubeton` / `beton`). */
-  contained: 0.85,
-  /** Coverage blend: mean best match per query token vs the single best. */
-  mean: 0.6,
-  best: 0.4,
-  /** Synonym-expanded tokens count slightly less than the authored ones. */
-  synonym: 0.9,
-  /** Bonus for matching the material group heading. */
-  group: 0.1,
-  /**
-   * Factor for entries outside the element type's plausible groups: a hint,
-   * not a filter. Mild enough that an exact off-hint name (0.9) still beats
-   * a half-matching hinted one (0.8 with the group bonus).
-   */
-  offHint: 0.9,
-} as const;
-
-
-function tokenSimilarity(q: string, c: string): number {
-  if (q === c) return 1;
-  return within(c, q) || within(q, c) ? WEIGHTS.contained : 0;
-}
-
-/** How well candidate tokens cover the query tokens, 0..1. */
-function coverage(query: readonly string[], candidate: readonly string[]): number {
-  if (query.length === 0 || candidate.length === 0) return 0;
-  let sum = 0;
-  let max = 0;
-  for (const q of query) {
-    let best = 0;
-    for (const c of candidate) {
-      best = Math.max(best, tokenSimilarity(q, c));
-      if (best === 1) break;
-    }
-    sum += best;
-    max = Math.max(max, best);
-  }
-  return WEIGHTS.mean * (sum / query.length) + WEIGHTS.best * max;
-}
-
 interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
   /** Terms the entry's name negates, as words (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
   lacks: string[][];
-  /** Words the entry's name implies outside its negations: armierungsstahl for `Stahlbeton`. */
-  implies: readonly string[];
+  /** The name's tokens and the words it implies outside its negations (armierungsstahl for `Stahlbeton`), which an exclusion also hits. */
+  excludable: readonly string[];
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
@@ -102,23 +59,29 @@ interface Indexed {
  */
 const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm === undefined ? [] : [n.mm]));
 
+/** Excluded terms as their words: an entry is excluded only when it names all of them. */
 const termWords = (excluded: readonly string[]): string[][] => excluded.map((x) => x.split(' '));
 
 /** A known abbreviation glued to the start or end of a word (`xps` in `xpsdaemmplatte`, not `eps` in `steps`). */
-const glued = (t: string, w: string): boolean => ABBREVIATIONS.has(w) && t.length - w.length >= MIN_CONTAINED && (t.startsWith(w) || t.endsWith(w));
-
-/** Whether token `t` names word `w`: alone, in a compound, or as a glued abbreviation. */
-const names = (t: string, w: string): boolean => t === w || within(t, w) || glued(t, w);
+const glued = (t: string, w: string): boolean => ABBREVIATIONS.has(w) && t.length - w.length >= MIN_CONTAINED && edge(t, w);
 
 /**
- * Whether an entry has no term the name excludes with all its words, alone,
- * in a compound or implied: `Beton ohne Bewehrung` and `Beton ohne Stahl`
- * exclude `Stahlbeton`.
+ * Whether token `t` names word `w`: alone, in a compound, or as a glued
+ * abbreviation. In a multi-word KBOB term a word too short for
+ * {@link within} also names a compound it starts or ends (`eps` in
+ * `swissporeps`); an authored word does not (`ton` is no part of `beton`).
  */
-function admitted(e: Indexed, excluded: readonly string[][]): boolean {
-  const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || e.implies.some((t) => names(t, w));
-  return !excluded.some((words) => words.every(holds));
-}
+const names = (t: string, w: string, inTerm: boolean): boolean =>
+  t === w || within(t, w) || glued(t, w) || (inTerm && w.length < MIN_CONTAINED && edge(t, w));
+
+/** Whether the tokens name every word of a term, alone or in a compound. */
+const namesTerm = (words: readonly string[], tokens: readonly string[]): boolean => words.every((w) => tokens.some((t) => names(t, w, words.length > 1)));
+
+/**
+ * Whether an entry names no excluded term, by its name or by what that
+ * implies: `Beton ohne Bewehrung` and `Beton ohne Stahl` exclude `Stahlbeton`.
+ */
+const admitted = (e: Indexed, excluded: readonly string[][]): boolean => !excluded.some((words) => namesTerm(words, e.excludable));
 
 /**
  * Whether the entry's own name lacks a term the authored name affirms, every
@@ -126,7 +89,7 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  * `Concrete with rebar`. Still listed, since KBOB books rebar apart, but
  * never assigned. Every `:` part counts: `Wall:Beton:mit Bewehrung` too.
  */
-const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
+const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => namesTerm(words, affirmed));
 
 /**
  * A kind of number (grade, percentage, bare value) in which both the name and
@@ -165,7 +128,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
-        implies: [...new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
+        excludable: [...new Set([...nameTokens, ...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
@@ -183,8 +146,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
   const direct = [...tokens(cleaned), ...swallowed];
-  const expanded = synonymTokensFor(cleaned);
-  if (direct.length === 0 && expanded.length === 0) return [];
+  const synonyms = expandSynonyms(cleaned);
+  if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
   const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
@@ -195,20 +158,38 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
-    const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
+    const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
+    // A fully explained generic name ("Stahl", "Glas") ranks what it implies
+    // first, so a niche entry that merely repeats the word does not win; the
+    // word itself still counts, as a fallback below them. With several keys,
+    // the words count only as far as the candidate names the keys: `Beton
+    // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
+    // keysNamed counts a key named only by its own words, which conceptCoverage
+    // counts only when a term covers it too: `Betonfertigteil` names `beton`.
+    const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
+    // Guarded for ties too: the words of keys a candidate does not name rank nothing.
+    const directScore = coverage(direct, e.nameTokens) * share;
+    const name = synonyms.complete
+      ? Math.max(viaSynonyms, WEIGHTS.explained * directScore)
+      : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);
-    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
+    const score = Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint);
+    return { e, directScore, viaSynonyms, sharedLengths, sharedGroups, score };
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties: shared lengths, then shared number groups (EPS 200 over a
-    // shorter EPS 100), then the shorter name, then fewer numbers (plain
-    // "Hochbaubeton" over "Hochbaubeton C25/30").
+    // Ties: shared lengths, then the authored words (`Wärmedämmung, EPS`:
+    // EPS over Glaswolle), then the synonym keys (`prefabbeton gevel`:
+    // Betonfertigteil over Magerbeton), then shared number groups (EPS 200
+    // over a shorter EPS 100), then the shorter name, then fewer numbers
+    // (plain "Hochbaubeton" over "Hochbaubeton C25/30").
     .sort((a, b) =>
       b.score - a.score ||
       b.sharedLengths - a.sharedLengths ||
+      b.directScore - a.directScore ||
+      b.viaSynonyms - a.viaSynonyms ||
       b.sharedGroups - a.sharedGroups ||
       a.e.nameTokens.length - b.e.nameTokens.length ||
       a.e.numberCount - b.e.numberCount ||

@@ -198,10 +198,12 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // copy of a production bundle served or proxied locally, whose asset serving we
 // do not control. A real production chunk failure names the production URL and
 // still reaches us. WebKit's wording carries no URL, so it is never matched.
+// Handled reports (ChunkErrorBoundary's) drop too: keyed on where the chunk
+// lives, not on whether anyone caught it, both come from the same local copy.
 //
-// Whole value: the engine's sentence, then exactly one URL. The URL must parse,
-// and its hostname must be loopback, so `localhost.example.com` stays. The
-// engine wordings are those of MODULE_LOAD_FAILURE in ./chunk-load-error.ts.
+// Whole value: Chromium's or Gecko's sentence (two of the wordings in
+// ./chunk-load-error.ts), then exactly one URL. The URL must parse, and its
+// hostname must be loopback, so `localhost.example.com` stays.
 const LOOPBACK_CHUNK_FAILURE =
   /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/;
 
@@ -210,7 +212,7 @@ const isLoopbackChunkFailure = (value: string): boolean => {
   if (!match) return false;
   try {
     return isLoopbackHostname(new URL(match[1]).hostname);
-  } catch {
+  } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
     return false;
   }
 };

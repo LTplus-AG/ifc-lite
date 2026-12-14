@@ -736,6 +736,15 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     }
   });
 
+  it('drops a handled loopback chunk report and keeps the handled production one (#13718)', () => {
+    const handled = (value: string): CaptureEvent => ({
+      event: '$exception',
+      properties: { $exception_list: [{ type: 'TypeError', value, mechanism: { handled: true } }] },
+    });
+    assert.equal(scrubEvent(handled('Failed to fetch dynamically imported module: http://localhost:8123/assets/X.js')), null);
+    assert.notEqual(scrubEvent(handled('Failed to fetch dynamically imported module: https://www.ifclite.com/assets/X.js')), null);
+  });
+
   it('KEEPS the reported repro verbatim (#2402)', () => {
     // "Verbatim" is the claim in the name, so the message itself is asserted,
     // not just the event's survival and labels: a scrubber that rewrote

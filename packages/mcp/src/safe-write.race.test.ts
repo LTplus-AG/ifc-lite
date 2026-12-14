@@ -88,6 +88,20 @@ describe.skipIf(process.platform === 'win32')('anchored write after a parent swa
     expect(await readFile(target, 'utf-8')).toBe('old ifc');
   });
 
+  it('does not write when a pending edit appears while the write is planned (#13605)', async () => {
+    const target = join(scratch, 'merged.ifc');
+    await writeFile(target, 'old ifc');
+    let dirty = false;
+    let plans = 0;
+    afterPlan.hook = () => { if (++plans === 2) dirty = true; };
+    // Stands in for the merge/anonymize pending-edit guard.
+    const pendingEdits = () => { if (dirty) throw new Error('Model has pending edits.'); };
+    await expect(writeTransformOutput(toolCtx(), [], target, new TextEncoder().encode('new ifc'), undefined, pendingEdits))
+      .rejects.toThrow(/pending edits/);
+    expect(plans).toBe(2);
+    expect(await readFile(target, 'utf-8')).toBe('old ifc');
+  });
+
   it('refuses a payload shorter than the header declares (#13605)', async () => {
     const target = join(scratch, 'out.ifc');
     await writeFile(target, 'good');

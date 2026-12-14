@@ -167,14 +167,17 @@ export async function writeTransformOutput(
       // Create every destination directory before the first file is touched,
       // after the cancel and scope checks. A directory that cannot be created
       // (ENOTDIR, EACCES) then fails before the primary is replaced.
-      for (const path of paths) await prepareOutputDirectory(path, ctx);
+      // Planning each helper call is async: re-run the cancel, scope and
+      // pending-edit checks after it, right before the helper touches a file.
+      const recheck = () => {
+        beforeWrite(ctx, ...models);
+        beforePrimary?.();
+      };
+      for (const path of paths) await prepareOutputDirectory(path, ctx, recheck);
       beforeWrite(ctx, ...models);
       beforePrimary?.();
       // Invalidate the previous map before replacing the IFC. A revoked
       // request or failed map write after that point cannot leave a stale map.
-      // Planning each helper call is async: re-run the cancel and scope checks
-      // after it, right before the helper touches a file.
-      const recheck = () => beforeWrite(ctx, ...models);
       if (sidecar) {
         await removeOutputFile(sidecar.path, ctx, recheck);
         beforeWrite(ctx, ...models);
@@ -184,7 +187,9 @@ export async function writeTransformOutput(
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);
-        await writeOutputFile(sidecar.path, sidecar.data, ctx, { encoding: 'utf-8', mode: sidecar.mode, exclusive: true, beforeDispatch: recheck });
+        await writeOutputFile(sidecar.path, sidecar.data, ctx, {
+          encoding: 'utf-8', mode: sidecar.mode, exclusive: true, beforeDispatch: () => beforeWrite(ctx, ...models),
+        });
       } catch (error) {
         throw new ToolExecutionError({
           code: error instanceof ToolExecutionError ? error.code : ToolErrorCode.INTERNAL_ERROR,

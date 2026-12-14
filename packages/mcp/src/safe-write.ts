@@ -55,8 +55,13 @@ export async function writeOutputFile(
 }
 
 /** Create and anchor-check missing output parents without touching the leaf. */
-export async function prepareOutputDirectory(path: string, ctx: PathContext): Promise<void> {
+export async function prepareOutputDirectory(
+  path: string,
+  ctx: PathContext,
+  beforeDispatch?: () => void,
+): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
+  beforeDispatch?.();
   await runChild<null>({ ...plan, operation: 'prepare' });
 }
 
@@ -183,6 +188,10 @@ async function runChild<T>(
       message: `The safe output helper failed${detail ? `: ${detail}` : '.'}`,
     });
   }
+  // Diagnostics the helper printed (checkpoint lock warnings) reach the same
+  // stderr they did when the store ran in-process.
+  const diagnostics = Buffer.concat(stderr).toString('utf-8').trim();
+  if (diagnostics) process.stderr.write(`${diagnostics}\n`);
   if (response.ok) return response.result;
   if (response.code === 'SAFE_PATH_CHANGED') {
     throw new ToolExecutionError({

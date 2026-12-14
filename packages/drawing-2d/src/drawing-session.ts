@@ -80,7 +80,7 @@ function withoutFeatureElements(meshes: readonly MeshData[]): readonly MeshData[
 }
 
 /** Bounds over lines and raw cut segments. */
-export function drawingBounds(lines: readonly DrawingLine[], segments: readonly CutSegment[] = []): Bounds2D {
+function drawingBounds(lines: readonly DrawingLine[], segments: readonly CutSegment[] = []): Bounds2D {
   let bounds = boundsEmpty();
   for (const seg of segments) bounds = boundsExtendLine(bounds, { start: seg.p0_2d, end: seg.p1_2d });
   for (const line of lines) bounds = boundsExtendLine(bounds, line.line);

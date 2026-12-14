@@ -30,7 +30,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
   const name = block.checklistName.trim() || t('manualValidation.name.placeholder');
   const heading = blockTitle(block, t('manualValidation.report.heading', { name }));
   const percent = block.summary.total > 0 ? Math.floor((block.summary.pass / block.summary.total) * 100) : 0;
-  const ink = 'fill-neutral-900';
+  const ink = 'fill-foreground';
   const benchmarks = block.benchmarks !== false;
   const detailed = block.variant !== 'compact';
   const stamp = reportStamp(block);
@@ -46,7 +46,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
         </div>
         {stamp.models && <div className={`text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} data-report-model-scope>{t('validationPanel.history.models', { models: stamp.models })}</div>}
       </>}
-      {benchmarks && <div className="mt-1 flex items-center gap-3 rounded border border-neutral-200 bg-neutral-50 px-2 py-1.5" data-manual-report-benchmarks>
+      {benchmarks && <div className="mt-1 flex items-center gap-3 rounded border border-border bg-muted px-2 py-1.5" data-manual-report-benchmarks>
         <ManualValidationRing counts={block.summary} name={t('manualValidation.overall')} size={56} textClassName={ink} />
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold">
@@ -56,7 +56,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
         </div>
       </div>}
       {block.groups.length === 0 ? (
-        <div className="mt-1 rounded border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
+        <div className={`mt-1 rounded border border-dashed border-line-strong px-3 py-2 text-xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
           {t('manualValidation.report.noGroups')}
         </div>
       ) : (
@@ -64,7 +64,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
           {block.groups.map((group) => {
             const groupName = group.name.trim() || t('manualValidation.report.untitledGroup');
             return (
-              <section key={group.id} className="rounded border border-neutral-200 px-2 py-1" aria-label={groupName}>
+              <section key={group.id} className="rounded border border-border px-2 py-1" aria-label={groupName}>
                 <div className="flex items-center gap-2">
                   {benchmarks && <ManualValidationRing counts={group.counts} name={groupName} size={20} textClassName={ink} />}
                   <span className="min-w-0 flex-1 truncate text-xs font-semibold" title={groupName}>{groupName}</span>
@@ -73,7 +73,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
                   </span>}
                 </div>
                 {group.items.length === 0 ? (
-                  <div className="ml-7 text-2xs text-neutral-500">{t('manualValidation.emptyGroup')}</div>
+                  <div className={`ml-7 text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{t('manualValidation.emptyGroup')}</div>
                 ) : (
                   <ul className="ml-7 mt-0.5 flex flex-col gap-0.5">
                     {group.items.map((item) => {
@@ -86,7 +86,7 @@ export function ManualReportPreview({ block, pointScale = 1 }: { block: ManualRe
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="break-words">{item.text.trim() || t('manualValidation.item.untitled')}</div>
-                            {detailed && item.description && <div className="break-words text-neutral-500">{item.description}</div>}
+                            {detailed && item.description && <div className={`break-words ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{item.description}</div>}
                             {detailed && item.comment && <div className={`whitespace-pre-wrap break-words ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{item.comment}</div>}
                           </div>
                         </li>

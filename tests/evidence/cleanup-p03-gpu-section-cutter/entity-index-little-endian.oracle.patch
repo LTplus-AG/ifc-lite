@@ -1,0 +1,12 @@
+diff --git a/packages/drawing-2d/src/gpu-section-cut-buffers.ts b/packages/drawing-2d/src/gpu-section-cut-buffers.ts
+--- a/packages/drawing-2d/src/gpu-section-cut-buffers.ts
++++ b/packages/drawing-2d/src/gpu-section-cut-buffers.ts
+@@ -81,7 +81,7 @@
+       buffer[base + 10] = positions[i2 * 3 + 2] + oz;
+       // entityId (as u32, float slot 11)
+       const entityView = new DataView(buffer.buffer, (base + 11) * 4, 4);
+-      entityView.setUint32(0, entityCounter);
++      entityView.setUint32(0, entityCounter, true);
+ 
+       triIdx++;
+     }

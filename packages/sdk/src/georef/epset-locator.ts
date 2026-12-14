@@ -119,12 +119,12 @@ function recordNominals(effective: EffectiveEntities, id: number): EPSetLocation
 
 export interface ConventionSets {
   /** Every copy the exported file will contain, in the order the reader would meet them where that is known. */
-  copies: EPSetLocation[];
+  copies: readonly EPSetLocation[];
   /** The copy the reader takes for each set, when it is known which. */
   mapConversion: EPSetLocation | null;
   projectedCRS: EPSetLocation | null;
   /** Names with several copies where the session edited or created one: the reader's choice is not known. */
-  ambiguous: string[];
+  ambiguous: readonly string[];
   /** The session changed something the sets are read from (a property, a whole set, or a set's own name). */
   touched: boolean;
 }
@@ -312,7 +312,7 @@ export function describeSet(p: EPSetLocation): string {
 }
 
 /** Shared and frozen: a caller that needs to change a result builds its own. */
-const NONE: ConventionSets = Object.freeze({ copies: Object.freeze([]) as unknown as EPSetLocation[], mapConversion: null, projectedCRS: null, ambiguous: Object.freeze([]) as unknown as string[], touched: false });
+const NONE: ConventionSets = Object.freeze({ copies: Object.freeze([]), mapConversion: null, projectedCRS: null, ambiguous: Object.freeze([]), touched: false });
 
 /** `locateConventionSets` for a caller without facts; instant when the file has no convention set and the session touched none. */
 export function conventionSetsOf(store: IfcDataStore, view: MutablePropertyView): ConventionSets {

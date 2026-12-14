@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "collectTriangles must write each triangle's entity index as a little-endian u32 in float slot 11 so the WGSL Triangle.entityId reads the right mesh.",
+  "key": "packages/drawing-2d/src/gpu-section-cut-buffers.ts",
+  "mutation": "tests/evidence/cleanup-p03-gpu-section-cutter/entity-index-little-endian.oracle.patch",
+  "test": "packages/drawing-2d/src/gpu-section-cut-buffers.test.ts"
+}

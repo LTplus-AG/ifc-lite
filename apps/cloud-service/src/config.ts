@@ -16,6 +16,8 @@ export interface CloudConfig {
 export class CloudError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
+/** Minimum operations per account: a retained download, a request, and the Microsoft token refresh it nests. */
+export const OPERATIONS_PER_ACCOUNT = 3;
 export function validateConfig(config: CloudConfig): void {
   const url = new URL(config.origin);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -26,6 +28,7 @@ export function validateConfig(config: CloudConfig): void {
     if (app.tenant !== undefined && !validTenant(app.tenant)) throw new Error('Invalid Microsoft tenant.');
   }
   for (const limit of [config.maxSessions, config.maxOperations]) if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('Cloud limits must be positive integers.');
+  if (config.maxOperations !== undefined && config.maxOperations < 2 * OPERATIONS_PER_ACCOUNT) throw new Error('Cloud operation capacity must reserve space for more than one account.');
 }
 export function validTenant(tenant: string): boolean {
   if (['common', 'organizations', 'consumers'].includes(tenant)) return true;

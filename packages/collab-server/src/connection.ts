@@ -36,7 +36,7 @@ export const MAX_PENDING_FRAMES = 64;
 export const MAX_PENDING_BYTES = 1024 * 1024;
 
 /** Metric reason recorded when a peer overruns the pre-ready buffer. */
-export const PENDING_OVERFLOW_REASON = 'hydration-buffer';
+const PENDING_OVERFLOW_REASON = 'hydration-buffer';
 
 export interface FrameInbox {
   /**

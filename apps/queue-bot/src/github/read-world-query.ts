@@ -67,7 +67,7 @@ fragment QueuePr on PullRequest {
   }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
   reviewThreads(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved } }
-  commits(last: 50) { nodes { commit { oid message committedDate } } }
+  commits(last: 50) { totalCount nodes { commit { oid message committedDate author { user { login } } signature { isValid wasSignedByGitHub } } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
       pageInfo { hasNextPage endCursor }
@@ -164,7 +164,17 @@ export interface RawPr {
   };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; isResolved: boolean }> };
-  commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
+  commits: {
+    /** Commits on the PR; more than `nodes` when it has over 50. */
+    totalCount?: number;
+    nodes: Array<{ commit: {
+      oid: string;
+      message: string;
+      committedDate?: string;
+      author?: { user: { login: string } | null } | null;
+      signature?: { isValid: boolean; wasSignedByGitHub: boolean } | null;
+    } }>;
+  };
   head: {
     nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
   };

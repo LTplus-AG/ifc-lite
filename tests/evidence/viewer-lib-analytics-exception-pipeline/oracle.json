@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove the $exception_fingerprint assignment in stampFingerprint (analytics-exception-pipeline.ts) so recognised load errors no longer receive custom PostHog issue fingerprints and fail fingerprint assertions in analytics.test.ts.",
+  "key": "apps/viewer/src/lib/analytics-exception-pipeline.ts",
+  "mutation": "tests/evidence/viewer-lib-analytics-exception-pipeline/skip-exception-fingerprint.oracle.patch",
+  "test": "apps/viewer/src/lib/analytics.test.ts"
+}

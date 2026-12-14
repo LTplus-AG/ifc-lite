@@ -18,7 +18,7 @@ import type { EventPayloads, EventType, RequestPayloads, RequestResults, Request
 import { readRequest } from '../requests.js';
 import { createEventLog } from '../resume.js';
 import { VIEWER_TAG } from '../v1.js';
-import type { PortLike, WindowLike } from '../transport.js';
+import { defaultChannel, type PortLike, type WindowLike } from '../transport.js';
 import { judgeHello, type HelloRefusal, type ViewerOffer } from '../v2.js';
 import { CAPABILITY_IDS, capabilityOf, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from '../version.js';
 
@@ -130,7 +130,7 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       events.record(type, snapshot);
     },
     offer() {
-      const channel = new (globalThis as unknown as { MessageChannel: new () => { port1: PortLike; port2: PortLike } }).MessageChannel();
+      const channel = defaultChannel();
       const mine = channel.port1;
       mine.onmessage = ({ data }) => {
         log.push(data);

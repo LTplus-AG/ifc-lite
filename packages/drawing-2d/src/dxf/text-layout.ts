@@ -8,7 +8,7 @@ import type { DxfUnderlayText } from './types.js';
 export const DXF_TEXT_LINE_HEIGHT_FACTOR = 5 / 3;
 
 /** Average glyph advance in ems; renderers cannot measure exact font widths here. */
-export const DXF_TEXT_GLYPH_WIDTH_EM = 0.6;
+const DXF_TEXT_GLYPH_WIDTH_EM = 0.6;
 
 /** Estimated width of a single text line at `height`, for aligned/fit stretching. */
 export function dxfEstimatedTextWidth(text: string, height: number): number {

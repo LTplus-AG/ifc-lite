@@ -66,6 +66,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'data.charts': { label: 'Diagramme', description: 'Der Bereich Diagramme.' },
   'data.schedule': { label: 'Bauablauf', description: 'Der Bereich Terminplan (4D) und seine Befehle.' },
   'data.cost': { label: 'Kosten', description: 'Der Bereich Kosten (5D).' },
+  'data.lca': { label: 'Ökobilanz', description: 'Der Bereich Ökobilanz: Materialwirkungen aus einer KBOB-Ausgabe, mit Varianten.' },
   'data.zones': { label: 'Zonen', description: 'Der Bereich Zonen.' },
   'data.documents': { label: 'Dokumente', description: 'Der Bereich Dokument: Berichtsseiten aus Modelldaten.' },
   'data.linked-records': { label: 'Verknüpfte Datensätze', description: 'Der Bereich Verknüpfte Datensätze.' },

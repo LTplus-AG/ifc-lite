@@ -4,8 +4,10 @@
 import { randomBytes } from 'node:crypto';
 import type { NativeArtifactAdapter } from './config.js';
 import type { Session } from './sessions.js';
-type JobOwner = Pick<Session, 'active' | 'operations'>;
+type JobOwner = Pick<Session, 'active' | 'operations'> & Pick<Partial<Session>, 'identity'>;
+type Principal = string | JobOwner;
 import { ServiceError } from './upstream.js';
+import { PrincipalSlots } from './principal-slots.js';
 
 type Artifact = Awaited<ReturnType<NativeArtifactAdapter['convert']>>;
 interface Job {
@@ -20,21 +22,27 @@ interface Job {
 /** Bounded in-process jobs. Slots cover conversion AND retained artifact bytes. */
 export class ImportJobs {
   private readonly running = new Map<string, Promise<void>>();
+  private readonly slots: PrincipalSlots<Principal>;
+  private readonly slotReleases = new Map<string, () => void>();
   private closing = false;
   private readonly jobs = new Map<string, Job>();
-  constructor(private readonly capacity: number, private readonly maxBytes: number) {}
+  constructor(capacity: number, private readonly maxBytes: number, perPrincipalCapacity = capacity > 1 ? capacity - 1 : 1) {
+    this.slots = new PrincipalSlots(capacity, perPrincipalCapacity);
+  }
 
   start(owner: JobOwner, adapter: NativeArtifactAdapter, input: Parameters<NativeArtifactAdapter['convert']>[0]): string {
     input.signal.throwIfAborted();
     if (this.closing || !owner.active) throw new ServiceError(503, 'worker-stopping', 'The import service is stopping.');
     this.prune();
-    if (new Set([...this.jobs.keys(), ...this.running.keys()]).size >= this.capacity) throw new ServiceError(429, 'import-busy', 'The import service is busy. Try again shortly.');
+    const releaseSlot = this.slots.tryAcquire(owner.identity?.id ?? owner);
+    if (!releaseSlot) throw new ServiceError(429, 'import-busy', 'The import service is busy. Try again shortly.');
     const id = randomBytes(24).toString('base64url');
     const controller = new AbortController();
     const job: Job = { owner, controller, state: 'preparing', timer: setTimeout(() => this.remove(id), 15 * 60_000) };
     job.timer.unref();
     owner.operations.add(controller);
     this.jobs.set(id, job);
+    this.slotReleases.set(id, releaseSlot);
     controller.signal.addEventListener('abort', () => this.remove(id), { once: true });
     const signal = AbortSignal.any([input.signal, controller.signal]);
     // Run outside the HTTP request: return 202 before waiting for any SDK work.
@@ -52,7 +60,7 @@ export class ImportJobs {
       job.state = 'failed';
       job.error = error instanceof ServiceError ? error : new ServiceError(502, 'conversion-failed', 'The Autodesk import failed. Refresh and retry.');
       this.expireResult(id, job);
-    }).finally(() => { this.running.delete(id); });
+    }).finally(() => { this.running.delete(id); this.releaseSlot(id); });
     this.running.set(id, work);
     return id;
   }
@@ -90,6 +98,11 @@ export class ImportJobs {
     this.jobs.delete(id); clearTimeout(job.timer);
     job.owner.operations.delete(job.controller);
     job.controller.abort();
+    this.releaseSlot(id);
+  }
+  private releaseSlot(id: string): void {
+    if (this.jobs.has(id) || this.running.has(id)) return;
+    this.slotReleases.get(id)?.(); this.slotReleases.delete(id);
   }
   async close(): Promise<void> {
     this.closing = true;

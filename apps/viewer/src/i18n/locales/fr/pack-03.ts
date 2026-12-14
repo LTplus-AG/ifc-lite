@@ -354,5 +354,6 @@ export const pack03Fr = {
   "assistantSources.boundaryEnvironment": "Paramètres d’affichage du ciel, de l’éclairage et de l’heure solaire. Aucune analyse solaire n’est enregistrée ; ces paramètres ne mesurent pas les performances en lumière naturelle.",
   "assistantSources.boundaryRender": "Les paramètres de rendu règlent l’apparence de l’image. Ils ne fournissent aucun résultat d’analyse à l’Assistant.",
   "assistantSources.boundaryIdsStudio": "Création IDS. Modifier un document d’exigences ne produit aucun résultat d’analyse ; exécutez-le dans Validation pour discuter de ses constats.",
+  "assistantSources.boundaryLca": "Écobilan. Ses impacts ne sont pas encore partagés avec l'assistant.",
   "assistantSources.boundaryInflux": "Télémétrie InfluxDB expérimentale. Les mesures sont récupérées avec un jeton limité à la session et ne sont pas partagées avec l’assistant.",
 } satisfies Catalogue;

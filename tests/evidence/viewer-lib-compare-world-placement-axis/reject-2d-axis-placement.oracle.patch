@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/compare/worldPlacementAxis.ts
++++ b/apps/viewer/src/lib/compare/worldPlacementAxis.ts
+@@ -119,7 +119,7 @@
+   const entity = entityOf(store, expressId);
+   if (!entity) return undefined;
+   const type = entity.type.toUpperCase();
+-  if (type !== 'IFCAXIS2PLACEMENT3D') return undefined;
++  if (type !== 'IFCAXIS2PLACEMENT3D' && type !== 'IFCAXIS2PLACEMENT2D') return undefined;
+   const attrs = entity.attributes;
+   // `Location` is a MANDATORY attribute, so an unreadable one — `$`, a
+   // dangling reference, a non-numeric coordinate — is a malformed placement,

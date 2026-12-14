@@ -18,7 +18,7 @@ export interface LoopbackServer {
   port: number;
 }
 
-export async function listenLoopback(
+async function listenLoopback(
   port: number,
   maxPayload: number,
   onUpgrade: (wss: WebSocketServer, req: IncomingMessage, socket: Duplex, head: Buffer) => void,
@@ -48,7 +48,7 @@ export async function listenLoopback(
 }
 
 /** The listen error that means another program holds the port. */
-export function isAddrInUse(err: unknown): boolean {
+function isAddrInUse(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE';
 }
 

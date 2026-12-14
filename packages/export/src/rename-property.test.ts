@@ -2940,3 +2940,21 @@ it('ADV-2b-enum: keeps slot-3 and slot-2 BAD dead #13 skipped coherently with do
     expect(deltaEdited, `slot ${slot} edited`).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
   }
 });
+
+it('refuses unmoved empty-name unwritable member on a renamed set (#13362 Neon r12 N2)', async () => {
+  // 1. #9 slot-0 BAD + deleteProperty(P.Width) + P -> R (file-only extractor).
+  const deletedFirst = await setup(pSetExtra);
+  deletedFirst.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  deletedFirst.view.deleteProperty(1, 'P', 'Width');
+  deletedFirst.view.renameProperty([1], path('P'), path('R'));
+  expect(deletedFirst.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(deletedFirst.store, deletedFirst.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 2. #9 slot-0 BAD + P -> R under live extractor (where #9 is omitted from extracted properties before rename).
+  const liveRenamed = await setup(pSetExtra);
+  liveRenamed.view.setOnDemandExtractor((id, v) => extractPropertiesOnDemand(liveRenamed.store, id, v));
+  liveRenamed.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  liveRenamed.view.renameProperty([1], path('P'), path('R'));
+  expect(liveRenamed.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(liveRenamed.store, liveRenamed.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});

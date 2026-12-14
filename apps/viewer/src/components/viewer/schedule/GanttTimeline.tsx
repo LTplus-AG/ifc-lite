@@ -16,13 +16,9 @@ import type { GanttTimeScale, ScheduleTimeRange } from '@/store';
 import { useTranslation } from '@/i18n';
 import { formatLocaleDate } from '@/i18n/intlFormat';
 import { IconButton } from '@/components/ui/icon-button';
+import { Input } from '@/components/ui/input';
 import type { FlattenedTask } from './schedule-utils';
-import {
-  computeTicks,
-  advanceCalendarTime,
-  formatTickLabel,
-  timeToX,
-} from './schedule-utils';
+import { computeTicks, advanceCalendarTime, formatTickLabel, timeToX } from './schedule-utils';
 import { GANTT_ROW_HEIGHT, GANTT_HEADER_HEIGHT, GANTT_BOTTOM_GUTTER_HEIGHT } from './GanttTaskTree';
 import { useGanttBarDrag } from './useGanttBarDrag';
 import { GanttTaskBar } from './GanttTaskBar';
@@ -307,7 +303,11 @@ export const GanttTimeline = memo(function GanttTimeline({
           const y = i * GANTT_ROW_HEIGHT;
           const isSel = selectedGlobalIds.has(row.task.globalId);
           const isHov = hoveredGlobalId === row.task.globalId;
-          const highlight = isSel ? 'rgba(99, 102, 241, 0.14)' : isHov ? 'rgba(148, 148, 148, 0.09)' : 'transparent';
+          const highlight = isSel
+            ? 'color-mix(in srgb, var(--color-overlay-accent) 14%, transparent)'
+            : isHov
+              ? 'color-mix(in srgb, var(--color-muted-foreground) 12%, transparent)'
+              : 'transparent';
           return (
             <rect
               key={`bg-${row.task.globalId}`}
@@ -366,7 +366,7 @@ export const GanttTimeline = memo(function GanttTimeline({
           y1={0}
           x2={cursorX}
           y2={rowsHeight}
-          stroke="#0ea5e9"
+          stroke="var(--color-status-info)"
           strokeWidth={1.5}
           strokeDasharray="4 2"
           className={cn('pointer-events-none drop-shadow')}
@@ -374,9 +374,9 @@ export const GanttTimeline = memo(function GanttTimeline({
       </svg>
 
       {/* Native slider also matches the task tree's clear-control scroll gutter. */}
-      <input
+      <Input
         type="range"
-        className="block accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        className="block h-auto w-auto rounded-none border-0 p-0 shadow-none accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         style={{ width: pixelWidth, height: GANTT_BOTTOM_GUTTER_HEIGHT }}
         min={range.start}
         max={range.end}

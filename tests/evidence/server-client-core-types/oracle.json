@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Change MeshData.positions to number in core-types.ts so Array.from(m.positions, ...) fails typechecking in parquet-shared-shapes.test.ts (#13375).",
+  "key": "packages/server-client/src/core-types.ts",
+  "mutation": "tests/evidence/server-client-core-types/break-mesh-positions-type.oracle.patch",
+  "test": "packages/server-client/src/parquet-shared-shapes.test.ts"
+}

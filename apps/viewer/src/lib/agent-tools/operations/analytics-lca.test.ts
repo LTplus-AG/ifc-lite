@@ -146,9 +146,9 @@ describe('LCA operations (#13356)', () => {
   });
 
   it('refuses a write when any matched input changes before the commit, and writes nothing (Astra and Opus on e837ad9a7d)', async () => {
-    const models = () => useViewerStore.getState().models;
-    const a = models().get('a')!;
-    const b = { ...a, id: 'b', idOffset: 100 };
+    const a = useViewerStore.getState().models.get('a')!;
+    // Differs from `a` only in its id, so the reorder pins the model ids.
+    const b = { ...a, id: 'b' };
     const set = (...entries: (typeof a)[]) => useViewerStore.setState({ models: new Map(entries.map((m) => [m.id, m])) });
     const changes: [string, (typeof a)[], () => void][] = [
       ['a new view', [a], () => useViewerStore.setState({ mutationViews: new Map([['a', new MutablePropertyView(null, 'a')]]) })],
@@ -160,7 +160,7 @@ describe('LCA operations (#13356)', () => {
       ['a reorder', [a, b], () => set(b, a)],
     ];
     for (const [change, start, apply] of changes) {
-      await seed();
+      await seed(false);
       set(...start);
       beforeCommit(apply);
       await assert.rejects(run('lca.setIndicator', { indicator: 'pe' }), /models changed/, change);

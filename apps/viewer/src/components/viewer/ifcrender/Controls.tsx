@@ -21,7 +21,7 @@ export function Picture({ blob, alt, small = false, className, onRatio }: {
     return () => URL.revokeObjectURL(url);
   }, [blob]);
   return <img ref={ref} alt={alt} onLoad={({ currentTarget }) => onRatio?.(currentTarget.naturalWidth / currentTarget.naturalHeight)}
-    className={className ?? (small ? 'h-20 max-w-full rounded object-contain' : 'max-h-[44dvh] w-full object-contain')} />;
+    className={className ?? (small ? 'h-20 max-w-full rounded object-contain' : 'max-h-56 w-full object-contain md:max-h-72 xl:max-h-96')} />;
 }
 
 export function Choice<T extends string>({ label, value, choices, change }: {

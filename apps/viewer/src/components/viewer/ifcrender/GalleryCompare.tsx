@@ -74,11 +74,11 @@ export function GalleryCompare({ record }: { record: RenderRecord }) {
       <div className={mode === 'result' ? 'hidden' : mode === 'wipe' ? 'absolute inset-0 z-10' : ''}
         style={mode === 'wipe' ? { clipPath: `inset(0 ${100 - split}% 0 0)` } : undefined}>
         {mode === 'pair' && <div className="p-1 text-center">{source}</div>}
-        <Picture blob={shot.image} alt={source} className="h-[43dvh] w-full object-contain" />
+        <Picture blob={shot.image} alt={source} className="h-56 w-full object-contain md:h-72 xl:h-96" />
       </div>
       <div className={mode === 'source' ? 'hidden' : ''}>
         {mode === 'pair' && <div className="p-1 text-center">{result}</div>}
-        <Picture blob={record.image} alt={result} onRatio={setRatio} className="h-[43dvh] w-full object-contain" />
+        <Picture blob={record.image} alt={result} onRatio={setRatio} className="h-56 w-full object-contain md:h-72 xl:h-96" />
       </div>
       {mode === 'wipe' && <div style={{ left: `${split}%` }} className="absolute inset-y-0 z-10 border-l-2 border-background shadow" />}
     </div>

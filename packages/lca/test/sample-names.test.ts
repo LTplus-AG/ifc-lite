@@ -44,15 +44,19 @@ describe('sample material names (#13669)', () => {
     }
   });
 
-  it('reads a key that names no entry as a gloss beside an entry word, else as a concept no candidate names', async () => {
-    // Beside an entry's own word: the German term decides, as on main.
+  it('reads a key that names no entry as a gloss beside an entry head noun, else as a concept no candidate names', async () => {
+    // Beside a German head noun: the entry decides, as on main.
     expect(await assigned('Natursteinplatte (granite)')).toBe('11.015');
+    // A gloss counts as a word no entry names: `Kies granite` scores as `Kies zzz`, not as a name its keys explain.
+    expect(scoreOf('Kies granite', '03.011')).toBe(scoreOf('Kies zzz', '03.011'));
     expect(await assigned('Kalksandstein (sand-lime)')).toBe('02.002');
-    // The stone word still counts against the other words: less than `composite` alone.
-    expect(scoreOf('Granite composite', '03.023.01')).toBeLessThan(scoreOf('composite', '03.023.01') ?? 0);
     expect(await assigned('Granite sand')).toBe('03.013');
-    // Beside no entry word, nothing assigns: `Sand lime wall` (above), `Granite dust`.
-    expect(await assigned('Granite dust')).toBeUndefined();
+    // A dropped gloss's words match nothing: `Kalksandstein sand lime` is no Sand.
+    expect(await assigned('Kalksandstein sand lime')).toBe('02.002');
+    // Beside no head noun the stone is a concept no candidate names: nothing assigns.
+    for (const name of ['Granite composite', 'Granite White', 'Granite dust', 'Sand lime composite', 'Granite Stahl', 'Granite steel']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
     // What a slab is laid in is no slab.
     for (const name of ['Granite tile adhesive', 'Granite tile mortar', 'Granite tile mortars', 'Granite tile adhesives', 'Granite paving sand']) {
       expect(await assigned(name), name).toBeUndefined();
@@ -61,6 +65,22 @@ describe('sample material names (#13669)', () => {
     expect(await assigned('Steel sand blasted')).toBe('06.012');
     // Only beside a stone: `EPS mortar` keeps its EPS.
     for (const name of ['EPS mortar', 'Adhesive EPS']) expect(await assigned(name), name).toBe('10.004.03');
+  });
+
+  it('assigns a stem only with a word that says its use (stem x modifier sweep)', async () => {
+    const uses = new Set(['slab', 'tiles', 'paving', 'cladding', 'brick', 'block', 'masonry']);
+    const modifiers = ['plate', 'block', 'profile', 'façade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'panel', 'board', 'grey', 'gravel', 'aggregate', 'mortar', 'render', 'insulation', 'slab', 'tiles', 'paving', 'cladding', 'brick', 'masonry'];
+    for (const stem of ['Granite', 'Natural stone', 'Sandlime', 'Sand lime']) {
+      for (const modifier of modifiers) {
+        for (const name of [`${stem} ${modifier}`, `${modifier} ${stem}`]) {
+          const code = await assigned(name);
+          const expected = !uses.has(modifier) || !name.startsWith(stem)
+            ? undefined
+            : /^(granite|natural stone)$/i.test(stem) ? (['slab', 'tiles', 'paving', 'cladding'].includes(modifier) ? '11.015' : undefined) : (['brick', 'block', 'masonry'].includes(modifier) ? '02.002' : undefined);
+          expect(code, name).toBe(expected);
+        }
+      }
+    }
   });
 
   it('assigns no masonry block to granite masonry', async () => {

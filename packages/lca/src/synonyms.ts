@@ -18,9 +18,10 @@ const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 /**
- * No KBOB term: the key explains its words without naming an entry, so a name
- * built on it stays unassigned (`Granite`, `Sand lime wall`, `Granite
- * composite`), and beside another key it makes a second concept (`granite masonry`).
+ * No KBOB term: a material KBOB lacks. Its words count in the name but match
+ * no entry; beside a German head noun it is a gloss (`Kalksandstein (sand
+ * lime)`), otherwise a concept no candidate names, so the name stays
+ * unassigned (`Granite`, `Sand lime wall`, `Granite composite`, `granite masonry`).
  */
 const NO_ENTRY: readonly string[] = [];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.

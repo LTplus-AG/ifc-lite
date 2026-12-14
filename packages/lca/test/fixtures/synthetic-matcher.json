@@ -5,6 +5,96 @@
  "attribution": "Synthetic test data: KBOB codes and names only, for matcher tests. Factors and masses are invented; do not use for assessments.",
  "materials": [
   {
+   "code": "00.019",
+   "uuid": "00000000-0000-4000-8000-000000000033",
+   "group": {
+    "de": "Vorbereitungsarbeiten",
+    "fr": "Travaux de préparation"
+   },
+   "name": {
+    "de": "Tiefgründung, Rüttelstopfsäule",
+    "fr": "Fondations profondes, colonnes ballastées"
+   },
+   "unit": "m",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m",
+    "value": 1000
+   }
+  },
+  {
+   "code": "01.042",
+   "uuid": "00000000-0000-4000-8000-000000000031",
+   "group": {
+    "de": "Beton",
+    "fr": "Béton"
+   },
+   "name": {
+    "de": "Betonfertigteil, Normalbeton, ab Werk",
+    "fr": "Élément préfabriqué en béton, béton normal, sortie d'usine"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
    "code": "02.001",
    "uuid": "00000000-0000-4000-8000-000000000001",
    "group": {
@@ -131,6 +221,96 @@
      "total": 0.432,
      "production": 0.346,
      "disposal": 0.086
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.007.01",
+   "uuid": "00000000-0000-4000-8000-000000000028",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Erdstein, aus gepresster Erde, Terrabloc",
+    "fr": "Bloc de terre compressé, terrabloc"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.005",
+   "uuid": "00000000-0000-4000-8000-000000000027",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Flachglas beschichtet",
+    "fr": "Verre plat, enduit"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
     }
    },
    "biogenicCarbon": 0,
@@ -545,6 +725,96 @@
    }
   },
   {
+   "code": "05.022",
+   "uuid": "00000000-0000-4000-8000-000000000030",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassadenplatte, Aluverbund, 4 mm",
+    "fr": "Panneau de façade, en aluminium, 4 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.002",
+   "uuid": "00000000-0000-4000-8000-000000000029",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Aluminiumprofil, blank",
+    "fr": "Profil d'aluminium, nu"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
    "code": "06.004",
    "uuid": "00000000-0000-4000-8000-000000000007",
    "group": {
@@ -851,6 +1121,51 @@
      "total": 0.756,
      "production": 0.605,
      "disposal": 0.151
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.004.02",
+   "uuid": "00000000-0000-4000-8000-000000000032",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "swissporEPS Roof ECO",
+    "fr": "swissporEPS Roof ECO"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
     }
    },
    "biogenicCarbon": 0,

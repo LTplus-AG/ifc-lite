@@ -13,13 +13,20 @@ import ts from 'typescript';
 import { collectEntryPoints } from '../lib/public-entrypoints.mjs';
 import { run } from '../consumer/packed-packages.mjs';
 
+const args = process.argv.slice(2);
+const unknown = args.filter(arg => arg !== '--no-build');
+if (unknown.length > 0) throw new Error(`Unknown option(s): ${unknown.join(', ')}`);
+const usePrebuilt = args.includes('--no-build') || process.env.IFCLITE_USE_PREBUILT_DIST === '1';
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const output = join(root, 'docs/api/generated');
 const scratch = mkdtempSync(join(tmpdir(), 'ifclite-api-reference-'));
 try {
-  // Root Turbo builds the published declarations, including sibling packages.
-  // WASM types are committed, so this also works without a Rust toolchain.
-  run('pnpm', ['exec', 'turbo', 'build', '--filter=./packages/*', '--concurrency=2'], root, { inherit: true, timeout: 600000 });
+  if (!usePrebuilt) {
+    // Root Turbo builds the published declarations, including sibling packages.
+    // WASM types are committed, so this also works without a Rust toolchain.
+    run('pnpm', ['exec', 'turbo', 'build', '--filter=./packages/*', '--concurrency=2'], root, { inherit: true, timeout: 600000 });
+  }
   const { entries, missing, packageCount } = collectEntryPoints(root);
   assert.equal(missing.length, 0, JSON.stringify(missing));
   assert.ok(entries.size > 0, 'No public declaration entry points were collected');

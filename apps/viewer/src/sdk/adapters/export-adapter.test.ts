@@ -4793,7 +4793,7 @@ describe('resyncRecordHeadIdWith caches failed eq and afterEq offsets in linear 
     assertLinearAppendAndRefusal('shared comment to ! + spaces + X afterEq', makeMinimalStep(body), '#10=IFCWORKSCHEDULE(');
   });
 
-  it('linear-time regression on #9=/*...*/ENDSEC;', () => {
+  it('#9=/*...*/ENDSEC; stays linear and still matches ENDSEC;', () => {
     const controls = [
       {
         label: 'single #9=/*c*/ before newline ENDSEC;',

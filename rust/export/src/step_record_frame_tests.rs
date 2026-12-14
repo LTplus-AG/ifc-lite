@@ -100,6 +100,7 @@ fn embedded_boundary_scan_is_linear_on_repeated_comment_semicolons() {
     }
 }
 
+// #13370 Neon r5: failed `=` and post-`=` offsets are cached apart from failed heads, keeping the scan linear.
 #[test]
 fn embedded_boundary_caches_failed_after_eq_long_type_token() {
     const N: usize = 2_000;

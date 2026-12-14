@@ -458,6 +458,36 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.deepEqual(log, ADAPTER_READ_LOG_ON_MAIN);
   });
 
+  for (const [missing, local] of [
+    ['boundingBoxes', () => ({ modelTranslations: { releasedEntities: new Map() } })],
+    ['modelTranslations.releasedEntities', () => ({ boundingBoxes: new Map(), modelTranslations: {} })],
+  ] as const) {
+    it(`completes a partial-state adapter over a real Scene that lacks ${missing}, as the cast did`, async () => {
+      const h = makeReplayHarness();
+      h.scene.appendToBatches([triangleMesh(180)], h.device, h.pipeline, false);
+      h.scene.releaseGeometryData();
+      h.scene.resetReleasedForRebuild();
+      const real = h.renderer.getScene();
+      // `boundingBoxes` and `modelTranslations` are served from a local object; everything else is the Scene's, methods bound to it.
+      const own: Record<string, unknown> = local();
+      const served = new Set(['boundingBoxes', 'modelTranslations']);
+      const partial = new Proxy(real, {
+        get: (target, key) => {
+          if (typeof key === 'string' && served.has(key)) return own[key];
+          const value: unknown = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+        set: (target, key, value) => {
+          if (typeof key === 'string' && served.has(key)) { own[key] = value; return true; }
+          return Reflect.set(target, key, value);
+        },
+      });
+      const result = await replayReleasedGeometry(adapterRenderer(partial, h.device, h.pipeline), meshBatches([triangleMesh(181)]));
+      assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+      assert.ok(h.scene.getEntityBoundingBox(181) !== null);
+    });
+  }
+
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
     const { scene, calls } = streamingAdapter();

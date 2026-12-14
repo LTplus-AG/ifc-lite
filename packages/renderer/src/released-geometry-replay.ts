@@ -27,7 +27,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import { sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
+import { boundsMap, entityBoundsMap, sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
@@ -60,11 +60,11 @@ class ReplayTransaction {
   commit(): void {
     const { host } = this;
     if (this.currentEpoch() === this.epoch) {
-      for (const [id, box] of this.boxes) { const prior = host.boundingBoxes.get(id); host.boundingBoxes.set(id, prior ? unionBox(prior, box) : box); }
+      for (const [id, box] of this.boxes) { const prior = boundsMap(host.boundingBoxes).get(id); boundsMap(host.boundingBoxes).set(id, prior ? unionBox(prior, box) : box); }
       for (const [id, staged] of this.groups) {
-        const current = host.modelTranslations.releasedEntities.get(id) ?? new Map<number, BoundingBox>();
+        const current = entityBoundsMap(host.modelTranslations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
         for (const [index, box] of staged) { const prior = current.get(index); current.set(index, prior ? unionBox(prior, box) : box); }
-        host.modelTranslations.releasedEntities.set(id, current);
+        entityBoundsMap(host.modelTranslations.releasedEntities).set(id, current);
       }
     }
     this.fragments.clear(); this.boxes.clear(); this.groups.clear();

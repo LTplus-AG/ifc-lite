@@ -21,7 +21,7 @@ declare global {
   var __ifc_lite_viewer_store__: { getState(): ViewerState };
 }
 
-export const LOAD_TIMEOUT_MS = 180_000;
+const LOAD_TIMEOUT_MS = 180_000;
 
 // ── a solid-colour PNG as an appearance source ──────────────────────────────
 
@@ -49,7 +49,7 @@ function pngChunk(type: string, data: Buffer): Buffer {
  * Appearance workspace's own file picker, and the oracle a guest's decoded
  * texture blob must read back.
  */
-export function solidPng(rgb: readonly [number, number, number], size = 8): Buffer {
+function solidPng(rgb: readonly [number, number, number], size = 8): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
@@ -72,7 +72,7 @@ export function solidPng(rgb: readonly [number, number, number], size = 8): Buff
 // ── loading and the room ────────────────────────────────────────────────────
 
 /** Every model has finished loading and carries meshes. */
-export async function waitForLoadedModels(page: Page, count: number): Promise<void> {
+async function waitForLoadedModels(page: Page, count: number): Promise<void> {
   await page.waitForFunction(
     (n) => {
       const s = globalThis.__ifc_lite_viewer_store__.getState();
@@ -125,7 +125,7 @@ export async function waitForRoomModels(page: Page, count: number, settleMs = 30
   throw new Error(`room models did not settle: ${previous.join(',')}`);
 }
 
-export interface RoomStats {
+interface RoomStats {
   slots: string[];
   entitiesPerSlot: Record<string, number>;
   refsPerSlot: Record<string, number>;
@@ -306,7 +306,7 @@ export async function pickMember(page: Page, modelId: string, otherModelId: stri
 
 // ── export ──────────────────────────────────────────────────────────────────
 
-export interface ExportedIfcx {
+interface ExportedIfcx {
   filename: string;
   file: { data: { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }[] };
 }

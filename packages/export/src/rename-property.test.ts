@@ -1735,6 +1735,12 @@ const pSetExtra = [
   "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
 ].join('\n');
 
+const parsedSetProps = async (out: string, setName: string) => {
+  const { store: parsed } = await setup('', out);
+  return extractPropertiesOnDemand(parsed, 1).filter(s => s.name === setName).flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+};
+
 const writeDelta = (store: Awaited<ReturnType<typeof setup>>['store'], view: MutablePropertyView) =>
   new TextDecoder().decode(new StepExporter(store, view)
     .export({ schema: 'IFC4', applyMutations: true, deltaOnly: true }).content);
@@ -1777,9 +1783,7 @@ it('does not leak orphaned deleted source members after whole-set rename P -> R 
     expect(out, `${label} (full)`).toContain("#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);");
     expect(out, `${label} (full)`).toContain(`IFCPROPERTYSET('0ddddddddddddddddddddd',$,'${dest}','Set P',(#12));`);
 
-    const { store: parsed } = await setup('', out);
-    expect(extractPropertiesOnDemand(parsed, 1).filter(s => s.name === dest).flatMap(s => s.properties)
-      .map(p => ({ name: p.name, value: p.value })), `${label} (parsed)`).toEqual([{ name: 'Height', value: 100 }]);
+    expect(await parsedSetProps(out, dest), `${label} (parsed)`).toEqual([{ name: 'Height', value: 100 }]);
 
     const delta = writeDelta(store, view);
     expect(delta, `${label} (delta)`).not.toMatch(/^#9=/m);
@@ -1798,9 +1802,7 @@ it('does not leak orphaned source member when renaming a member inside a whole-s
     expect(out, `${dest} (full)`).not.toMatch(/^#9=/m);
     expect(out, `${dest} (full)`).toContain("IFCPROPERTYSINGLEVALUE('NewWidth','Nominal',IFCLENGTHMEASURE(35.),#3);");
 
-    const { store: parsed } = await setup('', out);
-    expect(extractPropertiesOnDemand(parsed, 1).filter(s => s.name === dest).flatMap(s => s.properties)
-      .map(p => ({ name: p.name, value: p.value })), `${dest} (parsed)`).toEqual([
+    expect(await parsedSetProps(out, dest), `${dest} (parsed)`).toEqual([
       { name: 'Height', value: 100 },
       { name: 'NewWidth', value: 35 },
     ]);
@@ -1823,9 +1825,7 @@ it('does not duplicate source member when natively renaming its Name after whole
     expect(out, `${dest} (full)`).not.toContain("'Depth'");
     expect(out, `${dest} (full)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width','Nominal',IFCLENGTHMEASURE\(35\.\),#3\);/m);
 
-    const { store: parsed } = await setup('', out);
-    expect(extractPropertiesOnDemand(parsed, 1).filter(s => s.name === dest).flatMap(s => s.properties)
-      .map(p => ({ name: p.name, value: p.value })), `${dest} (parsed)`).toEqual([
+    expect(await parsedSetProps(out, dest), `${dest} (parsed)`).toEqual([
       { name: 'Width', value: 35 },
       { name: 'Height', value: 100 },
     ]);

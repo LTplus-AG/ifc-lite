@@ -14,24 +14,21 @@ use crate::gpu_parametric_wire::{
 use crate::math::tol;
 use crate::processors::swept::{RevolvedPlan, SurfaceCurveSweepPlan, SweptDiskPlan};
 use crate::profile::Profile2D;
-use nalgebra::{Matrix4, Point2, Point3, Vector3};
+use nalgebra::{Matrix3, Matrix4, Point2, Point3, Vector3};
 
 #[inline(never)]
-fn round_ring_f32(ring: &[Point2<f64>]) -> Vec<Point2<f64>> {
-    let mut out = Vec::with_capacity(ring.len());
-    for p in ring {
-        out.push(Point2::new((p.x as f32) as f64, (p.y as f32) as f64));
+fn validated_sweep_profile(mut region: Profile2D, bridges_caps: bool) -> Option<(usize, Profile2D)> {
+    // Sanitize after conversion: distinct f64 points can coincide on the wire.
+    for ring in std::iter::once(&mut region.outer).chain(&mut region.holes) {
+        for p in ring {
+            p.x = f64::from(p.x as f32);
+            p.y = f64::from(p.y as f32);
+        }
     }
-    out
-}
-
-#[inline(never)]
-fn round_profile_f32(region: &Profile2D) -> Profile2D {
-    let mut holes = Vec::with_capacity(region.holes.len());
-    for h in &region.holes {
-        holes.push(round_ring_f32(h));
-    }
-    Profile2D { outer: round_ring_f32(&region.outer), holes }
+    let (count, _, profile) = validate_profile_2d(
+        &region, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_PTS, false, bridges_caps,
+    )?;
+    Some((count, profile))
 }
 
 #[inline(never)]
@@ -111,6 +108,25 @@ pub(crate) fn has_distinct_f32_stations(points: &[f32], closed: bool) -> bool {
     true
 }
 
+// A wall thinner than one rounding cell can disappear in ringPoint or after placement.
+fn cell_diagonal(lo: [f64; 3], hi: [f64; 3]) -> f64 {
+    let mut sum = 0.0;
+    for i in 0..3 {
+        let x = lo[i].abs().max(hi[i].abs()) as f32;
+        let spacing = f64::from(x.next_up() - x);
+        sum += spacing * spacing;
+    }
+    sum.sqrt()
+}
+
+// Lower bound on the smallest radial stretch, including non-orthogonal mitre axes.
+// |u × v| is the product of singular values. The largest row sum of the Gram
+// matrix bounds the square of the largest singular value from above.
+fn radial_scale(u: Vector3<f64>, v: Vector3<f64>) -> f64 {
+    let upper_sq = u.norm_squared().max(v.norm_squared()) + u.dot(&v).abs();
+    u.cross(&v).norm() / upper_sq.sqrt()
+}
+
 #[inline(never)]
 fn check_sweep_bounds(
     aff: &[f64; 12],
@@ -118,6 +134,7 @@ fn check_sweep_bounds(
     u_axes: &[f32],
     v_axes: &[f32],
     base_pad: f64,
+    wall: Option<f64>,
 ) -> bool {
     let (mut mn_x, mut mn_y, mut mn_z) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let (mut mx_x, mut mx_y, mut mx_z) = (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -140,7 +157,24 @@ fn check_sweep_bounds(
     ) else {
         return false;
     };
-    !far_world_exceeds_f32_tolerance(local_min, local_max) && !far_world_exceeds_f32_tolerance(bmin, bmax)
+    if far_world_exceeds_f32_tolerance(local_min, local_max) || far_world_exceeds_f32_tolerance(bmin, bmax) {
+        return false;
+    }
+    if let Some(thickness) = wall {
+        let local = cell_diagonal(local_min, local_max);
+        let placed = cell_diagonal(bmin, bmax);
+        let linear = Matrix3::from_fn(|i, j| f64::from(aff[4 * i + j] as f32));
+        for (u, v) in u_axes.chunks_exact(3).zip(v_axes.chunks_exact(3)) {
+            let u = Vector3::from_column_slice(u).map(f64::from);
+            let v = Vector3::from_column_slice(v).map(f64::from);
+            if !(thickness * radial_scale(u, v) > local
+                && thickness * radial_scale(linear * u, linear * v) > placed)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[inline(never)]
@@ -160,11 +194,18 @@ pub(super) fn emit_swept_disk(
         return false;
     }
     let inner = plan.inner_radius.unwrap_or(0.0);
-    if inner < 0.0
-        || (inner > 0.0 && (!is_f32_pos(inner) || ((plan.radius as f32) - (inner as f32)) <= GPU_F32_POS_EPS))
-    {
+    if !inner.is_finite() || inner < 0.0 {
         return false;
     }
+    let wall = if inner > 0.0 {
+        let encoded = (plan.radius as f32) - (inner as f32);
+        if !is_f32_pos(inner) || encoded <= GPU_F32_POS_EPS {
+            return false;
+        }
+        Some((plan.radius - inner).min(f64::from(encoded)))
+    } else {
+        None
+    };
     let runs = plan.extract_gpu_runs();
     if runs.is_empty() {
         return false;
@@ -182,7 +223,7 @@ pub(super) fn emit_swept_disk(
             return false;
         }
         let est_verts = n * plan.segments * if inner > 0.0 { 24 } else { 12 };
-        if est_verts > GPU_DISK_MAX_VERTS || !check_sweep_bounds(&aff, &points, &ua, &va, plan.radius) {
+        if est_verts > GPU_DISK_MAX_VERTS || !check_sweep_bounds(&aff, &points, &ua, &va, plan.radius, wall) {
             return false;
         }
         writer.push_swept_disk(
@@ -263,14 +304,7 @@ pub(super) fn emit_revolved(
                 return false;
             }
         }
-        let region_f32 = round_profile_f32(&region);
-        let Some((total_pts, _)) = validate_profile_2d(
-            &region_f32,
-            GPU_SWEEP_MAX_PTS,
-            GPU_SWEEP_MAX_PTS,
-            false,
-            !full_circle,
-        ) else {
+        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !full_circle) else {
             return false;
         };
         if total_pts * segments > GPU_SWEEP_MAX_WORK {
@@ -326,18 +360,11 @@ pub(super) fn emit_surface_sweep(
         return false;
     }
     let strips = if closed { stations } else { stations - 1 };
-    for region in &plan.regions {
+    for region in plan.regions {
         if region.holes.iter().any(|h| !h.is_empty()) {
             return false;
         }
-        let region_f32 = round_profile_f32(region);
-        let Some((total_pts, _)) = validate_profile_2d(
-            &region_f32,
-            GPU_SWEEP_MAX_PTS,
-            GPU_SWEEP_MAX_PTS,
-            false,
-            !closed,
-        ) else {
+        let Some((total_pts, region_f32)) = validated_sweep_profile(region, !closed) else {
             return false;
         };
         if total_pts * strips > GPU_SWEEP_MAX_WORK {
@@ -347,7 +374,7 @@ pub(super) fn emit_surface_sweep(
         for p in &region_f32.outer {
             max_prof_r = max_prof_r.max((p.x * p.x + p.y * p.y).sqrt());
         }
-        if !check_sweep_bounds(&aff, &points, &u_axes, &v_axes, max_prof_r) {
+        if !check_sweep_bounds(&aff, &points, &u_axes, &v_axes, max_prof_r, None) {
             return false;
         }
         writer.push_surface_sweep(

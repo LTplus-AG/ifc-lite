@@ -386,6 +386,109 @@ END-ISO-10303-21;
 }
 
 #[test]
+fn sweep_wire_counts_only_the_sanitized_f32_ring_13176() {
+    use crate::gpu_parametric_wire::GPU_SWEEP_MAX_PTS;
+    use crate::processors::swept::RevolvedPlan;
+    use nalgebra::{Matrix4, Point2};
+
+    let mut decoder = EntityDecoder::new("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((0.,0.,5.));
+#3=IFCPOLYLINE((#1,#2));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCDIRECTION((0.,1.,0.));
+#6=IFCAXIS1PLACEMENT(#1,#5);
+#7=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,2.);
+#8=IFCREVOLVEDAREASOLID(#7,#4,#6,1.5707963267948966);
+#9=IFCSURFACECURVESWEPTAREASOLID(#7,#4,#3,$,$,$);
+ENDSEC;
+END-ISO-10303-21;");
+    let router = GeometryRouter::new();
+    let quality = router.tessellation_quality();
+    let rev = decoder.decode_by_id(8).unwrap();
+    let mut revolution = super::RevolvedAreaSolidProcessor::new(router.schema().clone())
+        .lower(&rev, &mut decoder, quality).unwrap();
+    let surf = decoder.decode_by_id(9).unwrap();
+    let mut surface = super::SurfaceCurveSweptAreaSolidProcessor::new(router.schema().clone())
+        .lower(&surf, &mut decoder, quality).unwrap().unwrap();
+
+    // Inject after lowering so STEP curve simplification cannot remove the adjacent pair.
+    let mut ring: Vec<_> = (0..GPU_SWEEP_MAX_PTS).map(|i| {
+        let angle = std::f64::consts::TAU * i as f64 / GPU_SWEEP_MAX_PTS as f64;
+        Point2::new(3.0 + angle.cos(), angle.sin())
+    }).collect();
+    ring.insert(1, Point2::new(4.0000002, 0.0));
+    assert_ne!(ring[0], ring[1]);
+    assert_eq!(ring[0].cast::<f32>(), ring[1].cast::<f32>());
+    let RevolvedPlan::Regions { regions, .. } = &mut revolution else { panic!("missing profile") };
+    regions[0].outer = ring.clone();
+    surface.regions[0].outer = ring;
+
+    let mut writer = GpuParametricWriter::new();
+    let world = Matrix4::identity();
+    assert!(super::emit_revolved(8, revolution, &world, [1.0; 4], &mut writer));
+    assert!(super::emit_surface_sweep(9, surface, &world, [1.0; 4], &mut writer));
+    let records = parse_header_and_records(&writer.into_bytes());
+    assert_eq!(records.len(), 2);
+    for (record, kind, count_at, start) in [
+        (&records[0], IFGP_KIND_REVOLVED, 36, 44),
+        (&records[1], IFGP_KIND_SURFACE_SWEEP, 4, 16),
+    ] {
+        assert_eq!(record.0, kind);
+        let payload = &record.4;
+        let count = u32::from_le_bytes(payload[count_at..count_at + 4].try_into().unwrap()) as usize;
+        assert_eq!(count, GPU_SWEEP_MAX_PTS);
+        let end = start + 8 * count;
+        assert_eq!(payload.len() - end, if kind == IFGP_KIND_REVOLVED { 0 } else { 2 * 3 * 12 });
+        assert_ne!(payload[start..start + 8], payload[start + 8..start + 16]);
+    }
+}
+
+#[test]
+fn hollow_disk_wall_must_survive_local_and_placed_rounding_13176() {
+    for (x, radius, inner, scale, rtc_x, expected) in [
+        (16_384.0, 1.0, 0.999, 1.0, 16_384.0, false),
+        (65_536.0, 10.0, 9.997, 1.0, 65_536.0, false),
+        (0.0, 1.0, 0.999, 1.0, -16_384.0, false),
+        (0.0, 1.0, 0.999, 0.001, -16.0, false),
+        (0.0, 1.0, 0.999, 0.001, 0.0, true),
+        (0.0, 1.0, 0.999, 1.0, 0.0, true),
+        (65_536.0, 10.0, 9.0, 1.0, 0.0, true),
+    ] {
+        let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCCARTESIANPOINT(({x:?},0.,0.));
+#11=IFCCARTESIANPOINT(({x:?},0.,5.));
+#12=IFCPOLYLINE((#10,#11));
+#13=IFCSWEPTDISKSOLID(#12,{radius:?},{inner:?},$,$);
+#14=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#13));
+#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
+#16=IFCFLOWSEGMENT('0200',$,'HollowPipe',$,$,#5,#15,$);
+ENDSEC;
+END-ISO-10303-21;");
+        let mut decoder = EntityDecoder::new(&ifc);
+        let pipe = decoder.decode_by_id(16).unwrap();
+        let router = GeometryRouter::with_scale_and_rtc(scale, (rtc_x, 0.0, 0.0));
+        let mut writer = GpuParametricWriter::new();
+        let emitted = router.try_extract_gpu_parametric_element(
+            &pipe, &mut decoder, &|_| [1.0; 4], &|_| false, &mut writer,
+        );
+        assert_eq!(emitted, expected, "x={x}, scale={scale}, RTC={rtc_x}, inner={inner}");
+        assert_eq!(writer.item_count(), usize::from(expected));
+    }
+}
+
+#[test]
 fn rejects_collapsed_f32_stations_ambiguous_closed_wrap_and_pre_scale_f32_overflow_13176() {
     // Regression for #13176:
     // 1) Swept disk from (10_000_000, 0, 0) to (10_000_000.1, 0, 0) with RTC (10_000_000, 0, 0)

@@ -104,7 +104,7 @@ fn emit_extrusion(
         return false;
     }
     for region in &regions {
-        let Some((_, ob)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
+        let Some((_, ob, _)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);

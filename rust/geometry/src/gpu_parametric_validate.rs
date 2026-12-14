@@ -342,7 +342,7 @@ fn is_hole_strictly_inside_outer(hole: &[Point2<f64>], outer: &[Point2<f64>], ob
 }
 
 /// Validate contour vertex limits, non-degenerate rebased/raw f32 areas, and strict hole containment
-/// matching `pack-extrusions.ts` and `pack-sweeps.ts`. Returns `(total_sanitized_pts, outer_bounds)`.
+/// matching `pack-extrusions.ts` and `pack-sweeps.ts`. Return the exact rings counted for the budget.
 #[inline(never)]
 pub(crate) fn validate_profile_2d(
     profile: &Profile2D,
@@ -350,7 +350,7 @@ pub(crate) fn validate_profile_2d(
     max_bridged_pts: usize,
     rebase_to_midpoint: bool,
     bridges_caps: bool,
-) -> Option<(usize, [f64; 4])> {
+) -> Option<(usize, [f64; 4], Profile2D)> {
     if profile.outer.len() < 3 || profile.holes.len() > GPU_MAX_HOLES {
         return None;
     }
@@ -368,13 +368,13 @@ pub(crate) fn validate_profile_2d(
         return None;
     }
     let mut total_pts = outer.len();
-    let mut valid_holes = 0usize;
+    let mut holes = Vec::with_capacity(profile.holes.len());
     for raw_h in &profile.holes {
         if raw_h.is_empty() {
             continue;
         }
         let cleaned = sanitize_ring_2d(raw_h);
-        let next_holes = valid_holes + 1;
+        let next_holes = holes.len() + 1;
         let next_pts = total_pts + cleaned.len();
         let next_bridged = next_pts + if bridges_caps { 2 * next_holes } else { 0 };
         if cleaned.len() < 3
@@ -387,7 +387,7 @@ pub(crate) fn validate_profile_2d(
             return None;
         }
         total_pts = next_pts;
-        valid_holes = next_holes;
+        holes.push(cleaned);
     }
-    Some((total_pts, ob))
+    Some((total_pts, ob, Profile2D { outer, holes }))
 }

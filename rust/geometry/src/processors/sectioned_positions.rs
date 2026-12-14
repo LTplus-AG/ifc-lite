@@ -9,7 +9,11 @@
 //! `curve_walk.rs`), split out so the processor stays within its
 //! module-size budget.
 
+#[path = "sectioned_positions/station.rs"]
+mod station;
+
 use crate::math::{tol, v3};
+use ifc_lite_core::slot::{IfcAxis2PlacementLinear, IfcDistanceExpression, IfcPointByDistanceExpression};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Vector3;
 
@@ -64,9 +68,11 @@ impl PositionAlongDirectrix {
         if entity.ifc_type != IfcType::IfcAxis2PlacementLinear {
             return Self::parse_distance_expression(entity);
         }
-        let location_id = entity.get_ref(0).ok_or_else(|| {
-            Error::geometry("IfcAxis2PlacementLinear missing Location".to_string())
-        })?;
+        let location_id = entity
+            .ref_at(IfcAxis2PlacementLinear::LOCATION)
+            .ok_or_else(|| {
+                Error::geometry("IfcAxis2PlacementLinear missing Location".to_string())
+            })?;
         let location = decoder.decode_by_id(location_id)?;
         if location.ifc_type != IfcType::IfcPointByDistanceExpression {
             return Err(Error::geometry(format!(
@@ -74,48 +80,47 @@ impl PositionAlongDirectrix {
                 location.ifc_type
             )));
         }
-        let distance_along = location.get_float(0).ok_or_else(|| {
+        let distance = location.attr(IfcPointByDistanceExpression::DISTANCE_ALONG);
+        let distance_along = distance.and_then(|v| v.as_float()).ok_or_else(|| {
             Error::geometry("IfcPointByDistanceExpression.DistanceAlong is required".to_string())
         })?;
-        let basis = decoder.decode_by_id(location.get_ref(4).ok_or_else(|| {
-            Error::geometry("IfcPointByDistanceExpression.BasisCurve is required".to_string())
-        })?)?;
+        let basis = decoder.decode_by_id(
+            location
+                .ref_at(IfcPointByDistanceExpression::BASIS_CURVE)
+                .ok_or_else(|| {
+                    Error::geometry(
+                        "IfcPointByDistanceExpression.BasisCurve is required".to_string(),
+                    )
+                })?,
+        )?;
         if basis.id != directrix.id {
-            return Err(Error::geometry("CrossSectionPosition BasisCurve differs from Directrix".to_string()));
+            return Err(Error::geometry(
+                "CrossSectionPosition BasisCurve differs from Directrix".to_string(),
+            ));
         }
-        let is_parameter =
-            location.get(0).is_some_and(|v| v.typed_value("IFCPARAMETERVALUE").is_some());
-        let distance_along = if is_parameter {
-            match basis.ifc_type {
-                // The parameter of a circle is a plane angle in the file's
-                // PLANEANGLEUNIT, as `IfcTrimmedCurve` reads it (PROC-AL-15).
-                IfcType::IfcCircle => {
-                    distance_along
-                        * decoder.plane_angle_to_radians()
-                        * basis.get_float(1).ok_or_else(|| {
-                            Error::geometry("IfcCircle missing Radius".to_string())
-                        })?
-                }
-                IfcType::IfcLine => {
-                    let vector = decoder.decode_by_id(basis.get_ref(1).ok_or_else(|| {
-                        Error::geometry("IfcLine missing Dir".to_string())
-                    })?)?;
-                    distance_along * vector.get_float(1).ok_or_else(|| {
-                        Error::geometry("IfcVector missing Magnitude".to_string())
-                    })?
-                }
-                _ => return Err(Error::geometry(format!(
-                    "IfcParameterValue station on {:?} is unsupported", basis.ifc_type
-                ))),
-            }
-        } else { distance_along };
-        let axis = read_direction(entity, 1, decoder)?;
-        let ref_direction = read_direction(entity, 2, decoder)?;
+        let distance_along =
+            if distance.is_some_and(|v| v.typed_value("IFCPARAMETERVALUE").is_some()) {
+                station::parameter_distance(distance_along, &basis, decoder)?
+            } else {
+                distance_along
+            };
+        let axis = read_direction(entity, IfcAxis2PlacementLinear::AXIS.index(), decoder)?;
+        let ref_direction = read_direction(
+            entity,
+            IfcAxis2PlacementLinear::REF_DIRECTION.index(),
+            decoder,
+        )?;
         Ok(Self {
             distance_along,
-            offset_lateral: -location.get_float(1).unwrap_or(0.0),
-            offset_vertical: location.get_float(2).unwrap_or(0.0),
-            offset_longitudinal: location.get_float(3).unwrap_or(0.0),
+            offset_lateral: -location
+                .real_at(IfcPointByDistanceExpression::OFFSET_LATERAL)
+                .unwrap_or(0.0),
+            offset_vertical: location
+                .real_at(IfcPointByDistanceExpression::OFFSET_VERTICAL)
+                .unwrap_or(0.0),
+            offset_longitudinal: location
+                .real_at(IfcPointByDistanceExpression::OFFSET_LONGITUDINAL)
+                .unwrap_or(0.0),
             // IfcGradientCurve is parameterised by its horizontal BaseCurve
             // ("the value of the parameter equals the parameter value of
             // BaseCurve"), so its DistanceAlong is already a horizontal station.
@@ -127,14 +132,26 @@ impl PositionAlongDirectrix {
     }
 
     fn parse_distance_expression(entity: &DecodedEntity) -> Result<Self> {
-        let distance_along = entity.get_float(0).ok_or_else(|| {
-            Error::geometry("IfcDistanceExpression.DistanceAlong is required".to_string())
-        })?;
-        let offset_lateral = entity.get_float(1).unwrap_or(0.0);
-        let offset_vertical = entity.get_float(2).unwrap_or(0.0);
-        let offset_longitudinal = entity.get_float(3).unwrap_or(0.0);
+        // The non-linear fallback historically accepts a record of another
+        // type if its fields have this shape. Keep that policy for bad references.
+        let distance_along = entity
+            .real_at(IfcDistanceExpression::DISTANCE_ALONG.index())
+            .ok_or_else(|| {
+                Error::geometry("IfcDistanceExpression.DistanceAlong is required".to_string())
+            })?;
+        let offset_lateral = entity
+            .real_at(IfcDistanceExpression::OFFSET_LATERAL.index())
+            .unwrap_or(0.0);
+        let offset_vertical = entity
+            .real_at(IfcDistanceExpression::OFFSET_VERTICAL.index())
+            .unwrap_or(0.0);
+        let offset_longitudinal = entity
+            .real_at(IfcDistanceExpression::OFFSET_LONGITUDINAL.index())
+            .unwrap_or(0.0);
         // AlongHorizontal defaults to TRUE per IFC4x1 if omitted.
-        let along_horizontal = entity.get_bool(4).unwrap_or(true);
+        let along_horizontal = entity
+            .logical_at(IfcDistanceExpression::ALONG_HORIZONTAL.index())
+            .unwrap_or(true);
         Ok(Self {
             distance_along,
             offset_lateral,

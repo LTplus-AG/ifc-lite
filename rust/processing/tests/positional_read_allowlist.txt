@@ -9,13 +9,10 @@
 2 rust/export/src/merged/spatial.rs
 19 rust/geometry/src/curve_source.rs
 9 rust/geometry/src/material_layer_index.rs
-2 rust/geometry/src/placement/grid.rs
-2 rust/geometry/src/placement/validate.rs
 2 rust/geometry/src/processors/boolean/operand.rs
 1 rust/geometry/src/processors/boolean/polygonal_boundary.rs
 1 rust/geometry/src/processors/csg_primitive.rs
 2 rust/geometry/src/processors/extrusion_params.rs
-14 rust/geometry/src/processors/sectioned_positions.rs
 3 rust/geometry/src/processors/surface.rs
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs

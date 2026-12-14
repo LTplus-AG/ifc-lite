@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reading the orientation reference as a magnitude loses the station of a line with a non-unit direction vector (#13373).",
+  "key": "rust/geometry/src/processors/sectioned_positions/station.rs",
+  "mutation": "tests/evidence/cleanup-p01-station/line-station.oracle.patch",
+  "test": "rust/geometry/src/processors/sectioned_positions_tests.rs"
+}

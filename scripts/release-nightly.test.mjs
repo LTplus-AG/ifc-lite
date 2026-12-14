@@ -77,19 +77,20 @@ function fakeGitHub({ main, runs }) {
     }
     if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
       const hit = runs.filter((r) => (q('head_sha') ?? r.sha) === r.sha && (q('event') ?? r.event) === r.event && (q('branch') ?? r.branch) === r.branch);
-      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.id, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
+      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.suite, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
     }
     const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
     const checkName = args[args.indexOf(`check_name=${CI_GATE}`)] ? CI_GATE : null;
-    if (suite) return JSON.stringify((runs.find((r) => r.id === Number(suite))?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
+    if (suite) return JSON.stringify((runs.find((r) => r.suite === Number(suite))?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
 }
 
 const gate = (conclusion) => [{ name: CI_GATE, status: 'completed', conclusion }];
-const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
+// A run's check suite id differs from its run id, as on GitHub.
+const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, suite: id + 900, sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
 
-test('readTarget: main\'s red push run decides, though a newer queue and PR run of the same commit are green', () => {
+test('readTarget: main\'s red push run decides, though newer queue, PR and dispatch runs of the same commit are green', () => {
   const api = fakeGitHub({
     main: [SHA, OTHER],
     runs: [
@@ -97,6 +98,8 @@ test('readTarget: main\'s red push run decides, though a newer queue and PR run 
       fakeRun(12, SHA, 'push', 'main', 'failure', '10:00'),
       fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00'),
       fakeRun(14, SHA, 'pull_request', 'feature', 'success', '12:00'),
+      // On main, but not a push: only `event=push` keeps it out.
+      fakeRun(15, SHA, 'workflow_dispatch', 'main', 'success', '13:00'),
       fakeRun(21, OTHER, 'push', 'main', 'success', '08:00'),
     ],
   });
@@ -185,6 +188,14 @@ test('vetPlan: leaves out what create-ifc-lite 1.16.2 pins, with its dependents'
   const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: (n) => deps[n] ?? [] });
   assert.deepEqual(got.plan.flat().map((e) => e.name), ['@ifc-lite/lca']);
   assert.equal(got.dropped.filter((d) => /create-ifc-lite 1\.16\.2/.test(d)).length, 2);
+  // Not only the six: what they depend on is held too, and so are its dependents.
+  const closure = vetPlan({
+    plan: [[entry('@ifc-lite/encoding', nightly('1.0.1'))], [entry('@ifc-lite/export', nightly('3.0.0')), entry('@ifc-lite/lca', nightly('0.2.0'))]],
+    sha: SHA, privateNames: new Set(), tagsOf: onNpm,
+    depsOf: (n) => ({ '@ifc-lite/parser': ['@ifc-lite/encoding'], '@ifc-lite/export': ['@ifc-lite/encoding'] })[n] ?? [],
+  });
+  assert.deepEqual(closure.plan.flat().map((e) => e.name), ['@ifc-lite/lca']);
+  assert.match(closure.dropped.join('\n'), /@ifc-lite\/encoding@.*: held back/);
 });
 
 test('heldBack: the scaffold-pinned packages and everything they depend on, not their dependents', () => {
@@ -282,7 +293,7 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   assert.equal(w.output(), `sha=${SHA}\n${'sha=\n'.repeat(9)}`);
 });
 
-test('CLI prune: deletes the changesets that name a held-back package, keeps the rest', async () => {
+test('CLI prune: removes the held-back entries, keeps the rest of a mixed changeset, deletes an emptied one', async () => {
   const w = workspace('prune');
   const pkg = (dir, json) => {
     mkdirSync(join(w.root, 'packages', dir), { recursive: true });
@@ -294,15 +305,18 @@ test('CLI prune: deletes the changesets that name a held-back package, keeps the
   pkg('lca', { name: '@ifc-lite/lca', version: '0.1.0', dependencies: { '@ifc-lite/ai': 'workspace:^' } });
   const dir = join(w.root, '.changeset');
   mkdirSync(dir, { recursive: true });
-  const changeset = (file, names) => writeFileSync(join(dir, file), `---\n${names.map((n) => `"${n}": minor`).join('\n')}\n---\n\nx\n`);
+  const changeset = (file, names) => writeFileSync(join(dir, file), `---\n${names.map((n) => `"${n}": minor`).join('\n')}\n---\n\nThe summary.\n\nMore of it.\n`);
   changeset('lca.md', ['@ifc-lite/lca', '@ifc-lite/ai']);
   changeset('wasm.md', ['@ifc-lite/wasm']);
   changeset('mixed.md', ['@ifc-lite/lca', '@ifc-lite/geometry']);
   writeFileSync(join(dir, 'README.md'), '# not a changeset\n');
+  const before = readFileSync(join(dir, 'lca.md'), 'utf8');
   const r = await run(['prune'], { env: w.env, cwd: w.root });
-  assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md']);
-  assert.equal(w.output(), 'count=1\n');
-  assert.match(r.line, /1 of 3 changeset\(s\) kept; 2 held back/);
+  assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md', 'mixed.md']);
+  assert.equal(readFileSync(join(dir, 'lca.md'), 'utf8'), before);
+  assert.equal(readFileSync(join(dir, 'mixed.md'), 'utf8'), '---\n"@ifc-lite/lca": minor\n---\n\nThe summary.\n\nMore of it.\n');
+  assert.equal(w.output(), 'count=2\n');
+  assert.match(r.line, /2 of 3 changeset\(s\) left/);
 });
 
 test('CLI target --recheck: a built nightly that does not ship warns', async () => {

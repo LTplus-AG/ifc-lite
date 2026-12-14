@@ -24,9 +24,9 @@
  *            deploy-nightly.yml, only proves something is green: none fails.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
- *   prune    Deletes, on the runner only, the changesets that would give a
- *            SCAFFOLD_PINNED package a nightly (see `heldBack`), before
- *            `changeset version --snapshot` reads them.
+ *   prune    Removes, on the runner only, the changeset entries that would
+ *            give a SCAFFOLD_PINNED package a nightly (see `heldBack`);
+ *            a changeset left empty is deleted.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
  *            after `changeset version --snapshot nightly`, drops what cannot
  *            ship as a nightly (see `vetPlan`) and writes the rest retagged
@@ -127,11 +127,9 @@ export function isNightlyOf(version, sha) {
  * prereleases) is `latest`; keep server-bin's own NIGHTLY_EXCLUDED entry.
  */
 export const SCAFFOLD_PINNED = ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client'];
-const SCAFFOLD_REASON = 'create-ifc-lite 1.16.2 pins the newest npm version of it, nightlies included, into stable scaffolds';
 
 /** Packages a nightly cannot serve, and why. */
 export const NIGHTLY_EXCLUDED = new Map([
-  ...SCAFFOLD_PINNED.map((name) => [name, SCAFFOLD_REASON]),
   // Its install downloads the binary from the `server-v<own version>` GitHub
   // release, which only the stable release creates (packages/server-bin/src/binary.ts).
   ['@ifc-lite/server-bin', 'its binary comes from the server-v<version> GitHub release, which only the stable release creates'],
@@ -170,7 +168,7 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  *   - a package not on npm at all: a nightly must never be its first version
  *     (npm would point `latest` at it), and trusted publishing cannot create
  *     a package anyway (E404 on PUT). Its first version is published by hand;
- *   - a package in NIGHTLY_EXCLUDED.
+ *   - a package in NIGHTLY_EXCLUDED or held back (see `heldBack`).
  * REFUSED, failing the run: a private package, a git-tag entry, or a nightly
  * of another commit. None can happen unless something upstream broke.
  *
@@ -180,6 +178,7 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  * @returns {{ plan: object[][], releases: object[], dropped: string[], problems: string[] }}
  */
 export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
+  const held = heldBack(depsOf);
   const problems = [];
   const why = new Map();
   const entries = plan.flat();
@@ -189,6 +188,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
     else if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
     else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
     else if (NIGHTLY_EXCLUDED.has(entry.name)) why.set(entry.name, `${id}: ${NIGHTLY_EXCLUDED.get(entry.name)}`);
+    else if (held.has(entry.name)) why.set(entry.name, `${id}: held back while create-ifc-lite 1.16.2 pins it or a package depending on it (SCAFFOLD_PINNED)`);
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
   }
@@ -344,13 +344,17 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     let kept = 0;
     for (const file of files) {
       const path = join(cwd, '.changeset', file);
-      const hits = parseChangeset(readFileSync(path, 'utf8')).releases.map((r) => r.name).filter((n) => held.has(n));
-      if (hits.length === 0) { kept++; continue; }
-      rmSync(path);
-      console.log(`  held back ${file}: names ${hits.join(', ')}`);
+      const { releases, summary } = parseChangeset(readFileSync(path, 'utf8'));
+      const rest = releases.filter((r) => !held.has(r.name));
+      if (rest.length > 0) kept++;
+      if (rest.length === releases.length) continue;
+      // Only the held entries go: the others in a mixed changeset still ship.
+      if (rest.length === 0) rmSync(path);
+      else writeFileSync(path, `---\n${rest.map((r) => `${JSON.stringify(r.name)}: ${r.type}`).join('\n')}\n---\n\n${summary}\n`);
+      console.log(`  ${file}: held back ${releases.filter((r) => held.has(r.name)).map((r) => r.name).join(', ')}${rest.length ? '' : ' (removed)'}`);
     }
     outputs.count = String(kept);
-    line = `nightly: ${kept} of ${files.length} changeset(s) kept; ${files.length - kept} held back so no package create-ifc-lite 1.16.2 pins gets a nightly`;
+    line = `nightly: ${kept} of ${files.length} changeset(s) left after holding back what create-ifc-lite 1.16.2 pins`;
   } else if (mode === 'vet') {
     const sha = argValue(argv, '--sha');
     const out = argValue(argv, '--out');

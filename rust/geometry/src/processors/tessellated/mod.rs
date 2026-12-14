@@ -29,7 +29,7 @@ pub use triangulated::TriangulatedFaceSetProcessor;
 
 use crate::{Error, Result};
 use ifc_lite_core::{
-    extract_coordinate_list_from_entity, extract_coordinate_list_from_entity_f64, AttributeValue,
+    extract_coordinate_list_from_entity, extract_coordinate_list_from_entity_f64, slot, AttributeValue,
     EntityDecoder,
 };
 
@@ -129,7 +129,7 @@ fn read_point_list(
 
     let coords_entity = decoder.decode_by_id(coord_entity_id)?;
     let coord_list = coords_entity
-        .get(0)
+        .attr(slot::IfcCartesianPointList3D::COORD_LIST.index())
         .ok_or_else(|| Error::geometry("CartesianPointList3D missing CoordList".to_string()))?
         .as_list()
         .ok_or_else(|| Error::geometry("Expected coordinate list".to_string()))?;
@@ -163,7 +163,9 @@ fn admit_point_list(
             Err(refused @ ifc_lite_core::Error::UnrepresentableReal(_)) => Err(refused.into()),
             Err(_) => Ok(Vec::new()),
             Ok(list) => {
-                let rows = list.get(0).and_then(AttributeValue::as_list).unwrap_or_default();
+                let rows = list
+                    .list_at(slot::IfcCartesianPointList3D::COORD_LIST.index())
+                    .unwrap_or_default();
                 let narrows_to_inf = AttributeValue::parse_coordinate_list_3d_f64(rows)
                     .iter()
                     .any(|&(x, y, z)| [x, y, z].iter().any(|v| !(*v as f32).is_finite()));

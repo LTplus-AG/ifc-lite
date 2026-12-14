@@ -130,7 +130,8 @@ END-ISO-10303-21;`);
     geometryBoundsRef: { current: BOX }, lastFitPolicyKindRef: { current: null },
   };
   const inputs: { ids: number[]; flags: ReturnType<typeof Promise.withResolvers<Uint32Array>>; vertices: GPUBuffer }[] = [];
-  t.mock.method(tess, 'dispatchParametricExtrusions', (packed: Parameters<typeof tess.dispatchParametricExtrusions>[0]) => {
+  t.mock.method(tess, 'dispatchParametricExtrusions', (...[packed, options]: Parameters<typeof tess.dispatchParametricExtrusions>) => {
+    assert.equal(options?.readFallbackFlags, true);
     const vertices = buffer(packed.totalVertices * 28, 36);
     const indices = buffer(packed.totalIndices * 4, 28);
     const flags = Promise.withResolvers<Uint32Array>();
@@ -142,7 +143,7 @@ END-ISO-10303-21;`);
     };
   });
   t.after(subscribeGpuParametricDrain({ current: refs }, { current: null }));
-  return { inputs, destroyed, copies, cpuRequests, scene: renderer.getScene() };
+  return { inputs, destroyed, copies, cpuRequests, tess, scene: renderer.getScene() };
 }
 
 const local = (id: number) => BIAS + id;
@@ -172,6 +173,10 @@ test('IFGP fallback keeps good neighbours and remeshes a multi-colour federated 
     { ids: [local(11), local(13)], models: [1, 1] },
   ]);
   assert.deepEqual(copies, [[0, 0, 144], [288, 144, 144]]);
+  for (const id of [11, 13]) {
+    assert.ok(scene.getGpuTessellatedEntityBounds?.(local(id), 1));
+    assert.equal(scene.getGpuTessellatedEntityBounds?.(local(id), 0), null);
+  }
   assert.equal(scene.getGpuTessellatedEntityBounds?.(local(12), 1), null);
   assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes[0]?.expressId, local(12));
 });
@@ -185,6 +190,22 @@ test('a device-lost flag readback routes every affected entity to CPU (#13182)',
   assert.deepEqual(cpuRequests, [[11, 12]]);
   assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
   assert.ok(destroyed.includes(inputs[0]!.vertices));
+});
+
+test('a failed index copy preserves independent GPU entities in another bucket (#13182)', async (t) => {
+  const { inputs, cpuRequests, scene, tess } = await testDrain(t);
+  const retain = tess.retainSpans.bind(tess);
+  t.mock.method(tess, 'retainSpans', async (...args: Parameters<typeof retain>) => {
+    if (args[0].spans.some((span) => span.entityId === local(12))) throw new Error('injected index allocation failure');
+    return retain(...args);
+  });
+  enqueue([{ id: 11, red: 0 }, { id: 12, red: 0 }, { id: 11, red: 1 }, { id: 13, red: 1 }]);
+  await waitFor(() => inputs.length === 2);
+  inputs[0]!.flags.resolve(Uint32Array.of(0, 1));
+  inputs[1]!.flags.resolve(Uint32Array.of(0, 0));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.deepEqual(cpuRequests, [[11, 12]]);
+  assert.deepEqual(scene.getGpuTessellatedBatches?.().flatMap((batch) => batch.expressIds), [local(13)]);
 });
 
 test('GPU recovery can restore a product when the earlier CPU attempt produced nothing (#13182)', async (t) => {

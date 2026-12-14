@@ -45,7 +45,8 @@ async function collectRejected(batch: PendingBatch, rejected: Set<number>): Prom
   try {
     const [error, flags] = await Promise.all([handle.ready, handle.fallbackFlags]);
     if (error) throw new Error(error.message);
-    if (!flags || flags.length !== handle.result.spans.length || handle.result.indexCount === 0) {
+    if (!flags) throw new Error('GPU tessellation fallback flags could not be read');
+    if (flags.length !== handle.result.spans.length || handle.result.indexCount === 0) {
       throw new Error('GPU tessellation did not return a flag for every drawable span');
     }
     const packedInputs = new Map<number, number>();

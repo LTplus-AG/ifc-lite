@@ -49,7 +49,9 @@ describe('isGpuTessellationEnabled', () => {
     (globalThis as Record<string, unknown>).__IFC_LITE_GPU_TESSELLATION = 'swept-disk, analytic-extrusion';
     assert.equal(isGpuTessellationEnabled(), true);
     assert.deepEqual(config.getGpuTessellationClasses(), ['analytic-extrusion', 'swept-disk']);
+    assert.equal(config.getGpuTessellationAdmission(), 0b00101);
     config.setGpuTessellationHostDisabled(true);
     assert.equal(isGpuTessellationEnabled(), false);
+    assert.equal(config.getGpuTessellationAdmission(), false);
   });
 });

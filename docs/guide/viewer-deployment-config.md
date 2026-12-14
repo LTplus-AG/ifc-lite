@@ -194,6 +194,8 @@ mountViewer(document.getElementById('root')!, {
 
 The feature set is fixed for the lifetime of the page.
 
+GPU tessellation is experimental and off by default. For a local trial, set `?perf.gpuTessellation=1` or pass a comma-separated list from `analytic-extrusion`, `arbitrary-extrusion`, `swept-disk`, `revolved` and `surface-sweep`. A model product whose representation includes a class outside the list is meshed on the CPU. Set `?perf.gpuTessellation=0` to disable the trial, or supply `gpuTessellation: false` in the deployment configuration to override local settings.
+
 `mountViewer` also takes `sourceProviders`, a list of extra cloud storage provider factories. One that throws or is refused shows in the Cloud storage panel as failed to register and does not stop the other providers.
 
 The embed viewer (`apps/viewer-embed`) does not take a configuration yet: it starts through the same runtime start with every feature on except `privacy.analytics` and `privacy.vercel-analytics`. It runs inside third-party pages, which show no IFClite privacy notice, so by design it sends no product analytics and injects no page-view script.

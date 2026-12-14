@@ -144,6 +144,7 @@ export function pendingGpuParametricCpuIds(modelId: string): ReadonlySet<number>
 export function remeshAlignedGpuParametricModels(renderer: Renderer | null): void {
   if (!renderer) return;
   const scene = renderer.getScene();
+  if (!scene.hasGpuTessellatedBatches?.()) return;
   const { models } = useViewerStore.getState();
   const indices = modelIndices(models);
   for (const [modelId, model] of models) {

@@ -57,12 +57,15 @@ function tessellatedDrawingGeometry(
   if (!renderer || !device || captured.length === 0) throw new GeometryUnavailableError('GPU-tessellated geometry is unavailable while the viewport recovers');
   const epoch = instancedEpoch();
   const versions = captured.map((batch) => batch.entryRevision);
+  const bounds = captured.map((batch) => batch.bounds);
   const fence = () => {
     if (!isCurrent()) throw new DOMException('A newer drawing request superseded this one', 'AbortError');
     assertInstancedReady(useViewerStore.getState(), renderer, epoch);
     const live = batches();
-    if (renderer.getGPUDevice() !== device || state.geometryContentVersion !== useViewerStore.getState().geometryContentVersion
-      || live.length !== captured.length || live.some((batch, i) => batch !== captured[i] || batch.entryRevision !== versions[i])) {
+    const current = useViewerStore.getState();
+    if (renderer.getGPUDevice() !== device || state.geometryContentVersion !== current.geometryContentVersion
+      || state.modelPlacement !== current.modelPlacement || live.length !== captured.length
+      || live.some((batch, i) => batch !== captured[i] || batch.entryRevision !== versions[i] || batch.bounds !== bounds[i])) {
       throw new GeometryUnavailableError('GPU-tessellated geometry changed during drawing readback');
     }
   };

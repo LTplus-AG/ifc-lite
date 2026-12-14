@@ -238,7 +238,8 @@ export function subscribeGpuParametricDrain(
           } catch (error) {
             console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', error);
             for (const id of localByGlobal.keys()) rejected.add(id);
-            // A CPU replacement removes any previously adopted pieces of this product.
+            // Drop any pieces published before another adoption failed, before making the CPU replacements visible.
+            if (adoptedIds.length > 0) scene.removeMeshesForEntities(new Set(adoptedIds));
             adoptedIds.length = 0;
           } finally {
             if (currentModel() && (!ownsDrain() || !currentDevice() || !currentMapping() || !currentAlignment())) {

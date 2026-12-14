@@ -30,7 +30,7 @@ export function numericValueOf(actualValue: string | number | boolean): number |
  * the base's value space, or one XSD leaves unordered against a bound,
  * fails.
  */
-export function matchTemporalBounds(
+function matchTemporalBounds(
   constraint: IDSBoundsConstraint,
   actualValue: string | number | boolean
 ): boolean {

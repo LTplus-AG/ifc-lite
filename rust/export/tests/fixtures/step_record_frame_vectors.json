@@ -8,6 +8,10 @@
  ],
  "framed": [
   {
+   "text": "#13=IFCSTYLEDITEM($,(#12),'/* ;') /* x /* y */;",
+   "args": "$,(#12),'/* ;'"
+  },
+  {
    "text": "#5=IFCWALL('g',$,'W',$,$,$,$,$,$);",
    "args": "'g',$,'W',$,$,$,$,$,$"
   },
@@ -52,12 +56,56 @@
    "args": "'it's',$"
   },
   {
+   "text": "#1=IFCWALL('it's; x',$);",
+   "args": "'it's; x',$"
+  },
+  {
+   "text": "#5=IFCPROPERTYSET('g',$,'Wall's; spec',$,(#1,#2));",
+   "args": "'g',$,'Wall's; spec',$,(#1,#2)"
+  },
+  {
+   "text": "#1=X('a') /* note) /* x */;",
+   "args": "'a'"
+  },
+  {
    "text": "#1=IFCFOO();",
    "args": ""
   },
   {
    "text": "#1=IFCFOO('*/ /*') /* c */;",
    "args": "'*/ /*'"
+  },
+  {
+   "text": "#5=IFCWALL('it's','a; #3=b');",
+   "args": "'it's','a; #3=b'"
+  },
+  {
+   "text": "#5=IFCTASK('g',#10,'Owner's task','see; #3=done',$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+   "args": "'g',#10,'Owner's task','see; #3=done',$,$,$,$,$,.F.,$,$,.CONSTRUCTION."
+  },
+  {
+   "text": "#5=IFCWALL('a; #3=b','it's');",
+   "args": "'a; #3=b','it's'"
+  },
+  {
+   "text": "#5=IFCWALL('it's',/* ; #3=b */ $);",
+   "args": "'it's',/* ; #3=b */ $"
+  },
+  {
+   "text": "#5=IFCWALL('it's',/* c */'a; #3=b');",
+   "args": "'it's',/* c */'a; #3=b'"
+  },
+  {
+   "text": "#5=IFCWALL('a; #2=IFCWALL(1)','it's');",
+   "args": "'a; #2=IFCWALL(1)','it's'"
+  },
+  {
+   "text": "#5=IFCWALL(/* ; #2=IFCWALL(1) */'it's');",
+   "args": "/* ; #2=IFCWALL(1) */'it's'"
+  },
+  {
+   "text": "#1=IFCWALL('it's') /* x /* y */;",
+   "args": "'it's'"
   }
  ],
  "refused": [
@@ -71,7 +119,20 @@
   "#5=IFCWALL($);x",
   "#5=IFCWALL($) /* unterminated ;",
   "#5=IFCWALL;",
-  "#5=IFCWALL($) ;"
+  "#5=IFCWALL($)\u00a0;",
+  "#1=IFCWALL('a');#2=IFCWALL('b');",
+  "#1=IFCWALL('a' /* unterminated ) ;",
+  "#1=IFCWALL('it's');#2=IFCWALL(1);",
+  "#1=IFCWALL('it's'); /* c */ #2 /* d */ = IFCWALL(1);",
+  "#1=IFCWALL('it's');#2=IFCWALL('a');",
+  "#1=IFCWALL('it's 'q /* x');#2=IFCWALL(/* y */ 1);",
+  "#1=IFCWALL('it's,');#2=IFCWALL(',',1);",
+  "#1=IFCWALL('it's');#2=(IFCA(1)IFCB(2));",
+  "#1=IFCWALL('it's');#2=!USER(1);",
+  "#1=IFCWALL('it's');#2=ÄWALL/* c */(1);",
+  "#1=IFCWALL('it's /* fake', /* real ');#2=IFCWALL(*/ 1);",
+  "#1=IFCWALL('it's,');#2=IFCWALL(',1);",
+  "#1=IFCWALL(foo'bar','a;#2=IFCWALL(1)','it's');"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

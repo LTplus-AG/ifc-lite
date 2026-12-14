@@ -103,7 +103,7 @@ describe('DocumentPanel copies every authored block (#6689)', () => {
     assert.equal(new Set(ownedIds(current.blocks)).size, ownedIds(current.blocks).length, 'owned block/chart/list ids never collide');
     const editor = ui.querySelector(`[data-block-editor="${copied.id}"]`);
     assert.ok(editor);
-    assert.ok(editor.parentElement?.classList.contains('ring-sky-500'), 'the new copy is selected for editing');
+    assert.ok(editor.parentElement?.classList.contains('ring-primary'), 'the new copy is selected for editing');
     const saved = await committed();
     assert.deepEqual(saved.blocks, current.blocks);
     const imported = parseDocumentFile(JSON.stringify(saved));

@@ -470,6 +470,37 @@ describe('subscribeViewportHealth wires every way the view can stop', () => {
     }
   });
 
+  it('reports a destroyed prewarm once and reserves all retries for the model (#12980)', async () => {
+    const h = makeSource();
+    const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
+    let recoveries = 0;
+    h.source.recoverDevice = async () => {
+      recoveries++;
+      return { ok: true, omissions: [] };
+    };
+    const stop = subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+    h.listeners.deviceLost[0](loss);
+    h.listeners.deviceLost[0](loss);
+    stop();
+    assert.equal(recoveries, 0);
+    assert.equal(captures.length, 1);
+    assert.equal(captures[0].props?.device_lost_reason, 'destroyed');
+
+    const active = makeSource();
+    active.source.recoverDevice = h.source.recoverDevice;
+    const unsubscribe = subscribeViewportHealth(active.source, undefined, undefined, undefined, () => false);
+    try {
+      for (let i = 0; i < RECOVERY_BUDGET_MAX; i++) {
+        active.listeners.deviceLost[0](loss);
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+      }
+      assert.equal(recoveries, RECOVERY_BUDGET_MAX);
+      assert.equal(captures.length, RECOVERY_BUDGET_MAX + 1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('keeps the recovery budget across a viewport remount', async () => {
     const h = makeSource();
     let recoveries = 0;

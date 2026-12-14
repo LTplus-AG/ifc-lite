@@ -58,7 +58,7 @@ mod page_material;
 mod source;
 mod texture_budget;
 mod types;
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{slot, IfcType};
 use serde_json::{json, Value};
 use source::{refs, Source};
 use std::collections::BTreeSet;
@@ -205,7 +205,7 @@ fn prepare_product_items(
             .copied()
         {
             let entity = source.entity(styled)?;
-            for style in refs(entity.get(1))? {
+            for style in refs(entity.get(slot::IfcStyledItem::STYLES.index()))? {
                 if !source
                     .types
                     .get(&style)
@@ -291,7 +291,7 @@ fn author_surface_style_and_maps(
             .copied()
         {
             let old = source.entity(styled)?;
-            let mut styles: Vec<Value> = refs(old.get(1))?
+            let mut styles: Vec<Value> = refs(old.get(slot::IfcStyledItem::STYLES.index()))?
                 .into_iter()
                 .filter(|id| source.types.get(id) != Some(&IfcType::IfcSurfaceStyle))
                 .map(reference)

@@ -1,0 +1,11 @@
+--- a/rust/export/src/gltf/streaming.rs
++++ b/rust/export/src/gltf/streaming.rs
+@@ -352,7 +352,7 @@
+ /// wasm32 (32-bit `usize`) — the projected size has to stay a reliable > 4 GiB
+ /// signal (#1516). Matches the layout `write_bounded_glb`/`pack_glb` emit.
+ pub(super) fn glb_container_size(json_len: u64, bin_total: u64) -> u64 {
+-    let json_pad = 0;
++    let json_pad = (4 - (json_len % 4)) % 4;
+     let bin_pad = (4 - (bin_total % 4)) % 4;
+     12 + 8 + (json_len + json_pad) + 8 + (bin_total + bin_pad)
+ }

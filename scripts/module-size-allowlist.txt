@@ -54,24 +54,19 @@
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
-   604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
-   529 apps/viewer/src/components/viewer/layers/LayerMergeSection.tsx
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
    467 apps/viewer/src/components/viewer/lists/ListResultsTable.tsx
    522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
-   777 apps/viewer/src/components/viewer/properties/LocationMap.tsx
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
-   488 apps/viewer/src/components/viewer/schedule/schedule-animator.ts
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    508 apps/viewer/src/components/viewer/SearchModal.filter.editors.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
-   501 apps/viewer/src/components/viewer/tools/measure-modes/radius.ts
    813 apps/viewer/src/components/viewer/tools/MeasurementVisuals.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
    880 apps/viewer/src/components/viewer/useMouseControls.ts
@@ -79,47 +74,31 @@
    846 apps/viewer/src/components/viewer/ViewportContainer.tsx
    500 apps/viewer/src/components/viewer/ZonesPanel.tsx
    847 apps/viewer/src/hooks/ids/idsExportService.ts
-   598 apps/viewer/src/hooks/ingest/federationAlign.ts
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
    989 apps/viewer/src/hooks/useDrawingGeneration.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
-   431 apps/viewer/src/lib/analytics-scrub.ts
-   431 apps/viewer/src/lib/compare/worldPlacement.ts
-   417 apps/viewer/src/lib/lists/adapter.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
    638 apps/viewer/src/services/extensions/host.ts
-   561 apps/viewer/src/services/ifc-cache.ts
-   559 apps/viewer/src/store/basketVisibleSet.ts
-   992 apps/viewer/src/store/slices/clashSlice.ts
+   700 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
-   877 apps/viewer/src/store/slices/drawing2DSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-   571 apps/viewer/src/store/slices/sheetSlice.ts
    686 apps/viewer/src/store/types.ts
-   573 apps/viewer/src/utils/viewportUtils.ts
-   691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
-   535 packages/create/src/in-store/auto-space-detect.ts
    819 packages/create/src/types.ts
-  1089 packages/data/scripts/generate-ifc-schema.ts
+   568 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts
-   565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts
    805 packages/drawing-2d/src/types.ts
-   999 packages/export/src/reference-collector.ts
+   613 packages/export/src/reference-collector.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
-   597 packages/ids/src/parser/xml-parser.ts
-   636 packages/ids/src/types.ts
    558 packages/mutations/src/csv-connector.ts
    787 packages/parser/src/on-demand-extractors.ts
-   494 packages/parser/src/source-bytes.ts
   1209 packages/provenance/src/merge-battery.ts
   1032 packages/provenance/src/merge-model.ts
-   662 packages/renderer/src/camera.ts
    951 packages/renderer/src/pipeline.ts
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts
@@ -131,5 +110,5 @@
    578 scripts/check-test-revert-oracle.mjs
    499 scripts/docs/check-doc-samples.mjs
    506 scripts/generate-coverage-ledger.mjs
-   691 scripts/review/build-context-pack.mjs
+   511 scripts/review/build-context-pack.mjs
    531 scripts/review/run-reviewer.mjs

@@ -46,7 +46,7 @@ export const BIM_DERIVED_TYPE_GROUPS = [
   {
     title: 'IDS validation report types', namespace: 'BimIds',
     sources: [
-      'packages/ids/src/types.ts', 'packages/ids/src/report-types.ts',
+      'packages/ids/src/document-types.ts', 'packages/ids/src/types.ts', 'packages/ids/src/report-types.ts',
       'packages/ids/src/constraint-types.ts', 'packages/ids/src/preview/types.ts',
     ],
     // Facet inheritance clauses are not discovered as type references.

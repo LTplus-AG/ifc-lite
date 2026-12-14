@@ -8,7 +8,6 @@
 
 import type {
   OpeningRelationships,
-  OpeningInfo,
   VoidRelationship,
   FillRelationship,
   EntityMetadata,
@@ -51,16 +50,6 @@ export function getFillingElement(
 }
 
 /**
- * Get opening info by entity ID (works for both opening and filling elements)
- */
-export function getOpeningInfo(
-  relationships: OpeningRelationships,
-  entityId: number
-): OpeningInfo | undefined {
-  return relationships.openingInfo.get(entityId);
-}
-
-/**
  * Check if an IFC type represents an opening element
  */
 export function isOpeningElement(ifcType: string): boolean {
@@ -94,51 +83,6 @@ export function isHostElement(ifcType: string): boolean {
     upper.includes('ROOF') ||
     upper.includes('FLOOR')
   );
-}
-
-/**
- * Get all host element IDs that have openings
- */
-export function getHostsWithOpenings(
-  relationships: OpeningRelationships
-): number[] {
-  return Array.from(relationships.voidedBy.keys());
-}
-
-/**
- * Get all door opening infos
- */
-export function getDoorOpenings(
-  relationships: OpeningRelationships
-): OpeningInfo[] {
-  const result: OpeningInfo[] = [];
-  const seen = new Set<number>();
-
-  for (const [, info] of relationships.openingInfo) {
-    if (info.type === 'door' && !seen.has(info.openingId)) {
-      result.push(info);
-      seen.add(info.openingId);
-    }
-  }
-  return result;
-}
-
-/**
- * Get all window opening infos
- */
-export function getWindowOpenings(
-  relationships: OpeningRelationships
-): OpeningInfo[] {
-  const result: OpeningInfo[] = [];
-  const seen = new Set<number>();
-
-  for (const [, info] of relationships.openingInfo) {
-    if (info.type === 'window' && !seen.has(info.openingId)) {
-      result.push(info);
-      seen.add(info.openingId);
-    }
-  }
-  return result;
 }
 
 /**

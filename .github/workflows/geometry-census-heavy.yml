@@ -79,9 +79,9 @@ on:
         # so the largest block in this file has no way to be exercised before the
         # Monday that needs it. `census_timeout` gave the timeout path an
         # exercise; this gives the report path one. Nothing else would notice its
-        # absence: check-test-wiring.mjs names step conditions as its own stated
-        # blind spot, and a step that never runs looks exactly like a step that
-        # ran and found nothing.
+        # absence: check-test-wiring (scripts/lib/test-wiring-workflows.mjs)
+        # names step conditions as its own stated blind spot, and a step that
+        # never runs looks exactly like a step that ran and found nothing.
         #
         # With it on, a dispatch runs the same pair a scheduled run does: pair it
         # with `census_timeout: 10s` to make the job fail and file (the issue says

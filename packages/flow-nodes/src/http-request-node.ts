@@ -28,15 +28,6 @@
 import { coreNetworkRequest, NetworkDeniedError, type NetworkMethod } from '@ifc-lite/sandbox';
 import { ANY_ITEM, SCALAR_ITEM, type Ctx, type FlowNodeDef } from './host.js';
 
-interface HttpRequestParams {
-  readonly url: string;
-  readonly method: string;
-  readonly headers?: Record<string, string>;
-  readonly body?: string;
-  readonly timeoutMs?: number;
-  readonly maxBytes?: number;
-}
-
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -68,19 +59,18 @@ export function boundOr(value: unknown, fallback: number, min: number): number {
 }
 
 async function run(ctx: Ctx, _inputs: Readonly<Record<string, unknown>>, params: Readonly<Record<string, unknown>>) {
-  const p = params as unknown as HttpRequestParams;
-  const url = typeof p.url === 'string' ? p.url : '';
+  const url = typeof params.url === 'string' ? params.url : '';
   if (url.length === 0) throw new Error('http.request: "url" is required');
   const grants = ctx.host.networkGrants ?? [];
   try {
     const res = await coreNetworkRequest(
       {
         url,
-        method: normalizeMethod(p.method),
-        headers: normalizeHeaders(p.headers),
-        body: typeof p.body === 'string' ? p.body : undefined,
-        timeoutMs: boundOr(p.timeoutMs, DEFAULT_TIMEOUT_MS, 1),
-        maxBytes: boundOr(p.maxBytes, DEFAULT_MAX_BYTES, 0),
+        method: normalizeMethod(params.method),
+        headers: normalizeHeaders(params.headers),
+        body: typeof params.body === 'string' ? params.body : undefined,
+        timeoutMs: boundOr(params.timeoutMs, DEFAULT_TIMEOUT_MS, 1),
+        maxBytes: boundOr(params.maxBytes, DEFAULT_MAX_BYTES, 0),
         signal: ctx.signal,
       },
       grants,

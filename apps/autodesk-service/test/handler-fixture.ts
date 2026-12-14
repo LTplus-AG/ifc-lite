@@ -4,14 +4,23 @@
 import { createAutodeskHandler } from '../src/handler.js';
 import type { AutodeskServiceConfig } from '../src/config.js';
 export const origin = 'https://viewer.example';
-export function harness(options: Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports'> = {}) {
-  const calls: { url: string; auth: string | null; form: URLSearchParams }[] = [];
+type HarnessOptions = Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports' | 'maxConcurrentStorageStreams' | 'maxArtifactBytes'> & {
+  identities?: readonly string[];
+  /** Signed-URL download response; defaults to a small IFC body. */
+  storageResponse?: () => Response;
+};
+export function harness({ identities = ['autodesk-user'], storageResponse, ...options }: HarnessOptions = {}) {
+  const calls: { url: string; auth: string | null; form: URLSearchParams; abortedAtCall: boolean }[] = [];
+  let identityCall = 0;
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async (input, init) => {
-    const url = String(input); calls.push({ url, auth: new Headers(init?.headers).get('authorization'), form: new URLSearchParams(typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body : undefined) });
+    const url = String(input); calls.push({ url, abortedAtCall: init?.signal?.aborted === true, auth: new Headers(init?.headers).get('authorization'), form: new URLSearchParams(typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body : undefined) });
     if (url.endsWith('/token')) return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', refresh_token: 'PRIVATE_REFRESH_TOKEN', expires_in: 3600 });
-    if (url === 'https://api.userprofile.autodesk.com/userinfo') return Response.json({ sub: 'autodesk-user', name: 'Test user' });
+    if (url === 'https://api.userprofile.autodesk.com/userinfo') {
+      const sub = identities[Math.min(identityCall++, identities.length - 1)] ?? 'autodesk-user';
+      return Response.json({ sub, name: 'Test user' });
+    }
     if (url.includes('signeds3download')) return Response.json({ url: 'https://bucket.s3.eu-west-1.amazonaws.com/file?sig=private' });
-    if (url.includes('amazonaws.com')) return new Response('ISO-10303-21;');
+    if (url.includes('amazonaws.com')) return storageResponse?.() ?? new Response('ISO-10303-21;');
     return Response.json({ data: [] });
   } });
   return { handler, calls };

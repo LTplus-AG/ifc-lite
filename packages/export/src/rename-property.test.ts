@@ -3026,3 +3026,41 @@ it('exports effective property and set renames when a restored overlay has an em
   });
   expect(journalOnly.writeView(partialView)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
 });
+
+it('recovers moved structured property source records when a second native set shares the source name (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpIta)', async () => {
+  // 1. Move P.Status (enum #6 -> #5) and P.Width (measure #4 -> #3) to Q, then make #10 share name P (including its own Status #12).
+  const conflictingExtra = `#9=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('other'),$);
+#12=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'Other',$,(#9,#12));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`;
+  const baseSource = fixture.replace("'A','Original description'", "'P','Original description'");
+
+  const unedited = await setup(conflictingExtra, baseSource);
+  unedited.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
+  unedited.view.renameProperty([1], path('P', 'Width'), path('Q', 'Size'));
+  unedited.view.setAttribute(10, 'Name', 'P');
+  const uneditedOut = unedited.write();
+  expect(uneditedOut).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
+  expect(uneditedOut).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+
+  // 2. Same scenario with value edits on both moved properties: enumeration #5 and unit #3 stay intact.
+  const edited = await setup(conflictingExtra, baseSource);
+  edited.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
+  edited.view.renameProperty([1], path('P', 'Width'), path('Q', 'Size'));
+  edited.view.setProperty(1, 'Q', 'Status', 'EXISTING');
+  edited.view.setProperty(1, 'Q', 'Size', 40, PropertyValueType.Real);
+  edited.view.setAttribute(10, 'Name', 'P');
+  const editedOut = edited.write();
+  expect(editedOut).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
+  expect(editedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+
+  // 3. Id-less extractor with duplicate Status across two native P sets cannot identify which P.Status owns Q.Status and refuses cleanly.
+  const idless = await setup(conflictingExtra, baseSource);
+  idless.view.setOnDemandExtractor(id => extractPropertiesOnDemand(idless.store, id).map(s => ({
+    ...s,
+    properties: s.properties.map(stripExpressId),
+  })));
+  idless.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
+  idless.view.setAttribute(10, 'Name', 'P');
+  expect(idless.write).toThrow(/Cannot recover source record for "Q\.Status"/);
+});

@@ -39,6 +39,7 @@ export function memberReuseDestination(
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
+  conflictLive?: LiveMembers,
 ) {
   const renamedSets = new Map<string, string>();
   for (const set of sets) {
@@ -53,7 +54,7 @@ export function collectRenameSources(
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
-  const indexed = new Map<string, Map<string | number, LiveMember>>();
+  const indexed = new Map<string, Map<string | number, LiveMember | null>>();
   let unrecoverable: Error | undefined;
   for (const set of sets) {
     const edits = new Map<string, LiveMember>();
@@ -65,15 +66,24 @@ export function collectRenameSources(
       let byIdentity = indexed.get(origin.psetName);
       if (!byIdentity) {
         // Use the same name the extractor supplied to the rename operation.
-        const members = live.get(origin.psetName) ?? [];
         byIdentity = new Map();
-        for (const member of members) {
-          byIdentity.set(member.id, member);
-          byIdentity.set(member.sourceName ?? member.name, member);
+        const members = live.get(origin.psetName);
+        if (members) {
+          for (const member of members) {
+            byIdentity.set(member.id, member);
+            byIdentity.set(member.sourceName ?? member.name, member);
+          }
+        } else {
+          for (const member of conflictLive?.get(origin.psetName) ?? []) {
+            byIdentity.set(member.id, member);
+            const nameKey = member.sourceName ?? member.name;
+            const existing = byIdentity.get(nameKey);
+            byIdentity.set(nameKey, existing && existing.id !== member.id ? null : member);
+          }
         }
         indexed.set(origin.psetName, byIdentity);
       }
-      const source = byIdentity.get(origin.sourceId ?? origin.property.name);
+      const source = byIdentity.get(origin.sourceId ?? origin.property.name) ?? undefined;
       if (!source) {
         if (prop.structure) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
         continue;

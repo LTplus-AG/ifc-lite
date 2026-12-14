@@ -207,11 +207,12 @@ export function liveSetMembers(
   sourceBase: PropertySet[] | undefined,
   complexBudget?: ComplexPropertyBudget,
   renamed = false,
-): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]> } {
+): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]>; conflictLive: LiveMembers } {
   const live = new Map<string, LiveMember[]>();
+  const conflictLive = new Map<string, LiveMember[]>();
   const unwritable = new Map<string, UnwritableMember[]>();
   const extractor = ctx.entityExtractor;
-  if (!extractor) return { base: sourceBase, live, unwritable };
+  if (!extractor) return { base: sourceBase, live, unwritable, conflictLive };
   const readBase = () => view.getBasePropertiesForEntity?.(entityId);
   const deleted = (id: number) => view.isDeleted?.(id) === true;
   // A created member, or one the session retyped or edited by name or position.
@@ -232,9 +233,12 @@ export function liveSetMembers(
   let base: PropertySet[] | undefined;
   for (const [setName, setIds] of sets) {
     if (setIds.length > 1) {
-      // Conflicting set names disable reuse, yet every offered set and edited member still collects deferred errors (#12585).
+      // Conflicting set names disable same-set reuse, yet collect moved-member source records and deferred errors (#12585).
       const conflictUnwritable: UnwritableMember[] = [];
+      const conflictMembers: LiveMember[] = [];
+      const seenConflictIds = new Set<number>();
       for (const offerId of setIds) {
+        const createdSet = Boolean(view.getNewEntity?.(offerId));
         let offerMemberIds: number[];
         try {
           offerMemberIds = getPropertyIdsInSet(ctx, offerId);
@@ -244,15 +248,21 @@ export function liveSetMembers(
           continue;
         }
         for (const propId of offerMemberIds) {
-          if (deleted(propId) || !edited(propId)) continue;
-          const read = memberRecord(ctx, extractor, view, propId, true);
-          if (read.error !== undefined) {
-            const sourceName = originalMemberName(ctx, extractor, view, propId, read.name, true, renamed);
-            conflictUnwritable.push({ id: propId, name: read.name, sourceName, error: read.error });
+          if (deleted(propId)) continue;
+          const changed = edited(propId);
+          if (!changed && !renamed) continue;
+          const read = memberRecord(ctx, extractor, view, propId, changed);
+          const sourceName = originalMemberName(ctx, extractor, view, propId, read.name, changed, renamed);
+          if (read.error !== undefined) conflictUnwritable.push({ id: propId, name: read.name, sourceName, error: read.error });
+          if (renamed && read.error === undefined && read.record && read.name !== '' && !seenConflictIds.has(propId)) {
+            seenConflictIds.add(propId);
+            const reusable = createdSet && view.getNewEntity?.(propId) ? false : undefined;
+            conflictMembers.push({ id: propId, name: read.name, sourceName, record: read.record, ...(reusable === false ? { reusable } : {}) });
           }
         }
       }
       if (conflictUnwritable.length > 0) unwritable.set(setName, conflictUnwritable);
+      if (conflictMembers.length > 0) conflictLive.set(setName, conflictMembers);
       continue;
     }
     const setId = setIds[0];
@@ -377,5 +387,5 @@ export function liveSetMembers(
       ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
       : members);
   }
-  return { base: base ?? sourceBase, live, unwritable };
+  return { base: base ?? sourceBase, live, unwritable, conflictLive };
 }

@@ -40,18 +40,18 @@ const STONE_SLABS = paired(
   ['Natursteinplatte'],
 );
 const STONE_WORKTOPS = paired(STONES, ['worktop', 'countertop', 'arbeitsplatte', 'plan de travail'], ['Arbeitsplatte Naturstein']);
-const NO_ENTRY = Object.fromEntries([...STONES, ...SAND_LIMES].map((key) => [key, []]));
 /** The word KBOB names a no-entry key's material by: beside it the key is a gloss (`Natursteinplatte (granite)`). */
 export const NO_ENTRY_FAMILY: Readonly<Record<string, string>> = Object.fromEntries([
   ...STONES.map((key) => [key, 'naturstein']),
   ...SAND_LIMES.map((key) => [key, 'kalksandstein']),
 ]);
-// MDF is wood: with a wood word anywhere it is still MDF, not Brettschichtholz (`wood_mdf_plate`, `MDF Platte Holz`).
-const WOOD_MDF = { mdf: ['Mitteldichte Faserplatte'] };
+const NO_ENTRY = Object.fromEntries(Object.keys(NO_ENTRY_FAMILY).map((key) => [key, []]));
+/** KBOB's masonry units (Mauersteine), by code prefix as hints.ts reads groups. */
+export const MASONRY_GROUP = '02.';
 /** Keys that name a masonry unit or stone product: a binder anywhere leaves the name undecided (`Sandlime blocks thin bed mortar`). */
 export const UNIT_KEYS = new Set([...Object.keys(SAND_LIME_UNITS), ...Object.keys(STONE_SLABS), ...Object.keys(STONE_WORKTOPS)]);
 /** Keys that decide only when the rest of the name names no other material (`Sand lime brick Steinwolle`, `MDF Sand`). */
-export const DECISIVE_KEYS = new Set([...UNIT_KEYS, ...Object.keys(WOOD_MDF)]);
+export const DECISIVE_KEYS = new Set([...UNIT_KEYS, 'mdf']);
 /** Folded words for what units are laid, finished or sealed with, alone or in a compound (`klebemoertel`, `moertelbett`). */
 export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'moertel', 'putz', 'kleber', 'leim', 'mortier', 'enduit', 'colle', 'crepi'];
 
@@ -74,11 +74,8 @@ export const FAMILY: Readonly<Record<string, string>> = {
   verre: 'glas',
   concrete: 'beton',
 };
-/**
- * The family a key's material belongs to (`holz` for `mdf`): the family's words add nothing beside the key
- * (`MDF Platte Holz`), and a name that negates the family is unclear (`Wood MDF ohne Holz`).
- */
-export const PHRASE_FAMILY: Readonly<Record<string, string>> = Object.fromEntries(Object.keys(WOOD_MDF).map((key) => [key, 'holz']));
+/** The family a key's material belongs to (`holz` for `mdf`): the family's words add nothing beside the key (`MDF Platte Holz`). */
+export const PHRASE_FAMILY: Readonly<Record<string, string>> = { mdf: 'holz' };
 
 /**
  * Where a key may match. By default it starts a word, so `roofing` is no part
@@ -188,7 +185,8 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // French
   acier: ['Stahlprofil'],
   bois: TIMBER,
-  ...WOOD_MDF,
+  // MDF is wood: with a wood word anywhere it is still MDF, not Brettschichtholz (`wood_mdf_plate`, `MDF Platte Holz`).
+  mdf: ['Mitteldichte Faserplatte'],
   verre: GLASS,
   // German generic to KBOB specific
   beton: ['Hochbaubeton'],

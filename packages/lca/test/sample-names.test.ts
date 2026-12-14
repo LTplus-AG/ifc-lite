@@ -53,6 +53,8 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Granite slab', 'Granite tiles', 'dalle Pierre naturelle', 'Granite worktop', 'Natursteinplatte (granite)'])).toEqual({
       'Granite slab': '11.015', 'Granite tiles': '11.015', 'dalle Pierre naturelle': '11.015', 'Granite worktop': '21.007', 'Natursteinplatte (granite)': '11.015',
     });
+    // A negation does not empty a key that names no entry: the gloss keeps its slab.
+    expect(await assigned(['Natursteinplatte granite ohne Beton'])).toEqual({ 'Natursteinplatte granite ohne Beton': '11.015' });
     // KBOB has no stone masonry and no granite product: the other words do not pick one.
     const none = [
       'stone_granite_masonry', 'White granite masonry', 'Granite façade', 'Granite composite', 'Granite steel', 'Granite pavers jointing sand',
@@ -68,12 +70,16 @@ describe('sample material names (#13669, #13691)', () => {
     const shares = [{ elementId: 1, materialName: 'Granite sand', quantities: { kg: 1 } }];
     expect((await matchMaterials(shares, dataset, { matcher: sand })).assignments.get('Granite sand')).toEqual({ code: '03.013' });
     expect((await matchMaterials(shares, dataset)).assignments.has('Granite sand')).toBe(false);
+    // The binder rule vetoes only the unit itself: a mortar entry for a unit beside a binder stands.
+    const mortar: Matcher = { match: async () => [{ code: '04.008', score: 0.9 }] };
+    const klebe = [{ elementId: 1, materialName: 'Sandlime blocks Klebemörtel', quantities: { kg: 1 } }];
+    expect((await matchMaterials(klebe, dataset, { matcher: mortar })).assignments.get('Sandlime blocks Klebemörtel')).toEqual({ code: '04.008' });
   });
 
   it('reads MDF as MDF beside a wood word anywhere, not Brettschichtholz', async () => {
     const mdf = ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz', 'MDF Platte Holz', 'Wood board MDF', 'Panneau de fibres à densité moyenne (MDF), colle UF'];
     expect(await assigned(mdf)).toEqual(all(mdf, '07.012'));
-    // The phrase still says wood: negating wood leaves the name unclear, as on main.
+    // Negating the wood the name also affirms leaves it unclear, as on main.
     const negated = ['Wood MDF ohne Holz', 'bois MDF without wood', 'MDF wood sans bois', 'Wood MDF without timber'];
     expect(await assigned(negated)).toEqual(all(negated, null));
     // Another material beside MDF leaves it undecided.

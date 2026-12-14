@@ -13,10 +13,10 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { hintedGroups } from './hints.js';
-import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
+import { expandSynonyms, headedBy, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
-import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
+import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
+import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
 export interface MatchQuery {
@@ -116,33 +116,46 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
   return false;
 }
 
-/** A binder word, or a compound it heads or starts (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
-const BINDER = new RegExp(`^(?:\\p{L}*(?:${BINDERS.join('|')})(?:s|es|e|n)?|(?:${BINDERS.join('|')})bett)$`, 'u');
+/** A binder word, or a compound it heads or a bed of it (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
+const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b) || t === `${b}bett`);
+
+const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
+
+/** The entry one word names outright, by itself or a synonym; memoised, since the same qualifiers recur. */
+function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined {
+  let byWord = outrightByWord.get(dataset);
+  if (!byWord) outrightByWord.set(dataset, (byWord = new Map()));
+  if (!byWord.has(word)) {
+    const [best] = lexicalMatch({ name: word }, dataset, 1);
+    byWord.set(word, best && best.score >= WEIGHTS.synonym ? best : undefined);
+  }
+  return byWord.get(word);
+}
 
 /**
- * Whether the name leaves its best entry undecided. A masonry unit (KBOB
- * group 02, or a unit or stone key) beside a binder may mean the mortar
- * (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A decisive key
+ * Whether the name leaves its best entry undecided. A unit entry (KBOB's
+ * masonry, or what a unit or stone key names) beside a binder may mean the
+ * mortar (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A decisive key
  * decides only when the rest of the name names no other material outright
  * (not `Sand lime brick Steinwolle`, `MDF Sand` or `Sandlime blocks Platte`).
  */
 function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
   const words = tokens(name);
-  const { concepts } = expandSynonyms(name);
-  const named = (keys: ReadonlySet<string>) => concepts.filter((c) => keys.has(c.words.join(' ')));
-  if ((named(UNIT_KEYS).length > 0 || e.material.code.startsWith('02.')) && words.some((t) => BINDER.test(t))) return true;
-  const units = named(DECISIVE_KEYS);
+  const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
+  // Only the unit itself: another matcher's mortar entry for `Sandlime blocks Klebemörtel` stands.
+  const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => UNIT_KEYS.has(c.key) && keysNamed([c], e.nameTokens) > 0);
+  if (unit && words.some(isBinder)) return true;
   if (units.length === 0) return false;
   // The words neither the unit key nor the entry names (`kalk` is part of Kalksandstein).
   const unitWords = new Set(units.flatMap((c) => c.words));
-  const families = units.map((c) => PHRASE_FAMILY[c.words.join(' ')]).filter((f) => f !== undefined);
+  const families = units.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
   // A word of the key's family is no other material either (`holz` beside MDF).
-  const ofFamily = (w: string) => expandSynonyms(w).concepts.some((c) => c.shared !== undefined && families.includes(c.shared));
+  const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => c.shared !== undefined && families.includes(c.shared));
   const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)) && !ofFamily(w));
   // Each word on its own, outright, by a whole word or a synonym: `plate` only resembles `plat` (Flachglas, verre plat).
   return rest.some((w) => {
-    const [other] = lexicalMatch({ name: w }, dataset, 1);
-    return other !== undefined && other.score >= Math.max(minScore, WEIGHTS.synonym) && other.code !== e.material.code;
+    const other = outright(w, dataset);
+    return other !== undefined && other.score >= minScore && other.code !== e.material.code;
   });
 }
 
@@ -185,11 +198,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const expanded = expandSynonyms(cleaned);
   // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
   // so the other words cannot pick a product (`Granite façade`). Other matchers may still know better.
-  const families = expanded.concepts.flatMap((c) => (c.terms.length === 0 ? [NO_ENTRY_FAMILY[c.words.join(' ')]] : []));
-  const ofFamilies = (e: Indexed) => families.every((f) => e.nameTokens.some((t) => t.includes(f)));
+  const families = expanded.concepts.flatMap((c) => (c.terms.length === 0 ? [NO_ENTRY_FAMILY[c.key]] : []));
+  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens));
   // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF.
-  const subsumed = new Set(expanded.concepts.map((c) => PHRASE_FAMILY[c.words.join(' ')]));
-  const synonyms = { ...expanded, concepts: expanded.concepts.filter((c) => c.terms.length > 0 && !(c.shared !== undefined && subsumed.has(c.shared))) };
+  const subsumed = new Set(expanded.concepts.map((c) => PHRASE_FAMILY[c.key]));
+  const kept = (c: SynonymConcept) => c.terms.length > 0 && !(c.shared !== undefined && subsumed.has(c.shared));
+  const synonyms = { ...expanded, concepts: expanded.concepts.filter(kept) };
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);

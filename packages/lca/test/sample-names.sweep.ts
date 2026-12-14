@@ -13,7 +13,8 @@
 
 import type { LcaDataset, matchMaterials } from '../src/index.js';
 
-const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
+const SAND_LIME_STEMS = ['Sand lime', 'Sandlime', 'Calcium silicate'];
+const STEMS = ['Granite', 'Natural stone', ...SAND_LIME_STEMS, 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
 const MODIFIERS = [
   'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar', 'blocks mortar bed', 'brick render', 'blocks adhesive', 'brick plaster', 'brick Mörtel', 'brick mortier', 'stone mortar', 'brick wall', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade', 'masonrywork', 'MDF board', 'MDFplatte', 'MDF ohne Holz', 'Holzfenster',
   'Platte', 'Fassade', 'Kalk', 'Stein', 'Mauerwerk', 'Mauerstein', 'Stahl', 'Beton', 'Holz', 'Glas', 'Sand', 'Kies', 'Mörtel', 'Putz', 'Fliesen', 'Bodenbelag', 'Pflaster', 'Dach', 'Wand', 'Arbeitsplatte', 'Gipskarton', 'Dämmung', 'Splitt', 'Schotter', 'Fenster', 'Tür', 'Rahmen', 'Spanplatte', 'Faserplatte', 'ohne Mörtel',
@@ -34,7 +35,7 @@ const ASTRA_WORDS = ['white', 'façade', 'fibre', 'Wand', 'Platte', 'mur', 'rev�
 function astraNames(): string[] {
   const mods = [...new Set(ASTRA_MODIFIERS)];
   const out = [...ASTRA_EXTRA, ...STEMS.flatMap((s) => mods.map((m) => `${s} ${m}`)), ...STEMS.flatMap((s) => mods.map((m) => `${m} ${s}`))];
-  for (const s of STEMS.slice(2, 5)) {
+  for (const s of SAND_LIME_STEMS) {
     for (const unit of ['brick', 'blocks', 'masonry', 'stone']) {
       for (const m of mods) out.push(`${s} ${unit} ${m}`, `${s} ${m} ${unit}`, `${m} ${s} ${unit}`);
       for (const binder of ASTRA_BINDERS) for (const word of ASTRA_WORDS) out.push(`${s} ${unit} ${binder} ${word}`);

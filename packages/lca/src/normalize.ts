@@ -10,7 +10,7 @@
 
 import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, trimEndWhile } from './clean.js';
 import { affirmed, GENERIC, NEGATION, spaced, tokens } from './words.js';
-import { ALSO_EXCLUDES, cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, PHRASE_FAMILY, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
+import { ALSO_EXCLUDES, cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -106,7 +106,7 @@ function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], a
 }
 
 /** Whether `t` is `w` or a compound headed by it, inflected too (`Kunststoffdichtungsbahnen`), not one it starts (`Stahlbeton`). */
-function headedBy(t: string, w: string): boolean {
+export function headedBy(t: string, w: string): boolean {
   if (t === w) return true;
   const at = t.lastIndexOf(w);
   return w.length >= MIN_CONTAINED && at >= 0 && INFLECTIONS.has(t.slice(at + w.length));
@@ -202,11 +202,10 @@ function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReadi
   const spare = self ? () => new Set<string>() : () => affirmedBy(texts, () => false);
   const { terms, spared } = withSynonyms(excluded.filter((w) => !headed(w)), synonyms, spare);
   // A spared term or family is affirmed and negated at once: `Timber without wood`, `Rigips ohne Gipsplatte`.
-  // So is a key whose every term, or whose family, the negation rules out: `Edelstahl ohne Blech`, `Wood MDF ohne Holz`.
+  // So is a key whose every term the negation rules out: `Edelstahl ohne Blech` leaves no stainless steel.
   const excludedWords = terms.map((x) => x.split(' '));
   const ruledOut = (term: readonly string[]) => excludedWords.some((x) => x.every((w) => term.some((t) => t === w || within(t, w))));
-  const empties = (k: (typeof SYNONYM_KEYS)[number]) => (k.concept.terms.length > 0 && k.concept.terms.every(ruledOut)) || (k.phraseFamily !== undefined && terms.includes(k.phraseFamily));
-  const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some(empties));
+  const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some(({ concept: c }) => c.terms.length > 0 && c.terms.every(ruledOut)));
   return { excluded: terms, swallowed, unclear: unclear || contradicts || spared || emptied };
 }
 
@@ -301,7 +300,8 @@ export interface SynonymConcept {
   terms: readonly string[][];
   /** The family word every alternative of several contains (`holz` for `wood`), which also covers the concept. */
   shared?: string;
-  /** The key's own words (`beton`), which name the concept too. */
+  /** The key, and its own words (`beton`), which name the concept too. */
+  key: string;
   words: readonly string[];
 }
 
@@ -334,10 +334,10 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
       all,
       /** The key when it is one word, which must head a negated compound to count there. */
       word: words.includes(' ') ? undefined : words,
-      concept: { terms, shared, words: tokens(key) },
+      concept: { terms, shared, key, words: tokens(key) },
       /** What a negation of the key rules out. */
       excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
-      family: FAMILY[key], phraseFamily: PHRASE_FAMILY[key],
+      family: FAMILY[key],
       affirms,
       implies: IMPLIES[key] ?? [],
     };

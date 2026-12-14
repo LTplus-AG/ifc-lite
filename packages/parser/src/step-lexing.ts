@@ -139,6 +139,11 @@ export function isKeywordLeadByte(b: number): boolean {
   return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
 }
 
+// Whether `b` may continue an entity keyword: [A-Za-z0-9_].
+export function isKeywordByte(b: number): boolean {
+  return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b === 0x5f;
+}
+
 // The upper-case form of keyword byte `b`. Precondition: `b` is a keyword
 // byte, [A-Za-z0-9_], which every caller's token loop has already checked. Of
 // those only a-z is at or above 0x61, so one compare folds case; any other

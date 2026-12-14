@@ -4,6 +4,7 @@
 
 /**
  * Where one STEP record ends, and whether a given `;` is its own (#4179).
+ * Also where its argument list opens (`findArgumentListOpen`, #13685).
  *
  * The TypeScript half of the rule argued in `close_step_record` in
  * rust/core/src/parser/lexical.rs. Rust is the source of truth
@@ -14,7 +15,7 @@
  * worker cannot import at runtime.
  */
 
-import { opensComment, skipComment, skipStringLiteral, skipTrivia } from './step-lexing.js';
+import { isKeywordByte, isKeywordLeadByte, opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
 
 const QUOTE = 0x27; // '\''
 const LPAREN = 0x28; // '('
@@ -23,6 +24,7 @@ const EQUALS = 0x3D; // '='
 const COMMA = 0x2C; // ','
 const SEMICOLON = 0x3B; // ';'
 const HASH = 0x23; // '#'
+const SLASH = 0x2F; // '/'
 const LF = 0x0A;
 const CR = 0x0D;
 
@@ -202,4 +204,42 @@ export function semicolonClosesRecord(
   if (close <= 0) return false;
   const after = skipTrivia(buf, close, buf.length);
   return !after.stop && after.next === semi;
+}
+
+/**
+ * The `(` opening the argument list of the `#id = TYPE (` record in
+ * `[start, end)`, or -1 when there is none.
+ *
+ * Comments are trivia wherever whitespace may go, so the first `(` byte is
+ * not always the opener: in `#8 /* ( *\/ = IFCWALL(` it is inside a comment,
+ * and every attribute read from it lands on the wrong slot (#13685). A head
+ * holds no string literal, so only a `/` before the first `(` can hide one.
+ * Nearly every record has none, and for those the first `(` is the answer.
+ * This runs per record in the bulk scan, so they keep one tight loop and only
+ * a head with a `/` is read token by token.
+ */
+export function findArgumentListOpen(buffer: Uint8Array, start: number, end: number): number {
+  let pos = start;
+  let b = 0;
+  while (pos < end && (b = buffer[pos]) !== LPAREN && b !== SLASH) pos++;
+  if (pos >= end) return -1;
+  return b === LPAREN ? pos : readArgumentListOpen(buffer, start, end);
+}
+
+/** {@link findArgumentListOpen} for a head that may hold a comment. An unterminated one gives -1. */
+function readArgumentListOpen(buffer: Uint8Array, start: number, end: number): number {
+  let pos = skipGap(buffer, start, end);
+  if (pos < 0 || pos >= end || buffer[pos] !== HASH) return -1;
+  pos++;
+  const digitStart = pos;
+  while (pos < end && buffer[pos] >= 0x30 && buffer[pos] <= 0x39) pos++;
+  if (pos === digitStart) return -1;
+  pos = skipGap(buffer, pos, end);
+  if (pos < 0 || pos >= end || buffer[pos] !== EQUALS) return -1;
+  pos = skipGap(buffer, pos + 1, end);
+  if (pos < 0 || pos >= end || !isKeywordLeadByte(buffer[pos])) return -1;
+  pos++;
+  while (pos < end && isKeywordByte(buffer[pos])) pos++;
+  pos = skipGap(buffer, pos, end);
+  return pos >= 0 && pos < end && buffer[pos] === LPAREN ? pos : -1;
 }

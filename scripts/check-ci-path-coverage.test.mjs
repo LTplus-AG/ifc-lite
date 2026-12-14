@@ -1618,6 +1618,17 @@ test('#13321 readFilterGlobs derives prerequisite filter globs when measurement 
     .replace("&& (needs.opt.result == 'success' || needs.opt.result == 'skipped') && needs.changes.outputs.rust == 'true'", "&& needs.changes.outputs.rust == 'true' && needs.changes.outputs.docs != 'true'")
     .replace('    needs: [changes, build, opt]', '    needs: [changes, build]');
   assert.deepEqual(readFilterGlobs(excludedArm).perfGlobs, ['src/**', 'scripts/**', '.github/workflows/**', 'rust/**']);
+
+  // Prerequisites gated only via `!= 'true'` inverted through `needs.<dep>.result == 'skipped'` must still be derived.
+  const invertedSkip = andWithOpt
+    .replace("    if: needs.changes.outputs.frontend == 'true'", "    if: needs.changes.outputs.docs != 'true'")
+    .replace('    needs: [changes, build, opt]', '    needs: [changes, build]')
+    .replace(
+      "always() && needs.build.result == 'success' && (needs.opt.result == 'success' || needs.opt.result == 'skipped') && needs.changes.outputs.rust == 'true'",
+      "always() && (needs.build.result == 'skipped' || needs.changes.outputs.rust == 'true')",
+    );
+  assert.deepEqual(readFilterGlobs(invertedSkip).perfGlobs, ['docs/**', 'rust/**']);
+  assert.deepEqual(readFilterGlobs(invertedSkip.replace(" || needs.changes.outputs.rust == 'true'", '')).perfGlobs, ['docs/**']);
 });
 
 test('#13321 skipped changes producer does not fold constant outputs to true on PR', () => {

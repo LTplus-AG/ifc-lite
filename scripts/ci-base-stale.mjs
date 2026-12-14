@@ -50,7 +50,7 @@
 import { unionFilters } from './lib/changes-filters.mjs';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { jobBlockers, jobDeclarations } from './lib/workflow-job-condition.mjs';
-import { gatingFilters, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, referencedFilters, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
 import { evaluatePr } from './lib/base-stale-evaluate.mjs';
@@ -137,8 +137,11 @@ export function readFilterGlobs(workflowText) {
     const declarations = jobDeclarations(jobs, id);
     const blocker = jobBlockers(jobs, declarations, filters, gatingFilters)(id);
     if (!blocker || !blocker(() => false)) return ['**'];
-    const cand = [...new Set(Object.keys(declarations).filter((k) => declarations[k].needs)
-      .flatMap((k) => gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations) ?? []))];
+    const refs = new Set();
+    for (const k of Object.keys(declarations)) if (declarations[k].needs) {
+      gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations, (e) => referencedFilters(e, filters).forEach((n) => refs.add(n)));
+    }
+    const cand = [...refs];
     if (cand.length > 12) throw new Error(`too many filters on ${id} to derive inputs`);
     const gating = new Set();
     for (let mask = 0; mask < (1 << cand.length); mask += 1) {

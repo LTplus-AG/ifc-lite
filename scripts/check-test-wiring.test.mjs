@@ -298,7 +298,7 @@ test('reach follows CODE only — naming a file in a comment does not run it', (
  * The fixture above shares a symmetry with the bug: its comment names the file
  * UNQUOTED, and the reference scan only ever matched quoted tokens, so it was
  * green either side of the comment-blanking. This repo's comment convention is
- * BACKTICKS around filenames — `check-test-wiring.mjs`'s own header names
+ * BACKTICKS around filenames — lib/test-wiring-script-reach.mjs's comments name
  * `scripts/lib/server-bin-tag-read.mjs` that way — and a backtick is
  * a quote. One line of prose in any already-wired script would otherwise buy an
  * unwired gate a pass.

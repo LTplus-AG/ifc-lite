@@ -105,7 +105,7 @@ export interface RunState {
   attempt: number;
   status: RunStatus;
   jobs: JobState[];
-  /** Its job list could not be read in full: `jobs` is empty and stands for nothing (`hasUnreadableRun`). */
+  /** Its job list (or, with `runId` 0, its tip's run listing) could not be read in full: `jobs` is empty and stands for nothing (`hasUnreadableRun`). */
   unreadable?: true;
 }
 

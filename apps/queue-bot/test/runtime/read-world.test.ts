@@ -18,7 +18,7 @@ import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
 import { POLICY, POLICY_TEXT } from '../helpers.js';
-import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
+import { API, REPO, harness, sha, type FakeGitHub, type FakeResponse, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 let appKeyPem: string | undefined;
@@ -752,6 +752,48 @@ describe('readWorld', () => {
       return h;
     };
 
+    // #13701: GitHub can 502 on every retry; the run then reads as unreadable, and the tick still plans.
+    it.each([
+      ['fails', { status: 502, body: { message: 'Bad Gateway' } }],
+      ['gets no answer', new TypeError('fetch failed')],
+    ] as const)('reads a run as unreadable when its job page %s on every retry', async (_, response) => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, response);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs).toEqual([expect.objectContaining({ runId: 31, status: 'in_progress', jobs: [], unreadable: true })]);
+    });
+
+    /** Two testing tips; tip1's run listing answers `failure`, tip2's lists one green run. */
+    const failTip1Listing = (failure: FakeResponse) => {
+      const h = harness();
+      const memory = testingBatch(2);
+      scriptRepo(h.gh, { queueRefs: memory.batches.map((b) => ({ name: b.ref, sha: b.refSha ?? '' })) });
+      h.gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) =>
+        new URL(req.url).searchParams.get('head_sha') === sha('tip1')
+          ? failure
+          : { status: 200, body: { workflow_runs: [{ id: 32, head_sha: sha('tip2'), head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed' }] } });
+      serveJobs(h.gh, greens(2), 2, `${API}/actions/runs/32/attempts/1/jobs`);
+      return { ...h, read: () => readWorld({ client: h.client, repo: REPO, memory, now: NOW, cursor: CURSOR }) };
+    };
+
+    it.each([500, 502])('marks a tip unreadable when its run listing answers %i on every retry, and still reads the next tip (#13701)', async (status) => {
+      const r = await failTip1Listing({ status, body: { message: 'Server Error' } }).read();
+      expect(r.world.runs.map((run) => [run.runId, run.headSha, run.unreadable === true])).toEqual([[0, sha('tip1'), true], [32, sha('tip2'), false]]);
+      expect(evaluateRuns(sha('tip1'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+    });
+
+    it('still aborts on a 403 or a rate limit on the run listing (#13701)', async () => {
+      await expect(failTip1Listing({ status: 403, body: { message: 'Resource not accessible by integration' } }).read()).rejects.toBeInstanceOf(GitHubApiError);
+      const limited = failTip1Listing({ status: 429, headers: { 'retry-after': '3600' }, body: { message: 'slow down' } });
+      await expect(limited.read()).rejects.toBeInstanceOf(RateLimitError);
+    });
+
+    it('still aborts on an error that is not GitHub being unavailable (#13701)', async () => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, { status: 403, body: { message: 'Resource not accessible by integration' } });
+      await expect(readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR })).rejects.toThrow(/403|not accessible/);
+    });
+
     // Production batch b-0948 (run 49275032567, attempt 2): GitHub answered 502 at per_page=100 and 200 at 30.
     it('reads every page of an 88-job attempt, so a red required job on the last page fails the batch', async () => {
       const { gh, client } = setup();
@@ -817,11 +859,14 @@ describe('readWorld', () => {
       gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
       const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
       // Run 31 is read in full, and its red job's log still fits: upper tips' pages stop short of the log reads.
-      // Run 32 is cut short (unreadable, pending) and the tips past it are not listed.
+      // Run 32 is cut short (unreadable, pending) and the tips past it are not listed: unreadable too (#13708 review).
       expect(r.world.runs.map((run) => [run.runId, run.unreadable === true, run.jobs.length])).toEqual([
         [31, false, FULL],
         [32, true, 0],
+        [0, true, 0],
+        [0, true, 0],
       ]);
+      expect(evaluateRuns(sha('tip3'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
       expect(r.world.runs[0].jobs[0].logExcerpt).toBe('boom');
       expect(evaluateRuns(sha('tip2'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
       // The switches are still read, and the action reserve is left.

@@ -752,6 +752,36 @@ describe('readWorld', () => {
       return h;
     };
 
+    // #13701: GitHub can 502 on every retry; the run then reads as unreadable, and the tick still plans.
+    it.each([
+      ['fails', { status: 502, body: { message: 'Bad Gateway' } }],
+      ['gets no answer', new TypeError('fetch failed')],
+    ] as const)('reads a run as unreadable when its job page %s on every retry', async (_, response) => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, response);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs).toEqual([expect.objectContaining({ runId: 31, status: 'in_progress', jobs: [], unreadable: true })]);
+    });
+
+    it('skips a tip whose run listing fails on every retry and still reads the next tip (#13701)', async () => {
+      const { gh, client } = harness();
+      const memory = testingBatch(2);
+      scriptRepo(gh, { queueRefs: memory.batches.map((b) => ({ name: b.ref, sha: b.refSha ?? '' })) });
+      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) =>
+        new URL(req.url).searchParams.get('head_sha') === sha('tip1')
+          ? { status: 502, body: { message: 'Bad Gateway' } }
+          : { status: 200, body: { workflow_runs: [{ id: 32, head_sha: sha('tip2'), head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed' }] } });
+      serveJobs(gh, greens(2), 2, `${API}/actions/runs/32/attempts/1/jobs`);
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      expect(r.world.runs.map((run) => run.runId)).toEqual([32]);
+    });
+
+    it('still aborts on an error that is not GitHub being unavailable (#13701)', async () => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, { status: 403, body: { message: 'Resource not accessible by integration' } });
+      await expect(readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR })).rejects.toThrow(/403|not accessible/);
+    });
+
     // Production batch b-0948 (run 49275032567, attempt 2): GitHub answered 502 at per_page=100 and 200 at 30.
     it('reads every page of an 88-job attempt, so a red required job on the last page fails the batch', async () => {
       const { gh, client } = setup();

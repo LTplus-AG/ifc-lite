@@ -60,7 +60,7 @@ describe('readElementVolumes (#13356)', () => {
     assert.ok(decodes <= 2, `the association was decoded ${decodes} times for ${n} walls`);
     // Same shares as reading without a view, which decodes it per wall.
     decodes = 0;
-    assert.deepEqual(unedited((s, id, view) => extractMaterialVolumes(s, id, view)), linear);
+    assert.deepEqual(unedited((s, id) => extractMaterialVolumes(s, id, null)), linear);
     assert.ok(decodes >= n);
   });
 });

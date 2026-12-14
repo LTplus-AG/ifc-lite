@@ -63,8 +63,8 @@ export function collectShares(
     const ids = sharedEffectivePhysicalEntityIds(model.store, model.view, mutationVersion);
     // The parser caches shared relationships per view and never for a null one, so
     // an unedited model would decode a shared material or type once per element.
-    // One empty view for the pass keeps the default reader linear.
-    const readView = model.view ?? (read === readElementVolumes ? new MutablePropertyView(null, model.modelId) : null);
+    // One empty view for the pass keeps the read linear and changes no result.
+    const readView = model.view ?? new MutablePropertyView(null, model.modelId);
     const volumes = Array.from(ids, (id) => read(model.store, id, readView));
     const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, model.modelId, id));
     for (const share of shares) out.push(share);

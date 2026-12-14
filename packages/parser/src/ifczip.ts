@@ -83,10 +83,13 @@ function isModelEntry(name: string): boolean {
  */
 const MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
 
-/** DEFLATE cannot expand input by more than about 1032:1, so a declared size
- *  beyond that ratio is forged and must not size the output allocation. */
+/** DEFLATE cannot expand input by more than about 1032:1 (STORE is 1:1), so a
+ *  declared size beyond that is forged and must not size the output buffer. */
 const MAX_DEFLATE_RATIO = 1032;
 const DEFLATE_RATIO_SLACK_BYTES = 1024;
+/** JSZip compression identifiers (the ZIP method field as a 2-byte string). */
+const STORE_MAGIC = '\x00\x00';
+const DEFLATE_MAGIC = '\x08\x00';
 
 /**
  * If `buffer` is a zip container, unwrap it and return the bytes of the
@@ -221,23 +224,16 @@ interface ZipUint8Stream {
 /** Inflate directly into one metadata-sized buffer. Falsified metadata can
  * only make extraction fail; it cannot grow the allocation or retain chunks. */
 function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+  const fail = (detail: string) =>
+    new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`);
   const declaredSize = declaredUncompressedSize(entry);
-  if (declaredSize === undefined) {
-    return Promise.reject(new ZipEntryLimitError(
-      `This .ifcZIP archive's entry "${entry.name}" has no trustworthy uncompressed size.`,
-    ));
-  }
+  if (declaredSize === undefined) return Promise.reject(fail('has no trustworthy uncompressed size'));
   if (declaredSize > limit) {
-    return Promise.reject(new ZipEntryLimitError(
-      `This .ifcZIP archive's extracted entry "${entry.name}" exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit.`,
-    ));
+    return Promise.reject(fail(`exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit`));
   }
-  const compressedSize = (entry as unknown as { _data?: { compressedSize?: number } })._data?.compressedSize;
-  if (typeof compressedSize !== 'number' ||
-      declaredSize > compressedSize * MAX_DEFLATE_RATIO + DEFLATE_RATIO_SLACK_BYTES) {
-    return Promise.reject(new ZipEntryLimitError(
-      `This .ifcZIP archive's entry "${entry.name}" declares an uncompressed size its compressed data cannot produce.`,
-    ));
+  const producible = maxProducibleSize(entry);
+  if (producible === undefined || declaredSize > producible) {
+    return Promise.reject(fail('declares an uncompressed size its compressed data cannot produce'));
   }
 
   return new Promise((resolve, reject) => {
@@ -255,9 +251,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       if (next > output.byteLength) {
         settled = true;
         stream.pause();
-        reject(new ZipEntryLimitError(
-          `This .ifcZIP archive's extracted entry "${entry.name}" exceeds its declared uncompressed size.`,
-        ));
+        reject(fail('exceeds its declared uncompressed size'));
         return;
       }
       output.set(chunk, offset);
@@ -268,9 +262,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       if (settled) return;
       settled = true;
       if (offset !== output.byteLength) {
-        reject(new ZipEntryLimitError(
-          `This .ifcZIP archive's extracted entry "${entry.name}" is ${offset} bytes, not its declared ${output.byteLength} bytes.`,
-        ));
+        reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`));
         return;
       }
       resolve(output);
@@ -279,14 +271,36 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
   });
 }
 
-/** JSZip's central-directory uncompressed size — internal field, so accept it
- * only when it is a usable allocation bound. */
+/** JSZip's internal per-entry metadata (`CompressedObject`); not declared in
+ * its public types, so every field is validated before use. */
+function zipEntryData(entry: JSZip.JSZipObject): {
+  compressedSize?: number;
+  uncompressedSize?: number;
+  compression?: { magic?: string };
+} | undefined {
+  return (entry as unknown as { _data?: ReturnType<typeof zipEntryData> })._data;
+}
+
+function asSize(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Central-directory uncompressed size, only when it is a usable allocation bound. */
 function declaredUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
-  const size = (entry as unknown as { _data?: { uncompressedSize?: number } })._data
-    ?.uncompressedSize;
-  return typeof size === 'number' && Number.isSafeInteger(size) && size >= 0
-    ? size
-    : undefined;
+  return asSize(zipEntryData(entry)?.uncompressedSize);
+}
+
+/** Largest output the entry's compressed bytes can produce: STORE is 1:1,
+ * DEFLATE is capped by its maximum ratio, anything else is unknown. */
+function maxProducibleSize(entry: JSZip.JSZipObject): number | undefined {
+  const data = zipEntryData(entry);
+  const compressed = asSize(data?.compressedSize);
+  if (compressed === undefined) return undefined;
+  switch (data?.compression?.magic) {
+    case STORE_MAGIC: return compressed;
+    case DEFLATE_MAGIC: return compressed * MAX_DEFLATE_RATIO + DEFLATE_RATIO_SLACK_BYTES;
+    default: return undefined;
+  }
 }
 
 /** Open the archive, locate the SINGLE model entry, and run the zip-bomb
@@ -324,12 +338,7 @@ async function openZipModelEntry(
   const entry = candidates[0];
   // Zip-bomb guard from the central-directory metadata, before decompressing.
   const uncompressedSize = declaredUncompressedSize(entry);
-  if (uncompressedSize === undefined) {
-    throw new Error(
-      `This .ifcZIP archive's model entry "${entry.name}" has no trustworthy uncompressed size — refusing to decompress.`,
-    );
-  }
-  if (uncompressedSize > maxUncompressedBytes) {
+  if (uncompressedSize !== undefined && uncompressedSize > maxUncompressedBytes) {
     throw new Error(
       `This .ifcZIP archive's model entry "${entry.name}" declares an uncompressed ` +
       `size of ${(uncompressedSize / (1024 * 1024 * 1024)).toFixed(1)} GiB, over the ` +

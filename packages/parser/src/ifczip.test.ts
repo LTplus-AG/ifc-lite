@@ -180,13 +180,23 @@ describe('unwrapIfcZip', () => {
   it('keeps the 4 GiB generic ceiling and refuses sizes the compressed data cannot produce', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 512 * 1024 * 1024 + 1);
-    const error = await unwrapIfcZip(forged).then(() => undefined, (e: unknown) => e);
-    expect(String(error)).toMatch(/compressed data cannot produce/);
-    expect(String(error)).not.toMatch(/GiB limit/);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
   });
 
-  it('rejects a model shorter than its declared size', async () => {
+  it('bounds a deflated entry by the maximum DEFLATE ratio before allocating', async () => {
+    const zip = await makeDeflatedZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeCentralUncompressedSize(zip, 64 * 1024 * 1024);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
+  });
+
+  it('rejects a stored model whose declared size differs from its stored bytes', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeCentralUncompressedSize(zip, STEP_HEADER.length + 10);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
+  });
+
+  it('rejects a deflated model shorter than its declared size', async () => {
+    const zip = await makeDeflatedZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, STEP_HEADER.length + 10);
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|size mismatch/);
   });

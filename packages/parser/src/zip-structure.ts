@@ -79,7 +79,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
 
   // The optional central-directory digital signature is bounded by the same
   // byte budget and does not represent another materialized archive entry.
-  if (cursor < directoryEnd && cursor + 6 <= directoryEnd &&
+  if (cursor + 6 <= directoryEnd &&
       view.getUint32(cursor, true) === CENTRAL_DIRECTORY_SIGNATURE) {
     cursor += 6 + view.getUint16(cursor + 4, true);
   }

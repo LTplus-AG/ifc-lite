@@ -1,9 +1,8 @@
 --- a/packages/renderer/src/scene-replay-host.ts
 +++ b/packages/renderer/src/scene-replay-host.ts
-@@ -46,5 +46,5 @@
-  * (a custom adapter), so the public entry still reaches its no-device / no-pipeline checks.
-  */
- export function readSceneReplayEpoch(scene: object): number | undefined {
--  return getSceneReplayHost(scene).replayEpoch;
-+  return replayHosts.get(scene)?.replayEpoch;
+@@ -40,4 +40,4 @@
+ /** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */
+ export function sceneReplayHost<T extends object>(scene: T): (T & SceneReplayHost) | undefined {
+-  if (!isSceneReplayHost(scene)) throw new TypeError('replayReleasedGeometry requires a Scene'); return scene;
++  return isSceneReplayHost(scene) ? scene : undefined;
  }

@@ -9,6 +9,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
 import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
@@ -230,32 +233,114 @@ describe('Renderer zero escape hatches replay contract (#13378)', () => {
 
   it('keeps reporting unavailable for a custom SceneContents adapter without a device or pipeline', async () => {
     const h = makeReplayHarness();
-    // A host-supplied adapter scene: not built by `new Scene()`, so it carries no replay epoch.
+    // A host-supplied adapter scene: not built by `new Scene()`, so it carries no replay state.
     const adapterScene = {} as ReturnType<Renderer['getScene']>;
-    async function* replayBatches(): AsyncIterable<readonly MeshData[]> {
-      yield [triangleMesh(24)];
-    }
-
-    const noDevice = await replayReleasedGeometry(
-      {
-        getScene: () => adapterScene,
-        getGPUDevice: () => null,
-        getPipeline: () => h.pipeline,
-        requestRender: () => { /* no-op */ },
-      },
-      replayBatches(),
-    );
+    const noDevice = await replayReleasedGeometry(adapterRenderer(adapterScene, null, h.pipeline), meshBatches([triangleMesh(24)]));
     assert.deepEqual(noDevice, { status: 'unavailable', reason: 'no-device' });
-
-    const noPipeline = await replayReleasedGeometry(
-      {
-        getScene: () => adapterScene,
-        getGPUDevice: () => h.device,
-        getPipeline: () => null,
-        requestRender: () => { /* no-op */ },
-      },
-      replayBatches(),
-    );
+    const noPipeline = await replayReleasedGeometry(adapterRenderer(adapterScene, h.device, null), meshBatches([triangleMesh(24)]));
     assert.deepEqual(noPipeline, { status: 'unavailable', reason: 'no-pipeline' });
+  });
+});
+
+/** An adapter scene implementing just the streaming calls replay makes, with no replay state of its own. */
+function streamingAdapter() {
+  const calls: string[] = [];
+  let ephemeral = false;
+  const scene = {
+    setEphemeralStreamingMode(on: boolean) { calls.push(`ephemeral:${on}`); ephemeral = on; },
+    isEphemeralStreaming: () => ephemeral,
+    finalizeStreamingAsync: async () => { calls.push('finalize'); ephemeral = false; },
+    appendToBatches() { calls.push('append'); },
+  } as Partial<ReturnType<Renderer['getScene']>> as ReturnType<Renderer['getScene']>;
+  return { scene, calls };
+}
+
+function adapterRenderer(scene: ReturnType<Renderer['getScene']>, device: GPUDevice | null, pipeline: ReturnType<Renderer['getPipeline']>) {
+  return { getScene: () => scene, getGPUDevice: () => device, getPipeline: () => pipeline, requestRender: () => { /* no-op */ } };
+}
+
+async function* meshBatches(...batches: readonly MeshData[][]): AsyncIterable<readonly MeshData[]> {
+  for (const batch of batches) yield batch;
+}
+
+// Every row matches what `origin/main` (the former `as unknown as` cast) returns for the same call.
+describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\'s own Scene (#13378)', () => {
+  it('replays into a transparent Proxy over a real Scene', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(30)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const proxied = new Proxy(h.renderer.getScene(), {});
+    const result = await replayReleasedGeometry(adapterRenderer(proxied, h.device, h.pipeline), meshBatches([triangleMesh(31)]));
+    assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+    assert.equal(h.scene.getBatchedMeshes().length, 1);
+    assert.ok(h.scene.getEntityBoundingBox(31) !== null);
+  });
+
+  it('replays into a real Scene from a separately loaded copy of the renderer package', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(32)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    // A second, independently loaded module graph (host app + plugin bundling their own copy).
+    const packageRoot = fileURLToPath(new URL('..', import.meta.url));
+    const copyRoot = mkdtempSync(join(packageRoot, '.replay-copy-'));
+    try {
+      cpSync(fileURLToPath(new URL('.', import.meta.url)), join(copyRoot, 'src'), {
+        recursive: true,
+        filter: (source) => !source.endsWith('.test.ts'),
+      });
+      const copy: typeof import('./released-geometry-replay-lazy.js') = await import(
+        pathToFileURL(join(copyRoot, 'src', 'released-geometry-replay-lazy.ts')).href
+      );
+      assert.notEqual(copy.replayReleasedGeometry, replayReleasedGeometry);
+      const result = await copy.replayReleasedGeometry(adapterRenderer(h.renderer.getScene(), h.device, h.pipeline), meshBatches([triangleMesh(33)]));
+      assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+      assert.equal(h.scene.getBatchedMeshes().length, 1);
+      assert.ok(h.scene.getEntityBoundingBox(33) !== null);
+    } finally {
+      rmSync(copyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('reports cancelled for an adapter scene when the signal is already aborted', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await replayReleasedGeometry(adapterRenderer(scene, h.device, h.pipeline), meshBatches([triangleMesh(34)]), { signal: controller.signal });
+    assert.deepEqual(result, { status: 'cancelled', batches: 0, meshes: 0 });
+    assert.deepEqual(calls, []);
+  });
+
+  it('reports superseded for an adapter scene when isCurrent() is false', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    const result = await replayReleasedGeometry(adapterRenderer(scene, h.device, h.pipeline), meshBatches([triangleMesh(35)]), { isCurrent: () => false });
+    assert.deepEqual(result, { status: 'superseded', batches: 0, meshes: 0 });
+    assert.deepEqual(calls, []);
+  });
+
+  it('completes an adapter scene replay with an empty iterable or only empty batches', async () => {
+    const h = makeReplayHarness();
+    const none = streamingAdapter();
+    const empty = await replayReleasedGeometry(adapterRenderer(none.scene, h.device, h.pipeline), meshBatches());
+    assert.deepEqual(empty, { status: 'complete', batches: 0, meshes: 0 });
+    assert.deepEqual(none.calls, ['ephemeral:true', 'finalize']);
+
+    const blank = streamingAdapter();
+    const emptyBatch = await replayReleasedGeometry(adapterRenderer(blank.scene, h.device, h.pipeline), meshBatches([]));
+    assert.deepEqual(emptyBatch, { status: 'complete', batches: 0, meshes: 0 });
+    assert.deepEqual(blank.calls, ['ephemeral:true', 'finalize']);
+  });
+
+  it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    await assert.rejects(
+      replayReleasedGeometry(adapterRenderer(scene, h.device, h.pipeline), meshBatches([triangleMesh(36)])),
+      TypeError,
+    );
+    assert.equal(calls.includes('append'), false);
   });
 });

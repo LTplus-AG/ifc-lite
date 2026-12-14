@@ -10,7 +10,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
-import { readSceneReplayEpoch } from './scene-replay-host.js';
+import { sceneReplayHost } from './scene-replay-host.js';
 import type { ReleasedGeometryReplayOptions, ReleasedGeometryReplayResult } from './released-geometry-replay.js';
 
 /**
@@ -22,6 +22,6 @@ export async function replayReleasedGeometry(
   batches: AsyncIterable<readonly MeshData[]>,
   options: ReleasedGeometryReplayOptions = {},
 ): Promise<ReleasedGeometryReplayResult> {
-  const calledAt = readSceneReplayEpoch(renderer.getScene());
+  const calledAt = sceneReplayHost(renderer.getScene())?.replayEpoch;
   return (await import('./released-geometry-replay.js')).replayReleasedGeometry(renderer, batches, options, calledAt);
 }

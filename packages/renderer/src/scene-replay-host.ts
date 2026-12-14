@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Package-internal host registry for `replayReleasedGeometry` (#10264).
+ * Typed view of the scene state `replayReleasedGeometry` (#10264) works on, without `as unknown as`.
  *
- * Keeps `SceneContents` (the public return type of `renderer.getScene()`) free
- * of internal fragment arrays and bounds maps while giving the lazy and eager
- * replay modules typed access to real `Scene` instances without `as unknown as`
- * casts.
+ * `SceneContents` (what `renderer.getScene()` publishes) stays free of the internal fragment arrays
+ * and bounds maps. Replay reads them structurally from the scene object itself, exactly as the
+ * former cast did: there is no registry, so a real `Scene` from another loaded copy of this package,
+ * or a transparent `Proxy` over one, still qualifies. A custom adapter that lacks them gets
+ * `undefined`, and replay then takes the same path it always took for such a scene.
  */
 
 import type { destroyGpuResources } from './scene-geometry.js';
@@ -25,26 +26,18 @@ export interface SceneReplayHost {
   modelTranslations: { releasedEntities: Map<number, Map<number, BoundingBox>> };
 }
 
-const replayHosts = new WeakMap<object, SceneReplayHost>();
-
-/** Register a `Scene`'s internal replay host handle at construction time. */
-export function registerSceneReplayHost(scene: object, host: SceneReplayHost): void {
-  replayHosts.set(scene, host);
+/** Whether `scene` carries `Scene`'s replay state (checked on the object itself, so wrappers and package copies pass). */
+export function isSceneReplayHost<T extends object>(scene: T): scene is T & SceneReplayHost {
+  if (!('replayEpoch' in scene) || typeof scene.replayEpoch !== 'number') return false;
+  if (!('streamingFragments' in scene) || !Array.isArray(scene.streamingFragments)) return false;
+  if (!('batchedMeshes' in scene) || !Array.isArray(scene.batchedMeshes)) return false;
+  if (!('boundingBoxes' in scene) || typeof scene.boundingBoxes !== 'object' || scene.boundingBoxes === null) return false;
+  if (!('modelTranslations' in scene)) return false;
+  const translations = scene.modelTranslations;
+  return typeof translations === 'object' && translations !== null && 'releasedEntities' in translations;
 }
 
-/** Resolve the internal replay host handle registered for a real `Scene`. */
-export function getSceneReplayHost(scene: object): SceneReplayHost {
-  const host = replayHosts.get(scene);
-  if (!host) {
-    throw new TypeError('replayReleasedGeometry requires a Scene instance created by @ifc-lite/renderer');
-  }
-  return host;
-}
-
-/**
- * Read a registered `Scene`'s current `replayEpoch`; `undefined` for any other `SceneContents`
- * (a custom adapter), so the public entry still reaches its no-device / no-pipeline checks.
- */
-export function readSceneReplayEpoch(scene: object): number | undefined {
-  return replayHosts.get(scene)?.replayEpoch;
+/** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */
+export function sceneReplayHost<T extends object>(scene: T): (T & SceneReplayHost) | undefined {
+  return isSceneReplayHost(scene) ? scene : undefined;
 }

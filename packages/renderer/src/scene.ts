@@ -7,7 +7,6 @@
  */
 
 import { unionEntityWorldBounds } from './released-entity-bounds.js';
-import { registerSceneReplayHost } from './scene-replay-host.js';
 import type { ReleasedMembershipHooks } from './released-template-membership.js';
 import { GeometryChangeSignal } from './geometry-change-signal.js';
 import { SceneTriangleCounts } from './triangle-counts.js';
@@ -180,9 +179,7 @@ export class Scene {
   constructor(
     readonly requestRenderAfterInstanceRecovery?: () => void,
     private readonly canPickSnapshot?: (withInstanced: boolean) => boolean,
-  ) {
-    registerSceneReplayHost(this, this);
-  }
+  ) {}
   bumpPickGeometryRevision(): void { this.pickGeometryRevision++; this.geometryChanges.changed(); }
   onGeometryChange(listener: () => void): () => void { return this.geometryChanges.subscribe(listener); }
   private triangleCountHost() { return { instances: this.instancedEntityMap, templates: this.instancedTemplates }; }

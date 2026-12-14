@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { LocalBackend } from '@/sdk/local-backend';
 import { useViewerStore } from '@/store';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
@@ -142,6 +143,29 @@ describe('LCA operations (#13356)', () => {
     await assert.rejects(run('lca.setColours', { shown: true }), /models changed/);
     assert.equal(useViewerStore.getState().lcaColoursShown, false);
     assert.equal(layer(), undefined);
+  });
+
+  it('refuses a write when any matched input changes before the commit, and writes nothing (Astra and Opus on e837ad9a7d)', async () => {
+    const models = () => useViewerStore.getState().models;
+    const a = models().get('a')!;
+    const b = { ...a, id: 'b', idOffset: 100 };
+    const set = (...entries: (typeof a)[]) => useViewerStore.setState({ models: new Map(entries.map((m) => [m.id, m])) });
+    const changes: [string, (typeof a)[], () => void][] = [
+      ['a new view', [a], () => useViewerStore.setState({ mutationViews: new Map([['a', new MutablePropertyView(null, 'a')]]) })],
+      ['an idOffset change', [a], () => set({ ...a, idOffset: 1 })],
+      ['a replaced store', [a], () => set({ ...a, ifcDataStore: { ...a.ifcDataStore! } })],
+      ['a mutationVersion bump', [a], () => useViewerStore.setState({ mutationVersion: 1 })],
+      ['an added model', [a], () => set(a, b)],
+      ['a removed model', [a, b], () => set(a)],
+      ['a reorder', [a, b], () => set(b, a)],
+    ];
+    for (const [change, start, apply] of changes) {
+      await seed();
+      set(...start);
+      beforeCommit(apply);
+      await assert.rejects(run('lca.setIndicator', { indicator: 'pe' }), /models changed/, change);
+      assert.equal(useViewerStore.getState().lcaIndicator, 'gwp', change);
+    }
   });
 
   it('writes after a visibility, collapse or rename change during the match and before the commit (#13657)', async () => {

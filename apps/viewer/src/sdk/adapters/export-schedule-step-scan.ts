@@ -113,7 +113,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
     const stmt = next.value;
     if (stmt.resynced) sawResync = true;
     if (stmt.kind !== 'entity') continue;
-    const { id, typeUpper, attrEnd, stoppedAtRecordHead, resynced } = stmt;
+    const { id, typeUpper, attrEnd, stoppedAtRecordHead } = stmt;
     if (isValidExpressId(id)) {
       maxId = Math.max(maxId, id);
       if (
@@ -121,7 +121,6 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
         && !sawResync
         && attrEnd >= 0
         && !stoppedAtRecordHead
-        && !resynced
       ) {
         ownerHistoryId ??= id;
       }

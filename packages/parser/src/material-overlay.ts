@@ -109,8 +109,12 @@ function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: nu
     }
   }
   const relevant = new Set(ids);
-  const unavailable = !sourceAvailable && (view.getEffectiveChanges?.().some(edit => relevant.has(edit.entityId))
-    ?? ids.some(id => view.isDeleted(id) || Boolean(view.getAttributeMutationsForEntity?.(id).length) || Boolean(view.getPositionalMutationsForEntity?.(id)?.size)));
+  // A live relationship id that resolves to no record is unreadable, not removed.
+  const resolved = new Set([...overlay.relationships].map(relation => relation.relationshipId));
+  const unavailable = sourceAvailable
+    ? ids.some(id => !resolved.has(id) && !view.isDeleted(id))
+    : (view.getEffectiveChanges?.().some(edit => relevant.has(edit.entityId))
+      ?? ids.some(id => view.isDeleted(id) || Boolean(view.getAttributeMutationsForEntity?.(id).length) || Boolean(view.getPositionalMutationsForEntity?.(id)?.size)));
   const data = { own, types, unavailable };
   if (cacheableView && revision !== undefined) {
     let model = edgesCache.get(store); if (!model) { model = new WeakMap(); edgesCache.set(store, model); }
@@ -131,6 +135,8 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
   // to a full inventory (-1), use the original graph path instead of scanning byType.
   const skipOverlay = view === SOURCE_ONLY_VIEW
     && selectionRelationshipCacheKey(store, view, 0, undefined, 0) === -1;
+  // The graph is partial while relationships are pending, so it cannot prove membership.
+  if (skipOverlay && store.relationshipsPending) unavailable = true;
   const original = (id: number, kind: 'own' | 'types'): number[] => {
     return kind === 'own' ? resolveOwnMaterialDefIds(store, id)
       : store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];

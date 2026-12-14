@@ -1122,6 +1122,7 @@ ${quantities('#71,#70')}`);
 ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10).complete).toBe(true);
         expect(extractMaterialVolumes({ ...store, relationshipsPending: true }, 10).complete).toBe(false);
+        expect(materialAssignmentState({ ...store, relationshipsPending: true }, 10, SOURCE_ONLY_VIEW).complete).toBe(false);
     });
 
     // #13363 PRRT_kwDOQ3UF-87Dc3vW
@@ -6225,6 +6226,8 @@ ${extraSets}
         };
         const first = extractMaterialVolumes(transientStore, 10);
         expect(first.associations).toEqual([]);
+        // An indexed relationship that fails to read leaves the answer incomplete, not "no material".
+        expect(first.complete).toBe(false);
         const second = extractMaterialVolumes(transientStore, 10);
         expect(second.associations.map(a => a.definitionId)).toEqual([11]);
         expect(second).toMatchObject({ elementVolume: 8, complete: true });

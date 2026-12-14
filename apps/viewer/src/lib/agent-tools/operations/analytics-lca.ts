@@ -9,6 +9,7 @@
  */
 
 import type { JSONSchemaType } from 'ajv';
+import { shallow } from 'zustand/shallow';
 import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaResult } from '@ifc-lite/lca';
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
@@ -26,7 +27,7 @@ type Indicator = (typeof PANEL_INDICATORS)[number];
  * makes it stale. Visibility, collapse and rename replace the models Map but
  * change none of them (as in the panel's `useLcaAssessment`).
  */
-const inputsOf = (s: ViewerState): unknown[] => [s.mutationVersion, ...lcaModelInputs(s).flatMap((m) => [m.modelId, m.store, m.idOffset, m.view])];
+const inputsOf = (s: ViewerState, models = lcaModelInputs(s)): unknown[] => [s.mutationVersion, ...models.flatMap(Object.values)];
 
 /** Shares and their KBOB matches. Overrides, indicator and colours do not change them. */
 async function match(c: ViewerOperationContext) {
@@ -36,7 +37,7 @@ async function match(c: ViewerOperationContext) {
   const shares = collectShares(inputs, before.mutationVersion);
   const dataset = await loadBundledDataset();
   const { assignments } = await matchMaterials(shares, dataset, { signal: c.signal });
-  const matched = { dataset, shares, assignments, inputs: inputsOf(before) };
+  const matched = { dataset, shares, assignments, inputs: inputsOf(before, inputs) };
   checkpoint(c);
   assertCurrent(matched);
   return matched;
@@ -44,8 +45,7 @@ async function match(c: ViewerOperationContext) {
 type Matched = Awaited<ReturnType<typeof match>>;
 
 function assertCurrent({ inputs }: { inputs: unknown[] }) {
-  const now = inputsOf(useViewerStore.getState());
-  if (now.length !== inputs.length || now.some((value, i) => value !== inputs[i])) throw stale('The models changed during the assessment.');
+  if (!shallow(inputsOf(useViewerStore.getState()), inputs)) throw stale('The models changed during the assessment.');
 }
 
 /** The calculation with the overrides in the store now. */

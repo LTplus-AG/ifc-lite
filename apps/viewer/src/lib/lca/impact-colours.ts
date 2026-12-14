@@ -50,12 +50,13 @@ function translucentIds(result: GeometryResult): ReadonlySet<number> {
 
 /**
  * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one.
- * A snapshot reopened without its meshes (OPFS) says nothing about
- * see-through, so its elements keep their own colours. Instanced-only
- * geometry is opaque.
+ * Instanced-only geometry is opaque. A snapshot reopened without its meshes
+ * (OPFS) says nothing else about see-through, so only its instanced elements
+ * are painted.
  */
 export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
-  const known = results.filter((r): r is GeometryResult => !!r && !isSeededSnapshot(r));
+  // A snapshot's copy is not seeded, so it reads only the instanced evidence restored onto it.
+  const known = results.filter((r): r is GeometryResult => !!r).map((r) => (isSeededSnapshot(r) ? { ...r } : r));
   const translucent = known.map(translucentIds);
   for (const id of meshedIdsOf(known)) if (!translucent.some((t) => t.has(id))) yield id;
 }

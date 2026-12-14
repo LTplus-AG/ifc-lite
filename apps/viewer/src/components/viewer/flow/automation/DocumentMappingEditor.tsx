@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
+import { FLOW_FILE_INPUT } from '../flow-button';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,7 +37,7 @@ export function DocumentMappingEditor({ value, onChange, jobIds, scopeKey }: {
   return <div className="space-y-2">
     {error && <output className="text-destructive">{error}</output>}
     <Input className={automationInput} aria-label={t('automationEditor.documentName')} value={config.name ?? ''} onChange={(event) => onChange({ ...config, name: event.target.value })} />
-    <label>{t('automationEditor.importTemplate')}<Input className={automationInput} type="file" aria-label={t('automationEditor.importTemplate')} accept=".json"
+    <label>{t('automationEditor.importTemplate')}<Input className={`${automationInput} ${FLOW_FILE_INPUT}`} type="file" aria-label={t('automationEditor.importTemplate')} accept=".json"
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importTemplate(file); }} /></label>
     {config.template && <>
       <p>{config.template.name}</p>

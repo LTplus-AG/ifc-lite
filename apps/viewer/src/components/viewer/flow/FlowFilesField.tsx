@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import type { PlayerField } from '@/lib/flow/player-fields';
 import { selectedFiles, type SelectedFiles } from '@/lib/flow/file-values';
 import { useTranslation } from '@/i18n';
+import { FLOW_FILE_INPUT } from './flow-button';
 
 export function FlowFilesField({ field, value, onChange }: { field: PlayerField; value: unknown; onChange: (value: SelectedFiles) => void }) {
   const { t } = useTranslation();
@@ -15,7 +16,7 @@ export function FlowFilesField({ field, value, onChange }: { field: PlayerField;
   return <div className="space-y-2">
     {field.input.fileSlots?.map((slot) => <div key={slot.id}>
       <label className="block"><span>{slot.label}{slot.required ? ' *' : ''}</span>
-        <Input key={`${slot.id}:${(selected[slot.id] ?? []).map((file) => `${file.name}:${file.size}`).join("|")}`} type="file" aria-label={slot.label} accept={slot.accept} multiple={slot.multiple} className="h-auto w-auto border-0 p-0 text-xs shadow-none" onChange={(event) => {
+        <Input key={`${slot.id}:${(selected[slot.id] ?? []).map((file) => `${file.name}:${file.size}`).join("|")}`} type="file" aria-label={slot.label} accept={slot.accept} multiple={slot.multiple} className={`h-auto w-auto border-0 p-0 text-xs shadow-none ${FLOW_FILE_INPUT}`} onChange={(event) => {
           onChange({ ...selected, [slot.id]: Array.from(event.target.files ?? []) });
         }} />
       </label>

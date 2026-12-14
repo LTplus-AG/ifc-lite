@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
+import { FLOW_FILE_INPUT } from '../flow-button';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -83,7 +84,7 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
           <option value="embedded">{t('automationEditor.embed')}</option><option value="slot">{t('automationEditor.chooseEachRun')}</option>
         </select>
         {job.source.kind === 'embedded' ? <label>{t('automationEditor.importResource')}
-          <Input className={automationInput} type="file" aria-label={t('automationEditor.importResource')} accept={kind === 'validation' ? '.json,.ids' : '.comparison.json,.json'}
+          <Input className={`${automationInput} ${FLOW_FILE_INPUT}`} type="file" aria-label={t('automationEditor.importResource')} accept={kind === 'validation' ? '.json,.ids' : '.comparison.json,.json'}
             onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(index, file); }} />
           <span>{job.source.name}</span>
         </label> : <>

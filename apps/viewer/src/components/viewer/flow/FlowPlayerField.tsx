@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslatableMessage } from '@/i18n/types';
 import type { PlayerField } from '@/lib/flow/player-fields';
+import { FLOW_FILE_INPUT } from './flow-button';
 
 const input = 'h-auto w-full min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs shadow-none';
 
@@ -91,7 +92,7 @@ export function FlowPlayerField({ field, value, error, storeys, onChange }: Flow
     widget = (
       <Input
         type="file"
-        className={input}
+        className={`${input} ${FLOW_FILE_INPUT}`}
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (!file) { onChange(undefined); return; }

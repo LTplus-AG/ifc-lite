@@ -106,14 +106,14 @@ export function FlowReviewCheckpoint({ doc, onResume }: {
       {problem && <p role="alert" className="mt-1 text-danger">{problemText(t, problem)}</p>}
       {(shown?.state === 'prepared' || shown?.state === 'reviewed') && (
         <div className="mt-2 flex gap-2">
-          <Button variant="ghost" type="button" className={FLOW_PRIMARY_BUTTON} disabled={busy || running} onClick={() => void approve()}>
+          <Button variant="ghost" type="button" className={`${FLOW_PRIMARY_BUTTON} text-2xs`} disabled={busy || running} onClick={() => void approve()}>
             {t(shown.state === 'prepared' ? 'flowReview.approve' : 'flowReview.resume')}
           </Button>
-          {shown.state === 'prepared' && <Button variant="ghost" type="button" className={button} disabled={busy || running} onClick={() => void rejectReview()}>{t('flowReview.reject')}</Button>}
+          {shown.state === 'prepared' && <Button variant="ghost" type="button" className={`${button} text-2xs`} disabled={busy || running} onClick={() => void rejectReview()}>{t('flowReview.reject')}</Button>}
         </div>
       )}
       {shown && shown.state !== 'prepared' && shown.state !== 'applying' && shown.state !== 'reviewed' && (
-        <Button variant="ghost" type="button" className={`${button} mt-2`} onClick={() => useFlowReview.setState({ checkpoint: null, problem: null })}>{t('flowReview.dismiss')}</Button>
+        <Button variant="ghost" type="button" className={`${button} mt-2 text-2xs`} onClick={() => useFlowReview.setState({ checkpoint: null, problem: null })}>{t('flowReview.dismiss')}</Button>
       )}
     </section>
   );

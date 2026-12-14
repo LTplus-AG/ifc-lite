@@ -230,12 +230,38 @@ test('FlowPanel, FlowPlayer, FlowPublishButton, and FlowReviewCheckpoint use sem
       </div>
     </BimProvider>,
   );
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
   const fileInput = container.querySelector<HTMLInputElement>('[data-flow-panel] input[type="file"]');
   assert.ok(fileInput, 'Expected <HiddenFileInput> in FlowPanel');
   assert.equal(fileInput.className, 'hidden');
   assert.ok(container.querySelector('[data-flow-panel] select'), 'Expected native <select> in FlowPanel to remain intact');
+
+  const toggle = container.querySelector('[data-flow-view-toggle]');
+  assert.ok(toggle, 'Expected [data-flow-view-toggle] fieldset in FlowPanel');
+  const [editorToggle, playerToggle] = Array.from(toggle.querySelectorAll<HTMLButtonElement>('button'));
+  assert.ok(editorToggle, 'Expected Editor toggle button');
+  assert.ok(playerToggle, 'Expected Player toggle button');
+  assert.match(editorToggle.className, /\brounded-none\b/);
+  assert.match(playerToggle.className, /\brounded-none\b/);
+  assert.equal(playerToggle.className.split(/\s+/).includes('font-medium'), true, 'Expected active Player toggle to have font-medium');
+  assert.equal(playerToggle.className.split(/\s+/).includes('font-normal'), false, 'Expected active Player toggle to override font-normal');
+  assert.equal(editorToggle.className.split(/\s+/).includes('font-normal'), true, 'Expected inactive Editor toggle to have font-normal');
+  assert.equal(editorToggle.className.split(/\s+/).includes('font-medium'), false, 'Expected inactive Editor toggle not to have font-medium');
+
+  click(editorToggle);
+  assert.equal(editorToggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(editorToggle.className.split(/\s+/).includes('font-medium'), true, 'Expected clicked Editor toggle to switch to font-medium');
+  const panelRunBtn = container.querySelector<HTMLButtonElement>('[data-flow-panel] button.border-primary');
+  assert.ok(panelRunBtn, 'Expected FlowPanel editor Run <Button>');
+  assert.equal(panelRunBtn.disabled, true);
+  assert.equal(Boolean(panelRunBtn.title), true, 'Expected disabled FlowPanel Run button to keep a title tooltip');
+  const panelRunClasses = panelRunBtn.className.trim().split(/\s+/);
+  assert.equal(panelRunClasses.includes('disabled:pointer-events-auto'), true, 'Expected disabled:pointer-events-auto on FlowPanel Run');
+  assert.equal(panelRunClasses.includes('[&_svg]:size-3'), true, 'Expected [&_svg]:size-3 on FlowPanel Run');
+  assert.equal(panelRunClasses.includes('text-primary'), true, 'Expected text-primary on FlowPanel Run');
+  assert.equal(panelRunClasses.includes('hover:text-primary'), true, 'Expected hover:text-primary on FlowPanel Run');
+  assert.equal(panelRunClasses.includes('hover:text-accent-foreground'), false, 'Expected hover:text-accent-foreground overridden on FlowPanel Run');
 
   const reviewEl = container.querySelector<HTMLElement>('[data-flow-review]');
   assert.ok(reviewEl, 'Expected [data-flow-review] section');
@@ -243,6 +269,11 @@ test('FlowPanel, FlowPlayer, FlowPublishButton, and FlowReviewCheckpoint use sem
   assert.doesNotMatch(reviewEl.className, /max-h-\[45%\]/);
   const reviewButtons = Array.from(reviewEl.querySelectorAll('button'));
   assert.equal(reviewButtons.length, 2, 'Expected Approve and Reject <Button>s inside FlowReviewCheckpoint');
+  for (const rBtn of reviewButtons) {
+    const rClasses = rBtn.className.trim().split(/\s+/);
+    assert.equal(rClasses.includes('text-2xs'), true, 'Expected text-2xs on FlowReviewCheckpoint <Button>');
+    assert.equal(rClasses.includes('text-xs'), false, 'Expected text-xs overridden on FlowReviewCheckpoint <Button>');
+  }
 
   assert.doesNotMatch(allClassTokens(container), /#9ece6a|#7aa2f7|#e0af68/);
   const buttons = Array.from(container.querySelectorAll('button'));
@@ -253,12 +284,17 @@ test('FlowPanel, FlowPlayer, FlowPublishButton, and FlowReviewCheckpoint use sem
   const publishClasses = publishBtn.className.trim().split(/\s+/);
   assert.equal(publishClasses.includes('[&_svg]:size-3'), true, 'Expected [&_svg]:size-3 on FlowPublishButton');
   assert.equal(publishClasses.includes('[&_svg]:size-4'), false, 'Expected [&_svg]:size-4 overridden on FlowPublishButton');
+  assert.equal(publishClasses.includes('hover:text-ok'), true, 'Expected hover:text-ok on FlowPublishButton');
+  assert.equal(publishClasses.includes('hover:text-accent-foreground'), false, 'Expected hover:text-accent-foreground overridden on FlowPublishButton');
 
   const primaryButtons = buttons.filter((b) => b.className.includes('border-primary'));
   assert.ok(primaryButtons.length >= 2, 'Expected primary Flow <Button>s');
   for (const btn of primaryButtons) {
-    assert.match(btn.className, /\btext-primary\b/);
-    assert.match(btn.className, /\bfont-normal\b/);
+    const cls = btn.className.trim().split(/\s+/);
+    assert.equal(cls.includes('text-primary'), true, 'Expected text-primary on primary <Button>');
+    assert.equal(cls.includes('hover:text-primary'), true, 'Expected hover:text-primary on primary <Button>');
+    assert.equal(cls.includes('hover:text-accent-foreground'), false, 'Expected hover:text-accent-foreground overridden on primary <Button>');
+    assert.equal(cls.includes('font-normal'), true, 'Expected font-normal on primary <Button>');
   }
 });
 
@@ -266,6 +302,7 @@ test('FlowPalette, FlowInspector, FlowPlayerField, and FlowStartupPreference use
   const doc = sampleDoc();
   let updatedDoc: FlowDocument = doc;
   let playerChanged: unknown = null;
+  let clearedFiles: Record<string, readonly File[]> | null = null;
   useViewerStore.setState({
     savedFlows: [{ doc, updatedAt: 1_700_000_000_000 }],
     activeFlowId: doc.id,
@@ -317,7 +354,9 @@ test('FlowPalette, FlowInspector, FlowPlayerField, and FlowStartupPreference use
       <div data-test-bool-field="">
         <FlowPlayerField field={boolField} value={false} error={undefined} storeys={[]} onChange={(v) => { playerChanged = v; }} />
       </div>
-      <FlowFilesField field={filesField} value={{}} onChange={() => {}} />
+      <div data-test-files-field="">
+        <FlowFilesField field={filesField} value={{ 'slot-1': [new File(['x'], 'demo.ifc')] }} onChange={(next) => { clearedFiles = next; }} />
+      </div>
       <div data-test-startup="">
         <FlowStartupPreference />
       </div>
@@ -343,8 +382,46 @@ test('FlowPalette, FlowInspector, FlowPlayerField, and FlowStartupPreference use
   for (const box of checkboxes) {
     assert.match(box.className, /\bborder-input\b/);
   }
-  assert.ok(inspector.querySelector('input[type="checkbox"].accent-status-warn'), 'Expected accent-status-warn on isInput Checkbox');
-  assert.ok(inspector.querySelector('input[type="checkbox"].accent-status-ok'), 'Expected accent-status-ok on isOutput Checkbox');
+  const warnBoxes = Array.from(inspector.querySelectorAll<HTMLInputElement>('input[type="checkbox"].accent-status-warn'));
+  const okBoxes = Array.from(inspector.querySelectorAll<HTMLInputElement>('input[type="checkbox"].accent-status-ok'));
+  assert.ok(warnBoxes.length >= 1, 'Expected accent-status-warn on isInput Checkbox');
+  assert.ok(okBoxes.length >= 1, 'Expected accent-status-ok on isOutput Checkbox');
+  for (const ioBox of [...warnBoxes, ...okBoxes]) {
+    const labelEl = ioBox.closest('label');
+    assert.ok(ioBox.id, 'Expected useId() id on inspector Checkbox');
+    assert.ok(labelEl, 'Expected wrapping <label> on inspector Checkbox');
+    assert.equal(labelEl.getAttribute('for'), ioBox.id);
+  }
+  click(warnBoxes[0]);
+  assert.equal(updatedDoc.inputs.some((entry) => entry.nodeId === 'n1' && entry.param === 'flag'), true, 'Expected clicking isInput Checkbox to add input entry');
+  updatedDoc = doc;
+  click(okBoxes[0]);
+  assert.equal(updatedDoc.outputs.some((entry) => entry.nodeId === 'n1' && entry.port === 'outVal'), true, 'Expected clicking isOutput Checkbox to add output entry');
+  updatedDoc = doc;
+
+  const inspectorRemoveBtn = Array.from(inspector.querySelectorAll<HTMLButtonElement>('button')).at(-1);
+  assert.ok(inspectorRemoveBtn, 'Expected Remove <Button> in FlowInspector');
+  assert.match(inspectorRemoveBtn.className, /\bjustify-start\b/);
+  assert.match(inspectorRemoveBtn.className, /\bwhitespace-normal\b/);
+
+  const filesFieldEl = container.querySelector('[data-test-files-field]');
+  assert.ok(filesFieldEl, 'Expected [data-test-files-field] wrapper');
+  const clearFilesBtn = filesFieldEl.querySelector<HTMLButtonElement>('button');
+  assert.ok(clearFilesBtn, 'Expected Clear <Button> in FlowFilesField when a file is selected');
+  assert.match(clearFilesBtn.className, /\bborder-border\b/);
+  assert.match(clearFilesBtn.className, /\bfont-normal\b/);
+  click(clearFilesBtn);
+  assert.deepEqual(clearedFiles, { 'slot-1': [] });
+
+  const fileInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+  assert.ok(fileInputs.length >= 1, 'Expected <Input type="file"> elements');
+  for (const fi of fileInputs) {
+    const fiClasses = fi.className.trim().split(/\s+/);
+    assert.equal(fiClasses.includes('file:text-xs'), true, 'Expected file:text-xs on <Input type="file">');
+    assert.equal(fiClasses.includes('file:border'), true, 'Expected file:border on <Input type="file">');
+    assert.equal(fiClasses.includes('file:text-sm'), false, 'Expected file:text-sm overridden on <Input type="file">');
+    assert.equal(fiClasses.includes('file:border-0'), false, 'Expected file:border-0 overridden on <Input type="file">');
+  }
 
   const paramFlagBox = inspector.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="flag"]');
   assert.ok(paramFlagBox, 'Expected boolean parameter Checkbox in FlowInspector');
@@ -413,5 +490,14 @@ test('Automation editors use Button, Checkbox, Input primitives while preserving
   assert.ok(textInputs.length >= 6, 'Expected at least 6 shared <Input>s in automation editors');
   for (const inp of textInputs) {
     assert.match(inp.className, /\bshadow-none\b/);
+  }
+  const autoFileInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+  assert.equal(autoFileInputs.length, 2, 'Expected 2 file <Input>s across CheckJobsEditor and DocumentMappingEditor');
+  for (const fi of autoFileInputs) {
+    const fiClasses = fi.className.trim().split(/\s+/);
+    assert.equal(fiClasses.includes('file:text-xs'), true, 'Expected file:text-xs on automation <Input type="file">');
+    assert.equal(fiClasses.includes('file:border'), true, 'Expected file:border on automation <Input type="file">');
+    assert.equal(fiClasses.includes('file:text-sm'), false, 'Expected file:text-sm overridden on automation <Input type="file">');
+    assert.equal(fiClasses.includes('file:border-0'), false, 'Expected file:border-0 overridden on automation <Input type="file">');
   }
 });

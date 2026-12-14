@@ -7,7 +7,6 @@ import { defaultResourceProviders } from './providers.js';
 
 export { ResourceRegistry } from './types.js';
 export type { ResourceProvider } from './types.js';
-export { defaultResourceProviders } from './providers.js';
 
 export function buildDefaultResourceRegistry(): ResourceRegistry {
   const registry = new ResourceRegistry();

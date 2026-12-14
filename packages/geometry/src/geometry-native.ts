@@ -20,15 +20,15 @@ import type { GeometryDiagnostics } from './diagnostics.js';
 
 // ── Queue tuning constants ──
 
-export const MAX_NATIVE_STREAM_QUEUE_EVENTS = 8;
-export const MAX_NATIVE_STREAM_QUEUE_MESHES = 32768;
-export const MAX_NATIVE_STREAM_EVENTS_PER_TURN = 4;
-export const MAX_NATIVE_STREAM_MESHES_PER_TURN = 8192;
-export const MAX_NATIVE_STREAM_DRAIN_MS = 10;
+const MAX_NATIVE_STREAM_QUEUE_EVENTS = 8;
+const MAX_NATIVE_STREAM_QUEUE_MESHES = 32768;
+const MAX_NATIVE_STREAM_EVENTS_PER_TURN = 4;
+const MAX_NATIVE_STREAM_MESHES_PER_TURN = 8192;
+const MAX_NATIVE_STREAM_DRAIN_MS = 10;
 
 // ── Types ──
 
-export type QueuedNativeStreamingEvent =
+type QueuedNativeStreamingEvent =
   | { type: 'batch'; meshes: MeshData[]; nativeTelemetry?: NativeBatchTelemetry }
   | { type: 'colorUpdate'; updates: Map<number, [number, number, number, number]> };
 
@@ -38,7 +38,7 @@ export type QueuedNativeStreamingEvent =
  * Coalesce incoming native events into the queue to reduce per-yield
  * overhead when the JS main thread cannot keep up with Rust production.
  */
-export function enqueueNativeStreamingEvent(
+function enqueueNativeStreamingEvent(
   queuedEvents: QueuedNativeStreamingEvent[],
   event: QueuedNativeStreamingEvent,
   queueState: { queuedMeshes: number; coalescedBatchCount: number }

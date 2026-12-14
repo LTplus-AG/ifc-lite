@@ -43,7 +43,7 @@ export {
 } from './columnar-parser-root-attributes.js';
 
 // Re-export interfaces/types from extracted modules for public API compatibility
-export type { SpatialIndex, EntityByIdIndex } from './columnar-parser-indexes.js';
+export type { EntityByIdIndex } from './columnar-parser-indexes.js';
 
 export interface IfcDataStore extends IfcStoreBase {
     parseTime: number;
@@ -145,7 +145,7 @@ export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
 }
 
 /** Internal implementation for non-worker columnar parses with on-demand property/quantity accessors. */
-export async function parseColumnarInput(
+async function parseColumnarInput(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     input: ColumnarEntityInput,
     options: ColumnarParseOptions = {},
@@ -240,10 +240,8 @@ export {
     extractGroupMembersOnDemand,
     extractGroupAssignmentFactorOnDemand,
     extractGeoreferencingOnDemand,
-    parsePropertyValue,
     extractPsetsFromIds,
     extractPsetMemberRows,
-    extractQsetsFromIds,
 } from './on-demand-extractors.js';
 
 export { mergeInheritedPropertySets, mergeInheritedQuantitySets } from './property-set-merge.js';
@@ -263,5 +261,4 @@ export type {
     DocumentInfo,
     EntityRelationships,
     GroupMember,
-    GeorefInfo,
 } from './on-demand-extractors.js';

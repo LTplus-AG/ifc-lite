@@ -1,5 +1,26 @@
 # @ifc-lite/flow
 
+## 0.10.0
+
+### Minor Changes
+
+- [#13605](https://github.com/LTplus-AG/ifc-lite/pull/13605) [`cbcb578`](https://github.com/LTplus-AG/ifc-lite/commit/cbcb578af0f5e6f317b32043e20ab4acf85278e1) Thanks [@louistrue](https://github.com/louistrue)! - Bind MCP file outputs and flow checkpoints to retained allowed-root directories so parent swaps, leaf symlinks, and hard-link aliases cannot redirect writes outside the configured roots.
+  
+  `FileCheckpointStore` now refuses a checkpoint whose path is itself a symbolic link (`ELOOP`), including from `ifc-lite flow-review`; this covers a dangling link at a new checkpoint path too. Point it at the real file instead. A checkpoint write whose new revision is on disk is no longer reported as failed when removing its emptied lock fails afterwards. MCP refuses a checkpoint path that is a FIFO or other non-regular file instead of blocking on it. Replacing an existing MCP output now needs a writable parent directory, because the file is swapped in by rename; in a sticky directory such as `/tmp`, another user's file can no longer be replaced. The replaced file keeps its mode but takes the writer's owner and group, and drops ACLs, extended attributes and other hard links. `bcf_export` and `model_save` now create missing parent folders inside the allowed roots, as the other export tools already did, and an existing FIFO, socket or device is refused as a destination. A read-only destination stays refused, and that now includes a read-only sidecar: a GUID map passed to `model_anonymize` or `model_lod` metadata.
+
+### Patch Changes
+
+- [#13557](https://github.com/LTplus-AG/ifc-lite/pull/13557) [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+- Updated dependencies [[`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1)]:
+  - @ifc-lite/encoding@2.5.1
+
 ## 0.9.1
 
 ### Patch Changes

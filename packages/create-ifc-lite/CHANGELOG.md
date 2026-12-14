@@ -1,5 +1,11 @@
 # create-ifc-lite
 
+## 1.16.3
+
+### Patch Changes
+
+- [#13484](https://github.com/LTplus-AG/ifc-lite/pull/13484) [`2580ae1`](https://github.com/LTplus-AG/ifc-lite/commit/2580ae1407b51d9db535857d3d4091384459ad2c) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `react.ts`, `server-native.ts`, and `server.ts` template scaffolders into focused helper modules with no changes to scaffolded output or CLI behaviour.
+
 ## 1.16.2
 
 ### Patch Changes

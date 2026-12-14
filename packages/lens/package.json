@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/lens",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Rule-based 3D filtering and colorization for IFC models",
   "type": "module",
   "sideEffects": false,

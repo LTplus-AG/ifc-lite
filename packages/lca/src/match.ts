@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, lexicalName } from './clean.js';
+import { cleanMaterialName, lexicalName, qualifiedAlike } from './clean.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, headedBy, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
@@ -117,7 +117,7 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
 }
 
 /** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
-const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b));
+const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)$/.test(t));
 
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 
@@ -145,9 +145,9 @@ function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined
 function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
   const words = tokens(name);
   const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
-  // A binder the entry's own name lacks (not `colle` of `Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
+  // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
-  if (unit && words.some((w) => isBinder(w) && !e.nameTokens.includes(w))) return true;
+  if (unit && words.some((w) => isBinder(w) && !qualifiedAlike(name, w, [e.material.name.de, e.material.name.fr]))) return true;
   if (units.length === 0) return false;
   // The words the unit keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = units.flatMap((c) => c.words);
@@ -331,8 +331,8 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * it clears `minScore`. A name whose negation may have swallowed an affirmed
  * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
  * the matcher, and so is one whose best candidate conflicts with its numbers
- * (`EPS 100` for `EPS 200`), lacks a word the name affirms, or is left
- * {@link undecided} (a unit beside a binder or another material): unresolved beats a
+ * (`EPS 100` for `EPS 200`), lacks a word the name affirms, or is the lexical matcher's
+ * pick left {@link undecided} (a unit beside a binder or another material): unresolved beats a
  * wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(

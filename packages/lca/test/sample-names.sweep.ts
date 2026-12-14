@@ -57,7 +57,9 @@ const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
 const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /\b(?:granite?|natural stone|pierre naturelle)\b/i;
 const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
-const IMITATION = /(?:dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|kunstharz|kunststein|melamin)/i;
+// A word that starts or ends with an imitation (`Granitoptik`, `Dekorplatte`), as the matcher reads it.
+const LOOKS = 'dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|kunstharz|kunststein|melamin';
+const IMITATION = new RegExp(`(?<!\\p{L})(?:${LOOKS})|(?:${LOOKS})(?!\\p{L})`, 'iu');
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
@@ -67,16 +69,15 @@ const NEGATION = /\b(?:ohne|without|sans)\b/i;
  * for a sand-lime unit, a natural stone slab or worktop for a granite or
  * natural stone slab, tile or worktop, and MDF for an MDF name. Those names
  * may also drop to unassigned, and so may a masonry unit beside a binder.
- * A stone-look name is read without its stone, so it may move anywhere but
- * to natural stone. Nothing else moves.
+ * A stone-look name is read without its stone, so it may only drop to
+ * unassigned. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
-  const natural = now === '11.015' || now === '21.007';
-  if (stone && IMITATION.test(name)) return !natural;
-  if (natural) return stone && STONE_FORM.test(name);
+  if (stone && IMITATION.test(name)) return false;
+  if (now === '11.015' || now === '21.007') return stone && STONE_FORM.test(name);
   return now === '07.012' && mdf;
 }

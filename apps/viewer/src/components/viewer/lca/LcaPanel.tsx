@@ -11,7 +11,7 @@
 
 import { useMemo } from 'react';
 import { Eraser, Leaf, Palette, Redo2, Undo2 } from 'lucide-react';
-import type { IndicatorKey, LcaResult, RowIssue } from '@ifc-lite/lca';
+import type { IndicatorKey, RowIssue } from '@ifc-lite/lca';
 import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { SegmentedControl } from '@/components/ui/segmented-control';

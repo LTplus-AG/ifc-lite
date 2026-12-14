@@ -63,14 +63,16 @@ IDS Studio also opens two formats that are not IDS:
   pattern. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
-  Only the first sheet listed is read; the others are not opened. An
-  `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,
-  250,000 cells, 200,000 merged cells, 2,000 merged ranges or 8,000,000
-  characters of cell text, is refused, as is a row or cell past
-  `XFD1048576`, more than 65,490 number formats or 65,490 cell formats,
-  1,000 relationships, an element with more than 100 attributes, or more
-  than 400,000 rows, cells, values, strings and merged cells together. Only
-  cell values, merges and number formats are read.
+  Only the first worksheet listed is read (a chart sheet before it is
+  passed over); the others are not opened. An `.xlsx` that unpacks to more
+  than 32 MB, holds more than 1,000 parts, 250,000 cells, 200,000 merged
+  cells, 2,000 merged ranges or 8,000,000 characters of cell text, is
+  refused, as is a row or cell past `XFD1048576`, more than 65,490 number
+  formats or 65,490 cell formats, 1,000 relationships, an element with more
+  than 100 attributes, or more than 400,000 elements read (rows, cells,
+  values, strings, formats) and merged cells together. A filled cell counts
+  at least twice, as the cell and its value, so a filled sheet stops near
+  200,000 cells. Only cell values, merges and number formats are read.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

@@ -49,9 +49,9 @@ export function joined(chunks: Uint8Array[]): Uint8Array {
 /**
  * An element kept: the elements kept under it by local name, the attributes it keeps by the exact name exceljs
  * reads, whether it keeps its text, and how many of it the workbook may hold over all its parts (by default
- * `MAX_XLSX_ENTRIES`), what to call them when there are too many, and whether only the first is kept.
+ * `MAX_XLSX_ENTRIES`), and what to call them when there are too many.
  */
-interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number; what?: string; first?: boolean }
+interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number; what?: string }
 
 /**
  * What exceljs reads that the table needs, from the root down. exceljs expands every other range it reads
@@ -76,8 +76,8 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
     workbook: { kids: ['workbookPr', 'sheets'] },
     workbookPr: { attrs: ['date1904'] },
     sheets: { kids: ['sheet'] },
-    // The table reads the first sheet only, so exceljs gets no other (each it loads may cost 16,384 columns).
-    sheet: { attrs: ['name', 'sheetId', 'state', 'r:id'], first: true },
+    // Only the sheet the table reads is kept (`rebuiltParts`): each exceljs loads may cost 16,384 columns.
+    sheet: { attrs: ['name', 'sheetId', 'state', 'r:id'] },
   },
   // A cell's number format is all the table reads of its style: whether it is a date.
   styleSheet: {
@@ -104,8 +104,8 @@ type PartKind = keyof typeof TREES;
 const WORKSHEET = /^xl\/worksheets\/sheet\d+\.xml$/;
 /** The parts other than the worksheet the table needs, and the tree each is rebuilt from. */
 const PARTS = {
-  'xl/workbook.xml': 'workbook',
   'xl/_rels/workbook.xml.rels': 'Relationships',
+  'xl/workbook.xml': 'workbook',
   '_rels/.rels': 'Relationships',
   'xl/styles.xml': 'styleSheet',
   'xl/sharedStrings.xml': 'sst',
@@ -113,45 +113,49 @@ const PARTS = {
 const NEEDED = new Set<string>(Object.keys(PARTS));
 /**
  * Whether the table may need a part exceljs reads: no drawing, table, comment, theme or document property, and of
- * the worksheets (`xl/worksheets/sheetN.xml`) only the first sheet's is kept (`rebuiltParts`).
+ * the worksheets (`xl/worksheets/sheetN.xml`) only the one the table reads is kept (`rebuiltParts`).
  */
 export const neededPart = (name: string): boolean => NEEDED.has(name) || WORKSHEET.test(name);
 
 /** What the workbook's parts have used so far: elements in all and by tree entry, merged cells, bytes. */
 interface Budget { elements: number; seen: Map<Kept, number>; mergedCells: number; bytes: number }
-/** Told of each element kept, with the attributes it is written with. */
-type OnKept = (name: string, attributes: Record<string, string>) => void;
+/** Whether to keep an element its tree allows, asked before it is counted; one not kept is dropped with all in it. */
+type Keep = (name: string, attributes: Record<string, string>) => boolean;
 
 /**
- * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated): the workbook with its
- * first sheet only, the relationships, styles and strings, and the one worksheet that sheet names, found as exceljs
- * finds it (`xl/` and the target, less any leading space or `/xl/`). No other worksheet is read. `raw` is emptied
- * as it is read, so no inflated part outlives its rebuild.
+ * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated): the relationships,
+ * styles and strings, the workbook with one sheet, and that sheet's worksheet. The sheet is the one exceljs would
+ * list first: the first whose relationship names a worksheet the zip holds, found as exceljs finds it (`xl/` and the
+ * target, less any leading space or `/xl/`, the last relationship of an id winning). No other worksheet is read.
+ * Each part leaves `raw` as it is rebuilt, and the rest when all are.
  */
 export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Map<string, Uint8Array>): Record<string, Uint8Array> {
   const budget: Budget = { elements: 0, seen: new Map(), mergedCells: 0, bytes: 0 };
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
-  const rebuild = (name: string, kind: PartKind, onKept?: OnKept): void => {
+  const rebuild = (name: string, kind: PartKind, keep?: Keep): void => {
     const bytes = raw.get(name);
     raw.delete(name);
-    if (bytes) parts[name] = rebuiltPart(Parser, decoder.decode(bytes), kind, budget, onKept);
+    if (bytes) parts[name] = rebuiltPart(Parser, decoder.decode(bytes), kind, budget, keep);
   };
-  // The workbook names its first sheet's relationship; exceljs looks relationships up by id, the last of an id winning.
-  let id: string | undefined;
   const targets = new Map<string, string>();
-  const told: Partial<Record<keyof typeof PARTS, OnKept>> = {
-    'xl/workbook.xml': (name, a) => {
-      if (name === 'sheet') id = a['r:id'];
-    },
+  let sheet: string | undefined;
+  const keeps: Partial<Record<keyof typeof PARTS, Keep>> = {
     'xl/_rels/workbook.xml.rels': (name, a) => {
       if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) targets.set(a.Id, a.Target);
+      return true;
+    },
+    'xl/workbook.xml': (name, a) => {
+      if (name !== 'sheet') return true;
+      const target = sheet === undefined && a['r:id'] !== undefined ? targets.get(a['r:id']) : undefined;
+      const path = target === undefined ? undefined : `xl/${target.replace(/^(\s|\/xl\/)+/, '')}`;
+      if (path === undefined || !WORKSHEET.test(path) || !raw.has(path)) return false;
+      sheet = path;
+      return true;
     },
   };
-  for (const [name, kind] of Object.entries(PARTS) as [keyof typeof PARTS, PartKind][]) rebuild(name, kind, told[name]);
-  const target = id === undefined ? undefined : targets.get(id);
-  const sheet = target === undefined ? undefined : `xl/${target.replace(/^(\s|\/xl\/)+/, '')}`;
-  if (sheet !== undefined && WORKSHEET.test(sheet)) rebuild(sheet, 'worksheet');
+  for (const [name, kind] of Object.entries(PARTS) as [keyof typeof PARTS, PartKind][]) rebuild(name, kind, keeps[name]);
+  if (sheet !== undefined) rebuild(sheet, 'worksheet');
   raw.clear();
   return parts;
 }
@@ -174,7 +178,7 @@ function rebuiltPart(
   xml: string,
   kind: PartKind,
   budget: Budget,
-  onKept?: OnKept,
+  keepIf?: Keep,
 ): Uint8Array {
   const tree = TREES[kind];
   // Written as bytes a 64 KB piece at a time: millions of small appends to one string hold millions of rope nodes.
@@ -226,7 +230,7 @@ function rebuiltPart(
     const name = local(node.name);
     if (parent === undefined && name !== kind) throw unreadable();
     const spec = parent !== null && (parent === undefined || tree[parent].kids?.includes(name)) ? tree[name] : undefined;
-    const keep = !!spec && !(spec.first && budget.seen.get(spec));
+    const keep = !!spec && (keepIf?.(name, node.attributes as Record<string, string>) ?? true);
     open.push(keep ? name : null);
     if (!keep) return;
     const attributes = node.attributes as Record<string, string>;
@@ -245,7 +249,6 @@ function rebuiltPart(
       if ((budget.mergedCells += covered) > MAX_XLSX_MERGED_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGED_CELLS.toLocaleString('en')} cells`);
       charge(covered);
     }
-    onKept?.(name, attributes);
     write(`<${node.name}`);
     for (const k in attributes) {
       // The root keeps its namespace declarations, which prefixed names (`r:id`) need.

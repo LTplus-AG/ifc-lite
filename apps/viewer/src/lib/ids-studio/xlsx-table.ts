@@ -48,7 +48,7 @@ const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2)
  * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
  * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
  * this did not count: no local header or overlapping entry can hide bytes from the budget. Only the parts
- * the table needs are kept, each rebuilt from what the table reads (`rebuiltPart`), counted over the workbook.
+ * the table needs are kept, each rebuilt from what the table reads (`rebuiltParts`), counted over the workbook.
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);

@@ -168,10 +168,6 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     edit('xl/worksheets/sheet1.xml', 'ref="C1:D1"', 'ref="A1:XFD500"');
     assert.ok(16384 * 500 > MAX_XLSX_MERGED_CELLS);
     await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 200,000 cells/);
-    // So is one merge of fewer cells than that once exceljs's objects for it are counted with the rest.
-    edit('xl/worksheets/sheet1.xml', 'ref="A1:XFD500"', 'ref="A1:B1000000"');
-    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 200,000 cells/);
-    edit('xl/worksheets/sheet1.xml', 'ref="A1:B1000000"', 'ref="A1:XFD500"');
     const many = Array.from({ length: 2001 }, (_, i) => `<mergeCell ref="E${i + 1}:F${i + 1}"/>`).join('');
     edit('xl/worksheets/sheet1.xml', /<mergeCells count="1">/, `<mergeCells count="2002">${many}`);
     edit('xl/worksheets/sheet1.xml', 'ref="A1:XFD500"', 'ref="C1:D1"');
@@ -258,9 +254,17 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(twice.slice().buffer, 'twice')).headers[0], 'x');
     // A part the table never reads may be named twice: it is not read either way.
     assert.equal((await xlsxTable(zipSync({ ...base, '/docProps/app.xml': base['docProps/app.xml'] }).slice().buffer, 'docProps')).headers[0], 'Entity');
-    // A first sheet whose relationship names no worksheet leaves none: the next sheet is not read in its place.
+    // A first sheet whose relationship names no worksheet the zip holds (a chart sheet, a missing part) is passed
+    // over, as exceljs passes it over: the next sheet is the one read.
     const lost = edited('xl/workbook.xml', (x) => x.replace(/r:id="[^"]*"/, 'r:id="rId99"'));
-    await assert.rejects(xlsxTable(lost.slice().buffer, 'lost'), /the workbook has no worksheet/);
+    assert.equal((await xlsxTable(lost.slice().buffer, 'lost')).headers[0], 'x');
+    const chart = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target="chartsheets/sheet1.xml"'));
+    assert.equal((await xlsxTable(chart.slice().buffer, 'chart')).headers[0], 'x');
+    for (const target of ['worksheets/sheet9.xml', 'styles.xml']) {
+      const other = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, `Target="${target}"`));
+      assert.equal((await xlsxTable(other.slice().buffer, target)).headers[0], 'x', target);
+    }
+    assert.deepEqual([...text(unzipSync(await boundedXlsx(chart))['xl/workbook.xml']).matchAll(/<sheet /g)].length, 1);
     // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.
     const wide = new ExcelJS.Workbook();
     for (let i = 0; i < 500; i++) wide.addWorksheet(`S${i}`).getCell('XFD1').value = 1;

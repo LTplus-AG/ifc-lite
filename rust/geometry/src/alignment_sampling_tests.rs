@@ -378,3 +378,39 @@ fn issue_6600_curve_segment_references_spend_validation_work_without_dropping_re
         .iter()
         .any(|d| d.express_id == Some(20) && d.message.contains("curve-reference work budget")));
 }
+
+#[test]
+fn spatial_segment_uses_ref_direction_for_heading_and_axis_for_tilt_13373() {
+    let data = model("$", "
+        #30=IFCCARTESIANPOINT((7.,-3.,12.));
+        #31=IFCDIRECTION((0.,0.,1.));
+        #32=IFCDIRECTION((0.,1.,0.));
+        #33=IFCAXIS2PLACEMENT3D(#30,#31,#32);
+        #34=IFCVECTOR(#32,1.);
+        #35=IFCLINE(#30,#34);
+        #36=IFCCURVESEGMENT(.CONTINUOUS.,#33,IFCLENGTHMEASURE(2.),IFCLENGTHMEASURE(6.),#35);
+        #37=IFCCOMPOSITECURVE((#36),.F.);
+        #38=IFCSHAPEREPRESENTATION($,'Axis',$,(#37));
+        #39=IFCPRODUCTDEFINITIONSHAPE($,$,(#38));")
+        .replace("'Road',$,$,$,$,#12", "'Road',$,$,$,#39,$")
+        .replace("IFC4X1", "IFC4X3");
+    let axis = AlignmentAxis::from_content(&data, 20).unwrap();
+    assert_eq!(axis.GlobalId.as_deref(), Some("a"));
+    assert_eq!(axis.Name.as_deref(), Some("Road"));
+    near(axis.length_m(), 6.);
+    assert_eq!(axis.evaluate(0.).unwrap().point, [7., -3., 12.]);
+    let end = axis.evaluate(axis.length_m()).unwrap();
+    near(end.point[0], 7.);
+    near(end.point[1], 3.);
+    near(end.point[2], 12.);
+    near(end.tangent[1], 1.);
+
+    for invalid in ["#30,#32,#32", "#30,#31,#31", "#30,#31,#30"] {
+        let bad = data.replace("#30,#31,#32", invalid);
+        assert!(AlignmentAxis::from_content(&bad, 20).is_err(), "{invalid}");
+    }
+    // A bad member between valid segments must not disappear during validation.
+    let sparse = data.replace("((#36),.F.)", "((#36,$,#36),.F.)");
+    let error = AlignmentAxis::from_content(&sparse, 20).err().unwrap();
+    assert!(error.to_string().contains("Curve segment must be a reference"));
+}

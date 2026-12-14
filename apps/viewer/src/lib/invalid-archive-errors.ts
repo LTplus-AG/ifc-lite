@@ -22,6 +22,6 @@ export function isInvalidArchiveError(message: string): boolean {
     // Size/format policy refusals only. A damaged directory keeps its own
     // (unclassified) failure; entry data that disagrees with its declared size,
     // forged or corrupt, is refused above like the other size checks.
-    /^This archive has an invalid ZIP structure: (?:the central directory contains more than \d+ entries|the central directory exceeds the 16 MiB limit|the central directory extra fields exceed the 1 MiB limit|the central directory starts beyond the 2 GiB the reader can address|a local file header lies beyond the 2 GiB the reader can address|the local file names exceed the 16 MiB limit|ZIP64 files are unsupported)\.$/.test(body)
+    /^This archive has an invalid ZIP structure: (?:the central directory contains more than \d+ entries|the central directory exceeds the 16 MiB limit|the central directory extra fields exceed the 1 MiB limit|the central directory starts beyond the 2 GiB the reader can address|a local file header lies beyond the 2 GiB the reader can address|the local file names exceed the 16 MiB limit|ZIP64 values of 4 GiB or more are unsupported)\.$/.test(body)
   );
 }

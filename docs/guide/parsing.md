@@ -391,7 +391,7 @@ into a buffer of exactly its length. Generic extraction rejects models over
 4 GiB, bounds archive directory size and entry count before loading ZIP
 metadata, and refuses entries whose declared size disagrees with their data.
 Entries of 2 GiB or more are refused because the ZIP reader cannot extract
-them; archives that need ZIP64 end-of-directory fields are not supported.
+them, as are ZIP64 sizes or offsets of 4 GiB or more.
 For textured archives, call `unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
 lowercased basename (first entry wins), while `originalResources` preserves
 each archive path using the same byte arrays. `modelPath` identifies the IFC

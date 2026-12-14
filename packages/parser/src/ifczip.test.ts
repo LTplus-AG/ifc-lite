@@ -230,7 +230,43 @@ describe('unwrapIfcZip', () => {
     // A ZIP64 value JSZip would truncate to 32 bits is refused.
     const wide = rebuilt.slice();
     new DataView(wide.buffer).setUint32(central + 46 + centralName.byteLength + 8, 1, true);
-    await expect(unwrapIfcZip(wide.buffer)).rejects.toThrow(/ZIP64 files are unsupported/);
+    await expect(unwrapIfcZip(wide.buffer)).rejects.toThrow(/ZIP64 values of 4 GiB or more are unsupported/);
+  });
+
+  it('follows a ZIP64 end record written for a small archive, as JSZip does', async () => {
+    // `zip -fz` style: the classic end record holds sentinels and the real
+    // bounds live in a ZIP64 end record and locator.
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const view = new DataView(zip.buffer);
+    const endRecord = zip.byteLength - 22;
+    const entries = view.getUint16(endRecord + 10, true);
+    const directoryBytes = view.getUint32(endRecord + 12, true);
+    const directoryOffset = view.getUint32(endRecord + 16, true);
+    const build = (entryCount: number) => {
+      const out = new Uint8Array(endRecord + 56 + 20 + 22);
+      out.set(zip.subarray(0, endRecord));
+      const o = new DataView(out.buffer);
+      const record = endRecord;
+      o.setUint32(record, 0x06064b50, true);
+      o.setUint32(record + 4, 44, true);
+      o.setUint32(record + 24, entryCount, true);
+      o.setUint32(record + 32, entryCount, true);
+      o.setUint32(record + 40, directoryBytes, true);
+      o.setUint32(record + 48, directoryOffset, true);
+      const locator = record + 56;
+      o.setUint32(locator, 0x07064b50, true);
+      o.setUint32(locator + 8, record, true);
+      o.setUint32(locator + 16, 1, true);
+      const end = locator + 20;
+      o.setUint32(end, 0x06054b50, true);
+      o.setUint16(end + 8, 0xffff, true);
+      o.setUint16(end + 10, 0xffff, true);
+      o.setUint32(end + 12, 0xffffffff, true);
+      o.setUint32(end + 16, 0xffffffff, true);
+      return out.buffer;
+    };
+    expect(new TextDecoder().decode(await unwrapIfcZip(build(entries)))).toBe(STEP_HEADER);
+    await expect(unwrapIfcZip(build(5000))).rejects.toThrow(/more than 4096 entries/);
   });
 
   it('bounds local file names shared by many central entries', async () => {

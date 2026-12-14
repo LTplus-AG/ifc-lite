@@ -48,19 +48,12 @@ function toJob(j: RawJob): JobState {
 
 /** Log excerpts fetched per tick at most: one batch fails at a time, and a log can be large. */
 const MAX_EXCERPTS = 3;
-/** Requests one GET can spend: the first try, the client's default 3 retries and one token-refresh resend. */
-const READ_ATTEMPTS = 5;
 /**
- * Run, job and log reads stop while `cost` more requests would cut into the action reserve. A
- * tip's runs are then not listed and a run whose jobs cannot be read counts as unreadable
- * (pending), so the tick still plans and its timeouts still fire (#13654).
+ * Whether a listing or job page (every resend, plus the MAX_EXCERPTS log reads held back) fits above
+ * the action reserve. Below it, runs go unread and count as pending, so the tick still plans (#13654).
  */
-const canRead = (client: GitHubClient, cost: number): boolean => client.remainingBudget >= QUEUE_ACTION_REQUEST_RESERVE + cost;
-/**
- * A listing or job page: a GET with retries, holding back the log reads (1 request each, no
- * retries), so pages can never leave too little for the bottom batch's failed-job logs.
- */
-const PAGE_COST = READ_ATTEMPTS + MAX_EXCERPTS;
+const canReadPage = (client: GitHubClient): boolean =>
+  client.remainingBudget >= QUEUE_ACTION_REQUEST_RESERVE + client.maxSendsPerGet + MAX_EXCERPTS;
 
 const FAILED = new Set(['failure', 'timed_out']);
 
@@ -84,7 +77,7 @@ export async function readRuns(
   for (let bi = 0; bi < memory.batches.length; bi++) {
     const b = memory.batches[bi];
     if (b.status !== 'testing' || b.refSha === null) continue;
-    if (!canRead(client, PAGE_COST)) {
+    if (!canReadPage(client)) {
       console.warn(`queue-bot: request budget low (${client.remainingBudget} left); runs from ${b.ref} on are not read this tick`);
       break;
     }
@@ -152,7 +145,8 @@ export async function readRuns(
     }
     return 4;
   };
-  await addExcerpts(out, rank, (id) => readJobLog(client, api, id), () => canRead(client, 1));
+  // A backstop: pages already hold back room for these reads.
+  await addExcerpts(out, rank, (id) => readJobLog(client, api, id), () => client.remainingBudget > QUEUE_ACTION_REQUEST_RESERVE);
   return out.map((o) => o.run);
 }
 
@@ -192,7 +186,7 @@ async function readJobPages(client: GitHubClient, api: string, runId: number, at
   const ids = new Set<number>();
   let firstTotal: number | undefined;
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-    if (!canRead(client, PAGE_COST)) {
+    if (!canReadPage(client)) {
       console.warn(`queue-bot: request budget low (${client.remainingBudget} left); run ${runId} jobs not read in full this tick`);
       return null;
     }

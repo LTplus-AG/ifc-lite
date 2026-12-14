@@ -164,8 +164,9 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // word itself still counts, as a fallback below them. Of several keys,
     // only as far as the candidate names the words: `Beton Stahl` is no Hochbaubeton.
     const directScore = coverage(direct, e.nameTokens);
+    const share = synonyms.complete && synonyms.concepts.length > 1 ? coveredShare(direct, e.nameTokens) : 1;
     const name = synonyms.complete
-      ? Math.max(viaSynonyms, WEIGHTS.explained * directScore * (synonyms.concepts.length > 1 ? coveredShare(direct, e.nameTokens) : 1))
+      ? Math.max(viaSynonyms, WEIGHTS.explained * directScore * share)
       : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;

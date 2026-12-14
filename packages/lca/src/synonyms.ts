@@ -73,11 +73,6 @@ const FABRIC = /(?:vlies|gewebe)$/;
 const STEEL = /stahl|draht/;
 
 /**
- * Words a key affirms beyond its terms. Reinforced concrete has rebar, which
- * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
- * it but never assigned.
- */
-/**
  * Terms a negated key also rules out, beyond those it ranks: `ohne Bitumenbahn`
  * excludes the elastomer bitumen products, which a plain `Bitumenbahn` must
  * not rank over the generic entry. `ohne Bitumen` needs none: the word itself
@@ -85,6 +80,11 @@ const STEEL = /stahl|draht/;
  */
 export const ALSO_EXCLUDES: Readonly<Record<string, readonly string[]>> = { bitumenbahn: ['Elastomerbitumen-Dichtungsbahn'] };
 
+/**
+ * Words a key affirms beyond its terms. Reinforced concrete has rebar, which
+ * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
+ * it but never assigned.
+ */
 const REINFORCED_CONCRETE = ['reinforced concrete', 'concrete with reinforcement', 'stahlbeton', 'beton mit bewehrung', 'bewehrter beton', 'beton bewehrt', 'ortbeton bewehrt'];
 // A key with an implying word (`beton bewehrt`) leaves it to that word, which a denial or a fibre can cancel (`GFK-bewehrter Beton`).
 export const IMPLIES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(

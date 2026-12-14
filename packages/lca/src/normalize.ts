@@ -202,7 +202,8 @@ function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReadi
   const { terms, spared } = withSynonyms(excluded.filter((w) => !headed(w)), synonyms, spare);
   // A spared term or family is affirmed and negated at once: `Timber without wood`, `Rigips ohne Gipsplatte`.
   // So is a key whose every term the negation rules out: `Edelstahl ohne Blech` leaves no stainless steel.
-  const ruledOut = (term: readonly string[]) => terms.some((x) => x.split(' ').every((w) => term.some((t) => t === w || within(t, w))));
+  const excludedWords = terms.map((x) => x.split(' '));
+  const ruledOut = (term: readonly string[]) => excludedWords.some((x) => x.every((w) => term.some((t) => t === w || within(t, w))));
   const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some((k) => k.concept.terms.every(ruledOut)));
   return { excluded: terms, swallowed, unclear: unclear || contradicts || spared || emptied };
 }

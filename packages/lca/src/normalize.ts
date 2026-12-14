@@ -205,7 +205,7 @@ function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReadi
   // So is a key whose every term, or whose family, the negation rules out: `Edelstahl ohne Blech`, `Wood MDF ohne Holz`.
   const excludedWords = terms.map((x) => x.split(' '));
   const ruledOut = (term: readonly string[]) => excludedWords.some((x) => x.every((w) => term.some((t) => t === w || within(t, w))));
-  const empties = (k: (typeof SYNONYM_KEYS)[number]) => k.concept.terms.every(ruledOut) || (k.phraseFamily !== undefined && terms.includes(k.phraseFamily));
+  const empties = (k: (typeof SYNONYM_KEYS)[number]) => (k.concept.terms.length > 0 && k.concept.terms.every(ruledOut)) || (k.phraseFamily !== undefined && terms.includes(k.phraseFamily));
   const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some(empties));
   return { excluded: terms, swallowed, unclear: unclear || contradicts || spared || emptied };
 }

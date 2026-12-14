@@ -15,7 +15,7 @@ import { cleanMaterialName } from './clean.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, BINDERS, UNIT_KEYS } from './synonyms.js';
+import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
 import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -121,21 +121,29 @@ const BINDER = new RegExp(`^(?:\\p{L}*(?:${BINDERS.join('|')})(?:s|es|e|n)?|(?:$
 
 /**
  * Whether the name leaves its best entry undecided. A masonry unit (KBOB
- * group 02) beside a binder may mean the mortar (`Kalksandstein Klebemörtel`,
- * `Sandlime blocks thin bed mortar`). A unit key decides only when the rest
- * of the name names no other material (not `Sand lime brick Steinwolle`, nor
- * `Sandlime blocks Platte`).
+ * group 02, or a unit or stone key) beside a binder may mean the mortar
+ * (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A decisive key
+ * decides only when the rest of the name names no other material outright
+ * (not `Sand lime brick Steinwolle`, `MDF Sand` or `Sandlime blocks Platte`).
  */
 function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
   const words = tokens(name);
-  if (e.material.code.startsWith('02.') && words.some((t) => BINDER.test(t))) return true;
-  const units = expandSynonyms(name).concepts.filter((c) => UNIT_KEYS.has(c.words.join(' ')));
+  const { concepts } = expandSynonyms(name);
+  const named = (keys: ReadonlySet<string>) => concepts.filter((c) => keys.has(c.words.join(' ')));
+  if ((named(UNIT_KEYS).length > 0 || e.material.code.startsWith('02.')) && words.some((t) => BINDER.test(t))) return true;
+  const units = named(DECISIVE_KEYS);
   if (units.length === 0) return false;
   // The words neither the unit key nor the entry names (`kalk` is part of Kalksandstein).
   const unitWords = new Set(units.flatMap((c) => c.words));
-  const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)));
-  const [other] = lexicalMatch({ name: rest.join(' ') }, dataset, 1);
-  return other !== undefined && other.score >= minScore && other.code !== e.material.code;
+  const families = units.map((c) => PHRASE_FAMILY[c.words.join(' ')]).filter((f) => f !== undefined);
+  // A word of the key's family is no other material either (`holz` beside MDF).
+  const ofFamily = (w: string) => expandSynonyms(w).concepts.some((c) => c.shared !== undefined && families.includes(c.shared));
+  const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)) && !ofFamily(w));
+  // Each word on its own, outright, by a whole word or a synonym: `plate` only resembles `plat` (Flachglas, verre plat).
+  return rest.some((w) => {
+    const [other] = lexicalMatch({ name: w }, dataset, 1);
+    return other !== undefined && other.score >= Math.max(minScore, WEIGHTS.synonym) && other.code !== e.material.code;
+  });
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -174,7 +182,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
   const direct = [...tokens(cleaned), ...swallowed];
-  const synonyms = expandSynonyms(cleaned);
+  const expanded = expandSynonyms(cleaned);
+  // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
+  // so the other words cannot pick a product (`Granite façade`). Other matchers may still know better.
+  const families = expanded.concepts.flatMap((c) => (c.terms.length === 0 ? [NO_ENTRY_FAMILY[c.words.join(' ')]] : []));
+  const ofFamilies = (e: Indexed) => families.every((f) => e.nameTokens.some((t) => t.includes(f)));
+  // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF.
+  const subsumed = new Set(expanded.concepts.map((c) => PHRASE_FAMILY[c.words.join(' ')]));
+  const synonyms = { ...expanded, concepts: expanded.concepts.filter((c) => c.terms.length > 0 && !(c.shared !== undefined && subsumed.has(c.shared))) };
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);
@@ -185,7 +200,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
   const excludedWords = termWords(excluded);
-  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
+  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords) && ofFamilies(e)).map((e) => {
     const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
@@ -287,7 +302,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
  * the matcher, and so is one whose best candidate conflicts with its numbers
  * (`EPS 100` for `EPS 200`), lacks a word the name affirms, or is left
- * {@link undecided} (a masonry unit beside a binder): unresolved beats a
+ * {@link undecided} (a unit beside a binder or another material): unresolved beats a
  * wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(

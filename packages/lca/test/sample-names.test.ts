@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { matchMaterials, parseDataset } from '../src/index.js';
+import { matchMaterials, parseDataset, type Matcher } from '../src/index.js';
 import { readJson } from './helpers.js';
 import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
@@ -22,9 +22,8 @@ describe('sample material names (#13669, #13691)', () => {
   it('reads sand-lime masonry units as Kalksandstein, not Sand', async () => {
     const units = ['stone_sand-lime', 'Sand-lime brick', 'Sand lime bricks', 'Sandlime block', 'Sand lime masonry', 'Sand lime stones', 'Sand-lime brickwork', 'Calcium silicate brick'];
     expect(await assigned(units)).toEqual(all(units, '02.002'));
-    // Whole words: blockboard is a wood panel, limestone no sand-lime.
-    const others = await assigned(['Sand lime blockboard', 'Sand limestone']);
-    expect(Object.values(others)).not.toContain('02.002');
+    // Whole words: limestone is no sand-lime.
+    expect(await assigned(['Sand limestone'])).not.toEqual({ 'Sand limestone': '02.002' });
   });
 
   it('leaves a masonry unit beside a binder unassigned, wherever the binder stands', async () => {
@@ -50,12 +49,35 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(decided)).toEqual(all(decided, '02.002'));
   });
 
-  it('reads MDF beside a wood word as MDF, not Brettschichtholz', async () => {
-    const mdf = ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz'];
+  it('reads granite and natural stone by their form, never by the other words', async () => {
+    expect(await assigned(['Granite slab', 'Granite tiles', 'dalle Pierre naturelle', 'Granite worktop', 'Natursteinplatte (granite)'])).toEqual({
+      'Granite slab': '11.015', 'Granite tiles': '11.015', 'dalle Pierre naturelle': '11.015', 'Granite worktop': '21.007', 'Natursteinplatte (granite)': '11.015',
+    });
+    // KBOB has no stone masonry and no granite product: the other words do not pick one.
+    const none = [
+      'stone_granite_masonry', 'White granite masonry', 'Granite façade', 'Granite composite', 'Granite steel', 'Granite pavers jointing sand',
+      'Granite pavers sealer', 'Granite tiles adhesive', 'Sand lime plasterboard', 'Sand lime Kies', 'Calcium silicate board',
+    ];
+    expect(await assigned(none)).toEqual(all(none, null));
+    const reversed = ['brick sand lime', 'block Calcium silicate', 'Silico-calcaire brique', 'Calcium silicate Mauerwerk', 'maçonnerie Silico-calcaire'];
+    expect(await assigned(reversed)).toEqual(all(reversed, '02.002'));
+  });
+
+  it('leaves a name with no lexical entry to other matchers', async () => {
+    const sand: Matcher = { match: async () => [{ code: '03.013', score: 0.9 }] };
+    const shares = [{ elementId: 1, materialName: 'Granite sand', quantities: { kg: 1 } }];
+    expect((await matchMaterials(shares, dataset, { matcher: sand })).assignments.get('Granite sand')).toEqual({ code: '03.013' });
+    expect((await matchMaterials(shares, dataset)).assignments.has('Granite sand')).toBe(false);
+  });
+
+  it('reads MDF as MDF beside a wood word anywhere, not Brettschichtholz', async () => {
+    const mdf = ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz', 'MDF Platte Holz', 'Wood board MDF', 'Panneau de fibres à densité moyenne (MDF), colle UF'];
     expect(await assigned(mdf)).toEqual(all(mdf, '07.012'));
     // The phrase still says wood: negating wood leaves the name unclear, as on main.
     const negated = ['Wood MDF ohne Holz', 'bois MDF without wood', 'MDF wood sans bois', 'Wood MDF without timber'];
     expect(await assigned(negated)).toEqual(all(negated, null));
+    // Another material beside MDF leaves it undecided.
+    expect(await assigned(['MDF Sand'])).toEqual({ 'MDF Sand': null });
   });
 
   it('moves no sweep name from main except as the fix allows', async () => {

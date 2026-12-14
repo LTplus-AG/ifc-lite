@@ -52,18 +52,23 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
   return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
 }
 
-const UNIT = /\b(?:(?:sand ?lime|calcium silicate) (?:brick|bricks|brickwork|block|blocks|blockwork|stone|stones)|stone (?:sand ?lime|calcium silicate))\b/i;
-const WOOD_MDF = /\b(?:(?:wood|holz|bois) mdf|mdf (?:wood|holz|bois))\b/i;
-const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|m(?:ö|oe)rtel|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
+const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
+const STONE = /\b(?:granite?|natural stone|pierre naturelle)\b/i;
+const MDF = /\bmdf\b/i;
+const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
 
 /**
- * Whether a name may assign `now` where main assigned `main`: a sand-lime unit
- * gets Kalksandstein or nothing, a masonry unit beside a binder nothing, and
- * MDF beside a wood word MDF or nothing. Nothing else moves.
+ * Whether a name may assign `now` where main assigned `main`: a sand-lime name
+ * Kalksandstein or nothing, a granite or natural stone name a natural stone
+ * slab or worktop or nothing, an MDF name MDF or nothing, and a masonry unit
+ * beside a binder nothing. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
   if (main?.startsWith('02.') && BINDER.test(name) && now === null) return true;
-  if (UNIT.test(name)) return now === '02.002' || now === null;
-  if (WOOD_MDF.test(name)) return now === '07.012' || now === null;
-  return false;
+  const allowed = [
+    ...(SAND_LIME.test(name) ? ['02.002'] : []),
+    ...(STONE.test(name) ? ['11.015', '21.007'] : []),
+    ...(MDF.test(name) ? ['07.012'] : []),
+  ];
+  return allowed.length > 0 && (now === null || allowed.includes(now));
 }

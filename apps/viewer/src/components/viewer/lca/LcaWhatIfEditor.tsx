@@ -46,7 +46,8 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
       onSubmit={(event) => {
         event.preventDefault();
         if (value === null || !valid || !code) return;
-        onApply({ materialName, code, ...(value === 1 ? {} : { quantityFactor: value }) });
+        // The slice drops a factor of 1.
+        onApply({ materialName, code, quantityFactor: value });
         onDone();
       }}
     >

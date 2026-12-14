@@ -83,7 +83,7 @@ describe('collectShares (#13356)', () => {
     const a = fixtureModel('a', { idOffset: 0, entities });
     const b = fixtureModel('b', { idOffset: 1000, entities });
     const viewB = liveView(b, 'b');
-    const inputs = lcaModelInputs({ ...fixtureModels(a, b), mutationViews: new Map([['b', viewB]]) });
+    const inputs = lcaModelInputs({ ...fixtureModels(a, b), ifcDataStore: null, mutationViews: new Map([['b', viewB]]) });
     assert.deepEqual(inputs.map((m) => [m.modelId, m.idOffset, m.view]), [['a', 0, null], ['b', 1000, viewB]]);
   });
 });

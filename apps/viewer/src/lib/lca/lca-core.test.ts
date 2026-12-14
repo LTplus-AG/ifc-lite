@@ -4,7 +4,7 @@
 
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Factors, IndicatorKey, LcaResult, LcaRow } from '@ifc-lite/lca';
+import { materialKey, type Factors, type IndicatorKey, type LcaResult, type LcaRow } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, findOverride, redo, undo, withOverride, withoutOverride } from './override-history';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
@@ -42,6 +42,13 @@ describe('override history (#13356)', () => {
     assert.equal(commit(EMPTY_HISTORY, []), EMPTY_HISTORY);
     assert.notEqual(commit(h, [glass, { ...steel, quantityFactor: undefined }]), h);
     assert.equal(findOverride(h.present, ' Stahl')?.code, '06.002');
+  });
+
+  it('keys materials as @ifc-lite/lca does, without importing it at boot', () => {
+    const list = [{ materialName: ' Stahl\t', code: '06.002' }];
+    for (const name of ['Stahl', ' Stahl ', 'Stahl\n', 'stahl', '\u00a0Stahl']) {
+      assert.equal(findOverride(list, name) !== undefined, materialKey(name) === materialKey(' Stahl\t'), JSON.stringify(name));
+    }
   });
 
   it('keeps at most 100 undo steps', () => {

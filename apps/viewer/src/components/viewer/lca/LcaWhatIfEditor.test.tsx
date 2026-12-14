@@ -37,10 +37,10 @@ describe('LcaWhatIfEditor (#13356)', () => {
   before(async () => { dataset = await loadBundledDataset(); });
   afterEach(() => { cleanup(); setLocale('en'); });
 
-  it('applies the chosen entry and leaves a factor of 1 out', () => {
+  it('applies the chosen entry with its factor', () => {
     const { calls, button } = mount({ initialCode: '01.002' });
     click(button('Apply')!);
-    assert.deepEqual(calls.applied, [{ materialName: 'Beton', code: '01.002' }]);
+    assert.deepEqual(calls.applied, [{ materialName: 'Beton', code: '01.002', quantityFactor: 1 }]);
     assert.equal(calls.done, 1);
   });
 

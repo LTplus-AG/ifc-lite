@@ -91,7 +91,7 @@ describe('LcaPanel with volumes (#13356)', () => {
     assert.match(legend, /up to .* UBP/);
     assert.match(legend, /Not fully calculated/);
     const layer = useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID);
-    assert.equal(layer?.colorOverrides.size, 2);
+    assert.equal(layer?.colorOverrides?.size, 2);
   });
 
   it('says so when the models have no physical elements', async () => {

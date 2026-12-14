@@ -17,7 +17,7 @@
  *              with `presents > 0` is a RENDERED frame and one without is IDLE.
  *   submits    `GPUQueue.submit` calls; `draws` every draw* on a render pass.
  *   writeBytes `GPUQueue.writeBuffer` payload bytes (uploads, uniforms).
- *   uploads    the same writes split by the target buffer's usage, plus
+ *   uploads    the same writes in real bytes, split by the target buffer's usage, plus
  *              `GPUQueue.writeTexture` payload, call count and the largest
  *              single write (#13694). Diagnostic only: it says which kind of
  *              upload moved when `writeBytes` does.
@@ -143,10 +143,15 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     if (config.workDone) workDoneQueue = self as { onSubmittedWorkDone(): Promise<void> };
   });
   patch(proto('GPUQueue'), 'writeBuffer', (_self, args) => {
-    const data = args[2] as { byteLength?: number } | undefined;
+    const data = args[2] as { byteLength?: number; BYTES_PER_ELEMENT?: number } | undefined;
     const size = typeof args[4] === 'number' ? args[4] : (data?.byteLength ?? 0);
+    // Gated as measured since #6975, though a TypedArray's size counts elements.
     bump('writeBytes', size);
-    upload(bufferKind(args[0]), size);
+    // The split counts real bytes: offset and size are in elements for a TypedArray.
+    const element = data?.BYTES_PER_ELEMENT ?? 1;
+    const bytes = typeof args[4] === 'number' ? args[4] * element
+      : Math.max(0, (data?.byteLength ?? 0) - (typeof args[3] === 'number' ? args[3] : 0) * element);
+    upload(bufferKind(args[0]), bytes);
   });
   patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
     const data = args[1] as { byteLength?: number } | undefined;

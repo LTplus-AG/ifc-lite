@@ -260,10 +260,16 @@ reviews:
           Do NOT fire on a PR that is large but coherent, or on a mechanical
           rename across many files.
 
-  # Generated viewer operation catalogue; the same file the Claude lane excludes
-  # (scripts/review/input-exclusions.mjs).
   path_filters:
+    # Generated viewer operation catalogue; the same file the Claude lane excludes
+    # (scripts/review/input-exclusions.mjs).
     - '!apps/viewer/src/lib/agent-tools/operations/generated/contracts.ts'
+    # Generated Changesets release notes (e.g., #13017 hit 22 CodeRabbit nits in
+    # generated CHANGELOG.md diffs). The Claude lane's context-pack sibling search
+    # already skips CHANGELOG.md (scripts/review/build-context-pack.mjs), while
+    # CodeRabbit still reviews package.json, .changeset/**, and all code files, so
+    # excluding CHANGELOG.md removes release-train noise without a coverage blind spot.
+    - '!**/CHANGELOG.md'
   path_instructions:
     - path: '.changeset/**'
       instructions: >-

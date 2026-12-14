@@ -293,7 +293,7 @@ describe('matchMaterials', () => {
     expect(await assigned('Material')).toBeUndefined();
   });
 
-  it('excludes a negated product compound by its synonym (Neon r12 on #13361)', async () => {
+  it('excludes Bitumenbahn by its synonym (Neon r12 on #13361)', async () => {
     const epdm = { ...ds, materials: [...ds.materials, { ...material(ds, '09.003'), code: '09.901', name: { de: 'Dichtungsbahn EPDM', fr: 'Lé d’étanchéité EPDM' } }] };
     const roof = async (materialName: string, dataset = ds) =>
       (await matchMaterials([{ elementId: 1, materialName, ifcType: 'IfcRoof', quantities: { kg: 1 } }], dataset)).assignments.get(materialName)?.code;
@@ -302,6 +302,9 @@ describe('matchMaterials', () => {
       expect(await roof(name), name).not.toBe('09.003');
       expect(await roof(name, epdm), name).toBe('09.901');
     }
+  });
+
+  it('reads Rigipsplatte by its gipsplatte head (Neon r12 on #13361)', () => {
     // `gipsplatte` heads `Rigipsplatte`, so it needs no key of its own.
     expect(nameNegations('Wand ohne Rigipsplatte').excluded).toContain('gipskartonplatte');
     // `Trockenbau` affirms Gipskartonplatte, which spares it, as it did before r11 and does for `ohne Rigips`.

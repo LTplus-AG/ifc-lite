@@ -125,14 +125,13 @@ function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: nu
 export function materialAssignmentState(store: IfcDataStore, entityId: number, view?: MaterialReadView | null) {
   const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
   const subjects = [...new Set([baseId, entityId])];
-  let unavailable = false;
   const hasSource = Boolean(store.source?.length);
   // SOURCE_ONLY_VIEW carries no edits; when selectionRelationshipCacheKey falls back
   // to a full inventory (-1), use the original graph path instead of scanning byType.
   const skipOverlay = view === SOURCE_ONLY_VIEW
     && selectionRelationshipCacheKey(store, view, 0, undefined, 0) === -1;
   // The graph is partial while relationships are pending, so it cannot prove membership.
-  if (skipOverlay && store.relationshipsPending) unavailable = true;
+  let unavailable = skipOverlay && Boolean(store.relationshipsPending);
   const original = (id: number, kind: 'own' | 'types'): number[] => {
     return kind === 'own' ? resolveOwnMaterialDefIds(store, id)
       : store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];

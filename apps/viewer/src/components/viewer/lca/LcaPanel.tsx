@@ -53,7 +53,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const redo = useViewerStore((s) => s.redoLcaOverride);
   const clear = useViewerStore((s) => s.clearLcaOverrides);
   const result = assessment.status === 'ready' ? assessment.result : null;
-  const thresholds = useLcaImpactColours(result, indicator, shown);
+  const thresholds = useLcaImpactColours(result, indicator);
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
   const gaps = useMemo(() => (result ? issueCounts(result) : []), [result]);
 

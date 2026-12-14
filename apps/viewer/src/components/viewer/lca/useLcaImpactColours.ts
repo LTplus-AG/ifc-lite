@@ -10,10 +10,10 @@ import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/
 /**
  * Colours elements by impact while colours are on. Closing the panel keeps
  * the last colours, as `lca.setColours` does without it; turning colours
- * off removes them. `shown` must be the store's `lcaColoursShown`. Returns the
- * ramp's bin thresholds.
+ * off removes them. Returns the ramp's bin thresholds.
  */
-export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey, shown: boolean): number[] {
+export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey): number[] {
+  const shown = useViewerStore((s) => s.lcaColoursShown);
   const coloured = useMemo(() => (result && shown ? impactColours(result, indicator) : null), [result, indicator, shown]);
   useEffect(() => {
     // A new result replaces the layer. Without a result (loading, a failed

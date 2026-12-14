@@ -6037,6 +6037,35 @@ ${extraSets}
         }
     });
 
+    it('guards String(error) in warnTypeQuantityReadFailure when an unstringifiable object is thrown (#13363)', async () => {
+        const base = await parse(`#35=IFCRELASSOCIATESMATERIAL('a1',$,$,$,(#10),#11);
+#70=IFCWALLTYPE('t1',$,'Type70',$,$,$,$,$,$,.STANDARD.);
+#74=IFCRELDEFINESBYTYPE('rt1',$,$,$,(#10),#70);`);
+        const store: IfcDataStore = {
+            ...base,
+            getEntity: id => {
+                if (id === 70) throw Object.create(null);
+                return base.getEntity(id);
+            },
+        };
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+
+            expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                elementVolume: null,
+                complete: false,
+            });
+            expect(warnSpy).toHaveBeenCalledTimes(2);
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
     it('matches empty view for unindexed material and type relationships on indexed and legacy stores (#13363)', async () => {
         const occQty = `#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#22));
 #22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);

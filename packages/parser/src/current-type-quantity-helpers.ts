@@ -79,7 +79,12 @@ const warnedReads = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
 }>>();
 
 function readFailureKey(error: unknown): string {
-    return error instanceof Error ? `${error.name}:${error.message}` : String(error);
+    try {
+        return error instanceof Error ? `${error.name}:${error.message}` : String(error);
+    } catch {
+        // swallow-ok: hostile thrown values such as null-prototype objects cannot stringify and must not escape readCurrentSafely
+        return 'unstringifiable-error';
+    }
 }
 
 /** Log each distinct unexpected read failure once per store, view, revision, and source. */

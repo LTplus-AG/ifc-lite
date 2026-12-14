@@ -111,7 +111,8 @@ export function stepRecordHead(text: string): StepRecordHead | null {
 /**
  * The `(` that opens a record's argument list: the first `(` outside a
  * comment, or -1 (#13707). A head holds no string literal, so only a comment
- * can hide a `(` before the real one. The rule is core's `StepRecord::parse`.
+ * can hide a `(` before the real one. That is how core's `StepRecord::parse`
+ * finds it; unlike that reader, this one does not refuse a complex instance.
  * Native `indexOf` scans measured faster than a character loop; the `/`
  * search stays inside the head, so a long record is not read to its end.
  */

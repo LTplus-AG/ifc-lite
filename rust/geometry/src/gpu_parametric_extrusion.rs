@@ -6,7 +6,7 @@ use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
 use crate::profile::Profile2D;
-use nalgebra::{Matrix4, Point3, Vector3};
+use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
 /// The CPU rounds item positions before scaling to metres and placing the
 /// product. The GPU rounds the rebased profile and the composed affine. Check
@@ -37,6 +37,21 @@ pub(super) fn within_volume_budget(spread: Vector3<f64>, widths: Vector3<f64>) -
     // The directional widths convert a displacement range into first-order
     // relative area/volume error. Leave margin within 0.1% for cross terms.
     spread.component_div(&widths).sum() < 0.0009
+}
+
+pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
+    let same_ring = |cpu: &[Point2<f64>], gpu: &[Point2<f64>]| {
+        // CPU side walls skip the zero-length closing edge. A repeated first
+        // point at the end leaves all corresponding cap and side positions.
+        cpu == gpu
+            || cpu.split_last().is_some_and(|(last, rest)| {
+                rest.first() == Some(last) && rest == gpu
+            })
+    };
+    let cpu_holes = cpu.holes.iter().filter(|ring| !ring.is_empty());
+    same_ring(&cpu.outer, &gpu.outer)
+        && cpu_holes.clone().count() == gpu.holes.len()
+        && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.

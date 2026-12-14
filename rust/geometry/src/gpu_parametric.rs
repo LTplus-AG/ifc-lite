@@ -31,7 +31,10 @@ use crate::processors::{
 use crate::representation::{product_budget::admit_product, MAX_WALK_LEVELS};
 use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use extrusion::{axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths, sampled_contour_matches_cpu, within_volume_budget};
+use extrusion::{
+    axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
+    same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
+};
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
@@ -158,8 +161,7 @@ fn emit_extrusion(
         // The sampled check matches one CPU vertex to one GPU vertex at
         // both ends of the extrusion, so it needs contours shared by both.
         if !within_volume_budget(error * 2.0, widths)
-            && (region.outer != sanitized.outer
-                || region.holes.iter().filter(|h| !h.is_empty()).ne(sanitized.holes.iter())
+            && (!same_sampled_contours(region, &sanitized)
                 || !sampled_contour_matches_cpu(
                     &sanitized, &local, position.as_ref(), base_world, &rebased,
                     [cx, cy, depth], router.unit_scale(), widths,

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A late-file pick must focus the actual indexed product tile, even when another tile's sample ID appears closer (#13165).",
+  "key": "apps/viewer/src/lib/unbounded/unbounded-probe.ts",
+  "mutation": "tests/evidence/unbounded-streaming-ga/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/unbounded/unbounded-probe.test.ts"
+}

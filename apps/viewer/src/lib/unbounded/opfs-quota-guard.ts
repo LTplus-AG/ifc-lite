@@ -13,7 +13,10 @@
  * errors (`QuotaExceededError`) during streaming.
  */
 
+import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
+
 export type UnboundedStorageFailureReason =
+  | 'persistence-unavailable'
   | 'opfs-unsupported'
   | 'sync-access-unsupported'
   | 'quota-unavailable'
@@ -33,6 +36,7 @@ export interface UnboundedStorageCheckResult {
 export interface StorageProbeEnv {
   hasOpfsDirectory: () => boolean;
   estimateStorage: () => Promise<{ quota?: number; usage?: number } | null>;
+  ensurePersistent?: () => Promise<boolean>;
   probeSyncAccessHandle?: () => Promise<boolean>;
 }
 
@@ -131,7 +135,7 @@ async function defaultProbeSyncAccessHandle(): Promise<boolean> {
   return probeSyncAccessHandleViaWorker();
 }
 
-function defaultStorageProbeEnv(): StorageProbeEnv {
+export function browserStorageProbeEnv(probeSyncAccessHandle = defaultProbeSyncAccessHandle): StorageProbeEnv {
   return {
     hasOpfsDirectory: () =>
       typeof navigator !== 'undefined'
@@ -147,7 +151,12 @@ function defaultStorageProbeEnv(): StorageProbeEnv {
         return null;
       }
     },
-    probeSyncAccessHandle: defaultProbeSyncAccessHandle,
+    ensurePersistent: async () => {
+      const storage = navigator.storage;
+      if (await storage.persisted?.()) return true;
+      return typeof storage.persist === 'function' && storage.persist();
+    },
+    probeSyncAccessHandle,
   };
 }
 
@@ -157,7 +166,7 @@ function defaultStorageProbeEnv(): StorageProbeEnv {
  */
 export async function checkUnboundedStorageSupport(
   fileBytes: number,
-  env: StorageProbeEnv = defaultStorageProbeEnv(),
+  env: StorageProbeEnv = browserStorageProbeEnv(),
 ): Promise<UnboundedStorageCheckResult> {
   const requiredBytes = estimateRequiredOpfsBytes(fileBytes);
 
@@ -165,7 +174,7 @@ export async function checkUnboundedStorageSupport(
     return {
       supported: false,
       reason: 'opfs-unsupported',
-      message: 'Origin Private File System (OPFS) is unavailable in this browser. Use a modern Chromium, Firefox, or Safari browser to open IFC files over 2 GiB.',
+      message: 'Origin Private File System (OPFS) is unavailable in this browser. Use a modern Chromium, Firefox, or Safari browser to open IFC files of 2 GiB or more.',
       requiredBytes,
       availableBytes: null,
       quotaBytes: null,
@@ -185,7 +194,7 @@ export async function checkUnboundedStorageSupport(
     return {
       supported: false,
       reason: 'quota-unavailable',
-      message: 'Unable to determine estimated origin storage quota. Streaming IFC files over 2 GiB requires verifiable OPFS origin quota headroom.',
+      message: 'Unable to determine estimated origin storage quota. Streaming IFC files of 2 GiB or more requires a storage estimate. Allow site storage in a regular browser window and retry.',
       requiredBytes,
       availableBytes: null,
       quotaBytes,
@@ -231,12 +240,31 @@ export async function checkUnboundedStorageSupport(
     return {
       supported: false,
       reason: 'sync-access-unsupported',
-      message: 'OPFS synchronous file handles (FileSystemSyncAccessHandle) are unavailable in this browsing context. Open in a normal Chromium/Firefox/Safari window to stream files over 2 GiB.',
+      message: 'OPFS synchronous file handles (FileSystemSyncAccessHandle) are unavailable in this browsing context. Open in a normal Chromium/Firefox/Safari window to stream files of 2 GiB or more.',
       requiredBytes,
       availableBytes,
       quotaBytes,
       usageBytes,
     };
+  }
+
+  // A large quota alone cannot distinguish a temporary, RAM-backed origin.
+  // Only request persistence for automatic streaming, after the cheaper checks.
+  if (fileBytes >= WASM_SOURCE_BYTE_LIMIT) {
+    let persistent = false;
+    try {
+      persistent = await env.ensurePersistent?.() === true;
+    } catch {
+      // swallow-ok: blocked or unavailable persistence is a refusal below
+    }
+    if (!persistent) {
+      return {
+        supported: false,
+        reason: 'persistence-unavailable',
+        message: 'This IFC file needs persistent browser storage. Open it outside Private or Incognito mode, allow storage for this site, and retry. If the browser still denies persistence, use the native CLI.',
+        requiredBytes, availableBytes, quotaBytes, usageBytes,
+      };
+    }
   }
 
   return {

@@ -15,14 +15,20 @@ import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { streamingCoordinates, streamingFrame } from './ingest/unboundedIfcLoad.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
-for (const gate of ['WebGPU', 'OPFS']) {
-  it(`keeps the displayed model when ${gate} preflight fails (#13165)`, async () => {
+for (const [gate, size, message] of [
+  ['WebGPU', 0, /WebGPU/], ['OPFS', 0, /OPFS/],
+  ['WebGPU', 2 ** 31, /WebGPU/], ['quota', 2 ** 31, /Clear cached models/],
+  ['estimate', 2 ** 31, /storage estimate/], ['sync', 2 ** 31, /FileSystemSyncAccessHandle/],
+  ['persistence', 2 ** 31 + 1, /persistent browser storage/],
+] as const) {
+  it(`keeps the displayed model when ${gate} preflight fails at ${size || 'opt-in'} (#13165)`, async () => {
     const location = Object.getOwnPropertyDescriptor(globalThis, 'location');
     const previousRenderer = getGlobalRenderer();
     const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
     const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
     let terminations = 0;
-    const url = new URL('https://example.test/?perf.unbounded=1');
+    const url = new URL(size ? 'https://example.test/' : 'https://example.test/?perf.unbounded=1');
+    const requests: string[] = [];
     Object.defineProperty(globalThis, 'location', { value: url, configurable: true });
     useViewerStore.getState().resetViewerState();
     useViewerStore.getState().clearAllModels();
@@ -33,11 +39,29 @@ for (const gate of ['WebGPU', 'OPFS']) {
     let resets = 0;
     const step = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;";
     const file = new File([step], 'replacement.ifc');
+    if (size) {
+      // Simulate a multi-GiB source without allocating it. Only the header may be read.
+      Object.defineProperty(file, 'size', { value: size });
+      file.arrayBuffer = () => { throw new Error('whole file read'); };
+    }
     try {
-      if (gate === 'OPFS') {
+      if (gate !== 'WebGPU') {
         setGlobalRendererRef({ current: { whenReady: async () => {} } as Renderer });
-        Object.defineProperty(navigator, 'storage', { configurable: true, value: undefined });
+        Object.defineProperty(navigator, 'storage', { configurable: true, value: gate === 'OPFS' ? undefined : {
+          getDirectory: async () => { throw new Error('worker only'); },
+          estimate: async () => {
+            if (gate === 'estimate') throw new Error('blocked');
+            return { quota: 2 ** 32, usage: gate === 'quota' ? 2 ** 32 : 0 };
+          },
+          persisted: async () => false,
+          persist: async () => { requests.push('persist'); return false; },
+        } });
         Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+          onmessage?: (event: MessageEvent) => void;
+          postMessage({ id, kind }: { id: number; kind: string }) {
+            requests.push(kind);
+            this.onmessage?.(new MessageEvent('message', { data: { id, ok: true, supported: gate !== 'sync' } }));
+          }
           terminate() { terminations++; }
         } });
       } else setGlobalRendererRef(null);
@@ -50,8 +74,10 @@ for (const gate of ['WebGPU', 'OPFS']) {
       });
       assert.equal(resets, 0);
       assert.equal(errors.length, 1);
-      assert.match(errors[0]!, new RegExp(gate));
-      assert.equal(terminations, gate === 'OPFS' ? 1 : 0);
+      assert.match(errors[0]!, message);
+      assert.deepEqual(requests, gate === 'persistence' ? ['probeSyncAccessHandle', 'persist']
+        : gate === 'sync' ? ['probeSyncAccessHandle'] : []);
+      assert.equal(terminations, gate === 'WebGPU' ? 0 : 1);
       assert.deepEqual([...useViewerStore.getState().models.keys()], ['existing']);
       assert.equal(useViewerStore.getState().loading, false);
     } finally {

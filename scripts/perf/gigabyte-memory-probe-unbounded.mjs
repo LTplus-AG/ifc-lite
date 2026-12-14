@@ -17,14 +17,14 @@ import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
 import { openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
 
 /**
- * Wait for the `?perf.unbounded=1` background full-file scan + OPFS index
+ * Wait for the streaming background full-file scan + OPFS index
  * commit to finish (no-op on default non-unbounded loads).
  */
 export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000, { required = false } = {}) {
   const hasHook = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.whenIndexReady === 'function').catch(() => false);
   if (!hasHook) {
     return required
-      ? { ok: false, reason: 'perf.unbounded requested but __ifc_lite_unbounded__ index hook is unavailable' }
+      ? { ok: false, reason: 'Streaming expected but __ifc_lite_unbounded__ index hook is unavailable' }
       : null;
   }
   const t0 = Date.now();

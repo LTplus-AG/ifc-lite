@@ -25,12 +25,23 @@ export function armLoadClock({ count, replaces, inputId }) {
   const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
   const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
   const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before, replaces, errorAtArm: store.getState().error };
+  // Record a frame after a real tile draw. Publishing a store or an HLOD box alone
+  // does not paint IFC geometry. This loop only runs for gigabyte-probe sessions.
+  const streamingFrame = () => {
+    if (globalThis.__benchSettle !== st || !globalThis.__ifc_lite_unbounded__) return;
+    if (globalThis.__ifc_lite_unbounded__.getStats().renderer.visibleTriangles > 0) st.streamPaint = performance.now();
+    else requestAnimationFrame(streamingFrame);
+  };
   st.unsub = store.subscribe((s) => {
     const ok = isSettled(s);
     if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }
     if (!ok) { st.at = null; st.settlePaint = null; }
     st.prev = ok;
-    if (st.publish === null && isPublished(s)) { st.publish = performance.now(); frame('publishPaint'); }
+    if (st.publish === null && isPublished(s)) {
+      st.publish = performance.now();
+      frame('publishPaint');
+      if (modelsOf(s).some(m => m.isUnboundedStreaming)) requestAnimationFrame(streamingFrame);
+    }
   });
   const input = document.getElementById(inputId);
   input?.addEventListener('change', () => { st.change ??= performance.now(); }, { capture: true, once: true });

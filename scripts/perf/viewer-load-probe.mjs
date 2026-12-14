@@ -154,12 +154,23 @@ export function interactiveProbe(count) {
   const SCENE_SETTLE_CAP_MS = 15000;
   const trace = globalThis.__IFC_LITE_LOAD_TRACE__;
   const s = globalThis.__ifc_lite_viewer_store__?.getState();
-  if (!trace || !s) return null;
+  if (!s) return null;
   const st = (globalThis.__benchSettle ??= {}); // persistent across polls, so the settle hold is bounded
   const t0 = globalThis.__benchT0;
-  const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   // Times are relative to the input's change event when it was observed (H2), else to the arm.
   const t = st.change ?? t0;
+  const models = [...(s.models?.values?.() ?? [])];
+  const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
+  // The gigabyte probe times a streaming preview, then independently requires
+  // the OPFS index and hydrated properties. Never report whole-file timings here.
+  if (count === 1 && models.length === 1 && models[0].isUnboundedStreaming && globalThis.__ifc_lite_unbounded__) {
+    if (!settled || !models[0].interactiveReady || !Number.isFinite(st.streamPaint) || st.streamPaint < t) return null;
+    const firstFrameMs = st.streamPaint - t;
+    return { firstFrameMs, interactiveMs: Math.max(st.streamPaint, st.at ?? 0) - t,
+      geometryMs: null, propsMs: null, loadPaths: ['streaming'], originAbs: t };
+  }
+  if (!trace) return null;
+  const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   if (loads.length < count) return null;
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   // Full geometry = stream complete AND the GPU queue drained and finalized: the
@@ -174,8 +185,6 @@ export function interactiveProbe(count) {
     return Math.max(stream, ...l.spans.filter((sp) => DRAIN.test(sp.name)).map((sp) => sp.end));
   });
   const meta = loads.map((l) => end(l, 'parser.complete') ?? end(l, 'cache.storeReady'));
-  const models = [...(s.models?.values?.() ?? [])];
-  const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
   if (geomDone.some((v) => v === null) || meta.some((v) => v === null) || !settled) return null;
   // Wait for the frames after the publish and the settle, so both milestones are real paints.
   // A stalled rAF (hidden page) must not hang the probe: after 2 s the milestone stays null.

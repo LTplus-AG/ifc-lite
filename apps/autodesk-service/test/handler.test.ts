@@ -164,6 +164,7 @@ describe('Autodesk session gateway', () => {
       expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
       // The replacement session is the signed-in one now; the session it replaced is gone.
       const identity = async (cookie: string) => (await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie } }))).json() as { identity: unknown }).identity;
+      expect(signedIn.cookie).toBeTruthy(); expect(rotated.cookie).not.toBe(signedIn.cookie);
       expect(await identity(rotated.cookie ?? '')).not.toBeNull();
       expect(await identity(signedIn.cookie ?? '')).toBeNull();
     } finally { h.release(); }

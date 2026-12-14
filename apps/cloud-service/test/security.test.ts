@@ -146,6 +146,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     try {
       const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
       expect((await h.handle('cancel-signin', { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
+      expect(h.signals[0]?.aborted).toBe(true);
       h.release();
       expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
@@ -243,6 +244,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
       // The replacement session is the signed-in one now; the session it replaced is gone.
       const identity = async (sent: string) => (await (await h.handle('session', { headers: { cookie: sent } })).json() as { identity: unknown }).identity;
+      expect(cookie).toBeTruthy(); expect(rotated.cookie).not.toBe(cookie);
       expect(await identity(rotated.cookie ?? '')).not.toBeNull();
       expect(await identity(cookie)).toBeNull();
     } finally { h.release(); await h.app.close(); }

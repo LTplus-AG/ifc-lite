@@ -60,7 +60,10 @@ export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
   const callback = await handler(signIn.callback());
   return { csrf: signIn.csrf, transaction: signIn.transaction, callback, cookie: callback.headers.get('set-cookie')!.split(';')[0] };
 }
-/** A handler whose Autodesk token exchanges (or, with `gate: 'identity'`, identity lookups) wait until the test calls `release()`. */
+/**
+ * A handler whose Autodesk token exchanges (or, with `gate: 'identity'`, every userinfo call, including the one a
+ * signed-in GET /session makes) wait until the test calls `release()`.
+ */
 export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'> = {}, { gate: gated = 'token' as 'token' | 'identity' } = {}) {
   // `release()` lets held and later exchanges through; `hold()` makes exchanges started after it wait again.
   let open!: () => void; let gate!: Promise<void>;

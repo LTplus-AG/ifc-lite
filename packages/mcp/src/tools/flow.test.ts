@@ -389,7 +389,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
         .find((node) => node.nodeId === 'req')?.status;
       expect(await status()).toBe('unavailable');
       authorizeFlow(ctx, doc);
-      expect(await status()).not.toBe('unavailable');
+      expect(await status()).toBe('ok');
     } finally {
       delete process.env.IFC_LITE_TEST_DESCRIBE_GRANT;
     }

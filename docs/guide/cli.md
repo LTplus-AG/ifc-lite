@@ -1583,7 +1583,7 @@ ifc-lite mcp install --client claude-desktop ./model.ifc   # add it to a client'
 | `--read-only` | Hide mutation tools. Loading and unloading models still works, and export and flow-checkpoint tools still write files under the allowed roots (`--allow`, or the working, temp and model directories without it) |
 | `--bsdd <url>` | Override the bSDD endpoint |
 | `--allow <path>` | Restrict file-system access (repeatable) |
-| `--flow-grant <digest>=<capability>` | Grant one Flow `secret.read` or `network.fetch` request to the exact graph-and-input digest reported by `run_flow` (repeatable) |
+| `--flow-grant <digest>=<capability>` | Grant one exact Flow `secret.read` or `network.fetch` request to one graph-and-input digest (repeatable). Compute the digest from the reviewed graph with `ifc-lite flow digest <graph.flow.json> [--input nodeId.param=value]...`; never copy the digest a client's `run_flow` refusal reports, since the client chose what it sent |
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer and open the URL in the browser |

@@ -491,9 +491,11 @@ beside it opens the full CodeMirror editor (the same `bim.*` completions as the 
 ## Network requests and secrets
 
 `http.request` issues one `https:` GET/POST to a host the graph requests and
-the host independently grants. A `network.fetch:<host>` capability names the exact hostname (or a
-single-label wildcard, e.g. `network.fetch:*.example.com` — the `*` never
-spans a `.`); it is matched against `new URL(url).hostname`, never the raw
+the host independently grants. A `network.fetch:<host>` capability names the exact hostname. A
+wildcard (`network.fetch:*.example.com`, `api.*`, `*`) or hostless
+`network.fetch` request can never be granted, so a graph declaring one cannot
+run under `flow run` or `run_flow`. The host is matched against
+`new URL(url).hostname`, never the raw
 URL string, so a spoofed suffix (`api.example.com.evil.net`) or a userinfo
 trick (`https://user@api.example.com@evil.net/`, whose real hostname is
 `evil.net`) does not match a grant for the real host. Only `https:` is

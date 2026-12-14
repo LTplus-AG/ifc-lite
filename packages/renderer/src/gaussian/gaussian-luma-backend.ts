@@ -83,6 +83,8 @@ class LumaGaussianScene implements GaussianBackendScene {
       try { return work(); } finally { scopes.push(this.raw.popErrorScope(), this.raw.popErrorScope()); }
     };
     let data: GPUSplatData | null = null;
+    // Set inside its error scope, so a failure while popping that scope still destroys it below.
+    const made: { data?: GPUSplatData } = {};
     try {
       // GPU-only columns: only the sort columns returned by `fill` stay on the CPU (#9018).
       scoped(() => {
@@ -110,7 +112,7 @@ class LumaGaussianScene implements GaussianBackendScene {
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');
       data = scoped(() => {
         const sh = columns.get('sphericalHarmonics');
-        return makeGPUSplatData(this.device, {
+        return made.data = makeGPUSplatData(this.device, {
           positions: sort.positions, opacities: sort.opacities, semanticIds: sort.semanticIds,
           colorFormat: 'float32x4', gpuColumns: Object.fromEntries(columns),
           ...(sh ? { sphericalHarmonicsDegree: layout.shDegree, sphericalHarmonicsEncoding: layout.shEncoding } : {}),
@@ -121,7 +123,7 @@ class LumaGaussianScene implements GaussianBackendScene {
       if (errors.length > 0) throw new GaussianSplatError('resource-limit', `Gaussian upload failed: ${errors[0].message}`);
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');
     } catch (error) {
-      data?.destroy();
+      made.data?.destroy();
       for (const buffer of columns.values()) buffer.destroy();
       await Promise.allSettled(scopes); // every pushed scope is popped and settled before failing
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');

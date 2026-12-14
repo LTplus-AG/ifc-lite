@@ -396,6 +396,22 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.ok(h.scene.getEntityBoundingBox(45) !== null);
   });
 
+  it('replays into a forwarding facade whose Proxy target is a function', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(50)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const facade = new Proxy(function facadeTarget() {}, {
+      get: (_target, key) => Reflect.get(real, key),
+      set: (_target, key, value) => Reflect.set(real, key, value),
+    }) as unknown as ReturnType<Renderer['getScene']>;
+    const result = await replayReleasedGeometry(adapterRenderer(facade, h.device, h.pipeline), meshBatches([triangleMesh(51)]));
+    assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+    assert.equal(h.scene.getBatchedMeshes().length, 1);
+    assert.ok(h.scene.getEntityBoundingBox(51) !== null);
+  });
+
   it('reports cancelled before touching replay state, even when a replay-state getter throws', async () => {
     const h = makeReplayHarness();
     const real = h.renderer.getScene();

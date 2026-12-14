@@ -10,8 +10,11 @@
  * one plain property read (or write) on the scene object itself, checked as it is read, so replay
  * makes the reads the former cast made, in the same order and number. There is no registry and no
  * `in` check, so a real `Scene` from another loaded copy of this package, or a transparent `Proxy`
- * or forwarding facade over one, still qualifies; a custom adapter that lacks a field fails with a
- * `TypeError` where the cast would have failed: on the read of that field.
+ * or forwarding facade over one (object or function target), still qualifies. A custom adapter
+ * with none of this state fails with a `TypeError` on its first recorded batch, before appending,
+ * as the cast did. Each read is checked, so an adapter carrying only part of it (or the wrong
+ * shapes) fails on the read of the first missing or mistyped field, where the cast could have
+ * passed the value through.
  */
 
 import type { Scene } from './scene.js';
@@ -25,7 +28,8 @@ export interface SceneReplayHost extends Pick<Scene, 'streamingFragments' | 'bat
   readonly modelTranslations: { releasedEntities: EntityBounds };
 }
 
-const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+/** An object or a function: what a property read or write needs (a Proxy over a function is callable). */
+const isObject = (value: unknown): value is object => (typeof value === 'object' && value !== null) || typeof value === 'function';
 const isFragments = (value: unknown): value is BatchedFragment[] => Array.isArray(value);
 const isBounds = (value: unknown): value is Map<number, BoundingBox> => isObject(value);
 const isEntityBounds = (value: unknown): value is EntityBounds => isObject(value);

@@ -9,7 +9,7 @@ import { parsedWriteValue } from './property-value-parser.js';
 import { resolveOwnMaterialDefIds } from './material-associations.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
-import { cacheableReadView } from './effective-metadata-record.js';
+import { cacheableReadView, SOURCE_ONLY_VIEW } from './effective-metadata-record.js';
 import { selectionRelationshipIds, selectionRelationshipCacheKey } from './selection-relationship-ids.js';
 import { selectionRelationshipOverlay, selectedRelationshipMembers } from './selection-relationship-overlay.js';
 
@@ -127,11 +127,14 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
   const subjects = [...new Set([baseId, entityId])];
   let unavailable = false;
   const hasSource = Boolean(store.source?.length);
+  // SOURCE_ONLY_VIEW carries no edits; skip materialEdges when there is no source or relationships are pending.
+  const skipOverlay = view === SOURCE_ONLY_VIEW && (!hasSource || Boolean(store.relationshipsPending));
   const original = (id: number, kind: 'own' | 'types'): number[] => {
     return kind === 'own' ? resolveOwnMaterialDefIds(store, id)
       : store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];
   };
   const read = (id: number, kind: 'own' | 'types') => {
+    if (skipOverlay) return original(id, kind);
     const current = view ? materialEdges(store, view, id, entityId) : null;
     unavailable ||= current?.unavailable ?? false;
     const edited = current?.[kind].get(id) ?? [];
@@ -148,7 +151,7 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
     }
   }
   const known = Boolean(store.relationships) || subjects.some(id => (store.onDemandMaterialMap?.get(id)?.length ?? 0) > 0)
-    || Boolean(view && hasSource);
+    || Boolean(view && !skipOverlay && hasSource);
   return { ownerId, defIds, complete: known && !unavailable };
 }
 

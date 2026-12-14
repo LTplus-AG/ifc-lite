@@ -6230,6 +6230,106 @@ ${extraSets}
         expect(second).toMatchObject({ elementVolume: 8, complete: true });
         expect(second).toEqual(extractMaterialVolumes(transientStore, 10, new MutablePropertyView(null, 'm')));
     });
+
+    it('keeps no-view material volume sweeps constant per element on source-less and relationshipsPending stores (#13363)', async () => {
+        const buildSweepModel = async (count: number) => {
+            const wallIds: number[] = [];
+            const lines = [
+                "#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#22));",
+                "#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);",
+            ];
+            for (let i = 0; i < count; i++) {
+                const wallId = 100 + i;
+                const matRelId = 1000 + i;
+                const propRelId = 2000 + i;
+                wallIds.push(wallId);
+                lines.push(
+                    `#${wallId}=IFCWALL('w${i}',$,'Wall${i}',$,$,$,$,$,$);`,
+                    `#${matRelId}=IFCRELASSOCIATESMATERIAL('a${i}',$,$,$,(#${wallId}),#11);`,
+                    `#${propRelId}=IFCRELDEFINESBYPROPERTIES('p${i}',$,$,$,(#${wallId}),#20);`,
+                );
+            }
+            return { store: await parse(lines.join('\n')), wallIds };
+        };
+
+        const measureSweep = (
+            store: IfcDataStore,
+            wallIds: readonly number[],
+            expected: { complete: boolean; unresolved: boolean },
+        ) => {
+            let materialByTypeItems = 0;
+            let materialRelReads = 0;
+            let warmGetEntityCalls = 0;
+            let warmed = false;
+            const originalByTypeGet = store.entityIndex.byType.get.bind(store.entityIndex.byType);
+            const byTypeSpy = vi.spyOn(store.entityIndex.byType, 'get').mockImplementation(type => {
+                const result = originalByTypeGet(type);
+                if (type === 'IFCRELASSOCIATESMATERIAL' || type === 'IFCRELDEFINESBYTYPE') {
+                    materialByTypeItems += result?.length ?? 0;
+                }
+                return result;
+            });
+            const originalGetEntity = store.getEntity.bind(store);
+            const getEntitySpy = vi.spyOn(store, 'getEntity').mockImplementation(id => {
+                if (id >= 1000 && id < 2000) materialRelReads++;
+                if (warmed) warmGetEntityCalls++;
+                return originalGetEntity(id);
+            });
+            try {
+                for (let i = 0; i < wallIds.length; i++) {
+                    const wallId = wallIds[i];
+                    const result = extractMaterialVolumes(store, wallId);
+                    expect(result.complete).toBe(expected.complete);
+                    expect(result.associations.map(a => a.definitionId)).toEqual([11]);
+                    expect(result.associations[0].unresolved).toBe(expected.unresolved);
+                    if (i === 0) warmed = true;
+                }
+            } finally {
+                byTypeSpy.mockRestore();
+                getEntitySpy.mockRestore();
+            }
+            return {
+                materialByTypeItems,
+                materialRelReads,
+                warmGetEntityPerElement: warmGetEntityCalls / (wallIds.length - 1),
+            };
+        };
+
+        const small = await buildSweepModel(5);
+        const large = await buildSweepModel(40);
+
+        const smallSourceless = measureSweep(
+            { ...small.store, source: EMPTY_SOURCE_BYTES },
+            small.wallIds,
+            { complete: false, unresolved: true },
+        );
+        const largeSourceless = measureSweep(
+            { ...large.store, source: EMPTY_SOURCE_BYTES },
+            large.wallIds,
+            { complete: false, unresolved: true },
+        );
+        expect(smallSourceless.materialByTypeItems).toBe(0);
+        expect(largeSourceless.materialByTypeItems).toBe(0);
+        expect(smallSourceless.materialRelReads).toBe(0);
+        expect(largeSourceless.materialRelReads).toBe(0);
+        expect(largeSourceless.warmGetEntityPerElement).toBe(smallSourceless.warmGetEntityPerElement);
+
+        const smallPending = measureSweep(
+            { ...small.store, relationshipsPending: true },
+            small.wallIds,
+            { complete: false, unresolved: false },
+        );
+        const largePending = measureSweep(
+            { ...large.store, relationshipsPending: true },
+            large.wallIds,
+            { complete: false, unresolved: false },
+        );
+        expect(smallPending.materialByTypeItems).toBe(0);
+        expect(largePending.materialByTypeItems).toBe(0);
+        expect(smallPending.materialRelReads).toBe(0);
+        expect(largePending.materialRelReads).toBe(0);
+        expect(largePending.warmGetEntityPerElement).toBe(smallPending.warmGetEntityPerElement);
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

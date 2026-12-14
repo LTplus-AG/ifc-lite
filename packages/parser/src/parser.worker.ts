@@ -6,18 +6,21 @@
  * Parser Web Worker.
  *
  * Receives a SharedArrayBuffer view of the IFC file bytes, runs
- * `IfcParser.parseColumnar` off the main thread, and posts back two
- * messages — `partial-store` (after spatial hierarchy is ready, for the
- * fast hierarchy panel paint) and `complete` (full store with on-demand
- * maps) — each carrying the column data plus a transferable list.
+ * `scanAndBuildColumnarStore` off the main thread, and posts back two
+ * messages (`partial-store` after spatial hierarchy is ready for the
+ * fast hierarchy panel paint, and `complete` for the full store with
+ * on-demand maps), each carrying the column data plus a transferable list.
  *
+ * Calls `scanAndBuildColumnarStore` directly instead of `IfcParser` so the
+ * legacy eager parser (`PropertyExtractor`/`RelationshipExtractor`) and
+ * main-thread on-demand property/quantity readers stay out of the worker chunk.
  * The worker disables the inner scan-worker spawn (`disableWorkerScan: true`)
  * because nesting workers serves no purpose and adds postMessage latency.
  */
 
 import { readPrepassFingerprint } from './prepass-source-fingerprint.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
-import { IfcParser } from './ifc-parser.js';
+import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
@@ -288,7 +291,6 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const wasmInit = wasmApiPromise;
     const scanner = wasmInit ? await trace.span('parser.wasmInit', () => wasmInit) : undefined;
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
-    const parser = new IfcParser();
     const publisherMod = await publisherModPromise;
     if (!publisherMod.ok) throw publisherMod.err;
     const { WorkerIndexPublisher } = publisherMod.mod;
@@ -308,7 +310,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       return publishedContentKey ?? null;
     };
     let georeferencing: ReturnType<typeof extractGeoreferencingOnDemand> | undefined;
-    const dataStore: IfcDataStore = await parser.parseColumnar(sourceInput, {
+    const dataStore: IfcDataStore = await scanAndBuildColumnarStore(sourceInput, {
       // Inside a worker, spawning another worker for scan is wasteful.
       disableWorkerScan: true,
       wasmApi,

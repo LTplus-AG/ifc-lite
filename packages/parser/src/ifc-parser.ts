@@ -5,10 +5,10 @@
 /**
  * `IfcParser` in its own module, re-exported unchanged from the package index.
  *
- * The parser worker imports it from here rather than from `./index.js`: the
- * index also reaches `.ifczip` unwrapping (jszip) and the cost evaluator
- * (decimal.js), and every byte the worker bundle carries is fetched,
- * compiled and evaluated before the worker can accept a parse.
+ * Kept separate from the package index so callers importing only `IfcParser`
+ * do not pull `.ifczip` unwrapping (jszip) or the cost evaluator (decimal.js);
+ * `parser.worker.ts` calls `scanAndBuildColumnarStore` directly so it avoids
+ * legacy `IfcParser.parse` and main-thread property/quantity readers as well.
  */
 
 import { createLogger } from '@ifc-lite/data';

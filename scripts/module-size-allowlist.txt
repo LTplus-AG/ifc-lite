@@ -185,7 +185,6 @@
    648 packages/mcp/src/tools/query.ts
    694 packages/mcp/src/tools/viewer.ts
    558 packages/mutations/src/csv-connector.ts
-   844 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts
    420 packages/parser/src/material-resolver.ts

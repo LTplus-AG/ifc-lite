@@ -1,0 +1,105 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { EntityBlockIndex, serializeBlocksToBuffer } from './entity-block-index.js';
+import { UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
+import { serializeTilesMeta } from './tile-codec.js';
+import { UnboundedDataStore } from './unbounded-data-store.js';
+import { serializeSpatialTree } from './unbounded-spatial-tree.js';
+import { hashStripeSample, STRIPE_INTERVAL_BYTES, STRIPE_SAMPLE_BYTES } from './unbounded-stripe-hash.js';
+import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
+
+function warmRecord() {
+  const index = new EntityBlockIndex(64);
+  const one = Uint32Array.of(1);
+  index.appendBatch(one, one, Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+  const empty = { count: 0, fences: [] };
+  const manifest: UnboundedManifest = {
+    version: UNBOUNDED_MANIFEST_VERSION, fingerprint: 'key', fileName: 'wall.ifc', fileSize: 104, lastModified: 0,
+    schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
+    knownRepMapIds: [0xffffffff], rtcZup: [0, 0, 0], needsShift: false,
+    boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,
+    totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+    preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+    tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+      guid: { count: 0, fenceHi: [], fenceLo: [] } },
+    tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
+  };
+  return {
+    hit: true, manifest, blocksBuf: serializeBlocksToBuffer(index.finalize()),
+    tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1],
+      sampleProductId: 1, productCount: 1, rgba8: 0 }]),
+    spatialTreeBuf: serializeSpatialTree({ nodes: [] }),
+  };
+}
+
+describe('streaming cache boundary (#13165)', () => {
+  it('matches unchanged files and distinguishes same-size, same-mtime tail changes with bounded reads', async () => {
+    class MeteredFile extends File {
+      bytes = 0;
+      override slice(start?: number, end?: number, type?: string) {
+        const result = super.slice(start, end, type);
+        this.bytes += result.size;
+        return result;
+      }
+    }
+    const file = (tail: string) => new MeteredFile([new Uint8Array(200_000), tail], 'model.ifc', { lastModified: 1 });
+    const a = file('A');
+    const key = await streamingFileKey(a);
+    assert.equal(a.bytes, STRIPE_SAMPLE_BYTES * 2);
+    assert.equal(key, await streamingFileKey(file('A')));
+    assert.notEqual(key, await streamingFileKey(file('B')));
+  });
+
+  it('checks the coordinate frame, STEP preamble, index offsets and tile counts before hydration', () => {
+    const warm = warmRecord();
+    const hit = decodeWarmIndex(warm, 'key');
+    assert.ok(hit);
+    assert.equal(hit.frame.repMapIds[0], 0xffffffff);
+    assert.equal(hit.frame.lengthScale, 0.001);
+    assert.equal(hit.result.tiles[0]?.sampleProductId, 1);
+    assert.equal(decodeWarmIndex(warm, 'other'), null);
+    for (const patch of [{ lengthScale: Infinity }, { tileCount: 0 }, { totalProducts: 7 },
+      { knownRepMapIds: [-1] }, { fileSize: 60 }, { stripeHashes: [] }, { preambleBase64: btoa('HEADER;') }]) {
+      assert.equal(decodeWarmIndex({ ...warm, manifest: { ...warm.manifest, ...patch } }, 'key'), null);
+    }
+    assert.equal(decodeWarmIndex({ ...warm, spatialTreeBuf: new ArrayBuffer(0) }, 'key'), null);
+  });
+
+  it('requests a rebuild for a changed stripe exactly once, while cancellation leaves the cache alone', async () => {
+    const controller = new AbortController();
+    let invalidations = 0;
+    const invalidate = async () => { invalidations++; };
+    const file = new File(['IFC'], 'model.ifc');
+    const sample = new TextEncoder().encode('IFC');
+    const changed = hashStripeSample(new TextEncoder().encode('ifc'));
+    // Sparse stand-in for a two-stripe file, without allocating 64 MiB.
+    class TwoStripes extends File {
+      override get size() { return STRIPE_INTERVAL_BYTES + 3; }
+      override slice(start = 0) {
+        return new Blob([start === 0 ? new Uint8Array(STRIPE_SAMPLE_BYTES) : sample]);
+      }
+    }
+    const two = new TwoStripes([file], file.name);
+    const original = [hashStripeSample(new Uint8Array(STRIPE_SAMPLE_BYTES)), changed];
+    await revalidateWarmIndex(two, original, controller.signal, invalidate);
+    assert.equal(invalidations, 1);
+    controller.abort();
+    await revalidateWarmIndex(two, original, controller.signal, invalidate);
+    assert.equal(invalidations, 1);
+  });
+
+  it('releases an outstanding GUID request on teardown without querying an uncommitted index', async () => {
+    const store = new UnboundedDataStore(new File([], 'aborted.ifc'), new EntityBlockIndex(64), {
+      async lookupGuid() { throw new Error('queried after cancellation'); },
+      async lookupEntityRels() { throw new Error('queried after cancellation'); },
+    });
+    const pending = store.findByGlobalIdAsync('0123456789abcdefghijkl');
+    store.endSession();
+    assert.equal(await pending, null);
+    assert.equal(store.isIndexReady(), false);
+  });
+});

@@ -22,12 +22,13 @@ export function isUri(text: string): boolean {
   }
   if (!URI_SCHEMES.has(u.protocol) || (u.protocol === 'urn:' && !u.pathname)) return false;
   // The authority as written, after `scheme://` and before the path, query or fragment; none without `//`.
-  const authority = /^[a-z][\w+.-]*:\/\/([^/?#]*)/i.exec(text)?.[1];
-  if (authority === undefined) return !/[[\]]/.test(text);
-  const rest = text.slice(text.indexOf('//') + 2 + authority.length);
+  const parts = /^[a-z][\w+.-]*:\/\/([^/?#]*)(.*)$/i.exec(text);
+  if (!parts) return !/[[\]]/.test(text);
+  const [, authority, rest] = parts;
   const at = authority.lastIndexOf('@');
-  const [userinfo, host] = [authority.slice(0, Math.max(at, 0)), authority.slice(at + 1)];
+  const userinfo = at < 0 ? '' : authority.slice(0, at);
+  const host = authority.slice(at + 1);
   // A host is a name or an IPv6 literal in brackets, with an optional port of digits.
-  const hostOk = /^(\[[^\]/?#@[]*\]|[^[\]:@]*)(:\d+)?$/.test(host);
+  const hostOk = /^(\[[^[\]]*\]|[^[\]:]*)(:\d+)?$/.test(host);
   return hostOk && !/[[\]@]/.test(userinfo) && !/[[\]]/.test(rest);
 }

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
-import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
+import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
 
 /** The smallest part the bound keeps and reads back: an empty relationships list. */
 const REL = new TextEncoder().encode('<Relationships/>');
@@ -241,7 +241,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     // Styles keep only number formats; formats, strings and relationships are counted.
     const styles = text(unzipSync(await boundedXlsx(zipSync(base)))['xl/styles.xml']);
     assert.ok(!/<fonts|<fills|<borders|fontId/.test(styles) && styles.includes('<cellXfs>'), styles);
-    await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs count="64001">${'<xf/>'.repeat(64_001)}`))), /more than 64,000 <xf> elements/);
+    await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs>${'<xf/>'.repeat(MAX_XLSX_FORMATS + 1)}`))), /more than 64,000 <xf> elements/);
     await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(2_000_001)}<si>`))), /more than 2,000,000 <si> elements/);
     await assert.rejects(boundedXlsx(edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `${'<Relationship/>'.repeat(1001)}</Relationships>`))), /more than 1,000 <Relationship> elements/);
   });

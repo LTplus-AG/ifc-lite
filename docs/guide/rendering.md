@@ -99,9 +99,11 @@ to choose AgX at one stop above neutral exposure. The available modes are
 to enter **Live**. Closing the panel restores SDR and drafting overlays.
 Live follows Render exposure, AgX or ACES (Linear uses the raster highlight
 roll-off), light intensity, manual sun direction, HDRI and rotation. The
-visible sky still uses the viewer gradient. Draft reduces contact shading
-and the automatic shadow map from 2048 to 1024. High enables temporal AA.
-Final also enables screen-space reflections.
+visible sky still uses the viewer gradient. Live always enables sun shadows
+without changing your normal viewer preference. With shadow map resolution
+set to **Auto**, Live uses 1024 in Draft and 2048 in all other modes.
+An explicit resolution stays in effect across modes. Draft reduces contact
+shading. High enables temporal AA. Final also enables screen-space reflections.
 
 SDK callers with an initialized SDR renderer can await
 `renderer.setLiveRendering(true)` to switch the current IFC scene to HDR.

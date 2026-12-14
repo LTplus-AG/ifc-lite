@@ -28,3 +28,17 @@ test('a closed red room blocks sky while an open roof admits it and bounces red 
   const [r,g,b,sky] = sample(false);
   assert.ok(sky > 0 && r > 0 && g === 0 && b === 0);
 });
+
+test('bakeDaylight returns undefined when triangles together exceed 24 million samples (#13687)', () => {
+  // The unit cube diagonal spans 319 intervals, so each triangle costs 51,360 samples.
+  const triangles = 500;
+  const positions = Float32Array.of(0, 0, 0, 1, 1, 1, 1, 0, 0);
+  const indices = Uint32Array.from({ length: triangles * 3 }, (_, i) => i % 3);
+  const grid = bakeDaylight({
+    anchor: [0, 0, 0], bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    signature: 'diagonal', pieces: 1, skippedPieces: 0, triangles,
+    groups: [{ id: 'opaque', positions, indices, normals: new Float32Array(9), triangles,
+      bounds: null, material: { color: [1, 1, 1, 1] } }],
+  });
+  assert.equal(grid, undefined);
+});

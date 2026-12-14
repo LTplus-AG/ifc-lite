@@ -23,17 +23,18 @@ pub(crate) fn requested() -> bool {
     })
 }
 
-/// Install a request cancellation token for one synchronous execution.
+/// Install a request cancellation token, or none, for one synchronous execution.
 ///
-/// Rayon workers must install the token explicitly; the guard restores any
+/// Rayon workers must install the token explicitly, and `None` keeps a stolen
+/// job from running under another request's token. The guard restores any
 /// enclosing execution on normal return and unwind.
-pub fn with_cancellation<T>(cancel: Arc<AtomicBool>, operation: impl FnOnce() -> T) -> T {
+pub fn with_cancellation<T>(cancel: Option<Arc<AtomicBool>>, operation: impl FnOnce() -> T) -> T {
     struct Restore(Option<Arc<AtomicBool>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             CURRENT.with(|slot| *slot.borrow_mut() = self.0.take());
         }
     }
-    let _restore = Restore(CURRENT.with(|slot| slot.borrow_mut().replace(cancel)));
+    let _restore = Restore(CURRENT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), cancel)));
     operation()
 }

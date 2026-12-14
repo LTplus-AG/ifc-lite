@@ -13,7 +13,6 @@ mod stream_data_model;
 mod stream_event;
 mod stream_progress;
 mod fetch;
-mod full_parse_job;
 mod json;
 mod parquet;
 mod parquet_optimized;

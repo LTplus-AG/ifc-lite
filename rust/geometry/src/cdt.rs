@@ -72,7 +72,7 @@ fn build_with_budget(
     let mut step = || {
         crate::progress::tick_strided(&mut calls, 0xFFF);
         spent += 1;
-        if spent > budget || crate::resource::cancellation_requested() {
+        if spent > budget || (calls & 0xFFF == 0 && crate::resource::cancellation_requested()) {
             return Err(crate::terrain_cdt::TerrainCdtError::WorkLimitExceeded);
         }
         Ok(())

@@ -149,7 +149,7 @@ fn request_cancellation_is_scoped_and_does_not_poison_later_work() {
     };
 
     let cancel = Arc::new(AtomicBool::new(false));
-    with_cancellation(Arc::clone(&cancel), || {
+    with_cancellation(Some(Arc::clone(&cancel)), || {
         assert_eq!(check_current(), Ok(()));
         cancel.store(true, Ordering::Release);
         assert_eq!(check_current(), Err(ProgramStop::Cancelled));

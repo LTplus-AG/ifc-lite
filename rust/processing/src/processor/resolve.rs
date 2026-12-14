@@ -168,12 +168,11 @@ pub(super) fn resolve<'c>(
     }
     let mut geometry_entity_count = scanned.jobs.len();
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
-    let (router, site_transform, building_transform, frame) = if req.is_cancelled() {
+    if req.is_cancelled() {
         scanned.jobs.clear();
-        (GeometryRouter::new(), None, None, MeshFrame::RawIfc)
-    } else {
-        placement_phase(content, req, sink, &mut scanned, &unit_scales)
-    };
+    }
+    let (router, site_transform, building_transform, frame) =
+        placement_phase(content, req, sink, &mut scanned, &unit_scales);
     if filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
         geometry_entity_count = scanned.jobs.len();

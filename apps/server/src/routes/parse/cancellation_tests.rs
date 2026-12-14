@@ -98,7 +98,7 @@ fn parse_request(model: &str) -> Request<Body> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn abandoned_full_parse_stops_native_work_and_frees_its_slot() {
     record_event_threads();
-    let complete_model = slow_model(4_000, "complete");
+    let complete_model = slow_model(2_000, "complete");
     let started = Instant::now();
     let response = build_router(one_slot_state("complete").await)
         .oneshot(parse_request(&complete_model))
@@ -109,7 +109,7 @@ async fn abandoned_full_parse_stops_native_work_and_frees_its_slot() {
 
     // What a TimeoutLayer or a disconnect does: drop the handler future while
     // its blocking parse holds the only admission slot.
-    let model = slow_model(4_000, "abandoned");
+    let model = slow_model(2_000, "abandoned");
     let cache_key = request_cache_key(
         model.as_bytes(),
         &ParseQuery::default(),

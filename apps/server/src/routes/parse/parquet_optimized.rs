@@ -267,7 +267,7 @@ async fn run_optimized_parse_blocking(
         // upload size for the request's whole lifetime either way.
         let (symbolic_data, (serialized, dm_parquet)) = rayon::join(
             || {
-                ifc_lite_geometry::resource::with_cancellation(Arc::clone(&cancel), || {
+                ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
                     extract_symbolic_data_with_provenance_in_frame(&content, result.frame)
                 })
             },

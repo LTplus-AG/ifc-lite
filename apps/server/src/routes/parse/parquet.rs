@@ -322,7 +322,7 @@ async fn run_parquet_parse_blocking(
         // instead of made sequential, so it still overlaps other work.
         let (symbolic_data, (geo_parquet, dm_parquet)) = rayon::join(
             || {
-                ifc_lite_geometry::resource::with_cancellation(Arc::clone(&cancel), || {
+                ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
                     extract_symbolic_data_with_provenance_in_frame(&content, geometry_result.frame)
                 })
             },

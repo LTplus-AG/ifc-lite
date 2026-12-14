@@ -22,7 +22,7 @@ impl Cdt {
         let mut calls = 0u32;
         let mut heartbeat = || {
             crate::progress::tick_strided(&mut calls, 0xFFF);
-            if crate::resource::cancellation_requested() {
+            if calls & 0xFFF == 0 && crate::resource::cancellation_requested() {
                 Err(crate::terrain_cdt::TerrainCdtError::WorkLimitExceeded)
             } else {
                 Ok(())

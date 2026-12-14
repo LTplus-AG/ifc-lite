@@ -140,11 +140,10 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     };
     // Request cancellation reaches the worker explicitly: a job not yet started
     // is skipped, and one already meshing sees it at the kernels' checkpoints.
-    match ctx.cancel.as_ref() {
-        Some(cancel) if cancel.load(std::sync::atomic::Ordering::Acquire) => Vec::new(),
-        Some(cancel) => ifc_lite_geometry::resource::with_cancellation(std::sync::Arc::clone(cancel), run),
-        None => run(),
+    if ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
+        return Vec::new();
     }
+    ifc_lite_geometry::resource::with_cancellation(ctx.cancel.clone(), run)
 }
 
 fn with_worker_caches<'c, T>(

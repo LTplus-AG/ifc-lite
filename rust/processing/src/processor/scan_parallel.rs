@@ -52,6 +52,10 @@ fn shard_offset(i: usize, n_chunks: usize, len: usize) -> usize {
     }
 }
 
+fn cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
 fn scan_shard<'a>(
     content: &'a [u8],
     i: usize,
@@ -72,7 +76,7 @@ fn scan_shard<'a>(
     let mut events = Vec::new();
     let mut handoff = None;
     let mut budget_exceeded = false;
-    while !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+    while !cancelled(cancel) {
         let Some((id, type_name, start, entity_end)) = scanner.next_entity() else {
             break;
         };
@@ -153,7 +157,7 @@ pub(super) fn scan_shards<'a>(
     drop(first);
 
     for (i, shard) in iter {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        if cancelled(cancel) {
             break;
         }
         let Some(target) = expected_start else { break };
@@ -180,7 +184,7 @@ pub(super) fn scan_shards<'a>(
             Err(_) => {
                 let mut scanner = EntityScanner::new_at(content, target);
                 let mut next_handoff = None;
-                while !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                while !cancelled(cancel) {
                     let Some((id, type_name, start, entity_end)) = scanner.next_entity() else {
                         break;
                     };

@@ -25,6 +25,7 @@ import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeRange } from './source-ref-bounds.js';
 import { splitStepListBody, splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
+import { frameArgs, stepRecordFrame, stepRecordId } from './step-record-frame.js';
 import { convertStepLine, type IfcSchemaVersion } from './schema-converter.js';
 import { GRID_FRAME_TYPES, GridFrames } from './schema-grid-frames.js';
 
@@ -89,7 +90,7 @@ export class StyleFlatten {
 
   /** Register an assignment record by its text (source, created, copied or edited; the last record with an id wins). */
   note(expressId: number, text: string): void {
-    const attrs = /^\s*#\d+\s*=\s*\w+\s*\((.*)\)\s*;?\s*$/s.exec(text)?.[1];
+    const attrs = readRecord(text)?.args;
     const args = attrs === undefined ? null : splitTopLevelStepArguments(attrs);
     const list = args && args.length > 0 ? listMembers(args[0]) : null;
     // IFC4X3's `Styles` takes IfcPresentationStyle entities only: the typed
@@ -100,16 +101,16 @@ export class StyleFlatten {
 
   /** {@link note}, for any record line: an assignment or a styled item is registered. Call {@link settle} after. */
   noteLine(line: string): void {
-    const m = RECORD.exec(line);
-    if (!m) return;
-    const type = m[3].toUpperCase();
-    if (type === ASSIGNMENT) this.note(Number(m[2]), line);
-    else if ((GRID_FRAME_TYPES as readonly string[]).includes(type)) this.gridFrames.noteAttributes(type, Number(m[2]), m[5]);
+    const rec = readRecord(line);
+    if (!rec) return;
+    const { id, type } = rec;
+    if (type === ASSIGNMENT) this.note(id, line);
+    else if ((GRID_FRAME_TYPES as readonly string[]).includes(type)) this.gridFrames.noteAttributes(type, id, rec.args);
     else if (isStyledItem(type)) {
-      const args = splitTopLevelStepArguments(m[5]);
+      const args = splitTopLevelStepArguments(rec.args);
       const refs = args && args.length > 1 ? styleRefs(args[1]) : null;
-      if (refs) this.styled.set(Number(m[2]), refs);
-      else this.styled.delete(Number(m[2]));
+      if (refs) this.styled.set(id, refs);
+      else this.styled.delete(id);
     }
   }
 
@@ -272,20 +273,31 @@ export class StyleFlatten {
    * else `line`.
    */
   apply(line: string): string | null {
-    const m = RECORD.exec(line);
-    if (!m) return line;
-    const type = m[3].toUpperCase();
-    if (type === ASSIGNMENT && this.drops(Number(m[2]))) return null;
-    const split = splitTopLevelStepArguments(m[5]);
+    const rec = readRecord(line);
+    if (!rec) return line;
+    const { id, type, head, tail } = rec;
+    if (type === ASSIGNMENT && this.drops(id)) return null;
+    const split = splitTopLevelStepArguments(rec.args);
     const lifted = type === 'IFCGRIDPLACEMENT' && split ? this.gridFrames.lift(split) : null;
-    if (lifted) return `${m[1]}${m[3]}${m[4]}(${lifted.join(',')});`;
+    if (lifted) return `${head}${lifted.join(',')}${tail}`;
     const flat = split === null ? null : this.flatten(type, split);
     if (flat === 'drop') return null;
-    return flat === null ? line : `${m[1]}${m[3]}${m[4]}(${flat});`;
+    return flat === null ? line : `${head}${flat}${tail}`;
   }
 }
 
-const RECORD = /^(\s*#(\d+)\s*=\s*)(\w+)(\s*)\(([\s\S]*)\)\s*;?\s*$/;
+/** A record's id, upper-cased type, text through the `(`, argument text and text from the `)` on (with a `;` added when missing); null when `line` is not one whole record. */
+function readRecord(line: string): { id: number; type: string; head: string; args: string; tail: string } | null {
+  const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
+  if (frame === null) return null;
+  return {
+    id: stepRecordId(line)!,
+    type: line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase(),
+    head: line.slice(0, frame.head.open + 1),
+    args: frameArgs(line, frame),
+    tail: frame.semi === line.length ? `${line.slice(frame.close).trimEnd()};` : line.slice(frame.close),
+  };
+}
 
 /**
  * `convertStepLine`, with `styles` applied first (see {@link StyleFlatten.apply}).

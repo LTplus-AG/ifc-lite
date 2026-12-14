@@ -55,7 +55,7 @@ export const BLOCKED_LINE = 'pairing is being blocked: every unpaired slot is bu
   + '(repeated failed attempts, or connections held open without a hello, from a local program or a page on an allowed origin)';
 
 /** Milliseconds from a monotonic clock: wall-clock jumps must not shorten or stretch an interval. */
-export const monotonicNow = (): number => performance.now();
+const monotonicNow = (): number => performance.now();
 
 /**
  * Rate limit on pairing-code comparisons. With no recent failure a code is

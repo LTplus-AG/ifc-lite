@@ -10,17 +10,11 @@
 
 import {
   type EntityTable,
-  type EntityTableColumns,
   type PropertyTable,
-  type PropertyTableColumns,
   type QuantityTable,
-  type QuantityTableColumns,
   type RelationshipGraph,
-  type RelationshipGraphColumns,
   type SpatialHierarchy,
-  type SpatialNode,
   type StringTable as DataStringTable,
-  IfcTypeEnum,
   StringTable,
   entityTableFromColumns,
   entityTableToColumns,
@@ -30,8 +24,6 @@ import {
   quantityTableToColumns,
   relationshipGraphFromColumns,
   relationshipGraphToColumns,
-  findStoreyByElevation,
-  spatialLookups,
 } from '@ifc-lite/data';
 
 import { CompactEntityIndex } from './compact-entity-index.js';
@@ -44,196 +36,26 @@ import type { EntityRef } from './types.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore, EntityByIdIndex } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
-import type { GeoreferenceInfo } from './georef-extractor.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
+import {
+  type SpatialHierarchyColumns,
+  spatialHierarchyToColumns,
+  spatialHierarchyFromColumns,
+} from './spatial-hierarchy-transport.js';
+import type {
+  ParserMemorySnapshot,
+  DataStoreTransport,
+  DataStoreTransportEnvelope,
+} from './data-store-transport-types.js';
 
-export type { CompactEntityIndexColumns };
-
-// ────────────────────────────────────────────────────────────────────────────
-// SpatialHierarchy transport
-//
-// SpatialHierarchy is a tree of plain objects + Maps + closures. We
-// serialize the tree + maps (no closures), then rebuild closures on the
-// receiving thread with the same algorithms desktop snapshot hydration uses.
-// ────────────────────────────────────────────────────────────────────────────
-
-interface SerializedSpatialNode {
-  expressId: number;
-  type: number;
-  name: string;
-  longName?: string;
-  elevation?: number;
-  children: SerializedSpatialNode[];
-  elements: number[];
-}
-
-export interface SpatialHierarchyColumns {
-  project: SerializedSpatialNode;
-  byStorey: Array<[number, number[]]>;
-  byBuilding: Array<[number, number[]]>;
-  bySite: Array<[number, number[]]>;
-  bySpace: Array<[number, number[]]>;
-  storeyElevations: Array<[number, number]>;
-  storeyHeights: Array<[number, number]>;
-  elementToStorey: Array<[number, number]>;
-  elementToContainer?: Array<[number, number]>;
-  ambiguousStorey?: number[]; // #4311
-  reachableSpatialNodes?: number[]; // #4314
-}
-
-function serializeSpatialNode(node: SpatialNode): SerializedSpatialNode {
-  return {
-    expressId: node.expressId,
-    type: node.type,
-    name: node.name,
-    longName: node.longName,
-    elevation: node.elevation,
-    children: node.children.map(serializeSpatialNode),
-    elements: [...node.elements],
-  };
-}
-
-function deserializeSpatialNode(node: SerializedSpatialNode): SpatialNode {
-  return {
-    expressId: node.expressId,
-    type: node.type as IfcTypeEnum,
-    name: node.name,
-    longName: node.longName,
-    elevation: node.elevation,
-    children: node.children.map(deserializeSpatialNode),
-    elements: [...node.elements],
-  };
-}
-
-export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy): SpatialHierarchyColumns {
-  return {
-    project: serializeSpatialNode(hierarchy.project),
-    byStorey: [...hierarchy.byStorey.entries()].map(([id, els]) => [id, [...els]]),
-    byBuilding: [...hierarchy.byBuilding.entries()].map(([id, els]) => [id, [...els]]),
-    bySite: [...hierarchy.bySite.entries()].map(([id, els]) => [id, [...els]]),
-    bySpace: [...hierarchy.bySpace.entries()].map(([id, els]) => [id, [...els]]),
-    storeyElevations: [...hierarchy.storeyElevations.entries()],
-    storeyHeights: [...hierarchy.storeyHeights.entries()],
-    elementToStorey: [...hierarchy.elementToStorey.entries()],
-    elementToContainer: hierarchy.elementToContainer
-      ? [...hierarchy.elementToContainer.entries()]
-      : undefined,
-    ambiguousStorey: hierarchy.ambiguousStorey ? [...hierarchy.ambiguousStorey] : undefined, // #4311
-    reachableSpatialNodes: hierarchy.reachableSpatialNodes ? [...hierarchy.reachableSpatialNodes] : undefined, // #4314
-  };
-}
-
-export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): SpatialHierarchy {
-  const project = deserializeSpatialNode(columns.project);
-  const byStorey = new Map<number, number[]>(columns.byStorey.map(([id, els]) => [id, [...els]]));
-  const byBuilding = new Map<number, number[]>(columns.byBuilding.map(([id, els]) => [id, [...els]]));
-  const bySite = new Map<number, number[]>(columns.bySite.map(([id, els]) => [id, [...els]]));
-  const bySpace = new Map<number, number[]>(columns.bySpace.map(([id, els]) => [id, [...els]]));
-  const storeyElevations = new Map<number, number>(columns.storeyElevations);
-  const storeyHeights = new Map<number, number>(columns.storeyHeights);
-  const elementToStorey = new Map<number, number>(columns.elementToStorey);
-  const elementToContainer = columns.elementToContainer
-    ? new Map<number, number>(columns.elementToContainer)
-    : undefined;
-  const ambiguousStorey = columns.ambiguousStorey ? new Set<number>(columns.ambiguousStorey) : undefined; // #4311
-  const reachableSpatialNodes = columns.reachableSpatialNodes ? new Set<number>(columns.reachableSpatialNodes) : undefined; // #4314
-
-  return {
-    project,
-    byStorey,
-    byBuilding,
-    bySite,
-    bySpace,
-    storeyElevations,
-    storeyHeights,
-    elementToStorey,
-    elementToContainer,
-    ambiguousStorey, // #4311
-    reachableSpatialNodes, // #4314
-
-    getStoreyElements(storeyId: number): number[] {
-      return byStorey.get(storeyId) ?? [];
-    },
-    getStoreyByElevation(z: number): number | null {
-      // Canonical resolver (#1841). Rehydrating a store over the worker
-      // transport used to drop the 1m tolerance that `SpatialHierarchyBuilder`
-      // applies, so the SAME parse answered differently either side of the
-      // worker boundary.
-      return findStoreyByElevation(storeyElevations, z);
-    },
-    ...spatialLookups(project, bySpace, elementToContainer),
-  };
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Memory snapshot helper (parser worker → main)
-// ────────────────────────────────────────────────────────────────────────────
-
-export interface ParserMemorySnapshot {
-  /** `performance.memory.usedJSHeapSize` from inside the parser worker (Chromium). */
-  jsHeapBytes?: number;
-  /** Per-realm bytes from `performance.measureUserAgentSpecificMemory()` (cross-origin-isolated). */
-  uaMemoryBytes?: number;
-  /** Total byte length of all transferable typed arrays in the payload. */
-  transportBytes: number;
-  /** Source buffer byteLength (unchanged by parse, included for the receiver's overall accounting). */
-  sourceBytes: number;
-  /** Wall-clock parse duration in milliseconds. */
-  parseTimeMs: number;
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Top-level transport payload
-// ────────────────────────────────────────────────────────────────────────────
-
-export interface DataStoreTransport {
-  /** Worker-prepared render data (#3983); absent on older transports. */
-  sourceContentKey?: string | null;
-  georeferencing?: GeoreferenceInfo | null;
-  fileSize: number;
-  schemaVersion: IfcDataStore['schemaVersion'];
-  sourceKind?: IfcDataStore['sourceKind'];
-  sourceHeader?: IfcDataStore['sourceHeader'];
-  entityCount: number;
-  parseTime: number;
-  lengthUnitScale?: number;
-  lengthUnitSource?: IfcDataStore['lengthUnitSource'];
-
-  entityIndex: {
-    byId: CompactEntityIndexColumns;
-    byType: Array<[string, number[]]>;
-  };
-  deferredEntityIndex?: CompactEntityIndexColumns;
-
-  strings: string[];
-  entities: EntityTableColumns;
-  properties: PropertyTableColumns;
-  quantities: QuantityTableColumns;
-  relationships: RelationshipGraphColumns;
-  relationshipsPending?: true;
-  selectionRelationshipIndex?: IfcDataStore['selectionRelationshipIndex'];
-
-  spatialHierarchy?: SpatialHierarchyColumns;
-
-  onDemandPropertyMap: Array<[number, number[]]>;
-  onDemandQuantityMap: Array<[number, number[]]>;
-  onDemandClassificationMap: Array<[number, number[]]>;
-  onDemandMaterialMap: Array<[number, number[]]>;
-  resolvedMaterials?: Array<[number, Array<[number, import('./material-resolver.js').MaterialInfo]>]>;
-  onDemandDocumentMap: Array<[number, number[]]>;
-
-  memory?: ParserMemorySnapshot;
-}
-
-/**
- * Shape of the value `toTransport` returns: the cloneable payload plus the
- * list of `Transferable` buffers that should be moved (rather than copied)
- * via `postMessage(payload, transfers)`.
- */
-export interface DataStoreTransportEnvelope {
-  payload: DataStoreTransport;
-  transfers: Transferable[];
-}
+export type {
+  CompactEntityIndexColumns,
+  SpatialHierarchyColumns,
+  ParserMemorySnapshot,
+  DataStoreTransport,
+  DataStoreTransportEnvelope,
+};
+export { spatialHierarchyToColumns, spatialHierarchyFromColumns };
 
 /**
  * Pull every typed-array buffer out of a `DataStoreTransport` into a flat

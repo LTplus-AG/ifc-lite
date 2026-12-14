@@ -17,7 +17,7 @@ export function notXmlChar(text: string): string | undefined {
 }
 
 /** `field` names the element or attribute, so a refusal says what to fix. */
-export function escapeXml(text: string, field: string): string {
+function escapeXml(text: string, field: string): string {
   const bad = notXmlChar(text);
   if (bad) throw new Error(`writeIdsXml: ${field} contains control character ${bad}, which XML 1.0 cannot carry`);
   return text

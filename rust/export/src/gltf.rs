@@ -34,7 +34,7 @@ use ifc_lite_core::EntityIndex;
 #[cfg(test)]
 use ifc_lite_geometry::InstanceMeta;
 use ifc_lite_processing::{
-    build_entity_index_parallel, process, MeshCoordinateSpace, OnBatch, ProcessingRequest, ProcessingResult,
+    build_entity_index_parallel, process, MeshCoordinateSpace, ProcessingRequest, ProcessingResult,
 };
 #[cfg(test)]
 use ifc_lite_processing::MeshData;
@@ -45,15 +45,16 @@ use serde_json::Value;
 
 // Split-out submodules (kept child modules so they can reach this module's private
 // assembler internals via `super`; the code moved verbatim, so output is unchanged).
+mod bounded_write;
 mod build;
 mod build_emit;
 mod chunker;
-use build::{build_gltf, build_gltf_with, view_ok};
+use build::{build_gltf, build_gltf_with};
 pub use build::MeshView;
 mod element_nodes;
 mod emit_mesh;
 use chunker::Chunker;
-use emit_mesh::{pack_glb, push_mesh, push_mesh_quantized};
+use emit_mesh::pack_glb;
 mod from_meshes;
 mod matrix;
 mod finish;
@@ -67,13 +68,17 @@ mod options;
 pub(super) use nodes::frame_parts;
 use nodes::{bounds_midpoint, scene_root, site_restore};
 mod schema;
+mod streaming;
 mod texture;
+use bounded_write::{write_bounded_glb, BoundedGlbPlan, Retention, StreamedMeshMeta, StreamedWrite};
 use material::{geom_color_key, make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
 #[cfg(test)]
 use options::mesh_visible;
 pub use options::{GltfOptions, GltfStats};
 use options::VisibilityFilter;
 use schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
+pub use streaming::{export_gltf_streaming, export_gltf_streaming_with_index, GltfBuffer};
+use streaming::{glb_container_size, glb_stream_threshold_bytes, streamed_request};
 use element_nodes::SceneNodes;
 use texture::{GltfTextures, TextureTable};
 #[cfg(feature = "gltf-textures")]
@@ -233,7 +238,7 @@ fn with_result_views<R>(
 /// Every glTF assembler (both GLB paths and the multi-buffer glTF) refuses
 /// on the crate's one empty-export rule: a build with no mesh is not a valid
 /// glTF (see [`try_export_glb`]), so it is an error rather than an artifact.
-fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
+pub(super) fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
     crate::error::require_render_geometry(stats.meshes)
 }
 
@@ -261,289 +266,6 @@ fn try_export_glb_from_result(
         let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
         Ok((pack_glb(&json, &ch.runs()), stats))
     })
-}
-
-/// One finished external buffer of a multi-buffer glTF export.
-pub struct GltfBuffer {
-    /// The buffer's `uri` in the `.gltf` — write it as a sibling file / S3 object.
-    pub name: String,
-    /// The `.bin` payload. Dropped after the sink returns, so peak memory stays bounded.
-    pub bytes: Vec<u8>,
-}
-
-/// Export a model as a **multi-buffer glTF**: the `.gltf` JSON (returned) plus one
-/// or more external `.bin` buffers, each kept under `chunk_cap` bytes (well below the
-/// 4 GiB glTF limit), so a model of ANY size loads as one logical model. Each finished
-/// buffer is handed to `sink` and dropped, so peak memory is ~one chunk, not the whole
-/// model — this is the path for models too large for a single GLB (`try_export_glb*` stays
-/// the smaller-model path). Compose with `GltfOptions.quantize` to shrink first.
-///
-/// Fail-closed like every GLB entry point: an empty visible mesh set is
-/// [`ExportError::NoRenderGeometry`], never a `.gltf` with empty `meshes`,
-/// `nodes` and `buffers` (glTF schema `minItems: 1`). Nothing reaches `sink`
-/// in that case, because an empty chunk is never flushed (#7695,
-/// EXPORT-GEOM-9).
-pub fn export_gltf_streaming(
-    content: &[u8],
-    opts: &GltfOptions,
-    chunk_cap: usize,
-    sink: impl FnMut(GltfBuffer),
-) -> Result<Vec<u8>, ExportError> {
-    export_gltf_streaming_impl(content, opts, None, chunk_cap, sink)
-}
-
-/// Like [`export_gltf_streaming`] but reuses a pre-built entity index instead of
-/// scanning `content` again on EACH of its two passes. A caller that already
-/// built the index — e.g. to share with the attribute pass
-/// ([`crate::stream_export_model_with_index`]) — passes it here to remove the
-/// redundant SIMD scans on the large models this path targets (#1516). `index`
-/// MUST come from [`build_entity_index`](crate::build_entity_index) over the same
-/// `content`; output is byte-identical to [`export_gltf_streaming`].
-pub fn export_gltf_streaming_with_index(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Arc<EntityIndex>,
-    chunk_cap: usize,
-    sink: impl FnMut(GltfBuffer),
-) -> Result<Vec<u8>, ExportError> {
-    export_gltf_streaming_impl(content, opts, Some(index), chunk_cap, sink)
-}
-
-fn export_gltf_streaming_impl(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Option<Arc<EntityIndex>>,
-    chunk_cap: usize,
-    mut sink: impl FnMut(GltfBuffer),
-) -> Result<Vec<u8>, ExportError> {
-    opts.refuse_textures("multi-buffer glTF")?;
-    // Bounded memory: drive the streaming geometry API with `retain_emitted_meshes: false`
-    // so meshes are never accumulated — peak input is one batch, not the whole model.
-    // Two passes over the same (deterministic) mesh stream:
-    //   pass 1 — the Y-up world AABB for `scene_center` (a precision-centering device, so
-    //            any value is correct; the exact one keeps baked f32 magnitudes small);
-    //   pass 2 — bake + encode each mesh as a flat node into the chunker, dropping it.
-    // Instancing/content-dedup is skipped: this path pushes every mesh with no
-    // cache. World geometry is identical either way (instancing is only a dedup
-    // of repeated placements), so what it costs is size, not correctness.
-    // `plan_bounded_glb` -- the single-GLB bounded path -- does both; the
-    // decision needs a plan rather than co-resident vertices, and that path
-    // keeps one. This one does not.
-    // A shared `index` (when present) is injected into BOTH passes' request so
-    // neither re-scans `content` for its entity index (#1516).
-    let stream_request = || streamed_request(opts, &index);
-    let filter = VisibilityFilter::new(opts);
-    // One reusable Y-up scratch for BOTH passes (they run sequentially, so the mutable
-    // borrow never overlaps) instead of 3 fresh allocations per mesh per pass.
-    let mut yscratch = crate::frame::YUpScratch::new();
-
-    let mut wmin = [f64::INFINITY; 3];
-    let mut wmax = [f64::NEG_INFINITY; 3];
-    // Pass 1's result carries `site_transform` and the RTC offset. Dropping it
-    // is why this path kept emitting the site-local frame after the plain path
-    // stopped, so the same file moved when it grew past the streaming
-    // threshold.
-    let meta_result = process(
-        content,
-        &stream_request(),
-        &mut OnBatch::new(|batch, _, _| {
-            for m in batch {
-                if !filter.visible(m) {
-                    continue;
-                }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
-                let y = &yscratch;
-                for p in y.positions.chunks_exact(3) {
-                    for k in 0..3 {
-                        let w = p[k] as f64 + y.origin[k];
-                        wmin[k] = wmin[k].min(w);
-                        wmax[k] = wmax[k].max(w);
-                    }
-                }
-            }
-        }),
-    );
-    let scene_center = if wmin[0].is_finite() {
-        bounds_midpoint(wmin, wmax)
-    } else {
-        [0.0; 3]
-    };
-
-    let mut accessors: Vec<Accessor> = Vec::new();
-    let mut meshes: Vec<Mesh> = Vec::new();
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut materials: Vec<Material> = Vec::new();
-    let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
-    let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
-    let mut stats = GltfStats { meshes: 0, vertices: 0, triangles: 0, materials: 0, unverified_instance_groups: 0 };
-    let mut adapt = |name: String, bytes: Vec<u8>| sink(GltfBuffer { name, bytes });
-    let mut ch = Chunker::new(if opts.quantize { 8 } else { 12 }, chunk_cap, Some(&mut adapt));
-
-    process(
-        content,
-        &with_finishes(stream_request()),
-        &mut OnFinishedBatch::new(|batch, finishes| {
-            for (i, m) in batch.iter().enumerate() {
-                if !filter.visible(m) {
-                    continue;
-                }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
-                let y = &yscratch;
-                let view = MeshView {
-                    express_id: m.express_id,
-                    ifc_type: &m.ifc_type,
-                    global_id: m.global_id.as_deref(),
-                    positions: &y.positions,
-                    normals: &y.normals,
-                    indices: &y.indices,
-                    color: m.color,
-                    finish: finishes[i],
-                    origin: y.origin,
-                    instance: None,
-                    appearance: None,
-                };
-                if !view_ok(&view) {
-                    continue;
-                }
-                let placement = [
-                    y.origin[0] - scene_center[0],
-                    y.origin[1] - scene_center[1],
-                    y.origin[2] - scene_center[2],
-                ];
-                let mesh_idx;
-                let translation;
-                let scale;
-                if opts.quantize {
-                    let (mi, center, half) = push_mesh_quantized(
-                        &mut ch, &mut accessors, &mut meshes, &mut materials,
-                        &mut material_map, &view, opts.lit, opts.emissive, &mut stats,
-                    );
-                    mesh_idx = mi;
-                    translation = Some([
-                        placement[0] + center[0],
-                        placement[1] + center[1],
-                        placement[2] + center[2],
-                    ]);
-                    scale = Some(half);
-                } else {
-                    mesh_idx = push_mesh(
-                        &mut ch, &mut accessors, &mut meshes, &mut materials,
-                        &mut material_map, &view, placement, opts.lit, opts.emissive, &mut stats,
-                    );
-                    translation = None;
-                    scale = None;
-                }
-                let node_idx = nodes.len() as u32;
-                nodes.push(Node {
-                    name: None,
-                    rotation: None,
-                    mesh: Some(mesh_idx),
-                    children: None,
-                    translation,
-                    scale,
-                    matrix: None,
-                    extras: node_extras(
-                        opts.include_metadata, m.express_id, &m.ifc_type,
-                        m.global_id.as_deref(), opts.model_id.as_deref(),
-                    ),
-                });
-                scene_parts.push(node_idx, m.express_id, m.global_id.as_deref());
-            }
-        }),
-    );
-    stats.materials = materials.len();
-    // Decided before the final flush, so a refused export hands `sink` nothing.
-    refuse_empty(&stats)?;
-
-    // Single root node carries the model-wide centre and parents every element node.
-    let (root_translation, site_rotation) = {
-        let (space, rtc_zup, site_zup) = site_restore(&meta_result);
-        scene_root(scene_center, space, rtc_zup, site_zup.as_deref())
-    };
-    let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
-    ch.flush();
-
-    let (buffer_views, buffers) = ch.take_buffers();
-    let gltf = assemble_gltf_document(
-        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
-        scene_nodes, nodes, meshes, materials, accessors,
-        buffer_views, buffers, GltfTextures::default(),
-    );
-    Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
-}
-
-// ── Bounded-memory single-GLB export ─────────────────────────────────────────
-
-/// Per-mesh record from the metadata streaming pass: everything the glTF JSON
-/// needs, WITHOUT the vertex bytes (those are re-streamed and written directly
-/// into the output on the second pass).
-struct StreamedMeshMeta {
-    express_id: u32,
-    /// Interned per export (Arc<str>): IFC type names come from a tiny fixed set, so the
-    /// bounded plan holds one shared allocation per distinct type instead of one String
-    /// clone per mesh — the path that exists to bound memory keeps its metadata small.
-    ifc_type: Arc<str>,
-    global_id: Option<String>,
-    color: [f32; 4],
-    /// Y-up per-element origin (world = origin + position).
-    origin: [f64; 3],
-    nverts: u32,
-    nidx: u32,
-    /// Local (pre-bake) f32 position bbox. Because `x as f32` is monotonic, the
-    /// baked accessor min/max equal `(local as f64 + vertex_offset) as f32`
-    /// exactly — no second pass needed to fill the JSON.
-    local_min: [f32; 3],
-    local_max: [f32; 3],
-    /// Content-dedup key (local geometry + colour), same as the in-memory flat path.
-    key: u128,
-    /// `Some(write)` when this occurrence emits geometry bytes on pass 2;
-    /// `None` when it shares a previously emitted mesh (content-hash dedup).
-    write: Option<StreamedWrite>,
-}
-
-/// Byte destinations (offsets WITHIN each run) + bake parameters for one emitted mesh.
-struct StreamedWrite {
-    pos_off: u64,
-    norm_off: u64,
-    idx_off: u64,
-    /// f32 path: added to each position (f64) before the f32 downcast:
-    /// `origin - scene_center` for singletons, zero for shared meshes.
-    vertex_offset: [f64; 3],
-    /// Quantized path: `(center, half, small_indices)` for the SHORT encoding
-    /// (the node carries the dequant); `vertex_offset` is unused when set.
-    quant: Option<([f64; 3], [f64; 3], bool)>,
-}
-
-/// Input-size threshold (bytes) above which `try_export_glb_with_stats` uses the
-/// bounded streaming assembler instead of the in-memory instanced one.
-/// `IFC_LITE_GLB_STREAM_THRESHOLD_MB` overrides on native (`0` disables
-/// streaming entirely); wasm has no environment, so the default always applies
-/// there — which is the point: the wasm path must never build the whole model
-/// in memory for large inputs.
-fn glb_stream_threshold_bytes() -> usize {
-    // 64 MB: 2x under the smallest input reported to trap the wasm heap (131 MB).
-    // The streaming path used to lose rep-identity dedup, which was a second
-    // reason to keep mid-size models in memory; it no longer does.
-    const DEFAULT_MB: usize = 64;
-    let mb = std::env::var("IFC_LITE_GLB_STREAM_THRESHOLD_MB")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_MB);
-    if mb == 0 {
-        return usize::MAX;
-    }
-    mb.saturating_mul(1024 * 1024)
-}
-
-/// GLB container size in bytes: the 12-byte file header + the JSON chunk (8-byte
-/// chunk header + 4-aligned payload) + the BIN chunk (8-byte chunk header +
-/// 4-aligned payload). Computed in u64 so an oversize model never truncates on
-/// wasm32 (32-bit `usize`) — the projected size has to stay a reliable > 4 GiB
-/// signal (#1516). Matches the layout `write_bounded_glb`/`pack_glb` emit.
-fn glb_container_size(json_len: u64, bin_total: u64) -> u64 {
-    let json_pad = (4 - (json_len % 4)) % 4;
-    let bin_pad = (4 - (bin_total % 4)) % 4;
-    12 + 8 + (json_len + json_pad) + 8 + (bin_total + bin_pad)
 }
 
 /// Projected size of the single-GLB export for a model, computed from pass 1
@@ -680,107 +402,6 @@ fn project_glb_size_impl(
         bin_bytes: plan.bin_total,
         fits_single_glb: plan.bin_total <= u32::MAX as u64 && plan.total <= u32::MAX as u64,
         stats: plan.stats,
-    }
-}
-
-/// Everything pass 2 ([`write_bounded_glb`]) needs from pass 1: the finished glTF
-/// JSON, the per-mesh write plan (`metas`, each carrying its byte offsets), the
-/// three run lengths, and the projected sizes — WITHOUT the vertex bytes (those
-/// re-stream on pass 2). Holding this between passes is what lets the caller
-/// fail fast on an empty or oversize model before any output is allocated.
-struct BoundedGlbPlan {
-    metas: Vec<StreamedMeshMeta>,
-    json: Vec<u8>,
-    /// Positions / normals run lengths; the index run is `bin_total - pos - norm`
-    /// (its base offset is `pos_len + norm_len`, so `idx_len` need not be carried).
-    pos_len: u64,
-    norm_len: u64,
-    /// BIN payload size (pos + norm + idx), exact (u64).
-    bin_total: u64,
-    /// Projected GLB container size (headers + padded JSON + padded BIN). u64 so
-    /// an oversize model does not truncate on wasm32 (32-bit `usize`).
-    total: u64,
-    stats: GltfStats,
-    /// Pass 1's shapes by content key, when they fit the single-pass budget.
-    /// `None` means pass 2 meshes the model again.
-    retained: Option<FxHashMap<u128, RetainedMesh>>,
-}
-
-/// One distinct shape as pass 1 computed it, Y-up and before baking.
-struct RetainedMesh {
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    indices: Vec<u32>,
-}
-
-/// Pass 1's shapes by content key, kept while they fit a budget. The key
-/// hashes the exact Y-up geometry and colour, and pass 2 already treats it as
-/// a mesh's identity, so meshes sharing a key share one kept shape.
-struct Retention {
-    kept: Option<FxHashMap<u128, RetainedMesh>>,
-    bytes: u64,
-    budget: u64,
-}
-
-impl Retention {
-    fn new(budget: u64) -> Self {
-        Self { kept: (budget > 0).then(FxHashMap::default), bytes: 0, budget }
-    }
-
-    /// Keep the shape of a planned mesh unless its key is already kept. Each
-    /// shape is charged its vertex data plus three map entries for the table;
-    /// the first shape that would pass the budget drops everything instead of
-    /// being copied. A resize of the table, and the move in `finish`, briefly
-    /// hold more than that.
-    fn keep(&mut self, key: u128, y: &crate::frame::YUpScratch) {
-        let Some(kept) = &mut self.kept else { return };
-        if kept.contains_key(&key) {
-            return;
-        }
-        let (positions, normals, indices) = (&y.positions, &y.normals, &y.indices);
-        let cost = 4 * (positions.len() + normals.len() + indices.len()) as u64
-            + 3 * std::mem::size_of::<(u128, RetainedMesh)>() as u64;
-        if self.bytes + cost > self.budget {
-            self.kept = None;
-            return;
-        }
-        self.bytes += cost;
-        kept.insert(
-            key,
-            RetainedMesh {
-                positions: positions.to_vec(),
-                normals: normals.to_vec(),
-                indices: indices.to_vec(),
-            },
-        );
-    }
-
-    /// The shapes writing meshes use, moved out so the rest are freed before
-    /// pass 2 allocates the output. `None` when nothing was kept or a writing
-    /// mesh has no shape, so pass 2 meshes again.
-    fn finish(self, metas: &[StreamedMeshMeta]) -> Option<FxHashMap<u128, RetainedMesh>> {
-        let mut kept = self.kept?;
-        let mut written = FxHashMap::default();
-        for meta in metas.iter().filter(|m| m.write.is_some()) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = written.entry(meta.key) {
-                slot.insert(kept.remove(&meta.key)?);
-            }
-        }
-        Some(written)
-    }
-}
-
-/// The request each streamed pass of the bounded assemblers makes: batches are
-/// consumed as they arrive and never retained, over the caller's shared entity
-/// index when there is one (#1516).
-fn streamed_request(opts: &GltfOptions, index: &Option<Arc<EntityIndex>>) -> ProcessingRequest {
-    let request = ProcessingRequest::default()
-        .quality(opts.tessellation_quality)
-        .layer_slicing(opts.layer_slicing)
-        .retain_meshes(false);
-    match index {
-        Some(index) => request.index(index.clone()),
-        None => request,
     }
 }
 
@@ -1381,210 +1002,6 @@ fn plan_bounded_glb(
     BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained }
 }
 
-/// Pass 2 of the bounded assembler: preallocate the exact GLB container from
-/// `plan`, write the header + JSON, then re-stream the (deterministic) meshes and
-/// bake their bytes straight into the BIN region at the precomputed offsets.
-/// Callers MUST have already validated `plan.total`/`plan.bin_total` fit the glTF
-/// 4 GiB limits (panic or typed error) — this assumes they do.
-fn write_bounded_glb(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Option<Arc<EntityIndex>>,
-    plan: BoundedGlbPlan,
-) -> (Vec<u8>, GltfStats) {
-    // Re-stream with the same (optionally shared) index so pass 2 never re-scans
-    // for its entity index either (#1516).
-    let stream_request = || streamed_request(opts, &index);
-    let BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained } = plan;
-
-    // ── Preallocate the exact GLB container, then pass 2 writes into it ─────
-    // Safe to narrow to usize here: the caller validated `total`/`bin_total` fit
-    // the 4 GiB glTF limit, so every value below is < u32::MAX on any target.
-    let total = total as usize;
-    let json_pad = (4 - (json.len() % 4)) % 4;
-    let bin_pad = ((4 - (bin_total % 4)) % 4) as usize;
-    let padded_json = json.len() + json_pad;
-    let padded_bin = bin_total as usize + bin_pad;
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total as u32).to_le_bytes());
-    out.extend_from_slice(&(padded_json as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&json);
-    out.extend(std::iter::repeat_n(0x20, json_pad));
-    out.extend_from_slice(&(padded_bin as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    let bin_base = out.len();
-    // Zero-fill the BIN region (+ its padding); pass 2 overwrites every emitted byte.
-    out.resize(total, 0);
-    let pos_base = bin_base;
-    let norm_base = bin_base + pos_len as usize;
-    let idx_base = bin_base + (pos_len + norm_len) as usize;
-
-    // Pass 1 kept every shape: write them from memory and skip meshing the
-    // model a second time.
-    if let Some(shapes) = retained {
-        let mut ticks = 0u32;
-        for meta in &metas {
-            ifc_lite_geometry::progress::tick_strided(&mut ticks, 0x3FF);
-            if let Some(w) = &meta.write {
-                let mesh = &shapes[&meta.key];
-                assert!(
-                    meta.nverts as usize * 3 == mesh.positions.len()
-                        && meta.nidx as usize == mesh.indices.len(),
-                    "GLB single pass: kept shape for #{} does not match its plan",
-                    meta.express_id,
-                );
-                bake_mesh(
-                    &mut out,
-                    [pos_base, norm_base, idx_base],
-                    w,
-                    &mesh.positions,
-                    &mesh.normals,
-                    &mesh.indices,
-                );
-            }
-        }
-        return (out, stats);
-    }
-
-    let filter = VisibilityFilter::new(opts);
-    let mut yscratch = crate::frame::YUpScratch::new();
-    let mut cursor = 0usize;
-    process(
-        content,
-        &stream_request(),
-        &mut OnBatch::new(|batch, _, _| {
-            for m in batch {
-                if !filter.visible(m) {
-                    continue;
-                }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
-                let y = &yscratch;
-                if y.indices.is_empty()
-                    || y.positions.len() < 9
-                    || !y.positions.len().is_multiple_of(3)
-                    || y.normals.len() != y.positions.len()
-                {
-                    continue;
-                }
-                let meta = metas.get(cursor).unwrap_or_else(|| {
-                    panic!("GLB streaming pass 2 saw more meshes than pass 1 ({cursor}); the mesh stream is not deterministic")
-                });
-                assert!(
-                    meta.express_id == m.express_id
-                        && meta.nverts as usize * 3 == y.positions.len()
-                        && meta.nidx as usize == y.indices.len()
-                        // Content-exact: an element can emit multiple submeshes
-                        // with identical counts, so id+counts alone could let a
-                        // reordered stream write into the wrong offsets.
-                        && meta.key == geom_color_key(&y.positions, &y.normals, &y.indices, m.color),
-                    "GLB streaming pass 2 diverged from pass 1 at mesh {cursor} \
-                     (expected #{} {}v/{}i, got #{} {}v/{}i); the mesh stream is not deterministic",
-                    meta.express_id, meta.nverts, meta.nidx,
-                    m.express_id, y.positions.len() / 3, y.indices.len(),
-                );
-                if let Some(w) = &meta.write {
-                    bake_mesh(
-                        &mut out,
-                        [pos_base, norm_base, idx_base],
-                        w,
-                        &y.positions,
-                        &y.normals,
-                        &y.indices,
-                    );
-                }
-                cursor += 1;
-            }
-        }),
-    );
-    assert!(
-        cursor == metas.len(),
-        "GLB streaming pass 2 saw {cursor} meshes, pass 1 saw {}; the mesh stream is not deterministic",
-        metas.len(),
-    );
-
-    (out, stats)
-}
-
-
-/// Bake one emitted mesh's Y-up geometry into the BIN region of `out` at the
-/// offsets pass 1 planned for it. Both pass-2 sources go through here, so a mesh
-/// written from memory and a mesh meshed again produce the same bytes.
-fn bake_mesh(
-    out: &mut [u8],
-    [pos_base, norm_base, idx_base]: [usize; 3],
-    w: &StreamedWrite,
-    positions: &[f32],
-    normals: &[f32],
-    indices: &[u32],
-) {
-    if let Some((center, half, small)) = &w.quant {
-        // SHORT-normalized encoding, identical to push_mesh_quantized;
-        // the 2-byte stride pads and the index-run 4-alignment pads
-        // are already zero from the container prefill.
-        let mut po = pos_base + w.pos_off as usize;
-        for p in positions.chunks_exact(3) {
-            for (k, &v) in p.iter().enumerate() {
-                let n = ((v as f64 - center[k]) / half[k]).clamp(-1.0, 1.0);
-                let q = (n * 32767.0).round() as i16;
-                out[po..po + 2].copy_from_slice(&q.to_le_bytes());
-                po += 2;
-            }
-            po += 2; // 8-byte stride pad
-        }
-        let mut no = norm_base + w.norm_off as usize;
-        for nrm in normals.chunks_exact(3) {
-            let mut v = [
-                nrm[0] as f64 * half[0],
-                nrm[1] as f64 * half[1],
-                nrm[2] as f64 * half[2],
-            ];
-            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            if len > 0.0 {
-                v = [v[0] / len, v[1] / len, v[2] / len];
-            }
-            for c in v {
-                let q = (c.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                out[no..no + 2].copy_from_slice(&q.to_le_bytes());
-                no += 2;
-            }
-            no += 2; // 8-byte stride pad
-        }
-        let mut io = idx_base + w.idx_off as usize;
-        if *small {
-            for &i in indices {
-                out[io..io + 2].copy_from_slice(&(i as u16).to_le_bytes());
-                io += 2;
-            }
-        } else {
-            for &i in indices {
-                out[io..io + 4].copy_from_slice(&i.to_le_bytes());
-                io += 4;
-            }
-        }
-    } else {
-        let mut po = pos_base + w.pos_off as usize;
-        for p in positions.chunks_exact(3) {
-            for (&pv, &off) in p.iter().zip(&w.vertex_offset) {
-                let baked = (pv as f64 + off) as f32;
-                out[po..po + 4].copy_from_slice(&baked.to_le_bytes());
-                po += 4;
-            }
-        }
-        let mut no = norm_base + w.norm_off as usize;
-        for &n in normals {
-            out[no..no + 4].copy_from_slice(&n.to_le_bytes());
-            no += 4;
-        }
-        let mut io = idx_base + w.idx_off as usize;
-        for &i in indices {
-            out[io..io + 4].copy_from_slice(&i.to_le_bytes());
-            io += 4;
-        }
-    }
-}
 #[cfg(test)]
 #[path = "gltf_tests.rs"]
 pub(crate) mod tests;

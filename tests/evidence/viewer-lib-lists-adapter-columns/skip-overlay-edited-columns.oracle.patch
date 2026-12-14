@@ -1,0 +1,14 @@
+--- a/apps/viewer/src/lib/lists/adapter-columns.ts
++++ b/apps/viewer/src/lib/lists/adapter-columns.ts
+@@ -88,6 +88,11 @@
+   }
+   // Property/quantity edits and overlay creations may have no entry in
+   // either parsed index. Always include them; a tombstone is skipped above.
++  if (view) {
++    const editedIds = new Set(view.getEffectiveChanges().map((change) => change.entityId));
++    for (const entity of view.getNewEntities()) editedIds.add(entity.expressId);
++    for (const id of editedIds) { ingestProps(id); ingestQtos(id); }
++  }
+ 
+   // Type-level sets (#1745): a pset/qto that lives ONLY on an element's
+   // IfcTypeProduct must also be offered by the picker — otherwise the

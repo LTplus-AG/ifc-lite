@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A declaration's own type parameter (`Box<T>`) must not be chased as a type to extract, or the generator refuses with 'Cannot extract type T' on any generic engine type.",
+  "key": "scripts/lib/bim-derived-types.mjs",
+  "mutation": "tests/evidence/cleanup-p04-bim-derived-types/type-parameter-not-chased.oracle.patch",
+  "test": "scripts/lib/bim-derived-types.test.mjs"
+}

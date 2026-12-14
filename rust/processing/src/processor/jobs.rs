@@ -16,7 +16,7 @@ use super::job::EntityJob;
 use super::pass::PassContext;
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::decoder::RepresentationContextCache;
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
 use rustc_hash::FxHashMap;
 
@@ -334,7 +334,7 @@ pub(super) fn build_color_updates_for_jobs(
         let Ok(entity) = decoder.decode_at(job.start, job.end) else {
             continue;
         };
-        let Some(product_definition_shape_id) = entity.get_ref(6) else {
+        let Some(product_definition_shape_id) = entity.get_ref(slot::IfcProduct::REPRESENTATION.index()) else {
             continue;
         };
         // The element-level walk ignores operand styles so they cannot reach a

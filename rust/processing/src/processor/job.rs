@@ -13,7 +13,7 @@
 //! Each step has one body, whichever scheduler calls it.
 
 use crate::style::GeometryStyleInfo;
-use ifc_lite_core::{DecodedEntity, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -53,9 +53,9 @@ impl EntityJob {
     /// Identity step: GlobalId, Name and the `IfcProductDefinitionShape` reference
     /// of the decoded product record.
     pub(super) fn set_identity(&mut self, entity: &DecodedEntity) {
-        self.global_id = normalize_optional_string(entity.get_string(0));
-        self.name = normalize_optional_string(entity.get_string(2));
-        self.product_definition_shape_id = entity.get_ref(6);
+        self.global_id = normalize_optional_string(entity.get_string(slot::IfcProduct::GLOBAL_ID.index()));
+        self.name = normalize_optional_string(entity.get_string(slot::IfcProduct::NAME.index()));
+        self.product_definition_shape_id = entity.get_ref(slot::IfcProduct::REPRESENTATION.index());
     }
 }
 

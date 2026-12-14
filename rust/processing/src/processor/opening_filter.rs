@@ -5,7 +5,7 @@
 use super::{normalize_optional_string, EntityJob, OpeningFilterMode};
 use crate::element::BooleanOperandStyles;
 use crate::style::GeometryStyleInfo;
-use ifc_lite_core::{EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH};
+use ifc_lite_core::{slot, EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH};
 use ifc_lite_geometry::representation::meshed_representations_with_context;
 use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_representation_ids, product_shape_id};
 use rustc_hash::FxHashMap;
@@ -125,7 +125,7 @@ fn is_opaque_opening(
     };
 
     // 1. Entity name contains "glas" → glazed.
-    if normalize_optional_string(entity.get_string(2))
+    if normalize_optional_string(entity.get_string(slot::IfcProduct::NAME.index()))
         .as_deref()
         .map(|n| n.to_lowercase().contains("glas"))
         .unwrap_or(false)
@@ -147,7 +147,7 @@ fn is_opaque_opening(
         .filter_map(|repr_id| decoder.decode_by_id(repr_id).ok())
         .collect();
     let pending: Vec<(u32, u32, Option<bool>)> = meshed_representations_with_context(&entity, &reprs, decoder)
-        .filter_map(|repr| repr.get_refs(3))
+        .filter_map(|repr| repr.get_refs(slot::IfcShapeRepresentation::ITEMS.index()))
         .flatten()
         .map(|id| (id, 0, None))
         .collect();
@@ -273,7 +273,10 @@ fn scan_item_styles(
             continue;
         };
         let nearest = own_style.map(has_glass_style).or(nearest);
-        for child in mapped_repr.get_refs(3).unwrap_or_default() {
+        for child in mapped_repr
+            .get_refs(slot::IfcShapeRepresentation::ITEMS.index())
+            .unwrap_or_default()
+        {
             pending.push((child, depth + 1, nearest));
         }
     }

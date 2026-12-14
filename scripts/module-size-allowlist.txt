@@ -218,7 +218,6 @@
    460 scripts/lib/pr-green-sweep.mjs
    443 scripts/lib/prepass-class-boundary.mjs
    515 scripts/lib/revert-oracle.mjs
-   494 scripts/lib/rust-source-text-detect.mjs
    691 scripts/review/build-context-pack.mjs
    507 scripts/review/build-review-input.mjs
    531 scripts/review/run-reviewer.mjs

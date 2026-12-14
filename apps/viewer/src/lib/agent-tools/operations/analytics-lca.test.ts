@@ -144,14 +144,17 @@ describe('LCA operations (#13356)', () => {
     assert.equal(layer(), undefined);
   });
 
-  it('writes after a visibility, collapse or rename change during the match (#13657)', async () => {
-    beforeCommit(() => {
+  it('writes after a visibility, collapse or rename change during the match and before the commit (#13657)', async () => {
+    const cosmetic = (name: string) => {
       const s = useViewerStore.getState();
       s.setModelVisibility('a', false);
       s.setModelCollapsed('a', true);
-      s.setModelName('a', 'Renamed');
-    });
-    assert.equal((await run('lca.setIndicator', { indicator: 'pe' })).indicator, 'pe');
+      s.setModelName('a', name);
+    };
+    beforeCommit(() => cosmetic('Renamed again'));
+    const written = run('lca.setIndicator', { indicator: 'pe' });
+    cosmetic('Renamed');
+    assert.equal((await written).indicator, 'pe');
   });
 
   it('writes the input it was called with when the caller edits it during the match (#13657)', async () => {

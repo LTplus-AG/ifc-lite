@@ -397,6 +397,6 @@ function matchConcepts(name: string): { keys: (typeof SYNONYM_KEYS)[number][]; r
 /** KBOB terms implied by a cleaned name (folded and negations removed here). */
 export function expandSynonyms(name: string): SynonymExpansion {
   const { keys, rest } = matchConcepts(name);
-  const unexplained = tokens(rest);
+  const unexplained = [...new Set(tokens(rest))];
   return { concepts: keys.map((k) => k.concept), complete: keys.length > 0 && unexplained.length === 0, unexplained };
 }

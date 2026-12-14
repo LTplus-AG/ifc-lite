@@ -47,7 +47,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'sand lime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -123,6 +123,11 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
   brick: ['Backstein'],
   'sand lime': ['Kalksandstein'],
+  // The masonry phrasings, so `brick` adds no second key.
+  'sand lime brick': ['Kalksandstein'],
+  'sand lime block': ['Kalksandstein'],
+  sandlime: ['Kalksandstein'],
+  'sandlime brick': ['Kalksandstein'],
   // Calcium silicate boards are no masonry: only the masonry phrasings.
   'calcium silicate brick': ['Kalksandstein'],
   'calcium silicate block': ['Kalksandstein'],

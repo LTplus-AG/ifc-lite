@@ -213,8 +213,9 @@ ${mainVertexWgsl}
 
           // Hemisphere ambient. This, not the sun, keeps faces turned away
           // from the sun readable (I-beam webs and flange undersides, #5382).
-          let ambient = diffuseIrradiance(N, mix(env.groundColor, env.skyColor, N.y * 0.5 + 0.5)) * env.ambientIntensity;
+          var ambient = diffuseIrradiance(N, mix(env.groundColor, env.skyColor, N.y * 0.5 + 0.5)) * env.ambientIntensity;
 
+          // HDR_DAYLIGHT
           // One-sided sun, so a building has a lit side and a shaded side.
           // sunSoftness is the diffuse wrap (env uniform): 0 = crisp
           // terminator (hard shadows), larger = softer wrap-around (overcast).
@@ -295,6 +296,9 @@ ${mainVertexWgsl}
           }
 
           // Selected objects and emphasized overlays draw fully opaque.
+          // HDR uses the spare ID alpha channel for opaque surface roughness.
+          // Leave fades, glass without depth, overlays and selection out of SSR.
+          var reflectionRoughness = 1.0;
           var finalAlpha = select(input.color.a, 1.0, isSelected || emphasizedOverlay);
 
           // Specular (#5386; specular.wgsl.ts), after the diffuse above. Not
@@ -322,6 +326,7 @@ ${mainVertexWgsl}
               metallicRoughness.y = f32((input.instSelected >> 24u) & 255u) / 255.0;
             }
             let metallic = clamp(metallicRoughness.x, 0.0, 1.0);
+            if (!translucent) { reflectionRoughness = metallicRoughness.y; }
             let spec = surfaceSpecular(
               N,
               normalize(-input.eyePos),
@@ -371,6 +376,9 @@ ${mainVertexWgsl}
             out.color = paintEntityOverride(out.color, entityOverride, irradiance, N);
           }
           out.objectIdEncoded = encodeId24(input.entityId);
+          if (rasterSceneLinear && entityOverride.a < 0.0) {
+            out.objectIdEncoded.a = reflectionRoughness;
+          }
           return out;
         }
       `;

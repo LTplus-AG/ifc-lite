@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 import { useAuthoredGridOverlay } from './useAuthoredGridOverlay';
 import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/ingest/dxfSniff';
-import { Viewport } from './Viewport';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { useWindowFileDrop } from './useWindowFileDrop';
 import { ViewportOverlays } from './ViewportOverlays';
 import { WebGpuTroubleshootingDetails, webGpuBannerBlurb } from './WebGpuTroubleshooting';
@@ -95,6 +95,7 @@ const ScanDetectionOverlay = lazyChunk(() => import('./useScanDetectionOverlay')
     return { default: () => null };
   }));
 
+const Viewport = lazyChunk(() => import('./Viewport').then(({ Viewport }) => ({ default: Viewport })));
 const BCFOverlay = lazyChunk(() => import('./bcf/BCFOverlay').then(({ BCFOverlay }) => ({ default: BCFOverlay })));
 const CesiumOverlay = lazyChunk(() => import('./CesiumOverlay').then(({ CesiumOverlay }) => ({ default: CesiumOverlay })));
 
@@ -653,24 +654,26 @@ function ViewportContainerLive() {
       )}
       {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
-          <Viewport
-            key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
-            prewarming={showEmptyState}
-            onRendererHealthChange={onRendererHealthChange}
-            geometry={sceneGeometry}
-            typeHidden={typeHidden}
-            geometryVersion={geometryVersion}
-            geometryReplacementVersion={geometryReplacementVersion}
-            geometryContentVersion={geometryContentVersion}
-            pointClouds={mergedPointClouds}
-            coordinateInfo={mergedGeometryResult?.coordinateInfo}
-            sectionCoordinateInfo={placedCoordinateInfo}
-            computedIsolatedIds={computedIsolatedIds}
-            modelIdToIndex={modelIdToIndex}
-            cesiumActive={cesiumEnabled && georef !== null}
-            releaseGeometryAfterStream={false}
-            onGeometryReleased={releaseGeometryMemory}
-          />
+          <ChunkErrorBoundary label="3D view"><Suspense fallback={null}>
+            <Viewport
+              key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
+              prewarming={showEmptyState}
+              onRendererHealthChange={onRendererHealthChange}
+              geometry={sceneGeometry}
+              typeHidden={typeHidden}
+              geometryVersion={geometryVersion}
+              geometryReplacementVersion={geometryReplacementVersion}
+              geometryContentVersion={geometryContentVersion}
+              pointClouds={mergedPointClouds}
+              coordinateInfo={mergedGeometryResult?.coordinateInfo}
+              sectionCoordinateInfo={placedCoordinateInfo}
+              computedIsolatedIds={computedIsolatedIds}
+              modelIdToIndex={modelIdToIndex}
+              cesiumActive={cesiumEnabled && georef !== null}
+              releaseGeometryAfterStream={false}
+              onGeometryReleased={releaseGeometryMemory}
+            />
+          </Suspense></ChunkErrorBoundary>
         </div>
       )}
       {showEmptyState ? (

@@ -10,6 +10,7 @@
  */
 
 const RENDER_PANEL_TAILS = new Set(('start stop close status.off status.unavailable status.preparing status.previewing status.rendering status.denoising status.ready status.error '
+  + 'live trace liveReady liveQuality '
   + 'quality.title quality.draft quality.standard quality.high quality.final quality.hint '
   + 'look.title look.tone.label look.tone.agx look.tone.aces look.tone.linear look.exposure look.contrast look.saturation look.vignette look.bloom look.bloomHint '
   + 'light.title light.environment light.sky light.hdri light.hdriNone light.hdriUpload light.hdriReplace light.hdriClear light.hdriTooLarge light.hdriNotRadiance light.hdriFailed '

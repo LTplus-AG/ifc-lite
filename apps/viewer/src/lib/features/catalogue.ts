@@ -90,7 +90,7 @@ export const FEATURE_CATALOGUE = [
   { id: 'view.environment', group: 'view', label: 'Environment',
     description: 'The Environment panel: sky, lighting presets and the sun study.' },
   { id: 'view.render', group: 'view', label: 'Photoreal Render',
-    description: 'The experimental path-traced Render mode.' },
+    description: 'Explore the model in Live or refine a still image with Trace.' },
   { id: 'view.appearance', group: 'view', label: 'Appearance',
     description: 'The Appearance panel: images and textures on model surfaces.' },
   { id: 'view.drawings', group: 'view', label: '2D drawings',

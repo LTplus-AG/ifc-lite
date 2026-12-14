@@ -309,6 +309,8 @@ interface SynonymExpansion {
   concepts: SynonymConcept[];
   /** The keys explain every authored token: the name is a known generic term. */
   complete: boolean;
+  /** Authored tokens no key explains (`mdf` in `wood mdf plate`). */
+  unexplained: string[];
 }
 
 const FAMILIES = [...new Set(Object.values(FAMILY))];
@@ -395,5 +397,6 @@ function matchConcepts(name: string): { keys: (typeof SYNONYM_KEYS)[number][]; r
 /** KBOB terms implied by a cleaned name (folded and negations removed here). */
 export function expandSynonyms(name: string): SynonymExpansion {
   const { keys, rest } = matchConcepts(name);
-  return { concepts: keys.map((k) => k.concept), complete: keys.length > 0 && tokens(rest).length === 0 };
+  const unexplained = tokens(rest);
+  return { concepts: keys.map((k) => k.concept), complete: keys.length > 0 && unexplained.length === 0, unexplained };
 }

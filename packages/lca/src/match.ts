@@ -163,8 +163,21 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
   const excludedWords = termWords(excluded);
-  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
-    const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
+  const entries = indexed(dataset).filter((e) => admitted(e, excludedWords));
+  const coverages = entries.map((e) => conceptCoverage(synonyms.concepts, e.nameTokens));
+  // A word no key explains that an entry in the group of the keys' best
+  // candidates names (`mdf` of `wood mdf plate`, beside Brettschichtholz)
+  // asks for that more specific product: a candidate the keys rank that does
+  // not name it scores less. Words named only elsewhere (`metal` of `Metal -
+  // Steel`, in window frames) or nowhere (`plate`) cost nothing.
+  const best = Math.max(0, ...coverages);
+  const rankedGroups = new Set(best > 0 ? entries.filter((_, i) => coverages[i] === best).map((e) => e.material.group.de) : []);
+  const specific = synonyms.unexplained.filter((w) => entries.some((e) => rankedGroups.has(e.material.group.de) && namesTerm([w], e.nameTokens)));
+  const keys = synonyms.concepts.length;
+  const scored = entries.map((e, i) => {
+    // Without keys the coverage is 0; `|| 1` only avoids 0/0.
+    const unnamed = specific.filter((w) => !namesTerm([w], e.nameTokens)).length;
+    const viaSynonyms = coverages[i] * (keys / (keys + unnamed || 1));
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
     // word itself still counts, as a fallback below them. With several keys,
@@ -172,7 +185,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
     // keysNamed counts a key named only by its own words, which conceptCoverage
     // counts only when a term covers it too: `Betonfertigteil` names `beton`.
-    const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
+    const share = keys > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     // Guarded for ties too: the words of keys a candidate does not name rank nothing.
     const directScore = coverage(direct, e.nameTokens) * share;
     const name = synonyms.complete

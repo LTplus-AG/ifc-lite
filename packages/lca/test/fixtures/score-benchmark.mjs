@@ -5,7 +5,7 @@
 /** Shared by test/benchmark.test.ts (the CI floor) and scripts/bench-matcher.mjs (the README numbers). */
 
 /** `06.` accepts the whole group; `06.003` accepts itself and its variants (`06.003.01`). */
-export const accepted = (code, accept) => accept.some((a) => (a.endsWith('.') ? code.startsWith(a) : code === a || code.startsWith(`${a}.`)));
+const accepted = (code, accept) => accept.some((a) => (a.endsWith('.') ? code.startsWith(a) : code === a || code.startsWith(`${a}.`)));
 
 export async function scoreBenchmark(matcher, dataset, cases, concurrency = 1) {
   const got = new Array(cases.length);

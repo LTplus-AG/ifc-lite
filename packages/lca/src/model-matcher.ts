@@ -90,10 +90,19 @@ function describe(m: LcaMaterial): string {
   return `${m.code} ${m.name.de} [${m.group.de}; per ${m.unit}]`;
 }
 
+const byCode = new WeakMap<LcaDataset, ReadonlyMap<string, LcaMaterial>>();
+
+function materialsByCode(dataset: LcaDataset): ReadonlyMap<string, LcaMaterial> {
+  let map = byCode.get(dataset);
+  if (!map) byCode.set(dataset, (map = new Map(dataset.materials.map((m) => [m.code, m]))));
+  return map;
+}
+
 function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMaterial[] {
   const retrieved = lexicalMatch(query, dataset, SHORTLIST);
   if ((retrieved[0]?.score ?? 0) >= WIDEN_BELOW) {
-    return retrieved.flatMap((c) => dataset.materials.find((m) => m.code === c.code) ?? []);
+    const materials = materialsByCode(dataset);
+    return retrieved.flatMap((c) => materials.get(c.code) ?? []);
   }
   const inHinted = hintedGroups(query.ifcType);
   const widened = inHinted ? dataset.materials.filter((m) => inHinted(m.code)) : [];

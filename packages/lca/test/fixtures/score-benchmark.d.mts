@@ -10,7 +10,6 @@ export interface BenchmarkCase {
   accept: string[];
 }
 
-export function accepted(code: string, accept: readonly string[]): boolean;
 export function scoreBenchmark(
   matcher: Matcher,
   dataset: LcaDataset,

@@ -301,7 +301,7 @@ async function openZipModelEntry(
   buffer: ArrayBuffer,
   maxUncompressedBytes: number,
 ): Promise<{ zip: JSZip; entry: JSZip.JSZipObject; limit: number }> {
-  if (Number.isNaN(maxUncompressedBytes) || maxUncompressedBytes < 0) {
+  if (typeof maxUncompressedBytes !== 'number' || Number.isNaN(maxUncompressedBytes) || maxUncompressedBytes < 0) {
     throw new RangeError('The .ifcZIP extraction limit must be a non-negative number.');
   }
   // Whole bytes, and never above the default (which already exceeds what

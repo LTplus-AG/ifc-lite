@@ -32,25 +32,33 @@ function findEndRecord(view: DataView): number {
   throw invalidStructure('the end-of-directory record is missing');
 }
 
-/** An entry's local-header offset, read from its ZIP64 extra field when the
- * 32-bit field holds the sentinel, the way JSZip resolves it (last 0x0001
- * field wins; the sizes it also overrides come first). Offsets of 4 GiB or
- * more are unsupported. */
-function localHeaderOffset(view: DataView, cursor: number, entryEnd: number): number | undefined {
-  const offset = view.getUint32(cursor + 42, true);
-  if (offset !== 0xffffffff) return offset;
+/** An entry's local-header offset, resolving its ZIP64 extra field the way
+ * JSZip does: the last 0x0001 field inside the extra region, read in the
+ * order uncompressed size, compressed size, offset for each sentinel field.
+ * JSZip keeps only 32 bits of those values, so larger ones are refused. */
+function localHeaderOffset(view: DataView, cursor: number): number {
+  const fields = [cursor + 24, cursor + 20, cursor + 42];
+  if (fields.every((at) => view.getUint32(at, true) !== 0xffffffff)) return view.getUint32(cursor + 42, true);
+  const extraStart = cursor + 46 + view.getUint16(cursor + 28, true);
+  const extraEnd = extraStart + view.getUint16(cursor + 30, true);
   let value: number | undefined;
   let valueEnd = 0;
-  for (let field = cursor + 46 + view.getUint16(cursor + 28, true); field + 4 < entryEnd;) {
+  for (let field = extraStart; field + 4 < extraEnd;) {
     const fieldEnd = field + 4 + view.getUint16(field + 2, true);
-    if (view.getUint16(field, true) === 0x0001) { value = field + 4; valueEnd = Math.min(fieldEnd, entryEnd); }
+    if (view.getUint16(field, true) === 0x0001) { value = field + 4; valueEnd = fieldEnd; }
     field = fieldEnd;
   }
-  if (value === undefined) return undefined;
-  if (view.getUint32(cursor + 24, true) === 0xffffffff) value += 8;
-  if (view.getUint32(cursor + 20, true) === 0xffffffff) value += 8;
-  if (value + 8 > valueEnd || view.getUint32(value + 4, true) !== 0) return undefined;
-  return view.getUint32(value, true);
+  let offset = view.getUint32(cursor + 42, true);
+  for (const at of fields) {
+    if (view.getUint32(at, true) !== 0xffffffff) continue;
+    if (value === undefined || value + 8 > valueEnd || value + 8 > view.byteLength) {
+      throw invalidStructure('a central-directory entry has unreadable ZIP64 fields');
+    }
+    if (view.getUint32(value + 4, true) !== 0) throw invalidStructure('ZIP64 files are unsupported');
+    if (at === cursor + 42) offset = view.getUint32(value, true);
+    value += 8;
+  }
+  return offset;
 }
 
 /**
@@ -89,9 +97,9 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   }
   const directoryEnd = endRecord;
 
+  // JSZip reads the offset fields as signed 32-bit integers.
+  if (directoryOffset > 0x7fffffff) throw invalidStructure('the central directory starts beyond the 2 GiB the reader can address');
   let cursor = directoryOffset + prepended;
-  // JSZip reads offsets as signed 32-bit integers.
-  if (cursor > 0x7fffffff) throw invalidStructure('the central directory starts beyond the 2 GiB the reader can address');
   let extraFieldBytes = 0;
   let localNameBytes = 0;
   for (let index = 0; index < entryCount; index++) {
@@ -107,10 +115,9 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
     }
     // JSZip decodes each entry's LOCAL file name, and many central entries may
     // share one local header, so those names get their own byte budget.
-    const offset = localHeaderOffset(view, cursor, next);
-    if (offset === undefined) throw invalidStructure('a central-directory entry has no readable local header offset');
+    const offset = localHeaderOffset(view, cursor);
+    if (offset > 0x7fffffff) throw invalidStructure('a local file header lies beyond the 2 GiB the reader can address');
     const local = offset + prepended;
-    if (local > 0x7fffffff) throw invalidStructure('a local file header lies beyond the 2 GiB the reader can address');
     if (local + 30 > view.byteLength) throw invalidStructure('a local file header lies outside the archive');
     localNameBytes += view.getUint16(local + 26, true);
     if (localNameBytes > MAX_CENTRAL_DIRECTORY_BYTES) {

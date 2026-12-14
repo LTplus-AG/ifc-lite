@@ -19,8 +19,9 @@ export function isInvalidArchiveError(message: string): boolean {
     /^This archive's model entry "[\s\S]*" declares an uncompressed size of \d+\.\d GiB, over the \d+\.\d GiB limit — refusing to decompress\.$/.test(body) ||
     /^This archive's extracted entry "[\s\S]*" exceeds the \d+ MiB limit\.$/.test(body) ||
     /^This archive's extracted entry "[\s\S]*" (?:has no trustworthy uncompressed size|declares an uncompressed size its compressed data cannot produce|exceeds its declared uncompressed size|is \d+ bytes, not its declared \d+ bytes|is shorter than its declared uncompressed size|is 2 GiB or larger, beyond what the ZIP reader can extract)\.$/.test(body) ||
-    // Deliberate size/format policy refusals only; a damaged or truncated
-    // archive keeps its own (unclassified) failure.
+    // Size/format policy refusals only. A damaged directory keeps its own
+    // (unclassified) failure; entry data that disagrees with its declared size,
+    // forged or corrupt, is refused above like the other size checks.
     /^This archive has an invalid ZIP structure: (?:the central directory contains more than \d+ entries|the central directory exceeds the 16 MiB limit|the central directory extra fields exceed the 1 MiB limit|the central directory starts beyond the 2 GiB the reader can address|a local file header lies beyond the 2 GiB the reader can address|the local file names exceed the 16 MiB limit|ZIP64 files are unsupported)\.$/.test(body)
   );
 }

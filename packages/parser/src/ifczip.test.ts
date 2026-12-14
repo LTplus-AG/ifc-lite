@@ -196,22 +196,24 @@ describe('unwrapIfcZip', () => {
   });
 
   it('resolves a per-entry ZIP64 local-header offset like JSZip', async () => {
-    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const zip = new Uint8Array(await makeZip({ 'Room.ifc': STEP_HEADER }));
     const view = new DataView(zip.buffer);
     let central = -1;
     for (let offset = 0; offset <= zip.byteLength - 46; offset++) {
       if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
     }
-    const nameLength = view.getUint16(central + 28, true);
-    // Re-emit the central record with the offset sentinel and a ZIP64 extra
-    // field holding the real offset (0).
-    const record = new Uint8Array(46 + nameLength + 12);
-    record.set(zip.subarray(central, central + 46 + nameLength));
+    // Re-emit the central record under a longer central name, with the
+    // offset sentinel and a ZIP64 extra field holding the real offset (0).
+    const centralName = new TextEncoder().encode('central-Room.ifc');
+    const record = new Uint8Array(46 + centralName.byteLength + 12);
+    record.set(zip.subarray(central, central + 46));
+    record.set(centralName, 46);
     const recordView = new DataView(record.buffer);
+    recordView.setUint16(28, centralName.byteLength, true);
     recordView.setUint16(30, 12, true);
     recordView.setUint32(42, 0xffffffff, true);
-    recordView.setUint16(46 + nameLength, 0x0001, true);
-    recordView.setUint16(48 + nameLength, 8, true);
+    recordView.setUint16(46 + centralName.byteLength, 0x0001, true);
+    recordView.setUint16(48 + centralName.byteLength, 8, true);
     const end = new Uint8Array(22);
     const endView = new DataView(end.buffer);
     endView.setUint32(0, 0x06054b50, true);
@@ -224,6 +226,11 @@ describe('unwrapIfcZip', () => {
     rebuilt.set(record, central);
     rebuilt.set(end, central + record.byteLength);
     expect(new TextDecoder().decode(await unwrapIfcZip(rebuilt.buffer))).toBe(STEP_HEADER);
+
+    // A ZIP64 value JSZip would truncate to 32 bits is refused.
+    const wide = rebuilt.slice();
+    new DataView(wide.buffer).setUint32(central + 46 + centralName.byteLength + 8, 1, true);
+    await expect(unwrapIfcZip(wide.buffer)).rejects.toThrow(/ZIP64 files are unsupported/);
   });
 
   it('bounds local file names shared by many central entries', async () => {

@@ -30,26 +30,22 @@ export { scheduleSourceIds };
  * Remove every schedule-related entity declaration from the STEP body.
  *
  * Two-pass:
- *   1. Validate every declared record up front and collect express IDs whose
- *      entity type is in the "always a schedule entity" set (`IfcTask`,
+ *   1. Validate every statement up front and collect express IDs whose entity
+ *      type is in the "always a schedule entity" set (`IfcTask`,
  *      `IfcWorkSchedule`, `IfcWorkPlan`, `IfcTaskTime`, `IfcLagTime`,
- *      `IfcWorkCalendar` + its own entities). If ANY record in the file was
- *      resynced by `stepDeclarations` or contains an apostrophe opening a
- *      literal outside a valid literal-start position (not after `(`, `,`, or
- *      a wrapped `''` continuation across a line break, modulo STEP trivia),
- *      refuse the entire rewrite immediately with one error naming the first
- *      malformed record `#N (TYPE)` rather than guessing record-by-record.
- *   2. Drop lines whose ID is in that set OR whose entity type is one of
- *      the sometimes-schedule types (`IfcRelSequence`, `IfcRelAssignsTo-
- *      Process`, `IfcRelAssignsToControl`) and references any ID from
- *      step 1. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
- *      instead: schedule ids leave their RelatedObjects, and the record is
- *      dropped only when nothing else remains.
- *
- * The pruning keeps cost-item/resource nests and cost items pricing a
- * product, which share those entities but aren't schedule-owned. The
- * serializer re-emits the task side of IfcRelAssignsToProduct (task
- * outputs, #6749), so leaving it would point at a deleted IfcTask.
+ *      `IfcWorkCalendar` + its own entities). Refuse the entire rewrite on
+ *      the first failure rather than guessing record-by-record: any resync
+ *      by `stepDeclarations`, malformed apostrophe position (not after `(`,
+ *      `,`, or wrapped `''` continuation modulo trivia) or unclean close,
+ *      early stop on an unterminated string literal or unclosed comment,
+ *      malformed unmatched/HEADER statement, or string literal spanning a
+ *      record boundary (`); #id = TYPE(` or `(`).
+ *   2. Drop records whose ID is in that set or whose sometimes-schedule type
+ *      (`IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelAssignsToControl`)
+ *      references one. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
+ *      instead (dropped only when no non-schedule RelatedObjects remain),
+ *      keeping cost-item/resource nests and cost items pricing a product;
+ *      task outputs (#6749) are re-emitted by the serializer.
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -206,7 +202,10 @@ export function hasMalformedApostrophe(text: string, start: number, end: number)
 
 /**
  * Strip all schedule entities and schedule-only relations from well-formed
- * STEP text, or refuse with one error if any record has a malformed apostrophe.
+ * STEP text, or refuse the entire rewrite on: scanner resync, malformed
+ * apostrophe position/close, early stop on an unterminated literal or
+ * unclosed comment, malformed unmatched/HEADER statements, or a literal
+ * spanning a record boundary.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];

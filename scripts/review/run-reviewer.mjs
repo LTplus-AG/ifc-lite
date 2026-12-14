@@ -123,7 +123,7 @@ export function classify(text) {
 
 /**
  * THE THREE PER-ROW RENDERINGS AND THE THREE PER-ROW CHARGES, together because
- * they are the same fact twice: `promptEnvelopeBytes` (build-context-pack) and
+ * they are the same fact twice: `promptEnvelopeBytes` (lib/prompt-budget) and
  * `fitFilesToPrompt` (lib/prompt-fit) budget a row by measuring the exact
  * string `buildPrompt` will emit for it, so neither can drift from the prompt.
  * A hand-written constant modelling these did drift -- it charged a kept file's

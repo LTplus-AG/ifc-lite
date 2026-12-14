@@ -8,7 +8,7 @@ import type { ExtrusionDefinitionsJs } from '@ifc-lite/wasm';
 export type ExtrusionDefinitions = ExtrusionDefinitionsJs;
 
 /** Exact authored directrix in IFC Z-up, absolute-world metres. */
-export type DirectrixSegment =
+type DirectrixSegment =
   | { type: 'line'; start: [number, number, number]; end: [number, number, number] }
   | {
       type: 'arc';
@@ -21,18 +21,18 @@ export type DirectrixSegment =
     };
 
 /** A line has no bend angle; an arc reports its unsigned sweep in radians. */
-export interface DirectrixSegmentMetrics {
+interface DirectrixSegmentMetrics {
   segment_index: number;
   length: number;
   bend_angle: number | null;
 }
 
-export interface DirectrixMetrics {
+interface DirectrixMetrics {
   total_length: number;
   segments: DirectrixSegmentMetrics[];
 }
 
-export interface SweptDiskOccurrence {
+interface SweptDiskOccurrence {
   solid_id: number;
   directrix_id: number;
   mapping_path: number[];

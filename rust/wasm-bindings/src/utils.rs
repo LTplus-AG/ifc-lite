@@ -106,7 +106,7 @@ fn sanitize_panic_path(file: &str) -> String {
     if let Some(idx) = unified.rfind("/rust/") {
         return unified[idx + 1..].to_string();
     }
-    let is_absolute = unified.starts_with('/') || unified.as_bytes().get(1) == Some(&b':');
+    let is_absolute = unified.starts_with('/') || unified.as_bytes().get(1) == Some(&b':'); // not-an-attribute: drive-letter colon
     if !is_absolute {
         return unified;
     }

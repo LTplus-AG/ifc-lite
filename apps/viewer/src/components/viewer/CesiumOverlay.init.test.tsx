@@ -1,0 +1,249 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { cleanup, render, waitFor } from '@/test/render';
+import {
+  pendingCustomTilesets,
+  pendingTerrain,
+  resetCesiumStub,
+  stubProviders,
+  stubViewers,
+} from '@/test/cesium-stub';
+import { setHudRegionNode } from '@/components/viewport-ui/hud/hud-regions';
+import { BROWSER_ACCESS_BLOCKED } from '@/lib/geo/custom-basemap';
+import { CesiumOverlay } from './CesiumOverlay';
+
+const INITIAL_STORE_STATE = (() => {
+  const s = useViewerStore.getState();
+  return {
+    cesiumEnabled: s.cesiumEnabled,
+    cesiumDataSource: s.cesiumDataSource,
+    cesiumCustomBasemap: s.cesiumCustomBasemap,
+    cesiumCustomTilesetUrl: s.cesiumCustomTilesetUrl,
+    cesiumIonToken: s.cesiumIonToken,
+    cesiumTerrainEnabled: s.cesiumTerrainEnabled,
+  };
+})();
+
+const TEST_MAP_CONVERSION: MapConversion = {
+  id: 1,
+  sourceCRS: 2,
+  targetCRS: 3,
+  eastings: 2600000,
+  northings: 1200000,
+  orthogonalHeight: 400,
+};
+
+const TEST_PROJECTED_CRS: ProjectedCRS = {
+  id: 3,
+  name: 'EPSG:2056',
+  mapUnitScale: 1,
+};
+
+let hudHost: HTMLDivElement | null = null;
+
+beforeEach(() => {
+  resetCesiumStub();
+  hudHost = document.createElement('div');
+  document.body.appendChild(hudHost);
+  setHudRegionNode('top-left', hudHost);
+});
+
+afterEach(() => {
+  cleanup();
+  setHudRegionNode('top-left', null);
+  hudHost?.remove();
+  hudHost = null;
+  resetCesiumStub();
+  useViewerStore.setState(INITIAL_STORE_STATE);
+});
+
+test('configures transparent scene defaults, raises/retracts custom basemap warnings, and detaches on unmount', async () => {
+  useViewerStore.setState({
+    cesiumEnabled: true,
+    cesiumDataSource: 'custom',
+    cesiumCustomBasemap: {
+      protocol: 'xyz',
+      url: 'https://tiles.example.org/{z}/{x}/{y}.png',
+      credit: 'Example Tiles',
+    },
+    cesiumIonToken: 'test-ion-token',
+    cesiumTerrainEnabled: true,
+  });
+
+  render(
+    <CesiumOverlay
+      mapConversion={TEST_MAP_CONVERSION}
+      projectedCRS={TEST_PROJECTED_CRS}
+    />,
+  );
+
+  await waitFor(
+    () => stubProviders.length === 1 && pendingTerrain.length === 1,
+    'custom basemap viewer and provider initialized',
+  );
+
+  const viewer = stubViewers[0];
+  const provider = stubProviders[0];
+  assert.equal(viewer.scene.screenSpaceCameraController.enableInputs, false);
+  assert.equal(viewer.scene.globe.depthTestAgainstTerrain, true);
+  assert.equal(viewer.scene.globe.show, true);
+  assert.equal(viewer.scene.fog.enabled, false);
+  assert.ok(
+    viewer.bottomContainer.style.top === '0' || viewer.bottomContainer.style.top === '0px',
+    `expected top-left attribution offset '0' or '0px', got '${viewer.bottomContainer.style.top}'`,
+  );
+  assert.deepEqual(viewer.imageryProviders, [provider]);
+  assert.equal(provider.errorEvent.numberOfListeners, 1);
+
+  act(() => {
+    provider.errorEvent.raiseEvent({ error: { statusCode: 404 } });
+  });
+  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+
+  act(() => {
+    provider.errorEvent.raiseEvent({ error: { statusCode: undefined } });
+  });
+  assert.ok(hudHost!.textContent?.includes('Loading 3D context...'));
+  assert.ok(hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+
+  const tileReq = provider.requestImage();
+  await act(async () => {
+    provider.requests[0].resolve({});
+    await tileReq;
+    await Promise.resolve();
+  });
+  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+  assert.ok(hudHost!.textContent?.includes('Loading 3D context...'));
+
+  cleanup();
+  assert.equal(provider.errorEvent.numberOfListeners, 0);
+  assert.equal(viewer.destroyed, true);
+});
+
+test('attaches live custom-3dtiles tilesets and destroys cancelled ones instead of leaking primitives', async () => {
+  useViewerStore.setState({
+    cesiumEnabled: true,
+    cesiumDataSource: 'custom-3dtiles',
+    cesiumCustomTilesetUrl: 'https://example.org/tileset.json',
+    cesiumIonToken: 'test-ion-token',
+    cesiumTerrainEnabled: true,
+  });
+
+  render(
+    <CesiumOverlay
+      mapConversion={TEST_MAP_CONVERSION}
+      projectedCRS={TEST_PROJECTED_CRS}
+    />,
+  );
+
+  await waitFor(
+    () => pendingCustomTilesets.length === 1 && stubViewers.length === 1,
+    'live custom-3dtiles request started',
+  );
+  assert.equal(pendingCustomTilesets[0].url, 'https://example.org/tileset.json');
+
+  const liveTileset = {
+    destroyed: false,
+    destroy() { this.destroyed = true; },
+  };
+  await act(async () => {
+    pendingCustomTilesets[0].resolve(liveTileset);
+  });
+  await waitFor(
+    () => stubViewers[0].addedPrimitives.includes(liveTileset),
+    'live custom-3dtiles tileset added to viewer primitives',
+  );
+  assert.equal(liveTileset.destroyed, false);
+
+  cleanup();
+  resetCesiumStub();
+
+  useViewerStore.setState({
+    cesiumEnabled: true,
+    cesiumDataSource: 'custom-3dtiles',
+    cesiumCustomTilesetUrl: 'https://example.org/slow-tileset.json',
+    cesiumIonToken: 'test-ion-token',
+    cesiumTerrainEnabled: true,
+  });
+
+  render(
+    <CesiumOverlay
+      mapConversion={TEST_MAP_CONVERSION}
+      projectedCRS={TEST_PROJECTED_CRS}
+    />,
+  );
+
+  await waitFor(
+    () => pendingCustomTilesets.length === 1 && stubViewers.length === 1,
+    'cancelled custom-3dtiles request started',
+  );
+  const cancelledViewer = stubViewers[0];
+  cleanup();
+
+  const lateTileset = {
+    destroyed: false,
+    destroy() { this.destroyed = true; },
+  };
+  await act(async () => {
+    pendingCustomTilesets[0].resolve(lateTileset);
+    await Promise.resolve();
+  });
+
+  assert.equal(lateTileset.destroyed, true);
+  assert.equal(cancelledViewer.addedPrimitives.length, 0);
+});
+
+test('renders warning output chips when custom basemap or custom tileset URL is missing', async () => {
+  useViewerStore.setState({
+    cesiumEnabled: true,
+    cesiumDataSource: 'custom',
+    cesiumCustomBasemap: null,
+    cesiumIonToken: 'test-ion-token',
+    cesiumTerrainEnabled: true,
+  });
+
+  render(
+    <CesiumOverlay
+      mapConversion={TEST_MAP_CONVERSION}
+      projectedCRS={TEST_PROJECTED_CRS}
+    />,
+  );
+
+  await waitFor(
+    () => Boolean(hudHost?.querySelector('output')),
+    'missing custom basemap warning output rendered',
+  );
+  assert.match(hudHost!.querySelector('output')?.textContent ?? '', /No custom basemap is configured/);
+
+  cleanup();
+  resetCesiumStub();
+
+  useViewerStore.setState({
+    cesiumEnabled: true,
+    cesiumDataSource: 'custom-3dtiles',
+    cesiumCustomTilesetUrl: null,
+    cesiumIonToken: 'test-ion-token',
+    cesiumTerrainEnabled: true,
+  });
+
+  render(
+    <CesiumOverlay
+      mapConversion={TEST_MAP_CONVERSION}
+      projectedCRS={TEST_PROJECTED_CRS}
+    />,
+  );
+
+  await waitFor(
+    () => Boolean(hudHost?.querySelector('output')),
+    'missing custom 3D tileset warning output rendered',
+  );
+  assert.match(hudHost!.querySelector('output')?.textContent ?? '', /No custom 3D Tiles URL is configured/);
+});

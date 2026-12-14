@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/store/slices/sheetSlice.titleBlock.ts
++++ b/apps/viewer/src/store/slices/sheetSlice.titleBlock.ts
+@@ -77,7 +77,7 @@ export function createSheetTitleBlockActions(
+           ...current,
+           titleBlock: {
+             ...current.titleBlock,
+-            fields: [...current.titleBlock.fields],
++            fields: [...current.titleBlock.fields, field],
+           },
+         },
+       });

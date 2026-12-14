@@ -45,7 +45,7 @@ export interface ClassificationReference {
   sort?: string;      // Sort key for ordering
 }
 
-export interface ClassificationAssociation {
+interface ClassificationAssociation {
   relationshipId: number;
   classificationId: number;  // ClassificationReference ID
   relatedObjects: number[];  // Element IDs

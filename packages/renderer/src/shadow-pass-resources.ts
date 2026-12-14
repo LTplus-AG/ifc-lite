@@ -25,7 +25,7 @@ export const SHADOW_PER_DRAW_BYTES = 128;
 export const SHADOW_CLIP_BYTES = 64 + EXTRA_CLIP_BYTES;
 
 /** Depth format for the shadow map — sampleable and comparison-filterable. */
-export const SHADOW_DEPTH_FORMAT: GPUTextureFormat = 'depth32float';
+const SHADOW_DEPTH_FORMAT: GPUTextureFormat = 'depth32float';
 
 function posBuffer(stride: number): GPUVertexBufferLayout {
   return {

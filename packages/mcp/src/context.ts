@@ -129,7 +129,7 @@ export const NOOP_PROGRESS: ProgressReporter = {
   report(): void { /* no progress token attached */ },
 };
 
-export type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical';
+type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical';
 
 export interface Logger {
   log(level: LogLevel, message: string, data?: Record<string, unknown>): void;

@@ -2981,6 +2981,10 @@ jobs:
       - name: WASM contract tests (real processGeometryBatch boundary)
         if: matrix.shard == 4
         run: pnpm test:wasm-contract
+      - name: GPU tessellation corpus contract (WASM and IFGP)
+        if: matrix.shard == 4
+        timeout-minutes: 2
+        run: node --test tests/benchmark/gpu-tessellation/corpus-contracts.test.mjs
       - name: Rust diff real IFC parity (#8042)
         if: matrix.shard == 4
         timeout-minutes: 5

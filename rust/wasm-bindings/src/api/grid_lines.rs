@@ -22,7 +22,9 @@
 //! streaming sample or a federation override. See `alignment_lines.rs`.
 
 use super::IfcAPI;
-use ifc_lite_core::{build_entity_index, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{
+    build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
+};
 use ifc_lite_geometry::GeometryRouter;
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
@@ -83,9 +85,9 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
     out
 }
 
-/// Walk an `IfcGrid`'s U/V/W axis lists (attributes 7, 8, 9), resolve each
-/// `IfcGridAxis` curve's endpoints through the render-frame transform, and push
-/// a [`GridAxis3D`] per axis.
+/// Walk an `IfcGrid`'s U/V/W axis lists, resolve each `IfcGridAxis` curve's
+/// endpoints through the render-frame transform, and push a [`GridAxis3D`] per
+/// axis.
 fn append_grid_axes(
     grid: &DecodedEntity,
     grid_id: u32,
@@ -95,8 +97,12 @@ fn append_grid_axes(
     rtc: (f64, f64, f64),
     out: &mut Vec<GridAxis3D>,
 ) {
-    for axis_attr_idx in [7usize, 8, 9] {
-        let Some(axes_attr) = grid.get(axis_attr_idx) else {
+    for axis_slot in [
+        slot::IfcGrid::U_AXES,
+        slot::IfcGrid::V_AXES,
+        slot::IfcGrid::W_AXES,
+    ] {
+        let Some(axes_attr) = grid.attr(axis_slot) else {
             continue;
         };
         let Ok(axes) = decoder.resolve_ref_list(axes_attr) else {
@@ -108,13 +114,12 @@ fn append_grid_axes(
             }
             let axis_id = axis.id;
             let tag = axis
-                .get(0)
-                .and_then(|a| a.as_string())
+                .string_at(slot::IfcGridAxis::AXIS_TAG)
                 .unwrap_or("")
                 .to_string();
 
-            // AxisCurve at attribute 1 — in practice always an IfcPolyline.
-            let Some(curve_ref) = axis.get_ref(1) else {
+            // In practice always an IfcPolyline.
+            let Some(curve_ref) = axis.ref_at(slot::IfcGridAxis::AXIS_CURVE) else {
                 continue;
             };
             let Ok(curve) = decoder.decode_by_id(curve_ref) else {
@@ -148,7 +153,7 @@ fn sample_axis_endpoints(
     if curve.ifc_type != IfcType::IfcPolyline {
         return None;
     }
-    let pts_attr = curve.get(0)?;
+    let pts_attr = curve.attr(slot::IfcPolyline::POINTS)?;
     let points = decoder.resolve_ref_list(pts_attr).ok()?;
     if points.len() < 2 {
         return None;

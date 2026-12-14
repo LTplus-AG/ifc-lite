@@ -1448,7 +1448,7 @@ it('N2c does not throw on an unwritable member of a single deleted destination s
 
   const out = write();
   expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
-  expect.soft(out).not.toContain("'Deleted'");
+  expect.soft(out).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(");
   expect.soft(out).not.toMatch(/^#21=/m);
 
   // Control: an unwritable edit on the live moved member #4 still refuses export.
@@ -1475,7 +1475,7 @@ it('N2d does not inherit unit #2 from a deleted destination member (#13362 Neon 
   const out = write();
   expect.soft(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(12\.?0*\),\$\)/);
   expect.soft(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Size',[^;]*#2\)/);
-  expect.soft(out).not.toContain("'Deleted'");
+  expect.soft(out).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(");
 
   // 2. Mixed: A.Width(#4, unit #3) -> B.Width edited to 40 alongside A.Temp -> B.Size keeps #3 on Width and $ on Size.
   const mixed = await setup(extra);
@@ -1489,7 +1489,7 @@ it('N2d does not inherit unit #2 from a deleted destination member (#13362 Neon 
   expect.soft(mixedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
   expect.soft(mixedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(12\.?0*\),\$\)/);
   expect.soft(mixedOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Size',[^;]*#2\)/);
-  expect.soft(mixedOut).not.toContain("'Deleted'");
+  expect.soft(mixedOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(");
 });
 
 it('deduplicates retained removed members by viewName when one is natively renamed and another natively matches under deleteAll SET (#13362 code review round 20 finding 1)', async () => {

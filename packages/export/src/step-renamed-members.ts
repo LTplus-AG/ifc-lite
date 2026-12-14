@@ -60,11 +60,10 @@ export function collectRenameSources(
       metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
     }
   }
-  // A native namesake deleted before A -> B or member recreation still needs detaching,
+  // A native namesake deleted before A -> B still needs detaching,
   // but cannot supply B's identity, description, members or validation errors.
   const destinations = new Set(renamedSets.values());
-  const destination = (name: string) => renamedSets.get(name)
-    ?? (destinations.has(name) || deletedSet(name) ? undefined : name);
+  const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
   return { destination, moved, reused, metadata };
 }
 

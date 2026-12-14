@@ -332,6 +332,29 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expectNoGlobalIdTwice(seededText);
   });
 
+  it('deletePropertySet + createPropertySet keeps source GlobalId and Description even alongside an unrelated rename on the entity (#13362 code review round 21 finding 1)', async () => {
+    const describedSource = SOURCE
+      .replace("#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);", "#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);")
+      .replace("#32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30,#31));", "#32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own','Own description',(#30,#31));")
+      .replace('ENDSEC;\nEND-ISO', "#80=IFCPROPERTYSINGLEVALUE('X',$,IFCLABEL('x'),$);\n#81=IFCPROPERTYSET('7unrelatedQGlobalId001',$,'Q',$,(#80));\n#82=IFCRELDEFINESBYPROPERTIES('7unrelatedQRelGlobalId',$,$,$,(#8),#81);\nENDSEC;\nEND-ISO");
+    const text = await exportEdited(describedSource, (v) => {
+      v.renameProperty([WALL], { psetName: 'Q', propName: 'X' }, { psetName: 'Q', propName: 'Y' });
+      v.deletePropertySet(WALL, 'Pset_Own');
+      v.createPropertySet(WALL, 'Pset_Own', [{ name: 'A', value: 42, type: PropertyValueType.Real }]);
+    });
+    const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
+    expect(set).toBeDefined();
+    expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+    expect(set).toContain("'Pset_Own','Own description',(");
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownRelGlobalId0000001');
+    expect(text).toMatch(/IFCPROPERTYSINGLEVALUE\('A',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(text).not.toMatch(/IFCPROPERTYSINGLEVALUE\('A',[^;]*#20\)/);
+    expect(text).not.toMatch(/^#30=/m);
+    expect(text).not.toMatch(/^#31=/m);
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('x'),$)");
+    expectNoGlobalIdTwice(text);
+  });
+
   // The model the issue was reported on; fixtures are not committed (AGENTS.md).
   const FZK_HAUS = resolve(new URL('.', import.meta.url).pathname, '../../../tests/models/ara3d/AC20-FZK-Haus.ifc');
   it.skipIf(!existsSync(FZK_HAUS))('AC20-FZK-Haus (skipped without `pnpm fixtures`): wall #15042 keeps Pset_WallCommon\'s GlobalId when ThermalTransmittance is edited', async () => {

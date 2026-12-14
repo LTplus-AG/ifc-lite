@@ -88,6 +88,7 @@ function refuseSchedule(subject: string, detail: string): never {
 }
 
 const UNESCAPED_APOSTROPHE = 'has an unescaped apostrophe';
+const LITERAL_RECORD_BOUNDARY = 'has a string literal that spans a record boundary';
 const UNTERMINATED_LITERAL = 'has an unterminated string literal';
 const UNCLOSED_COMMENT = 'has an unclosed comment';
 
@@ -95,14 +96,14 @@ function recordSubject(text: string, idKey: string, typeUpper: string, attrStart
   return `record #${idKey} (${formatRecordTypeLabel(text, typeUpper, attrStart)})`;
 }
 
-function throwMalformedRecord(text: string, stmt: StepEntityStatement): never {
-  return refuseSchedule(recordSubject(text, stmt.idKey, stmt.typeUpper, stmt.attrStart), UNESCAPED_APOSTROPHE);
+function throwMalformedRecord(text: string, stmt: StepEntityStatement, detail = UNESCAPED_APOSTROPHE): never {
+  return refuseSchedule(recordSubject(text, stmt.idKey, stmt.typeUpper, stmt.attrStart), detail);
 }
 
-function throwMalformedUnmatched(text: string, start: number, end: number): never {
+function throwMalformedUnmatched(text: string, start: number, end: number, detail = UNESCAPED_APOSTROPHE): never {
   return refuseSchedule(
     `malformed STEP statement at character offset ${firstNonTriviaOffset(text, start, end)}`,
-    UNESCAPED_APOSTROPHE,
+    detail,
   );
 }
 
@@ -163,14 +164,7 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
   return false;
 }
 
-/**
- * True when `text[start..end)` contains an apostrophe outside a valid
- * literal-start position (after `(`, `,`, or a wrapped `''` continuation
- * across a line break, modulo STEP trivia), a literal that does not close
- * cleanly, a literal spanning a `;`/line-break `#digits = TYPE (` record boundary, or an
- * unclosed block comment (fail closed).
- */
-export function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
+function malformedLiteralDetail(text: string, start: number, end: number): string | undefined {
   let i = start;
   let afterDelim = false;
   while (i < end) {
@@ -179,13 +173,14 @@ export function hasMalformedApostrophe(text: string, start: number, end: number)
       i++;
     } else if (c === 0x2f /* / */ && i + 1 < end && text.charCodeAt(i + 1) === 0x2a /* * */) {
       const close = text.indexOf('*/', i + 2);
-      if (close < 0 || close + 2 > end) return true;
+      if (close < 0 || close + 2 > end) return UNCLOSED_COMMENT;
       i = close + 2;
     } else if (c === 0x27 /* ' */) {
-      if (!afterDelim) return true;
+      if (!afterDelim) return UNESCAPED_APOSTROPHE;
       const litEnd = stepStringLiteralEnd(text, i);
-      if (litEnd < 0 || litEnd > end || literalClosedCleanly(text, litEnd) !== 1) return true;
-      if (hasLiteralRecordBoundary(text, i + 1, litEnd - 1)) return true;
+      if (litEnd < 0) return UNTERMINATED_LITERAL;
+      if (litEnd > end || literalClosedCleanly(text, litEnd) !== 1) return UNESCAPED_APOSTROPHE;
+      if (hasLiteralRecordBoundary(text, i + 1, litEnd - 1)) return LITERAL_RECORD_BOUNDARY;
       let wrap = litEnd;
       while (wrap < end && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
       afterDelim = wrap > litEnd && wrap < end && text.charCodeAt(wrap) === 0x27;
@@ -195,8 +190,18 @@ export function hasMalformedApostrophe(text: string, start: number, end: number)
       i++;
     }
   }
-  return false;
+  return undefined;
 }
+
+/**
+ * True when `text[start..end)` contains an apostrophe outside a valid
+ * literal-start position (after `(`, `,`, or a wrapped `''` continuation
+ * across a line break, modulo STEP trivia), a literal that does not close
+ * cleanly, a literal spanning a `;`/line-break `#digits = TYPE (` record boundary, or an
+ * unclosed block comment (fail closed).
+ */
+export const hasMalformedApostrophe = (text: string, start: number, end: number): boolean =>
+  malformedLiteralDetail(text, start, end) !== undefined;
 
 /**
  * Strip all schedule entities and schedule-only relations from well-formed
@@ -218,6 +223,10 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     return nextQuote >= 0 && nextQuote < end;
   };
+  const statementFailure = (resynced: boolean, start: number, end: number): string | undefined => {
+    if (resynced) return UNESCAPED_APOSTROPHE;
+    return hasQuoteInRange(start, end) ? malformedLiteralDetail(stepContent, start, end) : undefined;
+  };
   const declarations = stepDeclarations(stepContent);
   for (;;) {
     const next = declarations.next();
@@ -227,21 +236,13 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     const stmt = next.value;
     if (stmt.kind === 'unmatched') {
-      if (
-        stmt.resynced ||
-        (hasQuoteInRange(stmt.start, stmt.end) && hasMalformedApostrophe(stepContent, stmt.start, stmt.end))
-      ) {
-        throwMalformedUnmatched(stepContent, stmt.start, stmt.end);
-      }
+      const detail = statementFailure(stmt.resynced, stmt.start, stmt.end);
+      if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
       continue;
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
-    if (
-      stmt.resynced ||
-      (hasQuoteInRange(stmt.attrStart, rangeEnd) && hasMalformedApostrophe(stepContent, stmt.attrStart, rangeEnd))
-    ) {
-      throwMalformedRecord(stepContent, stmt);
-    }
+    const detail = statementFailure(stmt.resynced, stmt.attrStart, rangeEnd);
+    if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     statements.push(stmt);

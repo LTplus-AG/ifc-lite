@@ -65,10 +65,16 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
-/** Matches the single refusal for a malformed record `#idKey` of type `typeLabel`. */
-function malformedRecordRefusal(idKey: string | number, typeLabel: string): RegExp {
+const RECORD_BOUNDARY_DETAIL = 'has a string literal that spans a record boundary';
+
+/** Matches the refusal for a malformed record `#idKey` of type `typeLabel`. */
+function malformedRecordRefusal(
+  idKey: string | number,
+  typeLabel: string,
+  detail = 'has an unescaped apostrophe',
+): RegExp {
   return new RegExp(
-    `Cannot rewrite the schedule: record #${idKey} \\(${typeLabel}\\) has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: record #${idKey} \\(${typeLabel}\\) ${detail}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );
 }
 
@@ -985,7 +991,7 @@ last');
   // On edited exports, a newline followed by `#N=TYPE(` inside a literal hits the accepted false refusal.
   assert.throws(
     () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
-    malformedRecordRefusal('2', 'IFCTEXT'),
+    malformedRecordRefusal('2', 'IFCTEXT', RECORD_BOUNDARY_DETAIL),
   );
 });
 
@@ -1860,12 +1866,12 @@ test('stripScheduleEntities refuses a literal spanning a record boundary while a
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${snippet}\n#12=IFCWALL`);
     assert.throws(
       () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
-      malformedRecordRefusal('5', 'IFCWALL'),
+      malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
       `${label}: edited strip refuses`,
     );
     assert.throws(
       () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
-      malformedRecordRefusal('5', 'IFCWALL'),
+      malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
       `${label}: edited rewrite refuses`,
     );
     assert.equal(
@@ -2005,7 +2011,7 @@ test('stripScheduleEntities allows valid literals with ;#id= while refusing lite
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        malformedRecordRefusal('5', 'IFCWALL'),
+        malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
         `${label}: edited export refuses`,
       );
     }
@@ -2180,7 +2186,7 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
   );
   assert.throws(
     () => injectScheduleIntoStep(swallowedWithComments, null, STUB_STORE, { scheduleIsEdited: true }),
-    malformedRecordRefusal('5', 'IFCWALL'),
+    malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
     'swallowed boundary with closed trivia comments still refuses #5',
   );
 });
@@ -2206,7 +2212,7 @@ test('stripScheduleEntities refuses a header literal swallowing a section bounda
   );
   const schemaOffset = headerSwallowingTask.indexOf("FILE_SCHEMA(('IFC4''));");
   const headerRefusal = new RegExp(
-    `Cannot rewrite the schedule: malformed STEP statement at character offset ${schemaOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${schemaOffset} ${RECORD_BOUNDARY_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );
 
   for (const schedule of [makeGeneratedSchedule(), null] as const) {
@@ -2240,7 +2246,7 @@ test('stripScheduleEntities refuses a header literal swallowing a section bounda
     .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
   assert.throws(
     () => injectScheduleIntoStep(acceptedFalseRefusal, null, STUB_STORE, { scheduleIsEdited: true }),
-    malformedRecordRefusal('11', 'IFCWALL'),
+    malformedRecordRefusal('11', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
     'well-formed literal matching ;#id=TYPE( triggers accepted false refusal',
   );
 });
@@ -2328,7 +2334,7 @@ test('stripScheduleEntities refuses literals spanning a line-break record bounda
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        malformedRecordRefusal('5', 'IFCWALL'),
+        malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
         `${label}: edited export must refuse`,
       );
     }
@@ -2371,7 +2377,7 @@ test('stripScheduleEntities refuses literals spanning a line-break record bounda
   ].join('\n');
   const headerOffset = headerNewline.indexOf("FILE_SCHEMA(('IFC4''))");
   const headerRefusal = new RegExp(
-    `Cannot rewrite the schedule: malformed STEP statement at character offset ${headerOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${headerOffset} ${RECORD_BOUNDARY_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );
   for (const schedule of [makeGeneratedSchedule(), null] as const) {
     assert.throws(

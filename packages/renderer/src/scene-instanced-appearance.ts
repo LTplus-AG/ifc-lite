@@ -73,7 +73,7 @@ export function bumpTemplateSelectedCount(
 }
 
 /** GPU and CPU record together, so a whole-buffer re-upload keeps the state (#10767). */
-function writeInstanceSlot(
+export function writeInstanceSlot(
   state: SceneInstancedAppearanceState,
   device: GPUDevice,
   loc: InstancedOccurrence,
@@ -141,7 +141,7 @@ export function writeInstanceColor(
   for (const loc of locs) writeInstanceSlot(state, device, loc, INSTANCE_COLOR_OFFSET, data);
 }
 
-function restoreInstanceColor(
+export function restoreInstanceColor(
   state: SceneInstancedAppearanceState,
   device: GPUDevice,
   eid: number,

@@ -135,7 +135,6 @@
   3818 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
    768 packages/renderer/src/snap-detector.ts
-   649 packages/sandbox/src/sandbox.ts
    788 packages/server-client/src/data-model-decoder.ts
    526 scripts/check-ci-path-coverage.mjs
    560 scripts/check-isolate-expansion-routing.mjs

@@ -15,10 +15,11 @@ import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/
 export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey, shown: boolean): number[] {
   const coloured = useMemo(() => (result && shown ? impactColours(result, indicator) : null), [result, indicator, shown]);
   useEffect(() => {
-    if (!coloured) return;
-    useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(coloured.colours));
-    // A new result replaces the layer; turning colours off removes it.
-    return () => { if (!useViewerStore.getState().lcaColoursShown) useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID); };
-  }, [coloured]);
+    // A new result replaces the layer. Without a result (loading, a failed
+    // rematch) the last colours stay until colours are turned off.
+    const store = useViewerStore.getState();
+    if (coloured) store.registerOverlayLayer(lcaOverlayLayer(coloured.colours));
+    else if (!shown) store.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
+  }, [coloured, shown]);
   return coloured?.thresholds ?? [];
 }

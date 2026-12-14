@@ -19,7 +19,7 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
-import { CREDIT_COLOUR, IMPACT_RAMP, LCA_OVERLAY_LAYER_ID, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
+import { CREDIT_COLOUR, IMPACT_RAMP, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaMaterialTable } from './LcaMaterialTable';
@@ -57,12 +57,6 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
   const gaps = useMemo(() => (result ? issueCounts(result) : []), [result]);
 
-  // Colours stay on without a result (loading, a failed rematch), and can always be turned off.
-  const toggleColours = () => {
-    if (shown) useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
-    setShown(!shown);
-  };
-
   return (
     <section aria-label={t('lcaPanel.title')} className="flex h-full flex-col text-sm">
       <PanelHeader
@@ -70,7 +64,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
         title={t('lcaPanel.title')}
         onClose={onClose}
         actions={[
-          { id: 'lca-colour', label: t('lcaPanel.colourBy'), icon: <Palette />, pressed: shown, onSelect: toggleColours, disabled: !result && !shown },
+          { id: 'lca-colour', label: t('lcaPanel.colourBy'), icon: <Palette />, pressed: shown, onSelect: () => setShown(!shown), disabled: !result && !shown },
           { id: 'lca-undo', label: t('lcaPanel.undo'), icon: <Undo2 />, onSelect: undo, disabled: history.past.length === 0 },
           { id: 'lca-redo', label: t('lcaPanel.redo'), icon: <Redo2 />, onSelect: redo, disabled: history.future.length === 0 },
           { id: 'lca-clear', label: t('lcaPanel.clearOverrides'), icon: <Eraser />, onSelect: clear, disabled: history.present.length === 0 },

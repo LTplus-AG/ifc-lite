@@ -21,10 +21,13 @@ struct Camera { clip: mat4x4f, inverseClip: mat4x4f }
   return vec4f(vec2f(f32(id & 1u), f32(id >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
 }
 
-fn depthAt(p: vec2i) -> f32 {
-  var d = textureLoad(zBuffer, p, 0);
+struct DepthSample { value: f32, index: i32 }
+
+fn depthAt(p: vec2i) -> DepthSample {
+  var d = DepthSample(textureLoad(zBuffer, p, 0), 0);
   ${samples > 1 ? `for (var i = 1; i < ${samples}; i++) {
-    d = max(d, textureLoad(zBuffer, p, i));
+    let candidate = textureLoad(zBuffer, p, i);
+    if (candidate > d.value) { d = DepthSample(candidate, i); }
   }` : ''}
   return d;
 }
@@ -36,8 +39,8 @@ fn unproject(ndc: vec3f) -> vec3f {
 
 // Use the more continuous neighbour to avoid normals spanning silhouettes.
 fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> vec3f {
-  let a = depthAt(p - axis);
-  let b = depthAt(p + axis);
+  let a = depthAt(p - axis).value;
+  let b = depthAt(p + axis).value;
   let forward = a == 0.0 || (b > 0.0 && abs(b - ndc.z) <= abs(a - ndc.z));
   let d = select(a, b, forward);
   if (d == 0.0) { return vec3f(0.0); }
@@ -51,10 +54,11 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
   let base = textureLoad(scene, p, 0);
   // A point sample approximates a polished reflection only. Reject matte
   // surfaces before the ray march and fade toward the environment lobe.
-  let roughness = textureLoad(surface, p, 0).a;
+  let nearest = depthAt(p);
+  let roughness = textureLoad(surface, p, nearest.index).a;
   if (roughness >= 0.55) { return base; }
   let gloss = 1.0 - smoothstep(0.12, 0.55, roughness);
-  let depth = depthAt(p);
+  let depth = nearest.value;
   if (depth == 0.0 || any(p < vec2i(1)) || any(p >= dims - 1)) { return base; }
   let scale = vec2f(2.0, -2.0) / vec2f(dims);
   let ndc = vec3f(pos.xy * scale + vec2f(-1.0, 1.0), depth);
@@ -89,7 +93,7 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
     let midpoint = 0.5 * (enter + min(next.x, next.y));
     let samplePos = vec3f(pos.xy, depth) + midpoint * direction;
     if (samplePos.z <= 0.0 || samplePos.z > 1.0) { break; }
-    let d = depthAt(q);
+    let d = depthAt(q).value;
     if (d == 0.0 || samplePos.z > d) { inFront = true; continue; }
     // A foreground discontinuity blocks even the first step. Only a
     // thickness-sized self-hit may be skipped before the ray clears its origin.

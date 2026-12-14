@@ -1091,7 +1091,11 @@ export class Renderer {
     setPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
         const points = this.ensurePointCloudRenderer();
         for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        if (!this.pickSources.setEmbeddedClouds(points, assets)) return;
+        try {
+            if (!this.pickSources.setEmbeddedClouds(points, assets)) return;
+        } finally {
+            this.restoreForPointClouds();
+        }
         this.refreshPlacementBounds();
     }
 
@@ -1100,10 +1104,17 @@ export class Renderer {
         const points = this.ensurePointCloudRenderer();
         this.pickSources.noteEmbeddedChanged(); // first, so an upload that throws partway still counts
         for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        points.addAssets(assets);
+        try { points.addAssets(assets); }
+        finally { this.restoreForPointClouds(); }
         this.modelBoundsTracker.expandForPointClouds();
         this.camera.setSceneBounds(this.modelBounds);
         this.requestRender();
+    }
+
+    // A batch can fail after a partial upload. Empty stream handles have
+    // no drawable points and must not interrupt Live.
+    private restoreForPointClouds(): void {
+        if (this.parkedPipeline && this.getPointCloudPointCount() > 0) void this.setLiveRendering(false);
     }
 
     /** Total number of point cloud assets currently uploaded. */
@@ -1135,7 +1146,8 @@ export class Renderer {
 
     /** `key` makes the chunk removable on its own via `removePointCloudChunk` (one COPC node, #6869). */
     appendPointCloudChunk(handle: PointCloudAssetHandle, chunk: import('./pointcloud/point-cloud-node.js').PointCloudChunkInput, key?: string): void {
-        appendPointCloudChunkImpl(this._pointCloudStreamHost, handle, chunk, key);
+        try { appendPointCloudChunkImpl(this._pointCloudStreamHost, handle, chunk, key); }
+        finally { this.restoreForPointClouds(); }
     }
 
     /** Free the chunks appended under `key`; returns the points removed (0 for a stale handle). */
@@ -1590,7 +1602,7 @@ export class Renderer {
         }
         const original = this.pipeline;
         const valid = () => ticket === this.liveTicket && this.isReady() && original === this.pipeline
-            && !this.externalTileLayer && !this.gaussianLayer.getBounds() && !this.pointCloudRenderer?.hasAssets()
+            && !this.externalTileLayer && !this.gaussianLayer.getBounds() && this.getPointCloudPointCount() === 0
             && !this.referenceImages.hasImages();
         if (!valid()) return false;
         const { RasterResolve } = await loadRasterRuntime();

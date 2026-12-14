@@ -17,13 +17,19 @@ export function rasterProbe(data: Float32Array, width: number, height: number, d
       const left = Math.floor(column * width / 256);
       const right = Math.max(left + 1, Math.floor((column + 1) * width / 256));
       const dst = (y * 256 + x) * 3;
+      let red = 0, green = 0, blue = 0;
       for (let row = top; row < bottom; row++) {
         for (let col = left; col < right; col++) {
           const src = (row * width + col) * 4;
-          for (let c = 0; c < 3; c++) rgb[dst + c] += Math.min(65504, data[src + c]);
+          red += data[src];
+          green += data[src + 1];
+          blue += data[src + 2];
         }
       }
-      for (let c = 0; c < 3; c++) rgb[dst + c] /= (bottom - top) * (right - left);
+      const count = (bottom - top) * (right - left);
+      rgb[dst] = Math.min(65504, red / count);
+      rgb[dst + 1] = Math.min(65504, green / count);
+      rgb[dst + 2] = Math.min(65504, blue / count);
     }
   }
   return {

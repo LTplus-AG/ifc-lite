@@ -303,7 +303,7 @@ export function Viewport({
   // Theme-aware clear color ref (updated when theme changes); starts on the
   // dark canvas shell token until the theme effect runs.
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
-  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile || !!pointClouds?.length, gpuRecoveryEpoch);
+  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile || !!pointClouds?.some(asset => asset.chunk.pointCount > 0), gpuRecoveryEpoch);
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
     enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {

@@ -96,7 +96,7 @@ export function useRasterLighting(
     if (!realTime) return base;
     return {
       ...base, ...probe,
-      sunDirection: sunSource === 'manual' && !probe
+      sunDirection: sunSource === 'manual'
         ? manualSunDirection(sunElevationDeg, sunAzimuthDeg) : base.sunDirection,
       ambientIntensity: environmentIntensity * (base.ambientIntensity ?? 0.38),
       sunIntensity: environmentIntensity * (base.sunIntensity ?? 1),

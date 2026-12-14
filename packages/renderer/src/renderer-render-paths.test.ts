@@ -105,6 +105,8 @@ interface Harness {
         destroyedTextures: string[];
         /** every buffer handed to `RenderPipeline.setEntityColorTableBuffer` (#6076) */
         boundColorTables: unknown[];
+        environments: RenderOptions['environment'][];
+        selections: unknown[];
     };
     knobs: {
         /** 'texture' = getCurrentTexture succeeds; 'null' = returns null */
@@ -149,7 +151,7 @@ const TRANSPARENT_PIPELINE = { label: 'transparent' };
 const GHOST_PIPELINE = { label: 'ghost' };
 
 function makeHarness(rasterHdr = false, maxSampleCount = 4): Harness {
-    const stats: Harness['stats'] = { push: 0, pop: 0, submissions: 0, draws: [], createdBuffers: [], mapAsync: 0, writes: [], gpuBytes: new Map(), commands: [], passes: [], renderPasses: [], canvasViews: [], createdTextures: 0, textures: [], destroyedTextures: [], boundColorTables: [] };
+    const stats: Harness['stats'] = { push: 0, pop: 0, submissions: 0, draws: [], createdBuffers: [], mapAsync: 0, writes: [], gpuBytes: new Map(), commands: [], passes: [], renderPasses: [], canvasViews: [], createdTextures: 0, textures: [], destroyedTextures: [], boundColorTables: [], environments: [], selections: [] };
     const knobs: Harness['knobs'] = {
         textureMode: 'texture', visibilityCompilation: null, encodeThrows: false, submitThrows: false, popRejects: false, gpuDead: false,
         deferMaps: false, pickFault: null, scopeOutcome: null,
@@ -277,7 +279,7 @@ function makeHarness(rasterHdr = false, maxSampleCount = 4): Harness {
         get(_t, prop) {
             switch (prop) {
                 case 'lost': return lost;
-                case 'limits': return { maxSampleCount, maxTextureDimension2D: 8192, maxBufferSize: 256 * 1024 * 1024, maxStorageBufferBindingSize: 128 * 1024 * 1024 };
+                case 'limits': return { maxSampleCount, maxComputeWorkgroupsPerDimension: 65535, maxTextureDimension2D: 8192, maxBufferSize: 256 * 1024 * 1024, maxStorageBufferBindingSize: 128 * 1024 * 1024 };
                 case 'queue': return queue;
                 case 'pushErrorScope': return (filter: GPUErrorFilter) => { stats.push++; scopes.push(filter); };
                 case 'popErrorScope': return () => {
@@ -363,7 +365,8 @@ function makeHarness(rasterHdr = false, maxSampleCount = 4): Harness {
         {
             get(_t, prop) {
                 switch (prop) {
-                    case 'selectionColorUniform': return { update: () => undefined };
+                    case 'selectionColorUniform': return { update: (color: unknown) => stats.selections.push(color) };
+                    case 'updateEnvironment': return (environment: RenderOptions['environment']) => stats.environments.push(environment);
                     case 'visibility': return visibility;
                     case 'needsResize': return () => false;
                     case 'getSampleCount': return () => 1;
@@ -3333,8 +3336,11 @@ describe('sun shadow pass (#2670 review)', () => {
     });
 
     it('an incoming external layer restores SDR and notifies the Live owner once (#13687)', async () => {
-        const { renderer } = makeHarness();
-        const sdr = makeHarness().renderer['pipeline'];
+        const h = makeHarness();
+        seedBatches(h);
+        const { renderer } = h;
+        const parked = makeHarness();
+        const sdr = parked.renderer['pipeline'];
         assert.ok(sdr);
         renderer['ready'] = true;
         renderer['parkedPipeline'] = sdr;
@@ -3347,9 +3353,44 @@ describe('sun shadow pass (#2670 review)', () => {
         assert.equal(renderer['pipeline'], sdr);
         assert.equal(exits, 1);
         assert.equal(await renderer.setLiveRendering(true), false);
+        assert.deepEqual(parked.stats.selections, [renderer['overlayTheme'].selection]);
+        h.render({ environment: { ambientIntensity: 0.25 } });
+        assert.deepEqual(parked.stats.environments, [{ ambientIntensity: 0.25 }]);
+        assert.ok(h.stats.submissions > 0);
         await renderer.setLiveRendering(false);
         assert.equal(exits, 1);
     });
+
+    for (const mode of ['replace', 'append', 'stream'] as const) {
+        it(`restores SDR on the first drawable ${mode} cloud, not an empty upload (#13687)`, async () => {
+            const { renderer } = makeHarness();
+            const sdr = makeHarness().renderer['pipeline'];
+            assert.ok(sdr);
+            renderer['ready'] = true;
+            renderer['parkedPipeline'] = sdr;
+            let exits = 0;
+            assert.ok(await renderer.setLiveRendering(true, () => { exits++; }));
+            renderer.setPointClouds([]);
+            renderer.addPointClouds([]);
+            const chunk = {
+                pointCount: 1, positions: Float32Array.of(1, 2, 3),
+                bbox: { min: [1, 2, 3] as [number, number, number], max: [1, 2, 3] as [number, number, number] },
+            };
+            const asset = { expressId: 42, chunk };
+            const stream = mode === 'stream' ? renderer.beginPointCloudStream(asset) : undefined;
+            assert.equal(exits, 0);
+            if (stream) {
+                assert.throws(() => renderer.appendPointCloudChunk({ id: -1 }, chunk));
+                assert.equal(exits, 0);
+                renderer.appendPointCloudChunk(stream, chunk);
+            } else if (mode === 'replace') renderer.setPointClouds([asset]);
+            else renderer.addPointClouds([asset]);
+            assert.equal(renderer.getPointCloudPointCount(), 1);
+            assert.equal(renderer['pipeline'], sdr);
+            assert.equal(exits, 1);
+            assert.equal(await renderer.setLiveRendering(true), false);
+        });
+    }
 
     it('detaches the SDR shadow view before parking the pipeline for Live', () => {
         const h = makeHarness();

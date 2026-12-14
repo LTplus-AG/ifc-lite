@@ -28,3 +28,12 @@ test('a bright strip rotates with diffuse light and spreads over rough reflectio
   const rough = Array.from(levels[6]).filter((_, i) => i % 4 === 0).map(x => DataUtils.fromHalfFloat(x));
   assert.ok(rough.some(x => x > 0) && Math.max(...rough) < 8);
 });
+
+test('a narrow HDR source contributes its full radiance before half-float clamping (#13687)', () => {
+  const pixels = new Float32Array(512 * 4);
+  pixels[0] = 98304;
+  pixels[1] = 200000;
+  const [sharp] = rasterProbe(pixels, 512, 1, 0).specularMipmaps;
+  assert.equal(DataUtils.fromHalfFloat(sharp[0]), 49152);
+  assert.equal(DataUtils.fromHalfFloat(sharp[1]), 65504);
+});

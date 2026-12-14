@@ -34,8 +34,8 @@ export function uploadDaylight(device: GPUDevice, volume?: LightingEnvironment['
     label: 'Daylight volume', dimension: '3d', format: 'rgba8unorm', size: [side, side, side],
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
-  if (volume) device.queue.writeTexture({ texture }, new Uint8Array(volume.light),
-    { bytesPerRow: side * 4, rowsPerImage: side }, [side, side, side]);
+  if (volume) device.queue.writeTexture({ texture }, volume.light.buffer,
+    { offset: volume.light.byteOffset, bytesPerRow: side * 4, rowsPerImage: side }, [side, side, side]);
   return texture;
 }
 
@@ -51,8 +51,8 @@ export function uploadProbe(device: GPUDevice, levels?: readonly Uint16Array[]):
   });
   levels?.forEach((data, mipLevel) => {
     const width = 256 >> mipLevel;
-    device.queue.writeTexture({ texture, mipLevel }, new Uint16Array(data),
-      { bytesPerRow: width * 8 }, [width, 128 >> mipLevel]);
+    device.queue.writeTexture({ texture, mipLevel }, data.buffer,
+      { offset: data.byteOffset, bytesPerRow: width * 8 }, [width, 128 >> mipLevel]);
   });
   return texture;
 }

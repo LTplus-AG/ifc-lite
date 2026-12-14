@@ -19,6 +19,8 @@ test('a closed red room blocks sky while an open roof admits it and bounces red 
         bounds: null, material: { color: [1,0,0,1] } }],
     });
     assert.ok(grid);
+    const margin = 2 * (4 / 92);
+    assert.deepEqual(grid.origin, [5000000 - margin, -margin, -margin]);
     const i = 4 * (48 + 96 * 6 + 96 * 96 * 48);
     return grid.light.slice(i, i + 4);
   }

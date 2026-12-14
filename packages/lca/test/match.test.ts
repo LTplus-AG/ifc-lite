@@ -9,7 +9,8 @@ import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
 import { groupHintsFor } from '../src/hints.js';
-import { expandSynonyms, nameAffirms, nameImplies, nameNegations, negated, tokens } from '../src/normalize.js';
+import { expandSynonyms, nameAffirms, nameImplies, nameNegations, negated } from '../src/normalize.js';
+import { tokens } from '../src/words.js';
 import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 

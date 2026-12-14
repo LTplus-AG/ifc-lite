@@ -12,8 +12,6 @@ import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, trimEndWhile } from './
 import { affirmed, GENERIC, NEGATION, spaced, tokens } from './words.js';
 import { cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
 
-export { affirmed, tokens } from './words.js';
-
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
 export const UNITS = 'mm|cm|dm|m';

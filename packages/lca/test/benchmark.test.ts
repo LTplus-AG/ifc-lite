@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
-import { expandSynonyms, nameNegations, tokens } from '../src/normalize.js';
+import { expandSynonyms, nameNegations } from '../src/normalize.js';
+import { tokens } from '../src/words.js';
 import { FAMILY, SYNONYMS } from '../src/synonyms.js';
 import { material, readJson } from './helpers.js';
 

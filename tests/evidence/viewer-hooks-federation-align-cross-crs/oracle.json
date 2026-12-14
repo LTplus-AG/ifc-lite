@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip alignEntityWorldAabbs in alignGeometryAcrossCrs (federationAlignCrossCrs.ts) so reprojected entity world AABBs stay in the source CRS and fail federationAlign.test.ts.",
+  "key": "apps/viewer/src/hooks/ingest/federationAlignCrossCrs.ts",
+  "mutation": "tests/evidence/viewer-hooks-federation-align-cross-crs/skip-cross-crs-aabb-align.oracle.patch",
+  "test": "apps/viewer/src/hooks/ingest/federationAlign.test.ts"
+}

@@ -3127,3 +3127,59 @@ it('formats rename path identically in replayOrder and applyMutationsBatch error
     expect(batchPrefix).toBe(replayPrefix);
   }
 });
+
+it('protects rename destinations without native provenance against colon-key collisions (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItq)', () => {
+  const makeView = () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A:B', properties: [{ expressId: 10, name: 'X', type: PropertyValueType.String, value: 'x' }] },
+      { name: 'A', properties: [{ expressId: 11, name: 'Other', type: PropertyValueType.String, value: 'o' }] },
+    ]);
+    return view;
+  };
+
+  // 1. In-session member move into a base set A:B (destination has no native source record).
+  const view = makeView();
+  view.setProperty(1, 'Tmp', 'Y', 'added');
+  view.renameProperty([1], member('Tmp', 'Y'), member('A:B', 'C'));
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
+
+  const afterMove = snapshot(view);
+  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber')).toThrow(/storage key/);
+  expect(() => view.createPropertySet(1, 'A', [{ name: 'B:C', value: 'clobber' }])).toThrow(/storage key/);
+  expect(() => view.renameProperty([1], member('A', 'Other'), member('A', 'B:C'))).toThrow(/storage key/);
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
+  expect(snapshot(view)).toEqual(afterMove);
+
+  // Editing the destination itself still succeeds and keeps the key protected.
+  view.setProperty(1, 'A:B', 'C', 'updated');
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('updated');
+  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber2')).toThrow(/storage key/);
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('updated');
+
+  // Undoing that destination edit restores 'added' and keeps the key protected.
+  undo(view);
+  expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('added');
+  expect(() => view.setProperty(1, 'A', 'B:C', 'clobber3')).toThrow(/storage key/);
+
+  // 2. Whole-set rename of an in-session set (and move into a deleted set) also protect destination keys.
+  const wholeSet = makeView();
+  wholeSet.setProperty(1, 'Tmp2', 'C', 'in-session');
+  wholeSet.renameProperty([1], set('Tmp2'), set('A:B2'));
+  expect(() => wholeSet.setProperty(1, 'A', 'B2:C', 'clobber')).toThrow(/storage key/);
+  expect(wholeSet.getPropertyValue(1, 'A:B2', 'C')).toBe('in-session');
+
+  const wholeSetDeleted = makeView();
+  wholeSetDeleted.deletePropertySet(1, 'A');
+  wholeSetDeleted.setProperty(1, 'Tmp2', 'B:C', 'in-session-deleted');
+  wholeSetDeleted.renameProperty([1], set('Tmp2'), set('A'));
+  expect(() => wholeSetDeleted.setProperty(1, 'A:B', 'C', 'clobber')).toThrow(/storage key/);
+  expect(wholeSetDeleted.getPropertyValue(1, 'A', 'B:C')).toBe('in-session-deleted');
+
+  const intoDeleted = makeView();
+  intoDeleted.deletePropertySet(1, 'A:B');
+  intoDeleted.setProperty(1, 'Tmp3', 'Y', 'moved-into-deleted');
+  intoDeleted.renameProperty([1], member('Tmp3', 'Y'), member('A:B', 'C'));
+  expect(() => intoDeleted.setProperty(1, 'A', 'B:C', 'clobber')).toThrow(/storage key/);
+  expect(intoDeleted.getPropertyValue(1, 'A:B', 'C')).toBe('moved-into-deleted');
+});

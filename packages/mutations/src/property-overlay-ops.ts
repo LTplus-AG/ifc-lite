@@ -139,7 +139,7 @@ export function hasForeignRenameRow(
   psetName: string,
 ): boolean {
   const row = ctx.propertyMutations.get(key);
-  if (!row || (!row.renamedFrom && !row.renameRemoval)) return false;
+  if (!row || (!row.renamedFrom && !row.renameDestination && !row.renameRemoval)) return false;
   const owner = ctx.propertyTargets.get(key)?.[0];
   if (owner === psetName) return false;
   return !(owner !== undefined && row.operation === 'DELETE' && ctx.deletedPsets.has(`${entityId}:${owner}`));
@@ -177,7 +177,7 @@ export function writePropertyOverlay(
   unit: string | undefined,
   skipHistory: boolean,
   dataType: string | undefined,
-  renamedFrom?: PropertyMutation['renamedFrom'],
+  renamedFrom?: PropertyMutation['renamedFrom'], renameDestination = false,
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
   const key = guardRenameKey(ctx, entityId, psetName, propName, 'edit');
@@ -211,7 +211,7 @@ export function writePropertyOverlay(
   ctx.setPropertyMutation(entityId, key, {
     operation: 'SET',
     ...preserved,
-    ...(renamedFrom && { renamedFrom }),
+    ...(renamedFrom && { renamedFrom }), ...((renameDestination || prior?.renameDestination) && { renameDestination: true as const }),
     value,
     valueType,
     unit,
@@ -221,7 +221,7 @@ export function writePropertyOverlay(
   const mutation: Mutation = {
     id: generateMutationId(),
     type: oldValue !== undefined ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
-    ...(renamedFrom && { propertyRename: true }),
+    ...((renamedFrom || renameDestination || prior?.renameDestination) && { propertyRename: true }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,
@@ -336,7 +336,7 @@ export function createPropertySetOverlay(
     ctx.setPropertyMutation(entityId, key, {
       operation: 'SET',
       ...preserved[i],
-      ...(renamedFrom && { renamedFrom }),
+      ...(renamedFrom && { renamedFrom }), ...(rename && { renameDestination: true as const }),
       value: prop.value,
       valueType: prop.type ?? PropertyValueType.String,
       unit: prop.unit,

@@ -152,6 +152,8 @@ export interface PropertyMutation {
   removedIds?: number[];
   /** Plain delete at a key with rename-removed ids (carried onto subsequent SET rows): hides every base member at the key while preserving removed ids. */
   deleteAll?: true;
+  /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
+  renameDestination?: true;
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

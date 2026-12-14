@@ -148,7 +148,7 @@ export function renamePropertyOverlay(
     }).renamedPath = renamedPath;
   } else {
     writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
-      property.unit, false, property.dataType, original).renamedPath = renamedPath;
+      property.unit, false, property.dataType, original, true).renamedPath = renamedPath;
   }
   const vacated = source.name !== to.psetName && source.properties.length === 1;
   const removal = removePropertyOverlay(

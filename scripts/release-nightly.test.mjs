@@ -74,30 +74,41 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
  * a run reads back its status and attempt. Any other endpoint (the
  * commit-wide check runs, say) throws. Each `runs` entry is a test.yml run
  * whose check suite holds the gate's check runs, oldest first; `onGateRead`
- * can change a run while its gate is being read.
+ * can change a run while its gate is being read. Responses carry GitHub's
+ * full shape, extra fields included, and go through the caller's `--jq`
+ * with the real jq, so a field the filter drops is gone, as with `gh`.
  */
 function fakeGitHub({ main, runs, onGateRead = () => {} }) {
-  return (args) => {
+  const respond = (args) => {
     const url = new URL(args[0], 'https://api.github.test/');
     const q = (k) => url.searchParams.get(k);
     if (url.pathname === '/repos/o/r/commits' && q('sha') === 'main') {
-      return JSON.stringify(main.map((sha, i) => ({ sha, parent: main[i + 1] ?? null })));
+      return main.map((sha, i) => ({ sha, node_id: `C_${i}`, parents: main[i + 1] ? [{ sha: main[i + 1], url: 'x' }] : [] }));
     }
+    const asApi = (r) => ({ id: r.id, name: 'Test', head_sha: r.sha, event: r.event, head_branch: r.branch, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at, run_number: r.id });
     if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
       const hit = runs.filter((r) => (q('head_sha') ?? r.sha) === r.sha && (q('event') ?? r.event) === r.event && (q('branch') ?? r.branch) === r.branch);
-      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at })) });
+      return { total_count: hit.length, workflow_runs: hit.map(asApi) };
     }
     const runId = /^\/repos\/o\/r\/actions\/runs\/(\d+)$/.exec(url.pathname)?.[1];
-    if (runId) {
-      const r = runs.find((x) => x.id === Number(runId));
-      return JSON.stringify({ status: r.status, run_attempt: r.attempt });
-    }
+    if (runId) return asApi(runs.find((x) => x.id === Number(runId)));
     const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
-    const checkName = args[args.indexOf(`check_name=${CI_GATE}`)] ? CI_GATE : null;
-    const run = suite && runs.find((r) => r.suite === Number(suite));
-    if (suite) onGateRead(run);
-    if (suite) return JSON.stringify((run?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
+    if (suite) {
+      const checkName = args.includes(`check_name=${CI_GATE}`) ? CI_GATE : null;
+      const run = runs.find((r) => r.suite === Number(suite));
+      onGateRead(run);
+      const latest = (run?.gate ?? []).filter((g) => g.name === checkName).slice(-1);
+      return { total_count: latest.length, check_runs: latest.map((g, i) => ({ id: i + 1, ...g, started_at: run.created_at })) };
+    }
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
+  };
+  return (args) => {
+    const body = JSON.stringify(respond(args));
+    const jq = args.indexOf('--jq');
+    if (jq < 0) return body;
+    const out = spawnSync('jq', ['-c', args[jq + 1]], { input: body, encoding: 'utf8' });
+    if (out.error || out.status !== 0) throw new Error(`fake GitHub: jq failed on ${args[jq + 1]}: ${out.error?.message ?? out.stderr}`);
+    return out.stdout;
   };
 }
 

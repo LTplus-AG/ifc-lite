@@ -5,13 +5,16 @@
 /**
  * Smoke test for the @ifc-lite/lca nightly, run by release-nightly.mjs
  * `verify` in a clean install of the packed tarball, where @ifc-lite/ai and
- * what it depends on are their published npm versions. Loads both entry
- * points and assesses one element against a tiny synthetic dataset: no
- * network, and no reliance on lca shipping data. Any throw or a wrong total
+ * what it depends on are their published npm versions. Assesses one element
+ * against a tiny synthetic dataset, and runs one model match through a stub
+ * transport, so lca's calls into npm's @ifc-lite/ai (runModelRequest,
+ * parseJsonOutput, the budget) run for real: no network, and no reliance on
+ * lca shipping data. Any throw or a wrong total
  * exits non-zero, and the nightly then leaves lca out. Never run inside the
  * repo: workspace packages would shadow npm.
  */
 
+import { createRootBudget } from '@ifc-lite/ai';
 import { calculate, parseDataset } from '@ifc-lite/lca';
 import { modelMatcher } from '@ifc-lite/lca/model-matcher';
 
@@ -34,6 +37,20 @@ const dataset = parseDataset({
 });
 const result = calculate([{ elementId: 1, materialName: 'smoke', quantities: { m3: 2 } }], dataset, new Map([['smoke', { code: 'SMOKE.1' }]]));
 const gwp = result.totals?.gwp?.total;
-if (typeof modelMatcher !== 'function') throw new Error('@ifc-lite/lca/model-matcher has no modelMatcher');
 if (gwp !== 600) throw new Error(`calculate gave GWP ${gwp} for 2 m3 at 300 per m3, expected 600 (row issue: ${result.rows?.[0]?.issue ?? 'none'})`);
-console.log(`lca smoke: GWP ${gwp} for 2 m3 of a synthetic material`);
+
+// A transport answering as a model would: rank the first listed entry.
+let requests = 0;
+const transport = async (call) => {
+  requests += 1;
+  const text = JSON.stringify({ ranking: [{ candidate: 1, score: 0.9 }] });
+  call.onChunk(text);
+  call.onFinishReason('stop');
+  call.onComplete(text);
+};
+const matcher = modelMatcher({ model: 'smoke', transport, budget: createRootBudget({ maxRequests: 2, maxOutputTokens: 4096 }) });
+const matched = await matcher.match({ name: 'Testbeton', ifcType: 'IfcWall' }, dataset, 1);
+if (requests !== 1 || JSON.stringify(matched) !== JSON.stringify([{ code: 'SMOKE.1', score: 0.9 }])) {
+  throw new Error(`modelMatcher gave ${JSON.stringify(matched)} after ${requests} request(s), expected SMOKE.1 at 0.9 after 1`);
+}
+console.log(`lca smoke: GWP ${gwp} for 2 m3 of a synthetic material; model match ${matched[0].code} at ${matched[0].score}`);

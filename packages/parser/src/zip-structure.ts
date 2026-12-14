@@ -34,7 +34,7 @@ function findEndRecord(view: DataView): number {
 
 /**
  * Bound and validate the directory before JSZip creates an object per entry.
- * ZIP64 end records and multipart containers are rejected instead of letting
+ * ZIP64 end-of-directory fields and multipart containers are rejected instead of letting
  * sentinel fields bypass these limits; per-entry ZIP64 extras stay readable.
  */
 export function validateZipStructure(buffer: ArrayBuffer): void {
@@ -47,11 +47,12 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   const directoryBytes = view.getUint32(endRecord + 12, true);
   const directoryOffset = view.getUint32(endRecord + 16, true);
 
-  if (disk !== 0 || directoryDisk !== 0 || entriesOnDisk !== entryCount) {
-    throw invalidStructure('multipart ZIP files are unsupported');
-  }
-  if (entryCount === 0xffff || directoryBytes === 0xffffffff || directoryOffset === 0xffffffff) {
+  if (disk === 0xffff || directoryDisk === 0xffff || entriesOnDisk === 0xffff || entryCount === 0xffff ||
+      directoryBytes === 0xffffffff || directoryOffset === 0xffffffff) {
     throw invalidStructure('ZIP64 files are unsupported');
+  }
+  if (disk !== 0 || directoryDisk !== 0) {
+    throw invalidStructure('multipart ZIP files are unsupported');
   }
   if (entryCount > MAX_ARCHIVE_ENTRIES) {
     throw invalidStructure(`the central directory contains more than ${MAX_ARCHIVE_ENTRIES} entries`);

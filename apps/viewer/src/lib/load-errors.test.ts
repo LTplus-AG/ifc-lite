@@ -965,6 +965,9 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     }
     assert.equal(classifyLoadError('out of memory while decompressing archive'), 'out_of_memory');
     assert.equal(classifyLoadError(
+      'This .ifcZIP archive has an invalid ZIP structure: the end-of-directory record is missing.',
+    ), 'unknown');
+    assert.equal(classifyLoadError(
       'This .ifcZIP archive\'s extracted entry "tower.ifc" could not be extracted: array buffer allocation failed.',
     ), 'out_of_memory');
   });

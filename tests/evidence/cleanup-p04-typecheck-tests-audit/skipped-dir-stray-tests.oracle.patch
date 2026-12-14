@@ -1,0 +1,11 @@
+--- a/scripts/lib/typecheck-tests-audit.mjs
++++ b/scripts/lib/typecheck-tests-audit.mjs
+@@ -223,7 +223,7 @@
+   for (const { dir, missing } of skipped) {
+     const rel = toPosix(path.relative(scanRoot, dir));
+     const stray = findTestFiles(dir);
+-    continue;
++    if (stray.length === 0) continue;
+     problems.push(
+       `${rel}: ${stray.length} test file(s) on disk but no ${missing.join(' and no ')}, ` +
+         `so this audit cannot resolve a typecheck program for it and skipped it entirely. ` +

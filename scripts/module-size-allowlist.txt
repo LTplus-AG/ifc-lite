@@ -245,4 +245,3 @@
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs
    504 scripts/test-geometry-regression.mjs
-   558 scripts/typecheck-tests.mjs

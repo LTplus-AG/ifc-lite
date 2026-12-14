@@ -16,8 +16,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TSC = path.join(REPO_ROOT, 'scripts', 'tsc7.mjs'); // TypeScript 7
+/** The CLI's file name, as its usage text and the audit's messages print it. */
+export const SCRIPT_NAME = 'typecheck-tests.mjs';
 export const TEST_FILE_RE = /\.test\.(ts|tsx|mts|cts)$/;
 // `target` is Rust's build directory (apps/server is a crate). Nothing under
 // it matches TEST_FILE_RE, so skipping it fixes no false positive — it stops

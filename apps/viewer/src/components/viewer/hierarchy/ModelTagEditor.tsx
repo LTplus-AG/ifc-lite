@@ -121,10 +121,10 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
             role="group"
             aria-label={t('hierarchy.modelTagEditor.applyToAriaLabel')}
           >
-            <Button variant="ghost" type="button" onClick={() => setBulk(false)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal hover:bg-muted', !bulk && 'bg-muted font-medium')}>
+            <Button variant="ghost" type="button" onClick={() => setBulk(false)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted', !bulk && 'bg-muted font-medium')}>
               {modelName ?? t('hierarchy.modelTagEditor.selected')}
             </Button>
-            <Button variant="ghost" type="button" onClick={() => setBulk(true)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal hover:bg-muted', bulk && 'bg-muted font-medium')}>
+            <Button variant="ghost" type="button" onClick={() => setBulk(true)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted', bulk && 'bg-muted font-medium')}>
               {t('hierarchy.modelTagEditor.allModels', { countDisplay: formatLocaleNumber(locale, models.size) })}
             </Button>
           </div>
@@ -150,7 +150,7 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
           {suggestions.length > 0 && (
             <div className="flex flex-wrap gap-1" aria-label={t('hierarchy.modelTagEditor.matchingTagsAriaLabel')}>
               {suggestions.map((suggestion) => (
-                <Button key={suggestion.id} variant="ghost" type="button" onClick={() => addDraft(suggestion.name)} className="h-auto rounded border border-border px-1.5 py-0.5 text-2xs font-normal hover:bg-muted">
+                <Button key={suggestion.id} variant="ghost" type="button" onClick={() => addDraft(suggestion.name)} className="h-auto rounded border border-border px-1.5 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted">
                   {suggestion.name}
                 </Button>
               ))}

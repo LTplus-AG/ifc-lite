@@ -140,6 +140,13 @@ test('ModelTagEditor uses shared Checkbox indeterminate state and semantic actio
 
   const dialog = document.body.querySelector<HTMLElement>('[data-model-tag-editor]');
   assert.ok(dialog, 'Expected ModelTagEditor dialog');
+  const scopeButtons = Array.from(dialog.querySelectorAll('[role="group"] button'));
+  assert.equal(scopeButtons.length, 2);
+  for (const button of scopeButtons) {
+    const classes = button.className.trim().split(/\s+/);
+    assert.ok(classes.includes('whitespace-normal'));
+    assert.ok(!classes.includes('whitespace-nowrap'));
+  }
   assert.equal(dialog.querySelectorAll('[role="checkbox"]').length, 0, 'Custom role="checkbox" button should be replaced');
   assert.doesNotMatch(dialog.innerHTML, /\btext-zinc-400\b/);
 

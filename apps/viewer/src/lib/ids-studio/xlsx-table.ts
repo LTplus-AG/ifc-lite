@@ -13,24 +13,14 @@
 
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 
-/** Bytes the zip may inflate to, summed over its entries. */
-export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
-export const MAX_XLSX_ENTRIES = 1000;
-/** Cells the table may hold, counting the blanks before each row's last cell. */
-export const MAX_XLSX_CELLS = 2_000_000;
-/** Cells merged ranges cover over all sheets, which exceljs fills on load. */
-export const MAX_XLSX_MERGED_CELLS = 2_000_000;
-/** Merged ranges over all sheets: exceljs checks each against every earlier one, so 20,000 take 20 s. */
-export const MAX_XLSX_MERGES = 2000;
+import { broken, joined, MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_INFLATED, newBudget, partKind, rebuiltPart, tooBig, unreadable } from './xlsx-parts';
+
+export { MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_FORMATS, MAX_XLSX_INFLATED, MAX_XLSX_MERGED_CELLS, MAX_XLSX_MERGES } from './xlsx-parts';
+
 /** Characters of cell text the table may hold: one shared string may fill many cells. */
 export const MAX_XLSX_TEXT = 8_000_000;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
-
-const broken = (cause?: unknown): Error => new Error('the xlsx file is not a zip it can read', { cause });
-/** A workbook exceljs cannot load, with the reason exceljs gives when it words one itself. */
-const unreadable = (cause?: unknown, why?: string): Error => new Error(`the xlsx file is not a workbook it can read${why ? `: ${why}` : ''}`, { cause });
-const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
 
 /** Deflated `data` inflated a slice at a time, stopping once the output passes `budget` bytes, then throwing. */
 export function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Array, budget: number): Uint8Array {
@@ -49,174 +39,14 @@ export function inflateBounded(Inflate: typeof import('fflate').Inflate, data: U
   return joined(chunks);
 }
 
-function joined(chunks: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-  let n = 0;
-  for (const c of chunks) {
-    out.set(c, n);
-    n += c.length;
-  }
-  return out;
-}
-
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
 const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
-
-/** Merged ranges and the cells they cover, counted over all sheets. */
-interface Merges { ranges: number; cells: number }
-
-/**
- * An element kept: the elements kept under it by local name, the attributes it keeps by the exact name exceljs
- * reads, whether it keeps its text, and how many of it a part may hold.
- */
-interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number }
-
-/** Number formats and cell formats a workbook may hold: Excel's own limit on cell formats since Excel 2010. */
-export const MAX_XLSX_FORMATS = 65_490;
-
-/**
- * What exceljs reads that the table needs, from the root down. exceljs expands every other range it reads
- * (columns, validations, defined names, hyperlinks), and keeps one object per format, font or string, so nothing
- * else reaches it and those are counted.
- */
-const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relationships', Record<string, Kept>> = {
-  worksheet: {
-    worksheet: { kids: ['sheetData', 'mergeCells'] },
-    sheetData: { kids: ['row'] },
-    row: { kids: ['c'], attrs: ['r'] },
-    c: { kids: ['f', 'v', 'is'], attrs: ['r', 's', 't'] },
-    f: { attrs: ['t', 'ref', 'si'], text: true },
-    v: { text: true },
-    is: { kids: ['t', 'r'] },
-    r: { kids: ['t'] },
-    t: { attrs: ['xml:space'], text: true },
-    mergeCells: { kids: ['mergeCell'] },
-    mergeCell: { attrs: ['ref'] },
-  },
-  workbook: {
-    workbook: { kids: ['workbookPr', 'sheets'] },
-    workbookPr: { attrs: ['date1904'] },
-    sheets: { kids: ['sheet'] },
-    sheet: { attrs: ['name', 'sheetId', 'state', 'r:id'] },
-  },
-  // A cell's number format is all the table reads of its style: whether it is a date.
-  styleSheet: {
-    styleSheet: { kids: ['numFmts', 'cellXfs'] },
-    numFmts: { kids: ['numFmt'] },
-    numFmt: { attrs: ['numFmtId', 'formatCode'], max: MAX_XLSX_FORMATS },
-    cellXfs: { kids: ['xf'] },
-    xf: { attrs: ['numFmtId'], max: MAX_XLSX_FORMATS },
-  },
-  sst: {
-    sst: { kids: ['si'] },
-    si: { kids: ['t', 'r'], max: MAX_XLSX_CELLS },
-    r: { kids: ['t'] },
-    t: { attrs: ['xml:space'], text: true },
-  },
-  // More relationships than the zip may hold parts would name parts it does not hold.
-  Relationships: {
-    Relationships: { kids: ['Relationship'] },
-    Relationship: { attrs: ['Id', 'Type', 'Target', 'TargetMode'], max: MAX_XLSX_ENTRIES },
-  },
-};
-
-/**
- * The parts exceljs reads that the table needs, and the tree each is rebuilt from: no drawing, table, comment,
- * theme or document property. Worksheets (`xl/worksheets/sheetN.xml`) are matched by name.
- */
-const REBUILT = new Map<string, keyof typeof TREES>([
-  ['_rels/.rels', 'Relationships'],
-  ['xl/_rels/workbook.xml.rels', 'Relationships'],
-  ['xl/workbook.xml', 'workbook'],
-  ['xl/styles.xml', 'styleSheet'],
-  ['xl/sharedStrings.xml', 'sst'],
-]);
-
-const local = (name: string): string => name.slice(name.indexOf(':') + 1);
-/** Text escaped so it parses back as it was read: a CR, and in an attribute a line break or tab, as references. */
-const escaped = (text: string, attribute = false): string => {
-  if (!(attribute ? /[&<>"\r\n\t]/ : /[&<>\r]/).test(text)) return text;
-  const marked = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
-  return attribute ? marked.replace(/"/g, '&quot;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;') : marked;
-};
-
-/**
- * A part parsed with the parser exceljs uses and written again with only the elements and
- * attributes of its tree, so comments, entities or stray tags cannot carry anything else through. Merges are
- * counted as they are read.
- */
-function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: keyof typeof TREES, merges: Merges): Uint8Array {
-  const tree = TREES[kind];
-  // Written as bytes a 64 KB piece at a time: millions of small appends to one string hold millions of rope nodes.
-  const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  let out = '';
-  const write = (text: string): void => {
-    out += text;
-    if (out.length < 65536) return;
-    chunks.push(encoder.encode(out));
-    out = '';
-  };
-  const seen: Record<string, number> = {};
-  let sheets = 0;
-  // The local name of each open element kept, or null under one dropped.
-  const open: (string | null)[] = [];
-  const parser = new Parser();
-  // The parser's own errors mean a broken part; a limit a handler throws passes through as it is.
-  parser.on('error', (cause) => {
-    throw unreadable(cause);
-  });
-  parser.on('opentag', (node) => {
-    const parent = open.at(-1);
-    const name = local(node.name);
-    if (parent === undefined && name !== kind) throw unreadable();
-    const keep = parent === undefined || (!!parent && !!tree[parent].kids?.includes(name));
-    open.push(keep ? name : null);
-    if (!keep) return;
-    const attributes = node.attributes as Record<string, string>;
-    const max = tree[name].max;
-    if (max !== undefined && (seen[name] = (seen[name] ?? 0) + 1) > max) throw new Error(`the xlsx file holds more than ${max.toLocaleString('en')} <${name}> elements`);
-    // exceljs keeps rows, cells and sheets in arrays indexed by number: a number past the grid makes them vast.
-    if (name === 'row' && attributes.r !== undefined && !isRow(attributes.r)) throw notCell(`row ${attributes.r}`);
-    if (name === 'c' && attributes.r !== undefined && !cellAt(attributes.r)) throw notCell(attributes.r);
-    // Sheets numbered in order, as they are listed; exceljs orders them by that list.
-    if (name === 'sheet') attributes.sheetId = String(++sheets);
-    if (name === 'mergeCell') {
-      merges.cells += mergedCells(attributes.ref ?? '');
-      if (++merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
-      if (merges.cells > MAX_XLSX_MERGED_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGED_CELLS.toLocaleString('en')} cells`);
-    }
-    write(`<${node.name}`);
-    for (const k in attributes) {
-      // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
-      const kept = parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!tree[name].attrs?.includes(k);
-      if (kept) write(` ${k}="${escaped(attributes[k], true)}"`);
-    }
-    write('>');
-  });
-  // exceljs reads no CDATA, so none is kept.
-  parser.on('text', (t) => {
-    const at = open.at(-1);
-    if (at && tree[at].text) write(escaped(t));
-  });
-  // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
-  parser.on('xmldecl', (decl) => {
-    if (decl.version !== undefined && decl.version !== '1.0') throw new Error('the xlsx file uses an XML version other than 1.0, which it cannot read');
-  });
-  parser.on('closetag', (node) => {
-    if (open.pop()) write(`</${node.name}>`);
-  });
-  // Not closed, as exceljs does not close it: exceljs decides what to make of a part cut off or empty.
-  parser.write(xml);
-  chunks.push(encoder.encode(out));
-  return joined(chunks);
-}
 
 /**
  * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
  * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
  * this did not count: no local header or overlapping entry can hide bytes from the budget. Only the parts
- * the table needs are kept, each rebuilt from what the table reads (`rebuilt`).
+ * the table needs are kept, each rebuilt from what the table reads (`rebuiltPart`), counted over the workbook.
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
@@ -246,7 +76,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
   let total = 0;
-  const merges: Merges = { ranges: 0, cells: 0 };
+  const budget = newBudget();
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
     if (at + 46 > bytes.length || u32(bytes, at) !== 0x02014b50) throw broken();
@@ -269,38 +99,14 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);
     total += out.length;
     if (total > MAX_XLSX_INFLATED) throw tooBig();
-    // exceljs strips a leading `/`. Only `REBUILT` names reach zipSync, so no `__proto__` part can.
+    // exceljs strips a leading `/`. Only names `partKind` knows reach zipSync, so no `__proto__` part can.
     const kept = name.replace(/^\//, '');
-    const kind = REBUILT.get(kept) ?? (/^xl\/worksheets\/sheet\d+\.xml$/.test(kept) ? 'worksheet' : undefined);
-    if (kind) parts[kept] = rebuilt(SaxesParser, decoder.decode(out), kind, merges);
+    const kind = partKind(kept);
+    if (kind) parts[kept] = rebuiltPart(SaxesParser, decoder.decode(out), kind, budget);
   }
   // The directory holds more records than the end record counts.
   if (at !== dirEnd) throw broken();
   return zipSync(parts, { level: 0 });
-}
-
-// exceljs reads more forms (`A1$`, `&#49;` before the XML is decoded): any reference not plainly a cell is refused.
-const notRange = (ref: string): Error => new Error(`the worksheet merges "${ref.slice(0, 40)}", which is not a cell range`);
-const notCell = (ref: string): Error => new Error(`the worksheet names "${ref.slice(0, 40)}", which is not a cell in the sheet`);
-
-const ROW = /^[1-9]\d{0,6}$/;
-const CELL = /^\$?([A-Z]{1,3})\$?(\d+)$/;
-/** Whether `text` is a row number within Excel's 1,048,576 rows. */
-const isRow = (text: string): boolean => ROW.test(text) && Number(text) <= 1_048_576;
-
-/** A cell reference's column and row, 1-based (`B3` is [2, 3]), within Excel's 16,384 × 1,048,576 grid. */
-function cellAt(ref: string): [number, number] | undefined {
-  const m = CELL.exec(ref);
-  const col = m ? [...m[1]].reduce((c, ch) => c * 26 + ch.charCodeAt(0) - 64, 0) : 0;
-  return m && col <= 16384 && isRow(m[2]) ? [col, Number(m[2])] : undefined;
-}
-
-/** Cells a merged range (`A1:C2`) covers. */
-function mergedCells(ref: string): number {
-  const ends = ref.split(':').map(cellAt);
-  if (ends.length > 2 || ends.some((e) => !e)) throw notRange(ref);
-  const [from, to = from] = ends as [number, number][];
-  return (Math.abs(to[0] - from[0]) + 1) * (Math.abs(to[1] - from[1]) + 1);
 }
 
 /** A date as an ISO date, or date-time when it has a time; an invalid date is no value. */

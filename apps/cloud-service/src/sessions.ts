@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { createAuthorizationRequest, parseAuthorizationCallback } from '@ifc-lite/oauth-pkce';
 import type { SourceIdentity } from '@ifc-lite/plugin-api';
-import { CloudError, endpoints, type CloudConfig, type Vendor } from './config.js';
+import { CloudError, endpoints, OPERATIONS_PER_ACCOUNT, type CloudConfig, type Vendor } from './config.js';
 import { readJson } from './bounded.js';
 import { downloadStore } from './download-file.js';
 import { PrincipalSlots } from './principal-slots.js';
@@ -27,8 +27,7 @@ export class CloudSessions {
   readonly fetcher: typeof fetch;
   constructor(readonly config: CloudConfig) {
     const capacity = config.maxOperations ?? 32;
-    // Two per account at minimum: a Microsoft token refresh takes a nested operation inside the caller's.
-    this.operations = new PrincipalSlots(capacity, Math.max(2, Math.floor(capacity / 2)));
+    this.operations = new PrincipalSlots(capacity, Math.max(OPERATIONS_PER_ACCOUNT, Math.floor(capacity / 2)));
     this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
   cookie(vendor: Vendor, session?: CloudSession): string {
     return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 28800 : 0}`;

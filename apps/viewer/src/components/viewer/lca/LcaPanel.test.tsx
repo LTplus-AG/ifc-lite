@@ -91,6 +91,12 @@ describe('LcaPanel (#13356)', () => {
     assert.equal(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), false);
   });
 
+  it('clears a leftover layer when it opens with colours off (/code-review on 510cffe15e)', () => {
+    useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(new Map([[1, UNQUANTIFIED_COLOUR]])));
+    render(<LcaPanel />);
+    assert.equal(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), false);
+  });
+
   it('turns kept colours off before the assessment arrives (/code-review on faf8ed8f42)', () => {
     useViewerStore.setState({ lcaColoursShown: true });
     useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(new Map([[1, UNQUANTIFIED_COLOUR]])));

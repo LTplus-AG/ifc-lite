@@ -171,10 +171,14 @@ The job opens PRs with the repository secret `PERF_RATCHET_PAT`, never `GITHUB_T
 **Raising is a human decision.** If a PR has to grow a metric, edit the entry in `tests/perf-ratchets/<family>.json` in that PR: set `ceiling` to the new measured value and `provenance` to the commit you measured, and justify the cost in the PR description (what grew, why it is worth it, what was tried to avoid it). Never widen `tolerance` to make a breach pass. Reproduce the CI measurement locally with:
 
 ```bash
-pnpm build:wasm && pnpm build:e2e
+git fetch origin main && git merge origin/main   # CI builds the PR merged into current main
+pnpm build:wasm
+GITHUB_SHA=$(git rev-parse HEAD) pnpm build:e2e --force
 node scripts/perf-ratchet/measure-bundle.mjs --out /tmp/bundle.json
 node scripts/perf-ratchet/perf-ratchet.mjs check --measured /tmp/bundle.json
 ```
+
+Both extra steps matter (#13716). A PR's CI run measures its merge with current `main`, and a merge-queue batch measures it on top of the PRs queued before it. A branch measured on an old base can read many KB lower than CI: one PR 85 commits behind `main` read 17.9 KB low. `vite.config.ts` bakes the first 12 characters of `GITHUB_SHA` into the build, or `dev` without it, so an unset `GITHUB_SHA` reads 9 bytes low. With both, a local build of `main` at f9da96e7ee measured the same viewer bytes as CI. The engine WASM can still differ by about 1 KB when the local Rust toolchain differs from CI's.
 
 **Why the bundle is gated raw, not brotli (#7007).** Raw bytes of the viewer JS repeat exactly: three clean builds of one tree, and CI re-runs of one commit, give the same raw size for every eager file. Brotli-11 of the entry chunk (about 4.4 MB when #7007 measured it) does not. Swapping only the 24-character build timestamp that `vite.config.ts` bakes in (`__BUILD_DATE__`, same length, nothing else changed) moves its brotli size by up to about 0.5%, the width of the old band. Every build has a new timestamp, and any real edit perturbs the compressor the same way, so a brotli gate on this JS fails or passes on compressor luck. A raw gate has no noise, so its 0.1% band is only slack for small growth, not a noise allowance. The brotli sizes are still measured and listed under "Informational, not gated" in the report (`informational` in the measured JSON). The engine WASM embeds no timestamp but is gated raw for the same reason: CI measured edits that left its raw size unchanged moving its brotli size by more than the headroom `main` had left (the ledger entry in `scripts/perf/README.md` has the numbers). Its brotli size stays in the report, because `wasm-opt` can shrink the raw file while growing the transfer size, and a reviewer should see that trade.
 

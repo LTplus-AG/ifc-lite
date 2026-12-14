@@ -26,11 +26,13 @@ describe('sample material names (#13669)', () => {
     }
   });
 
-  it('reads sand-lime as Kalksandstein only as masonry', async () => {
-    // Bare, as mortar, render or board: never the brick. An extra word may leave the direct `sand` match, as on main.
-    const names = ['Sand lime', 'Sandlime', 'Sand lime mortar', 'Sand-lime mortars', 'Sand/lime render', 'Sand lime renderings', 'Sand lime plaster', 'Sand lime plasterboard'];
-    for (const name of names) expect(await assigned(name), name).not.toBe('02.002');
-    for (const name of ['Calcium silicate board', 'Sand limestone']) expect(await assigned(name), name).not.toBe('02.002');
+  it('reads sand-lime as Kalksandstein only as masonry, and never as Sand', async () => {
+    // Bare, as mortar, render or board, or with a word that does not say masonry: no KBOB entry fits.
+    const names = ['Sand lime', 'Sandlime', 'Sand lime wall', 'Sand lime units', 'Sand lime mortar', 'Sand-lime mortars', 'Sand/lime render', 'Sand lime renderings', 'Sand lime plaster', 'Sand lime plasterboard'];
+    for (const name of names) expect(await assigned(name), name).toBeUndefined();
+    // Whole words: limestone is no sand-lime, so Sand stays as on main.
+    expect(await assigned('Sand limestone')).toBe('03.013');
+    expect(await assigned('Calcium silicate board')).not.toBe('02.002');
   });
 
   it('reads a negation beside a key that names no entry as usual', async () => {

@@ -63,7 +63,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**

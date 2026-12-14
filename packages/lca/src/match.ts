@@ -151,8 +151,11 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
-  const direct = [...tokens(cleaned), ...swallowed];
   const synonyms = expandSynonyms(cleaned);
+  // A key that names no entry (`sand lime`) explains its words as a material
+  // KBOB lacks: they match no entry on their own (`sand` of `Sand lime wall`).
+  const noEntry = new Set(synonyms.concepts.flatMap((c) => (c.terms.length === 0 ? c.words : [])));
+  const direct = [...tokens(cleaned), ...swallowed].filter((t) => !noEntry.has(t));
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);

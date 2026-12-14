@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip unescapeStepString in step-value-parser.ts parseStepValue so quoted STEP escapes round-trip broken and fail step-serializers.test.ts (#13382).",
+  "key": "packages/data/src/step-value-parser.ts",
+  "mutation": "tests/evidence/data-step-value-parser/skip-string-unescape.oracle.patch",
+  "test": "packages/data/src/step-serializers.test.ts"
+}

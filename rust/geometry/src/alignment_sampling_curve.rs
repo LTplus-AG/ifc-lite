@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Refuse sparse/omitted composite segments before the permissive renderer sampler.
+use crate::curve_segment::placement::SegmentPlacement;
 use crate::{Error, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::collections::HashSet;
 
 pub(super) fn validate_composite(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<()> {
@@ -28,7 +29,11 @@ pub(super) fn validate_composite_with_budget(
         if !visited.insert(id) { continue; }
         match item.ifc_type {
             IfcType::IfcGradientCurve | IfcType::IfcCompositeCurve => {
-                let refs = item.get_list(0)
+                // Keep all members for validation. A typed reference list
+                // would silently drop malformed entries.
+                let refs = item
+                    .attr(slot::IfcCompositeCurve::SEGMENTS)
+                    .and_then(|v| v.as_list())
                     .ok_or_else(|| Error::geometry("Composite/gradient curve missing Segments"))?;
                 // Charge before enqueue, including repeated references. This
                 // bounds both validation work and the pending stack's breadth.
@@ -39,14 +44,17 @@ pub(super) fn validate_composite_with_budget(
                 }
                 if item.ifc_type == IfcType::IfcGradientCurve {
                     charge_references(&mut work, 1, max_work)?;
-                    stack.push((item.get_ref(2)
+                    stack.push((item.ref_at(slot::IfcGradientCurve::BASE_CURVE)
                         .ok_or_else(|| Error::geometry("GradientCurve missing BaseCurve"))?, false));
                 }
             }
             IfcType::IfcCurveSegment => {
                 validate_segment_placement(&item, decoder)?;
-                if item.get_float(2).is_none_or(|v| !v.is_finite())
-                    || item.get_float(3).is_none_or(|v| !v.is_finite()) {
+                if item.real_at(slot::IfcCurveSegment::SEGMENT_START)
+                    .is_none_or(|v| !v.is_finite())
+                    || item.real_at(slot::IfcCurveSegment::SEGMENT_LENGTH)
+                        .is_none_or(|v| !v.is_finite())
+                {
                     return Err(Error::geometry(format!("CurveSegment #{} missing finite start/length", id)));
                 }
                 let points = crate::curve_segment::sample_curve_segment(&item, decoder)
@@ -57,8 +65,12 @@ pub(super) fn validate_composite_with_budget(
             }
             IfcType::IfcCompositeCurveSegment | IfcType::IfcTrimmedCurve => {
                 charge_references(&mut work, 1, max_work)?;
-                let index = if item.ifc_type == IfcType::IfcTrimmedCurve { 0 } else { 2 };
-                stack.push((item.get_ref(index)
+                let parent = if item.ifc_type == IfcType::IfcTrimmedCurve {
+                    slot::IfcTrimmedCurve::BASIS_CURVE
+                } else {
+                    slot::IfcCompositeCurveSegment::PARENT_CURVE
+                };
+                stack.push((item.ref_at(parent)
                     .ok_or_else(|| Error::geometry("Curve segment missing parent/basis curve"))?, false));
             }
             IfcType::IfcPolyline => { crate::AlignmentCurve::parse_for_sampling(&item, decoder)?; }
@@ -81,27 +93,22 @@ pub(super) fn validate_segment_placement(
     segment: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<()> {
-    let placement = decoder.decode_by_id(
+    // The gradient walk can supply a composite segment here. Keep the
+    // missing-placement diagnostic even for that unexpected record type.
+    let entity = decoder.decode_by_id(
         segment
-            .get_ref(1)
+            .ref_at(slot::IfcCurveSegment::PLACEMENT.index())
             .ok_or_else(|| Error::geometry("CurveSegment missing Placement"))?,
     )?;
-    let (dimension, direction_index) = match placement.ifc_type {
-        IfcType::IfcAxis2Placement2D => (2, 1),
-        IfcType::IfcAxis2Placement3D => (3, 2),
-        _ => {
-            return Err(Error::geometry(
-                "CurveSegment Placement must be an axis placement",
-            ))
-        }
-    };
+    let placement = SegmentPlacement::read(&entity)
+        .ok_or_else(|| Error::geometry("CurveSegment Placement must be an axis placement"))?;
+    let dimension = placement.dimension;
     let location = decoder.decode_by_id(
-        placement
-            .get_ref(0)
+        placement.location
             .ok_or_else(|| Error::geometry("CurveSegment placement missing Location"))?,
     )?;
     validate_primitive(&location, IfcType::IfcCartesianPoint, dimension)?;
-    if let Some(attr) = placement.get(direction_index).filter(|a| !a.is_null()) {
+    if let Some(attr) = placement.ref_direction.filter(|a| !a.is_null()) {
         let direction = decoder.decode_by_id(
             attr.as_entity_ref()
                 .ok_or_else(|| Error::geometry("Curve direction must be a reference"))?,
@@ -113,18 +120,16 @@ pub(super) fn validate_segment_placement(
             ));
         }
     }
-    if dimension == 3 {
-        if let Some(attr) = placement.get(1).filter(|a| !a.is_null()) {
-            let direction = decoder.decode_by_id(
-                attr.as_entity_ref()
-                    .ok_or_else(|| Error::geometry("Curve Axis must be a reference"))?,
-            )?;
-            let ratios = validate_primitive(&direction, IfcType::IfcDirection, 3)?;
-            if ratios[0].abs() > 1e-12 || ratios[1].abs() > 1e-12 || ratios[2] <= 0. {
-                return Err(Error::geometry(
-                    "Tilted curve-segment placement is unsupported by the planar evaluator",
-                ));
-            }
+    if let Some(attr) = placement.axis.filter(|a| !a.is_null()) {
+        let direction = decoder.decode_by_id(
+            attr.as_entity_ref()
+                .ok_or_else(|| Error::geometry("Curve Axis must be a reference"))?,
+        )?;
+        let ratios = validate_primitive(&direction, IfcType::IfcDirection, 3)?;
+        if ratios[0].abs() > 1e-12 || ratios[1].abs() > 1e-12 || ratios[2] <= 0. {
+            return Err(Error::geometry(
+                "Tilted curve-segment placement is unsupported by the planar evaluator",
+            ));
         }
     }
     Ok(())
@@ -142,7 +147,11 @@ fn validate_primitive(
         )));
     }
     let values = entity
-        .get_list(0)
+        .list_at(if expected == IfcType::IfcDirection {
+            slot::IfcDirection::DIRECTION_RATIOS
+        } else {
+            slot::IfcCartesianPoint::COORDINATES
+        })
         .ok_or_else(|| Error::geometry("Missing curve placement coordinates/ratios"))?;
     if values.len() != dimension {
         return Err(Error::geometry("Curve placement dimensionality mismatch"));

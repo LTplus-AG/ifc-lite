@@ -411,6 +411,8 @@ fn spatial_segment_uses_ref_direction_for_heading_and_axis_for_tilt_13373() {
     }
     // A bad member between valid segments must not disappear during validation.
     let sparse = data.replace("((#36),.F.)", "((#36,$,#36),.F.)");
-    let error = AlignmentAxis::from_content(&sparse, 20).err().unwrap();
+    let Err(error) = AlignmentAxis::from_content(&sparse, 20) else {
+        panic!("validation accepted a missing segment");
+    };
     assert!(error.to_string().contains("Curve segment must be a reference"));
 }

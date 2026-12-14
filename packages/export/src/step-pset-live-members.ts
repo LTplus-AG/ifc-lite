@@ -141,18 +141,44 @@ export function refuseUnwritableMembers(
     return ids;
   };
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
+  let originsBySource: Map<string, { ids: Set<number>; idlessNames: Set<string> }> | undefined;
+  const hasDestinationOrigin = (sourceSetName: string, id: number, name: string, memberSourceName?: string): boolean => {
+    if (!originsBySource) {
+      originsBySource = new Map();
+      for (const pset of regeneratedPsets) {
+        for (const prop of pset.properties) {
+          const mut = view.getPropertyMutation(entityId, pset.name, prop.name);
+          const origin = mut?.operation === 'SET' ? mut.renamedFrom : undefined;
+          if (!origin) continue;
+          let bucket = originsBySource.get(origin.psetName);
+          if (!bucket) originsBySource.set(origin.psetName, bucket = { ids: new Set(), idlessNames: new Set() });
+          if (origin.sourceId !== undefined) bucket.ids.add(origin.sourceId);
+          else bucket.idlessNames.add(origin.property.name);
+        }
+      }
+    }
+    const bucket = originsBySource.get(sourceSetName);
+    return bucket !== undefined && (
+      bucket.ids.has(id)
+      || bucket.idlessNames.has(name)
+      || (memberSourceName !== undefined && bucket.idlessNames.has(memberSourceName))
+    );
+  };
   for (const [sourceName, entries] of unwritable) {
     for (const { id, name, sourceName: memberSourceName, error } of entries) {
       const movedTo = moved?.get(id);
       const setName = movedTo ?? destination(sourceName);
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
-      if (!movedTo && name !== '') {
-        if (renamedFromBySet.get(setName) === sourceName && !reusedIds(setName).has(id)) continue;
-        const removal = view.getPropertyMutation(entityId, setName, name);
-        if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
-        if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
-        if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;
+      if (!movedTo) {
+        if (name !== '' && renamedFromBySet.get(setName) === sourceName) {
+          if (!hasDestinationOrigin(sourceName, id, name, memberSourceName)) continue;
+        } else {
+          const removal = name !== '' ? view.getPropertyMutation(entityId, setName, name) : undefined;
+          if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
+          if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
+          if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;
+        }
       }
       if (deltaOnly && reusedIds(setName).has(id)) continue;
       throw error;

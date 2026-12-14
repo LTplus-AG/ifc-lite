@@ -35,13 +35,15 @@ function lstatIfPresent(path) {
   }
 }
 
-function verifyExpected(config) {
+/** vanishedOk: a planned destination that is now gone counts as absent. */
+function verifyExpected(config, vanishedOk = false) {
   const current = lstatIfPresent(config.leaf);
   const expected = config.expectedTarget;
   if (!expected.exists) {
     if (current) failure('SAFE_PATH_CHANGED', 'The output destination appeared after validation.');
     return undefined;
   }
+  if (!current && vanishedOk) return undefined;
   if (!current || !sameIdentity(current, expected)) {
     failure('SAFE_PATH_CHANGED', 'The output destination changed after validation.');
   }
@@ -128,7 +130,7 @@ function createExclusive(config, payload) {
 
 function replaceFile(config, payload) {
   if (config.exclusive) return createExclusive(config, payload);
-  const previous = verifyExpected(config);
+  const previous = verifyExpected(config, true);
   // The swap below needs only the parent to be writable; keep honouring a
   // destination its owner made read-only, as an in-place write would.
   if (previous) fs.accessSync(config.leaf, fs.constants.W_OK);
@@ -137,8 +139,9 @@ function replaceFile(config, payload) {
     : config.mode;
   // Fixed-length name: embedding the leaf would push long legal names past NAME_MAX.
   const temp = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.tmp';
-  writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
+  let originalRemoved = false;
   try {
+    writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
     try {
       fs.renameSync(temp, config.leaf);
     } catch (error) {
@@ -147,16 +150,22 @@ function replaceFile(config, payload) {
       if (process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES'].includes(error && error.code)) throw error;
       if (!verifyExpected(config)) throw error;
       fs.unlinkSync(config.leaf);
+      originalRemoved = true;
       fs.renameSync(temp, config.leaf);
     }
   } catch (error) {
+    // Once the old output is gone, the temp file is the only copy: keep it.
+    if (originalRemoved) {
+      if (error instanceof Error) error.message += ' The new output was kept at ' + temp + '.';
+      throw error;
+    }
     try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
     throw error;
   }
 }
 
 function removeFile(config) {
-  const current = verifyExpected(config);
+  const current = verifyExpected(config, true);
   if (!current) return;
   fs.unlinkSync(config.leaf);
 }

@@ -7,8 +7,8 @@
  * write plan was built must be refused by the helper's anchored walk, not
  * only by path re-validation.
  */
-import { renameSync, symlinkSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
+import { renameSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,12 @@ vi.mock('./safe-path.js', async (original) => {
   };
 });
 
-const { writeOutputFile } = await import('./safe-write.js');
+/** Delete synchronously inside the plan hook; a second call finds nothing. */
+function unlinkSyncQuiet(path: string): void {
+  try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+}
+
+const { removeOutputFile, writeOutputFile } = await import('./safe-write.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
 const { fullScope } = await import('./auth/scope.js');
 
@@ -44,17 +49,30 @@ describe.skipIf(process.platform === 'win32')('anchored write after a parent swa
     await rm(outside, { recursive: true, force: true });
   });
 
+  const toolCtx = () => ({
+    registry: new InMemoryModelRegistry(),
+    scope: fullScope(),
+    progress: NOOP_PROGRESS,
+    log: SILENT_LOGGER,
+    signal: new AbortController().signal,
+    config: { ...DEFAULT_CONFIG, allowedPaths: [scratch] },
+  });
+
+  it('treats a destination deleted after planning as absent (#13605)', async () => {
+    const target = join(scratch, 'map.json');
+    afterPlan.hook = () => unlinkSyncQuiet(target);
+    await writeFile(target, 'old');
+    await removeOutputFile(target, toolCtx());
+    await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    await writeFile(target, 'old');
+    await writeOutputFile(target, 'new', toolCtx());
+    expect(await readFile(target, 'utf-8')).toBe('new');
+  });
+
   it('refuses when the parent becomes a link out of the root after planning', async () => {
     const approved = join(scratch, 'approved');
     await mkdir(approved);
-    const ctx = {
-      registry: new InMemoryModelRegistry(),
-      scope: fullScope(),
-      progress: NOOP_PROGRESS,
-      log: SILENT_LOGGER,
-      signal: new AbortController().signal,
-      config: { ...DEFAULT_CONFIG, allowedPaths: [scratch] },
-    };
+    const ctx = toolCtx();
     let swapped = false;
     afterPlan.hook = () => {
       if (swapped) return;

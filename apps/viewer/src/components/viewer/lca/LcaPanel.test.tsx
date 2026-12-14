@@ -74,4 +74,19 @@ describe('LcaPanel (#13356)', () => {
     click(toggle);
     await waitFor(() => !useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer removed');
   });
+
+  it('keeps the table through a model edit while the rematch runs (/code-review on #13356)', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.querySelector('tbody') !== null, 'a material row');
+    // The override enables Undo, so the edit always changes the DOM. Any commit that swaps the table for the loading state, however brief, is recorded.
+    let dropped = false;
+    let changes = 0;
+    const observer = new MutationObserver(() => { changes++; if (!container.querySelector('tbody')) dropped = true; });
+    observer.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
+    useViewerStore.setState({ mutationVersion: 1, lcaOverrides: { past: [], present: [{ materialName: 'Beton', code: '01.002' }], future: [] } });
+    await waitFor(() => changes > 0, 'the panel re-rendered');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    observer.disconnect();
+    assert.equal(dropped, false, 'the table stays while the rematch runs');
+  });
 });

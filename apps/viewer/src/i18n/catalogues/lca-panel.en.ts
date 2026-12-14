@@ -51,6 +51,6 @@ export const lcaPanelEn = {
   'lcaPanel.whatIf.remove': 'Remove',
   'lcaPanel.whatIf.cancel': 'Cancel',
   'lcaPanel.legend.credit': 'Credit (0 or less)',
-  'lcaPanel.legend.unquantified': 'Not calculated',
+  'lcaPanel.legend.unquantified': 'Not fully calculated',
   'lcaPanel.legend.upTo': 'up to {value}',
 } as const;

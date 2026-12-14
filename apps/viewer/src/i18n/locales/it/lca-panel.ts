@@ -48,6 +48,6 @@ export const lcaPanelIt = {
   'lcaPanel.whatIf.remove': 'Rimuovi',
   'lcaPanel.whatIf.cancel': 'Annulla',
   'lcaPanel.legend.credit': 'Credito (0 o meno)',
-  'lcaPanel.legend.unquantified': 'Non calcolato',
+  'lcaPanel.legend.unquantified': 'Non completamente calcolato',
   'lcaPanel.legend.upTo': 'fino a {value}',
 } satisfies Catalogue;

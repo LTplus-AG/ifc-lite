@@ -77,8 +77,10 @@ export function useLcaAssessment(): LcaAssessment {
 
   return useMemo<LcaAssessment>(() => {
     if (error?.attempt === attempt && (error.shares === null || error.shares === shares)) return { status: 'error', message: error.message, retry };
-    // Matches for older shares would price the wrong elements: wait for the current ones.
-    if (!dataset || matched?.shares !== shares) return { status: 'loading' };
+    // Assignments key on material name, so the last matches still price the
+    // current shares while a rematch runs: an edit does not blank the panel,
+    // and a name new since then reads unmatched until its match arrives.
+    if (!dataset || !matched) return { status: 'loading' };
     const assignments = applyOverrides(matched.assignments, overrides);
     return { status: 'ready', dataset, result: calculate(shares, dataset, assignments) };
   }, [error, attempt, retry, dataset, matched, shares, overrides]);

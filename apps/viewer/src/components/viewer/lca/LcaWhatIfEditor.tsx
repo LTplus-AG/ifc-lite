@@ -29,7 +29,8 @@ interface Props {
 
 export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, onApply, onRemove, onDone }: Props) {
   const { t, locale } = useTranslation();
-  const [code, setCode] = useState(current?.code ?? initialCode ?? dataset.materials[0]?.code ?? '');
+  // No preselected entry for an unmatched material: Apply waits for a deliberate choice.
+  const [code, setCode] = useState(current?.code ?? initialCode ?? '');
   const [factor, setFactor] = useState(() => factorText(locale, current?.quantityFactor ?? 1));
   const value = parseLocaleNumber(locale, factor);
   const valid = value !== null && Number.isFinite(value) && value >= 0;
@@ -51,7 +52,7 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
     >
       <Field label={t('lcaPanel.whatIf.entry')} labelClassName="text-xs font-normal">
         <Select value={code} onValueChange={setCode}>
-          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="h-7 text-xs"><SelectValue placeholder={t('lcaPanel.unmatched')} /></SelectTrigger>
           <SelectContent>{entries}</SelectContent>
         </Select>
       </Field>

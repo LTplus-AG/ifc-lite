@@ -64,9 +64,11 @@ describe('impact colours (#13356)', () => {
     assert.deepEqual(colours.get(8), CREDIT_COLOUR);
   });
 
-  it('colours an element with one calculated share by that share', () => {
-    const { colours } = impactColours(result([row(1, null), row(1, 7)]), 'gwp');
-    assert.deepEqual(colours.get(1), IMPACT_RAMP[0]);
+  it('greys an element with any uncalculated share, whatever the row order', () => {
+    const { colours, thresholds } = impactColours(result([row(1, null), row(1, 7), row(2, 7), row(2, null), row(3, 4)]), 'gwp');
+    assert.deepEqual(colours.get(1), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(colours.get(2), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(thresholds, [4, 4, 4, 4, 4]);
   });
 
   it('has no thresholds without a positive total', () => {

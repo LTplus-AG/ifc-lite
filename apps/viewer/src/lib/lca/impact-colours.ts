@@ -34,11 +34,9 @@ export function impactColours(result: LcaResult, indicator: IndicatorKey): Impac
   for (const row of result.rows) {
     const value = row.impacts?.[indicator].total;
     const prev = totals.get(row.elementId);
-    if (value === undefined) {
-      if (prev === undefined) totals.set(row.elementId, null);
-    } else {
-      totals.set(row.elementId, (prev ?? 0) + value);
-    }
+    // One uncalculated share makes the element's sum partial: grey, not a low bin.
+    if (prev === null) continue;
+    totals.set(row.elementId, value === undefined ? null : (prev ?? 0) + value);
   }
   const positive = [...totals.values()].filter((v): v is number => v !== null && v > 0).sort((a, b) => a - b);
   const thresholds = positive.length

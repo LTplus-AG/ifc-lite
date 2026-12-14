@@ -27,7 +27,6 @@
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs
 2 rust/geometry/src/profiles/regions.rs
-2 rust/geometry/src/profiles/shapes.rs
 3 rust/geometry/src/representation/mod.rs
 1 rust/geometry/src/representation/select.rs
 4 rust/geometry/src/router/annotation.rs

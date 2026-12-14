@@ -167,13 +167,14 @@ export interface RawPr {
   commits: {
     /** Commits on the PR; more than `nodes` when it has over 50. */
     totalCount?: number;
+    /** GitHub can return a node, or its commit, as null (#13681). */
     nodes: Array<{ commit: {
       oid: string;
       message: string;
       committedDate?: string;
       author?: { user: { login: string } | null } | null;
       signature?: { isValid: boolean; wasSignedByGitHub: boolean } | null;
-    } }>;
+    } | null } | null>;
   };
   head: {
     nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
@@ -332,10 +333,15 @@ export function isQueueCommand(body: string): boolean {
   return QUEUE_COMMAND.test(body);
 }
 
-/** Commits among the PR's last 50 that carry a `Grok-Bot-Run:` trailer, with the optional finding. */
+/**
+ * Commits among the PR's last 50 that carry a `Grok-Bot-Run:` trailer, with the optional finding.
+ * A null node is skipped, so like a commit past the 50 it goes uncounted in Grok budgets.
+ */
 export function grokCommits(pr: RawPr): GrokCommit[] {
   const out: GrokCommit[] = [];
-  for (const { commit } of pr.commits.nodes) {
+  for (const node of pr.commits.nodes) {
+    const commit = node?.commit;
+    if (!commit) continue;
     const run = grokTrailer(commit.message);
     if (!run) continue;
     const at = Date.parse(commit.committedDate ?? '');

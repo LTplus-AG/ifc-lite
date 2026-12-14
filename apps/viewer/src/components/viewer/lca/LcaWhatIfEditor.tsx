@@ -11,6 +11,7 @@ import { useState } from 'react';
 import type { LcaDataset, Override } from '@ifc-lite/lca';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n/useTranslation';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { entryName, factorText } from '@/lib/lca/labels';
@@ -42,12 +43,15 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
         onDone();
       }}
     >
-      <label className="block text-xs">
+      <div className="text-xs">
         {t('lcaPanel.whatIf.entry')}
-        <select className="mt-1 w-full rounded border border-border bg-background p-1 text-xs" value={code} onChange={(e) => setCode(e.target.value)}>
-          {dataset.materials.map((m) => <option key={m.code} value={m.code}>{`${m.code} ${entryName(m, locale)} (${m.unit})`}</option>)}
-        </select>
-      </label>
+        <Select value={code} onValueChange={setCode}>
+          <SelectTrigger className="mt-1 h-7 text-xs" aria-label={t('lcaPanel.whatIf.entry')}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {dataset.materials.map((m) => <SelectItem key={m.code} value={m.code} className="text-xs">{`${m.code} ${entryName(m, locale)} (${m.unit})`}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
       <label className="block text-xs">
         {t('lcaPanel.whatIf.factor')}
         <Input className="mt-1 h-7 text-xs" inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} aria-invalid={!valid} />

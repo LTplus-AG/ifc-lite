@@ -10,6 +10,7 @@
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { IndicatorKey, LcaDataset, LcaResult, Override } from '@ifc-lite/lca';
+import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
@@ -56,9 +57,9 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           return [
             <tr key={key} className="border-t border-border align-top">
               <td className="py-1 pr-1">
-                <button type="button" className="w-full truncate text-left hover:underline" title={t('lcaPanel.select', { material: label })} onClick={() => selectCostTargets(row.elementIds.map(resolveEntityRef))}>
+                <Button type="button" variant="link" className="h-auto w-full justify-start truncate p-0 text-left text-xs font-normal text-foreground" title={t('lcaPanel.select', { material: label })} onClick={() => selectCostTargets(row.elementIds.map(resolveEntityRef))}>
                   {label}
-                </button>
+                </Button>
                 <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
               </td>
               <td className="truncate py-1 pr-1" title={entry ? `${entry.code} ${entryName(entry, locale)}` : undefined}>

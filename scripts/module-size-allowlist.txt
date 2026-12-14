@@ -196,7 +196,6 @@
   1209 packages/provenance/src/merge-battery.ts
   1032 packages/provenance/src/merge-model.ts
    662 packages/renderer/src/camera.ts
-   652 packages/renderer/src/picker.ts
    951 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts

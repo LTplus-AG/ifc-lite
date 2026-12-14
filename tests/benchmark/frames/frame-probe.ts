@@ -163,8 +163,9 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     const destination = args[0] as { texture?: { format?: unknown } } | undefined;
     const data = args[1] as { byteLength?: number } | undefined;
     const layout = args[2] as { offset?: number } | undefined;
-    const extent = args[3] as number[] | { width?: number; height?: number; depthOrArrayLayers?: number } | undefined;
-    const [width, height, depth] = Array.isArray(extent)
+    // GPUExtent3D: any sequence (an array or a typed array) or a dictionary.
+    const extent = args[3] as ArrayLike<number> | { width?: number; height?: number; depthOrArrayLayers?: number } | undefined;
+    const [width, height, depth] = extent && 'length' in extent
       ? [extent[0] ?? 0, extent[1] ?? 1, extent[2] ?? 1]
       : [extent?.width ?? 0, extent?.height ?? 1, extent?.depthOrArrayLayers ?? 1];
     // The texels the copy writes, without row padding, and never more than

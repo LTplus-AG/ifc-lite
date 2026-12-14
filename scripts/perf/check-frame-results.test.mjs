@@ -273,10 +273,11 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(4096), { bytesPerRow: 256 }, [1, 1]); // 1 texel
   queue.writeTexture({ texture: { format: 'rgba16float' } }, new ArrayBuffer(4096), {}, { width: 2, height: 2 }); // 4 texels
   queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
+  queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(16384), { bytesPerRow: 256 }, new Uint32Array([64, 64, 1])); // typed-array extent
   frame(1);
   frame(2);
   const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
 
   assert.equal(record.outsideWriteBytes, 8, 'the gated count is unchanged');
-  assert.deepEqual(record.uploads, { vertex: 0, index: 0, uniform: 0, storage: 32, other: 0, texture: 4 + 32 + 64, writes: 4, largest: 64 });
+  assert.deepEqual(record.uploads, { vertex: 0, index: 0, uniform: 0, storage: 32, other: 0, texture: 4 + 32 + 64 + 16384, writes: 5, largest: 16384 });
 });

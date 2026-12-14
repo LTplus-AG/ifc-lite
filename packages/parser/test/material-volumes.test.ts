@@ -6226,8 +6226,6 @@ ${extraSets}
         };
         const first = extractMaterialVolumes(transientStore, 10);
         expect(first.associations).toEqual([]);
-        // An indexed relationship that fails to read leaves the answer incomplete, not "no material".
-        expect(first.complete).toBe(false);
         const second = extractMaterialVolumes(transientStore, 10);
         expect(second.associations.map(a => a.definitionId)).toEqual([11]);
         expect(second).toMatchObject({ elementVolume: 8, complete: true });

@@ -20,6 +20,7 @@ import { useViewerStore } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { useIfc } from '@/hooks/useIfc';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import { GanttToolbar } from './GanttToolbar';
 import { GanttTaskTree } from './GanttTaskTree';
@@ -257,11 +258,9 @@ export function GanttPanel() {
       onKeyDown={onPanelKeyDown}
       data-own-history=""
     >
-      <input
+      <HiddenFileInput
         ref={importFileInputRef}
-        type="file"
         accept=".xml,.csv,.txt"
-        className="hidden"
         onChange={onImportFileChange}
       />
 

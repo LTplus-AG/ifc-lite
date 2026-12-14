@@ -17,7 +17,7 @@ mod sweeps;
 
 use crate::extrusion_generic::{is_approximately_circular_profile, profile_has_extreme_aspect_ratio};
 use crate::gpu_parametric_wire::{
-    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_pos,
+    far_world_exceeds_f32_tolerance, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
     GpuParametricKind, GpuParametricWriter, GPU_MAX_POLY_VERTS,
@@ -31,7 +31,7 @@ use crate::processors::{
 use crate::representation::{product_budget::admit_product, MAX_WALK_LEVELS};
 use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use extrusion::{axis_aligned_rect_matches_cpu, parametric_widths, precision_allows_extrusion, profile_widths};
+use extrusion::{axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths, sampled_contour_matches_cpu, within_volume_budget};
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
@@ -89,27 +89,30 @@ fn emit_extrusion(
         if profile_has_extreme_aspect_ratio(&extent_corners) {
             return false;
         }
-        let within_bound = precision_allows_extrusion(
+        let Some(error) = extrusion_rounding_bound(
             &profile_frame,
             &item,
             &placed,
             Vector3::new(spec.hx, spec.hy, depth),
-            parametric_widths(&spec, depth),
             router.unit_scale(),
-        ).is_some();
+        ) else {
+            return false;
+        };
+        let within_bound = within_volume_budget(error * 2.0, parametric_widths(&spec, depth));
         use slot::IfcRectangleProfileDef as Rect;
         let exact_rect = || spec.kind == GpuParametricKind::Rectangle
             && local == Matrix4::identity() && spec.pos_2d == Matrix4::identity()
             && profile.real_at(Rect::X_DIM) == Some(spec.hx * 2.0)
             && profile.real_at(Rect::Y_DIM) == Some(spec.hy * 2.0)
             && axis_aligned_rect_matches_cpu(&item, &placed, spec.hx, spec.hy, depth, router.unit_scale());
-        if !(within_bound || (is_affine_invertible_f32(&aff) && exact_rect()))
-            || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
+        if (within_bound || exact_rect())
+            && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
         {
-            return false;
+            writer.push_parametric_extrusion(entity_id, color, &aff, spec.kind as u32, depth as f32, &spec.params);
+            return true;
         }
-        writer.push_parametric_extrusion(entity_id, color, &aff, spec.kind as u32, depth as f32, &spec.params);
-        return true;
+        // A compact analytic record can be too imprecise while its sampled CPU
+        // contour still survives rebasing and rounding in the arbitrary tier.
     }
     let proc = ExtrudedAreaSolidProcessor::new(router.schema().clone());
     let Ok(ExtrusionPlan::Regions { regions, direction, depth, position, .. }) = proc.lower(item, decoder, quality) else {
@@ -134,12 +137,11 @@ fn emit_extrusion(
             return false;
         }
         let center = Translation3::new(cx, cy, 0.0).to_homogeneous();
-        let Some(error) = precision_allows_extrusion(
+        let Some(error) = extrusion_rounding_bound(
             &mat4_mul(&local, &center),
             &mat4_mul(&item, &center),
             &mat4_mul(&placed, &center),
             Vector3::new(ob[2] - cx, ob[3] - cy, depth),
-            Vector3::new(width, height, depth),
             router.unit_scale(),
         ) else {
             return false;
@@ -150,6 +152,20 @@ fn emit_extrusion(
             return false;
         }
         let rebased = rebase_affine_translation_2d(&aff, cx, cy);
+        let widths = Vector3::new(width, height, depth);
+        if !within_volume_budget(error * 2.0, widths) {
+            // This check matches one CPU vertex to one GPU vertex at both
+            // ends of the extrusion, so it needs contours shared by both.
+            if region.outer != sanitized.outer
+                || region.holes.iter().filter(|h| !h.is_empty()).ne(sanitized.holes.iter())
+                || !sampled_contour_matches_cpu(
+                    &sanitized, &local, position.as_ref(), base_world, &rebased,
+                    [cx, cy, depth], router.unit_scale(), widths,
+                )
+            {
+                return false;
+            }
+        }
         let (lmn_x, lmx_x, lmn_y, lmx_y) = (ob[0] - cx, ob[2] - cx, ob[1] - cy, ob[3] - cy);
         let Some((bmin, bmax)) = transform_aabb_finite(&rebased, lmn_x, lmn_y, 0.0, lmx_x, lmx_y, depth) else {
             return false;

@@ -6,35 +6,37 @@ use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
 use crate::profile::Profile2D;
-use nalgebra::{Matrix4, Vector3};
+use nalgebra::{Matrix4, Point3, Vector3};
 
 /// The CPU rounds item positions before scaling to metres and placing the
 /// product. The GPU rounds the rebased profile and the composed affine. Check
 /// both frames: model RTC can cancel the output translation while the CPU
 /// still loses thickness to its earlier file-unit roundings.
-pub(super) fn precision_allows_extrusion(
+pub(super) fn extrusion_rounding_bound(
     profile: &Matrix4<f64>,
     item: &Matrix4<f64>,
     placed: &Matrix4<f64>,
     half_extents: Vector3<f64>,
-    widths: Vector3<f64>,
     unit_scale: f64,
 ) -> Option<Vector3<f64>> {
     // CPU extrusion transforms preserve index order under reflection. The
     // compute shader flips winding there, so this IFC element must use CPU.
     if !(placed.fixed_view::<3, 3>(0, 0).determinant() > 0.0)
         || !is_affine_invertible_f32(&mat4_to_affine3x4(placed))
+        || !(unit_scale as f32).is_normal()
     {
         return None;
     }
     let profile_error = local_rounding_bound(profile, half_extents, 1.0)?;
     let item_error = local_rounding_bound(item, half_extents, 3.0)?;
     let placed_error = local_rounding_bound(placed, half_extents, 1.0)?;
-    let error = profile_error + item_error + placed_error;
-    // Each dimension is the difference of two independently rounded points.
-    // Leave margin within the 0.1% volume tolerance for the cross terms.
-    let relative_error = error.component_div(&widths).sum();
-    (2.0 * relative_error < 0.0009 && (unit_scale as f32).is_normal()).then_some(error)
+    Some(profile_error + item_error + placed_error)
+}
+
+pub(super) fn within_volume_budget(spread: Vector3<f64>, widths: Vector3<f64>) -> bool {
+    // The directional widths convert a displacement range into first-order
+    // relative area/volume error. Leave margin within 0.1% for cross terms.
+    spread.component_div(&widths).sum() < 0.0009
 }
 
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.
@@ -82,6 +84,72 @@ pub(super) fn axis_aligned_rect_matches_cpu(
     volumes[0] > 0.0 && volumes[1..].iter().all(|&cpu| {
         cpu > 0.0 && (volumes[0] / cpu - 1.0).abs() < 0.0009
     })
+}
+
+/// The worst-case bound can charge every vertex for a full ULP even when
+/// both paths round a face identically. Compare the actual contour for these
+/// candidates. A uniform offset has no effect on volume, so accumulate the
+/// spread of the CPU/GPU displacement in each local profile direction.
+pub(super) fn sampled_contour_matches_cpu(
+    profile: &Profile2D,
+    local: &Matrix4<f64>,
+    position: Option<&Matrix4<f64>>,
+    base_world: &Matrix4<f64>,
+    rebased: &[f64; 12],
+    [cx, cy, depth]: [f64; 3],
+    unit_scale: f64,
+    widths: Vector3<f64>,
+) -> bool {
+    let placed = nalgebra::Matrix3::from_row_slice(&[
+        rebased[0], rebased[1], rebased[2], rebased[4], rebased[5], rebased[6], rebased[8], rebased[9], rebased[10],
+    ]);
+    let Some(inverse) = placed.try_inverse() else { return false; };
+    let mut min = Vector3::repeat(f64::INFINITY);
+    let mut max = Vector3::repeat(f64::NEG_INFINITY);
+    let mut cpu_min = min;
+    let mut cpu_max = max;
+    let abs_inverse = inverse.abs();
+    for pt in std::iter::once(&profile.outer).chain(&profile.holes).flatten() {
+        for z in [0.0, depth] {
+            let src = Point3::new(pt.x, pt.y, z).cast::<f32>().cast::<f64>();
+            let transformed = local.transform_point(&src).cast::<f32>().cast::<f64>();
+            let item = match position {
+                Some(m) => m.transform_point(&transformed).cast::<f32>(),
+                None => transformed.cast::<f32>(),
+            };
+            let scaled = (item.coords * unit_scale as f32).cast::<f64>() / unit_scale;
+            let cpu = base_world.transform_point(&Point3::from(scaled)).coords;
+            cpu_min = cpu_min.inf(&cpu);
+            cpu_max = cpu_max.sup(&cpu);
+            let p = [(pt.x - cx) as f32, (pt.y - cy) as f32, z as f32];
+            let (gpu, radius) = placed_interval(rebased, p);
+            let delta = inverse * (gpu - cpu);
+            let uncertainty = abs_inverse * radius;
+            min = min.inf(&(delta - uncertainty));
+            max = max.sup(&(delta + uncertainty));
+        }
+    }
+    let cpu_frame_spread = abs_inverse * (cpu_max - cpu_min) * f32::EPSILON as f64;
+    within_volume_budget(max - min + cpu_frame_spread, widths)
+}
+
+fn placed_interval(affine: &[f64; 12], point: [f32; 3]) -> (Vector3<f64>, Vector3<f64>) {
+    let mut midpoint = Vector3::zeros();
+    let mut radius = Vector3::zeros();
+    for (axis, row) in affine.chunks_exact(4).enumerate() {
+        let hi = row[3] as f32 as f64;
+        let lo = (row[3] - hi) as f32 as f64;
+        let terms = [0, 1, 2].map(|i| row[i] as f32 as f64 * f64::from(point[i]));
+        // Allow rounding and contraction of the WGSL dot and low part. The
+        // high part is added last and the interval endpoints are then f32.
+        let err = (terms.iter().map(|v| v.abs()).sum::<f64>() + lo.abs()) * (4.0 * f32::EPSILON as f64);
+        let ideal = terms.iter().sum::<f64>() + lo + hi;
+        let min = (ideal - err) as f32 as f64;
+        let max = (ideal + err) as f32 as f64;
+        midpoint[axis] = (min + max) * 0.5;
+        radius[axis] = (max - min) * 0.5;
+    }
+    (midpoint, radius)
 }
 
 fn local_rounding_bound(

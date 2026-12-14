@@ -765,12 +765,16 @@ fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {
 
 #[test]
 fn safely_rounded_translated_rectangle_stays_on_gpu_12952() {
-    let profile = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)";
-    let (near, mesh) = extrusion_admission(profile, [0.; 2], 0., 1., 7., 0.);
-    let (translated, shifted) = extrusion_admission(profile, [0.; 2], 16_000., 1., 7., 16.);
-    assert!(near && translated);
-    let relative = crate::mesh_check::signed_volume(&shifted) / crate::mesh_check::signed_volume(&mesh);
-    assert!((relative - 1.).abs() < 0.00001);
+    for profile in [
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
+        "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
+    ] {
+        let (near, mesh) = extrusion_admission(profile, [0.; 2], 0., 1., 7., 0.);
+        let (translated, shifted) = extrusion_admission(profile, [0.; 2], 16_000., 1., 7., 16.);
+        assert!(near && translated, "{profile}");
+        let relative = crate::mesh_check::signed_volume(&shifted) / crate::mesh_check::signed_volume(&mesh);
+        assert!((relative - 1.).abs() < 0.00001);
+    }
 }
 
 #[test]

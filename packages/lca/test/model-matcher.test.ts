@@ -77,10 +77,21 @@ describe('modelMatcher', () => {
     expect(listed(negating[0]).filter((c) => c.startsWith('01.0'))).toEqual(['01.050']);
   });
 
-  it('asks for at most the shortlist size, so a widened list fits the output ceiling', async () => {
+  it('asks for at most topK, capped at the shortlist size, so a widened list fits the output ceiling', async () => {
     const calls: TransportCall<string>[] = [];
-    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) }).match({ name: 'Xyzzy' }, ds, 5);
-    expect(calls[0].system).toContain('Rank at most 15 entries.');
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) });
+    await matcher.match({ name: 'Xyzzy' }, ds, 5);
+    await matcher.match({ name: 'Xyzzy' }, ds, 30);
+    expect(calls[0].messages[0]).toMatch(/Rank at most 5 entries\.$/);
+    expect(calls[1].messages[0]).toMatch(/Rank at most 15 entries\.$/);
+  });
+
+  it('keeps a hint the negations emptied empty, not the whole edition', async () => {
+    const calls: TransportCall<string>[] = [];
+    // IfcRailing hints group 06 only; both of its entries are steel or zinc sheet.
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) });
+    expect(await matcher.match({ name: 'Xyzzy ohne Stahlprofil ohne Titanzinkblech', ifcType: 'IfcRailing' }, ds, 5)).toEqual([]);
+    expect(calls).toHaveLength(0);
   });
 
   it('spends no request for topK 0 and rejects a negative topK', async () => {
@@ -132,6 +143,6 @@ describe('modelMatcher', () => {
     const receipts: unknown[] = [];
     await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.9])), onReceipt: (r) => receipts.push(r) }).match({ name: 'Beton' }, ds, 5);
     expect(receipts).toHaveLength(1);
-    expect(receipts[0]).toMatchObject({ route: 'lca-match', model: 'm' });
+    expect(receipts[0]).toMatchObject({ route: 'lca-match', model: 'm', provenance: { promptVersion: 'lca-rerank.v2' } });
   });
 });

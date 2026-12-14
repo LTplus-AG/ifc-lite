@@ -42,7 +42,7 @@ export class ModelMatchError extends Error {
   }
 }
 
-/** Entries the lexical stage passes to the model, and the most it may rank. */
+/** Entries the lexical stage passes to the model, and the most candidates a match returns. */
 const SHORTLIST = 15;
 
 const SYSTEM = [
@@ -50,13 +50,12 @@ const SYSTEM = [
   'Given the authored material name, the IFC element type and a numbered list of KBOB entries, rank the entries from most to least physically plausible match.',
   'Authored names may be German, French, English or Dutch and may carry tool noise such as ids, prefixes or colour codes.',
   'Score each ranked entry 0-1 for how confident you are that it is the right inventory entry. Leave out entries that cannot be right.',
-  // Keeps a widened list of hundreds of entries under the output ceiling.
-  `Rank at most ${SHORTLIST} entries.`,
   // Spelled out for transports without structured output.
   'Answer with JSON only, no prose: {"ranking": [{"candidate": <entry number>, "score": <0-1>}]}.',
 ].join(' ');
 
-const PROMPT_VERSION = 'lca-rerank@1';
+// Receipts keep only [A-Za-z0-9._-]; bump it with SYSTEM, OUTPUT_SCHEMA or the prompt layout.
+const PROMPT_VERSION = 'lca-rerank.v2';
 
 const OUTPUT_SCHEMA = {
   name: 'kbob_ranking',
@@ -110,9 +109,10 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
   // or in the whole edition.
   const left = admissible(query.name, dataset);
   const inHinted = hintedGroups(query.ifcType);
-  const hinted = inHinted ? left.filter((m) => inHinted(m.code)) : [];
+  // A hint the negations emptied stays empty: not the whole edition.
+  const widened = inHinted ? left.filter((m) => inHinted(m.code)) : left;
   const codes = new Set(first.map((m) => m.code));
-  return [...first, ...(hinted.length > 0 ? hinted : left).filter((m) => !codes.has(m.code))];
+  return [...first, ...widened.filter((m) => !codes.has(m.code))];
 }
 
 function parseRanking(text: string, shortlist: readonly LcaMaterial[], materialName: string): MatchCandidate[] {
@@ -135,6 +135,7 @@ function parseRanking(text: string, shortlist: readonly LcaMaterial[], materialN
   return out.sort((a, b) => b.score - a.score);
 }
 
+/** Returns at most {@link SHORTLIST} (15) candidates a match, whatever `topK` asks. */
 export function modelMatcher(options: ModelMatcherOptions): Matcher {
   const { model, transport, budget, timeoutMs = 60_000, onReceipt } = options;
   return {
@@ -150,6 +151,9 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
         '',
         'KBOB entries:',
         ...candidates.map((m, i) => `${i + 1}. ${describe(m)}`),
+        '',
+        // Keeps a widened list of hundreds of entries under the output ceiling.
+        `Rank at most ${Math.min(topK, SHORTLIST)} entries.`,
       ].join('\n');
       const outcome = await runModelRequest(
         {

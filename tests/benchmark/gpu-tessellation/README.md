@@ -34,9 +34,9 @@ Main's viewer adopts flagged dispatches, so shader flags fail equivalence and
 retain their numeric value. Each descriptor span is also checked for usable
 geometry and outward winding before the product-wide comparison.
 
-`--corpus` requires each path in the checked-in 114-model inventory. Positional
-paths can select additional or individual IFC files. `--fixtures` uses the
-checked-in threshold file. For a corpus rollout gate,
+`--corpus` requires each path in the checked-in 114-model inventory. Pass IFC
+files or directories as positional arguments for a custom run. `--fixtures`
+uses the checked-in threshold file. For a corpus rollout gate,
 supply the same JSON shape with the classes to enforce and their minimum
 accepted counts and coverage percentages. Each selected class must have 100%
 equivalence among GPU-accepted products. Unselected classes remain visible with

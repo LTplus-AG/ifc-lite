@@ -128,42 +128,20 @@ import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
+import { wantsLocalStreaming } from './ingest/unboundedEligibility.js';
 import { whenSceneSettled } from '@/lib/scene-settled'; import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
 function hydrateMutations(): void {
   void ensureMutationAuthoringRuntime().catch((error: unknown) => console.warn('[useIfcLoader] mutation runtime:', error));
 }
-/**
- * The skip-tiny-cuts flag is no longer a hard constant: it is derived per-load
- * from the user's geometry-fidelity mode (`fast` vs `exact`, see
- * `resolveLoadTessellationTier` / store `geometryMode`). In `fast` mode the
- * on-screen load skips sub-10% detail boolean cuts (steel copes/notches, minor
- * recesses) for fast first paint on boolean-heavy models (#1286) and may auto-
- * lower tessellation density on heavy models; in `exact` mode every cut runs at
- * full density.
- *
- * IMPORTANT: in `fast` mode this is NOT display-only — the cached
- * `geometryResult.meshes` are what exports (GLB/IFC5/CSV) and in-viewer
- * measure/section read, so they reflect the preview too. That is intentional and
- * visible: the user picked `fast`. For full-fidelity exports/measurement they
- * switch to `exact` and reload (same flow as Merge Layers). The cache key folds
- * the derived flag + tier so a preview cache is never served where `exact` is
- * expected, and vice versa.
- */
+// Fast mode can skip small boolean cuts and lower tessellation (#1286).
+// Measurements and exports use that mesh too. Reload in exact mode for
+// full fidelity. Both flags belong in the cache key.
 
 /**
- * Where a {@link useIfcLoader.loadFile} call should land the model.
- *
- * `primary` is the historical single-model load: it resets all viewer state,
- * clears the model map, and streams progressively into the active slot.
- * `federated` is an additional model joining an existing federation — it does
- * NOT reset state, carries the pre-allocated `modelId`, and the shared RTC
- * origin picked by the federation gate. Both flow through the SAME geometry
- * pipeline + the SAME `finalizeModel`, so load-time behaviour can never again
- * diverge between the two (the cause of the model-diff "all geometry changed"
- * bug). The georef anchor + the user's saved georef edits are resolved inside
- * `finalizeModel` from the live store, exactly as the old federated path did.
- * Default is `primary`.
+ * A primary replaces the scene after admission. A federated addition uses its
+ * allocated model ID and shared RTC. Ordinary loads share finalizeModel for
+ * georeferencing and saved edits. Local streaming requires an exclusive scene.
  */
 export type LoadTarget =
   | { kind: 'primary'; modelId?: string }
@@ -344,7 +322,11 @@ export function useIfcLoader() {
     const totalStartTime = performance.now();
     const trace = loadTracer.startLoad(modelId, { journey: target.kind === 'federated' ? 'J4' : 'J1', modelKind: target.kind }, totalStartTime); // #6956
     publishLoadTrace(modelId, trace); // #6979: streaming upload, finalize, BVH and search spans land on this load
-    const earlyScout = beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
+    const streaming = wantsLocalStreaming({
+      file, primary: target.kind === 'primary', exact: geometryKernel.kind === 'exact',
+      merging: useViewerStore.getState().mergeLayers, overlays: !!options?.ifcxOverlays,
+    });
+    const earlyScout = streaming ? null : beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
     let firstAppendGeometryBatchMs: number | null = null, firstVisibleGeometryMs: number | null = null;
 
     // Records the tier the WASM tessellation path actually ran at, for the
@@ -729,6 +711,23 @@ export function useIfcLoader() {
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
         initializeModel();
       };
+      if (streaming) {
+        const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
+        if (isStale()) return;
+        if (!headIsZip(head) && detectFormat(head) === 'ifc') {
+          const { loadUnboundedIfc } = await import('./ingest/unboundedIfcLoad.js');
+          if (isStale()) return;
+          await loadUnboundedIfc({
+            file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError,
+            begin: () => beginLoad(true),
+            publish: () => {
+              activity.published = true; trace.finish({ loadPath: 'wasm' });
+              settleLoadUi(LOAD_COMPLETE);
+            },
+          });
+          return;
+        }
+      }
       // Try OPFS first. Replacing an open model shares the ordinary fallback's preflight decision.
       const opfsSizeEligible = (bytes: number) => bytes >= 4096 && bytes <= (isMeshOnlyCacheEnabled() ? CACHE_MESH_ONLY_MAX_SIZE : CACHE_MAX_SOURCE_SIZE);
       if (isOpfsCacheEnabled() && geometryKernel.kind === 'exact' && target.kind === 'primary' && !options?.ifcxOverlays && opfsSizeEligible(file.size)

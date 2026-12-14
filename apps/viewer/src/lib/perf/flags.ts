@@ -110,6 +110,15 @@ export const PERF_FLAGS = [
     bindings: { ...GEOMETRY_PERF_FLAG_BINDINGS.globalInstancing, posthogKey: 'perf-global-instancing' },
   },
   {
+    id: 'unbounded',
+    kind: 'ramp',
+    owner: '@louistrue',
+    removalCondition: 'Remove the opt-in once local STEP streaming below 2 GiB passes the field parity and memory checks in #13165.',
+    introducedAt: '2026-12-13',
+    default: false,
+    bindings: { urlParam: 'perf.unbounded', posthogKey: 'perf-unbounded' },
+  },
+  {
     id: 'outOfCore',
     kind: 'ramp',
     owner: '@louistrue',

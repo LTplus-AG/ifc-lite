@@ -42,12 +42,24 @@ describe('federatedIfcxActions', () => {
 
     assert.equal(outcome, 'loaded');
     assert.equal(capturedOverlays?.length, 1);
-    assert.equal(capturedOverlays?.[0]?.name, 'overlay.ifcx');
+    const captured = capturedOverlays?.[0];
+    assert.ok(captured);
+    assert.equal(captured.name, 'overlay.ifcx');
+    assert.equal(new TextDecoder().decode(captured.buffer), '{"data":[]}');
   });
 
   it('fails addIfcxOverlayFiles when no IFCX model is loaded', async () => {
     const overlay = new File(['{}'], 'overlay.ifcx', { type: 'application/json' });
-    const outcome = await addIfcxOverlayFiles(async () => {}, [overlay], { offerRetry: false });
+    let loadCalls = 0;
+    const outcome = await addIfcxOverlayFiles(
+      async () => {
+        loadCalls += 1;
+        assert.fail('loadFile must not be called when no IFCX base model is loaded');
+      },
+      [overlay],
+      { offerRetry: false },
+    );
     assert.equal(outcome, 'failed');
+    assert.equal(loadCalls, 0);
   });
 });

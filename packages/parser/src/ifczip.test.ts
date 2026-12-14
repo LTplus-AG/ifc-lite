@@ -195,6 +195,12 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/2 GiB or larger/);
   });
 
+  it('rejects a local file name whose length differs from its central entry', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    new DataView(zip.buffer).setUint16(26, 0xffff, true);
+    await expect(unwrapIfcZip(zip.buffer)).rejects.toThrow(/local file header does not match/);
+  });
+
   it('rejects central-directory extra fields over the 1 MiB budget', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const bytes = new Uint8Array(zip);

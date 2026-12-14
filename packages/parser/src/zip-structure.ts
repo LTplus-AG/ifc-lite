@@ -34,12 +34,13 @@ function findEndRecord(view: DataView): number {
 
 /**
  * Bound and validate the directory before JSZip creates an object per entry.
- * ZIP64 end-of-directory fields and multipart containers are rejected instead of letting
+ * ZIP64 end-of-directory fields are rejected instead of letting
  * sentinel fields bypass these limits; per-entry ZIP64 extras stay readable.
  */
 export function validateZipStructure(buffer: ArrayBuffer): void {
   const view = new DataView(buffer);
   const endRecord = findEndRecord(view);
+  // JSZip ignores the disk fields unless they hold ZIP64 sentinels.
   const disk = view.getUint16(endRecord + 4, true);
   const directoryDisk = view.getUint16(endRecord + 6, true);
   const entriesOnDisk = view.getUint16(endRecord + 8, true);
@@ -50,9 +51,6 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   if (disk === 0xffff || directoryDisk === 0xffff || entriesOnDisk === 0xffff || entryCount === 0xffff ||
       directoryBytes === 0xffffffff || directoryOffset === 0xffffffff) {
     throw invalidStructure('ZIP64 files are unsupported');
-  }
-  if (disk !== 0 || directoryDisk !== 0) {
-    throw invalidStructure('multipart ZIP files are unsupported');
   }
   if (entryCount > MAX_ARCHIVE_ENTRIES) {
     throw invalidStructure(`the central directory contains more than ${MAX_ARCHIVE_ENTRIES} entries`);
@@ -84,6 +82,14 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
       + view.getUint16(cursor + 32, true);
     if (next > directoryEnd) {
       throw invalidStructure('a central-directory entry exceeds the declared bounds');
+    }
+    // JSZip decodes each entry's LOCAL file name, and many central entries may
+    // share one local header; matching lengths keep that work within the
+    // already-bounded central directory.
+    const nameLength = view.getUint16(cursor + 28, true);
+    const local = view.getUint32(cursor + 42, true) + prepended;
+    if (local + 30 > view.byteLength || view.getUint16(local + 26, true) !== nameLength) {
+      throw invalidStructure('a local file header does not match its central-directory entry');
     }
     extraFieldBytes += view.getUint16(cursor + 30, true);
     if (extraFieldBytes > MAX_EXTRA_FIELD_BYTES) {

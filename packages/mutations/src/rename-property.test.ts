@@ -930,11 +930,24 @@ it('restores property order without rewriting unrelated owners during public und
   const before = [...rows.keys()];
   view.renameProperty([1], set('A'), set('C'));
   const writes = vi.spyOn(rows, 'set');
+  const mapWrites = vi.spyOn(Map.prototype, 'set');
+  const keyScans = vi.spyOn(rows, 'keys');
+  const entryScans = vi.spyOn(rows, 'entries');
+  const iterScans = vi.spyOn(rows, Symbol.iterator);
   try {
     undo(view);
+    expect(cooperativeOverlay(view).capture().propertyMutations).toBe(rows);
     expect(writes.mock.calls.length).toBeLessThan(10);
-    expect([...cooperativeOverlay(view).capture().propertyMutations.keys()]).toEqual(before);
-  } finally { writes.mockRestore(); }
+    expect(mapWrites.mock.calls.length).toBeLessThan(50);
+    expect(keyScans.mock.calls.length + entryScans.mock.calls.length + iterScans.mock.calls.length).toBe(0);
+  } finally {
+    writes.mockRestore();
+    mapWrites.mockRestore();
+    keyScans.mockRestore();
+    entryScans.mockRestore();
+    iterScans.mockRestore();
+  }
+  expect([...cooperativeOverlay(view).capture().propertyMutations.keys()]).toEqual(before);
 });
 
 it('keeps restored order across multiple undos, anchor deletion, append and inspection (#13362)', () => {

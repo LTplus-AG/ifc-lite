@@ -43,20 +43,20 @@ import {
 } from './gpuParametricQueue.js';
 
 describe('gpuParametricQueue', () => {
-  beforeEach((t) => {
-    const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-    const flag = Object.getOwnPropertyDescriptor(globalThis, '__IFC_LITE_GPU_TESSELLATION');
+  let nav: PropertyDescriptor | undefined;
+  let flag: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    flag = Object.getOwnPropertyDescriptor(globalThis, '__IFC_LITE_GPU_TESSELLATION');
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu: {} } });
     Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', { configurable: true, value: 1 });
-    t.after(() => {
-      if (nav) Object.defineProperty(globalThis, 'navigator', nav);
-      else Reflect.deleteProperty(globalThis, 'navigator');
-      if (flag) Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', flag);
-      else Reflect.deleteProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION');
-    });
   });
   afterEach(() => {
     discardGpuParametricBlobs();
+    if (nav) Object.defineProperty(globalThis, 'navigator', nav);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+    if (flag) Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', flag);
+    else Reflect.deleteProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION');
   });
 
   it('keeps the final recovered batch available for a second device loss (#13182)', () => {

@@ -9,7 +9,7 @@ import { dispatchColorBucket, type DispatchLimits } from './gpu-parametric-dispa
 import { destroyGpuDispatchHandle, filterCpuReplacedBuckets } from './gpu-parametric-fallback.js';
 
 type GpuModule = typeof import('@ifc-lite/renderer/gpu-tessellation');
-type Tessellator = InstanceType<GpuModule['GpuTessellator']>;
+type Tessellator = Parameters<typeof dispatchColorBucket>[2] & Pick<InstanceType<GpuModule['GpuTessellator']>, 'retainSpans'>;
 type Bucket = ReturnType<GpuModule['decodeGpuParametricBlob']>[number];
 type Batch = ReturnType<GpuModule['createGpuTessellatedBatchedMesh']>;
 

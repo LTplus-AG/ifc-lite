@@ -16,6 +16,7 @@ import {
   replayRetainedGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { deferred, type Deferred } from '@/test/race';
 import { subscribeGpuParametricDrain, type GpuParametricDrainParams } from './useGpuParametricDrain.js';
 
 const MODEL = 'joined';
@@ -129,15 +130,19 @@ END-ISO-10303-21;`);
     cameraFittedRef: { current: true }, cameraSnapshotRef: { current: null },
     geometryBoundsRef: { current: BOX }, lastFitPolicyKindRef: { current: null },
   };
-  const inputs: { ids: number[]; flags: ReturnType<typeof Promise.withResolvers<Uint32Array>>; vertices: GPUBuffer }[] = [];
+  const inputs: { ids: number[]; flags: Deferred<Uint32Array>; vertices: GPUBuffer }[] = [];
   t.mock.method(tess, 'dispatchParametricExtrusions', (...[packed, options]: Parameters<typeof tess.dispatchParametricExtrusions>) => {
     assert.equal(options?.readFallbackFlags, true);
     const vertices = buffer(packed.totalVertices * 28, 36);
     const indices = buffer(packed.totalIndices * 4, 28);
-    const flags = Promise.withResolvers<Uint32Array>();
+    const flags = deferred<Uint32Array>();
     inputs.push({ ids: packed.spans.map((span) => span.entityId), flags, vertices });
     return {
-      result: { ...packed, vertexBuffer: vertices, indexBuffer: indices, gpuTimeMs: null, destroy() {} },
+      result: {
+        vertexBuffer: vertices, indexBuffer: indices, vertexCount: packed.totalVertices, indexCount: packed.totalIndices,
+        spans: packed.spans, fallbackIndices: packed.fallbackIndices, gpuTimeMs: null,
+        destroy() { vertices.destroy(); indices.destroy(); },
+      },
       fallbackBuffer: buffer(packed.count * 4, 4), fallbackFlags: flags.promise,
       gpuTimePromise: Promise.resolve(null), ready: Promise.resolve(null),
     };

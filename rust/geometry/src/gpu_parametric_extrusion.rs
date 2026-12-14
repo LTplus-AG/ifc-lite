@@ -5,7 +5,9 @@
 use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
+use crate::processors::extrusion::plan::ExtrusionPlan;
 use crate::profile::Profile2D;
+use crate::router::processing::SourceHygiene;
 use crate::{coord_is_large, GeometryRouter};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
@@ -53,6 +55,19 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
     same_ring(&cpu.outer, &gpu.outer)
         && cpu_holes.clone().count() == gpu.holes.len()
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
+}
+
+/// Whether the CPU mesh of this extrusion stays closed after source hygiene.
+///
+/// GPU sanitizing drops nearly collinear ring vertices that the CPU keeps on
+/// its side walls. Its ear-clipped cap can then carry a sliver at such a
+/// vertex, which source hygiene removes, leaving three open CPU edges where the
+/// GPU mesh is closed. Callers ask only when sanitizing changed a ring.
+pub(super) fn cpu_extrusion_closes(plan: &ExtrusionPlan, router: &GeometryRouter) -> bool {
+    plan.evaluate().is_ok_and(|mut mesh| {
+        SourceHygiene::Watertight.for_router(router).apply(&mut mesh);
+        crate::exact_topology::strict_closed_mesh(&mesh)
+    })
 }
 
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.

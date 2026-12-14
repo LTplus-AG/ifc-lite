@@ -787,3 +787,74 @@ fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
         assert!(near_zero > 1e-6, "fixture must reproduce the CPU's uniform shift");
     }
 }
+
+/// A product from `ISSUE_098` with one or two extruded wall solids. `points`
+/// lists the outer ring; the second solid, when present, is a separate box.
+fn wall_admission(points: &[[f64; 2]], second_solid: bool) -> (bool, crate::Mesh) {
+    use std::fmt::Write;
+    let (mut defs, mut refs) = (String::new(), String::new());
+    for (i, [x, y]) in points.iter().enumerate() {
+        writeln!(defs, "#{}=IFCCARTESIANPOINT(({x:?},{y:?}));", 100 + i).unwrap();
+        write!(refs, "#{},", 100 + i).unwrap();
+    }
+    let items = if second_solid { "#11,#16" } else { "#11" };
+    let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCDIRECTION((0.,0.,1.));
+{defs}#9=IFCPOLYLINE(({refs}#100));
+#10=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#9);
+#11=IFCEXTRUDEDAREASOLID(#10,#2,#4,3.3);
+#14=IFCCARTESIANPOINT((0.,0.,3.3));
+#15=IFCAXIS2PLACEMENT3D(#14,$,$);
+#16=IFCEXTRUDEDAREASOLID(#17,#15,#4,0.5);
+#17=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.5);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',({items}));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#18=IFCWALL('0001',$,'Wall',$,$,#3,#13,$,$);
+ENDSEC;
+END-ISO-10303-21;");
+    let router = GeometryRouter::new();
+    let mut decoder = EntityDecoder::new(&ifc);
+    let wall = decoder.decode_by_id(18).unwrap();
+    let mut writer = GpuParametricWriter::new();
+    let accepted = router.try_extract_gpu_parametric_element(
+        &wall, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
+    );
+    assert_eq!(writer.item_count(), usize::from(accepted), "a refusal writes no record");
+    (accepted, router.process_element(&wall, &mut decoder).unwrap())
+}
+
+// `ISSUE_098` #927056: the top edge repeats nearly collinear vertices that GPU
+// sanitizing removes. The CPU sides keep them, so its cap must too.
+const WALL_098: [[f64; 2]; 10] = [
+    [3.13138904793335, -0.275000000000013], [3.16689211309, -0.219727010271848],
+    [3.46413362287061, 0.243033792053013], [3.48466622603057, 0.274999999999994],
+    [2.70024359697616, 0.274999999999993], [2.70000000000005, 0.274999999999992],
+    [2.40000000000005, 0.274999999999992], [0.30000000000002, 0.274999999999993],
+    [0., 0.274999999999993], [0., -0.275000000000013],
+];
+
+#[test]
+fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
+    let (accepted, cpu) = wall_admission(&WALL_098, false);
+    assert!(!crate::exact_topology::strict_closed_mesh(&cpu), "the test must reproduce the open CPU cap");
+    assert!(!accepted);
+    // Without the vertex the CPU cap skips, both paths close and the GPU keeps it.
+    let kept: Vec<[f64; 2]> = WALL_098.iter().copied().filter(|p| p[0] != 2.70024359697616).collect();
+    let (accepted, cpu) = wall_admission(&kept, false);
+    assert!(crate::exact_topology::strict_closed_mesh(&cpu));
+    assert!(accepted);
+}
+
+#[test]
+fn a_product_with_several_solids_stays_on_cpu() {
+    let square = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    assert!(wall_admission(&square, false).0);
+    assert!(!wall_admission(&square, true).0);
+}

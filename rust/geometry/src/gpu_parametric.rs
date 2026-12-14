@@ -33,7 +33,7 @@ use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
+    cpu_extrusion_closes, same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
 };
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
@@ -122,9 +122,13 @@ fn emit_extrusion(
         // contour still survives rebasing and rounding in the arbitrary tier.
     }
     let proc = ExtrudedAreaSolidProcessor::new(router.schema().clone());
-    let Ok(ExtrusionPlan::Regions { regions, direction, depth, position, .. }) = proc.lower(item, decoder, quality) else {
+    let Ok(plan) = proc.lower(item, decoder, quality) else {
         return false;
     };
+    let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = &plan else {
+        return false;
+    };
+    let (direction, depth, mut cpu_closes) = (*direction, *depth, None);
     if regions.is_empty() || !is_f32_pos(depth) {
         return false;
     }
@@ -132,10 +136,13 @@ fn emit_extrusion(
     let item = apply_extrusion_position(position.as_ref(), &local);
     let placed = mat4_mul(base_world, &item);
     let aff = mat4_to_affine3x4(&placed);
-    for region in &regions {
+    for region in regions {
         let Some((_, ob, sanitized)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
+        if !same_sampled_contours(region, &sanitized) && !*cpu_closes.get_or_insert_with(|| cpu_extrusion_closes(&plan, router)) {
+            return false;
+        }
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
         let Some(([width, height], clearance)) = profile_widths(&sanitized, cx, cy) else {
             return false;
@@ -322,7 +329,15 @@ impl GeometryRouter {
                 }
             }
         }
-        writer.checkpoint().1 > cp.1
+        // Touching solids of one product weld into shared edges whose count
+        // depends on each path's own cap triangulation. One record per product
+        // keeps the CPU and GPU closure identical, so a product with several
+        // solid records or profile regions stays on the CPU.
+        if writer.checkpoint().1 != cp.1 + 1 {
+            writer.rollback(cp);
+            return false;
+        }
+        true
     }
 }
 

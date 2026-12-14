@@ -21,11 +21,12 @@
  * other zone box (and this one outside of edit mode) is decorative only.
  */
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
 import { useZoneAssignmentSync } from '@/hooks/useZoneAssignmentSync';
-import { zoneColorForIndex, zoneWorldCorners, type Zone } from '@/lib/zones';
+import { zoneColorForIndex, zoneColorToCss, zoneWorldCorners, type Zone } from '@/lib/zones';
+import { overlayColor } from '@/lib/viewport-ui/overlay-theme';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { computeZoneDragPatch, type DragKind, type DragState, type Vec2, type Vec3 } from './zoneDrag';
 
@@ -47,10 +48,6 @@ function hullEdges(cornerCount: number): Array<readonly [number, number]> {
     edges.push([i, next], [n + i, n + next], [i, n + i]);
   }
   return edges;
-}
-
-function rgbToCss([r, g, b]: readonly [number, number, number], alpha: number): string {
-  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
 }
 
 /** One rendered box: projected corner screen positions + the zone/colour it
@@ -153,9 +150,10 @@ export function ZoneLabel({ text }: { text: string }) {
         width={width}
         height={LABEL_HEIGHT}
         rx={4}
-        fill="rgba(15, 23, 42, 0.85)"
+        className="fill-scrim"
+        fillOpacity={0.85}
       />
-      <text ref={textRef} x={-2 + LABEL_PAD_X} y={-1} fontSize={LABEL_FONT_SIZE} fill="#fff">
+      <text ref={textRef} x={-2 + LABEL_PAD_X} y={-1} fontSize={LABEL_FONT_SIZE} className="fill-scrim-foreground">
         {text}
       </text>
     </>
@@ -169,25 +167,15 @@ export function ZoneOverlay() {
   const projectToScreen = useViewerStore((s) => s.cameraCallbacks.projectToScreen);
 
   const anyVisible = zoneSets.some((zs) => zs.visible && zs.zones.length > 0);
-  // The returned frame tick MUST participate in the projection memo below:
-  // `projectToScreen` is a stable callback, so without the tick an orbit/pan/
-  // zoom re-render would reuse the memoized screen coordinates and the boxes
-  // would visibly detach from the model (PR #1869 review, P1). Sourced from
-  // the shared `SceneProjector`'s dirty tick, not a private rAF poll.
-  const frameTick = useProjectorTick(anyVisible);
+  // Sourced from the shared `SceneProjector`'s dirty tick so camera motion
+  // re-renders and re-projects world corners against `projectToScreen`.
+  void useProjectorTick(anyVisible);
 
   const dragRef = useRef<DragState | null>(null);
 
-  const projected = useMemo(() => {
-    if (!projectToScreen || !anyVisible) return [];
-    return projectZones(projectToScreen as Project, zoneSets);
-    // frameTick is the
-    // camera-motion signal: it isn't read inside, but a new tick means the
-    // same world corners project to new screen positions.
-  }, [zoneSets, projectToScreen, anyVisible, frameTick]);
-
   if (!anyVisible || !projectToScreen) return null;
   const project = projectToScreen as Project;
+  const projected = projectZones(project, zoneSets);
 
   const editingEntry = editingZone
     ? projected.find((p) => p.setId === editingZone.setId && p.zone.id === editingZone.zoneId)
@@ -253,11 +241,11 @@ export function ZoneOverlay() {
   };
 
   return (
-    <svg className="absolute inset-0 pointer-events-none z-20" style={{ overflow: 'visible' }}>
+    <svg className="absolute inset-0 pointer-events-none z-(--z-hud)" style={{ overflow: 'visible' }}>
       {projected.map((entry) => {
         const isEditing = editingZone?.setId === entry.setId && editingZone.zoneId === entry.zone.id;
-        const stroke = rgbToCss(entry.color, isEditing ? 1 : 0.85);
-        const fill = rgbToCss(entry.color, isEditing ? 0.18 : 0.1);
+        const stroke = zoneColorToCss(entry.color, isEditing ? 1 : 0.85);
+        const fill = zoneColorToCss(entry.color, isEditing ? 0.18 : 0.1);
         const topFace = entry.corners.slice(entry.corners.length / 2)
           .map((p) => `${p.x},${p.y}`).join(' ');
         return (
@@ -295,7 +283,7 @@ export function ZoneOverlay() {
           {
             key: 'move-x',
             world: { x: center.x + localX.x * (zone.size[0] / 2 + 0.6), y: center.y, z: center.z + localX.z * (zone.size[0] / 2 + 0.6) },
-            color: '#ef4444',
+            color: overlayColor('axis-x'),
             op: { kind: 'move' },
             probeOrigin: center,
             probeDir: localX,
@@ -303,7 +291,7 @@ export function ZoneOverlay() {
           {
             key: 'move-z',
             world: { x: center.x + localZ.x * (zone.size[2] / 2 + 0.6), y: center.y, z: center.z + localZ.z * (zone.size[2] / 2 + 0.6) },
-            color: '#3b82f6',
+            color: overlayColor('axis-z'),
             op: { kind: 'move' },
             probeOrigin: center,
             probeDir: localZ,
@@ -311,7 +299,7 @@ export function ZoneOverlay() {
           {
             key: 'move-y',
             world: { x: center.x, y: center.y + zone.size[1] / 2 + 0.6, z: center.z },
-            color: '#10b981',
+            color: overlayColor('axis-y'),
             op: { kind: 'move' },
             probeOrigin: center,
             probeDir: worldY,
@@ -319,7 +307,7 @@ export function ZoneOverlay() {
           {
             key: 'resize-x',
             world: { x: center.x + localX.x * (zone.size[0] / 2), y: center.y, z: center.z + localX.z * (zone.size[0] / 2) },
-            color: '#fca5a5',
+            color: `color-mix(in srgb, ${overlayColor('axis-x')} 55%, ${overlayColor('overlay-halo')})`,
             op: { kind: 'resize', axis: 'x' },
             probeOrigin: center,
             probeDir: localX,
@@ -327,7 +315,7 @@ export function ZoneOverlay() {
           {
             key: 'resize-z',
             world: { x: center.x + localZ.x * (zone.size[2] / 2), y: center.y, z: center.z + localZ.z * (zone.size[2] / 2) },
-            color: '#93c5fd',
+            color: `color-mix(in srgb, ${overlayColor('axis-z')} 55%, ${overlayColor('overlay-halo')})`,
             op: { kind: 'resize', axis: 'z' },
             probeOrigin: center,
             probeDir: localZ,
@@ -335,7 +323,7 @@ export function ZoneOverlay() {
           {
             key: 'resize-y',
             world: { x: center.x, y: center.y + zone.size[1] / 2, z: center.z },
-            color: '#6ee7b7',
+            color: `color-mix(in srgb, ${overlayColor('axis-y')} 55%, ${overlayColor('overlay-halo')})`,
             op: { kind: 'resize', axis: 'y' },
             probeOrigin: center,
             probeDir: worldY,
@@ -347,7 +335,7 @@ export function ZoneOverlay() {
               y: center.y,
               z: center.z + localX.z * (zone.size[0] / 2 + 1.2),
             },
-            color: '#facc15',
+            color: overlayColor('status-warn'),
             op: { kind: 'rotate' },
             probeOrigin: center,
             probeDir: { x: -localX.z, y: 0, z: localX.x }, // tangent direction at the handle
@@ -366,7 +354,7 @@ export function ZoneOverlay() {
                   cy={screen.y}
                   r={HANDLE_HIT_RADIUS}
                   fill={h.color}
-                  stroke="#18181b"
+                  className="stroke-overlay-halo"
                   strokeWidth={1.5}
                   style={{ cursor: h.op.kind === 'rotate' ? 'grab' : 'move' }}
                   onPointerDown={(e) => startDrag(e, gizmoEntry, h.op, h.probeOrigin, h.probeDir)}

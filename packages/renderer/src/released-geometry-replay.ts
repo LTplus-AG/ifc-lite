@@ -27,34 +27,27 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import { requireSceneReplayHost, sceneReplayEpoch, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
+import { sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
 /** Per scene, the tail of its replay passes: the next one opens only after this settles. */
 const passes = new WeakMap<object, Promise<void>>();
 
-/**
- * What one replay owns: its fragments, and its bounds staged until it commits. The scene's replay
- * state is resolved on the first `record` (where the former cast first touched it), so nothing is
- * read before the cancellation and supersession checks; until then commit and roll-back have
- * nothing to act on. The epoch is read off the scene itself (`undefined` when it has none).
- */
+/** What one replay owns: its fragments, and its bounds staged until it commits. The epoch is read off the scene itself (`undefined` when it has none). */
 class ReplayTransaction {
   private readonly fragments = new Set<BatchedFragment>();
   private readonly boxes = new Map<number, BoundingBox>();
   private readonly groups = new Map<number, Map<number, BoundingBox>>();
-  readonly epoch: unknown;
-  private host: SceneReplayHost | undefined;
-  constructor(private readonly scene: object, epoch: unknown) { this.epoch = epoch; }
+  private readonly host: SceneReplayHost;
+  constructor(private readonly scene: object, readonly epoch: unknown) { this.host = sceneReplayHost(scene); }
 
   /** The scene's replay epoch now (an adapter without one reads `undefined`, so it never reads as moved). */
   currentEpoch(): unknown { return sceneReplayEpoch(this.scene); }
 
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
-    const host = this.host ??= requireSceneReplayHost(this.scene);
-    const translations = host.modelTranslations;
+    const { host } = this, translations = host.modelTranslations;
     const before = new Set(host.streamingFragments), boxes = host.boundingBoxes, groups = translations.releasedEntities;
     host.boundingBoxes = this.boxes; translations.releasedEntities = this.groups;
     try { append(); } finally {
@@ -66,7 +59,7 @@ class ReplayTransaction {
   /** Complete: union the staged bounds into the scene's (nothing after a clear() or recovery reset). */
   commit(): void {
     const { host } = this;
-    if (this.currentEpoch() === this.epoch && host) {
+    if (this.currentEpoch() === this.epoch) {
       for (const [id, box] of this.boxes) { const prior = host.boundingBoxes.get(id); host.boundingBoxes.set(id, prior ? unionBox(prior, box) : box); }
       for (const [id, staged] of this.groups) {
         const current = host.modelTranslations.releasedEntities.get(id) ?? new Map<number, BoundingBox>();
@@ -80,7 +73,6 @@ class ReplayTransaction {
   /** Not complete: destroy its fragments still in the scene and drop its staged bounds; idempotent. */
   rollBack(): void {
     const { host } = this;
-    if (!host) return; // nothing was recorded, so it owns no fragment
     const gone = new Set([...this.fragments].filter((f) => host.batchedMeshes.includes(f) || host.streamingFragments.includes(f)));
     for (const fragment of gone) destroyGpuResources(fragment);
     if (gone.size > 0) {

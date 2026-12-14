@@ -411,6 +411,23 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.deepEqual(result, { status: 'cancelled', batches: 0, meshes: 0 });
   });
 
+  it('reads and writes the scene\'s replay state exactly as the cast did: same accesses, same order, same count', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(47)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const watched = new Set(['streamingFragments', 'batchedMeshes', 'boundingBoxes', 'modelTranslations', 'replayEpoch']);
+    const log: string[] = [];
+    const logged = new Proxy(real, {
+      get: (target, key, receiver) => { if (typeof key === 'string' && watched.has(key)) log.push(`get ${key}`); return Reflect.get(target, key, receiver); },
+      set: (target, key, value, receiver) => { if (typeof key === 'string' && watched.has(key)) log.push(`set ${key}`); return Reflect.set(target, key, value, receiver); },
+    });
+    const result = await replayReleasedGeometry(adapterRenderer(logged, h.device, h.pipeline), meshBatches([triangleMesh(48)], [triangleMesh(49)]));
+    assert.deepEqual(result, { status: 'complete', batches: 2, meshes: 2 });
+    assert.deepEqual(log, READ_LOG_ON_MAIN);
+  });
+
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
     const { scene, calls } = streamingAdapter();
@@ -421,3 +438,21 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.equal(calls.includes('append'), false);
   });
 });
+
+/** The scene accesses origin/main's cast-based replay makes for the two-batch replay above. */
+const READ_LOG_ON_MAIN: readonly string[] = [
+  'get replayEpoch', 'get replayEpoch', 'get replayEpoch', 'get modelTranslations',
+  'get streamingFragments', 'get boundingBoxes', 'set boundingBoxes', 'get modelTranslations',
+  'get modelTranslations', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
+  'get modelTranslations', 'get modelTranslations', 'get batchedMeshes', 'get streamingFragments',
+  'get boundingBoxes', 'get modelTranslations', 'set boundingBoxes', 'get streamingFragments',
+  'get replayEpoch', 'get modelTranslations', 'get streamingFragments', 'get boundingBoxes',
+  'set boundingBoxes', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
+  'get modelTranslations', 'get modelTranslations', 'get modelTranslations', 'get modelTranslations',
+  'get batchedMeshes', 'get streamingFragments', 'get boundingBoxes', 'get modelTranslations',
+  'set boundingBoxes', 'get streamingFragments', 'get replayEpoch', 'get replayEpoch',
+  'get modelTranslations', 'get streamingFragments', 'get modelTranslations', 'set streamingFragments',
+  'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',
+  'get boundingBoxes', 'get boundingBoxes', 'get modelTranslations', 'get modelTranslations',
+  'get modelTranslations', 'get modelTranslations',
+];

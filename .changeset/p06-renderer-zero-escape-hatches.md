@@ -2,4 +2,4 @@
 "@ifc-lite/renderer": patch
 ---
 
-Eliminate the remaining 4 production `as unknown as` casts in `packages/renderer` via a structural replay-host type guard and a generic `scoped<T>` Gaussian helper. `replayReleasedGeometry` outcomes are unchanged, including for transparent proxies, scenes from another loaded copy of the package, and custom `SceneContents` adapters.
+Eliminate the remaining 4 production `as unknown as` casts in `packages/renderer` via a read-through replay-state view (each access one plain property read or write on the scene, in the same order and number as before) and a generic `scoped<T>` Gaussian helper. `replayReleasedGeometry` outcomes are unchanged, including for transparent proxies, scenes from another loaded copy of the package, and custom `SceneContents` adapters.

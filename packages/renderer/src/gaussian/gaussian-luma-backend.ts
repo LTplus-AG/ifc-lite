@@ -80,13 +80,7 @@ class LumaGaussianScene implements GaussianBackendScene {
     const scoped = <T>(work: () => T): T => {
       this.raw.pushErrorScope('out-of-memory');
       this.raw.pushErrorScope('validation');
-      let failed = false;
-      let thrown: unknown;
-      let result!: T;
-      try { result = work(); } catch (error) { failed = true; thrown = error; }
-      scopes.push(this.raw.popErrorScope(), this.raw.popErrorScope());
-      if (failed) throw thrown;
-      return result;
+      try { return work(); } finally { scopes.push(this.raw.popErrorScope(), this.raw.popErrorScope()); }
     };
     let data: GPUSplatData | null = null;
     try {
@@ -134,18 +128,17 @@ class LumaGaussianScene implements GaussianBackendScene {
       if (error instanceof GaussianSplatError) throw error;
       throw new GaussianSplatError('resource-limit', `Gaussian upload failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const next = data;
-    this.interval?.setProps({ data: next });
+    this.interval?.setProps({ data });
     if (this.renderer) {
-      this.renderer.setProps({ data: next });
+      this.renderer.setProps({ data });
     } else {
       this.renderer = new SplatRenderer(this.device, {
-        data: next, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
+        data, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
         toneMapping: 'none', sortMode: 'global', sortMetric: SORT_METRIC, semanticFilter: this.filter,
       });
     }
     this.data?.destroy();
-    this.data = next;
+    this.data = data;
   }
 
   setFilter(include: ReadonlySet<number>, predicate: GaussianRowFilter | null): void {

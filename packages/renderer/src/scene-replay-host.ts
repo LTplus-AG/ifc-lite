@@ -6,38 +6,64 @@
  * Typed view of the scene state `replayReleasedGeometry` (#10264) works on, without `as unknown as`.
  *
  * `SceneContents` (what `renderer.getScene()` publishes) stays free of the internal fragment arrays
- * and bounds maps. Replay reads them structurally from the scene object itself, exactly as the
- * former cast did: there is no registry, so a real `Scene` from another loaded copy of this package,
- * or a transparent `Proxy` or forwarding facade over one, still qualifies. A custom adapter that
- * lacks them fails only where the cast would have failed: on its first recorded batch.
+ * and bounds maps. Replay reaches them through `sceneReplayHost(scene)`: every access is exactly
+ * one plain property read (or write) on the scene object itself, checked as it is read, so replay
+ * makes the reads the former cast made, in the same order and number. There is no registry and no
+ * `in` check, so a real `Scene` from another loaded copy of this package, or a transparent `Proxy`
+ * or forwarding facade over one, still qualifies; a custom adapter that lacks a field fails with a
+ * `TypeError` where the cast would have failed: on the read of that field.
  */
 
-import type { destroyGpuResources } from './scene-geometry.js';
+import type { Scene } from './scene.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
-export type BatchedFragment = Parameters<typeof destroyGpuResources>[0];
+export type BatchedFragment = Scene['batchedMeshes'][number];
+type EntityBounds = Map<number, Map<number, BoundingBox>>;
 
-/** Internal fragment lists and released-entity bounds owned by `Scene` (its replay epoch is read on its own: `sceneReplayEpoch`). */
-export interface SceneReplayHost {
-  streamingFragments: BatchedFragment[];
-  batchedMeshes: BatchedFragment[];
-  boundingBoxes: Map<number, BoundingBox>;
-  modelTranslations: { releasedEntities: Map<number, Map<number, BoundingBox>> };
+/** `Scene`'s fragment lists and released-entity bounds (its replay epoch is read on its own: `sceneReplayEpoch`). */
+export interface SceneReplayHost extends Pick<Scene, 'streamingFragments' | 'batchedMeshes' | 'boundingBoxes'> {
+  readonly modelTranslations: { releasedEntities: EntityBounds };
 }
 
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+const isFragments = (value: unknown): value is BatchedFragment[] => Array.isArray(value);
+const isBounds = (value: unknown): value is Map<number, BoundingBox> => isObject(value);
+const isEntityBounds = (value: unknown): value is EntityBounds => isObject(value);
 
-/**
- * Whether `scene` carries `Scene`'s replay state. Checked through plain reads of the object itself
- * (one `get` per field, never `in`), the same access the former cast made, so a transparent
- * `Proxy`, a forwarding facade or a scene from another package copy all qualify.
- */
-export function isSceneReplayHost<T extends object>(scene: T): scene is T & SceneReplayHost {
-  if (!Array.isArray(Reflect.get(scene, 'streamingFragments'))) return false;
-  if (!Array.isArray(Reflect.get(scene, 'batchedMeshes'))) return false;
-  if (!isObject(Reflect.get(scene, 'boundingBoxes'))) return false;
-  const translations: unknown = Reflect.get(scene, 'modelTranslations');
-  return isObject(translations) && isObject(Reflect.get(translations, 'releasedEntities'));
+/** One plain read of `key` off `target`, checked; a `TypeError` where the cast's access would have failed or mistyped. */
+function read<T>(target: unknown, key: string, valid: (value: unknown) => value is T): T {
+  if (!isObject(target)) throw new TypeError(`replayReleasedGeometry: cannot read '${key}' of the scene's replay state`);
+  const value: unknown = Reflect.get(target, key);
+  if (valid(value)) return value;
+  throw new TypeError(`replayReleasedGeometry: the scene has no released-geometry replay state ('${key}')`);
+}
+
+/** One plain write of `key` on `target`, throwing as a strict-mode assignment does when it is refused. */
+function write(target: unknown, key: string, value: unknown): void {
+  if (!isObject(target) || !Reflect.set(target, key, value)) throw new TypeError(`replayReleasedGeometry: cannot assign '${key}' of the scene's replay state`);
+}
+
+class TranslationsView {
+  constructor(private readonly target: unknown) {}
+  get releasedEntities(): EntityBounds { return read(this.target, 'releasedEntities', isEntityBounds); }
+  set releasedEntities(value: EntityBounds) { write(this.target, 'releasedEntities', value); }
+}
+
+class SceneReplayView implements SceneReplayHost {
+  constructor(private readonly scene: object) {}
+  get streamingFragments(): BatchedFragment[] { return read(this.scene, 'streamingFragments', isFragments); }
+  set streamingFragments(value: BatchedFragment[]) { write(this.scene, 'streamingFragments', value); }
+  get batchedMeshes(): BatchedFragment[] { return read(this.scene, 'batchedMeshes', isFragments); }
+  set batchedMeshes(value: BatchedFragment[]) { write(this.scene, 'batchedMeshes', value); }
+  get boundingBoxes(): Map<number, BoundingBox> { return read(this.scene, 'boundingBoxes', isBounds); }
+  set boundingBoxes(value: Map<number, BoundingBox>) { write(this.scene, 'boundingBoxes', value); }
+  /** One read of `modelTranslations`; its `releasedEntities` is read (and checked) only when accessed, as the cast did. */
+  get modelTranslations(): TranslationsView { return new TranslationsView(Reflect.get(this.scene, 'modelTranslations')); }
+}
+
+/** The scene's replay state as a view: building it reads nothing, each access reads the scene once. */
+export function sceneReplayHost(scene: object): SceneReplayHost {
+  return new SceneReplayView(scene);
 }
 
 /**
@@ -46,12 +72,5 @@ export function isSceneReplayHost<T extends object>(scene: T): scene is T & Scen
  * it for identity, whether or not the scene carries the rest of the replay state.
  */
 export function sceneReplayEpoch(scene: object): unknown {
-  const epoch: unknown = Reflect.get(scene, 'replayEpoch');
-  return epoch;
-}
-
-/** The scene's replay state, or a `TypeError` for a scene without it (a custom `SceneContents` adapter). */
-export function requireSceneReplayHost<T extends object>(scene: T): T & SceneReplayHost {
-  if (isSceneReplayHost(scene)) return scene;
-  throw new TypeError('replayReleasedGeometry: the scene has no released-geometry replay state');
+  return Reflect.get(scene, 'replayEpoch');
 }

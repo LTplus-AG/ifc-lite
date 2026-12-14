@@ -318,8 +318,7 @@ function findDataMarkerInWindow(text: string, limit: number): number {
   return -1;
 }
 
-function findDataMarkerPastWindow(text: string): number {
-  const limit = Math.min(text.length, MAX_HEADER_WALK_BYTES);
+function findDataMarkerPastWindow(text: string, limit: number): number {
   let at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   let opened = false;
   for (;;) {
@@ -351,14 +350,48 @@ function findDataMarkerPastWindow(text: string): number {
   }
 }
 
+/** Map a UTF-8 byte cap to the largest fitting UTF-16 prefix (linear, bounded by `maxBytes`). */
+function utf8ByteLimit(
+  text: string,
+  maxBytes: number,
+  startOffset = 0,
+  startBytes = 0,
+): { limit: number; bytes: number; truncated: boolean } {
+  const len = text.length;
+  if (startBytes + (len - startOffset) * 3 <= maxBytes) {
+    return { limit: len, bytes: startBytes, truncated: false };
+  }
+  let bytes = startBytes;
+  let i = startOffset;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    let step = 1;
+    let width = 3;
+    if (c <= 0x7f) width = 1;
+    else if (c <= 0x7ff) width = 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { step = 2; width = 4; }
+    }
+    if (bytes + width > maxBytes) return { limit: i, bytes, truncated: true };
+    bytes += width;
+    i += step;
+  }
+  return { limit: len, bytes, truncated: false };
+}
+
 /**
  * Locate the offset immediately after the first `DATA;` or ed.3 `DATA(...);`
  * marker, matching Rust `data_section_start` (`scanner_header.rs`). Returns -1
  * when no marker is found.
  */
 export function findDataSectionStart(text: string): number {
-  const inWindow = findDataMarkerInWindow(text, Math.min(text.length, MAX_HEADER_BYTES));
+  const window = utf8ByteLimit(text, MAX_HEADER_BYTES);
+  const inWindow = findDataMarkerInWindow(text, window.limit);
   if (inWindow >= 0) return inWindow;
-  if (text.length > MAX_HEADER_BYTES) return findDataMarkerPastWindow(text);
+  if (window.truncated) {
+    const walk = utf8ByteLimit(text, MAX_HEADER_WALK_BYTES, window.limit, window.bytes);
+    return findDataMarkerPastWindow(text, walk.limit);
+  }
   return -1;
 }

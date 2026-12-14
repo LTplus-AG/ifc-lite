@@ -3557,3 +3557,112 @@ test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers afte
   ].join('\n');
   expectUnmatchedRefusal('joined exchange file with second header after END-ISO-10303-21', joinedExchangeFile, "FILE_DESCRIPTION(('second'),'2;1');");
 });
+
+test('findDataSectionStart applies header byte caps in UTF-8 bytes to match Rust data_section_start (#13370)', () => {
+  const expectUnmatchedRefusal = (label: string, source: string, marker: string): void => {
+    const offset = source.indexOf(marker);
+    assert.ok(offset >= 0, `${label}: marker present`);
+    const expected = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expected,
+        `${label}: edited export must refuse at offset ${offset}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  };
+
+  // 90,000 x U+4E2D = 90,000 UTF-16 code units (< 256 KiB), 270,000 UTF-8 bytes (> 256 KiB).
+  // Rust data_section_start cuts the 256 KiB UTF-8 window inside FILE_DESCRIPTION, walks past it,
+  // stops at `#5`, and falls back to 0 so `#6` is loaded.
+  const cjkPad = '\u4e2d'.repeat(90_000);
+  const cjkSwallowedBeforeEndsec = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${cjkPad}'),'2;1');`,
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'DATA;',
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal(
+    '270 KB UTF-8 CJK header followed by #5/#6 before ENDSEC; DATA;',
+    cjkSwallowedBeforeEndsec,
+    '#5 IFCWALL(1,2',
+  );
+
+  // Valid file with the same 270 KB UTF-8 CJK header walks past the 256 KiB window to DATA;
+  const cjkValid = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${cjkPad}'),'2;1');`,
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(cjkValid, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(out.includes(`FILE_DESCRIPTION(('${cjkPad}'),'2;1');`), '270 KB CJK header survives');
+    assert.ok(out.includes("#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"), 'wall survives');
+    assert.ok(!out.includes('#6=IFCTASK'), '#6=IFCTASK stripped');
+  }
+
+  // 66,000 x U+1F600 = 132,000 UTF-16 code units (< 256 KiB), 264,000 UTF-8 bytes (> 256 KiB).
+  const emojiPad = '\u{1F600}'.repeat(66_000);
+  const emojiSwallowedBeforeEndsec = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${emojiPad}'),'2;1');`,
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'DATA;',
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal(
+    '264 KB UTF-8 surrogate-pair header followed by #5/#6 before ENDSEC; DATA;',
+    emojiSwallowedBeforeEndsec,
+    '#5 IFCWALL(1,2',
+  );
+
+  // 1,400,000 x U+4E2D = 1,400,000 UTF-16 code units (< 4 MiB), 4,200,000 UTF-8 bytes (> 4 MiB walk cap).
+  const walkCapPad = '\u4e2d'.repeat(1_400_000);
+  const walkCapExceeded = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${walkCapPad}'),'2;1');`,
+    'ENDSEC;',
+    "BAD_STMT('x')",
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'DATA;',
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal(
+    '4.2 MB UTF-8 CJK header exceeding 4 MiB walk cap before BAD_STMT and DATA;',
+    walkCapExceeded,
+    "BAD_STMT('x')",
+  );
+});

@@ -14,7 +14,7 @@ export const viewportLightingDe = {
   "viewportLighting.container.emptyState.webgpuBanner.showTroubleshooting": "Fehlerbehebung anzeigen",
   "viewportLighting.container.emptyState.heading": "Modell öffnen",
   "viewportLighting.container.emptyState.lead.returning": "Eine Datei vom Computer wählen oder an der letzten Stelle weiterarbeiten.",
-  "viewportLighting.container.emptyState.lead.firstVisit": "Erkunden Sie das Beispielgebäude. Wählen Sie eine Wand aus, um ihre Eigenschaften zu sehen.",
+  "viewportLighting.container.emptyState.lead.firstVisit": "Das Beispielgebäude erkunden. Eine Wand auswählen, um ihre Eigenschaften zu sehen.",
   "viewportLighting.container.emptyState.hostOpens.heading": "Kein Modell geöffnet",
   "viewportLighting.container.emptyState.hostOpens.lead": "Ein Modell über die Seite öffnen, die hierher geführt hat.",
   "viewportLighting.container.emptyState.recentFiles.reopen": "Wieder öffnen",

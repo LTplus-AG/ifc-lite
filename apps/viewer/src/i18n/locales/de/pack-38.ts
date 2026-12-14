@@ -297,6 +297,8 @@ export const pack38De = {
   "shellChrome.floatingPanel.snapBottom": "Unten einrasten (überlagert)",
   "shellChrome.floatingPanel.snapRight": "Rechts einrasten (überlagert)",
   "shellChrome.floatingPanel.freeFloat": "Frei schwebend",
+  "shellChrome.floatingPanel.maximize": "Maximieren",
+  "shellChrome.floatingPanel.restore": "Wiederherstellen",
   "shellChrome.floatingPanel.dockTitle": "In der Seitenleiste andocken (Platz reservieren)",
   "shellChrome.floatingPanel.dockAriaLabel": "In der Seitenleiste andocken (reserviert Platz neben dem Modell)",
   "shellChrome.panelWindowHost.kindPip": "Bild im Bild",

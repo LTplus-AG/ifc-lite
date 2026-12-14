@@ -18,13 +18,15 @@
  * `snapFloatingPanel` calls.
  */
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   PanelLeft,
   PanelRight,
   PanelBottom,
   Square,
   Pin,
+  Maximize2,
+  Minimize2,
   X,
   GripVertical,
 } from 'lucide-react';
@@ -80,6 +82,26 @@ export function FloatingPanel({
   const gestureCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => gestureCleanupRef.current?.(), []);
 
+  // Maximize fills the free-floating area (the window below the toolbar);
+  // restore puts the panel back where it was. Any drag or resize ends it.
+  const [restoreRect, setRestoreRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const toggleMaximize = () => {
+    const el = ref.current;
+    if (restoreRect) {
+      onRect(restoreRect);
+      setRestoreRect(null);
+      return;
+    }
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+    setRestoreRect({ x: rect.left - (parent?.left ?? 0), y: rect.top - (parent?.top ?? 0), w: rect.width, h: rect.height });
+    const width = area?.width ?? window.innerWidth;
+    const top = area?.top ?? 0;
+    if (panel.snap !== 'free') onSnap('free');
+    onRect({ x: 0, y: top, w: width, h: (area?.height ?? window.innerHeight) - top });
+  };
+
   // Drag by the header: snapped windows convert to free-float at their current
   // on-screen rect first, so they don't jump.
   const onDragStart = (e: React.MouseEvent) => {
@@ -88,6 +110,7 @@ export function FloatingPanel({
     if (!el) return;
     e.preventDefault();
     onFocus();
+    setRestoreRect(null);
 
     const rect = el.getBoundingClientRect();
     const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
@@ -128,6 +151,7 @@ export function FloatingPanel({
     e.preventDefault();
     e.stopPropagation();
     onFocus();
+    setRestoreRect(null);
     const rect = el.getBoundingClientRect();
     const startW = rect.width;
     const startH = rect.height;
@@ -208,6 +232,18 @@ export function FloatingPanel({
           {snapBtn('free', Square, t('shellChrome.floatingPanel.freeFloat'))}
           <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
           {/* Dock reserves space (panel + model side by side). */}
+          <button
+            type="button"
+            data-no-drag
+            data-floating-maximize
+            title={t(restoreRect ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-label={t(restoreRect ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-pressed={restoreRect !== null}
+            onClick={toggleMaximize}
+            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
+          >
+            {restoreRect ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             data-no-drag

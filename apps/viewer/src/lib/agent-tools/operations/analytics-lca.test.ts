@@ -134,14 +134,21 @@ describe('LCA operations (#13356)', () => {
     assert.equal(layer(), undefined);
   });
 
+  // Runs `before` just ahead of the operation's commit: the last moment other work can land.
+  const beforeCommit = (before: () => void) => { context = { ...context, commit: (write) => { before(); return write(); } }; };
+
   it('refuses a write whose models were torn down after the match, and writes nothing (Astra on e3e087c148)', async () => {
-    let calls = 0;
-    // The match checkpoints once; the teardown lands at the write's checkpoint after it.
-    context = { ...context, checkpoint: () => { if (++calls === 2) useViewerStore.getState().clearAllModels(); } };
+    beforeCommit(() => useViewerStore.getState().clearAllModels());
     await assert.rejects(run('lca.setColours', { shown: true }), /models changed/);
-    assert.equal(calls, 2);
     assert.equal(useViewerStore.getState().lcaColoursShown, false);
     assert.equal(layer(), undefined);
+  });
+
+  it('refuses an undo whose step was undone after the check (/code-review on 86f7123891)', async () => {
+    useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.002' });
+    beforeCommit(() => useViewerStore.getState().undoLcaOverride());
+    await assert.rejects(run('lca.history', { action: 'undo' }), /nothing to undo/);
+    assert.deepEqual(useViewerStore.getState().lcaOverrides.future.length, 1);
   });
 
   it('answers a write with a fixed-size state however many materials there are (Astra on e3e087c148)', async () => {

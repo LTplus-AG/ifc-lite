@@ -1266,7 +1266,7 @@ export const operationContracts: readonly OperationContract[] = [
       materials: s51()
     })],
     ["lca.setIndicator", "lca", "Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.", ["configuration"], obj({ indicator: en("gwp", "ubp21", "pe") }), s108()],
-    ["lca.setOverride", "lca", "Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step.", ["configuration"], obj({
+    ["lca.setOverride", "lca", "Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step. Like every lca write, returns totals and counts; lca.assess lists the overrides and materials.", ["configuration"], obj({
       materialName: { type: "string", minLength: 1, maxLength: 500, pattern: "\\S" },
       code: { type: "string", minLength: 1, maxLength: 50 },
       quantityFactor: s109()

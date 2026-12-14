@@ -113,7 +113,7 @@ export const analyticsLcaOperations = [
     type: 'object', properties: { indicator: { type: 'string', enum: [...PANEL_INDICATORS] } }, required: ['indicator'], additionalProperties: false,
   } satisfies JSONSchemaType<{ indicator: Indicator }>, (i, c) => write(c, () => useViewerStore.getState().setLcaIndicator(i.indicator))),
 
-  viewerOperation<{ materialName: string; code: string; quantityFactor: number }>(lca('lca.setOverride', 'Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step.', ['configuration']), {
+  viewerOperation<{ materialName: string; code: string; quantityFactor: number }>(lca('lca.setOverride', 'Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step. Like every lca write, returns totals and counts; lca.assess lists the overrides and materials.', ['configuration']), {
     type: 'object',
     properties: { materialName: { type: 'string', minLength: 1, maxLength: 500, pattern: '\\S' }, code: { type: 'string', minLength: 1, maxLength: 50 }, quantityFactor: { type: 'number', minimum: 0, maximum: 1e6 } },
     required: ['materialName', 'code', 'quantityFactor'], additionalProperties: false,
@@ -128,16 +128,19 @@ export const analyticsLcaOperations = [
   viewerOperation<{ action: 'undo' | 'redo' | 'clear' }>(lca('lca.history', 'Undo or redo one what-if step, or clear every override as one undoable step.', ['configuration']), {
     type: 'object', properties: { action: { type: 'string', enum: ['undo', 'redo', 'clear'] } }, required: ['action'], additionalProperties: false,
   } satisfies JSONSchemaType<{ action: 'undo' | 'redo' | 'clear' }>, async (i, c) => {
-    const matched = await match(c);
-    // Checked after the match, so an undo meanwhile cannot turn this into a step that does nothing.
-    const { past, present, future } = useViewerStore.getState().lcaOverrides;
-    if (!(i.action === 'undo' ? past : i.action === 'redo' ? future : present).length) {
-      throw unavailable(i.action === 'clear' ? 'There are no what-if overrides to clear.' : `There is nothing to ${i.action}.`);
-    }
+    const refuseEmpty = () => {
+      const { past, present, future } = useViewerStore.getState().lcaOverrides;
+      if (!(i.action === 'undo' ? past : i.action === 'redo' ? future : present).length) {
+        throw unavailable(i.action === 'clear' ? 'There are no what-if overrides to clear.' : `There is nothing to ${i.action}.`);
+      }
+    };
+    refuseEmpty();
+    // Checked again in the commit, so an undo meanwhile cannot turn this into a step that does nothing.
     return write(c, () => {
+      refuseEmpty();
       const s = useViewerStore.getState();
       if (i.action === 'undo') s.undoLcaOverride(); else if (i.action === 'redo') s.redoLcaOverride(); else s.clearLcaOverrides();
-    }, matched);
+    });
   }),
 
   viewerOperation<{ shown: boolean }>(lca('lca.setColours', 'Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed: the colours are those of this call\'s assessment until the next lca write, while the open panel keeps them current.', ['configuration', 'view']), {

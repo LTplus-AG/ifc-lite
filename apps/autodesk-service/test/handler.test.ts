@@ -78,7 +78,8 @@ describe('Autodesk session gateway', () => {
   it('exchanges a pending sign-in once when its callback arrives twice', async () => {
     const h = gatedHarness(); const signIn = await h.pendingSignIn();
     const first = h.handler(signIn.callback()); await h.exchanges(1);
-    expect(redirect(await h.handler(signIn.callback()))).toEqual({ connected: null, error: 'expired-transaction', session: false });
+    const duplicate = await Promise.race([h.handler(signIn.callback()).then(redirect), h.exchanges(2).then(() => 'second exchange started')]);
+    expect(duplicate).toEqual({ connected: null, error: 'expired-transaction', session: false });
     h.release();
     expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
     expect(h.counts.token).toBe(1);

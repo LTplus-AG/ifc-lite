@@ -130,7 +130,8 @@ describe('hosted cloud security invariants (#6840)', () => {
     const h = gatedCloud();
     try {
       const signIn = await h.pendingSignIn(); const first = signIn.callback(); await h.exchanges(1);
-      expect(redirect(await signIn.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
+      const duplicate = await Promise.race([signIn.callback().then(redirect), h.exchanges(2).then(() => 'second exchange started')]);
+      expect(duplicate).toEqual({ connected: null, error: 'access_denied', session: false });
       h.release();
       expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
       expect(h.counts.token).toBe(1);

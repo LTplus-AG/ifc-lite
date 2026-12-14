@@ -28,7 +28,8 @@ export const MAX_XLSX_TEXT = 8_000_000;
 const INFLATE_SLICE = 4096;
 
 const broken = (cause?: unknown): Error => new Error('the xlsx file is not a zip it can read', { cause });
-const unreadable = (cause?: unknown): Error => new Error('the xlsx file is not a workbook it can read', { cause });
+/** A workbook exceljs cannot load, with the reason exceljs gives when it words one itself. */
+const unreadable = (cause?: unknown, why?: string): Error => new Error(`the xlsx file is not a workbook it can read${why ? `: ${why}` : ''}`, { cause });
 const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
 
 /** Deflated `data` inflated a slice at a time, stopping once the output passes `budget` bytes, then throwing. */
@@ -341,7 +342,7 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   try {
     await wb.xlsx.load(bounded.buffer as ArrayBuffer);
   } catch (cause) {
-    throw cause instanceof TypeError ? unreadable(cause) : cause;
+    throw unreadable(cause, cause instanceof TypeError ? undefined : cause instanceof Error ? cause.message : String(cause));
   }
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');

@@ -246,12 +246,13 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const styles = text(unzipSync(await boundedXlsx(zipSync(base)))['xl/styles.xml']);
     assert.ok(!/<fonts|<fills|<borders|fontId/.test(styles) && styles.includes('<cellXfs>'), styles);
     await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs>${'<xf/>'.repeat(MAX_XLSX_FORMATS + 1)}`))), /more than 65,490 <xf> elements/);
-    // exceljs decides what to make of a kept part left empty or cut off before its root ends: it reads some as
-    // far as they go and fails on others, which is refused plainly. A part of the wrong root is refused.
+    // exceljs decides what to make of a kept part left empty or without its closing root tag: it reads some and
+    // fails on others, which is refused plainly. A part of the wrong root is refused.
     const outcome = (book: Uint8Array): Promise<string> =>
       xlsxTable(book.slice().buffer, 'odd').then((t) => `read ${t.headers[0] ?? ''}`, (e: Error) => e.message);
     const outcomes: Record<string, string> = {};
-    for (const name of Object.keys(unzipSync(await boundedXlsx(zipSync(base))))) {
+    const kept = Object.keys(unzipSync(await boundedXlsx(zipSync(base))));
+    for (const name of kept) {
       const cut = text(base[name]).slice(0, text(base[name]).lastIndexOf('</'));
       outcomes[`${name} empty`] = await outcome(zipSync({ ...base, [name]: new Uint8Array(0) }));
       outcomes[`${name} cut`] = await outcome(zipSync({ ...base, [name]: new TextEncoder().encode(cut) }));
@@ -263,11 +264,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       const expected = read.includes(k) ? 'read Entity' : k === 'xl/_rels/workbook.xml.rels empty' ? 'the workbook has no worksheet' : 'the xlsx file is not a workbook it can read';
       assert.equal(v, expected, k);
     }
-    assert.equal(Object.keys(outcomes).length, 7 * 3 + 1);
+    assert.equal(Object.keys(outcomes).length, kept.length * 3 + 1);
     // Broken XML is a workbook it cannot read; an error exceljs names keeps its words.
     const sheet1 = 'xl/worksheets/sheet1.xml';
     assert.equal(await outcome(edited(sheet1, (x) => x.replace('</row>', '</sheetData>'))), 'the xlsx file is not a workbook it can read');
-    assert.equal(await outcome(edited(sheet1, (x) => x.replace('<mergeCell ref="C1:D1"/>', '<mergeCell ref="C1:D1"/><mergeCell ref="D1:E1"/>'))), 'Cannot merge already merged cells');
+    assert.equal(await outcome(edited(sheet1, (x) => x.replace('<mergeCell ref="C1:D1"/>', '<mergeCell ref="C1:D1"/><mergeCell ref="D1:E1"/>'))), 'the xlsx file is not a workbook it can read: Cannot merge already merged cells');
     await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(2_000_001)}<si>`))), /more than 2,000,000 <si> elements/);
     await assert.rejects(boundedXlsx(edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `${'<Relationship/>'.repeat(1001)}</Relationships>`))), /more than 1,000 <Relationship> elements/);
   });

@@ -6,7 +6,8 @@
 
 use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
-    mat4_mul, mat4_to_affine3x4, transform_aabb_finite, validate_profile_2d, GpuParametricWriter,
+    mat4_mul, mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite,
+    validate_profile_2d, GpuParametricWriter,
     GPU_DISK_MAX_VERTS, GPU_F32_POS_EPS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
     GPU_SWEEP_MAX_STATIONS, GPU_SWEEP_MAX_WORK,
 };
@@ -192,6 +193,35 @@ pub(super) fn emit_swept_disk(
     true
 }
 
+// The swept bounds can dwarf the cross-section. Budget f32 rounding against
+// each ring's own spans, before any rounding or cancellation by the RTC offset.
+#[inline(never)]
+fn rebase_revolved_ring(ring: &mut [Point2<f64>], axis: &Point3<f64>) -> bool {
+    if ring.is_empty() {
+        return true;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in ring {
+        p.x -= axis.x;
+        p.y -= axis.y;
+        for i in 0..2 {
+            if !is_f32_finite(p[i]) {
+                return false;
+            }
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    // Z cannot be translated out of the profile plane and can rotate into either dimension.
+    for i in 0..2 {
+        let magnitude = lo[i].abs().max(hi[i].abs()).max(axis.z.abs());
+        if magnitude * tol::F32_HALF_ULP_REL > (hi[i] - lo[i]) * tol::F32_ULP_8 {
+            return false;
+        }
+    }
+    true
+}
+
 #[inline(never)]
 pub(super) fn emit_revolved(
     entity_id: u32,
@@ -213,19 +243,27 @@ pub(super) fn emit_revolved(
         return false;
     }
     let aff = mat4_to_affine3x4(&mat4_mul(base_world, &pos_m));
+    // Move axis and profile together in f64. Rounding their absolute coordinates
+    // independently can change the radius even when placement cancels the offset.
+    let aff = rebase_affine_translation_2d(&aff, axis_loc.x, axis_loc.y);
     if !is_affine_invertible_f32(&aff) {
         return false;
     }
-    let ax_loc = [axis_loc.x as f32, axis_loc.y as f32, axis_loc.z as f32];
+    let ax_loc = [0.0, 0.0, axis_loc.z as f32];
     let ax_dir = [axis_dir.x as f32, axis_dir.y as f32, axis_dir.z as f32];
     if !all_f32_finite(&[&ax_loc, &ax_dir]) {
         return false;
     }
-    for region in &regions {
+    for mut region in regions {
         if !full_circle && region.holes.iter().any(|h| !h.is_empty()) {
             return false;
         }
-        let region_f32 = round_profile_f32(region);
+        for ring in std::iter::once(&mut region.outer).chain(&mut region.holes) {
+            if !rebase_revolved_ring(ring, &axis_loc) {
+                return false;
+            }
+        }
+        let region_f32 = round_profile_f32(&region);
         let Some((total_pts, _)) = validate_profile_2d(
             &region_f32,
             GPU_SWEEP_MAX_PTS,
@@ -238,15 +276,13 @@ pub(super) fn emit_revolved(
         if total_pts * segments > GPU_SWEEP_MAX_WORK {
             return false;
         }
+        let z = f64::from(ax_loc[2]);
         let mut max_r = 0.0f64;
         for p in &region_f32.outer {
-            let (dx, dy) = (p.x - axis_loc.x, p.y - axis_loc.y);
-            max_r = max_r.max((dx * dx + dy * dy + axis_loc.z * axis_loc.z).sqrt());
+            max_r = max_r.max((p.x * p.x + p.y * p.y + z * z).sqrt());
         }
         let Some((bmin, bmax)) = transform_aabb_finite(
-            &aff,
-            axis_loc.x - max_r, axis_loc.y - max_r, axis_loc.z - max_r,
-            axis_loc.x + max_r, axis_loc.y + max_r, axis_loc.z + max_r,
+            &aff, -max_r, -max_r, z - max_r, max_r, max_r, z + max_r,
         ) else {
             return false;
         };

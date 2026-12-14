@@ -231,6 +231,95 @@ END-ISO-10303-21;
     assert_eq!(far_writer.item_count(), 0);
 }
 
+fn revolution_descriptor(
+    axis: [f64; 3],
+    center: [f64; 2],
+    rtc: (f64, f64, f64),
+    hollow: bool,
+) -> Option<([f64; 12], Vec<u8>)> {
+    let (profile, angle) = if hollow {
+        ("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,#21,2.,2.,0.25,$,$)", std::f64::consts::TAU)
+    } else {
+        ("IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,2.,2.)", std::f64::consts::FRAC_PI_2)
+    };
+    let [x, y, z] = axis;
+    let [cx, cy] = center;
+    let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCLOCALPLACEMENT($,#4);
+#19=IFCCARTESIANPOINT(({x:?},{y:?},{z:?}));
+#20={profile};
+#21=IFCAXIS2PLACEMENT2D(#22,$);
+#22=IFCCARTESIANPOINT(({cx:?},{cy:?}));
+#23=IFCDIRECTION((0.,1.,0.));
+#24=IFCAXIS1PLACEMENT(#19,#23);
+#25=IFCREVOLVEDAREASOLID(#20,#4,#24,{angle});
+#26=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#25));
+#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+#28=IFCBUILDINGELEMENTPROXY('0011',$,'Rev',$,$,#5,#27,$);
+ENDSEC;
+END-ISO-10303-21;");
+    let mut decoder = EntityDecoder::new(&ifc);
+    let element = decoder.decode_by_id(28).unwrap();
+    let router = GeometryRouter::with_scale_and_rtc(1.0, rtc);
+    let mut writer = GpuParametricWriter::new();
+    if !router.try_extract_gpu_parametric_element(
+        &element, &mut decoder, &|_| [1.0; 4], &|_| false, &mut writer,
+    ) {
+        assert_eq!(writer.item_count(), 0);
+        return None;
+    }
+    let mut records = parse_header_and_records(&writer.into_bytes());
+    assert_eq!(records.len(), 1);
+    let (kind, _, _, transform, payload) = records.pop().unwrap();
+    assert_eq!(kind, IFGP_KIND_REVOLVED);
+    Some((transform, payload))
+}
+
+#[test]
+fn quarter_turn_preserves_radius_near_and_far_from_origin_13176() {
+    for offset in [0.0, 10_000_000.0] {
+        let (transform, payload) = revolution_descriptor(
+            [offset + 0.25, 0.0, 0.0], [offset + 2.0, 0.0], (offset, 0.0, 0.0), false,
+        ).expect("a shared XY shift must stay GPU eligible");
+        let read = |i: usize| f32::from_le_bytes(payload[i..i + 4].try_into().unwrap());
+        assert_eq!([read(0), read(4), read(8)], [0.0; 3]);
+        assert_eq!([read(12), read(16), read(20)], [0.0, 1.0, 0.0]);
+        assert_eq!(read(24), std::f32::consts::FRAC_PI_2);
+        // The closest edge at X = offset + 1 rotates to local Z = -0.75.
+        let inner_x = (44..payload.len()).step_by(8).map(read).fold(f32::INFINITY, f32::min);
+        assert_eq!(inner_x - read(0), 0.75);
+        assert_eq!(transform[3], 0.25);
+        assert_eq!(transform[3] + f64::from(inner_x), 1.0);
+    }
+}
+
+#[test]
+fn full_revolution_rebases_holes_with_outer_and_axis_13176() {
+    let descriptor = |d: f64| revolution_descriptor(
+        [d + 0.25, d + 0.125, 0.0], [d + 2.0, d], (d, d, 0.0), true,
+    ).expect("shared XY shift must preserve the hollow profile");
+    let near = descriptor(0.0);
+    assert_eq!(u32::from_le_bytes(near.1[40..44].try_into().unwrap()), 1);
+    assert_eq!(descriptor(10_000_000.0), near);
+}
+
+#[test]
+fn revolutions_reject_local_precision_loss_despite_rtc_13176() {
+    let d = 10_000_000.0;
+    assert!(revolution_descriptor(
+        [0.0, 0.0, d + 0.25], [2.0, 0.0], (0.0, 0.0, d), false,
+    ).is_none());
+    assert!(revolution_descriptor(
+        [0.0; 3], [d + 2.25, 0.0], (d, 0.0, 0.0), false,
+    ).is_none());
+}
+
 #[test]
 fn rejects_f32_boundary_clamped_profiles_matching_ts_packer_13176() {
     // Regression for #13176: both profiles hit exact f32 rounding boundaries where f64 passes

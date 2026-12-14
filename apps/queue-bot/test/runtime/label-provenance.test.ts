@@ -468,10 +468,18 @@ describe('readWorld label provenance budget (#13196)', () => {
 describe('release PR admission (automation-applied queue label)', () => {
   // Release automation labels the version PR as `github-actions` (#13017, 2026-12-13 22:47 UTC).
   const botLabel = slice(1, [gql('labeled', 'github-actions')]);
-  const commit = (login: string, oid: string, signedByGitHub = true) => ({
-    commit: { oid, message: 'Version Packages', author: { user: { login } }, signature: { isValid: signedByGitHub, wasSignedByGitHub: signedByGitHub } },
+  type Commit = RawPr['commits']['nodes'][number];
+  const HEAD = rawPr(13017).headRefOid;
+  const commit = (oid: string, over: Partial<Commit['commit']> = {}): Commit => ({
+    commit: {
+      oid,
+      message: 'chore: version packages',
+      author: { user: { login: 'ifc-lite-release-bot' } },
+      signature: { isValid: true, wasSignedByGitHub: true },
+      ...over,
+    },
   });
-  const versionCommit = commit('ifc-lite-release-bot', 'h13017'.padEnd(40, '0'));
+  const versionCommit = commit(HEAD);
   const release = (over: Partial<RawPr> = {}): RawPr =>
     rawPr(13017, {
       headRefName: 'changeset-release/main',
@@ -480,6 +488,8 @@ describe('release PR admission (automation-applied queue label)', () => {
       timelineItems: botLabel,
       ...over,
     });
+  /** The tip stays the valid head commit, so only `earlier` can fail the check. */
+  const withEarlier = (earlier: Commit): Partial<RawPr> => ({ commits: { totalCount: 2, nodes: [earlier, versionCommit] } });
 
   it('refuses a bot-applied queue label on a non-release PR', async () => {
     const { gh, client } = harness();
@@ -488,35 +498,42 @@ describe('release PR admission (automation-applied queue label)', () => {
     expect(gh.requests).toEqual([]);
   });
 
-  it('refuses a bot-applied queue label on a changeset-release PR from another author', async () => {
+  // Each case changes one thing from the admitted release PR.
+  it.each<[string, Partial<RawPr>]>([
+    ['another author', { author: { login: 'dev' } }],
+    ['an author login with a [bot] suffix', { author: { login: 'ifc-lite-release-bot[bot]' } }],
+    ['no author', { author: null }],
+    ['a fork', { isCrossRepository: true }],
+    ['no repo identity', { isCrossRepository: undefined as unknown as boolean }],
+    ['another changeset-release branch', { headRefName: 'changeset-release/experiment' }],
+    ['another base', { baseRefName: 'next' }],
+    ['no base', { baseRefName: undefined }],
+    ['an earlier commit by another author', withEarlier(commit('d'.repeat(40), { author: { user: { login: 'dev' } } }))],
+    ['an earlier commit with an invalid signature', withEarlier(commit('e'.repeat(40), { signature: { isValid: false, wasSignedByGitHub: true } }))],
+    ['an earlier commit not signed by GitHub', withEarlier(commit('f'.repeat(40), { signature: { isValid: true, wasSignedByGitHub: false } }))],
+    ['an earlier unsigned commit', withEarlier(commit('a'.repeat(40), { signature: null }))],
+    ['a head commit by another author', { commits: { totalCount: 1, nodes: [commit(HEAD, { author: { user: { login: 'dev' } } })] } }],
+    ['a head commit not signed by GitHub', { commits: { totalCount: 1, nodes: [commit(HEAD, { signature: { isValid: true, wasSignedByGitHub: false } })] } }],
+    ['a signed release commit that is not the head', { commits: { totalCount: 1, nodes: [commit('b'.repeat(40))] } }],
+    ['a commit with no id', { commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    ['more than 50 commits', { commits: { totalCount: 51, nodes: [versionCommit] } }],
+    ['no commit count', { commits: { nodes: [versionCommit] } }],
+    ['no commits', { commits: { totalCount: 0, nodes: [] } }],
+  ])('refuses the release PR with %s', async (_, over) => {
     const { client } = harness();
-    const pr = release({ author: { login: 'dev' } });
-    expect(await labelsOf(client, pr)).toEqual([]);
+    expect(await labelsOf(client, release(over))).toEqual([]);
   });
 
-  it('refuses a fork whose branch is named changeset-release/*', async () => {
+  it('finds the head by id, not by its place in the commit list', async () => {
     const { client } = harness();
-    const pr = release({ isCrossRepository: true });
-    expect(await labelsOf(client, pr)).toEqual([]);
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, commit('c'.repeat(40))] } }))).toEqual(['queue']);
   });
 
-  it('refuses a release-account PR from another changeset-release branch or into another base', async () => {
+  it('matches the release login case-insensitively', async () => {
     const { client } = harness();
-    expect(await labelsOf(client, release({ headRefName: 'changeset-release/experiment' }))).toEqual([]);
-    expect(await labelsOf(client, release({ baseRefName: 'next' }))).toEqual([]);
-  });
-
-  it('refuses the release PR once the release account did not author every commit', async () => {
-    const { client } = harness();
-    const pushed = commit('dev', 'd'.repeat(40));
-    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, pushed] } }))).toEqual([]);
-    // Over 50 commits: the unseen ones could be anyone's.
-    expect(await labelsOf(client, release({ commits: { totalCount: 51, nodes: [versionCommit] } }))).toEqual([]);
-    // A commit made locally with the release account's email: its author resolves, but GitHub did not sign it.
-    const forged = commit('ifc-lite-release-bot', 'f'.repeat(40), false);
-    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, forged] } }))).toEqual([]);
-    // No commits read: nothing shows who authored the head.
-    expect(await labelsOf(client, release({ commits: { totalCount: 0, nodes: [] } }))).toEqual([]);
+    const upper = commit(HEAD, { author: { user: { login: 'IFC-Lite-Release-Bot' } } });
+    const pr = release({ author: { login: 'IFC-Lite-Release-Bot' }, commits: { totalCount: 1, nodes: [upper] } });
+    expect(await labelsOf(client, pr)).toEqual(['queue']);
   });
 
   it('admits the release PR with a bot-applied label, reading no label history', async () => {

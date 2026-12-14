@@ -255,13 +255,15 @@ readiness gates still apply.
 The changesets version PR is the one exception. Release automation applies
 `queue` to it as `github-actions`. A PR from this repo's
 `changeset-release/<base>` branch into the base, opened by
-`ifc-lite-release-bot` (the `RELEASE_PAT` account in `release.yml`), with
-every commit authored by that account and signed by GitHub (the release
-action commits through the API), is admitted on any applied queue label,
-whoever applied it: anyone who can label PRs can queue it. Its label history
-is not read: it runs to hundreds of label events, beyond what REST can page
-back through. A commit pushed to the branch by anyone else, or made locally
-with the release account's email, ends the exception.
+`ifc-lite-release-bot` (the `RELEASE_PAT` account in `release.yml`), whose
+head commit is among the commits read and whose every commit is authored by
+that account and signed by GitHub (the release action commits through
+the API), is admitted on any applied queue label, whoever applied it:
+anyone who can label PRs can queue it. Its label history is not read: it
+runs to hundreds of label events, beyond what REST can page back through.
+A commit by another author, or made locally with the release account's
+email, ends the exception; a writer who pushes an existing signed
+release-account commit keeps it.
 
 The world query reads the label events with `timelineItems(last: 100)`, but
 GitHub can return fewer nodes than the connection's `filteredCount` (label

@@ -40,6 +40,8 @@ import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
  * reading its label history, which is too long for REST (README, "Queue
  * admission"). The login is hardcoded, not a policy key: the strict policy
  * parser would reject a key merged before the Worker reading it is deployed.
+ * The world query reads the last 50 commits, so a PR with more never
+ * qualifies and falls back to label provenance; the version PR is one commit.
  */
 const RELEASE_PR_AUTHOR = 'ifc-lite-release-bot';
 
@@ -47,11 +49,13 @@ const isReleaseAccount = (login: string | undefined): boolean => login?.toLowerC
 
 function isVersionPr(raw: RawPr, base: string): boolean {
   const { nodes, totalCount } = raw.commits;
-  return !raw.isCrossRepository && raw.headRefName === `${TRAIN_HEAD_PREFIX}${base}` && raw.baseRefName === base &&
-    isReleaseAccount(raw.author?.login) && nodes.length > 0 && totalCount === nodes.length &&
+  return raw.isCrossRepository === false && raw.headRefName === `${TRAIN_HEAD_PREFIX}${base}` && raw.baseRefName === base &&
+    isReleaseAccount(raw.author?.login) && totalCount === nodes.length &&
+    // The commits checked must be the PR's: the head is among them (by id, not list position).
+    nodes.some(({ commit }) => commit.oid === raw.headRefOid) &&
     // GitHub resolves the author from its email, which anyone can set; only GitHub's own signature
     // (the release action commits through the API) shows the commit was not made locally.
-    nodes.every(({ commit }) => isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub);
+    nodes.every(({ commit }) => isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true);
 }
 
 /** REST event pages read per PR, newest first (100 events each). */

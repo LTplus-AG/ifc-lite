@@ -98,7 +98,7 @@ async function saveShot(page: Page, modelId: string, name: string): Promise<void
   catch { await page.screenshot({ path: join(dir, `${name}.png`) }); }
 }
 
-async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' | 'no-preference' = 'reduce', settleTimeoutMs = 180_000) {
+async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' | 'no-preference' = 'reduce', deadline?: number) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
@@ -122,7 +122,7 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     const hasViewProj = typeof (globalThis as { __ifc_lite_view_projection__?: unknown }).__ifc_lite_view_projection__ === 'function';
     return !!s && !s.loading && s.models.size === 1 && !!s.cameraCallbacks.getViewpoint?.()
       && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
-  }, undefined, { timeout: settleTimeoutMs });
+  }, undefined, { timeout: deadline === undefined ? 180_000 : Math.max(1, deadline - Date.now()) });
   await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); });
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): {
@@ -419,11 +419,11 @@ for (const model of MODELS) {
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
   const BUDGET_MS = 90_000;
   test.setTimeout(BUDGET_MS);
-  // The load settle, frame warm-up and every notch share one deadline 10 s inside the
-  // budget, so they fail with their own message, not Playwright's timeout (#13673).
-  // goto and setInputFiles keep Playwright's own timeouts.
+  // The load settle, the steady-frame wait and every notch share one deadline 10 s inside
+  // the budget, so they fail with their own message, not Playwright's timeout (#13673).
+  // loadModel's goto, setInputFiles and 4-frame wait keep Playwright's own timeouts.
   const deadline = Date.now() + BUDGET_MS - 10_000;
-  const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline - Date.now());
+  const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
   // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later. Frames

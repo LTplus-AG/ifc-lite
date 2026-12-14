@@ -11,14 +11,14 @@
  * legacy `IfcParser.parse` and main-thread property/quantity readers as well.
  */
 
-import { createLogger } from '@ifc-lite/data';
 import type { IfcEntity, ParseResult } from './types.js';
 import { EntityIndexBuilder } from './entity-index.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { PropertyExtractor } from './property-extractor.js';
 import { RelationshipExtractor } from './relationship-extractor.js';
-import { parseColumnarInput, type IfcDataStore } from './columnar-parser.js';
-import { scanIfcEntities, scanColumnarEntities, type PreScannedEntityIndex, type WasmScanApi } from './entity-scanner.js';
+import { attachOnDemandReadAccessors, type IfcDataStore } from './columnar-parser.js';
+import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
+import { scanIfcEntities, type PreScannedEntityIndex, type WasmScanApi } from './entity-scanner.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 
 export interface ParseOptions {
@@ -53,7 +53,6 @@ export interface ParseOptions {
   preScannedEntityIndex?: PreScannedEntityIndex;
 }
 
-const parserLog = createLogger('IfcParser');
 
 /**
  * Main parser class
@@ -136,11 +135,7 @@ export class IfcParser {
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     options: ParseOptions = {},
   ): Promise<IfcDataStore> {
-    const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntities(buffer, options);
-    parserLog.debug(`Fast scan: ${processed} entities in ${elapsedMs.toFixed(0)}ms (path=${scanPath})`);
-
-    // Build columnar structures with on-demand property extraction
-    const dataStore = await parseColumnarInput(buffer, entityColumns ?? entityRefs, options);
-    return dataStore;
+    // Scan and build columnar structures, then attach on-demand property/quantity accessors.
+    return attachOnDemandReadAccessors(await scanAndBuildColumnarStore(buffer, options));
   }
 }

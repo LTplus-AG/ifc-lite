@@ -129,7 +129,8 @@ export interface IfcDataStore extends IfcStoreBase {
     georeferencing?: GeoreferenceInfo | null;
 }
 
-function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
+/** Attach main-thread on-demand property/quantity readers to a store built by `buildColumnarStore`. */
+export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     store.getProperties = function getProperties(this: IfcDataStore | undefined, expressId) {
         const target = this ?? store;
         if (target.onDemandPropertyMap && target.onDemandPropertyMap.size > 0) {

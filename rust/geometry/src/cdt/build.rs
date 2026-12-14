@@ -22,11 +22,7 @@ impl Cdt {
         let mut calls = 0u32;
         let mut heartbeat = || {
             crate::progress::tick_strided(&mut calls, 0xFFF);
-            if calls & 0xFFF == 0 && crate::resource::cancellation_requested() {
-                Err(crate::terrain_cdt::TerrainCdtError::WorkLimitExceeded)
-            } else {
-                Ok(())
-            }
+            Ok(())
         };
         Self::build_from_with_progress_mode(points, segments, steiner_cap, false, &mut heartbeat)
             .ok()

@@ -154,9 +154,6 @@ pub fn check_current() -> Result<(), ProgramStop> {
     if let Err(error) = account {
         return Err(stop(error));
     }
-    if cancellation_requested() {
-        return Err(ProgramStop::Cancelled);
-    }
     if let Some(error) = current_terminal() {
         return Err(error);
     }

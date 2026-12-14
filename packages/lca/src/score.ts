@@ -74,6 +74,9 @@ function termCoverage(term: readonly string[], candidate: readonly string[]): nu
   return term.length === 0 ? 0 : sum / term.length;
 }
 
+/** A candidate word holds the family every alternative shares: `Sperrholz` is wood. */
+const inFamily = (shared: string | undefined, candidate: readonly string[]): boolean => shared !== undefined && candidate.some((t) => within(t, shared));
+
 /**
  * Mean over concepts of the best-covered alternative: OR within a key, AND
  * across keys. Every key counts the same, so a long key does not carry a
@@ -87,7 +90,7 @@ export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: 
   let sum = 0;
   let covered = 0;
   for (const { terms, shared } of concepts) {
-    let best = shared !== undefined && candidate.some((t) => within(t, shared)) ? WEIGHTS.generic : 0;
+    let best = inFamily(shared, candidate) ? WEIGHTS.generic : 0;
     for (const term of terms) best = Math.max(best, termCoverage(term, candidate));
     sum += best;
     if (best > 0) covered++;
@@ -104,6 +107,6 @@ export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: 
 export function keysNamed(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
   const all = (words: readonly string[], generic: number) => words.length > 0 && words.every((w) => bestSimilarity(w, candidate, generic) > 0);
   const named = ({ words, terms, shared }: SynonymConcept) =>
-    all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || (shared !== undefined && candidate.some((t) => within(t, shared)));
+    all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || inFamily(shared, candidate);
   return concepts.length === 0 ? 0 : concepts.filter(named).length / concepts.length;
 }

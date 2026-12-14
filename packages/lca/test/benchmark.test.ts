@@ -20,7 +20,10 @@ interface Case {
 }
 const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: Case[]; holdout: Case[] };
 
-const indexedTokens = (code: string) => tokens(`${material(kbob, code).name.de} ${material(kbob, code).name.fr}`);
+const indexedTokens = (code: string) => {
+  const { name } = material(kbob, code);
+  return [...tokens(name.de), ...tokens(name.fr)];
+};
 const codes = (name: string, k = 10) => lexicalMatch({ name }, kbob, k).map((c) => c.code);
 
 const accepted = (code: string, accept: string[]) =>

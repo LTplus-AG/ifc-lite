@@ -117,10 +117,7 @@
    877 apps/viewer/src/store/slices/drawing2DSlice.ts
    474 apps/viewer/src/store/slices/idsSlice.ts
    793 apps/viewer/src/store/slices/measurementSlice.ts
-   630 apps/viewer/src/store/slices/modelSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-   531 apps/viewer/src/store/slices/scriptSlice.ts
-   498 apps/viewer/src/store/slices/sectionSlice.ts
    571 apps/viewer/src/store/slices/sheetSlice.ts
    415 apps/viewer/src/store/teardown.ts
    686 apps/viewer/src/store/types.ts

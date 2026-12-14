@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Life cycle assessment pipeline and report formatters for `ifc-lite lca`.
+ * Life cycle assessment pipeline for `ifc-lite lca`.
  *
  * Mirrors the viewer's physical-element selection (`IfcElement` excluding
  * `IfcFeatureElement` and `IfcVirtualElement`), runs `extractMaterialVolumes`,
@@ -100,11 +100,8 @@ export interface LcaReport {
 
 export interface AssessStoreLcaOptions {
   file: string;
-  dataset?: LcaDataset;
   massRange?: CalculateOptions['massRange'];
 }
-
-let cachedDatasetPromise: Promise<LcaDataset> | undefined;
 
 function isPhysicalObjectType(typeName: string): boolean {
   const cached = physicalTypeCache.get(typeName);
@@ -138,18 +135,9 @@ function collectPhysicalElements(store: IfcDataStore): Array<{ expressId: number
   return elements;
 }
 
-function loadBundledKbobDataset(): Promise<LcaDataset> {
-  if (!cachedDatasetPromise) {
-    cachedDatasetPromise = (async () => {
-      const path = require.resolve(BUNDLED_KBOB_SPECIFIER);
-      const raw = JSON.parse(await readFile(path, 'utf-8')) as unknown;
-      return staticSource(raw).load();
-    })().catch((err: unknown) => {
-      cachedDatasetPromise = undefined;
-      throw err;
-    });
-  }
-  return cachedDatasetPromise;
+async function loadBundledKbobDataset(): Promise<LcaDataset> {
+  const raw = JSON.parse(await readFile(require.resolve(BUNDLED_KBOB_SPECIFIER), 'utf-8')) as unknown;
+  return staticSource(raw).load();
 }
 
 function cmpCodePoint(a: string, b: string): number {
@@ -164,7 +152,7 @@ function toIssueList(counts: ReadonlyMap<RowIssue, number> | undefined): LcaIssu
 }
 
 export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLcaOptions): Promise<LcaReport> {
-  const dataset = options.dataset ?? await loadBundledKbobDataset();
+  const dataset = await loadBundledKbobDataset();
   const physical = collectPhysicalElements(store);
   // One empty view lets the parser cache shared material definitions and units across elements.
   const readView = new MutablePropertyView(null, 'cli');
@@ -172,12 +160,7 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
   const typeById = new Map(physical.map(({ expressId, type }) => [expressId, IFC_ENTITY_NAMES[type] ?? type]));
   const shares = sharesFromVolumes(volumes, (id) => typeById.get(id));
   const { matches, assignments } = await matchMaterials(shares, dataset);
-  const result: LcaResult = calculate(
-    shares,
-    dataset,
-    assignments,
-    options.massRange ? { massRange: options.massRange } : {},
-  );
+  const result: LcaResult = calculate(shares, dataset, assignments, { massRange: options.massRange });
 
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const matchByMaterial = new Map(matches.map((m) => [m.materialName, m]));
@@ -209,19 +192,18 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
       kbobNameFr: kbob?.name.fr ?? null,
       matchScore,
       elementCount: entry.elementIds.length,
-      elementIds: [...entry.elementIds],
+      elementIds: entry.elementIds,
       quantity: entry.quantity,
       impacts: entry.quantity ? entry.impacts : null,
       issueCount: entry.issueCount,
       issues: toIssueList(issuesByMaterial.get(key)),
     };
   }).sort((a, b) => {
-    if (a.impacts && b.impacts) {
-      return b.impacts.gwp.total - a.impacts.gwp.total || cmpCodePoint(a.materialName ?? '', b.materialName ?? '');
-    }
-    if (a.impacts) return -1;
-    if (b.impacts) return 1;
-    return b.elementCount - a.elementCount || cmpCodePoint(a.materialName ?? '', b.materialName ?? '');
+    // Calculated materials first by GWP, then uncalculated ones by element count.
+    const primary = a.impacts && b.impacts
+      ? b.impacts.gwp.total - a.impacts.gwp.total
+      : Number(!a.impacts) - Number(!b.impacts) || b.elementCount - a.elementCount;
+    return primary || cmpCodePoint(a.materialName ?? '', b.materialName ?? '');
   });
 
   return {

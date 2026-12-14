@@ -11,8 +11,6 @@ import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { loadIfcFile } from '../loader.js';
 import { fatal, routeConsoleDiagnosticsToStderr, writeOutput } from '../output.js';
-import { formatLcaCsv, formatLcaText } from './lca-format.js';
-import { assessStoreLca } from './lca-report.js';
 
 const USAGE =
   'Usage: ifc-lite lca <file.ifc> [--json|--csv|--format table|json|csv] [--mass-range min|mean|max] [--separator CHAR] [--out F]';
@@ -91,10 +89,8 @@ function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
     fatal(`Unexpected extra argument "${positional[1]}".\n${USAGE}`);
   }
 
+  // An empty or repeated --out is refused by checkOutFlag in index.ts before this runs.
   const filePath = positional[0];
-  if (outPath !== undefined && outPath.trim() === '') {
-    fatal('--out needs a file path, but it is empty.');
-  }
   if (outPath !== undefined && resolve(outPath) === resolve(filePath)) {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
   }
@@ -119,16 +115,19 @@ export async function lcaCommand(args: string[]): Promise<void> {
   routeConsoleDiagnosticsToStderr();
 
   const { filePath, format, massRange, separator, outPath } = parseLcaArgs(args);
+  // Load the pipeline only after the arguments parse, so a usage error stays cheap.
+  const [{ assessStoreLca }, { formatLcaCsv, formatLcaText }] = await Promise.all([
+    import('./lca-report.js'),
+    import('./lca-format.js'),
+  ]);
   const store = await loadIfcFile(filePath);
   const report = await assessStoreLca(store, { file: filePath, massRange });
 
-  if (format === 'json') {
-    await writeOutput(JSON.stringify(report, null, 2) + '\n', outPath);
-    return;
-  }
-  if (format === 'csv') {
-    await writeOutput(formatLcaCsv(report, separator), outPath);
-    return;
-  }
-  await writeOutput(formatLcaText(report), outPath);
+  const content =
+    format === 'json'
+      ? JSON.stringify(report, null, 2) + '\n'
+      : format === 'csv'
+        ? formatLcaCsv(report, separator)
+        : formatLcaText(report);
+  await writeOutput(content, outPath);
 }

@@ -40,8 +40,22 @@ const CSV_COLUMNS: readonly TableColumn<LcaCsvRow>[] = [
   'UncalculatedReasons',
 ];
 
+const TOTAL_LINES = [['GWP', 'gwp'], ['UBP', 'ubp21'], ['Primary energy', 'pe']] as const;
+
+const EMPTY_CSV_ROW = {
+  Code: null,
+  KBOBName: null,
+  Elements: null,
+  Quantity: null,
+  Unit: null,
+  GWP_kgCO2eq: null,
+  UBP: null,
+  PE_kWhOilEq: null,
+  UncalculatedReasons: null,
+} as const satisfies Partial<LcaCsvRow>;
+
 function formatMetric(value: number): string {
-  if (Object.is(value, -0) || value === 0) return '0';
+  if (value === 0) return '0'; // also -0
   if (!Number.isFinite(value)) return String(value);
   return Math.abs(value) >= 0.01
     ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
@@ -81,18 +95,13 @@ export function formatLcaText(report: LcaReport): string {
   }
 
   lines.push('  Totals:');
-  lines.push(
-    `    GWP:            ${formatMetric(report.totals.gwp.total)} ${report.units.gwp} ` +
-      `(production ${formatMetric(report.totals.gwp.production)}, disposal ${formatMetric(report.totals.gwp.disposal)})`,
-  );
-  lines.push(
-    `    UBP:            ${formatMetric(report.totals.ubp21.total)} ${report.units.ubp21} ` +
-      `(production ${formatMetric(report.totals.ubp21.production)}, disposal ${formatMetric(report.totals.ubp21.disposal)})`,
-  );
-  lines.push(
-    `    Primary energy: ${formatMetric(report.totals.pe.total)} ${report.units.pe} ` +
-      `(production ${formatMetric(report.totals.pe.production)}, disposal ${formatMetric(report.totals.pe.disposal)})`,
-  );
+  for (const [label, key] of TOTAL_LINES) {
+    const t = report.totals[key];
+    lines.push(
+      `    ${`${label}:`.padEnd(16)}${formatMetric(t.total)} ${report.units[key]} ` +
+        `(production ${formatMetric(t.production)}, disposal ${formatMetric(t.disposal)})`,
+    );
+  }
 
   if (report.summary.partial) {
     lines.push(
@@ -113,7 +122,7 @@ export function formatLcaText(report: LcaReport): string {
   return lines.join('\n');
 }
 
-export function formatLcaCsv(report: LcaReport, delimiter = ','): string {
+export function formatLcaCsv(report: LcaReport, delimiter: string): string {
   const rows: LcaCsvRow[] = report.materials.map((m) => ({
     RowType: 'material',
     Material: m.materialName ?? '(no material)',
@@ -130,13 +139,10 @@ export function formatLcaCsv(report: LcaReport, delimiter = ','): string {
   }));
 
   rows.push({
+    ...EMPTY_CSV_ROW,
     RowType: 'total',
     Material: 'Total',
-    Code: null,
-    KBOBName: null,
     Elements: report.summary.physicalElements,
-    Quantity: null,
-    Unit: null,
     GWP_kgCO2eq: report.totals.gwp.total,
     UBP: report.totals.ubp21.total,
     PE_kWhOilEq: report.totals.pe.total,
@@ -146,16 +152,10 @@ export function formatLcaCsv(report: LcaReport, delimiter = ','): string {
 
   for (const gap of report.uncalculatedByReason) {
     rows.push({
+      ...EMPTY_CSV_ROW,
       RowType: 'uncalculated',
       Material: gap.label,
       Code: gap.reason,
-      KBOBName: null,
-      Elements: null,
-      Quantity: null,
-      Unit: null,
-      GWP_kgCO2eq: null,
-      UBP: null,
-      PE_kWhOilEq: null,
       UncalculatedShares: gap.count,
       UncalculatedReasons: gap.reason,
     });

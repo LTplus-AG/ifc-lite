@@ -3443,3 +3443,86 @@ it('rejects a recorded draft that only reorders sparse collections without writi
   })).toThrow(/A compound edit must record its mutations/);
   expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual(['1:A:X', '2:B:Y']);
 });
+
+it('keeps a plain-deleted base property hidden after moving another property into and out of its slot (#13362 code review r15 finding 1)', () => {
+  // Variant A: cross-set move A.x -> B.y (over plain DELETE tombstone), then cross-set B.y -> C.w.
+  const makeCross = (withIds: boolean) => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      {
+        name: 'A',
+        properties: [{ ...(withIds ? { expressId: 10 } : {}), name: 'x', value: 'from10', type: PropertyValueType.String }],
+      },
+      {
+        name: 'B',
+        properties: [
+          { ...(withIds ? { expressId: 20 } : {}), name: 'y', value: 'from20', type: PropertyValueType.String },
+          { ...(withIds ? { expressId: 21 } : {}), name: 'z', value: 'from21', type: PropertyValueType.String },
+        ],
+      },
+    ]);
+    return view;
+  };
+
+  for (const withIds of [true, false]) {
+    const cross = makeCross(withIds);
+    cross.deleteProperty(1, 'B', 'y');
+    cross.renameProperty([1], member('A', 'x'), member('B', 'y'));
+    cross.renameProperty([1], member('B', 'y'), member('C', 'w'));
+    expect(cross.getPropertyValue(1, 'B', 'y')).toBeNull();
+    expect(cross.getPropertyValue(1, 'B', 'z')).toBe('from21');
+    expect(cross.getPropertyValue(1, 'C', 'w')).toBe('from10');
+    if (withIds) expect(cross.getPropertyMutation(1, 'C', 'w')?.renamedFrom?.sourceId).toBe(10);
+    expect(cross.getForEntity(1).map(s => ({ name: s.name, props: s.properties.map(p => ({ name: p.name, value: p.value })) }))).toEqual([
+      { name: 'B', props: [{ name: 'z', value: 'from21' }] },
+      { name: 'C', props: [{ name: 'w', value: 'from10' }] },
+    ]);
+  }
+
+  // Variant B: in-session property moved into deleted B.y (renameDestination only), then B.y -> C.w.
+  const inSession = new MutablePropertyView(null, 'model');
+  inSession.setOnDemandExtractor(() => [
+    {
+      name: 'B',
+      properties: [
+        { expressId: 20, name: 'y', value: 'from20', type: PropertyValueType.String },
+        { expressId: 21, name: 'z', value: 'from21', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  inSession.setProperty(1, 'N', 'p', 'inSession');
+  inSession.deleteProperty(1, 'B', 'y');
+  inSession.renameProperty([1], member('N', 'p'), member('B', 'y'));
+  inSession.renameProperty([1], member('B', 'y'), member('C', 'w'));
+  expect(inSession.getPropertyValue(1, 'B', 'y')).toBeNull();
+  expect(inSession.getPropertyValue(1, 'C', 'w')).toBe('inSession');
+  expect(inSession.getForEntity(1).map(s => ({ name: s.name, props: s.properties.map(p => ({ name: p.name, value: p.value })) }))).toEqual([
+    { name: 'B', props: [{ name: 'z', value: 'from21' }] },
+    { name: 'C', props: [{ name: 'w', value: 'inSession' }] },
+  ]);
+
+  // Variant C: cross-set move A.x -> B.y (over plain DELETE tombstone), then same-set B.y -> B.w.
+  const sameSet = makeCross(true);
+  sameSet.deleteProperty(1, 'B', 'y');
+  sameSet.renameProperty([1], member('A', 'x'), member('B', 'y'));
+  sameSet.renameProperty([1], member('B', 'y'), member('B', 'w'));
+  expect(sameSet.getPropertyValue(1, 'B', 'y')).toBeNull();
+  expect(sameSet.getPropertyValue(1, 'B', 'w')).toBe('from10');
+  expect(sameSet.getForEntity(1).map(s => ({ name: s.name, props: s.properties.map(p => ({ name: p.name, value: p.value })) }))).toEqual([
+    { name: 'B', props: [{ name: 'z', value: 'from21' }, { name: 'w', value: 'from10' }] },
+  ]);
+
+  // Control (8c0aaf3530): unrelated native #11 takes name Y after P.X -> Q.Y; moving Q.Y -> R.W does not tombstone #11.
+  let q11Name = 'Z';
+  const control = new MutablePropertyView(null, 'model');
+  control.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+    { name: 'Q', properties: [{ expressId: 11, name: q11Name, value: 'from11', type: PropertyValueType.String }] },
+  ]);
+  control.renameProperty([1], member('P', 'X'), member('Q', 'Y'));
+  q11Name = 'Y';
+  control.renameProperty([1], member('Q', 'Y'), member('R', 'W'));
+  expect(control.getPropertyMutation(1, 'Q', 'Y')).toBeUndefined();
+  expect(control.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
+  expect(control.getPropertyValue(1, 'R', 'W')).toBe('from10');
+});

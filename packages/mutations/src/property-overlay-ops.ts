@@ -198,7 +198,7 @@ export function writePropertyOverlay(
   }
   const newProp = renamedFrom ? { ...renamedFrom.property, name: propName }
     : { name: propName, type: valueType, value, unit, dataType };
-  const preserved = preservedRenameRemoval(prior, renamedFrom, { psetName, propName });
+  const preserved = preservedRenameRemoval(prior, renamedFrom, { psetName, propName, renameDestination: renameDestination && !setMasked });
   if (!psetExistsInBase && !psetExistsInNew) {
     ensureEntityPsets(ctx, entityId).set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
   } else if (psetExistsInNew) {

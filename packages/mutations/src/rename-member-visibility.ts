@@ -52,7 +52,7 @@ export function renameHiddenIds(
       const ids = removedMemberIds(mut);
       if (ids) {
         for (const id of ids) (removed ??= new Set()).add(id);
-      } else {
+      } else if (!mut.deleteAll) {
         (removedNames ??= new Set()).add(propName);
       }
     }
@@ -163,11 +163,11 @@ function removedIdentity(
 
 /** Carry prior rename-removal metadata onto a SET row so removed native ids and `deleteAll` stay hidden. */
 export function preservedRenameRemoval(
-  prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined,
+  prior: Pick<PropertyMutation, 'operation' | 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined,
   /** The row's new origin; when it renames back into `target.psetName`, its source id is no longer removed. */
   renamedFrom?: PropertyMutation['renamedFrom'],
   /** The row's own pset and property name; a rename back onto itself clears the removal. */
-  target?: { readonly psetName: string; readonly propName: string },
+  target?: { readonly psetName: string; readonly propName: string; readonly renameDestination?: boolean },
 ): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined {
   const sameSet = renamedFrom !== undefined && renamedFrom.psetName === target?.psetName;
   const restoredId = sameSet ? renamedFrom.sourceId : undefined;
@@ -176,8 +176,9 @@ export function preservedRenameRemoval(
     ? existing.filter(id => id !== restoredId)
     : existing;
   const identity = removedIdentity(remaining);
-  if (prior?.deleteAll) {
-    return { ...(prior.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity, deleteAll: true };
+  const plainDelete = prior?.operation === 'DELETE' && !prior.renameRemoval && !existing;
+  if (prior?.deleteAll || (target?.renameDestination && plainDelete)) {
+    return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity, deleteAll: true };
   }
   if (existing && !remaining?.length) return undefined;
   if (!identity && sameSet && renamedFrom.property.name === target?.propName) return undefined;
@@ -281,7 +282,8 @@ export function resolveDeleteMutation(
       && (prior.renamedFrom.sourceId !== undefined
         ? claimedMember !== undefined && claimedMember === baseMember
         : prior.renamedFrom.property.name === propName && baseMember !== undefined && memberId(baseMember) === undefined);
-    const targetMember = ownTarget ? baseMember : undefined;
+    const keepIdlessPrior = Boolean(prior.renameRemoval && !removedMemberIds(prior) && baseMember && memberId(baseMember) === undefined);
+    const targetMember = ownTarget || keepIdlessPrior ? baseMember : undefined;
     const effectiveRemoval = !ownTarget && baseMember ? 'member' : renameRemoval;
     return nextDeleteMutation(prior, targetMember, !baseMember && baseSets.length > 0, effectiveRemoval);
   }

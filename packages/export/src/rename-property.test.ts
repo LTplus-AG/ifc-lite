@@ -3064,3 +3064,54 @@ it('recovers moved structured property source records when a second native set s
   idless.view.setAttribute(10, 'Name', 'P');
   expect(idless.write).toThrow(/Cannot recover source record for "Q\.Status"/);
 });
+
+it('omits plain-deleted base property on export after moving another property through its slot (#13362 code review r15 finding 1)', async () => {
+  const extraB = `#9=IFCPROPERTYSINGLEVALUE('Size',$,IFCLABEL('deletedSize'),$);
+#12=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('keepCode'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B',$,(#9,#12));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`;
+
+  // Variant A: cross-set move A.Width -> B.Size (over plain delete) -> C.Dim.
+  const cross = await setup(extraB);
+  cross.view.deleteProperty(1, 'B', 'Size');
+  cross.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  cross.view.renameProperty([1], path('B', 'Size'), path('C', 'Dim'));
+  const crossOut = cross.write();
+  expect(crossOut).not.toContain("'deletedSize'");
+  expect(crossOut).not.toContain("'Size'");
+  expect(crossOut).toContain("IFCPROPERTYSINGLEVALUE('Dim','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  const { store: parsedCross } = await setup('', crossOut);
+  const crossSets = extractPropertiesOnDemand(parsedCross, 1);
+  expect(crossSets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Code', value: 'keepCode' }]);
+  expect(crossSets.find(s => s.name === 'C')?.properties).toMatchObject([{ name: 'Dim', value: 35 }]);
+
+  // Variant B: in-session property N.Temp -> B.Size (over plain delete) -> C.Dim.
+  const inSession = await setup(extraB);
+  inSession.view.setProperty(1, 'N', 'Temp', 'inSession');
+  inSession.view.deleteProperty(1, 'B', 'Size');
+  inSession.view.renameProperty([1], path('N', 'Temp'), path('B', 'Size'));
+  inSession.view.renameProperty([1], path('B', 'Size'), path('C', 'Dim'));
+  const inSessionOut = inSession.write();
+  expect(inSessionOut).not.toContain("'deletedSize'");
+  expect(inSessionOut).not.toContain("'Size'");
+  const { store: parsedInSession } = await setup('', inSessionOut);
+  const inSessionSets = extractPropertiesOnDemand(parsedInSession, 1);
+  expect(inSessionSets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Code', value: 'keepCode' }]);
+  expect(inSessionSets.find(s => s.name === 'C')?.properties).toMatchObject([{ name: 'Dim', value: 'inSession' }]);
+
+  // Variant C: cross-set move A.Width -> B.Size (over plain delete), then same-set B.Size -> B.Dim.
+  const sameSet = await setup(extraB);
+  sameSet.view.deleteProperty(1, 'B', 'Size');
+  sameSet.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  sameSet.view.renameProperty([1], path('B', 'Size'), path('B', 'Dim'));
+  const sameSetOut = sameSet.write();
+  expect(sameSetOut).not.toContain("'deletedSize'");
+  expect(sameSetOut).not.toContain("'Size'");
+  expect(sameSetOut).toContain("IFCPROPERTYSINGLEVALUE('Dim','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  const { store: parsedSame } = await setup('', sameSetOut);
+  const sameSets = extractPropertiesOnDemand(parsedSame, 1);
+  expect(sameSets.find(s => s.name === 'B')?.properties).toMatchObject([
+    { name: 'Code', value: 'keepCode' },
+    { name: 'Dim', value: 35 },
+  ]);
+});

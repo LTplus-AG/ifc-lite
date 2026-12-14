@@ -145,10 +145,9 @@
    408 packages/mcp/src/server.ts
    648 packages/mcp/src/tools/query.ts
    558 packages/mutations/src/csv-connector.ts
-   856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts
-   835 packages/parser/src/material-resolver.ts
+   420 packages/parser/src/material-resolver.ts
    787 packages/parser/src/on-demand-extractors.ts
    494 packages/parser/src/source-bytes.ts
   1209 packages/provenance/src/merge-battery.ts

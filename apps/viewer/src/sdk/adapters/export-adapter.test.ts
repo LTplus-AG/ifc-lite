@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { spliceScheduleIntoExport } from './export-schedule-splice.js';
 import { LEGACY_MODEL_ID } from './model-compat.js';
 import { LEGACY_MUTATION_MODEL_ID } from './mutation-view.js';
 import type { StoreApi } from './types.js';
-import type { ScheduleExtraction, IfcDataStore } from '@ifc-lite/parser';
+import type { ScheduleExtraction, IfcDataStore, WasmScanApi } from '@ifc-lite/parser';
 import { asSourceBytes, scanIfcEntities } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
 import { LocalBackend } from '../local-backend.js';
@@ -988,7 +989,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(out, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(out, /#1000=IFCWORKSCHEDULE\('[^']+',#10,/);
   // On edited exports, `#N=TYPE(` anywhere inside a literal hits the accepted false refusal.
   assert.throws(
     () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
@@ -1004,7 +1005,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const uneditedOut = injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(uneditedOut, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(uneditedOut, /#1000=IFCWORKSCHEDULE\('[^']+',#10,/);
   assert.throws(
     () => injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('2', 'IFCTEXT', RECORD_BOUNDARY_DETAIL),
@@ -1017,7 +1018,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
-  assert.match(out, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(out, /#1000=IFCWORKSCHEDULE\('[^']+',#10,/);
 });
 
 for (const head of ['#77/**/=', '#77=/**/']) {
@@ -4233,4 +4234,92 @@ test('r23 nit 4: stoppedAtRecordHead refusals report missing terminating semicol
     },
     'unmatched stoppedAtRecordHead reports missing terminating semicolon',
   );
+});
+
+const CORE_WASM_URL = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
+let coreWasmScanApi: WasmScanApi | null | undefined;
+
+async function getCoreWasmScanApi(): Promise<WasmScanApi | null> {
+  if (coreWasmScanApi !== undefined) return coreWasmScanApi;
+  if (!existsSync(CORE_WASM_URL)) {
+    coreWasmScanApi = null;
+    return null;
+  }
+  const { IfcAPI, initSync } = await import('@ifc-lite/wasm');
+  initSync({ module: readFileSync(CORE_WASM_URL) });
+  const api = new IfcAPI();
+  coreWasmScanApi = { scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api) };
+  return coreWasmScanApi;
+}
+
+async function scanCoreExpressIds(source: string): Promise<number[] | null> {
+  const wasmApi = await getCoreWasmScanApi();
+  if (!wasmApi) return null;
+  const scan = await scanIfcEntities(new TextEncoder().encode(source).buffer as ArrayBuffer, {
+    disableWorkerScan: true,
+    wasmApi,
+  });
+  assert.equal(scan.scanPath, 'wasm');
+  return scan.entityRefs.map(r => r.expressId);
+}
+
+test('r24 finding 1: maxRawExpressId skips STEP trivia between #digits and = in linear time (#13370 code review r24 finding 1)', async () => {
+  const cases = [
+    {
+      label: 'commented record head after literal newline in resynced record',
+      body: "#10=IFCLABEL('it's',(\n'\n#50=IFCWALL($);\n#51/*c*/=IFCWALL($);\n'));\n#20=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,$,(#51),#1);",
+      expectedIds: [50, 51, 20],
+      refusedId: '10',
+    },
+    {
+      label: 'chained comments and whitespace between #51 and =',
+      body: "#10=IFCLABEL('it's',(\n'\n#50=IFCWALL($);\n#51 /* a */ /* b */ =IFCWALL($);\n'));\n#20=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,$,(#51),#1);",
+      expectedIds: [50, 51, 20],
+      refusedId: '10',
+    },
+    {
+      label: 'earlier #2 /* inside clean literal before resynced #10 and #51/*c*/=',
+      body: "#1=IFCLABEL('#2 /*');\n#10=IFCLABEL('it's',(\n'\n#50=IFCWALL($);\n#51/*c*/=IFCWALL($);\n'));\n#3=IFCLABEL('*/');",
+      expectedIds: [1, 50, 51, 3],
+      refusedId: '10',
+    },
+  ];
+
+  for (const { label, body, expectedIds, refusedId } of cases) {
+    const source = makeMinimalStep(body);
+    const coreIds = await scanCoreExpressIds(source);
+    if (coreIds !== null) assert.deepEqual(coreIds, expectedIds, `${label}: core scanner parity`);
+
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.ok(!appendOut.includes('#51=IFCWORKSCHEDULE('), `${label}: must reserve 51`);
+    assert.match(appendOut, /#52=IFCWORKSCHEDULE\('[^']+',\$,/, `${label}: allocates #52`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal(refusedId, 'IFCLABEL'),
+      `${label}: edited strip refuses #${refusedId}`,
+    );
+  }
+
+  const linearCases = [
+    {
+      label: 'repeated #9/* before single */=IFCWALL($);',
+      body: `#1=IFCWALL('a'b${'\n#9/*'.repeat(1_500)}*/=IFCWALL($););`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'repeated #9/* before */ and spaces and =IFCWALL($);',
+      body: `#1=IFCWALL('a'b${'#9/*'.repeat(1_000)}*/${' '.repeat(1_000)}=IFCWALL($););`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'repeated unclosed #9/* without closer',
+      body: `#1=IFCWALL('a'b${'#9/*'.repeat(1_500)}X);`,
+      expectedScheduleId: '#2=IFCWORKSCHEDULE(',
+    },
+  ];
+  for (const { label, body, expectedScheduleId } of linearCases) {
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
+  }
 });

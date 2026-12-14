@@ -36,7 +36,7 @@
  */
 
 import { referencedSecrets, replaceSecretRefs, type FlowDocument, type FlowNode } from '@ifc-lite/flow';
-import { hasCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 
 export { referencedSecrets };
 
@@ -64,9 +64,30 @@ export function isExternalCapability(cap: Capability): boolean {
   return (cap.scope === 'secret' && cap.action === 'read') || (cap.scope === 'network' && cap.action === 'fetch');
 }
 
-/** The graph's external requests that `granted` does not cover. */
+/**
+ * An external capability naming one exact target: no glob segment, no `*`,
+ * not hostless. Only these can be granted, and only by the identical grant.
+ */
+export function isExactExternalCapability(cap: Capability): boolean {
+  return isExternalCapability(cap) && cap.target !== undefined
+    && cap.target.segments.every((segment) => segment.kind === 'literal');
+}
+
+function sameExactTarget(a: Capability, b: Capability): boolean {
+  const left = a.target?.segments ?? [];
+  const right = b.target?.segments ?? [];
+  return a.scope === b.scope && a.action === b.action && left.length === right.length
+    && left.every((segment, i) => segment.kind === 'literal' && right[i].kind === 'literal' && segment.value === (right[i] as { value: string }).value);
+}
+
+/**
+ * The graph's external requests that `granted` does not cover. Matching is
+ * exact, never pattern-based: a host grant must not widen to hosts the
+ * operator did not name, and a wildcard request is never covered.
+ */
 export function missingExternalGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
-  return requested.filter((cap) => isExternalCapability(cap) && !hasCapability(granted, cap));
+  return requested.filter((cap) => isExternalCapability(cap)
+    && !(isExactExternalCapability(cap) && granted.some((grant) => isExactExternalCapability(grant) && sameExactTarget(grant, cap))));
 }
 
 /** Every `secret:NAME` the graph's capabilities declare (from `secret.read:<NAME>` grants). */

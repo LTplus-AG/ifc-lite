@@ -57,7 +57,7 @@ import {
   redactDeep,
   resolveSecretValues,
   usableSecretNames,
-  isExternalCapability,
+  isExactExternalCapability,
   missingExternalGrants,
   validateSecretReferences,
 } from '@ifc-lite/flow-nodes';
@@ -146,8 +146,8 @@ function invocationGrants(args: string[]): readonly Capability[] {
   }
   const parsed = parseCapabilities(raws);
   if (!parsed.ok) fatal(`invalid --grant: ${parsed.errors.map((error) => error.message).join('; ')}`);
-  if (parsed.value.some((capability) => !isExternalCapability(capability))) {
-    fatal('--grant accepts only secret.read or network.fetch capabilities');
+  if (parsed.value.some((capability) => !isExactExternalCapability(capability))) {
+    fatal('--grant accepts only exact secret.read:<NAME> or network.fetch:<host> capabilities, no wildcards');
   }
   return parsed.value;
 }

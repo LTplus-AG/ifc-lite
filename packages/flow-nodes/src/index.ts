@@ -48,6 +48,7 @@ export {
   MIN_REDACTED_SECRET_LENGTH,
   usableSecretNames,
   isExternalCapability,
+  isExactExternalCapability,
   missingExternalGrants,
 } from './secrets.js';
 export type { SecretValidationError } from './secrets.js';

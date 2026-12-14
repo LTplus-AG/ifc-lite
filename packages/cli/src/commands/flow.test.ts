@@ -125,6 +125,16 @@ describe('ifc-lite flow', () => {
     expect(c.json()).toMatchObject({ ok: true, ungranted: [] });
   });
 
+  it('refuses a --grant that would widen to hosts the operator did not name', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:*', 'network.fetch']) {
+      const c = capture();
+      await expect(flowCommand(['validate', AUDIT_FLOW, '--grant', wider])).rejects.toThrow('exit');
+      expect(exit).toHaveBeenLastCalledWith(1);
+      expect(c.err.join('')).toMatch(/--grant accepts only exact/);
+    }
+  });
+
   it('validate fails on a malformed capability and still lists the valid ungranted requests beside it', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
     const graph = join(dir, 'malformed.flow.json');

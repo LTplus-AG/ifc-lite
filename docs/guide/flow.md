@@ -528,7 +528,10 @@ network.fetch:api.example.com`. MCP operators configure equivalent
 `--flow-grant <graph-and-input-digest>=<capability>` entries; `run_flow`
 returns the required digest when a request is not authorized. The digest
 includes the graph and Player inputs, so changing script code, a request
-destination, or an input invalidates the approval.
+destination, or an input invalidates the approval. Grants are exact: a
+`network.fetch` grant names one host, with no `*` or `*.example.com`
+pattern, and covers only an identical request. `run_flow` runs the graph and
+inputs with object keys sorted, which is the form the digest names.
 
 Every secret value at least 6 characters long is redacted — as
 `<secret:NAME>` — from run logs, node outputs, error messages, and

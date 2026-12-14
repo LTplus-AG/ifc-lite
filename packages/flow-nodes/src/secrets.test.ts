@@ -9,6 +9,7 @@ import {
   buildRedactionMap,
   declaredSecrets,
   interpolateSecrets,
+  missingExternalGrants,
   redactDeep,
   redactText,
   referencedSecrets,
@@ -200,5 +201,21 @@ describe('secret availability and key redaction (#5446 review)', () => {
     const out = redactDeep({ 'key-secret-99': 1, nested: new Map([['key-secret-99', 2]]) }, redaction);
     expect(Object.keys(out)).toEqual(['<secret:K>', 'nested']);
     expect([...(out.nested as Map<string, number>).keys()]).toEqual(['<secret:K>']);
+  });
+});
+
+describe('missingExternalGrants: a host grant never widens', () => {
+  it('covers a network request only with the exact same host', () => {
+    const requested = grants('network.fetch:api.example.com');
+    expect(missingExternalGrants(requested, grants('network.fetch:api.example.com'))).toEqual([]);
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:*', 'network.fetch']) {
+      expect(missingExternalGrants(requested, grants(wider)).map((cap) => cap.raw)).toEqual(['network.fetch:api.example.com']);
+    }
+  });
+
+  it('never grants a wildcard or hostless request, even by an identical grant', () => {
+    for (const raw of ['network.fetch:*.example.com', 'network.fetch:*', 'network.fetch']) {
+      expect(missingExternalGrants(grants(raw), grants(raw)).map((cap) => cap.raw)).toEqual([raw]);
+    }
   });
 });

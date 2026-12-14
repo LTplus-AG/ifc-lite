@@ -50,7 +50,9 @@ export async function pendingSignIn(handler: ReturnType<typeof createAutodeskHan
 /** Starts a signed-in session's re-authorize and returns its provider callback request. */
 export async function reauthorize(handler: ReturnType<typeof createAutodeskHandler>, cookie: string) {
   const { csrf } = await (await handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie } }))).json() as { csrf: string };
-  const { state } = await (await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie, origin, 'x-ifclite-csrf': csrf } }))).json() as { state: string };
+  const authorized = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie, origin, 'x-ifclite-csrf': csrf } }));
+  if (!authorized.ok) throw new Error(`re-authorize refused with ${authorized.status}`);
+  const { state } = await authorized.json() as { state: string };
   return new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie } });
 }
 export async function login(handler: ReturnType<typeof createAutodeskHandler>) {

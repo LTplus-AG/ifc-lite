@@ -146,6 +146,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect((await h.handle('cancel-signin', { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
       h.release();
       expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      expect(h.counts.identity).toBe(0);
       // No session holds the one slot, so a fresh sign-in still fits.
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }

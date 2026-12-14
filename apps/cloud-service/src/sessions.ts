@@ -198,6 +198,8 @@ export class CloudSessions {
     if (!transaction || transaction.expires <= this.now()) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
     const callback = parseAuthorizationCallback(request.url, { expectedRedirectOrigin: this.config.origin, expectedState: transaction.state });
     const token = await this.grant(session, { grant_type: 'authorization_code', code: callback.code, code_verifier: transaction.verifier, redirect_uri: `${this.config.origin}/api/cloud/${session.vendor}/callback` });
+    // A provider may answer after cancel despite the abort; do not spend an identity call on that token.
+    if (!session.active || generation !== session.generation) throw new CloudError(401, 'cancelled', 'Sign-in cancelled.');
     const op = this.operation(session);
     let identity: SourceIdentity;
     try {

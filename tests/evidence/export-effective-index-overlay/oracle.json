@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip tombstone check in OverlayIndex.has so deleted entities still report present and fail effective-index.test.ts (#13382).",
+  "key": "packages/export/src/effective-index-overlay.ts",
+  "mutation": "tests/evidence/export-effective-index-overlay/skip-tombstone-in-has.oracle.patch",
+  "test": "packages/export/src/effective-index.test.ts"
+}

@@ -168,6 +168,17 @@ function toIssueList(counts: ReadonlyMap<RowIssue, number> | undefined): LcaIssu
     .map(([reason, count]) => ({ reason, label: LCA_ISSUE_LABELS[reason], count }));
 }
 
+/**
+ * The dataset codes `code` can name. A spreadsheet reads `02.002` as the
+ * number 2.002 and shows it that way (and `01.020` as 1.02), so a code with no
+ * exact match names each dataset code a spreadsheet would show as exactly that
+ * text. Other spellings of the number (`02.0020`) are refused.
+ */
+function resolveCode(code: string, codes: ReadonlySet<string>): string[] {
+  if (codes.has(code)) return [code];
+  return [...codes].filter((c) => /^\d+\.\d+$/.test(c) && String(Number(c)) === code);
+}
+
 export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLcaOptions): Promise<LcaReport> {
   const dataset = await loadBundledKbobDataset();
   const physical = collectPhysicalElements(store);
@@ -180,11 +191,24 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const matchByMaterial = new Map(matches.map((m) => [m.materialName, m]));
   const assigned = new Set<string>();
-  for (const [name, code] of options.assign ?? []) {
+  const codes = new Set(byCode.keys());
+  for (const [name, given] of options.assign ?? []) {
     const key = materialKey(name);
-    if (!byCode.has(code)) throw new Error(`--assign "${name}=${code}": ${code} is not a KBOB ${dataset.version} code.`);
+    const resolved = resolveCode(given, codes);
+    if (resolved.length !== 1) {
+      throw new Error(
+        resolved.length === 0
+          ? `--assign "${name}=${given}": ${given} is not in the bundled KBOB ${dataset.version} dataset.`
+          : `--assign "${name}=${given}": ${given} could be ${resolved.join(' or ')}; give the full code.`,
+      );
+    }
+    const code = resolved[0];
+    if (code !== given) {
+      // A typo can also look like a spreadsheet-shortened code, so say which one was used.
+      process.stderr.write(`Note: --assign "${name}=${given}" read as ${code} (${byCode.get(code)?.name.de ?? ''}).\n`);
+    }
     if (!matchByMaterial.has(key)) {
-      throw new Error(`--assign "${name}=${code}": no material named "${key}" in the model.`);
+      throw new Error(`--assign "${name}=${given}": no material named "${key}" in the model.`);
     }
     assignments.set(key, { code });
     assigned.add(key);

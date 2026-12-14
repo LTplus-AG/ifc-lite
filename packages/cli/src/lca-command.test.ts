@@ -487,6 +487,11 @@ describe('ifc-lite lca command (#13585)', () => {
     });
     expect(assignedReport.totals.gwp.total).toBeCloseTo(226.8, 6);
     expect(assignedReport.summary.autoMatchedMaterials).toBe(0);
+    // A spreadsheet shows 02.002 as 2.002; pasted back, it resolves to the same code.
+    const deZeroed = runCli(['lca', modelPath, '--json', '--assign', 'stone_sand-lime=2.002'], dir);
+    expect(deZeroed.status, deZeroed.stderr).toBe(0);
+    expect(JSON.parse(deZeroed.stdout).materials[0]).toMatchObject({ code: '02.002', matchSource: 'assigned' });
+    expect(deZeroed.stderr).toContain('read as 02.002 (Kalksandstein)');
 
     // A stricter --min-score leaves the weak match unassigned, so nothing is calculated.
     const strict = runCli(['lca', modelPath, '--json', '--min-score=0.7'], dir);
@@ -497,7 +502,9 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // --assign refuses a code the edition lacks, a material the model lacks, and two codes for one material.
     for (const [assign, message] of [
-      [['stone_sand-lime=99.999'], 'is not a KBOB'],
+      [['stone_sand-lime=99.999'], 'is not in the bundled KBOB'],
+      // Only the text a spreadsheet shows for 02.002 resolves, not every spelling of its value.
+      [['stone_sand-lime=02.0020'], 'is not in the bundled KBOB'],
       [['granite=02.002'], 'no material named "granite"'],
       [['stone_sand-lime=02.002', 'stone_sand-lime=03.013'], 'given twice'],
     ] as const) {

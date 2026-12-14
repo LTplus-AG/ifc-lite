@@ -324,7 +324,7 @@ ifc-lite lca model.ifc --assign "stone_sand-lime=02.002" --min-score 0.7
 | `--csv` | Output RFC-4180 CSV breakdown, total, and uncalculated rows (`--format csv`) |
 | `--format <mode>` | Output format: `table` (default), `json`, or `csv` |
 | `--mass-range <mode>` | Density choice (`min`, `mean`, `max`) for KBOB entries published with a density range |
-| `--assign <material>=<code>` | Use this KBOB code for the material instead of the automatic match (repeatable). Refused if the code or material does not exist |
+| `--assign <material>=<code>` | Use this KBOB code for the material instead of the automatic match (repeatable). A code a spreadsheet stripped of its leading zero (`2.002`) resolves to `02.002` when only one code has that value. Refused if the code is not in the bundled dataset or the material is not in the model |
 | `--min-score <n>` | Leave automatic matches scoring below `n` (0 to 1, default 0.5) unassigned, so they count as not calculated |
 | `--separator <char>` | CSV delimiter (default `,`; supports `\t` for TSV) |
 | `--out <file>` | Write output to a file instead of stdout |

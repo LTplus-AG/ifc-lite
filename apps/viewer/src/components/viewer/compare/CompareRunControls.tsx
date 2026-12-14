@@ -14,6 +14,7 @@
  */
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import type { DiffScope } from '@ifc-lite/diff';
@@ -137,10 +138,9 @@ export function CompareRunControls({
           ))}
         </div>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={showUnchanged}
-            onChange={(e) => onShowUnchanged(e.target.checked)}
+            onCheckedChange={onShowUnchanged}
           />
           {t('comparePanel.runControls.showUnchanged')}
         </label>
@@ -151,11 +151,9 @@ export function CompareRunControls({
           honest fallback when GlobalIds ARE stable and every match would be a
           guess the user does not want. */}
       <label className="flex items-start gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
-        <input
-          type="checkbox"
-          className="mt-0.5"
+        <Checkbox
           checked={matchByContent}
-          onChange={(e) => onMatchByContent(e.target.checked)}
+          onCheckedChange={onMatchByContent}
         />
         <span>
           {t('comparePanel.runControls.matchByContentLabel')}
@@ -187,7 +185,7 @@ export function CompareRunControls({
       />
 
       {geometryUnavailable && scope !== 'data' && (
-        <p className="text-xs text-[#e0af68]">
+        <p className="text-xs text-warn">
           {placementOnlyGeometry
             ? t('comparePanel.runControls.geometryUnavailablePlacementOnly')
             : t('comparePanel.runControls.geometryUnavailableFull')}

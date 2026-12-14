@@ -334,6 +334,7 @@ async function remeshHeld(
       buffer: sub.bytes,
       targets: Uint32Array.from(targets),
       frame,
+      ...(cause === 'gpu-fallback' ? { geometryEvidence: 'with-meshes' as const } : {}),
       ...withAuthoredStyles(filterStyleWire(wire.styleIds, wire.styleColors, sub.ids), view, sub.ids),
       materialElementIds: wire.materialElementIds,
       materialColorCounts: wire.materialColorCounts,

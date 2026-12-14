@@ -14,6 +14,7 @@ import { geometryVolumesSurviveAlignment, resolveGeometryChannel } from './geome
 import { keyAliasesFromAccepted } from './acceptedIdentity';
 import { comparisonNavigationInputs, rememberPreparedNavigation, rememberComparisonNavigation } from './comparison-navigation-lease';
 import { preparePairHandles, type BuiltPair } from '@/hooks/compare/comparePairCache';
+import { gpuMeshEvidenceForCompare } from './gpu-mesh-evidence';
 
 export interface ComparisonOptions {
   scope: DiffScope;
@@ -56,11 +57,14 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
   const { baseEffective, headEffective, comparedStores } = await effectiveComparePair(
     [baseModel, baseStore], [headModel, headStore], navigation.getView);
   checkCancelled(signal);
+  const baseGpuEvidence = await gpuMeshEvidenceForCompare(baseModel, baseEffective, signal);
+  checkCancelled(signal);
   const base = await buildEntityFingerprints({
     modelId: baseId,
     store: baseEffective,
     meshes: baseGeometry?.meshes ?? [],
     cachedFlatGeometry: getOpfsAnalysisBacking(baseStore)?.flatEvidence,
+    gpuFlatGeometry: baseGpuEvidence,
     instancedGeometryHashes: baseGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: baseGeometry?.instancedGeometryAabbs,
     instancedGeometryVolumes: baseGeometry?.instancedGeometryVolumes,
@@ -72,11 +76,14 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
     duplicateAuthoredKeys,
   });
   checkCancelled(signal);
+  const headGpuEvidence = await gpuMeshEvidenceForCompare(headModel, headEffective, signal);
+  checkCancelled(signal);
   const head = await buildEntityFingerprints({
     modelId: headId,
     store: headEffective,
     meshes: headGeometry?.meshes ?? [],
     cachedFlatGeometry: getOpfsAnalysisBacking(headStore)?.flatEvidence,
+    gpuFlatGeometry: headGpuEvidence,
     instancedGeometryHashes: headGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: headGeometry?.instancedGeometryAabbs,
     instancedGeometryVolumes: headGeometry?.instancedGeometryVolumes,

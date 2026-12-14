@@ -4,6 +4,8 @@
 
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { remeshOnApi } from '../../packages/geometry/dist/remesh/remesh-core.js';
+import { extractGeometryFingerprints } from '../../packages/geometry/dist/geometry-fingerprints.js';
 
 function meshFingerprint(collection) {
   const meshes = [];
@@ -50,7 +52,7 @@ export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob
         try {
           const blob = meshes.takeGpuParametric();
           assert.equal(meshes.takeGpuParametric().length, 0);
-          return { blob, meshes: meshFingerprint(meshes) };
+          return { blob, meshes: meshFingerprint(meshes), fingerprints: extractGeometryFingerprints(meshes) };
         } finally {
           meshes.free();
         }
@@ -83,6 +85,25 @@ export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob
       }
       api.setGpuParametricEnabled(false);
       assert.deepEqual(flat(), baseline);
+
+      api.setComputeGeometryHashes(1e-3);
+      api.setGpuParametricEnabled(true);
+      const eager = flat();
+      assert.equal(eager.blob.length, 0, 'callers that requested eager fingerprints keep the CPU path');
+      assert.ok(eager.fingerprints.has(27));
+
+      api.setGpuParametricClassMask(1 | (1 << 5));
+      const deferred = flat();
+      assert.deepEqual(deferred.blob, enabled.blob, 'the viewer can defer the CPU fingerprint and dispatch the solid');
+      assert.equal(deferred.fingerprints.size, 0);
+      api.setGpuParametricEnabled(false);
+      const [, , , x, y, z, needsShift] = args;
+      const evidence = remeshOnApi(api, {
+        buffer: bytes, targets: Uint32Array.of(27), frame: { x, y, z, needsShift },
+        styleIds: new Uint32Array(), styleColors: new Uint8Array(), geometryEvidence: 'only',
+      });
+      assert.deepEqual(evidence.meshes, []);
+      assert.deepEqual(evidence.fingerprints, eager.fingerprints, 'Compare receives canonical CPU evidence');
     } finally {
       api.clearPrePassCache();
       api.free();

@@ -21,6 +21,8 @@ import { convertMeshCollectionToBatch } from '../geometry-coordinate.js';
 import type { ByteStreamingPrePassResult } from '../byte-streaming-prepass-result.js';
 import type { RtcFrame } from '../rtc-frame.js';
 import type { MeshData, TessellationQuality } from '../types.js';
+import { DEFAULT_GEOM_HASH_TOLERANCE } from '../geometry-processor-events.js';
+import { extractGeometryFingerprints, type EntityGeometryFingerprint } from '../geometry-fingerprints.js';
 
 /**
  * The load-time toggles that change mesh output. Mirror the model's load, or
@@ -48,6 +50,8 @@ export interface RemeshRequest {
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
+  /** `only` expects a complete STEP source and returns its CPU evidence without transferring triangles. */
+  geometryEvidence?: 'only' | 'with-meshes';
 }
 
 /**
@@ -64,6 +68,7 @@ export interface StyleWire {
 
 export interface RemeshResult {
   meshes: MeshData[];
+  fingerprints?: Map<number, EntityGeometryFingerprint>;
   csgFailures: number;
   ms: { prepass: number; produce: number };
 }
@@ -86,6 +91,7 @@ export interface RemeshApi {
   setTessellationQuality(level?: string | null): void;
   setSkipSmallCuts(on: boolean): void;
   setRectParamFastPath(enabled: boolean): void;
+  setComputeGeometryHashes?(tolerance?: number | null): void;
 }
 
 /** Apply every config field, so a changed field can never be left stale. */
@@ -165,14 +171,30 @@ export function remeshOnApi(api: RemeshApi, req: RemeshRequest, now: () => numbe
     if (jobs.length === 0) {
       return { meshes: [], csgFailures: 0, ms: { prepass: prepassDone - start, produce: 0 } };
     }
-    const { frame } = req;
-    const collection = api.processGeometryBatch(
-      req.buffer, jobs, prePass.unitScale,
-      frame.x, frame.y, frame.z, frame.needsShift,
-      prePass.voidKeys, prePass.voidCounts, prePass.voidValues,
-      req.styleIds, req.styleColors, prePass.planeAngleToRadians,
-      prePass.materialElementIds ?? req.materialElementIds, prePass.materialColorCounts ?? req.materialColorCounts, prePass.materialColors ?? req.materialColors,
-    );
+    const { frame, geometryEvidence } = req;
+    const usePrepassStyles = geometryEvidence === 'only';
+    if (geometryEvidence) api.setComputeGeometryHashes?.(DEFAULT_GEOM_HASH_TOLERANCE);
+    let collection: MeshCollection;
+    try {
+      collection = api.processGeometryBatch(
+        req.buffer, jobs, prePass.unitScale,
+        frame.x, frame.y, frame.z, frame.needsShift,
+        prePass.voidKeys, prePass.voidCounts, prePass.voidValues,
+        usePrepassStyles ? prePass.styleIds : req.styleIds, usePrepassStyles ? prePass.styleColors : req.styleColors,
+        prePass.planeAngleToRadians, prePass.materialElementIds ?? req.materialElementIds,
+        prePass.materialColorCounts ?? req.materialColorCounts, prePass.materialColors ?? req.materialColors,
+      );
+    } finally {
+      if (geometryEvidence) api.setComputeGeometryHashes?.(null);
+    }
+    if (geometryEvidence === 'only') {
+      try {
+        return { meshes: [], fingerprints: extractGeometryFingerprints(collection), csgFailures: 0,
+          ms: { prepass: prepassDone - start, produce: now() - prepassDone } };
+      } finally {
+        collection.free();
+      }
+    }
     // Read before conversion: `convertMeshCollectionToBatch` frees the collection.
     let csgFailures: number;
     try {

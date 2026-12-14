@@ -7,6 +7,9 @@ use super::partitioned_batch::PartitionedBatch;
 use super::batch_output::ElementMeshOutput;
 use wasm_bindgen::prelude::*;
 
+// The viewer promises to obtain the canonical CPU fingerprints on demand for IFGP products.
+pub(super) const DEFER_GPU_FINGERPRINTS: u32 = 1 << 5;
+
 #[wasm_bindgen]
 impl IfcAPI {
     /// Enable or disable opt-in `IFGP` binary GPU parametric descriptor emission
@@ -22,7 +25,8 @@ impl IfcAPI {
     /// excluded solid stays on the normal CPU load path in its entirety.
     #[wasm_bindgen(js_name = setGpuParametricClassMask)]
     pub fn set_gpu_parametric_class_mask(&self, mask: u32) {
-        self.gpu_parametric.store(mask & ifc_lite_geometry::GpuParametricWriter::ALL_CLASSES, std::sync::atomic::Ordering::Relaxed);
+        let allowed = ifc_lite_geometry::GpuParametricWriter::ALL_CLASSES | DEFER_GPU_FINGERPRINTS;
+        self.gpu_parametric.store(mask & allowed, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Process geometry for a subset of pre-scanned entities → flat

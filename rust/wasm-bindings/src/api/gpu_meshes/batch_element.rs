@@ -176,7 +176,6 @@ impl IfcAPI {
     ) -> bool {
         use ifc_lite_core::IfcType;
         if !state.allow_gpu_parametric
-            || setup.opts.geometry_hash.is_some()
             || ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
             || super::batch_partition::is_class_toggled(ifc_type.name())
             || matches!(

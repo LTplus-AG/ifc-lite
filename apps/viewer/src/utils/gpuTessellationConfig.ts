@@ -28,12 +28,11 @@ export function isGpuTessellationEnabled(): boolean {
   return getGpuTessellationClasses().length > 0;
 }
 
-export function getGpuTessellationAdmission(): boolean | number {
+export function getGpuTessellationAdmission(): false | number {
   const classes = getGpuTessellationClasses();
   if (classes.length === 0) return false;
-  if (classes.length === ALL_CLASSES.length) return true;
-  // The class order is the IFGP v1 kind discriminant used by the WASM writer.
-  return classes.reduce((mask, solid) => mask | (1 << ALL_CLASSES.indexOf(solid)), 0);
+  // WASM uses the class kind bits and bit 5 for the viewer's on-demand Compare fingerprints.
+  return classes.reduce((mask, solid) => mask | (1 << ALL_CLASSES.indexOf(solid)), 1 << 5);
 }
 
 export function getGpuTessellationClasses(): readonly GpuTessellationClass[] {

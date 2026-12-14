@@ -19,7 +19,7 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
-import { CREDIT_COLOUR, IMPACT_RAMP, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
+import { CREDIT_COLOUR, IMPACT_RAMP, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaMaterialTable } from './LcaMaterialTable';
@@ -114,6 +114,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                     )))}
                     <li className="flex items-center gap-2"><Swatch colour={CREDIT_COLOUR} />{t('lcaPanel.legend.credit')}</li>
                     <li className="flex items-center gap-2"><Swatch colour={UNQUANTIFIED_COLOUR} />{t('lcaPanel.legend.unquantified')}</li>
+                    <li className="flex items-center gap-2"><Swatch colour={NOT_ASSESSED_COLOUR} />{t('lcaPanel.legend.notAssessed')}</li>
                   </ul>
                 )}
                 <LcaMaterialTable result={assessment.result} dataset={assessment.dataset} indicator={indicator} overrides={history.present} format={format} />

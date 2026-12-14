@@ -9,7 +9,7 @@ import { commit, EMPTY_HISTORY, findOverride, redo, undo, withOverride, withoutO
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import { factorText } from './labels';
-import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, UNQUANTIFIED_COLOUR } from './impact-colours';
+import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } from './impact-colours';
 
 const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
 const impacts = (gwp: number) => ({ gwp: factors(gwp), ubp21: factors(0), pe: factors(0), peRenewable: factors(0), peNonRenewable: factors(0) }) as Record<IndicatorKey, Factors>;
@@ -88,6 +88,15 @@ describe('impact colours (#13356)', () => {
 
   it('has no thresholds without a positive total', () => {
     assert.deepEqual(impactColours(result([row(1, null)]), 'gwp').thresholds, []);
+  });
+
+  it('paints drawn elements outside the assessment neutral grey, a colour no legend entry has (#13657)', () => {
+    const { colours, thresholds } = impactColours(result([row(1, 10), row(2, null), row(3, -1)]), 'gwp', [1, 2, 3, 4, 5]);
+    assert.deepEqual([colours.get(1), colours.get(2), colours.get(3)], [IMPACT_RAMP[0], UNQUANTIFIED_COLOUR, CREDIT_COLOUR]);
+    assert.deepEqual([colours.get(4), colours.get(5)], [NOT_ASSESSED_COLOUR, NOT_ASSESSED_COLOUR]);
+    assert.deepEqual(thresholds, [10, 10, 10, 10, 10]);
+    const legend = [...IMPACT_RAMP, CREDIT_COLOUR, UNQUANTIFIED_COLOUR, NOT_ASSESSED_COLOUR].map((c) => c.join());
+    assert.equal(new Set(legend).size, legend.length);
   });
 });
 

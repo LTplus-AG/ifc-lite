@@ -14,7 +14,7 @@ import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaR
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
 import { loadBundledDataset } from '@/lib/lca/dataset';
-import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
+import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, renderedElementIds } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
 import { metadata, checkpoint } from './analytics-common';
@@ -55,7 +55,7 @@ const priced = ({ dataset, shares, assignments }: Matched) =>
 /** Publish or remove the impact-colour layer to match `lcaColoursShown`. */
 function syncColours(result: LcaResult) {
   const s = useViewerStore.getState();
-  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator).colours));
+  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, renderedElementIds(s)).colours));
   else s.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
 }
 
@@ -149,7 +149,7 @@ export const analyticsLcaOperations = [
     });
   }),
 
-  viewerOperation<{ shown: boolean }>(lca('lca.setColours', 'Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed: the colours are those of this call\'s assessment until the next lca write, while the open panel keeps them current.', ['configuration', 'view']), {
+  viewerOperation<{ shown: boolean }>(lca('lca.setColours', 'Colour elements by their impact on the current indicator, or remove the colours. Partly calculated elements are orange, elements outside the assessment light grey. Works with the panel closed: the colours are those of this call\'s assessment until the next lca write, while the open panel keeps them current.', ['configuration', 'view']), {
     type: 'object', properties: { shown: { type: 'boolean' } }, required: ['shown'], additionalProperties: false,
   } satisfies JSONSchemaType<{ shown: boolean }>, ({ shown }, c) => write(c, () => useViewerStore.getState().setLcaColoursShown(shown))),
 ];

@@ -127,7 +127,6 @@
    768 packages/renderer/src/snap-detector.ts
    788 packages/server-client/src/data-model-decoder.ts
    526 scripts/check-ci-path-coverage.mjs
-   560 scripts/check-isolate-expansion-routing.mjs
    512 scripts/check-module-size.mjs
    425 scripts/check-source-text-assertions.mjs
    578 scripts/check-test-revert-oracle.mjs

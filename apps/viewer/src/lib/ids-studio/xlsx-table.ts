@@ -43,6 +43,11 @@ export function inflateBounded(Inflate: typeof import('fflate').Inflate, data: U
 
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
 const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
+/** Whether a central directory record's extra fields (`length` bytes from `at`) hold a Unicode path (0x7075). */
+function unicodePath(b: Uint8Array, at: number, length: number): boolean {
+  for (let i = at; i + 4 <= at + length; i += 4 + u16(b, i + 2)) if (u16(b, i) === 0x7075) return true;
+  return false;
+}
 
 /**
  * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
@@ -91,6 +96,13 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // A record runs past the directory.
     if (next > dirEnd) throw broken();
     const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    // exceljs reads no directory (JSZip's test: the DOS directory bit, or a trailing `/`).
+    const dir = u32(bytes, at + 38) & 0x10 || name.endsWith('/');
+    // JSZip renames a part whose name has a `.`, `..` or empty segment, or that carries a Unicode path (0x7075);
+    // the table would read it by another name than exceljs does, so it is refused.
+    if (/\/\/|(^|\/)\.\.?(\/|$)/.test(name) || unicodePath(bytes, at + 46 + nameLength, u16(bytes, at + 30))) {
+      throw new Error(`the xlsx file names a part "${name.slice(0, 40)}" in a way it does not read`);
+    }
     at = next;
     // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
     if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
@@ -103,6 +115,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     if (total > MAX_XLSX_INFLATED) throw tooBig();
     // exceljs strips a leading `/`. A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) is refused, not
     // read once and counted once: which copy exceljs would read is not for this to guess.
+    if (dir) continue;
     const kept = name.replace(/^\//, '');
     names.add(kept);
     if (!neededPart(kept)) continue;

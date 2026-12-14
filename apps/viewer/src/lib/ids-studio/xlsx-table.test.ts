@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
+import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync, type Zippable } from 'fflate';
 import { importStudioFile } from './import';
 import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_CELLS, MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
 
@@ -271,6 +271,27 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(odd.slice().buffer, 'odd')).headers[0], 'x');
     const held = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': unzipSync(odd)['xl/worksheets/sheet1.xml'] });
     await assert.rejects(xlsxTable(held.slice().buffer, 'held'), /its first sheet is in a part the table does not read/);
+    // exceljs makes the same choice on the files as given.
+    const first = async (bytes: Uint8Array) => {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(bytes.slice().buffer);
+      return String(wb.worksheets[0].getCell('A1').value);
+    };
+    assert.equal(await first(odd), 'x');
+    assert.notEqual(await first(held), 'x');
+    // A directory exceljs does not read, so the sheet is passed over; a name JSZip would rewrite is refused.
+    const asDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [unzipSync(odd)['xl/worksheets/sheet1.xml'], { attrs: 0x10 }] });
+    assert.equal((await xlsxTable(asDir.slice().buffer, 'dir')).headers[0], 'x');
+    assert.equal(await first(asDir), 'x');
+    const renames: Zippable[] = [
+      { 'xl/worksheets/./sheet9.xml': new Uint8Array(1) },
+      { 'xl//y.xml': new Uint8Array(1) },
+      { 'xl/x.xml': [new Uint8Array(1), { extra: { 0x7075: new Uint8Array(5) } }] },
+    ];
+    for (const renamed of renames) {
+      const bytes = zipSync({ ...unzipSync(odd), ...renamed });
+      await assert.rejects(xlsxTable(bytes.slice().buffer, 'renamed'), /names a part .* in a way it does not read/);
+    }
     // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.
     const wide = new ExcelJS.Workbook();
     for (let i = 0; i < 500; i++) wide.addWorksheet(`S${i}`).getCell('XFD1').value = 1;

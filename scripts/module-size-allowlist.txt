@@ -119,7 +119,6 @@
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
    535 packages/create/src/in-store/auto-space-detect.ts
-   878 packages/create/src/in-store/extract-walls.ts
    819 packages/create/src/types.ts
   1089 packages/data/scripts/generate-ifc-schema.ts
    432 packages/data/src/property-table.ts

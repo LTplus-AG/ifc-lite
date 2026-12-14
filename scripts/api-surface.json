@@ -8261,7 +8261,8 @@
     "materialKey: function",
     "parseDataset: function",
     "sharesFromVolumes: function",
-    "staticSource: function"
+    "staticSource: function",
+    "withoutSecrets: function"
   ],
   "@ifc-lite/lca/model-matcher": [
     "ModelMatchError: class",

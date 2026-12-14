@@ -25,12 +25,12 @@ describe('lcadataSource', () => {
     expect((seen[0].init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer k');
   });
 
-  it('asks for an edition by its KBOB label and accepts the document under its full key', async () => {
+  it('asks for an edition by its full key or KBOB label and accepts the document under its full key', async () => {
     const body = { ...syntheticJson(), version: '2009-1-2022-v9.0' };
     for (const version of ['2009-1-2022-v9.0', '9.0']) {
       const { fetch, seen } = fakeFetch(200, body);
       const ds = await lcadataSource({ version, fetch }).load();
-      expect(seen[0].url).toBe('https://www.lcadata.ch/api/kbob/datasets/9.0');
+      expect(seen[0].url).toBe(`https://www.lcadata.ch/api/kbob/datasets/${version}`);
       expect(ds.version).toBe('2009-1-2022-v9.0');
     }
     // `latest` is the old name for `current`.
@@ -46,9 +46,7 @@ describe('lcadataSource', () => {
 
   it('refuses an edition that is not current, a KBOB label or a full key, before any request', async () => {
     for (const version of ['nonsense-v9.0', '../9.0', '9.0/x', '2009-1-2022-v']) {
-      const { fetch, seen } = fakeFetch(200, syntheticJson());
-      await expect(lcadataSource({ version, fetch }).load(), version).rejects.toThrow(/is not a KBOB edition/);
-      expect(seen, version).toHaveLength(0);
+      expect(() => lcadataSource({ version }), version).toThrow(/is not a KBOB edition/);
     }
     expect(matchesEdition('2009-1-2022-v9.0', '2030-1-2030-v9.0')).toBe(false);
     expect(matchesEdition('9.0', '2030-1-2030-v9.0')).toBe(true);
@@ -56,9 +54,8 @@ describe('lcadataSource', () => {
   });
 
   it('requires https, allowing plain http only on this machine', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
-    await expect(lcadataSource({ baseUrl: 'http://mirror.example', fetch }).load()).rejects.toThrow(/must be https/);
-    expect(seen).toHaveLength(0);
+    const { fetch } = fakeFetch(200, syntheticJson());
+    expect(() => lcadataSource({ baseUrl: 'http://mirror.example' })).toThrow(/must be https/);
     for (const baseUrl of ['http://localhost:8080', 'http://127.0.0.1:9', 'https://mirror.example']) {
       await expect(lcadataSource({ baseUrl, fetch }).load(), baseUrl).resolves.toBeDefined();
     }
@@ -69,9 +66,16 @@ describe('lcadataSource', () => {
     await lcadataSource({ fetch }).load();
     expect(seen[0].init?.redirect).toBe('error');
     for (const baseUrl of ['//mirror.example', '/\\mirror.example', '\\\\mirror.example']) {
-      await expect(lcadataSource({ baseUrl, fetch }).load(), baseUrl).rejects.toThrow(/https:\/\/ or a path/);
+      expect(() => lcadataSource({ baseUrl }), baseUrl).toThrow(/https:\/\/ or a path/);
     }
-    expect(seen).toHaveLength(1);
+  });
+
+  it('keeps user, password and query out of error messages', async () => {
+    const baseUrl = 'https://user:pw-secret@mirror.example/base?token=q-secret';
+    const error = await lcadataSource({ baseUrl, fetch: fakeFetch(404, {}).fetch }).load().catch((err: Error) => err);
+    expect((error as Error).message).toContain('https://mirror.example/base');
+    expect((error as Error).message).not.toMatch(/secret/);
+    expect(() => lcadataSource({ baseUrl: 'https://' })).toThrow(DatasetError);
   });
 
   it('says an edition is missing on 404, with the status, apart from other HTTP errors', async () => {
@@ -86,13 +90,14 @@ describe('lcadataSource', () => {
       Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Length': String(64 * 1024 * 1024) } }));
     await expect(lcadataSource({ fetch: declared }).load()).rejects.toThrow(/more than \d+ bytes/);
     let pulled = 0;
-    const endless = new ReadableStream<Uint8Array>({
+    // 17 MiB, then the end: past the cap, yet finite, so a missing check fails instead of hanging.
+    const oversized = new ReadableStream<Uint8Array>({
       pull: (c) => {
-        pulled++;
-        c.enqueue(new Uint8Array(1024 * 1024));
+        if (pulled++ === 17) c.close();
+        else c.enqueue(new Uint8Array(1024 * 1024));
       },
     });
-    const streamed: typeof fetch = () => Promise.resolve(new Response(endless, { status: 200 }));
+    const streamed: typeof fetch = () => Promise.resolve(new Response(oversized, { status: 200 }));
     await expect(lcadataSource({ fetch: streamed }).load()).rejects.toThrow(/more than \d+ bytes/);
     expect(pulled).toBeLessThan(20);
   });

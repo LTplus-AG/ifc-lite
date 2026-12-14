@@ -11,7 +11,7 @@
 
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DatasetError, kbobEditionLabel, lcadataSource, matchesEdition, parseDataset, type LcaDataset } from '@ifc-lite/lca';
+import { DatasetError, kbobEditionLabel, lcadataSource, matchesEdition, parseDataset, withoutSecrets, type LcaDataset, type LcaDataSource } from '@ifc-lite/lca';
 import { defaultCacheDir, publish } from './site-context-cache.js';
 
 export interface LcaDatasetOptions {
@@ -33,6 +33,15 @@ const DEFAULT_EDITION = '2009-1-2022-v9.0';
 
 async function readDatasetFile(path: string): Promise<LcaDataset> {
   return parseDataset(JSON.parse(await readFile(path, 'utf-8')));
+}
+
+/** The message with its cause: fetch reports a refused redirect or a reset only as `fetch failed`. */
+function describe(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const { message, cause } = err;
+  // A refused connection can come as an AggregateError with no message, only a code.
+  const why = cause instanceof Error ? cause.message || (cause as NodeJS.ErrnoException).code : undefined;
+  return why && !message.includes(why) ? `${message}: ${why}` : message;
 }
 
 export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDataset> {
@@ -74,9 +83,17 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
     }
   }
 
+  const baseUrl = process.env.IFC_LITE_LCADATA_URL || undefined;
+  const host = baseUrl === undefined ? 'lcadata.ch' : `IFC_LITE_LCADATA_URL (${withoutSecrets(baseUrl)})`;
+  let source: LcaDataSource;
+  try {
+    source = lcadataSource({ version: requested, baseUrl });
+  } catch (err) {
+    // A setting to fix, not an outage to wait out.
+    throw new Error(baseUrl === undefined ? (err as Error).message : `IFC_LITE_LCADATA_URL: ${(err as Error).message}`);
+  }
   let dataset: LcaDataset;
   try {
-    const source = lcadataSource({ version: requested, baseUrl: process.env.IFC_LITE_LCADATA_URL || undefined });
     dataset = await source.load(AbortSignal.timeout(FETCH_TIMEOUT_MS));
   } catch (err) {
     if (err instanceof DatasetError && err.status === 404) {
@@ -85,8 +102,8 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
       throw new Error(`${what}: ${err.message}. Pick another edition or pass --dataset <file>.`);
     }
     throw new Error(
-      `could not load KBOB ${requested} from lcadata.ch (${(err as Error).message}). ` +
-        `Pass --dataset <file>, or retry when lcadata.ch is reachable; a fetched edition is cached in ${dir}.`,
+      `could not load KBOB ${requested} from ${host} (${describe(err)}). ` +
+        `Pass --dataset <file>, or retry when ${host} is reachable; a fetched edition is cached in ${dir}.`,
     );
   }
   try {

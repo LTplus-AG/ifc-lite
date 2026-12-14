@@ -552,7 +552,7 @@ describe('ifc-lite lca command (#13585)', () => {
     const offline = runCli(['lca', modelPath, '--json'], dir);
     expect(offline.status).toBe(1);
     expect(offline.stdout).toBe('');
-    expect(offline.stderr).toContain('could not load KBOB 2009-1-2022-v9.0 from lcadata.ch');
+    expect(offline.stderr).toContain('could not load KBOB 2009-1-2022-v9.0 from IFC_LITE_LCADATA_URL (http://127.0.0.1:9) (fetch failed');
     expect(offline.stderr).toContain('--dataset <file>');
     expect(existsSync(cached)).toBe(false);
 
@@ -562,13 +562,15 @@ describe('ifc-lite lca command (#13585)', () => {
       `const body = require('fs').readFileSync(${JSON.stringify(KBOB)});
        // Editions served under another recommendation's key, which a full-key pin (the default included) must refuse.
        const foreign = Object.fromEntries(
-         [['/api/kbob/datasets/8.02', '2030-1-2030-v8.02'], ['/other/api/kbob/datasets/9.0', '2030-1-2030-v9.0']]
+         [['/api/kbob/datasets/2009-1-2022-v8.02', '2030-1-2030-v8.02'], ['/other/api/kbob/datasets/2009-1-2022-v9.0', '2030-1-2030-v9.0']]
            .map(([url, version]) => [url, JSON.stringify({ ...JSON.parse(body), version })]),
        );
        const s = require('http').createServer((req, res) => {
          process.stderr.write(req.url + '\\n');
          if (foreign[req.url]) { res.writeHead(200); res.end(foreign[req.url]); return; }
-         if (req.url !== '/api/kbob/datasets/9.0') { res.writeHead(404); res.end(); return; }
+         if (req.url.startsWith('/moved')) { res.writeHead(302, { Location: '/' }); res.end(); return; }
+         // Only under its full key, so a fallback to the label would 404.
+         if (req.url !== '/api/kbob/datasets/2009-1-2022-v9.0') { res.writeHead(404); res.end(); return; }
          res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(body);
        });
        s.listen(0, '127.0.0.1', () => console.log(s.address().port));`,
@@ -611,6 +613,14 @@ describe('ifc-lite lca command (#13585)', () => {
       });
       expect(otherNine.status).toBe(1);
       expect(otherNine.stderr).toContain("asked lcadata.ch for '2009-1-2022-v9.0', got '2030-1-2030-v9.0'");
+      // A refused redirect names the host it came from, without a token, and keeps fetch's cause.
+      const moved = runCli(['lca', modelPath, '--json'], dir, {
+        IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}/moved?token=hunter2`,
+        XDG_CACHE_HOME: join(dir, 'empty-cache'),
+      });
+      expect(moved.status).toBe(1);
+      expect(moved.stderr).toContain(`from IFC_LITE_LCADATA_URL (http://127.0.0.1:${port}/moved) (fetch failed: unexpected redirect)`);
+      expect(moved.stderr).not.toContain('hunter2');
     } finally {
       server.kill();
     }
@@ -629,7 +639,7 @@ describe('ifc-lite lca command (#13585)', () => {
     for (const args of [['--refresh'], ['--edition', '8.02']]) {
       const miss = runCli(['lca', modelPath, '--json', ...args], dir);
       expect(miss.status, args.join(' ')).toBe(1);
-      expect(miss.stderr, args.join(' ')).toContain('from lcadata.ch');
+      expect(miss.stderr, args.join(' ')).toContain('could not load KBOB');
     }
     const pinned = runCli(['lca', modelPath, '--json', '--edition=2009-1-2022-v9.0'], dir);
     expect(pinned.status, pinned.stderr).toBe(0);
@@ -638,6 +648,11 @@ describe('ifc-lite lca command (#13585)', () => {
     const wrongCache = runCli(['lca', modelPath, '--json', '--edition', '8.02'], dir);
     expect(wrongCache.status).toBe(1);
     expect(wrongCache.stderr).toContain('it holds 2009-1-2022-v9.0, not 8.02');
+    // A bad IFC_LITE_LCADATA_URL is a setting to fix, not an outage to wait out.
+    const plainHttp = runCli(['lca', modelPath, '--json', '--refresh'], dir, { IFC_LITE_LCADATA_URL: 'http://mirror.example' });
+    expect(plainHttp.status).toBe(1);
+    expect(plainHttp.stderr).toContain('IFC_LITE_LCADATA_URL: lcadata base URL must be https');
+    expect(plainHttp.stderr).not.toContain('retry');
     // An edition that is not a KBOB label never becomes a path.
     const escape = runCli(['lca', modelPath, '--json', '--edition', '../../escape'], dir);
     expect(escape.status).toBe(1);
@@ -689,7 +704,7 @@ describe('ifc-lite lca command (#13585)', () => {
       expect(clobber.stderr, out).toContain('is the --dataset file');
       expect(readFileSync(factors, 'utf8'), out).toBe(before);
     }
-  }, 90_000);
+  }, 180_000);
 
   it('handles --help, empty models, invalid flags, and the committed sample model cleanly', () => {
     const help = runCli(['lca', '--help']);

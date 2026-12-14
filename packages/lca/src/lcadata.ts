@@ -30,7 +30,7 @@ const LABEL = /^\d+(?:\.\d+)*$/;
 const KEY = /^\d{4}-\d+-\d{4}-v(\d+(?:\.\d+)*)$/;
 
 /**
- * The KBOB label lcadata.ch names an edition by: `2009-1-2022-v9.0` → `9.0`,
+ * The KBOB label of an edition: `2009-1-2022-v9.0` → `9.0`,
  * `9.0` → `9.0`, `latest` or `current` → `current`. Anything else throws
  * {@link DatasetError}, so the result is always safe in a URL or file name.
  */
@@ -101,23 +101,40 @@ async function readCapped(response: Response, url: string): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+/** A URL fit for an error message: no user, password, query or fragment, which may hold a key. */
+export function withoutSecrets(href: string): string {
+  return href.split(/[?#]/)[0].replace(/^([a-z][a-z\d+.-]*:\/\/)[^/@]*@/i, '$1');
+}
+
 /** An absolute base must be https (http only on this machine); a path stays same-origin. */
 function checkBaseUrl(baseUrl: string): void {
   // `//host`, and `/\host` or `\\host` that WHATWG URL parsing reads the same way.
   if (/^[/\\]{2}/.test(baseUrl)) throw new DatasetError(`lcadata base URL must be https:// or a path, got ${baseUrl}`);
   if (!/^[a-z][a-z\d+.-]*:/i.test(baseUrl)) return;
-  const url = new URL(baseUrl);
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new DatasetError(`lcadata base URL is not a URL: ${withoutSecrets(baseUrl)}`);
+  }
   if (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname))) return;
   throw new DatasetError(`lcadata base URL must be https (http only for localhost), got ${url.protocol}//${url.host}`);
 }
 
-
+/**
+ * A source for one KBOB edition on lcadata.ch (or a mirror at `baseUrl`). Throws
+ * {@link DatasetError} at once for a bad `baseUrl` or `version`; `load()` rejects only for the fetch.
+ */
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   const { version = 'current', apiKey, baseUrl = LCADATA_BASE_URL } = options;
+  // Checked here, so a bad base or edition throws before any request and apart from network errors.
+  checkBaseUrl(baseUrl);
+  const edition = kbobEditionLabel(version);
+  // A full key is asked for as is; lcadata.ch serves a key and its label alike.
+  const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
+  const shown = withoutSecrets(url);
   return {
     async load(signal) {
-      checkBaseUrl(baseUrl);
-      const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(kbobEditionLabel(version))}`;
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       // Resolved per load, so a fetch installed after construction is used.
@@ -128,17 +145,17 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
         cancelQuietly(response);
         const { status } = response;
         throw new DatasetError(
-          status === 404 ? `lcadata.ch has no KBOB edition '${version}' (404 for ${url})` : `lcadata.ch answered ${status} for ${url}`,
+          status === 404 ? `lcadata.ch has no KBOB edition '${version}' (404 for ${shown})` : `lcadata.ch answered ${status} for ${shown}`,
           { status },
         );
       }
       // Read, then parse: an abort or a dropped connection keeps its own error.
-      const text = await readCapped(response, url);
+      const text = await readCapped(response, shown);
       let body: unknown;
       try {
         body = JSON.parse(text);
       } catch (err) {
-        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err instanceof Error ? err.message : String(err)}`);
+        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${shown}: ${err instanceof Error ? err.message : String(err)}`);
       }
       const dataset = parseDataset(body);
       if (!matchesEdition(version, dataset.version)) {

@@ -107,12 +107,15 @@ export function readTypeQuantitiesForElement(
         if (typeId === undefined) return { quantities: null, refused: false };
         let entry = cache?.get(typeId);
         if (!entry) { entry = {}; cache?.set(typeId, entry); }
-        const readFlatFallback = () => {
+        // A refusal leaves no quantities; a missing child retries without the refusal callback.
+        const recover = (error: unknown): TypeQuantityInfo | null => {
+            if (error instanceof CurrentQuantityRefusal) return null;
+            if (!(error instanceof MissingQuantityChild)) throw error;
             try {
                 return sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex);
-            } catch (error) {
-                if (error instanceof CurrentQuantityRefusal) return null;
-                throw error;
+            } catch (inner) {
+                if (inner instanceof CurrentQuantityRefusal) return null;
+                throw inner;
             }
         };
         if (!onComplex) {
@@ -122,13 +125,7 @@ export function readTypeQuantitiesForElement(
                     const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
                     entry.flat = { quantities, refused };
                 } catch (error) {
-                    if (error instanceof CurrentQuantityRefusal) {
-                        entry.flat = { quantities: null, refused: true };
-                    } else if (error instanceof MissingQuantityChild) {
-                        entry.flat = { quantities: readFlatFallback(), refused: true };
-                    } else {
-                        throw error;
-                    }
+                    entry.flat = { quantities: recover(error), refused: true };
                 }
             }
             return entry.flat;
@@ -141,13 +138,7 @@ export function readTypeQuantitiesForElement(
                     () => { refused = true; }, admitComplex);
                 entry.visited = { quantities, groups, refused };
             } catch (error) {
-                if (error instanceof CurrentQuantityRefusal) {
-                    entry.visited = { quantities: null, groups: [], refused: true };
-                } else if (error instanceof MissingQuantityChild) {
-                    entry.visited = { quantities: readFlatFallback(), groups: [], refused: true };
-                } else {
-                    throw error;
-                }
+                entry.visited = { quantities: recover(error), groups: [], refused: true };
             }
         }
         // A type can span projects. Replay raw children so each occurrence applies its own units.

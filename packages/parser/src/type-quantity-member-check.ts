@@ -19,9 +19,9 @@ export function typeQuantityMemberRefusal(
     quantity: QuantityMemberRecord | null | undefined,
     admitComplex: boolean,
 ): string | null {
-    // Complex groups have HasQuantities in the simple quantity's Unit slot.
-    if (admitComplex && quantity?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') return null;
     const typeUpper = quantity?.type.toUpperCase();
+    // Complex groups have HasQuantities in the simple quantity's Unit slot.
+    if (admitComplex && typeUpper === 'IFCPHYSICALCOMPLEXQUANTITY') return null;
     const kind = typeUpper !== undefined ? QUANTITY_TYPE_MAP[typeUpper] : undefined;
     if (!quantity || kind === undefined) return 'Native type quantity class is unavailable or unsupported';
     const attrs = quantity.attributes ?? [];

@@ -41,7 +41,7 @@ export const calculate = () => ({ totals: { gwp: { total: 600 } }, rows: [{}] })
 `;
 
 // Refuses the limits the real createRootBudget refuses.
-const AI = 'export const createRootBudget = (l) => { if (!(l.maxRequests > 0 && l.maxOutputTokens > 0)) throw new RangeError("Root budget limits must be positive safe integers"); return {}; };\n';
+const AI = 'const ok = (x) => Number.isSafeInteger(x) && x >= 1;\nexport const createRootBudget = (l) => { if (!ok(l.maxRequests) || !ok(l.maxOutputTokens)) throw new Error("Root budget limits must be positive safe integers"); return {}; };\n';
 
 /** Runs the smoke against a fake lca whose model-matcher module is `matcher`, and a fake ai. */
 function smokeWith(name, matcher, ai = AI) {
@@ -83,6 +83,7 @@ test('lca smoke: fails when the model matcher never reaches the transport', () =
   assert.match(r.stderr, /^Error: modelMatcher gave \[\] after 0 request\(s\), expected SMOKE\.1 at 0\.9 after 1$/m);
 });
 
+// A hypothetical drift: a published ai that requires a budget limit the smoke does not pass.
 test('lca smoke: fails when npm\'s ai refuses the budget the smoke builds', () => {
   const r = smokeWith('budget', WORKING, 'export const createRootBudget = (l) => { if (l.maxTotalCost === undefined) throw new RangeError("maxTotalCost is required"); return {}; };\n');
   assert.notEqual(r.status, 0);

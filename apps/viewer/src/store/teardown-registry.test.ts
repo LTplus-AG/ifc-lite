@@ -344,7 +344,7 @@ function isSliceTeardown(value: unknown): boolean {
  *
  * The pins fail in BOTH directions. A key leaving means something stopped being
  * torn down; a key arriving means a slice started destroying state it did not
- * before, which is Trap A and the class `check-whole-state-reset.mjs` records as
+ * before, which is Trap A and the class issue #2802 records as
  * three real shipped bugs. Neither direction throws, fails to compile, or
  * breaks another test on its own.
  *
@@ -383,7 +383,7 @@ describe('the teardown registry stays complete', () => {
         `${kind} used to write these keys and does not any more: ${dropped.join(', ')}`,
       );
       // Fails too, and that is the point. An `added` key is Trap A: the slice
-      // now destroys something it did not before. `check-whole-state-reset.mjs`
+      // now destroys something it did not before. Issue #2802
       // records three of those shipping in one day - sheetSlice.clearSheet
       // wiping savedSheetTemplates, drawing2DSlice.clearDrawing2D wiping
       // override rules, DXF underlays and text annotations. Ownership stays

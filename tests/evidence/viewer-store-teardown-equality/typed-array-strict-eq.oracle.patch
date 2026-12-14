@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/store/teardown-equality.ts
++++ b/apps/viewer/src/store/teardown-equality.ts
+@@ -48,7 +48,7 @@ export function isUnchanged(a: unknown, b: unknown, depth = 0): boolean {
+     if (a.constructor !== b.constructor || a.length !== b.length) return false;
+     for (let i = 0; i < a.length; i += 1) {
+       // `Object.is`, matching the top-level fast path: two same-position NaNs ARE equal, so reporting "unchanged" loses nothing, while `-0` vs `0` is a real difference that `===` would report "unchanged" and silently drop.
+-      if (a[i] !== b[i]) return false;
++      if (!Object.is(a[i], b[i])) return false;
+     }
+     return true;
+   }

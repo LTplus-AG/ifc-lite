@@ -7,6 +7,8 @@
  * shared by `export-schedule-step-scan.ts` and `export-schedule-strip.ts`.
  */
 
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+
 export const normalizeExpressIdKey = (digits: string): string => digits.replace(/^0+(?=\d)/, '');
 
 export const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
@@ -171,50 +173,179 @@ function matchesAsciiKeyword(text: string, pos: number, upper: string): boolean 
   return true;
 }
 
-export type StepSectionMarker = 'data' | 'header' | 'aux' | 'endsec';
+const MAX_HEADER_BYTES = 256 * 1024;
+const MAX_HEADER_WALK_BYTES = 16 * MAX_HEADER_BYTES;
+
+const isAsciiIdentCode = (code: number): boolean =>
+  isAsciiLetterCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
+
+/** Skip STEP spaces and closed block comments within `[from, limit)`; returns -1 on an unclosed comment. */
+function skipHeaderTrivia(text: string, from: number, limit: number): number {
+  const next = firstNonTriviaOffset(text, from, limit);
+  return next + 1 < limit && text.charCodeAt(next) === 0x2f /* / */ && text.charCodeAt(next + 1) === 0x2a /* * */ ? -1 : next;
+}
+
+/** If `i` opens a literal or comment within `limit`, return its end offset, -1 if unclosed, or -2 otherwise. */
+function skipHeaderLexical(text: string, i: number, limit: number): number {
+  const c = text.charCodeAt(i);
+  if (c === 0x27 /* ' */) {
+    const end = stepStringLiteralEnd(text, i);
+    return end >= 0 && end <= limit ? end : -1;
+  }
+  if (c === 0x2f /* / */ && i + 1 < limit && text.charCodeAt(i + 1) === 0x2a /* * */) {
+    const close = text.indexOf('*/', i + 2);
+    return close >= 0 && close + 2 <= limit ? close + 2 : -1;
+  }
+  return -2;
+}
+
+function matchesBoundedKeyword(text: string, i: number, limit: number, upper: string): boolean {
+  const end = i + upper.length;
+  return end <= limit
+    && (i === 0 || !isAsciiIdentCode(text.charCodeAt(i - 1)))
+    && matchesAsciiKeyword(text, i, upper)
+    && (end === limit || !isAsciiIdentCode(text.charCodeAt(end)));
+}
+
+/** True when `text[start..end)` is `<trivia><upper><trivia>;` (ASCII case-insensitive). */
+export function isSectionKeyword(text: string, start: number, end: number, upper: string): boolean {
+  const q = firstNonTriviaOffset(text, start, end);
+  if (q + upper.length >= end || !matchesAsciiKeyword(text, q, upper)) return false;
+  const after = firstNonTriviaOffset(text, q + upper.length, end);
+  return after === end - 1 && text.charCodeAt(after) === 0x3b /* ; */;
+}
+
+/** True when `text[start..end)` is a single `KEYWORD(...);` header entity with no bare `#`. */
+export function isCleanHeaderStatement(text: string, start: number, end: number): boolean {
+  if (end <= start || text.charCodeAt(end - 1) !== 0x3b /* ; */) return false;
+  const q = firstNonTriviaOffset(text, start, end);
+  if (q >= end || !isAsciiLetterCode(text.charCodeAt(q))) return false;
+  let k = q + 1;
+  while (k < end && isAsciiIdentCode(text.charCodeAt(k))) k++;
+  const open = firstNonTriviaOffset(text, k, end);
+  if (open >= end || text.charCodeAt(open) !== 0x28 /* ( */) return false;
+  let depth = 0;
+  for (let i = open; i < end - 1; ) {
+    const lex = skipHeaderLexical(text, i, end - 1);
+    if (lex === -1) return false;
+    if (lex >= 0) { i = lex; continue; }
+    const c = text.charCodeAt(i);
+    if (c === 0x23 /* # */) return false;
+    if (c === 0x28 /* ( */) depth++;
+    else if (c === 0x29 /* ) */ && --depth === 0) {
+      return firstNonTriviaOffset(text, i + 1, end) === end - 1;
+    }
+    i++;
+  }
+  return false;
+}
 
 /**
- * Classify an unmatched non-resynced STEP statement `text[start..end)` when
- * it is a section directive (`HEADER;`, `DATA;`, ed.3 `DATA(...);`,
- * `ANCHOR;`, `REFERENCE;`, `SIGNATURE;`, or `ENDSEC;`). Every block comment
- * in `[start, end)` is already closed, so `firstNonTriviaOffset` is exact
- * and bounded to `[start, end)`.
+ * Offset just past the `;` ending a `DATA;` or ed.3 `DATA(...);` marker whose
+ * `;` or `(` is at `then` within `limit`, or -1 if malformed/incomplete.
  */
-export function classifyStepSectionMarker(
-  text: string,
-  start: number,
-  end: number,
-  firstZeroClose: number,
-  inData: boolean,
-): StepSectionMarker | undefined {
-  const q = firstNonTriviaOffset(text, start, end);
-  if (q >= end) return undefined;
-  if (matchesAsciiKeyword(text, q, 'DATA')) {
-    const after = firstNonTriviaOffset(text, q + 4, end);
-    if (after >= end) return undefined;
-    if (text.charCodeAt(after) === 0x3b /* ; */) return 'data';
-    if (
-      !inData
-      && text.charCodeAt(after) === 0x28 /* ( */
-      && firstZeroClose > after
-      && firstNonTriviaOffset(text, firstZeroClose, end) === end - 1
-      && text.charCodeAt(end - 1) === 0x3b /* ; */
-    ) {
-      return 'data';
+function dataMarkerEnd(text: string, then: number, limit: number): number {
+  if (text.charCodeAt(then) === 0x3b /* ; */) return then + 1;
+  let depth = 0;
+  for (let i = then; i < limit; ) {
+    const lex = skipHeaderLexical(text, i, limit);
+    if (lex === -1) return -1;
+    if (lex >= 0) { i = lex; continue; }
+    const c = text.charCodeAt(i);
+    if (c === 0x3b /* ; */) return -1;
+    if (c === 0x28 /* ( */) depth++;
+    else if (c === 0x29 /* ) */ && --depth === 0) {
+      const semi = skipHeaderTrivia(text, i + 1, limit);
+      return semi >= 0 && semi < limit && text.charCodeAt(semi) === 0x3b /* ; */ ? semi + 1 : -1;
     }
-    return undefined;
+    i++;
   }
-  for (const [kw, kind] of [
-    ['ENDSEC', 'endsec'],
-    ['HEADER', 'header'],
-    ['ANCHOR', 'aux'],
-    ['REFERENCE', 'aux'],
-    ['SIGNATURE', 'aux'],
-  ] as const) {
-    if (matchesAsciiKeyword(text, q, kw)) {
-      const after = firstNonTriviaOffset(text, q + kw.length, end);
-      return after < end && text.charCodeAt(after) === 0x3b /* ; */ ? kind : undefined;
+  return -1;
+}
+
+function findDataMarkerInWindow(text: string, limit: number): number {
+  let seenHeader = false;
+  let lastToken = 0;
+  for (let i = 0; i < limit; ) {
+    const c = text.charCodeAt(i);
+    const lex = skipHeaderLexical(text, i, limit);
+    if (lex === -1) return -1;
+    if (lex >= 0) {
+      if (c === 0x27 /* ' */) lastToken = 0x27;
+      i = lex;
+      continue;
     }
+    if (isStepSpaceCode(c)) { i++; continue; }
+    if (!seenHeader && (c === 0x48 || c === 0x68) && matchesBoundedKeyword(text, i, limit, 'HEADER')) {
+      const after = skipHeaderTrivia(text, i + 6, limit);
+      if (after < 0) return -1;
+      if (after < limit && text.charCodeAt(after) === 0x3b /* ; */) {
+        seenHeader = true;
+        lastToken = 0x3b;
+        i = after + 1;
+        continue;
+      }
+    }
+    if ((c === 0x44 || c === 0x64) && matchesBoundedKeyword(text, i, limit, 'DATA')) {
+      const after = skipHeaderTrivia(text, i + 4, limit);
+      if (after < 0) return -1;
+      const next = after < limit ? text.charCodeAt(after) : 0;
+      if (next === 0x3b /* ; */ || next === 0x28 /* ( */) {
+        if (!seenHeader && lastToken === 0x3d /* = */) {
+          lastToken = next;
+          i = after + 1;
+          continue;
+        }
+        return dataMarkerEnd(text, after, limit);
+      }
+    }
+    lastToken = c;
+    i++;
   }
-  return undefined;
+  return -1;
+}
+
+function findDataMarkerPastWindow(text: string): number {
+  const limit = Math.min(text.length, MAX_HEADER_WALK_BYTES);
+  let at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let opened = false;
+  for (;;) {
+    const start = skipHeaderTrivia(text, at, limit);
+    if (start < 0 || start >= limit || text.charCodeAt(start) === 0x23 /* # */) return -1;
+    let kwEnd = start;
+    while (kwEnd < limit && (isAsciiIdentCode(text.charCodeAt(kwEnd)) || text.charCodeAt(kwEnd) === 0x2d)) kwEnd++;
+    const kwLen = kwEnd - start;
+    const opens = (kwLen === 12 && matchesAsciiKeyword(text, start, 'ISO-10303-21'))
+      || (kwLen === 6 && matchesAsciiKeyword(text, start, 'HEADER'));
+    if ((!opened && !opens) || (kwLen === 16 && matchesAsciiKeyword(text, start, 'END-ISO-10303-21'))) return -1;
+    opened = true;
+    if (kwLen === 4 && matchesAsciiKeyword(text, start, 'DATA')) {
+      const then = skipHeaderTrivia(text, kwEnd, limit);
+      if (then < 0 || then >= limit) return -1;
+      const next = text.charCodeAt(then);
+      if (next === 0x3b /* ; */ || next === 0x28 /* ( */) return dataMarkerEnd(text, then, limit);
+    }
+    let semi = -1;
+    for (let i = kwEnd; i < limit; ) {
+      const lex = skipHeaderLexical(text, i, limit);
+      if (lex === -1) return -1;
+      if (lex >= 0) { i = lex; continue; }
+      if (text.charCodeAt(i) === 0x3b /* ; */) { semi = i; break; }
+      i++;
+    }
+    if (semi < 0) return -1;
+    at = semi + 1;
+  }
+}
+
+/**
+ * Locate the offset immediately after the first `DATA;` or ed.3 `DATA(...);`
+ * marker, matching Rust `data_section_start` (`scanner_header.rs`). Returns -1
+ * when no marker is found.
+ */
+export function findDataSectionStart(text: string): number {
+  const inWindow = findDataMarkerInWindow(text, Math.min(text.length, MAX_HEADER_BYTES));
+  if (inWindow >= 0) return inWindow;
+  if (text.length > MAX_HEADER_BYTES) return findDataMarkerPastWindow(text);
+  return -1;
 }

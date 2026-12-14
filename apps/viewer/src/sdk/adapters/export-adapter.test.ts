@@ -3063,3 +3063,296 @@ test('stripScheduleEntities ignores apostrophes inside block comments on incompl
     'unmatched DATA statement stays untouched when unedited',
   );
 });
+
+test('stripScheduleEntities aligns unmatched DATA-section tracking with parser data_section_start (#13370)', () => {
+  const expectUnmatchedRefusal = (label: string, source: string, marker: string): void => {
+    const offset = source.indexOf(marker);
+    assert.ok(offset >= 0, `${label}: marker present`);
+    const expected = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expected,
+        `${label}: edited export must refuse at offset ${offset}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  };
+
+  const expectAcceptedStrip = (label: string, source: string, keptSnippets: string[], strippedSnippets: string[]): void => {
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      for (const kept of keptSnippets) {
+        assert.ok(out.includes(kept), `${label}: expected snippet survives edited export: ${kept}`);
+      }
+      for (const stripped of strippedSnippets) {
+        assert.ok(!out.includes(stripped), `${label}: schedule snippet must be stripped: ${stripped}`);
+      }
+    }
+  };
+
+  // (a1) ENDSEC missing ';' before DATA; still enters DATA like the parser
+  const missingEndsecSemiSource = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC',
+    'DATA;',
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('ENDSEC missing semicolon before DATA;', missingEndsecSemiSource, '#5 IFCWALL(1,2');
+
+  // (a2) Later section markers after DATA; do not suppress DATA tracking
+  for (const trailingMarker of [
+    'ENDSEC;\nREFERENCE;',
+    'ENDSEC;\nHEADER;',
+    'ENDSEC;\nANCHOR;',
+    'ENDSEC;\nSIGNATURE;',
+    'ENDSEC;',
+  ]) {
+    const source = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('test'),'2;1');",
+      "FILE_NAME('','',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      trailingMarker,
+      '#5 IFCWALL(1,2',
+      "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+    expectUnmatchedRefusal(`trailing marker ${JSON.stringify(trailingMarker)} after DATA;`, source, '#5 IFCWALL(1,2');
+  }
+
+  // (b) HEADER missing its ';' must NOT be refused
+  const missingHeaderSemiSource = [
+    'ISO-10303-21;',
+    'HEADER',
+    "FILE_DESCRIPTION(('x'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectAcceptedStrip(
+    'HEADER missing semicolon',
+    missingHeaderSemiSource,
+    ["HEADER\nFILE_DESCRIPTION(('x'),'2;1');", "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"],
+    ['#1=IFCTASK'],
+  );
+
+  // Additional parser-parity cases: FILE_SCHEMA(('IFC4'))\nDATA; without ENDSEC
+  const schemaBeforeDataValid = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('x'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'))",
+    'DATA;',
+    "#1=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectAcceptedStrip(
+    'FILE_SCHEMA missing semicolon before DATA; (valid body)',
+    schemaBeforeDataValid,
+    ["FILE_SCHEMA(('IFC4'))\nDATA;", "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"],
+    ['#1=IFCTASK'],
+  );
+
+  const schemaBeforeDataSwallowed = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('x'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'))",
+    'DATA;',
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('FILE_SCHEMA missing semicolon before DATA; (swallowed task)', schemaBeforeDataSwallowed, '#5 IFCWALL(1,2');
+
+  // DATA marker variants with header decoys
+  for (const dataMarker of ['DATA ;', 'data;', 'DATA /* c */ ;', "Data ( 'm' , ( 'IFC4' ) ) ;"]) {
+    const validWithDecoys = [
+      'ISO-10303-21;',
+      'HEADER;',
+      'METADATA;',
+      "FILE_DESCRIPTION(('DATA;'),'2;1');",
+      '/* DATA; */',
+      "FILE_NAME('','',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      dataMarker,
+      "#1=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+    expectAcceptedStrip(
+      `DATA variant ${dataMarker} with decoys (valid body)`,
+      validWithDecoys,
+      [dataMarker, "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"],
+      ['#1=IFCTASK'],
+    );
+
+    const swallowedWithDecoys = [
+      'ISO-10303-21;',
+      'HEADER;',
+      'METADATA;',
+      "FILE_DESCRIPTION(('DATA;'),'2;1');",
+      '/* DATA; */',
+      "FILE_NAME('','',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      dataMarker,
+      '#5 IFCWALL(1,2',
+      "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+    expectUnmatchedRefusal(`DATA variant ${dataMarker} with decoys (swallowed task)`, swallowedWithDecoys, '#5 IFCWALL(1,2');
+  }
+
+  // Headerless file with #7=DATA('x');
+  const headerlessDataEntityValid = [
+    "#1=IFCWALL('w',$,'W',$,$,$,$,$,$);",
+    "#7=DATA('x');",
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    '',
+  ].join('\n');
+  expectAcceptedStrip(
+    'headerless file with #7=DATA record (valid)',
+    headerlessDataEntityValid,
+    ["#1=IFCWALL('w',$,'W',$,$,$,$,$,$);", "#7=DATA('x');"],
+    ['#6=IFCTASK'],
+  );
+
+  const headerlessDataEntitySwallowed = [
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#7=DATA('x');",
+    'ENDSEC;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('headerless file with #7=DATA record (swallowed before #7)', headerlessDataEntitySwallowed, '#5 IFCWALL(1,2');
+
+  // Missing DATA; marker where FILE_DESCRIPTION swallows #6=IFCTASK
+  const missingDataMarkerSwallowed = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1')",
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('missing DATA; marker with FILE_DESCRIPTION swallowing task', missingDataMarkerSwallowed, "FILE_DESCRIPTION(('test'),'2;1')");
+
+  // DATA missing ';' with quote-free header
+  const dataMissingSemiQuoteFreeHeader = [
+    'ISO-10303-21;',
+    'HEADER;',
+    'ENDSEC;',
+    'DATA',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('DATA missing semicolon with quote-free header', dataMissingSemiQuoteFreeHeader, 'DATA\n#6=IFCTASK');
+
+  // Long header (> 256 KiB) before ENDSEC;\nDATA;
+  const longPad = 'x'.repeat(260 * 1024);
+  const longHeaderValid = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${longPad}'),'2;1');`,
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectAcceptedStrip(
+    'long header (>256 KiB) before DATA; (valid body)',
+    longHeaderValid,
+    [`FILE_DESCRIPTION(('${longPad}'),'2;1');`, "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"],
+    ['#1=IFCTASK'],
+  );
+
+  const longHeaderSwallowed = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('${longPad}'),'2;1');`,
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('long header (>256 KiB) before DATA; (swallowed task)', longHeaderSwallowed, '#5 IFCWALL(1,2');
+
+  // dataStart < 0 fallback cases (no DATA; marker present)
+  const missingDataAfterHeaderSource = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('missing DATA; marker after HEADER/ENDSEC', missingDataAfterHeaderSource, '#5 IFCWALL(1,2');
+
+  const missingDataHeaderRefInArgs = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.));",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('missing DATA; marker with bare #6 record inside HEADER statement', missingDataHeaderRefInArgs, 'FILE_DESCRIPTION(#6=IFCTASK');
+});

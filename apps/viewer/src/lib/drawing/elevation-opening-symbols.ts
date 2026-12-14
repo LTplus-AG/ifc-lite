@@ -26,7 +26,7 @@ const none = { store: null, entities: new Set<number>() };
 export function elevationOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
   const summaries = new Map<EntityKey, ElevationSummary>();
   const axis = config.plane.axis === 'x' ? 0 : 2;
-  const infosOf = () => openingInfos(summaries, none);
+  const infosOf = () => openingInfos(summaries, none, { includePanelOperations: true });
   return {
     tee: (source) => ({
       async *pass(kind) {

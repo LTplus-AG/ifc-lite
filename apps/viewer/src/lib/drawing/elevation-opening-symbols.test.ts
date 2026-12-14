@@ -13,6 +13,7 @@ import { beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSectionConfig, exportToDXF, exportToSVG, type Drawing2D, type DrawingMeshSource, type Point2D } from '@ifc-lite/drawing-2d';
 import type { MeshData } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { planOpeningSymbols } from './plan-opening-symbols';
@@ -25,16 +26,33 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCCARTESIANPOINT((0.,0.,0.));
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCDIRECTION((-1.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#2,#3,#4);
+#6=IFCLOCALPLACEMENT($,#5);
 #10=IFCDOOR('0Door00000000000000010',$,'Right',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
 #11=IFCWINDOW('0Window000000000000011',$,'Typed',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
 #12=IFCWINDOW('0Window000000000000012',$,'TypedReversed',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
 #13=IFCWINDOW('0Window000000000000013',$,'Unstated',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
+#14=IFCDOOR('0Door00000000000000014',$,'XDoor',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
+#15=IFCDOOR('0Door00000000000000015',$,'InstancedRotated',$,$,#6,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
+#16=IFCWINDOW('0Window000000000000016',$,'SinglePanel',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
+#17=IFCWINDOW('0Window000000000000017',$,'MismatchedPanels',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
 #20=IFCWINDOWPANELPROPERTIES('0Panel000000000000020',$,'Left',$,.SIDEHUNGLEFTHAND.,.LEFT.,$,$,$);
 #21=IFCWINDOWPANELPROPERTIES('0Panel000000000000021',$,'Right',$,.SIDEHUNGRIGHTHAND.,.RIGHT.,$,$,$);
+#22=IFCWINDOWPANELPROPERTIES('0Panel000000000000022',$,'Single',$,.SIDEHUNGLEFTHAND.,.NOTDEFINED.,$,$,$);
+#23=IFCWINDOWPANELPROPERTIES('0Panel000000000000023',$,'DupLeft',$,.SIDEHUNGRIGHTHAND.,.LEFT.,$,$,$);
+#24=IFCWINDOWPANELPROPERTIES('0Panel000000000000024',$,'TopHung',$,.TOPHUNG.,.NOTDEFINED.,$,$,$);
 #30=IFCWINDOWTYPE('0WinType000000000000030',$,'Casement',$,$,(#20,#21),$,$,$,.WINDOW.,.DOUBLE_PANEL_VERTICAL.,$,$);
 #31=IFCWINDOWTYPE('0WinType000000000000031',$,'CasementReversed',$,$,(#21,#20),$,$,$,.WINDOW.,.DOUBLE_PANEL_VERTICAL.,$,$);
+#32=IFCWINDOWTYPE('0WinType000000000000032',$,'SingleCasement',$,$,(#22),$,$,$,.WINDOW.,.SINGLE_PANEL.,$,$);
+#33=IFCWINDOWTYPE('0WinType000000000000033',$,'Mismatched',$,$,(#20,#23),$,$,$,.WINDOW.,.DOUBLE_PANEL_VERTICAL.,$,$);
+#34=IFCWINDOWTYPE('0WinType000000000000034',$,'Awning',$,$,(#24),$,$,$,.WINDOW.,.SINGLE_PANEL.,$,$);
 #40=IFCRELDEFINESBYTYPE('0RelType00000000000040',$,$,$,(#11),#30);
 #41=IFCRELDEFINESBYTYPE('0RelType00000000000041',$,$,$,(#12),#31);
+#42=IFCRELDEFINESBYTYPE('0RelType00000000000042',$,$,$,(#16),#32);
+#43=IFCRELDEFINESBYTYPE('0RelType00000000000043',$,$,$,(#17),#33);
 ENDSEC;
 END-ISO-10303-21;`;
 
@@ -117,4 +135,98 @@ it('keeps custom planes as they were', () => {
   const config = createSectionConfig('z', 1);
   config.plane.customPlane = { normal: { x: 1, y: 0, z: 0 }, distance: 0 } as never;
   assert.equal(planOpeningSymbols(config).hasOpenings(), false);
+});
+
+it('draws opening lines on a cardinal X elevation cut (#13312)', async () => {
+  const config = createSectionConfig('x', 1, { projectionDepth: 5, scale: 100 });
+  const [x0, y0, z0, x1, y1, z1] = [0.1, 0, 1, 0.2, 2.1, 1.9];
+  const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
+  const indices = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]);
+  const xDoor: MeshData = {
+    expressId: 14,
+    ifcType: 'IfcDoor',
+    modelIndex: 0,
+    positions,
+    normals: new Float32Array(positions.length),
+    indices,
+    color: [0.5, 0.5, 0.5, 1],
+    // Local +X along -Z, upright +Y, face normal along -X.
+    localToWorld: [0, 0, 1, 0.2, 0, 1, 0, 0, -1, 0, 0, 1.9, 0, 0, 0, 1],
+  } as MeshData;
+  const source: DrawingMeshSource = { async *pass() { yield [xDoor]; } };
+  const plan = planOpeningSymbols(config);
+  for await (const _batch of plan.tee(source).pass('geometry')) { /* the cutter consumes it */ }
+  const drawing = plan.attach(elevationDrawing(config, 14, 'IfcDoor'), none);
+  const points: Point2D[] = (drawing.planSymbols ?? []).filter((s) => s.kind === 'opening-lines' && s.entityId === 14)
+    .flatMap((s) => s.lines.flatMap((l) => [l.start, l.end]));
+  assert.ok(has(points, 1, 1.05), 'apex on the right side in -Z');
+  assert.ok(has(points, 1.9, 0) && has(points, 1.9, 2.1), 'far corners at left edge');
+});
+
+it('resolves authored IfcLocalPlacement and releases mesh buffers during tee (#13312)', async () => {
+  const config = view();
+  const base = opening(15, 'IfcDoor');
+  const instanced = { ...base, localToWorld: undefined } as MeshData;
+  const source: DrawingMeshSource = { async *pass() { yield [instanced]; } };
+  const plan = planOpeningSymbols(config);
+  for await (const batch of plan.tee(source).pass('geometry')) {
+    for (const m of batch) {
+      m.positions.fill(0);
+      m.indices.fill(0);
+    }
+  }
+  const drawing = plan.attach(elevationDrawing(config, 15, 'IfcDoor'), none);
+  const points: Point2D[] = (drawing.planSymbols ?? []).filter((s) => s.kind === 'opening-lines' && s.entityId === 15)
+    .flatMap((s) => s.lines.flatMap((l) => [l.start, l.end]));
+  assert.ok(has(points, 1, 1.05), '180-deg placement flips right hinge to x=1');
+  assert.ok(has(points, 1.9, 0) && has(points, 1.9, 2.1), 'far corners reflect rotated local frame');
+});
+
+it('draws single-panel windows and skips mismatched PanelPosition sets (#13312)', async () => {
+  const single = await elevation(16, 'IfcWindow');
+  assert.ok(has(single.points, 1, 1.05), 'single-panel left-hung apex');
+  assert.ok(has(single.points, 1.9, 0) && has(single.points, 1.9, 2.1), 'single-panel far corners');
+
+  const mismatched = await elevation(17, 'IfcWindow');
+  assert.deepEqual(mismatched.points, [], 'duplicate/missing PanelPosition draws no guess');
+  assert.deepEqual(mismatched.drawing.planSymbols ?? [], []);
+});
+
+it('updates metadataKey and elevation lines through the mutation overlay (#13312)', async () => {
+  const config = view();
+  const plan = planOpeningSymbols(config);
+  const source: DrawingMeshSource = { async *pass() { yield [opening(10, 'IfcDoor'), opening(11, 'IfcWindow')]; } };
+  for await (const _batch of plan.tee(source).pass('geometry')) { /* the cutter consumes it */ }
+
+  const keyBefore = plan.metadataKey(none);
+  assert.match(keyBefore, /SINGLE_SWING_RIGHT/);
+  assert.match(keyBefore, /SIDEHUNGLEFTHAND,SIDEHUNGRIGHTHAND/);
+
+  const store = useViewerStore.getState().ifcDataStore!;
+  const mview = new MutablePropertyView(store.properties, '__legacy__');
+  mview.setAttribute(10, 'OperationType', 'SINGLE_SWING_LEFT');
+  mview.deleteEntity(40);
+  mview.createEntity('IfcRelDefinesByType', ['0RelType00000000000099', null, null, null, ['#11'], '#34']);
+  useViewerStore.setState({ mutationViews: new Map([['__legacy__', mview]]) });
+
+  const keyAfter = plan.metadataKey(none);
+  assert.notEqual(keyAfter, keyBefore);
+  assert.match(keyAfter, /SINGLE_SWING_LEFT/);
+  assert.match(keyAfter, /TOPHUNG/);
+
+  const base: Drawing2D = {
+    config,
+    lines: [
+      { line: { start: { x: 1, y: 0 }, end: { x: 1.9, y: 0 } }, category: 'projection', visibility: 'visible', entityId: 10, ifcType: 'IfcDoor', modelIndex: 0 },
+      { line: { start: { x: 1, y: 0 }, end: { x: 1.9, y: 0 } }, category: 'projection', visibility: 'visible', entityId: 11, ifcType: 'IfcWindow', modelIndex: 0 },
+    ],
+    cutPolygons: [], projectionPolygons: [],
+    bounds: { min: { x: 1, y: 0 }, max: { x: 1.9, y: 2.1 } },
+    stats: { cutLineCount: 0, projectionLineCount: 2, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 24, processingTimeMs: 0 },
+  } as unknown as Drawing2D;
+  const updated = plan.attach(base, none);
+  const doorPts = (updated.planSymbols ?? []).filter((s) => s.entityId === 10).flatMap((s) => s.lines.flatMap((l) => [l.start, l.end]));
+  const winPts = (updated.planSymbols ?? []).filter((s) => s.entityId === 11).flatMap((s) => s.lines.flatMap((l) => [l.start, l.end]));
+  assert.ok(has(doorPts, 1, 1.05), 'mutated door hinge moved to left');
+  assert.ok(has(winPts, 1.45, 2.1), 'reassigned window type draws top-hung apex');
 });

@@ -18,14 +18,11 @@
  */
 
 import {
-  buildElevationOpeningLines,
   buildOpeningSymbols,
   boundsExtendLine,
   makeEntityKey,
   projectTo2D,
   SectionCutter,
-  type Drawing2D,
-  type DrawingMeshSource,
   type EntityKey,
   type SectionConfig,
   type SectionPlaneConfig,
@@ -37,7 +34,7 @@ import type { PlacementComposeCache } from '@/lib/compare/worldPlacement';
 import { drawingEntityOf } from './drawing-geometry-context';
 import { elevationOpeningSymbols } from './elevation-opening-symbols';
 import { hi, lo, updateMax, updateMin, type Extremum, type Vec3Tuple } from './elevation-opening-summary';
-import { openingInfoKey, openingInfos, resolvePlacementLocalToWorld, type AuthoredSymbols, type PlanOpeningSymbols } from './opening-infos';
+import { openingInfoKey, openingInfos, resolvePlacementLocalToWorld, type PlanOpeningSymbols } from './opening-infos';
 
 export type { AuthoredSymbols, PlanOpeningSymbols } from './opening-infos';
 
@@ -190,11 +187,11 @@ function summaryToMesh(summary: OpeningSummary): MeshData | null {
 
 
 export function planOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
-  const summaries = new Map<EntityKey, OpeningSummary>();
   if (config.plane.customPlane) {
     return { tee: (source) => source, attach: (drawing) => drawing, hasOpenings: () => false, metadataKey: () => '' };
   }
   if (config.plane.axis !== 'y') return elevationOpeningSymbols(config);
+  const summaries = new Map<EntityKey, OpeningSummary>();
   const cutter = new SectionCutter(config.plane);
   return {
     tee: (source) => ({

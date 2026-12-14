@@ -14,9 +14,10 @@ import { useViewerStore } from '@/store';
 import { composeWorldPlacement, type PlacementComposeCache } from '@/lib/compare/worldPlacement';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 import { drawingEntityOf } from './drawing-geometry-context';
-import { typePanelOperations } from './window-panel-operations';
+import { orderPanelOperations, readTypeWindowPanels, type RawWindowPanel } from './window-panel-operations';
 
 type MetadataView = Parameters<typeof effectiveMetadataRecord>[2];
+const WINDOW_TYPES = /^ifcwindow(standardcase)?$/i;
 
 /** Conjugate row-major IFC Z-up placement `M` into WebGL Y-up (`S · M · S^T`, S: `(x,y,z)->(x,z,-y)`). */
 function conjugateZupToYup(m: readonly number[], unitScale: number): number[] {
@@ -64,16 +65,33 @@ function resolveCurrentTypeId(
   return store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse')[0];
 }
 
-/** `OperationType` / `PartitioningType` of the occurrence, else of its current type (IfcRelDefinesByType); the panel operations of the type. */
-function openingInfo(store: IfcDataStore, view: MetadataView, overlay: EffectiveRelationshipOverlay | null, id: number): PlanOpeningInfo {
+/** `OperationType` / `PartitioningType` of the occurrence, else of its current type (IfcRelDefinesByType); the panel operations of the type for windows when requested. */
+function openingInfo(
+  store: IfcDataStore,
+  view: MetadataView,
+  overlay: EffectiveRelationshipOverlay | null,
+  id: number,
+  ifcType: string | undefined,
+  viewKey: string,
+  panelCache: Map<string, RawWindowPanel[]> | undefined,
+): PlanOpeningInfo {
   const typeId = resolveCurrentTypeId(store, view, overlay, id);
   const records = [effectiveMetadataRecord(store, id, view), typeId === undefined ? undefined : effectiveMetadataRecord(store, typeId, view)];
   // null/undefined/`$` and NOTDEFINED are not statements.
   const stated = (name: string) => records.map((r) => r?.attributes[r.names.indexOf(name)])
     .find((v): v is string => typeof v === 'string' && v.trim() !== '' && v.replace(/\./g, '').toUpperCase() !== 'NOTDEFINED');
   const partitioningType = stated('PartitioningType');
-  // Panel operations are read from the type only; an occurrence's own panel sets are not read (#12518).
-  const panelOperations = typeId === undefined ? undefined : typePanelOperations(store, view, typeId, partitioningType);
+  let panelOperations: string[] | undefined;
+  if (panelCache && typeId !== undefined && WINDOW_TYPES.test(records[0]?.type ?? ifcType ?? '')) {
+    const cacheKey = `${viewKey}:${typeId}`;
+    let panels = panelCache.get(cacheKey);
+    if (!panels) {
+      panels = readTypeWindowPanels(store, view, typeId);
+      panelCache.set(cacheKey, panels);
+    }
+    // Panel operations are read from the type only; an occurrence's own panel sets are not read (#12518).
+    panelOperations = orderPanelOperations(partitioningType, panels);
+  }
   return { operationType: stated('OperationType'), partitioningType, ...(panelOperations ? { panelOperations } : {}) };
 }
 
@@ -88,10 +106,15 @@ export interface AuthoredSymbols {
  * keeps that; `buildOpeningSymbols` decides the rest as it does headless (a
  * door stating no operation keeps its body, #12633; a window defaults to one panel).
  */
-export function openingInfos(summaries: ReadonlyMap<EntityKey, { expressId: number }>, authored: AuthoredSymbols): Map<EntityKey, PlanOpeningInfo> {
+export function openingInfos(
+  summaries: ReadonlyMap<EntityKey, { expressId: number; ifcType?: string }>,
+  authored: AuthoredSymbols,
+  options?: { includePanelOperations?: boolean },
+): Map<EntityKey, PlanOpeningInfo> {
   const state = useViewerStore.getState();
   const infos = new Map<EntityKey, PlanOpeningInfo>();
   const overlays = new Map<string, EffectiveRelationshipOverlay | null>();
+  const panelCache = options?.includePanelOperations ? new Map<string, RawWindowPanel[]>() : undefined;
   for (const [key, summary] of summaries) {
     const ref = drawingEntityOf(state, summary.expressId);
     const legacy = ref?.modelId === 'legacy';
@@ -105,7 +128,7 @@ export function openingInfos(summaries: ReadonlyMap<EntityKey, { expressId: numb
       overlay = view ? effectiveMutationRelationships(store, view) : null;
       overlays.set(viewKey, overlay);
     }
-    infos.set(key, openingInfo(store, view, overlay, ref.expressId));
+    infos.set(key, openingInfo(store, view, overlay, ref.expressId, summary.ifcType, viewKey, panelCache));
   }
   return infos;
 }

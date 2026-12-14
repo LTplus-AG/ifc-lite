@@ -51,14 +51,18 @@ export function orderPanelOperations(
   return ordered;
 }
 
-/** The `IfcWindowPanelProperties` of the type `typeId` (read-only predefined sets, #12518), as panel operations. */
-export function typePanelOperations(
+export interface RawWindowPanel {
+  position: string;
+  operation: string | undefined;
+}
+
+/** Read the raw `IfcWindowPanelProperties` entries of `typeId` (read-only predefined sets, #12518). */
+export function readTypeWindowPanels(
   store: IfcDataStore,
   view: MetadataView,
   typeId: number,
-  partitioning: string | undefined,
-): string[] | undefined {
-  const panels: Array<{ position: string; operation: string | undefined }> = [];
+): RawWindowPanel[] {
+  const panels: RawWindowPanel[] = [];
   for (const set of extractTypeEntityOwnProperties(store, typeId, view)) {
     if (!set.predefined) continue;
     const operation = set.properties.find((p) => p.name === 'OperationType');
@@ -66,5 +70,5 @@ export function typePanelOperations(
     const position = set.properties.find((p) => p.name === 'PanelPosition');
     panels.push({ position: token(position?.value), operation: typeof operation.value === 'string' ? operation.value : undefined });
   }
-  return orderPanelOperations(partitioning, panels);
+  return panels;
 }

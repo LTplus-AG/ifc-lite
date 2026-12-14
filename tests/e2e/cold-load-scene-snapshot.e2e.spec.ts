@@ -288,11 +288,12 @@ test('#12980 opening a file retries a failed welcome-screen viewport', async ({ 
   }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
 });
 
-for (const scenario of ['after', 'during', 'active']) test(
+for (const scenario of ['after', 'during', 'active', 'destroyed']) test(
   scenario === 'active' ? '#12980 closing the last model retires a renderer that failed while active'
+    : scenario === 'destroyed' ? '#12980 a destroyed welcome device waits for a model before requesting another GPU'
     : `#12980 opening a file ${scenario} failed prewarm recovery recreates the viewport`, async ({ page }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
-  await page.addInitScript(() => {
+  await page.addInitScript((reason) => {
     const adapter = (globalThis as { GPUAdapter?: {
       prototype: { requestDevice(...args: unknown[]): Promise<{ destroy(): void }> };
     } }).GPUAdapter;
@@ -316,14 +317,14 @@ for (const scenario of ['after', 'during', 'active']) test(
           window.addEventListener('test-lose-prewarm-device', () => {
             lostCanvas = document.querySelector('canvas[data-viewport="main"]');
             device.destroy();
-            resolveLoss({ reason: 'unknown', message: 'Fixture lost the prewarm device' });
+            resolveLoss({ reason, message: 'Fixture lost the prewarm device' });
           }, { once: true });
         });
         Object.defineProperty(device, 'lost', { value: lost });
       }
       return device;
     };
-  });
+  }, scenario === 'destroyed' || scenario === 'active' ? 'destroyed' : 'unknown');
   await page.goto('/?perfTrace=1&perf.opfsCache=0');
   await page.waitForFunction(() => {
     const store = (globalThis as Record<string, any>).__ifc_lite_viewer_store__;
@@ -334,7 +335,12 @@ for (const scenario of ['after', 'during', 'active']) test(
   const originalCanvas = await canvas.elementHandle();
   if (scenario === 'active') await openFixture(page, WARM_UP_FIXTURE);
   await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
-  await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');
+  if (scenario === 'destroyed') {
+    await expect(canvas).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-prewarm-recovery-started', 'true');
+  } else {
+    await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');
+  }
   if (scenario === 'during') {
     await page.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE));
     await expect(canvas).toBeVisible();

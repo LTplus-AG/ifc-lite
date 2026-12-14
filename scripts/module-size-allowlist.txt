@@ -187,7 +187,6 @@
    506 scripts/generate-coverage-ledger.mjs
    443 scripts/lib/prepass-class-boundary.mjs
    515 scripts/lib/revert-oracle.mjs
-   494 scripts/lib/rust-source-text-detect.mjs
    691 scripts/review/build-context-pack.mjs
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs

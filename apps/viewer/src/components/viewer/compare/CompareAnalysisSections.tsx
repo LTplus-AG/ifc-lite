@@ -25,7 +25,7 @@ function Section({ title, badge, children }: { title: string; badge?: ReactNode;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" type="button" className="flex h-auto w-full justify-start rounded-none px-3 py-1.5 text-xs font-medium hover:bg-muted/50 hover:text-foreground [&_svg]:size-3.5">
+        <Button variant="ghost" type="button" className="flex h-auto w-full justify-start rounded-none px-3 py-1.5 text-left text-xs font-medium whitespace-normal hover:bg-muted/50 hover:text-foreground [&_svg]:size-3.5">
           <Icon className="text-muted-foreground" aria-hidden />
           <span>{title}</span>
           {badge}

@@ -152,7 +152,6 @@ export function CompareRunControls({
           guess the user does not want. */}
       <label className="flex items-start gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
         <Checkbox
-          className="mt-0.5"
           checked={matchByContent}
           onCheckedChange={onMatchByContent}
         />

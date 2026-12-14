@@ -60,7 +60,7 @@ function MatchSection({
         type="button"
         onClick={() => onFocusGroup(rows)}
         title={title}
-        className="group flex h-auto w-full justify-start gap-1.5 rounded px-1 py-1 text-xs font-medium hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
+        className="group flex h-auto w-full justify-start gap-1.5 rounded px-1 py-1 text-left text-xs font-medium whitespace-normal hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
       >
         <Icon style={{ color: rgbaCss(color) }} />
         <span>{label}</span>

@@ -3371,7 +3371,7 @@ it('rejects conflicting rename pairs and mismatched roles before replay while ac
     [propWrite, { ...propRemoval, propName: 'Wrong' }],
     [propWrite, { ...propRemoval, psetName: 'Wrong' }],
     // Mismatched CREATE_PROPERTY_SET member-move property name.
-    [{ ...intoDeletedWrite, newValue: [{ name: 'Wrong', value: 35 }] as typeof intoDeletedWrite.newValue }, intoDeletedRemoval],
+    [{ ...intoDeletedWrite, newValue: [{ name: 'Wrong', value: 35 }] as unknown as typeof intoDeletedWrite.newValue }, intoDeletedRemoval],
   ];
 
   for (const batch of badBatches) {

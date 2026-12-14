@@ -18,7 +18,7 @@ import type { Uuid } from '../uuid.js';
 import type { Diagnostic, SuppressedDiagnostic } from './types.js';
 
 /** The node and its ancestors, most specific first. */
-export function ancestry(doc: StudioDocument, nodeId: Uuid): Uuid[] {
+function ancestry(doc: StudioDocument, nodeId: Uuid): Uuid[] {
   const loc = locateNode(doc, nodeId);
   const chain = [nodeId];
   if (loc && loc.kind === 'constraint') chain.push(loc.facetId, loc.specId);
@@ -27,7 +27,7 @@ export function ancestry(doc: StudioDocument, nodeId: Uuid): Uuid[] {
   return chain;
 }
 
-export function suppressionMatches(s: Suppression, code: string): boolean {
+function suppressionMatches(s: Suppression, code: string): boolean {
   if (s.reason.trim() === '') return false;
   if (s.rule === code) return true;
   return s.rule.endsWith('*') && code.startsWith(s.rule.slice(0, -1));

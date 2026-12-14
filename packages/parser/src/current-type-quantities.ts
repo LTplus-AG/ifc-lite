@@ -10,7 +10,6 @@ import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
 import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs, warnTypeQuantityReadFailure } from './current-type-quantity-helpers.js';
-export { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';

@@ -14,7 +14,7 @@ import {
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
-import { nativeChildRefs } from './current-type-quantities.js';
+import { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, type QuantityJournalView } from './quantity-journal-match.js';
 
 interface ComplexSetValidity { valid: boolean; childRefs: number }

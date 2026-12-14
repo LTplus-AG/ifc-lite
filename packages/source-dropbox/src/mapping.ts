@@ -95,7 +95,7 @@ export function toSourceRevision(entry: DropboxFileMetadata): SourceRevision {
  * `convertListLenient`: one malformed row in a large listing shouldn't cost
  * the user every other row that decoded fine.
  */
-export function convertListLenient<T>(ctx: PluginContext, items: readonly unknown[], decode: DropboxDecoder<T>, typeName: string): T[] {
+function convertListLenient<T>(ctx: PluginContext, items: readonly unknown[], decode: DropboxDecoder<T>, typeName: string): T[] {
   const results: T[] = [];
   for (const item of items) {
     try {

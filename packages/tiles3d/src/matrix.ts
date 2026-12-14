@@ -29,11 +29,6 @@ export function translation(x: number, y: number, z: number): number[] {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 }
 
-export function isIdentity(m: Mat4): boolean {
-  for (let i = 0; i < 16; i++) if (m[i] !== IDENTITY[i]) return false;
-  return true;
-}
-
 export function transformPoint(m: Mat4, x: number, y: number, z: number): [number, number, number] {
   return [
     m[0] * x + m[4] * y + m[8] * z + m[12],

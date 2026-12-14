@@ -15,11 +15,11 @@ import type { KeyValueStore, Logger, PluginContext } from '@ifc-lite/plugin-api'
 
 import { resetTokenManagerCache } from '../src/auth.js';
 
-export const GRAPH_MOCK_BASE_URL = 'https://graph.microsoft.com/v1.0';
+const GRAPH_MOCK_BASE_URL = 'https://graph.microsoft.com/v1.0';
 export const GRAPH_MOCK_DOWNLOAD_HOST = 'https://mock.files.1drv.com';
 export const MOCK_ACCESS_TOKEN = 'mock-access-token';
 
-export interface GraphMockItem {
+interface GraphMockItem {
   readonly id: string;
   readonly name: string;
   /** `undefined` means the item sits directly at the drive root. */
@@ -34,7 +34,7 @@ export interface GraphMockItem {
   readonly deleted?: boolean;
 }
 
-export interface GraphMockVersion {
+interface GraphMockVersion {
   readonly id: string;
   readonly size?: number;
   readonly lastModifiedDateTime?: string;
@@ -176,7 +176,7 @@ function childrenOf(world: GraphMockWorld, parentId: string | undefined): GraphM
  * answer `404` rather than an empty listing, so a provider change that
  * starts calling an endpoint this mock doesn't model fails loudly.
  */
-export function createGraphApiMock(world: GraphMockWorld, options: GraphMockOptions = {}): typeof fetch {
+function createGraphApiMock(world: GraphMockWorld, options: GraphMockOptions = {}): typeof fetch {
   const defaultPageSize = options.defaultPageSize ?? 200;
 
   return ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -264,7 +264,7 @@ export function createGraphApiMock(world: GraphMockWorld, options: GraphMockOpti
 /** Serves pre-signed `@microsoft.graph.downloadUrl` bytes — never checks for
  *  an `Authorization` header, since `ctx.fetchPublic` strips it (that's the
  *  entire point of using this path instead of `/content`). */
-export function createGraphPublicMock(world: GraphMockWorld): typeof fetch {
+function createGraphPublicMock(world: GraphMockWorld): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const href = typeof input === 'string' ? input : input.toString();
     if (init?.signal?.aborted) {

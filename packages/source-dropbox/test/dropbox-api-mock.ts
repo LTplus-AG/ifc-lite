@@ -22,7 +22,7 @@ import { resetTokenManagerCache } from '../src/auth.js';
 
 export const DROPBOX_MOCK_ACCESS_TOKEN = 'mock-access-token';
 
-export interface DropboxMockItem {
+interface DropboxMockItem {
   readonly id: string;
   readonly name: string;
   /** `undefined` means the item sits directly at the Dropbox root. */
@@ -35,7 +35,7 @@ export interface DropboxMockItem {
   readonly deleted?: boolean;
 }
 
-export interface DropboxMockRevision {
+interface DropboxMockRevision {
   readonly rev: string;
   readonly size?: number;
   readonly server_modified?: string;
@@ -232,7 +232,7 @@ function readJsonBody(init: RequestInit | undefined): unknown {
  * answer `404` rather than an empty result, so a provider change that starts
  * calling an endpoint this mock doesn't model fails loudly.
  */
-export function createDropboxApiMock(world: DropboxMockWorld, options: DropboxMockOptions = {}): typeof fetch {
+function createDropboxApiMock(world: DropboxMockWorld, options: DropboxMockOptions = {}): typeof fetch {
   const defaultPageSize = options.defaultPageSize ?? 200;
 
   return ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -396,7 +396,7 @@ export function createDropboxApiMock(world: DropboxMockWorld, options: DropboxMo
  * item's `id` (current content) or `"rev:<rev>"` (historical content, looked
  * up in `revisionsByFileId`).
  */
-export function createDropboxContentMock(world: DropboxMockWorld): typeof fetch {
+function createDropboxContentMock(world: DropboxMockWorld): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (init?.signal?.aborted) {
       return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));

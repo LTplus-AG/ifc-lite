@@ -8,7 +8,7 @@ import {
 import type { PluginContext, SourceAuth, SourceIdentity } from '@ifc-lite/plugin-api';
 import { APS_ORIGIN, AutodeskError, checkResponse, optionalText, record, text, type AutodeskService } from './api.js';
 
-export const REDIRECT_PATH = '/oauth/autodesk/callback';
+const REDIRECT_PATH = '/oauth/autodesk/callback';
 const PENDING_KEY = 'ifc-lite:autodesk:authorization';
 const CALLBACK_KEY = 'ifc-lite:autodesk:callback';
 const TIMEOUT = 5 * 60_000;

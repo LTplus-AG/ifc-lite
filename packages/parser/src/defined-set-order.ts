@@ -12,8 +12,6 @@ import { selectionRelationshipEditIds } from './selection-relationship-edits.js'
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
 import {
   CurrentQuantityRefusal,
-  MAX_RELATION_REFERENCES,
-  MAX_RELATIONSHIPS,
   resolveCurrentTypeRelationships,
   type CurrentTypeRelationships,
 } from './current-type-relationships.js';
@@ -300,53 +298,18 @@ export function resolveSourceTypeRelationships(store: IfcDataStore): CurrentType
   }
 }
 
-function hasSourceRelationshipRefusal(store: IfcDataStore): boolean {
-  if (!store.source?.length) return false;
-  const index = store.selectionRelationshipIndex;
-  if (index) {
-    if (index.typeRefusals.size > 0 || index.typeRows > MAX_RELATIONSHIPS || index.typeReferences > MAX_RELATION_REFERENCES) return true;
-    return index.retryTypeRows.length > 0 && resolveSourceTypeRelationships(store) === null;
+export function sourceTypeIdForElement(store: IfcDataStore, entityId: number): { typeId: number | undefined; refused: boolean } {
+  if (!store.source?.length) {
+    return { typeId: store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0], refused: false };
   }
-  return resolveSourceTypeRelationships(store) === null;
-}
-
-function ownerNeedsSourceRelationshipRead(
-  store: IfcDataStore,
-  ownerId: number,
-  missingKey: 'IFCRELDEFINESBYTYPE' | 'IFCRELDEFINESBYPROPERTIES',
-): boolean {
-  const index = store.selectionRelationshipIndex;
-  if (index) {
-    return index.retryTypeRows.length > 0
-      || (index.exceptionalSubjects.get(ownerId)?.length ?? 0) > 0
-      || (missingKey === 'IFCRELDEFINESBYPROPERTIES' && index.typeExceptionalReferences.size > 0)
-      || (missingKey === 'IFCRELDEFINESBYPROPERTIES' && Boolean(store.relationshipsPending) && (index.typeDefinitions.get(ownerId)?.length ?? 0) > 0);
-  }
-  return true;
-}
-
-function readSourceRelationTargets(
-  store: IfcDataStore,
-  ownerId: number,
-  kind: 'typesOf' | 'definitionsOf',
-): readonly number[] | null {
   const relationships = resolveSourceTypeRelationships(store);
-  if (!relationships) return null;
+  if (!relationships) return { typeId: undefined, refused: true };
   try {
-    return relationships[kind](ownerId);
+    return { typeId: relationships.typesOf(entityId)[0], refused: false };
   } catch (error) {
-    if (error instanceof CurrentQuantityRefusal) return null;
+    if (error instanceof CurrentQuantityRefusal) return { typeId: undefined, refused: true };
     throw error;
   }
-}
-
-export function sourceTypeIdForElement(store: IfcDataStore, entityId: number): { typeId: number | undefined; refused: boolean } {
-  const direct = () => store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
-  if (!store.source?.length) return { typeId: direct(), refused: false };
-  if (hasSourceRelationshipRefusal(store)) return { typeId: undefined, refused: true };
-  if (!ownerNeedsSourceRelationshipRead(store, entityId, 'IFCRELDEFINESBYTYPE')) return { typeId: direct(), refused: false };
-  const types = readSourceRelationTargets(store, entityId, 'typesOf');
-  return types ? { typeId: types[0], refused: false } : { typeId: undefined, refused: true };
 }
 
 export function sourceRelatedQuantitySetIds(
@@ -355,17 +318,26 @@ export function sourceRelatedQuantitySetIds(
   onMissingMember?: () => void,
 ): readonly number[] {
   if (!store.source?.length) return relatedQuantitySetIds(store, ownerId);
-  if (hasSourceRelationshipRefusal(store)) {
+  const relationships = resolveSourceTypeRelationships(store);
+  if (!relationships) {
     onMissingMember?.();
     return [];
   }
-  if (!ownerNeedsSourceRelationshipRead(store, ownerId, 'IFCRELDEFINESBYPROPERTIES')) {
+  const index = store.selectionRelationshipIndex;
+  if (index
+    && index.retryTypeRows.length === 0
+    && index.typeExceptionalReferences.size === 0
+    && (index.exceptionalSubjects.get(ownerId)?.length ?? 0) === 0
+    && !(store.relationshipsPending && (index.typeDefinitions.get(ownerId)?.length ?? 0) > 0)) {
     return relatedQuantitySetIds(store, ownerId);
   }
-  const targets = readSourceRelationTargets(store, ownerId, 'definitionsOf');
-  if (!targets) {
-    onMissingMember?.();
-    return [];
+  try {
+    return relationships.definitionsOf(ownerId);
+  } catch (error) {
+    if (error instanceof CurrentQuantityRefusal) {
+      onMissingMember?.();
+      return [];
+    }
+    throw error;
   }
-  return targets;
 }

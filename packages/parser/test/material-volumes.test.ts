@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
+import { QuantityTableBuilder, QuantityType, RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
     buildMaterialUsageIndex, collectMaterialLeaves, EntityExtractor, extractAllMaterialsOnDemand,
@@ -5287,6 +5287,44 @@ ${filler}`);
             expect(lookupWarnSpy).toHaveBeenCalledTimes(1);
         } finally {
             lookupWarnSpy.mockRestore();
+        }
+    });
+
+    it('resolves multi-type elements in source byte order regardless of graph order or retry rows (#13363)', async () => {
+        const base = await parse(`#30=IFCWALLTYPE('t1',$,'Type30',$,$,(#40),$,$,$,.STANDARD.);
+#40=IFCELEMENTQUANTITY('q1',$,'Qto_WallBaseQuantities',$,$,(#41));
+#41=IFCQUANTITYVOLUME('NetVolume',$,#4,20.,$);
+#31=IFCWALLTYPE('t2',$,'Type31',$,$,(#42),$,$,$,.STANDARD.);
+#42=IFCELEMENTQUANTITY('q2',$,'Qto_WallBaseQuantities',$,$,(#43));
+#43=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#50=IFCRELDEFINESBYTYPE('rt1',$,$,$,(#10),#30);
+#51=IFCRELDEFINESBYTYPE('rt2',$,$,$,(#10),#31);
+#52=IFCRELDEFINESBYTYPE('rt3',$,$,$,(#99),#31);`);
+        const builder = new RelationshipGraphBuilder();
+        builder.addEdge(31, 10, RelationshipType.DefinesByType, 51);
+        builder.addEdge(30, 10, RelationshipType.DefinesByType, 50);
+        builder.addEdge(31, 99, RelationshipType.DefinesByType, 52);
+        builder.addEdge(11, 10, RelationshipType.AssociatesMaterial, 35);
+        const reorderedGraph = builder.build();
+        expect(reorderedGraph.getRelated(10, RelationshipType.DefinesByType, 'inverse')).toEqual([31, 30]);
+
+        const reorderedStore: IfcDataStore = {
+            ...base,
+            relationships: reorderedGraph,
+        };
+        const retryReorderedStore: IfcDataStore = {
+            ...base,
+            relationships: reorderedGraph,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                retryTypeRows: [52],
+            },
+        };
+        for (const store of [reorderedStore, retryReorderedStore]) {
+            const emptyResult = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+            expect(emptyResult).toMatchObject({ elementVolume: 20, volumeSource: 'NetVolume', complete: true });
+            expect(extractMaterialVolumes(store, 10)).toEqual(emptyResult);
         }
     });
 });

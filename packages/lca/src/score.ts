@@ -94,17 +94,17 @@ function names({ words, terms, shared }: SynonymConcept, candidate: readonly str
  * short one it misses (`rigid insulation steel`). The mean is scaled by the
  * share of keys the candidate {@link names}, so one unnamed key of two halves
  * the score twice: `steel insulation` ranks Glaswolle but never assigns it,
- * nor does `Bitumen EPDM` assign the EPDM membrane. A candidate in the family
- * every alternative shares covers the key too, less than a term: `Sperrholz` is wood.
+ * nor does `Bitumen EPDM` assign the EPDM membrane. The family covers a key
+ * less than a term. `named` is {@link keysNamed}, when the caller has it.
  */
-export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
+export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[], named = keysNamed(concepts, candidate)): number {
   let sum = 0;
   for (const { terms, shared } of concepts) {
     let best = inFamily(shared, candidate) ? WEIGHTS.generic : 0;
     for (const term of terms) best = Math.max(best, termCoverage(term, candidate));
     sum += best;
   }
-  return concepts.length === 0 ? 0 : (sum / concepts.length) * keysNamed(concepts, candidate);
+  return concepts.length === 0 ? 0 : (sum / concepts.length) * named;
 }
 
 /** The share of keys the candidate {@link names}: `Massivholzplatte` names one of `Beton Holz`. */

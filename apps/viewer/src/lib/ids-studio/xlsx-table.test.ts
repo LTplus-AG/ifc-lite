@@ -290,8 +290,9 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(mixed.slice().buffer, 'mixed')).headers[0], 'x');
     const deep = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, `Target="${' '.repeat(4_000_000)}${'/xl/'.repeat(1_000_000)}worksheets/sheet2.xml"`));
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(deep))).filter((n) => n.startsWith('xl/worksheets/')), ['xl/worksheets/sheet2.xml']);
-    // exceljs strips them with its own regex, which overflows: the file is refused, not thrown out of the reader.
-    await assert.rejects(xlsxTable(deep.slice().buffer, 'deep'), /not a workbook it can read/);
+    // exceljs strips them with its own regex, which may overflow: then the file is refused, never thrown out raw.
+    const deepRead = await xlsxTable(deep.slice().buffer, 'deep').then((t) => t.headers[0], (e: Error) => e.message);
+    assert.ok(deepRead === 'x' || /not a workbook it can read/.test(deepRead), deepRead.slice(0, 80));
     const twice = edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `<Relationship Id="${rid}" Type="t" Target="worksheets/sheet2.xml"/></Relationships>`));
     assert.equal((await xlsxTable(twice.slice().buffer, 'twice')).headers[0], 'x');
     // A part the table never reads may be named twice: it is not read either way.

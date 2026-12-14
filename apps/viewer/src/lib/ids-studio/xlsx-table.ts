@@ -122,7 +122,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
     if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
     if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50 || u16(bytes, local + 6) & 1) throw broken();
-    // JSZip takes a part's name from its local header, this from the directory: they must be the same bytes.
+    // exceljs reading the file as given would name each part from its local header (JSZip does), this reads the
+    // directory: the two must be the same bytes, or the table could read a part exceljs would not.
     if (u16(bytes, local + 26) !== nameLength || local + 30 + nameLength > bytes.length) throw broken();
     for (let k = 0; k < nameLength; k++) if (bytes[local + 30 + k] !== bytes[nameAt + k]) throw broken();
     const from = local + 30 + nameLength + u16(bytes, local + 28);

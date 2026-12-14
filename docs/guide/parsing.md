@@ -388,10 +388,12 @@ const ifcBuffer = await unwrapIfcZip(zipBuffer);
 for a `Uint8Array` or Node `Buffer` view. A non-zip view that spans its whole
 backing buffer is returned without a copy; a non-zip sub-range view is copied
 into a buffer of exactly its length. Generic extraction rejects models over
-4 GiB, bounds archive directory size and entry count before loading ZIP
-metadata, and refuses entries whose declared size disagrees with their data.
-Entries of 2 GiB or more are refused because the ZIP reader cannot extract
-them, as are ZIP64 sizes or offsets of 4 GiB or more.
+4 GiB and, before loading ZIP metadata, refuses more than 4096 entries, a
+central directory over 16 MiB, extra fields or local file names over their
+1 MiB and 16 MiB totals, and ZIP64 sizes or offsets of 4 GiB or more. It also
+refuses entries whose declared size disagrees with their data, entries of
+2 GiB or more, offsets of 2 GiB or more, multi-volume archives and ZIP64
+extensible data, none of which the ZIP reader can extract.
 For textured archives, call `unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
 lowercased basename (first entry wins), while `originalResources` preserves
 each archive path using the same byte arrays. `modelPath` identifies the IFC
@@ -399,7 +401,9 @@ entry; keep that path and the original image paths when repackaging a model
 whose texture references are relative. Non-zip input returns empty resource
 maps and no `modelPath`. Image extraction applies per-entry and aggregate
 size/count limits. `resourcesIncomplete` is true when those budgets omit at
-least one image; a portable exporter must report this rather than claim all
+least one image, or when an image is skipped because its size metadata is
+unreadable, its data does not match its declared size, or its buffer cannot be
+allocated; a portable exporter must report this rather than claim all
 resources were preserved. Other resource formats are not extracted.
 
 An archive with zero or more than one `.ifc`/`.ifcxml` entry throws rather

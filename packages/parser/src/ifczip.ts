@@ -153,7 +153,8 @@ export interface IfcZipContents {
   originalResources: Map<string, Uint8Array>;
   /** Preserve this entry path when exporting relative texture references. */
   modelPath?: string;
-  /** At least one raster entry was omitted by extraction budgets. */
+  /** At least one raster entry was omitted: over the extraction budgets, or
+   *  refused for its size metadata, mismatched data or a failed allocation. */
   resourcesIncomplete: boolean;
 }
 

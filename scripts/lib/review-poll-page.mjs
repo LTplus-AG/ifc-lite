@@ -4,7 +4,7 @@
 
 /**
  * Which page of the `issueComments` endpoint alone the poll probe in
- * scripts/check-review-posted.mjs should ask for, so the page bound is
+ * scripts/lib/review-posted-github.mjs should ask for, so the page bound is
  * derived from the SAME surface being queried.
  *
  * The probe reads only `repos/{repo}/issues/{pr}/comments` -- the

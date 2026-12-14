@@ -134,7 +134,6 @@
    951 packages/renderer/src/pipeline.ts
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts
-   589 packages/renderer/src/section-2d-overlay.ts
    768 packages/renderer/src/snap-detector.ts
    649 packages/sandbox/src/sandbox.ts
    788 packages/server-client/src/data-model-decoder.ts

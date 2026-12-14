@@ -1601,3 +1601,34 @@ it('whole-set rename P -> R keeps unit-carrying member and refuses unwritable na
   expect.soft(out).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'R','Original description'");
   expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
 });
+
+it('refuses set-level unwritable edit on deleted native set when recreated or receiving a moved member (#13362 code review round 22 finding 2)', async () => {
+  const extra = [
+    "#21=IFCPROPERTYSINGLEVALUE('Size',$,IFCLENGTHMEASURE(10.),#2);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#21));",
+    "#22=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+  ].join('\n');
+
+  // 1. Delete + recreate with set-level unwritable edit (@4) refuses export.
+  const recreatedSetBad = await setup(extra);
+  recreatedSetBad.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+  recreatedSetBad.view.deletePropertySet(1, 'B');
+  recreatedSetBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
+  expect(recreatedSetBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 2. Control: delete + recreate with member @0 Name unwritable edit succeeds without reusing deleted unit #2.
+  const recreatedMemberBad = await setup(extra);
+  recreatedMemberBad.view.setPositionalAttribute(21, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  recreatedMemberBad.view.deletePropertySet(1, 'B');
+  recreatedMemberBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
+  const out = recreatedMemberBad.write();
+  expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+  expect(out).not.toContain('#2)');
+
+  // 3. Finding 1 pin: deleted set with set-level unwritable edit (@4) refuses when receiving a moved member.
+  const movedIntoBadSet = await setup(extra);
+  movedIntoBadSet.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+  movedIntoBadSet.view.deletePropertySet(1, 'B');
+  movedIntoBadSet.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  expect(movedIntoBadSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});

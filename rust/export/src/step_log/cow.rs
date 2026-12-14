@@ -343,7 +343,7 @@ pub(crate) struct PropertyMembers {
 pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
 
 /// Whether set `name` was deleted in the overlay, blocking reuse of its deleted
-/// members, enumerations, units, and unwritable edits by a recreated namesake.
+/// members, enumerations, units, and unwritable member edits by a recreated namesake.
 pub(crate) fn is_deleted_self_set(pass: &Pass<'_, '_>, entity: u32, name: &str) -> bool {
     pass.overlay.deleted_psets.contains(&(entity, name.to_string()))
 }

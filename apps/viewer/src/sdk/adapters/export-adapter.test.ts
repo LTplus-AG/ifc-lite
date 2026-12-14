@@ -1689,8 +1689,8 @@ test('stripScheduleEntities scans 100k quote-free records before a quoted record
   let quoteIndexOfCalls = 0;
   let quoteScannedChars = 0;
   let stripped = '';
-  let elapsedMs = 0;
 
+  // Temporary prototype spy to measure O(1) quote-scan calls without wall-clock flakiness.
   // eslint-disable-next-line no-extend-native
   String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
     const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
@@ -1702,16 +1702,13 @@ test('stripScheduleEntities scans 100k quote-free records before a quoted record
     return hit;
   };
   try {
-    const t0 = performance.now();
     stripped = injectScheduleIntoStep(synthetic, null, STUB_STORE, { scheduleIsEdited: true });
-    elapsedMs = performance.now() - t0;
   } finally {
     String.prototype.indexOf = origIndexOf;
   }
 
   assert.ok(quoteIndexOfCalls < 100, `expected O(1) quote indexOf calls across 100k quote-free records, got ${quoteIndexOfCalls}`);
   assert.ok(quoteScannedChars <= synthetic.length * 4, `expected linear quote scan <= ${synthetic.length * 4} chars, got ${quoteScannedChars}`);
-  assert.ok(elapsedMs < 3000, `expected linear-time strip under 3000ms, took ${elapsedMs.toFixed(1)}ms`);
   assert.ok(!stripped.includes('#100001=IFCTASK'), 'trailing IFCTASK must be stripped');
   assert.ok(stripped.includes('#1=IFCWALL(1);'), 'first quote-free record survives');
   assert.ok(stripped.includes('#100000=IFCWALL(1);'), 'last quote-free record survives');

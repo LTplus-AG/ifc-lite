@@ -143,7 +143,6 @@
    898 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
    597 packages/ids/src/parser/xml-parser.ts
-   628 packages/ids/src/translation/service.ts
    636 packages/ids/src/types.ts
    408 packages/mcp/src/server.ts
    648 packages/mcp/src/tools/query.ts

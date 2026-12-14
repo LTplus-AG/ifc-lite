@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Use t.unknown instead of t.propertyEmpty for PROPERTY_EMPTY in describe-failure.ts so empty-property failures fail property-empty-message.test.ts (#13375).",
+  "key": "packages/ids/src/translation/describe-failure.ts",
+  "mutation": "tests/evidence/ids-translation-describe-failure/break-property-empty.oracle.patch",
+  "test": "packages/ids/src/translation/property-empty-message.test.ts"
+}

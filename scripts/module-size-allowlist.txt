@@ -106,7 +106,7 @@
    618 packages/collab-server/src/server.ts
    535 packages/create/src/in-store/auto-space-detect.ts
    819 packages/create/src/types.ts
-  1089 packages/data/scripts/generate-ifc-schema.ts
+   568 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts
    565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts

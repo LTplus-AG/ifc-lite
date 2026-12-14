@@ -6,17 +6,18 @@
  * `ifc-lite lca <file.ifc>` — life cycle assessment against KBOB 2009/1:2022 v9.0.
  */
 
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { loadIfcFile } from '../loader.js';
 import { fatal, routeConsoleDiagnosticsToStderr, splitInlineValues, writeOutput } from '../output.js';
+import type { LcaDatasetOptions } from './lca-dataset.js';
 import { exactNumber } from './number-flags.js';
 
 const USAGE =
   'Usage: ifc-lite lca <file.ifc> [--json|--csv|--format table|json|csv] [--mass-range min|mean|max] ' +
-  '[--assign MATERIAL=CODE ...] [--min-score N] [--separator CHAR] [--out F]';
+  '[--assign MATERIAL=CODE ...] [--min-score N] [--dataset FILE | --edition E [--refresh]] [--separator CHAR] [--out F]';
 
 type LcaFormat = 'table' | 'json' | 'csv';
 type MassRange = NonNullable<CalculateOptions['massRange']>;
@@ -24,7 +25,7 @@ type MassRange = NonNullable<CalculateOptions['massRange']>;
 const FORMATS = new Set<LcaFormat>(['table', 'json', 'csv']);
 const MASS_RANGES = new Set<MassRange>(['min', 'mean', 'max']);
 /** Flags that take a value, also written `--flag=value` (index.ts already splits `--out=`). */
-const VALUE_FLAGS = ['--format', '--mass-range', '--assign', '--min-score', '--separator'];
+const VALUE_FLAGS = ['--format', '--mass-range', '--assign', '--min-score', '--dataset', '--edition', '--separator'];
 
 interface ParsedLcaArgs {
   filePath: string;
@@ -32,6 +33,7 @@ interface ParsedLcaArgs {
   massRange?: MassRange;
   minScore?: number;
   assign: Map<string, string>;
+  dataset: LcaDatasetOptions;
   separator: string;
   outPath?: string;
 }
@@ -82,6 +84,7 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
   let massRange: MassRange | undefined;
   let minScore: number | undefined;
   const assign = new Map<string, string>();
+  const dataset: LcaDatasetOptions = { refresh: false };
   let rawSeparator: string | undefined;
   let outPath: string | undefined;
   const positional: string[] = [];
@@ -114,6 +117,12 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
       const raw = value();
       minScore = exactNumber(raw);
       if (!(minScore >= 0 && minScore <= 1)) fatal(`Invalid --min-score "${raw}". Expected a number from 0 to 1.`);
+    } else if (arg === '--dataset') {
+      dataset.file = value();
+    } else if (arg === '--edition') {
+      dataset.edition = value();
+    } else if (arg === '--refresh') {
+      dataset.refresh = true;
     } else if (arg === '--separator') {
       rawSeparator = value();
     } else if (arg === '--out') {
@@ -138,6 +147,10 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
   }
 
+  if (dataset.file !== undefined && (dataset.refresh || dataset.edition !== undefined)) {
+    fatal('--dataset reads a file; it cannot be combined with --edition or --refresh.');
+  }
+
   let separator: string;
   try {
     separator = resolveCsvDelimiter(rawSeparator);
@@ -151,6 +164,7 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
     massRange,
     minScore,
     assign,
+    dataset,
     separator,
     outPath,
   };
@@ -159,14 +173,18 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
 export async function lcaCommand(args: string[]): Promise<void> {
   routeConsoleDiagnosticsToStderr();
 
-  const { filePath, format, massRange, minScore, assign, separator, outPath } = parseLcaArgs(args);
+  const { filePath, format, massRange, minScore, assign, dataset, separator, outPath } = parseLcaArgs(args);
   // Load the pipeline only after the arguments parse, so a usage error stays cheap.
-  const [{ assessStoreLca }, { formatLcaCsv, formatLcaText }] = await Promise.all([
+  const [{ assessStoreLca }, { formatLcaCsv, formatLcaText }, { loadLcaDataset }] = await Promise.all([
     import('./lca-report.js'),
     import('./lca-format.js'),
+    import('./lca-dataset.js'),
   ]);
+  // A missing model is reported before any download; the dataset loads before the expensive parse.
+  if (!existsSync(filePath)) fatal(`File not found: ${filePath}`);
+  const kbob = await loadLcaDataset(dataset);
   const store = await loadIfcFile(filePath);
-  const report = await assessStoreLca(store, { file: filePath, massRange, minScore, assign });
+  const report = await assessStoreLca(store, kbob, { file: filePath, massRange, minScore, assign });
 
   const content =
     format === 'json'

@@ -4,13 +4,15 @@ Life cycle assessment for building models: material quantities matched to
 KBOB factors, with what-if overrides. Headless and IFC-free at its core; the
 caller supplies material shares (one row per element and material layer).
 
+The package ships no KBOB data. Load an edition from
+[lcadata.ch](https://www.lcadata.ch) with `lcadataSource`, or from a
+`lcadata/dataset@1` file with `staticSource`.
+
 ```ts
 import { calculate, lcadataSource, matchMaterials, applyOverrides, type MaterialQuantity } from '@ifc-lite/lca';
 
 declare const shares: MaterialQuantity[]; // one row per element and material layer
-declare const proxyUrl: string; // keeps the lcadata.ch key out of browser code
-
-const dataset = await lcadataSource({ version: '2009-1-2022-v8.02', baseUrl: proxyUrl }).load();
+const dataset = await lcadataSource({ version: '9.0' }).load(); // or 'current'
 const { matches, assignments } = await matchMaterials(shares, dataset);
 const base = calculate(shares, dataset, assignments);
 const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
@@ -22,7 +24,8 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 
 - **Dataset** (`parseDataset`, `LcaDataSource`): one immutable edition in the
   `lcadata/dataset@1` JSON contract. `lcadataSource` reads it from
-  [lcadata.ch](https://www.lcadata.ch); `staticSource` wraps a bundled copy.
+  [lcadata.ch](https://www.lcadata.ch) (`/api/kbob/datasets/<edition>`, no key
+  needed); `staticSource` wraps a document you already have.
   Record `result.datasetVersion` with every assessment.
 - **Matching** (`Matcher`, `lexicalMatcher`, `matchMaterials`): authored
   material name plus element type to ranked dataset codes. The built-in
@@ -39,25 +42,15 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 - **Overrides** (`applyOverrides`): swap a material's factor and scale its
   quantity. Undo and redo belong to the caller's state.
 
-## Bundled edition
+## KBOB data in this repository
 
-`@ifc-lite/lca/datasets/kbob-2009-1-2022-v9.0.json` is KBOB/ecobau-Liste
-2022, Version 9.0 (346 Baumaterialien), for offline use and for browsers
-without an lcadata.ch key:
-
-```ts
-import { staticSource } from '@ifc-lite/lca';
-import kbob from '@ifc-lite/lca/datasets/kbob-2009-1-2022-v9.0.json' with { type: 'json' };
-
-const dataset = await staticSource(kbob).load();
-```
-
-In this repository, download the workbook from the URL pinned in
-`scripts/kbob-to-dataset.mjs`, then run, from the repository root,
+`datasets/kbob-2009-1-2022-v9.0.json` (KBOB/ecobau-Liste 2022, Version 9.0)
+is kept in the repository for tests and the matcher benchmark only. It is not
+part of the npm package. To regenerate it, download the workbook from the URL
+pinned in `scripts/kbob-to-dataset.mjs`, then run, from the repository root,
 `pnpm --filter @ifc-lite/lca dataset:kbob <workbook.xlsx> 2009-1-2022-v9.0 datasets/kbob-2009-1-2022-v9.0.json`.
-Paths are relative to `packages/lca`.
-It refuses a workbook whose SHA-256 differs from the pinned one. The
-converter is a maintainer tool and is not part of the npm package.
+Paths are relative to `packages/lca`. It refuses a workbook whose SHA-256
+differs from the pinned one.
 
 ## Matching accuracy
 

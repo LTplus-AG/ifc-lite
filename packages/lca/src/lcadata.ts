@@ -2,15 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** lcadata.ch adapter: KBOB editions served as `lcadata/dataset@1` documents. */
+/**
+ * lcadata.ch adapter: KBOB editions served as `lcadata/dataset@1` documents
+ * at `/api/kbob/datasets/<edition>`. The package ships no KBOB data; callers
+ * load it from here (or from a file through `staticSource`).
+ */
 
 import { DatasetError, parseDataset, type LcaDataSource } from './dataset.js';
 import { trimEnd } from './clean.js';
 
 export interface LcadataOptions {
-  /** Edition key such as `2009-1-2022-v8.02`, or `latest`. Pin one for reproducible results. */
+  /**
+   * `current` (the default), an edition key such as `2009-1-2022-v9.0`, or its
+   * KBOB label `9.0`. `latest` means `current`. Pin one for reproducible results.
+   */
   version?: string;
-  /** Sent as a bearer token. Never ship a key in browser code; use a proxy `baseUrl` there. */
+  /** Sent as a bearer token. Reads need none; never ship a key in browser code (use a proxy `baseUrl`). */
   apiKey?: string;
   baseUrl?: string;
   fetch?: typeof globalThis.fetch;
@@ -18,9 +25,18 @@ export interface LcadataOptions {
 
 const LCADATA_BASE_URL = 'https://www.lcadata.ch';
 
+/** The KBOB label lcadata.ch names an edition by: `2009-1-2022-v9.0` → `9.0`; `latest` → `current`. */
+export function kbobEditionLabel(version: string): string {
+  const alias = version.toLowerCase();
+  if (alias === 'latest' || alias === 'current') return 'current';
+  const at = version.lastIndexOf('-v');
+  return at >= 0 && at + 2 < version.length ? version.slice(at + 2) : version;
+}
+
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
-  const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL } = options;
-  const url = `${trimEnd(baseUrl, '/')}/api/v1/datasets/kbob/${encodeURIComponent(version)}`;
+  const { version = 'current', apiKey, baseUrl = LCADATA_BASE_URL } = options;
+  const edition = kbobEditionLabel(version);
+  const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition)}`;
   return {
     async load(signal) {
       const headers: Record<string, string> = { Accept: 'application/json' };
@@ -46,7 +62,9 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
         throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err instanceof Error ? err.message : String(err)}`);
       }
       const dataset = parseDataset(body);
-      if (version !== 'latest' && dataset.version !== version) {
+      // A full key must match exactly; a label matches any key that ends in it.
+      const pinned = edition === 'current' ? true : edition === version ? kbobEditionLabel(dataset.version) === edition : dataset.version === version;
+      if (!pinned) {
         throw new DatasetError(`asked lcadata.ch for '${version}', got '${dataset.version}'`);
       }
       return dataset;

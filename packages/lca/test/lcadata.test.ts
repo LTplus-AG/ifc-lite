@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { DatasetError, lcadataSource } from '../src/index.js';
+import { DatasetError, kbobEditionLabel, lcadataSource } from '../src/index.js';
 import { BUDGET_MS, cpuMs, syntheticJson } from './helpers.js';
 
 function fakeFetch(status: number, body: unknown) {
@@ -21,8 +21,27 @@ describe('lcadataSource', () => {
     const source = lcadataSource({ version: 'synthetic-test-1', apiKey: 'k', baseUrl: 'https://proxy.test/', fetch });
     const ds = await source.load();
     expect(ds.version).toBe('synthetic-test-1');
-    expect(seen[0].url).toBe('https://proxy.test/api/v1/datasets/kbob/synthetic-test-1');
+    expect(seen[0].url).toBe('https://proxy.test/api/kbob/datasets/synthetic-test-1');
     expect((seen[0].init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer k');
+  });
+
+  it('asks for an edition by its KBOB label and accepts the document under its full key', async () => {
+    const body = { ...syntheticJson(), version: '2009-1-2022-v9.0' };
+    for (const version of ['2009-1-2022-v9.0', '9.0']) {
+      const { fetch, seen } = fakeFetch(200, body);
+      const ds = await lcadataSource({ version, fetch }).load();
+      expect(seen[0].url).toBe('https://www.lcadata.ch/api/kbob/datasets/9.0');
+      expect(ds.version).toBe('2009-1-2022-v9.0');
+    }
+    // `latest` is the old name for `current`.
+    const { fetch, seen } = fakeFetch(200, body);
+    await lcadataSource({ version: 'latest', fetch }).load();
+    expect(seen[0].url).toBe('https://www.lcadata.ch/api/kbob/datasets/current');
+    expect([kbobEditionLabel('2009-1-2022-v8.02'), kbobEditionLabel('8.02'), kbobEditionLabel('CURRENT')]).toEqual(['8.02', '8.02', 'current']);
+    // A full key pins the whole key, not just its label.
+    const other = fakeFetch(200, { ...syntheticJson(), version: '2030-1-2030-v9.0' }).fetch;
+    await expect(lcadataSource({ version: '2009-1-2022-v9.0', fetch: other }).load()).rejects.toThrow(/asked lcadata.ch for '2009-1-2022-v9.0'/);
+    await expect(lcadataSource({ version: '9.0', fetch: other }).load()).resolves.toMatchObject({ version: '2030-1-2030-v9.0' });
   });
 
   it('refuses an edition other than the one pinned', async () => {
@@ -69,7 +88,7 @@ describe('lcadataSource', () => {
     const ms = await cpuMs(async () => {
       const { fetch, seen } = fakeFetch(200, syntheticJson());
       await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
-      expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
+      expect(seen[0].url.endsWith('x/api/kbob/datasets/current')).toBe(true);
     });
     expect(ms).toBeLessThan(BUDGET_MS);
   });
@@ -77,13 +96,13 @@ describe('lcadataSource', () => {
   it('keeps a same-origin proxy base relative to the root (/code-review on #13361)', async () => {
     const { fetch, seen } = fakeFetch(200, syntheticJson());
     await lcadataSource({ fetch, baseUrl: '/lca-proxy/' }).load();
-    expect(seen[0].url).toBe('/lca-proxy/api/v1/datasets/kbob/latest');
+    expect(seen[0].url).toBe('/lca-proxy/api/kbob/datasets/current');
   });
 
   it('sends no Authorization header without a key', async () => {
     const { fetch, seen } = fakeFetch(200, syntheticJson());
     await lcadataSource({ fetch }).load();
-    expect(seen[0].url).toBe('https://www.lcadata.ch/api/v1/datasets/kbob/latest');
+    expect(seen[0].url).toBe('https://www.lcadata.ch/api/kbob/datasets/current');
     expect(seen[0].init?.headers).not.toHaveProperty('Authorization');
   });
 });

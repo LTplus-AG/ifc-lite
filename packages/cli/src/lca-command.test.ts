@@ -12,9 +12,9 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,10 @@ import { fileURLToPath } from 'node:url';
 const entry = fileURLToPath(new URL('./index.ts', import.meta.url));
 const preload = createRequire(import.meta.url).resolve('tsx');
 const SAMPLE_ARCH = fileURLToPath(new URL('../../../apps/viewer/public/samples/building-architecture.ifc', import.meta.url));
+// The repo copy of KBOB 9.0; the npm package ships no KBOB data.
+const KBOB = fileURLToPath(new URL('../../lca/datasets/kbob-2009-1-2022-v9.0.json', import.meta.url));
+// Nothing listens on port 9 (discard), so a test that reaches lcadata.ch fails fast instead of using the network.
+const OFFLINE_LCADATA = 'http://127.0.0.1:9';
 
 const tempDirs: string[] = [];
 
@@ -38,7 +42,7 @@ function makeTempDir(prefix = 'ifc-lite-lca-test-'): string {
   return dir;
 }
 
-function runCli(args: string[], cwd?: string) {
+function runCli(args: string[], cwd?: string, env: Record<string, string> = {}) {
   const workDir = cwd ?? makeTempDir();
   const config = join(workDir, 'tsconfig.test-run.json');
   writeFileSync(
@@ -49,8 +53,19 @@ function runCli(args: string[], cwd?: string) {
     cwd: workDir,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, TSX_TSCONFIG_PATH: config },
+    env: {
+      ...process.env,
+      TSX_TSCONFIG_PATH: config,
+      XDG_CACHE_HOME: join(workDir, 'cache'),
+      IFC_LITE_LCADATA_URL: OFFLINE_LCADATA,
+      ...env,
+    },
   });
+}
+
+/** `ifc-lite lca` on the repo copy of KBOB 9.0. */
+function runLca(args: string[], cwd?: string) {
+  return runCli(['lca', '--dataset', KBOB, ...args], cwd);
 }
 
 function buildIfc(dataLines: string[], units = '#3,#4'): string {
@@ -125,7 +140,7 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    const res = runCli(['lca', modelPath, '--json'], dir);
+    const res = runLca([modelPath, '--json'], dir);
     expect(res.status, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout);
 
@@ -180,7 +195,7 @@ describe('ifc-lite lca command (#13585)', () => {
         "#22=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#21);",
       ]),
     );
-    const zeroRes = runCli(['lca', zeroPath, '--json'], dir);
+    const zeroRes = runLca([zeroPath, '--json'], dir);
     expect(zeroRes.status, zeroRes.stderr).toBe(0);
     const zeroReport = JSON.parse(zeroRes.stdout);
     expect(zeroReport.summary).toEqual({
@@ -215,7 +230,7 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    const res = runCli(['lca', modelPath, '--json'], dir);
+    const res = runLca([modelPath, '--json'], dir);
     expect(res.status, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout);
     expect(report.summary.physicalElements).toBe(1);
@@ -259,7 +274,7 @@ describe('ifc-lite lca command (#13585)', () => {
       ].join('\n'),
     );
 
-    const res = runCli(['lca', modelPath, '--json'], dir);
+    const res = runLca([modelPath, '--json'], dir);
     expect(res.status, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout);
     const expectedKg = 100 * 0.028316846592 * 2300;
@@ -297,7 +312,7 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    const baseline = runCli(['lca', modelPath, '--json'], dir);
+    const baseline = runLca([modelPath, '--json'], dir);
     expect(baseline.status, baseline.stderr).toBe(0);
     const report = JSON.parse(baseline.stdout);
 
@@ -326,7 +341,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(bare.issues).toEqual([{ reason: 'unassigned', label: 'No KBOB match', count: 1 }]);
 
     // Default text output renders dataset, table, totals, partial note, and gap reasons
-    const text = runCli(['lca', modelPath], dir);
+    const text = runLca([modelPath], dir);
     expect(text.status, text.stderr).toBe(0);
     expect(text.stdout).toContain('KBOB 2009-1-2022-v9.0');
     expect(text.stdout).toContain('Totals:');
@@ -337,7 +352,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(text.stdout).toContain('KBOB gives a density range (mass-range): 1');
 
     // Re-running with --mass-range mean calculates Steinwolle at (32+160)/2 = 96 kg/m3
-    const withMean = runCli(['lca', modelPath, '--mass-range=mean', '--json'], dir);
+    const withMean = runLca([modelPath, '--mass-range=mean', '--json'], dir);
     expect(withMean.status, withMean.stderr).toBe(0);
     const meanReport = JSON.parse(withMean.stdout);
     expect(meanReport.summary).toEqual({
@@ -376,8 +391,8 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    const viaCsvFlag = runCli(['lca', modelPath, '--csv'], dir);
-    const viaFormatCsv = runCli(['lca', modelPath, '--format', 'CSV'], dir);
+    const viaCsvFlag = runLca([modelPath, '--csv'], dir);
+    const viaFormatCsv = runLca([modelPath, '--format', 'CSV'], dir);
     expect(viaCsvFlag.status, viaCsvFlag.stderr).toBe(0);
     expect(viaFormatCsv.status, viaFormatCsv.stderr).toBe(0);
     expect(viaCsvFlag.stdout).toBe(viaFormatCsv.stdout);
@@ -418,7 +433,7 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // Custom semicolon separator and --out file write
     const outCsv = join(dir, 'out.csv');
-    const written = runCli(['lca', modelPath, '--format', 'csv', '--separator', ';', '--out', outCsv], dir);
+    const written = runLca([modelPath, '--format', 'csv', '--separator', ';', '--out', outCsv], dir);
     expect(written.status, written.stderr).toBe(0);
     expect(written.stdout).toBe('');
     const diskLines = readFileSync(outCsv, 'utf8').trimEnd().split('\n');
@@ -428,7 +443,7 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // Refuses overwriting the input IFC file
     const before = readFileSync(modelPath, 'utf8');
-    const clobber = runCli(['lca', modelPath, '--csv', '--out', modelPath], dir);
+    const clobber = runLca([modelPath, '--csv', '--out', modelPath], dir);
     expect(clobber.status).toBe(1);
     expect(clobber.stderr).toContain('input model');
     expect(readFileSync(modelPath, 'utf8')).toEqual(before);
@@ -437,7 +452,7 @@ describe('ifc-lite lca command (#13585)', () => {
     for (const [kind, makeLink] of [['symlink', symlinkSync], ['hardlink', linkSync]] as const) {
       const alias = join(dir, `${kind}.csv`);
       makeLink(modelPath, alias);
-      const viaLink = runCli(['lca', modelPath, '--csv', '--out', alias], dir);
+      const viaLink = runLca([modelPath, '--csv', '--out', alias], dir);
       expect(viaLink.status, kind).toBe(1);
       expect(viaLink.stderr, kind).toContain('input model');
       expect(readFileSync(modelPath, 'utf8'), kind).toEqual(before);
@@ -460,7 +475,7 @@ describe('ifc-lite lca command (#13585)', () => {
     );
 
     // The matcher picks 03.013 Sand for sand-lime brick: a wrong match the report must flag.
-    const auto = runCli(['lca', modelPath, '--format=json'], dir);
+    const auto = runLca([modelPath, '--format=json'], dir);
     expect(auto.status, auto.stderr).toBe(0);
     const autoReport = JSON.parse(auto.stdout);
     const autoMat = autoReport.materials[0];
@@ -469,13 +484,13 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(autoMat.matchScore).toBeCloseTo(0.6, 2);
     expect(autoReport.summary.autoMatchedMaterials).toBe(1);
 
-    const autoText = runCli(['lca', modelPath], dir);
+    const autoText = runLca([modelPath], dir);
     expect(autoText.status, autoText.stderr).toBe(0);
     expect(autoText.stdout).toContain('auto 0.60');
     expect(autoText.stdout).toContain('totals use 1 automatic KBOB match(es) nobody has reviewed');
 
     // --assign replaces it: 1 m3 * 1400 kg/m3 Kalksandstein = 1400 kg -> GWP 1400 * 0.162 = 226.8
-    const assigned = runCli(['lca', modelPath, '--json', '--assign=stone_sand-lime=02.002'], dir);
+    const assigned = runLca([modelPath, '--json', '--assign=stone_sand-lime=02.002'], dir);
     expect(assigned.status, assigned.stderr).toBe(0);
     const assignedReport = JSON.parse(assigned.stdout);
     expect(assignedReport.materials[0]).toMatchObject({
@@ -488,13 +503,13 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(assignedReport.totals.gwp.total).toBeCloseTo(226.8, 6);
     expect(assignedReport.summary.autoMatchedMaterials).toBe(0);
     // A spreadsheet shows 02.002 as 2.002; pasted back, it resolves to the same code.
-    const deZeroed = runCli(['lca', modelPath, '--json', '--assign', 'stone_sand-lime=2.002'], dir);
+    const deZeroed = runLca([modelPath, '--json', '--assign', 'stone_sand-lime=2.002'], dir);
     expect(deZeroed.status, deZeroed.stderr).toBe(0);
     expect(JSON.parse(deZeroed.stdout).materials[0]).toMatchObject({ code: '02.002', matchSource: 'assigned' });
     expect(deZeroed.stderr).toContain('read as 02.002 (Kalksandstein)');
 
     // A stricter --min-score leaves the weak match unassigned, so nothing is calculated.
-    const strict = runCli(['lca', modelPath, '--json', '--min-score=0.7'], dir);
+    const strict = runLca([modelPath, '--json', '--min-score=0.7'], dir);
     expect(strict.status, strict.stderr).toBe(0);
     const strictReport = JSON.parse(strict.stdout);
     expect(strictReport.materials[0]).toMatchObject({ code: null, matchSource: null, impacts: null });
@@ -502,15 +517,106 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // --assign refuses a code the edition lacks, a material the model lacks, and two codes for one material.
     for (const [assign, message] of [
-      [['stone_sand-lime=99.999'], 'is not in the bundled KBOB'],
+      [['stone_sand-lime=99.999'], 'is not in the loaded KBOB'],
       // Only the text a spreadsheet shows for 02.002 resolves, not every spelling of its value.
-      [['stone_sand-lime=02.0020'], 'is not in the bundled KBOB'],
+      [['stone_sand-lime=02.0020'], 'is not in the loaded KBOB'],
       [['granite=02.002'], 'no material named "granite"'],
       [['stone_sand-lime=02.002', 'stone_sand-lime=03.013'], 'given twice'],
     ] as const) {
-      const bad = runCli(['lca', modelPath, '--json', ...assign.flatMap((a) => ['--assign', a])], dir);
+      const bad = runLca([modelPath, '--json', ...assign.flatMap((a) => ['--assign', a])], dir);
       expect(bad.status, message).toBe(1);
       expect(bad.stdout, message).toBe('');
+      expect(bad.stderr, message).toContain(message);
+    }
+  }, 60_000);
+
+  it('fetches the KBOB dataset from lcadata.ch once, caches it, and fails clearly offline', async () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'fetch.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
+        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
+        "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+        "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
+        "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#41);",
+      ]),
+    );
+    const cached = join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-current.json');
+
+    // Offline with nothing cached: exit 1, naming the cache and --dataset.
+    const offline = runCli(['lca', modelPath, '--json'], dir);
+    expect(offline.status).toBe(1);
+    expect(offline.stdout).toBe('');
+    expect(offline.stderr).toContain('could not load KBOB current from lcadata.ch');
+    expect(offline.stderr).toContain('--dataset <file>');
+    expect(existsSync(cached)).toBe(false);
+
+    // A stand-in lcadata.ch in its own process (spawnSync blocks this one) serves the edition once.
+    const server = spawn(process.execPath, [
+      '-e',
+      `const body = require('fs').readFileSync(${JSON.stringify(KBOB)});
+       const s = require('http').createServer((req, res) => {
+         process.stderr.write(req.url + '\\n');
+         if (req.url !== '/api/kbob/datasets/current') { res.writeHead(404); res.end(); return; }
+         res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(body);
+       });
+       s.listen(0, '127.0.0.1', () => console.log(s.address().port));`,
+    ]);
+    try {
+      const port = await new Promise<string>((done, fail) => {
+        server.stdout.once('data', (chunk: Buffer) => done(chunk.toString().trim()));
+        server.once('error', fail);
+      });
+      const fetched = runCli(['lca', modelPath, '--json'], dir, { IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}` });
+      expect(fetched.status, fetched.stderr).toBe(0);
+      expect(JSON.parse(fetched.stdout).dataset.version).toBe('2009-1-2022-v9.0');
+      expect(existsSync(cached)).toBe(true);
+    } finally {
+      server.kill();
+    }
+
+    // Offline again: the cached edition is used.
+    const fromCache = runCli(['lca', modelPath, '--json'], dir);
+    expect(fromCache.status, fromCache.stderr).toBe(0);
+    expect(fromCache.stderr).toContain('Note: using KBOB 2009-1-2022-v9.0, cached as current on');
+    expect(JSON.parse(fromCache.stdout).totals.gwp.total).toBeCloseTo(2300 * 0.101, 6);
+
+    // --refresh skips the cache, so offline it fails; another edition has its own cache entry.
+    for (const args of [['--refresh'], ['--edition', '9.0']]) {
+      const miss = runCli(['lca', modelPath, '--json', ...args], dir);
+      expect(miss.status, args.join(' ')).toBe(1);
+      expect(miss.stderr, args.join(' ')).toContain('from lcadata.ch');
+    }
+    mkdirSync(join(dir, 'cache', 'ifc-lite', 'lca'), { recursive: true });
+    copyFileSync(KBOB, join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-9.0.json'));
+    const pinned = runCli(['lca', modelPath, '--json', '--edition=2009-1-2022-v9.0'], dir);
+    expect(pinned.status, pinned.stderr).toBe(0);
+    // A cache file holding another edition is not used for a pin.
+    copyFileSync(KBOB, join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-8.02.json'));
+    const wrongCache = runCli(['lca', modelPath, '--json', '--edition', '8.02'], dir);
+    expect(wrongCache.status).toBe(1);
+    expect(wrongCache.stderr).toContain('it holds 2009-1-2022-v9.0, not 8.02');
+    // An edition that is not a KBOB label never becomes a path.
+    const escape = runCli(['lca', modelPath, '--json', '--edition', '../../escape'], dir);
+    expect(escape.status).toBe(1);
+    expect(escape.stderr).toContain('expected current or a KBOB edition');
+    // A missing model is reported before any dataset download.
+    const missing = runCli(['lca', join(dir, 'missing.ifc'), '--json'], dir);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('File not found');
+
+    // --dataset reads only the file it names, and refuses a bad one or a combination with --edition.
+    const badDataset = join(dir, 'bad.json');
+    writeFileSync(badDataset, '{"schema":"other"}');
+    for (const [args, message] of [
+      [['--dataset', badDataset], `--dataset ${badDataset}`],
+      [['--dataset', KBOB, '--edition', '9.0'], 'cannot be combined'],
+    ] as const) {
+      const bad = runCli(['lca', modelPath, '--json', ...args], dir);
+      expect(bad.status, message).toBe(1);
       expect(bad.stderr, message).toContain(message);
     }
   }, 60_000);
@@ -525,7 +631,7 @@ describe('ifc-lite lca command (#13585)', () => {
     const dir = makeTempDir();
     const emptyPath = join(dir, 'empty.ifc');
     writeFileSync(emptyPath, buildIfc([]));
-    const emptyJson = runCli(['lca', emptyPath, '--json'], dir);
+    const emptyJson = runLca([emptyPath, '--json'], dir);
     expect(emptyJson.status, emptyJson.stderr).toBe(0);
     const emptyParsed = JSON.parse(emptyJson.stdout);
     expect(emptyParsed.summary).toEqual({
@@ -537,7 +643,7 @@ describe('ifc-lite lca command (#13585)', () => {
       autoMatchedMaterials: 0,
     });
 
-    const emptyText = runCli(['lca', emptyPath], dir);
+    const emptyText = runLca([emptyPath], dir);
     expect(emptyText.status, emptyText.stderr).toBe(0);
     expect(emptyText.stdout).toContain('No physical elements found to assess.');
 
@@ -561,7 +667,7 @@ describe('ifc-lite lca command (#13585)', () => {
     }
 
     // Committed sample IFC model runs cleanly with pure JSON on stdout
-    const sample = runCli(['lca', SAMPLE_ARCH, '--json'], dir);
+    const sample = runLca([SAMPLE_ARCH, '--json'], dir);
     expect(sample.status, sample.stderr).toBe(0);
     const sampleReport = JSON.parse(sample.stdout);
     expect(sampleReport.dataset.version).toBe('2009-1-2022-v9.0');

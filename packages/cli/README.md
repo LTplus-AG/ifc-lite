@@ -130,7 +130,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `validate` - structural validation checks
 - `check` - run a `.rules.json` information-validation rule set (same engine as the viewer)
 - `stats` - auto-calculated model KPIs and health check
-- `lca` - life cycle assessment (GWP, UBP, primary energy) against bundled KBOB 2009/1:2022 v9.0 (`--json`, `--csv`, `--mass-range`, `--assign`, `--min-score`, `--out`); automatic KBOB matches are marked `auto` with their score
+- `lca` - life cycle assessment (GWP, UBP, primary energy) against KBOB data fetched from lcadata.ch and cached (`--dataset` for offline use, `--json`, `--csv`, `--mass-range`, `--assign`, `--min-score`, `--out`); automatic KBOB matches are marked `auto` with their score
 - `clash` - geometric clash detection, `--matrix`, `--bcf` output
 - `bcf` - create and inspect BCF collaboration files
 - `create` - create IFC elements from scratch (walls, slabs, stairs, 29 types)

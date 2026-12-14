@@ -38,5 +38,5 @@ export {
   type MaterialMatch,
 } from './match.js';
 export { applyOverrides, type Override } from './overrides.js';
-export { lcadataSource, type LcadataOptions } from './lcadata.js';
+export { kbobEditionLabel, lcadataSource, type LcadataOptions } from './lcadata.js';
 export { sharesFromVolumes, type ElementVolumesInput, type VolumeShareInput } from './volumes.js';

@@ -16,8 +16,7 @@
       "types": "./dist/model-matcher.d.ts",
       "import": "./dist/model-matcher.js",
       "default": "./dist/model-matcher.js"
-    },
-    "./datasets/*.json": "./datasets/*.json"
+    }
   },
   "scripts": {
     "build": "pnpm exec tsc",
@@ -55,7 +54,6 @@
   ],
   "files": [
     "dist",
-    "datasets",
     "README.md"
   ],
   "publishConfig": {

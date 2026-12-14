@@ -8253,6 +8253,7 @@
     "VolumeShareInput: interface",
     "applyOverrides: function",
     "calculate: function",
+    "kbobEditionLabel: function",
     "lcadataSource: function",
     "lexicalMatcher: const",
     "matchMaterials: function",

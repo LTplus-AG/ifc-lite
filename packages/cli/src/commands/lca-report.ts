@@ -7,8 +7,8 @@
  *
  * Mirrors the viewer's physical-element selection (`IfcElement` excluding
  * `IfcFeatureElement` and `IfcVirtualElement`), runs `extractMaterialVolumes`,
- * `sharesFromVolumes`, `matchMaterials` against the bundled KBOB 2009/1:2022
- * v9.0 edition, and `calculate`.
+ * `sharesFromVolumes`, `matchMaterials` against the KBOB dataset the caller
+ * loaded (see `lca-dataset.ts`), and `calculate`.
  *
  * Automatic matches are lexical guesses nobody has reviewed, and some are
  * wrong. Each material says whether its code came from the matcher (`auto`,
@@ -16,15 +16,12 @@
  * totals rest on unreviewed codes.
  */
 
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { IFC_ENTITY_NAMES, iterateEffectiveEntities, sourceEntityClasses } from '@ifc-lite/data';
 import {
   calculate,
   materialKey,
   matchMaterials,
   sharesFromVolumes,
-  staticSource,
   type CalculateOptions,
   type DeclaredUnit,
   type Factors,
@@ -36,11 +33,9 @@ import {
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractMaterialVolumes, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 
-const BUNDLED_KBOB_SPECIFIER = '@ifc-lite/lca/datasets/kbob-2009-1-2022-v9.0.json';
 const PHYSICAL_ROOT = 'IFCELEMENT';
 const NON_PHYSICAL_ROOTS = new Set(['IFCFEATUREELEMENT', 'IFCVIRTUALELEMENT']);
 const physicalTypeCache = new Map<string, boolean>();
-const require = createRequire(import.meta.url);
 
 const LCA_INDICATOR_UNITS = {
   gwp: 'kg CO2-eq',
@@ -152,11 +147,6 @@ function collectPhysicalElements(store: IfcDataStore): Array<{ expressId: number
   return elements;
 }
 
-async function loadBundledKbobDataset(): Promise<LcaDataset> {
-  const raw = JSON.parse(await readFile(require.resolve(BUNDLED_KBOB_SPECIFIER), 'utf-8')) as unknown;
-  return staticSource(raw).load();
-}
-
 function cmpCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -174,13 +164,16 @@ function toIssueList(counts: ReadonlyMap<RowIssue, number> | undefined): LcaIssu
  * exact match names each dataset code a spreadsheet would show as exactly that
  * text. Other spellings of the number (`02.0020`) are refused.
  */
-function resolveCode(code: string, codes: ReadonlySet<string>): string[] {
-  if (codes.has(code)) return [code];
-  return [...codes].filter((c) => /^\d+\.\d+$/.test(c) && String(Number(c)) === code);
+function resolveCode(code: string, byCode: ReadonlyMap<string, unknown>): string[] {
+  if (byCode.has(code)) return [code];
+  return [...byCode.keys()].filter((c) => /^\d+\.\d+$/.test(c) && String(Number(c)) === code);
 }
 
-export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLcaOptions): Promise<LcaReport> {
-  const dataset = await loadBundledKbobDataset();
+export async function assessStoreLca(
+  store: IfcDataStore,
+  dataset: LcaDataset,
+  options: AssessStoreLcaOptions,
+): Promise<LcaReport> {
   const physical = collectPhysicalElements(store);
   // One empty view lets the parser cache shared material definitions and units across elements.
   const readView = new MutablePropertyView(null, 'cli');
@@ -191,21 +184,20 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const matchByMaterial = new Map(matches.map((m) => [m.materialName, m]));
   const assigned = new Set<string>();
-  const codes = new Set(byCode.keys());
   for (const [name, given] of options.assign ?? []) {
     const key = materialKey(name);
-    const resolved = resolveCode(given, codes);
+    const resolved = resolveCode(given, byCode);
     if (resolved.length !== 1) {
       throw new Error(
         resolved.length === 0
-          ? `--assign "${name}=${given}": ${given} is not in the bundled KBOB ${dataset.version} dataset.`
+          ? `--assign "${name}=${given}": ${given} is not in the loaded KBOB ${dataset.version} dataset.`
           : `--assign "${name}=${given}": ${given} could be ${resolved.join(' or ')}; give the full code.`,
       );
     }
     const code = resolved[0];
     if (code !== given) {
       // A typo can also look like a spreadsheet-shortened code, so say which one was used.
-      process.stderr.write(`Note: --assign "${name}=${given}" read as ${code} (${byCode.get(code)?.name.de ?? ''}).\n`);
+      process.stderr.write(`Note: --assign "${name}=${given}" read as ${code} (${byCode.get(code)!.name.de}).\n`);
     }
     if (!matchByMaterial.has(key)) {
       throw new Error(`--assign "${name}=${given}": no material named "${key}" in the model.`);

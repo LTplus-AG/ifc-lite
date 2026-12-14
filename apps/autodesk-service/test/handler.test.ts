@@ -85,6 +85,25 @@ describe('Autodesk session gateway', () => {
     expect(location.searchParams.get('connected')).toBeNull();
     expect(location.searchParams.get('error')).toBe('signed-out');
   });
+  it('bounds concurrent anonymous code exchanges by maxSessions', async () => {
+    let releaseToken!: () => void; const tokenGate = new Promise<void>(resolve => { releaseToken = resolve; });
+    let tokenRequested!: () => void; const tokenStarted = new Promise<void>(resolve => { tokenRequested = resolve; });
+    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', maxSessions: 1, fetch: async input => {
+      if (String(input).endsWith('/token')) { tokenRequested(); await tokenGate; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }); }
+      return Response.json({ sub: 'autodesk-user' });
+    } });
+    const pending = async () => {
+      const session = await bootstrap(handler);
+      const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
+      const { state } = await authorize.json() as { state: string };
+      return new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie: authorize.headers.get('set-cookie')!.split(';')[0] } });
+    };
+    const [first, second] = [await pending(), await pending()];
+    const firstCallback = handler(first); await tokenStarted;
+    expect(new URL((await handler(second)).headers.get('location') ?? '').searchParams.get('error')).toBe('session-capacity');
+    releaseToken();
+    expect(new URL((await firstCallback).headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
+  });
   it('rejects the callback after a cancelled server transaction', async () => {
     const h = harness(); const session = await bootstrap(h.handler);
     const headers = { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf };

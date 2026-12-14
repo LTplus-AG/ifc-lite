@@ -208,6 +208,8 @@ export class Sessions {
     }
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
+    // Exchanges in flight are bounded like stored sessions were before sign-in moved into the cookie.
+    if (this.exchanging.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
     const session = this.makeSession();
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expiresAt: transaction.expiresAt };

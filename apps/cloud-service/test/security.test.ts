@@ -102,8 +102,10 @@ describe('hosted cloud security invariants (#6840)', () => {
       await tokenStarted;
       expect((await app.handle(new Request(`${origin}/api/cloud/dropbox/${action}`, { method: 'POST', headers: { cookie: pendingCookie, Origin: origin, 'x-ifclite-csrf': csrf } }))).status).toBe(200);
       releaseToken();
-      const location = new URL((await callback).headers.get('location') ?? '');
+      const response = await callback; const location = new URL(response.headers.get('location') ?? '');
       expect(location.searchParams.get('connected')).toBeNull();
+      expect(location.searchParams.get('error')).toBe('access_denied');
+      expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
     } finally { await app.close(); }
   });
   it('bounds sessions and makes cancellation invalidate an outstanding callback', async () => {

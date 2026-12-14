@@ -134,7 +134,7 @@ export const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x
 
 export const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
 
-function isTypeLeadCode(code: number): boolean {
+export function isTypeLeadCode(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
     || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
 }
@@ -145,23 +145,24 @@ function isTypeTokenCode(code: number): boolean {
     && code !== 0x3d /* = */;
 }
 
+/** End offset of a raw STEP type keyword tail starting at `from` within `[from, end)`. */
+export function scanTypeTokenEnd(text: string, from: number, end = text.length): number {
+  let i = from;
+  while (
+    i < end
+    && isTypeTokenCode(text.charCodeAt(i))
+    && !(text.charCodeAt(i) === 0x2f && i + 1 < end && text.charCodeAt(i + 1) === 0x2a)
+  ) i++;
+  return i;
+}
+
 /** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
 export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
   if (typeUpper) return typeUpper;
   if (attrStart >= 0 && attrStart < text.length) {
     const lead = text.charCodeAt(attrStart);
     if (lead === 0x28 /* ( */) return 'complex instance';
-    if (isTypeLeadCode(lead)) {
-      let end = attrStart + 1;
-      while (
-        end < text.length
-        && isTypeTokenCode(text.charCodeAt(end))
-        && !(text.charCodeAt(end) === 0x2f && text.charCodeAt(end + 1) === 0x2a)
-      ) {
-        end++;
-      }
-      return text.slice(attrStart, end);
-    }
+    if (isTypeLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1));
   }
   return 'unknown type';
 }
@@ -211,13 +212,7 @@ function resyncRecordHeadId(text: string, q: number, lastCloser: number): number
   const id = Number(text.slice(q + 1, d));
   if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
   if (!isTypeLeadCode(text.charCodeAt(afterEq))) return undefined;
-  let kw = afterEq + 1;
-  while (
-    kw < text.length
-    && isTypeTokenCode(text.charCodeAt(kw))
-    && !(text.charCodeAt(kw) === 0x2f && text.charCodeAt(kw + 1) === 0x2a)
-  ) kw++;
-  const open = skipTriviaBounded(text, kw, lastCloser);
+  const open = skipTriviaBounded(text, scanTypeTokenEnd(text, afterEq + 1), lastCloser);
   return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
 }
 

@@ -1947,3 +1947,62 @@ test('stripScheduleEntities labels non-ASCII and unparsed record heads accuratel
   assert.ok(out.includes("#2=ÄWALL('ok',1);"), 'well-formed non-ASCII record survives edited strip');
   assert.ok(!out.includes('#20=IFCTASK'), 'schedule task still stripped alongside well-formed non-ASCII record');
 });
+
+test('stripScheduleEntities allows valid literals with ;#id= while refusing literals spanning a real record boundary (#13370 code review round 14 finding 1)', () => {
+  const validLines = [
+    "#11=IFCWALL('w',#10,'note;#5=old',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'a;/*c*/#5=b',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'a);/*c*/#5=b',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'note;#5=IFCWALL(',$,$,$,$,$,$);",
+  ];
+  for (const wallLine of validLines) {
+    const source = SAMPLE_STEP
+      .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", wallLine)
+      .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+    const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(stripped.includes(wallLine), `valid literal survives null edited export: ${wallLine}`);
+    assert.ok(!stripped.includes('#20=IFCTASK'), `strips schedule task alongside: ${wallLine}`);
+
+    const rewritten = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(rewritten.includes(wallLine), `valid literal survives rewritten edited export: ${wallLine}`);
+    assert.ok(!rewritten.includes('#20=IFCTASK'), `rewritten export strips #20 alongside: ${wallLine}`);
+  }
+
+  const refusalCases = [
+    {
+      label: 'valid-position literal spanning into IFCTASK across newline',
+      snippet: "#5=IFCWALL('5'',$);\n#6=IFCTASK(',',');",
+    },
+    {
+      label: 'valid-position literal spanning into IFCTASK with trivia around every token',
+      snippet: "#5=IFCWALL('5'',$) /* c */ ; /* d */ #6 /* e */ = /* f */ IFCTASK /* g */ (',',');",
+    },
+    {
+      label: 'valid-position literal spanning into complex instance directly after equals',
+      snippet: "#5=IFCWALL('5'',$);#6=(IFCA(',','));",
+    },
+    {
+      label: 'valid-position literal spanning into complex instance with trivia',
+      snippet: "#5=IFCWALL('5'',$) /* c */ ; #6 = /* d */ (IFCA(',','));",
+    },
+    {
+      label: 'valid-position literal spanning into non-ASCII record head',
+      snippet: "#5=IFCWALL('5'',$);#6=ÄWALL(',',');",
+    },
+  ];
+  for (const { label, snippet } of refusalCases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${snippet}\n#12=IFCWALL`);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL'),
+        `${label}: edited export refuses`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  }
+});

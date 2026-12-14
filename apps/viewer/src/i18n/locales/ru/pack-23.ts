@@ -15,7 +15,7 @@ export const pack23Ru = {
   "idsStudio.empty.loaded": "В Проверке данных загружен “{title}”.",
   "idsStudio.empty.editLoaded": "Редактировать в Studio",
   "idsStudio.empty.openFile": "Открыть файл IDS…",
-  "idsStudio.empty.openFileHint": "Файл IDS 1.0 (.ids, .xml), пакет Studio (.idsz) или файл IDS-Light (.yaml, .yml, .json).",
+  "idsStudio.empty.openFileHint": "Файл IDS 1.0 (.ids, .xml), пакет Studio (.idsz), файл IDS-Light (.yaml, .yml, .json) или таблица требований (.xlsx, .csv).",
   "idsStudio.empty.importNotes": "Импортировано с замечаниями ({count}). Первое: {first}",
   "idsStudio.empty.copyNotes": "Скопировать замечания",
   "idsStudio.empty.notesSaved": "Буфер обмена недоступен; замечания сохранены в файл {file}",

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The sheet import modules are new, so a full revert stops sheet.test.ts from loading; this mutation turns inferred numeric ranges into enumerations to prove the test checks value inference.",
+  "key": "packages/ids-authoring/src/import/value-infer.ts",
+  "mutation": "tests/evidence/ids-import-values/range.oracle.patch",
+  "test": "packages/ids-authoring/src/import/sheet.test.ts"
+}

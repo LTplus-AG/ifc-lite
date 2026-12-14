@@ -70,7 +70,6 @@
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
-   427 apps/viewer/src/components/viewer/schedule/import/csv.ts
    488 apps/viewer/src/components/viewer/schedule/schedule-animator.ts
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    508 apps/viewer/src/components/viewer/SearchModal.filter.editors.tsx

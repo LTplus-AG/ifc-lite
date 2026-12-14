@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop negative uncompressedSize check in assertArchiveWithinLimits so invalid zip entry declarations fail reader.test.ts (#13375).",
+  "key": "packages/bcf/src/reader-limits.ts",
+  "mutation": "tests/evidence/bcf-reader-limits/negative-size.oracle.patch",
+  "test": "packages/bcf/src/reader.test.ts"
+}

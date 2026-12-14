@@ -18,7 +18,7 @@
  */
 
 import type { BCFPoint, BCFViewpoint } from './types.js';
-import { bcfToViewerCoords, type ViewerBounds } from './viewpoint.js';
+import { bcfToViewerCoords, type ViewerBounds } from './viewpoint-camera.js';
 
 function add(p: BCFPoint, offset: BCFPoint): BCFPoint {
   return { x: p.x + offset.x, y: p.y + offset.y, z: p.z + offset.z };

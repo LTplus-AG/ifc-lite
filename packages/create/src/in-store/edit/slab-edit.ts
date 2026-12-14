@@ -348,7 +348,7 @@ export function resolveSlabEditChain(
   return null;
 }
 
-export interface SlabSplitResult {
+interface SlabSplitResult {
   ok: true;
   leftFootprint: Point2D[];
   rightFootprint: Point2D[];

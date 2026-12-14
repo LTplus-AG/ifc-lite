@@ -25,7 +25,7 @@ export const IFC_PROFILE_ANNOTATION = 'org.buildingsmart.ifc.profile';
 export const IFC_SCHEMA_ANNOTATION = 'org.buildingsmart.ifc.schema';
 export const IFC_RELEASE_PROFILE = 'ifc-release/0';
 
-export const PUSH_USAGE =
+const PUSH_USAGE =
   'Usage: ifc-lite oci push <oci://host/repository:tag> <model.ifc> [--overwrite] [--annotation key=value]... [--json]';
 
 export interface PushArgs {

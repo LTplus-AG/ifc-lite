@@ -16,8 +16,6 @@ import { closestBoundaryPoint, insideRing } from '../geom.js';
 import type { CoverageTest, MapPoint } from '../types.js';
 import { BAFU_COVERAGE_RINGS, BAFU_COVERAGE_TOLERANCE } from './coverage-data.js';
 
-export { BAFU_COVERAGE_TOLERANCE };
-
 let decoded: MapPoint[][] | null = null;
 
 function rings(): MapPoint[][] {

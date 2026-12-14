@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Relationships table serialization must keep relating_id and related_id in their distinct columns rather than swapping them.",
+  "key": "apps/server/src/services/parquet_data_model/core_tables.rs",
+  "mutation": "tests/evidence/cleanup-p02-parquet-data-model/relationship-columns.oracle.patch",
+  "test": "apps/server/src/services/parquet_data_model_tests.rs"
+}

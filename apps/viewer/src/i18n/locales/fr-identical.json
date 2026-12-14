@@ -1,4 +1,20 @@
 {
+  "ifcrender.perspective": {
+    "value": "Perspective",
+    "reason": "“Perspective” is the French projection mode paired with Orthographique."
+  },
+  "ifcrender.image": {
+    "value": "Image ",
+    "reason": "French uses “Image” before the preview number, with a trailing space for the number."
+  },
+  "ifcrender.images": {
+    "value": "Images",
+    "reason": "“Images” is the French plural for the number of images to generate."
+  },
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.quality.standard": {
     "value": "Standard",
     "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."
@@ -1102,6 +1118,10 @@
   "lensPanel.type.classification": {
     "value": "Classification",
     "reason": "French uses the same spelling « Classification » for this contextual label; reviewed against its feature meaning."
+  },
+  "lists.builder.fraction": {
+    "value": "Fraction",
+    "reason": "French uses « Fraction » for the proportion of a material constituent in a mixture."
   },
   "lists.builder.propertyNamePlaceholder": {
     "value": "FireRating",

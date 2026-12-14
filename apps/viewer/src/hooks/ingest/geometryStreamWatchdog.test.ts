@@ -74,6 +74,45 @@ function outcome<T>(promise: Promise<T>): { value?: T; error?: Error; settled: b
 }
 
 describe('pullWithStallWatchdog', () => {
+  it('publishes a buffered batch during silence without extending the worker deadline', async () => {
+    const clock = new FakeClock();
+    const state = createStreamWatchdogState();
+    const paints: number[] = [];
+    const pull = outcome(pullWithStallWatchdog(never(), WINDOW, 165, state, clock, {
+      afterMs: 500, publish: () => paints.push(clock.now()),
+    }));
+    clock.advance(499);
+    assert.deepEqual(paints, []);
+    clock.advance(1);
+    await settle();
+    assert.deepEqual(paints, [500]);
+    assert.equal(pull.settled, false);
+    clock.advance(WINDOW - 500);
+    await settle();
+    assert.equal(classifyLoadError(pull.error, 'geometry_processing'), 'geometry_stream_stalled');
+    assert.deepEqual(paints, [500]);
+    assert.equal(clock.pending, 0);
+  });
+
+  it('discards the scheduled paint on worker completion or failure, and propagates paint errors', async () => {
+    const clock = new FakeClock();
+    const state = createStreamWatchdogState();
+    let painted = false;
+    const pending = { afterMs: 50, publish: () => { painted = true; } };
+    await pullWithStallWatchdog(Promise.resolve(), WINDOW, 1, state, clock, pending);
+    await assert.rejects(pullWithStallWatchdog(Promise.reject(new Error('worker')), WINDOW, 1, state, clock, pending), /worker/);
+    assert.equal(clock.pending, 0);
+    const pull = outcome(pullWithStallWatchdog(never(), WINDOW, 1, state, clock, {
+      afterMs: 50, publish: () => { throw new Error('publish failed'); },
+    }));
+    clock.advance(50);
+    await settle();
+    assert.equal(pull.error?.message, 'publish failed');
+    assert.equal(painted, false);
+    assert.equal(clock.pending, 0);
+    assert.equal(state.stall, undefined);
+  });
+
   it('fails a pool silent for one running window, on time, with the classified stall message', async () => {
     const clock = new FakeClock();
     clock.hidden = true;

@@ -457,8 +457,7 @@ two pieces' geometry:
 
 `linear-element-edit.ts`:
 - `resolveLinearElementChain`, `readLinearBodyMeasures`,
-  `computeLinearElementSplitGeometry`, `projectOntoLinearAxis`,
-  `shrinkLinearElementDepth` for beam/column/member.
+  `computeLinearElementSplitGeometry`, `projectOntoLinearAxis` for beam/column/member.
 
 `metadata-clone.ts` (new):
 - `cloneElementMetadata(dataStore, view, editor, sourceExpressId, targetExpressIds)` —
@@ -569,9 +568,8 @@ Pure helpers (tests in `apps/viewer/src/lib/`):
   checks that cloning effective property edits excludes unrelated entities.
 - `hosted-opening-refit.test.ts` — hosted openings after a cut
   (`hosted-opening-refit.ts` in `packages/create/src/in-store/edit/`)
-- Command level: `apps/viewer/src/lib/commands/modeling/commands/element-split.test.ts`,
-  `element-split.authored.test.tsx`, `multi-split.test.tsx`, and
-  `apps/viewer/src/lib/actions/model-authoring-split*.test.ts`
+- Command level: `apps/viewer/src/lib/commands/modeling/commands/element-split.authored.test.tsx`
+  and `apps/viewer/src/lib/actions/model-authoring-split*.test.ts`
 
 Integration (lower priority, after pure helpers):
 - Round-trip: split + export + reparse → two valid walls with

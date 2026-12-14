@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop numeric Retry-After parsing in bsdd-client.ts so 429 rate-limit errors lose retryAfterSeconds and fail bsdd.test.ts (#13382).",
+  "key": "packages/sdk/src/namespaces/bsdd-client.ts",
+  "mutation": "tests/evidence/sdk-bsdd-client/drop-numeric-retry-after.oracle.patch",
+  "test": "packages/sdk/src/namespaces/bsdd.test.ts"
+}

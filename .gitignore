@@ -190,7 +190,7 @@ packages/*/tsconfig.tests.json
 apps/*/tsconfig.tests.json
 examples/*/tsconfig.tests.json
 # The ROOT path is here for a different reason: `audit()` only writes for
-# `packages/*` (typecheck-tests.mjs, `rel.startsWith('packages/')`), so
+# `packages/*` (lib/typecheck-tests-audit.mjs, `rel.startsWith('packages/')`), so
 # `pnpm typecheck` never produces this one. It appears from the bare-cwd mode
 # the script's own header calls a misuse (#2664). Untracked it is harmless;
 # tracked, every branch that adds or removes a test file carries a spurious

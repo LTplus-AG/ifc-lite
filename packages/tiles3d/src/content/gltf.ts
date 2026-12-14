@@ -14,7 +14,7 @@
 import { dataView, decodeUtf8, isCount, magicAt, own, parseJsonChunk } from '../bytes.js';
 import { DecodeLimitError, invalid } from '../limits.js';
 
-export interface GltfAccessor {
+interface GltfAccessor {
   bufferView?: number;
   byteOffset?: number;
   componentType: number;
@@ -32,7 +32,7 @@ export interface GltfPrimitive {
   extensions?: Record<string, unknown>;
 }
 
-export interface GltfNode {
+interface GltfNode {
   mesh?: number;
   children?: number[];
   matrix?: number[];
@@ -42,7 +42,7 @@ export interface GltfNode {
   name?: string;
 }
 
-export interface GltfDocument {
+interface GltfDocument {
   asset?: { version?: string };
   scene?: number;
   scenes?: Array<{ nodes?: number[] }>;
@@ -83,7 +83,7 @@ function resolveBuffers(json: GltfDocument, glbBin: Uint8Array | undefined): Arr
   });
 }
 
-export function isGlb(bytes: Uint8Array): boolean {
+function isGlb(bytes: Uint8Array): boolean {
   return magicAt(bytes) === 'glTF';
 }
 

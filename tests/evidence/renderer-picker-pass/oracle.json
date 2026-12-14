@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit destroying previous pick targets on resize in PickerPass.ensureTargets so picker-lifecycle.test.ts observes the leaked GPU textures.",
+  "key": "packages/renderer/src/picker-pass.ts",
+  "mutation": "tests/evidence/renderer-picker-pass/leak-resized-targets.oracle.patch",
+  "test": "packages/renderer/src/picker-lifecycle.test.ts"
+}

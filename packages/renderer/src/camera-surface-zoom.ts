@@ -23,7 +23,7 @@ import type { CameraInternalState } from './camera-state.js';
 import { sceneScaleRadius, targetDepthFloor } from './camera-zoom.js';
 
 /** Default standoff (metres) when no scene scale is known. */
-export const SURFACE_ZOOM_MIN_STANDOFF = 0.02;
+const SURFACE_ZOOM_MIN_STANDOFF = 0.02;
 
 /** Exponential approach rate: `exp(-APPROACH_RATE * 0.1) === 0.9` per 100 px notch. */
 const APPROACH_RATE = -Math.log(0.9) / 0.1;
@@ -35,7 +35,7 @@ const APPROACH_RATE = -Math.log(0.9) / 0.1;
  * notches from 8 m leaves `0.313 < 0.35`, preserving `#5393`/`#5924` while
  * notch 61+ pushes smoothly into the interior).
  */
-export const SURFACE_PUSH_THROUGH_BUDGET = 0.35;
+const SURFACE_PUSH_THROUGH_BUDGET = 0.35;
 
 /** Minimum `depth0 / dist` (cos 75.5°) for traversing along the hit ray vs `forward`. */
 const MIN_RAY_COS = 0.25;
@@ -172,7 +172,7 @@ export function reconcilePlainZoomState(
 }
 
 /** Scale-aware surface standoff (metres): `clamp(0.004 * R, 0.02, 0.25)` or `0.02 m`. */
-export function surfaceZoomStandoff(state: CameraInternalState): number {
+function surfaceZoomStandoff(state: CameraInternalState): number {
   const radius = sceneScaleRadius(state);
   return radius !== null ? Math.max(SURFACE_ZOOM_MIN_STANDOFF, Math.min(0.25, radius * 0.004)) : SURFACE_ZOOM_MIN_STANDOFF;
 }

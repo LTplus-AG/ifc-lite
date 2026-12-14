@@ -6,7 +6,8 @@ use super::helpers::*;
 use super::AnalyticCurveSegment as Segment;
 use crate::trimmed_curve::{decode_trimmed_primitive, TrimRecovery, TrimmedPrimitive};
 use crate::{Error, Result};
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use slot::IfcCompositeCurveSegment as CompositeSegment;
 use std::{collections::HashSet, f64::consts::TAU};
 
 const MAX_VISITS: usize = 100_000;
@@ -95,7 +96,8 @@ impl CurveWalk {
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Segment>> {
         let refs = curve
-            .get_list(0)
+            .attr(slot::IfcPolyline::POINTS)
+            .and_then(AttributeValue::as_list)
             .ok_or_else(|| invalid("Polyline missing Points"))?;
         if refs.len() > MAX_VISITS {
             return Err(invalid("Polyline exceeds work bound"));
@@ -120,10 +122,8 @@ impl CurveWalk {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Option<Vec<Segment>>> {
-        let points_entity = resolve(curve.get(0), decoder)?;
-        let coords = points_entity
-            .get_list(0)
-            .ok_or_else(|| invalid("IndexedPolyCurve missing CoordList"))?;
+        let points_entity = resolve(curve.attr(slot::IfcIndexedPolyCurve::POINTS), decoder)?;
+        let coords = indexed_coordinates(&points_entity)?;
         if coords.len() > MAX_VISITS {
             return Err(invalid("IndexedPolyCurve exceeds work bound"));
         }
@@ -139,7 +139,8 @@ impl CurveWalk {
             })
             .collect::<Result<_>>()?;
         let mut out = Vec::new();
-        if curve.get(1).is_none_or(AttributeValue::is_null) {
+        let segments = curve.attr(slot::IfcIndexedPolyCurve::SEGMENTS);
+        if segments.is_none_or(AttributeValue::is_null) {
             for w in points.windows(2) {
                 #[cfg(feature = "retained-runtime")]
                 crate::resource::source_step()?;
@@ -150,8 +151,8 @@ impl CurveWalk {
             }
             return Ok(Some(out));
         }
-        let items = curve
-            .get_list(1)
+        let items = segments
+            .and_then(AttributeValue::as_list)
             .ok_or_else(|| invalid("invalid IndexedPolyCurve Segments"))?;
         for item in items {
             #[cfg(feature = "retained-runtime")]
@@ -217,12 +218,7 @@ impl CurveWalk {
         self.source.record(curve, decoder)?;
         #[cfg(feature = "retained-runtime")]
         crate::resource::source_step()?;
-        let refs = curve
-            .get_list(0)
-            .ok_or_else(|| invalid("CompositeCurve missing Segments"))?;
-        if refs.len() > MAX_VISITS {
-            return Err(invalid("CompositeCurve exceeds work bound"));
-        }
+        let refs = composite_segments(curve, MAX_VISITS)?;
         let mut pieces_with_spans = Vec::new();
         let mut total = 0.0;
         for (index, reference) in refs.iter().enumerate() {
@@ -234,7 +230,7 @@ impl CurveWalk {
                 return Ok(None);
             }
             self.source.record(&segment, decoder)?;
-            let parent = resolve(segment.get(2), decoder)?;
+            let parent = resolve(segment.attr(CompositeSegment::PARENT_CURVE), decoder)?;
             let Some(pieces) = self.extract(&parent, decoder)? else {
                 self.source_rest(&refs[index + 1..], decoder)?;
                 return Ok(None);
@@ -243,7 +239,7 @@ impl CurveWalk {
                 self.source_rest(&refs[index + 1..], decoder)?;
                 return Ok(None);
             };
-            let same_sense = segment.get_bool(1).unwrap_or(true);
+            let same_sense = segment.logical_at(CompositeSegment::SAME_SENSE).unwrap_or(true);
             let pieces: Vec<_> = if same_sense {
                 pieces
             } else {
@@ -289,12 +285,7 @@ impl CurveWalk {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Option<Vec<Segment>>> {
-        let refs = curve
-            .get_list(0)
-            .ok_or_else(|| invalid("CompositeCurve missing Segments"))?;
-        if refs.len() > MAX_VISITS {
-            return Err(invalid("CompositeCurve exceeds work bound"));
-        }
+        let refs = composite_segments(curve, MAX_VISITS)?;
         let mut out = Vec::new();
         for (index, reference) in refs.iter().enumerate() {
             #[cfg(feature = "retained-runtime")]
@@ -305,8 +296,8 @@ impl CurveWalk {
                 return Ok(None);
             }
             self.source.record(&segment, decoder)?;
-            let same_sense = segment.get_bool(1).unwrap_or(true);
-            let parent = resolve(segment.get(2), decoder)?;
+            let same_sense = segment.logical_at(CompositeSegment::SAME_SENSE).unwrap_or(true);
+            let parent = resolve(segment.attr(CompositeSegment::PARENT_CURVE), decoder)?;
             let Some(mut pieces) = self.extract(&parent, decoder)? else {
                 self.source_rest(&refs[index + 1..], decoder)?;
                 return Ok(None);
@@ -339,8 +330,7 @@ impl CurveWalk {
                 Err(error) => return self.source.fail_error(error),
             };
             self.source.record(&segment, decoder)?;
-            let parent = ifc_lite_core::slot::IfcCompositeCurveSegment::PARENT_CURVE.index();
-            let walked = resolve(segment.get(parent), decoder)
+            let walked = resolve(segment.attr(CompositeSegment::PARENT_CURVE), decoder)
                 .and_then(|parent| self.extract(&parent, decoder));
             if let Err(error) = walked {
                 return self.source.fail_error(error);
@@ -354,7 +344,7 @@ impl CurveWalk {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Option<Vec<Segment>>> {
-        let basis = resolve(curve.get(0), decoder)?;
+        let basis = resolve(curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)?;
         if matches!(basis.ifc_type, IfcType::IfcLine | IfcType::IfcCircle) {
             self.source.record(&basis, decoder)?;
         } else if self.source.is_enabled() {

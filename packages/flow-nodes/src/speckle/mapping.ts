@@ -27,7 +27,7 @@ import type { SpeckleObject } from './client.js';
 import { DISPLAY_KEYS } from './client.js';
 import { isA, leafType, lineOf, outlineOf, resolverFor, type Resolver, type Vec3 } from './geometry.js';
 import { dimension, psetRows, readParameters, type ParamValue, type SpeckleParameter } from './parameters.js';
-import { RefusalLog, type SpeckleRefusal, type SpeckleRefusalReason } from './refusals.js';
+import { RefusalLog, type SpeckleRefusalReason } from './refusals.js';
 import { lengthScale } from './units.js';
 
 export const PSET_SOURCE = 'Speckle_Source';
@@ -247,5 +247,3 @@ export function mapSpeckleGraph(objects: ReadonlyMap<string, SpeckleObject>, roo
   }
   return { planned, refusals: log };
 }
-
-export type { SpeckleRefusal };

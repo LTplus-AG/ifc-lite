@@ -65,7 +65,7 @@ export function normalizeClassMask(
   return out;
 }
 
-export const COLOR_MODE_INDEX: Record<PointColorMode, number> = {
+const COLOR_MODE_INDEX: Record<PointColorMode, number> = {
   rgb: 0,
   classification: 1,
   intensity: 2,
@@ -74,7 +74,7 @@ export const COLOR_MODE_INDEX: Record<PointColorMode, number> = {
   deviation: 5,
 };
 
-export const SIZE_MODE_INDEX: Record<PointSizeMode, number> = {
+const SIZE_MODE_INDEX: Record<PointSizeMode, number> = {
   'fixed-px': 0,
   'adaptive-world': 1,
   'attenuated': 2,

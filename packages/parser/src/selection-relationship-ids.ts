@@ -12,15 +12,15 @@ const classes = ['IFCRELASSOCIATESMATERIAL', 'IFCRELASSOCIATESCLASSIFICATION', '
 /** Keep rows the byte scanner could not index on the canonical source reader.
  * Legacy stores without parser coverage use this metadata-only fallback; no
  * source blocks are read while finding the missing rows. */
-function legacyMissingRelationships(store: IfcDataStore): Map<string, number[]> {
+export function legacyMissingRelationships(store: IfcDataStore): Map<string, number[]> {
   const old = inventories.get(store);
   if (old?.source === store.source) return old.missing;
-  const represented = new Set(store.relationships.forward.edgeRelIds);
-  for (const id of store.relationships.forward.shadowedRelIds ?? []) represented.add(id);
+  const represented = new Set(store.relationships?.forward?.edgeRelIds ?? []);
+  for (const id of store.relationships?.forward?.shadowedRelIds ?? []) represented.add(id);
   const missing = new Map<string, number[]>();
   for (const type of classes) {
     // @raw-entity-enumeration-ok source rows absent from the graph must still reach the canonical effective reader
-    missing.set(type, (store.entityIndex.byType.get(type) ?? []).filter(id => !represented.has(id)));
+    missing.set(type, (store.entityIndex?.byType?.get(type) ?? []).filter(id => !represented.has(id)));
   }
   inventories.set(store, { source: store.source, missing });
   return missing;

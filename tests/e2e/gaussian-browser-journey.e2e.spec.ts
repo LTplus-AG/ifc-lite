@@ -107,13 +107,21 @@ test('Gaussian capture load → inspect → clip → select → save/reopen → 
   // Fresh page proves reopening from the saved setup and sources, not retained state.
   await page.reload();
   await expect(page.locator('#file-input-open')).toBeAttached();
-  const setupChooser = page.waitForEvent('filechooser');
-  await page.evaluate(() => window.dispatchEvent(new Event('ifc-lite:open-federation-setup')));
-  const pickedSetup = await setupChooser;
-  const sourceChooser = page.waitForEvent('filechooser', { predicate: (chooser) => chooser.isMultiple() });
+  const [pickedSetup] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Reopen federation setup', exact: true }).click(),
+  ]);
+  expect(pickedSetup.isMultiple()).toBe(false);
   await pickedSetup.setFiles(saved);
-  await (await sourceChooser).setFiles([IFC, CAPTURE]);
-  await page.getByRole('button', { name: 'Restore federation', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
+  await expect(review.getByText('plant.splat', { exact: true })).toBeVisible();
+  const [sources] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    review.getByRole('button', { name: 'Choose source files', exact: true }).click(),
+  ]);
+  expect(sources.isMultiple()).toBe(true);
+  await sources.setFiles([IFC, CAPTURE]);
+  await review.getByRole('button', { name: 'Restore federation', exact: true }).click();
   await expect.poll(() => page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     return !s.loading && s.models.size === 2 && [...s.models.values()].some((m) => m.gaussianSplat?.count === 113_648);

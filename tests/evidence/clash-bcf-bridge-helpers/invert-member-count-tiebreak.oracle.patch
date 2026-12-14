@@ -1,0 +1,11 @@
+--- a/packages/clash/src/bcf-bridge-helpers.ts
++++ b/packages/clash/src/bcf-bridge-helpers.ts
+@@ -44,7 +44,7 @@
+   return [...groups].sort((a, b) => {
+     const sevDiff = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
+     if (sevDiff !== 0) return sevDiff;
+-    const countDiff = a.members.length - b.members.length;
++    const countDiff = b.members.length - a.members.length;
+     if (countDiff !== 0) return countDiff;
+     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+   });

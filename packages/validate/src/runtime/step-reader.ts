@@ -244,7 +244,7 @@ export function headerBoundaryReached(text: string): boolean {
   return false;
 }
 
-export function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA', onMalformed?: (message: string) => void): Generator<string> {
+function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA', onMalformed?: (message: string) => void): Generator<string> {
   let open: string | undefined;
   let exchange = false;
   let ended = false;

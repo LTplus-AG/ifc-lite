@@ -169,7 +169,7 @@ export function fitDistanceFor(
  * {@link fitDistanceFor}, with the margin applied to the offset rather than to
  * the whole distance). At `margin = 1` the two agree exactly.
  */
-export function marginDistanceFor(
+function marginDistanceFor(
   state: CameraInternalState,
   bounds: FramingBounds,
   axes: ViewAxes,

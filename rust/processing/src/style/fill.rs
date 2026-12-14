@@ -9,7 +9,7 @@ pub(crate) fn extract_color_from_fill_area_style(
     style: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<[f32; 4]> {
-    for fs_ref in style.get_refs(1)? {
+    for fs_ref in style.get_refs(slot::IfcFillAreaStyle::FILL_STYLES.index())? {
         let Ok(fs) = decoder.decode_by_id(fs_ref) else {
             continue;
         };
@@ -27,7 +27,11 @@ pub(crate) fn extract_color_from_fill_area_style(
 pub(crate) fn colour_rgba(colour: &DecodedEntity) -> Option<[f32; 4]> {
     match colour.ifc_type {
         IfcType::IfcColourRgb => {
-            let c = [colour.get(1)?.as_float()?, colour.get(2)?.as_float()?, colour.get(3)?.as_float()?];
+            let c = [
+                colour.get(slot::IfcColourRgb::RED.index())?.as_float()?,
+                colour.get(slot::IfcColourRgb::GREEN.index())?.as_float()?,
+                colour.get(slot::IfcColourRgb::BLUE.index())?.as_float()?,
+            ];
             if !c.iter().all(|v| v.is_finite()) {
                 return None;
             }
@@ -62,14 +66,14 @@ pub(crate) fn fill_style_from_styled_item(
     styled: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
-    let item_ref = styled.get_ref(0)?;
+    let item_ref = styled.get_ref(slot::IfcStyledItem::ITEM.index())?;
     let sparse = decoder.is_sparse();
     // Keep the whole-file pre-pass populating the decoded-item cache before
     // RTC sampling, which reuses those entries.
     if !sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
         return None;
     }
-    let refs = styled.get_refs(1)?;
+    let refs = styled.get_refs(slot::IfcStyledItem::STYLES.index())?;
     if refs.len() > 64 {
         return None;
     }
@@ -84,7 +88,7 @@ pub(crate) fn fill_style_from_styled_item(
                 .map(|(_, name, _, _)| ifc_lite_core::keyword_eq(name, "IFCPRESENTATIONSTYLEASSIGNMENT"))
         }) == Some(true)
         {
-            let Some(inner) = style.get_refs(0) else { continue };
+            let Some(inner) = style.get_refs(slot::IfcPresentationStyleAssignment::STYLES.index()) else { continue };
             if inner.len() > 64 {
                 return None;
             }
@@ -119,6 +123,6 @@ fn fill_info(
     Some(super::GeometryStyleInfo {
         color: extract_color_from_fill_area_style(style, decoder)?,
         shading_color: None,
-        material_name: ifc_lite_core::optional_text(style.get_string(0)).map(str::to_owned),
+        material_name: ifc_lite_core::optional_text(style.get_string(slot::IfcFillAreaStyle::NAME.index())).map(str::to_owned),
     })
 }

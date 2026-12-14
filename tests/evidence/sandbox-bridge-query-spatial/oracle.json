@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return null from bim.query.storey in bridge-query-spatial.ts so storey traversal fails bridge-schema.test.ts (#13375).",
+  "key": "packages/sandbox/src/bridge-query-spatial.ts",
+  "mutation": "tests/evidence/sandbox-bridge-query-spatial/null-storey-result.oracle.patch",
+  "test": "packages/sandbox/src/bridge-schema.test.ts"
+}

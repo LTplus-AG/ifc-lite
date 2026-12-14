@@ -12,11 +12,11 @@ declare global {
   var __ifc_lite_viewer_store__: { getState(): ViewerState };
 }
 const test = base.extend({
-  browser: async ({ launchOptions, headless, channel }, use) => {
+  browser: async ({ launchOptions, headless, channel }, provideBrowser) => {
     const attached = process.env.IFC_GPU_CDP_URL
       ? await chromium.connectOverCDP(process.env.IFC_GPU_CDP_URL)
       : await chromium.launch({ ...launchOptions, headless, channel });
-    try { await use(attached); } finally { await attached.close(); }
+    try { await provideBrowser(attached); } finally { await attached.close(); }
   },
 });
 const contexts = [
@@ -162,14 +162,17 @@ test('palette saved federation opens both real pickers and reaches cancellable s
   await run(page, 'file:open-federation-setup', 'open federation setup');
   const setupPicker = await firstPicker;
   expect(setupPicker.isMultiple()).toBe(false);
-  const sourcePicker = page.waitForEvent('filechooser');
   await setupPicker.setFiles({ name: saved.suggestedFilename(), mimeType: 'application/json', buffer: setupBytes });
-  const sources = await sourcePicker;
+  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
+  await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
+  const [sources] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    review.getByRole('button', { name: 'Choose source files', exact: true }).click(),
+  ]);
   expect(sources.isMultiple()).toBe(true);
   const source = await page.request.get('/samples/building-architecture.ifc');
   expect(source.ok()).toBe(true);
   await sources.setFiles({ name: 'building-architecture.ifc', mimeType: 'application/x-step', buffer: await source.body() });
-  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
   await expect(review).toBeVisible();
   await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
   await expect(review.getByText('Matched', { exact: true })).toBeVisible();

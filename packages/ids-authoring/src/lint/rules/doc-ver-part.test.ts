@@ -39,6 +39,8 @@ const FIXTURES: RuleFixtures[] = [
       one(entity('IFCWALL'), partOf('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCBUILDINGSTOREY')),
       one(entity('IFCBUILDINGSTOREY'), partOf('IFCRELAGGREGATES', 'IFCBUILDING')),
       one(entity('IFCBEAM'), partOf('IFCRELAGGREGATES', 'IFCELEMENTASSEMBLY')),
+      // No relation named: nothing unusual to report.
+      one(entity('IFCBUILDINGSTOREY'), `<partOf>${entity('IFCBUILDING')}</partOf>`),
     ],
     fixes: 1,
   },

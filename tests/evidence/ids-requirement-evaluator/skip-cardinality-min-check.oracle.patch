@@ -1,0 +1,11 @@
+--- a/packages/ids/src/validation/requirement-evaluator.ts
++++ b/packages/ids/src/validation/requirement-evaluator.ts
+@@ -208,7 +208,7 @@
+   let passed = true;
+   const messages: string[] = [];
+ 
+-  if (applicableCount < -1) {
++  if (applicableCount < minExpected) {
+     passed = false;
+     messages.push(`Expected at least ${minExpected}, found ${applicableCount}`);
+   }

@@ -23,7 +23,7 @@ export interface AttributeSpec {
 export interface LayerSpec { parent?: number; color?: RhinoColor; visible?: boolean; material?: number; userStrings?: RhinoUserStrings }
 
 const rgba = ([r, g, b, a]: RhinoColor) => ({ r, g, b, a });
-export const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 export const translation = (x: number, y: number, z: number) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
 
 export class Craft {

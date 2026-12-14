@@ -62,7 +62,7 @@ export const DISTINCT_FRAME_EXPRESSIONS = [
  * match something, so an entry whose file stops converting goes stale.
  */
 export const SEPARATE_AXIS_CONTRACTS = [
-  { file: 'packages/bcf/src/viewpoint.ts', reason: 'BCF file-format axes <-> viewer camera axes' },
+  { file: 'packages/bcf/src/viewpoint-camera.ts', reason: 'BCF file-format axes <-> viewer camera axes' },
   { file: 'packages/bcf/src/overlay.ts', reason: 'BCF file-format axes -> overlay marker axes' },
 ];
 

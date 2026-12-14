@@ -14,7 +14,7 @@
  */
 
 /** Elements one `step` sorts or merges. */
-export const SORT_CHUNK = 2048;
+const SORT_CHUNK = 2048;
 
 export class ChunkedSort {
   private src: Int32Array;

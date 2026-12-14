@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/hooks/ingest/federatedIfcxActions.ts
++++ b/apps/viewer/src/hooks/ingest/federatedIfcxActions.ts
+@@ -100,6 +100,6 @@ export async function loadFederatedIfcxFiles(
+       onLoadError?.(message);
+       return 'failed';
+     }
+-    overlays.push({ buffer, name: file.name });
++    if (index > 0) overlays.push({ buffer, name: file.name });
+   }
+   const retryStack = (guard?: () => void) => loadFederatedIfcxFiles(

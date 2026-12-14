@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-review-posted's verdict into scripts/lib/review-posted-verdict.mjs must keep counting only inline findings written at this head for the #1679 cross-check; counting every inline comment would let a finding from an earlier head satisfy a marker that claims findings on this one.",
+  "key": "scripts/lib/review-posted-verdict.mjs",
+  "mutation": "tests/evidence/cleanup-p04-review-posted-verdict/findings-at-this-head.oracle.patch",
+  "test": "scripts/check-review-posted.test.mjs"
+}

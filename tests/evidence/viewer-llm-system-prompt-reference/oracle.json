@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Removing the diagnostics repair priority check in system-prompt-reference.ts causes buildSystemPrompt to emit the prompt text's export intent instead of repair, failing system-prompt.test.ts (#13379).",
+  "key": "apps/viewer/src/lib/llm/system-prompt-reference.ts",
+  "mutation": "tests/evidence/viewer-llm-system-prompt-reference/diagnostics-repair-priority.oracle.patch",
+  "test": "apps/viewer/src/lib/llm/system-prompt.test.ts"
+}

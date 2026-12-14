@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A changed layer can keep the same stack length. Comparing length alone authorizes a draft against the wrong composition.",
+  "key": "apps/viewer/src/lib/product/session.ts",
+  "mutation": "tests/evidence/portable-product/length-only.oracle.patch",
+  "test": "apps/viewer/src/lib/product/session.test.ts"
+}

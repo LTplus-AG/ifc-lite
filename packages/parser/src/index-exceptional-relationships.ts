@@ -3,16 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { IfcDataStore } from './columnar-parser.js';
 import { CurrentQuantityRefusal, readRelation } from './current-type-relationships.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, SOURCE_ONLY_VIEW } from './effective-metadata-record.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { resolveRelationshipRecord, type RelationshipOverlayReader } from './effective-relationship-overlay.js';
 import { createSchemaEntityNameSnapshot } from './schema-entity-name.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
 import type { SelectionRelationshipIndex } from './selection-relationship-index.js';
-const noEdits: MetadataReadView = {
-  isDeleted: () => false, getNewEntity: () => null, getNewEntities: () => [], getMutationRevision: () => 0,
-  getPositionalMutationsForEntity: () => null, getAttributeMutationsForEntity: () => [],
-};
 function add(map: Map<number, number[]>, key: number, id: number): void {
   const ids = map.get(key) ?? []; ids.push(id); map.set(key, ids);
 }
@@ -25,11 +21,11 @@ export async function indexExceptionalTypeCoverage(store: IfcDataStore, index: S
     if ((i & 255) === 0) await pause();
     const id = index.unverifiedTypeRows[i];
     try {
-      const record = effectiveMetadataRecord(store, id, noEdits);
+      const record = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW);
       if (record?.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES') {
         for (const target of new Set(propertyDefinitionRefsOfValue(record.attributes[5]))) add(index.exceptionalDefinitionTargets, target, id);
       }
-      const row = readRelation(store, id, noEdits);
+      const row = readRelation(store, id, SOURCE_ONLY_VIEW, record ?? undefined);
       const references = row ? row.members.length * row.targets.length : 0;
       index.typeReferences += references;
       index.typeExceptionalReferences.set(id, references);

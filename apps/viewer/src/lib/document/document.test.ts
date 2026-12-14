@@ -838,6 +838,28 @@ describe('table block (#5142)', () => {
     assert.deepEqual(copy.modelTagScope, { op: 'hasAny', tagIds: ['t'] }, 'a tag scope survives reloads and is kept');
   });
 
+  it('prints incomplete material coverage above readable data and empty list tables', async () => {
+    for (const values of [['Board'], []]) {
+      const model = buildExportModel({
+        title: 'Layers', generatedAt: '', incompleteMaterials: true,
+        columns: [{ id: 'm', source: 'material', propertyName: 'Material' }],
+        numericCols: [false], columnWidths: [], rows: values.map(name => ({ modelId: 'm', entityId: 1, values: [name] })),
+      });
+      const { seams, calls } = recordingSeams();
+      await generateDocumentPdf({
+        document: docWith([tableBlock()]), bindings: ctx, aggregations: new Map(), chartMessages: new Map(),
+        snapshotIds: () => [], topics: new Map(), tables: new Map([['tb', { status: 'ok', model }]]),
+      }, seams);
+      const warning = calls.findIndex(c => c.op === 'text' && String(c.args[0]).includes('material assignments'));
+      assert.ok(warning >= 0, 'incomplete coverage must be printed even with no readable rows');
+      const table = calls.findIndex(c => c.op === 'table');
+      if (values.length) {
+        assert.ok(table > warning);
+        assert.match(JSON.stringify(calls[table].args[0]), /Board/);
+      } else assert.equal(table, -1);
+    }
+  });
+
   it('prints the list run over the model as a table through the seam, with column widths and row roles; a block without a run says so', async () => {
     const model = ctx.models[0];
     const pairs = [{ modelId: model.id, provider: createListDataProvider(model.store, model.name), store: model.store }];

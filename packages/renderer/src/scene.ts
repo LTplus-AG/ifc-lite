@@ -60,8 +60,18 @@ import type { ColdResidencyHost } from './scene-cold-residency.js';
 import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
-import { originalColorWithAlpha, writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
-import { writeInstanceLane } from './instance-lane-write.js';
+import {
+  applyInstancedOccurrenceOverride,
+  bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
+  setInstancedColorOverrides as setInstancedColorOverridesIn,
+  setInstancedGhosting as setInstancedGhostingIn,
+  setInstancedSelection as setInstancedSelectionIn,
+  setInstancedVisibility as setInstancedVisibilityIn,
+  writeInstanceColor as writeInstanceColorIn,
+  writeInstanceFlags as writeInstanceFlagsIn,
+  writeOriginalInstanceColors as writeOriginalInstanceColorsIn,
+  type SceneInstancedAppearanceState,
+} from './scene-instanced-appearance.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats, type PoolEngageHost } from './scene-gpu-instancing.js';
 import { SceneGpuBatches } from './scene-gpu-batches.js';
@@ -69,12 +79,9 @@ import { bucketBaseKeyFor, colorKey, type ChunkAnchorSource, type MaterialKeySou
 import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
-import { entityIdSetsEqual } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
-import { planInstancedGhosting } from './instanced-ghost-plan.js';
 import { BatchUseFrames, residentCpuBytes, selectEvictions, type ResidencyShell, type ColdGeometryProvider } from './residency.js';
 import { SubsetParentResidency, type SceneSubsetResidencyHost } from './scene-subset-residency.js';
-import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import { translateSceneModel, rotateSceneModelInstances, releaseInstanceVertices, refreshTexturedBounds } from './scene-model-translation.js';
 import { ModelTranslations, assertModelTranslation, assertModelYaw, yawEqual, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
@@ -93,10 +100,6 @@ import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import {
   prepareInstancedRender,
   foldOccurrenceWorldBox,
-  INSTANCE_COLOR_OFFSET,
-  INSTANCE_FLAGS_OFFSET,
-  INSTANCE_FLAG_SELECTED,
-  INSTANCE_FLAG_HIDDEN,
 } from './instanced-render.js';
 import { translateInstanceRecord } from './scene-instance-translation.js';
 import { yieldToTask } from '@ifc-lite/data/yield';
@@ -264,8 +267,44 @@ export class Scene {
   private readonly tombstonedTemplates = new Set<number>();         // template slots holding a deleted entity's records (#10639)
   private instancedOverridden: Set<number> = new Set();            // currently colour-overridden instanced express_ids
   private instancedGhosted = new Map<number, number>();            // instanced express_ids faded by X-Ray or a per-element alpha (#13179) -> written alpha
-  private readonly occurrenceWriter: OccurrenceColorWriter = { // the private writers, for writeOccurrenceColor
-    writeInstanceColor: (d, eid, c) => this.writeInstanceColor(d, eid, c), writeOriginalInstanceColors: (d, eid, a) => this.writeOriginalInstanceColors(d, eid, a) };
+  private readonly instancedAppearance: SceneInstancedAppearanceState = Scene.createInstancedAppearanceState(this);
+  private static createInstancedAppearanceState(owner: Scene): SceneInstancedAppearanceState {
+    return {
+      get instancedTemplates() { return owner.instancedTemplates; },
+      get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
+      get instancedEntityMap() { return owner.instancedEntityMap; },
+      get instancedDevice() { return owner.instancedDevice; },
+      get instancePool() { return owner.instancePool; },
+      get instanceSuppression() { return owner.instanceSuppression; },
+      get tombstonedTemplates() { return owner.tombstonedTemplates; },
+      get instancedVisibilityEpochs() { return owner.instancedVisibilityEpochs; },
+      directHiddenModelIndices: () => owner.snapshots.directHiddenModelIndices(),
+      get instancedSelected() { return owner.instancedSelected; },
+      set instancedSelected(value) { owner.instancedSelected = value; },
+      get instancedSelectedItemExpressId() { return owner.instancedSelectedItemExpressId; },
+      set instancedSelectedItemExpressId(value) { owner.instancedSelectedItemExpressId = value; },
+      get instancedSelectedItemId() { return owner.instancedSelectedItemId; },
+      set instancedSelectedItemId(value) { owner.instancedSelectedItemId = value; },
+      get instancedHidden() { return owner.instancedHidden; },
+      set instancedHidden(value) { owner.instancedHidden = value; },
+      get instancedOverridden() { return owner.instancedOverridden; },
+      set instancedOverridden(value) { owner.instancedOverridden = value; },
+      get instancedGhosted() { return owner.instancedGhosted; },
+      set instancedGhosted(value) { owner.instancedGhosted = value; },
+      get instancedOverrideColors() { return owner.instancedOverrideColors; },
+      set instancedOverrideColors(value) { owner.instancedOverrideColors = value; },
+      get instancedGhostDirty() { return owner.instancedGhostDirty; },
+      set instancedGhostDirty(value) { owner.instancedGhostDirty = value; },
+      get instancedHasTransparent() { return owner.instancedHasTransparent; },
+      set instancedHasTransparent(value) { owner.instancedHasTransparent = value; },
+      get instancedGhostTransparent() { return owner.instancedGhostTransparent; },
+      set instancedGhostTransparent(value) { owner.instancedGhostTransparent = value; },
+      get lastInstancedVisibilityVersion() { return owner.lastInstancedVisibilityVersion; },
+      set lastInstancedVisibilityVersion(value) { owner.lastInstancedVisibilityVersion = value; },
+      get instancedVisibilityDirty() { return owner.instancedVisibilityDirty; },
+      set instancedVisibilityDirty(value) { owner.instancedVisibilityDirty = value; },
+    };
+  }
   // The colours the instanced channel was last overridden with. Ghosting reads
   // THIS rather than the flat path's `colorOverrides`: the two are set by
   // different calls and can diverge, and a fade must compose with whatever is
@@ -3087,8 +3126,7 @@ export class Scene {
     }
     // Paint ids whose override predates their occurrences.
     for (const eid of lateOverriddenEids) {
-      const rgba = this.instancedOverrideColors?.get(eid);
-      if (rgba) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
+      applyInstancedOccurrenceOverride(this.instancedAppearance, device, eid);
     }
     // New occurrences default to flags=0 (visible). Force the next setInstancedVisibility
     // to recompute so an already-active isolate/hide also applies to geometry that
@@ -3188,53 +3226,14 @@ export class Scene {
    * #4382: when the item filter is set, only that expressId's matching-itemId
    * occurrences get the selected bit; every other selected id stays whole-product. */
   setInstancedSelection(expressIds: ReadonlySet<number>, itemFilterExpressId?: number, itemFilterItemId?: number): void {
-    const device = this.instancedDevice;
-    if (!device || this.instancedTemplates.length === 0) return;
-    // Called every render frame from the renderer. Fast-path an UNCHANGED selection
-    // (the common orbit case, especially the empty set) so we skip both the per-frame
-    // writeBuffer loops AND the `new Set(...)` allocation — equal sizes + full
-    // containment ⇒ set equality. The item filter is cheap to compare directly.
-    const itemFilterChanged = itemFilterExpressId !== this.instancedSelectedItemExpressId || itemFilterItemId !== this.instancedSelectedItemId;
-    if (!itemFilterChanged && entityIdSetsEqual(expressIds, this.instancedSelected)) return;
-    // Re-derive the combined flag lane (selected | hidden) for every occurrence whose
-    // selected-membership flips, so we never clobber the hidden bit.
-    const prev = this.instancedSelected;
-    this.instancedSelected = new Set(expressIds);
-    const prevItemFilterExpressId = this.instancedSelectedItemExpressId;
-    this.instancedSelectedItemExpressId = itemFilterExpressId;
-    this.instancedSelectedItemId = itemFilterItemId;
-    for (const eid of prev) {
-      if (!expressIds.has(eid)) {
-        this.writeInstanceFlags(device, eid);
-        this.bumpTemplateSelectedCount(eid, -1);
-      }
-    }
-    for (const eid of expressIds) {
-      if (!prev.has(eid)) {
-        this.writeInstanceFlags(device, eid);
-        this.bumpTemplateSelectedCount(eid, +1);
-      }
-    }
-    // Item filter moved without a membership change (in-product item switch) —
-    // the diffs above never touch that eid; membership-flip eids are done already.
-    if (itemFilterChanged) {
-      const affected = [prevItemFilterExpressId, itemFilterExpressId].filter((e): e is number => e !== undefined);
-      for (const eid of new Set(affected)) {
-        if (prev.has(eid) === expressIds.has(eid) && expressIds.has(eid)) this.writeInstanceFlags(device, eid);
-      }
-    }
+    setInstancedSelectionIn(this.instancedAppearance, expressIds, itemFilterExpressId, itemFilterItemId);
   }
 
   /** Keep each template's selectedCount in sync with selection flips so the
    *  render loop can exempt templates with selected occurrences from
    *  contribution culling (the highlight must not vanish on the user's focus). */
   private bumpTemplateSelectedCount(eid: number, delta: number): void {
-    const occurrences = this.instancedEntityMap.get(eid);
-    if (!occurrences) return;
-    for (const occ of occurrences) {
-      const t = this.instancedTemplates[occ.templateIndex];
-      if (t) t.selectedCount = Math.max(0, t.selectedCount + delta);
-    }
+    bumpTemplateSelectedCountIn(this.instancedAppearance, eid, delta);
   }
 
   /**
@@ -3249,38 +3248,7 @@ export class Scene {
     hiddenIds: ReadonlySet<number> | null | undefined,
     isolatedIds: ReadonlySet<number> | null | undefined,
   ): void {
-    const device = this.instancedDevice;
-    if (!device || this.instancedTemplates.length === 0) return;
-    // Called every render frame. Change detection is by CONTENT (the tracker
-    // snapshot-compares), matching the RenderOptions.hiddenIds contract: an
-    // in-place mutation of the caller's Set is seen, a fresh identical Set is
-    // not treated as a change, and the O(occurrences) rebuild below still only
-    // runs on a real visibility change (orbit stays cheap). The dirty flag
-    // forces a recompute after a new shard adds occurrences mid-stream, so an
-    // active isolate/hide also applies to geometry that streams in afterwards.
-    const visibilityVersion = this.instancedVisibilityEpochs.update(hiddenIds, isolatedIds);
-    if (
-      !this.instancedVisibilityDirty &&
-      visibilityVersion === this.lastInstancedVisibilityVersion
-    ) {
-      return;
-    }
-    const refresh = this.instancedVisibilityDirty; this.instancedVisibilityDirty = false;
-    this.lastInstancedVisibilityVersion = visibilityVersion;
-    const pooled = this.instancePool.pool !== null;
-    if (pooled) this.instancePool.applyVisibility(this.instancedEntityMap, hiddenIds, isolatedIds, this.instancedTemplates, this.snapshots.directHiddenModelIndices());
-    const next = new Set<number>();
-    for (const eid of this.instancedEntityMap.keys()) if (!isEntityVisible(eid, hiddenIds, isolatedIds)) next.add(eid);
-    // Fast-path: unchanged hidden set → nothing to write.
-    if (!refresh && entityIdSetsEqual(next, this.instancedHidden)) return;
-    const prev = this.instancedHidden;
-    this.instancedHidden = next;
-    for (const eid of prev) {
-      if (!next.has(eid)) this.writeInstanceFlags(device, eid, pooled);
-    }
-    for (const eid of next) {
-      if (refresh || !prev.has(eid)) this.writeInstanceFlags(device, eid, pooled);
-    }
+    setInstancedVisibilityIn(this.instancedAppearance, hiddenIds, isolatedIds);
   }
 
   /**
@@ -3291,27 +3259,7 @@ export class Scene {
   setInstancedColorOverrides(
     overrides: ReadonlyMap<number, readonly [number, number, number, number]> | null,
   ): void {
-    const next = overrides ?? new Map<number, readonly [number, number, number, number]>();
-    // Before the first shard there is nothing to paint, but the map is still recorded:
-    // the first shard paints from it and the X-Ray plan reads it (#3890, #13209).
-    const device = this.instancedTemplates.length > 0 ? this.instancedDevice : null;
-    if (device) {
-      for (const eid of this.instancedOverridden) {
-        if (!next.has(eid)) this.restoreInstanceColor(device, eid);
-      }
-      for (const [eid, rgba] of next) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
-    }
-    // Instanced occurrences are opaque by partition; only an override can drop alpha
-    // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
-    // the transparent instanced sub-pass only when something is actually translucent.
-    const hasTransparent = [...next.values()].some((rgba) => rgba[3] < OPAQUE_ALPHA_CUTOFF);
-    this.instancedOverridden = new Set(next.keys());
-    this.instancedOverrideColors = next.size > 0 ? next : null;
-    this.instancedHasTransparent = hasTransparent;
-    // Restoring a dropped override writes FULL alpha, which un-fades a ghosted
-    // occurrence. The ghost set has not changed, so only this flag gets the
-    // fade re-applied on the next frame.
-    this.instancedGhostDirty = true;
+    setInstancedColorOverridesIn(this.instancedAppearance, overrides);
   }
 
   /** True when an active colour override made some instanced occurrence translucent,
@@ -3357,84 +3305,25 @@ export class Scene {
     ghostAlpha: number,
     overrides?: ReadonlyMap<number, number> | null, // per-element alphas (#13179); an entry beats the ghost alpha, as on the flat path
   ): void {
-    const device = this.instancedDevice;
-    if (!device || this.instancedTemplates.length === 0) return;
-
-    const { next, toFade, toRestore, changed } = planInstancedGhosting({
-      ghostExceptIds, overrides, selectedIds, colorOverrides: this.instancedOverrideColors,
-      instancedIds: this.instancedEntityMap,
-      current: this.instancedGhosted,
-      ghostAlpha,
-      dirty: this.instancedGhostDirty,
-    });
-    if (!changed) return;
-
-    for (const eid of toRestore) {
-      // Back to whatever owns the colour now: an override if one is active,
-      // otherwise the occurrence's baked colour.
-      const override = this.instancedOverrideColors?.get(eid);
-      if (override) writeOccurrenceColor(this.occurrenceWriter, device, eid, override, undefined); else this.restoreInstanceColor(device, eid);
-    }
-
-    for (const eid of toFade) {
-      writeOccurrenceColor(this.occurrenceWriter, device, eid, this.instancedOverrideColors?.get(eid), next.get(eid) ?? ghostAlpha);
-    }
-
-    this.instancedGhosted = next;
-    this.instancedGhostDirty = false;
-    this.instancedGhostTransparent = next.size > 0; // the plan keeps only alphas below OPAQUE_ALPHA_CUTOFF
+    setInstancedGhostingIn(this.instancedAppearance, ghostExceptIds, selectedIds, ghostAlpha, overrides);
   }
 
-  /** Write the combined flag lane (selected | hidden) for every occurrence of `eid`
-   *  (shares one u32 lane at INSTANCE_FLAGS_OFFSET, so both bits are folded here).
-   *  #4382: for the item-filtered eid, selected narrows per-occurrence to
-   *  `loc.itemId === instancedSelectedItemId` instead of one shared word. */
   private writeInstanceFlags(device: GPUDevice, eid: number, directOnly = false, tombstone = false): void {
-    const locs = this.instancedEntityMap.get(eid);
-    if (!locs) return;
-    const suppressed = tombstone || this.instanceSuppression.has(eid);
-    const eidSelected = this.instancedSelected.has(eid);
-    const itemRestricted = eidSelected && eid === this.instancedSelectedItemExpressId;
-    for (const loc of locs) {
-      const hiddenBit = suppressed || (!(this.instancePool.pool && (loc.poolIndex ?? -1) >= 0) && this.instancedHidden.has(eid)) ? INSTANCE_FLAG_HIDDEN : 0;
-      if (directOnly && (loc.poolIndex ?? -1) >= 0) continue;
-      const selectedBit = itemRestricted
-        ? (loc.itemId === this.instancedSelectedItemId ? INSTANCE_FLAG_SELECTED : 0)
-        : (eidSelected ? INSTANCE_FLAG_SELECTED : 0);
-      this.writeInstanceSlot(device, loc, INSTANCE_FLAGS_OFFSET, new Uint32Array([(selectedBit | hiddenBit | (loc.finishBits ?? 0)) >>> 0]));
-    }
+    writeInstanceFlagsIn(this.instancedAppearance, device, eid, directOnly, tombstone);
   }
 
-  private writeInstanceColor(
+  /** Package-internal: invoked via SceneRecoveryHost / PoolEngageHost. */
+  writeInstanceColor(
     device: GPUDevice,
     eid: number,
     rgba: readonly [number, number, number, number],
   ): void {
-    const locs = this.instancedEntityMap.get(eid);
-    if (!locs) return;
-    const data = new Float32Array([rgba[0], rgba[1], rgba[2], rgba[3]]);
-    for (const loc of locs) this.writeInstanceSlot(device, loc, INSTANCE_COLOR_OFFSET, data);
+    writeInstanceColorIn(this.instancedAppearance, device, eid, rgba);
   }
 
-  private restoreInstanceColor(device: GPUDevice, eid: number): void {
-    const locs = this.instancedEntityMap.get(eid);
-    if (!locs) return;
-    for (const loc of locs) this.writeInstanceSlot(device, loc, INSTANCE_COLOR_OFFSET, originalColorWithAlpha(loc.originalColor, loc.originalColor[3]));
-  }
-
-  private writeOriginalInstanceColors(device: GPUDevice, eid: number, alpha: number): void {
-    for (const loc of this.instancedEntityMap.get(eid) ?? []) this.writeInstanceSlot(device, loc, INSTANCE_COLOR_OFFSET, originalColorWithAlpha(loc.originalColor, alpha));
-  }
-
-  /** GPU and CPU record together, so a whole-buffer re-upload keeps the state (#10767). */
-  private writeInstanceSlot(device: GPUDevice, loc: InstancedOccurrence, lane: number, data: Uint32Array | Float32Array): void {
-    // GPU-driven pool: the state table owns selection/visibility/colour; one flush per frame uploads it.
-    const pool = this.instancePool.pool;
-    if (pool && loc.poolIndex !== undefined && loc.poolIndex >= 0) {
-      pool.writeLane(loc.poolIndex, lane, data, loc.originalColor);
-      return;
-    }
-    writeInstanceLane(device, this.instancedTemplates[loc.templateIndex]?.instanceBuffer, this.instancedTemplateCpu[loc.templateIndex]?.instanceData, loc.byteOffset + lane, data);
+  /** Package-internal: invoked via SceneRecoveryHost / PoolEngageHost. */
+  writeOriginalInstanceColors(device: GPUDevice, eid: number, alpha: number): void {
+    writeOriginalInstanceColorsIn(this.instancedAppearance, device, eid, alpha);
   }
 
   /**

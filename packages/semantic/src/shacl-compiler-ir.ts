@@ -24,9 +24,9 @@ export const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 export const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 export const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
-export const MAX_SHAPE_BYTES = 512 * 1024;
-export const MAX_SHAPE_QUADS = 10_000;
-export const MAX_SHAPE_DEPTH = 8;
+const MAX_SHAPE_BYTES = 512 * 1024;
+const MAX_SHAPE_QUADS = 10_000;
+const MAX_SHAPE_DEPTH = 8;
 export const MAX_COMPILED_CHECKS = 500;
 
 const SUPPORTED_SH_PREDICATES = new Set([

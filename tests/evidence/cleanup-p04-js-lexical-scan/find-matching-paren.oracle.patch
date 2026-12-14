@@ -1,0 +1,11 @@
+--- a/scripts/lib/js-lexical-scan.mjs
++++ b/scripts/lib/js-lexical-scan.mjs
+@@ -222,7 +222,7 @@
+     if (c === '(') depth += 1;
+     else if (c === ')') {
+       depth -= 1;
+-      if (depth === 0) return i;
++      if (depth === 0) return i + 1;
+     }
+     i += 1;
+   }

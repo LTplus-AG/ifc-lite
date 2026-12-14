@@ -50,7 +50,7 @@ use crate::prepass::{resolve_geometry_finishes, PrepassSpans, Span};
 use crate::style::{GeometryStyleInfo, SpecularMaterial};
 use crate::element::{BooleanOperandStyles, StyleSource};
 use crate::types::mesh::MeshData;
-use ifc_lite_core::{EntityDecoder, EntityIndex, EntityScanner, IfcType};
+use ifc_lite_core::{slot, EntityDecoder, EntityIndex, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
 
 /// The exact join: the finish `source`'s styled item authors, if the colour
@@ -118,14 +118,14 @@ fn element_style_sources(
     };
     if entity.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {
         return entity
-            .get_refs(6)
+            .get_refs(slot::IfcTypeProduct::REPRESENTATION_MAPS.index())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|rep_map| crate::element::representation_map_style_source(rep_map, has_style, decoder))
             .collect();
     }
     entity
-        .get_ref(6)
+        .get_ref(slot::IfcProduct::REPRESENTATION.index())
         .and_then(|shape| crate::element::product_shape_style_source(shape, has_style, decoder))
         .into_iter()
         .collect()

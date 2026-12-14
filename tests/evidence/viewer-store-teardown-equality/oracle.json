@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Using strict !== instead of Object.is for typed-array elements in teardown-equality treats -0 vs 0 as unchanged and NaN vs NaN as changed, failing teardown.isunchanged-shapes.test.ts (#13379).",
+  "key": "apps/viewer/src/store/teardown-equality.ts",
+  "mutation": "tests/evidence/viewer-store-teardown-equality/typed-array-strict-eq.oracle.patch",
+  "test": "apps/viewer/src/store/teardown.isunchanged-shapes.test.ts"
+}

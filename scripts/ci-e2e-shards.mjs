@@ -29,7 +29,9 @@
  * is re-measured at leisure. A TIMINGS_S entry that no longer matches a
  * selected file makes the CLI refuse (as ci-node-test-shards.mjs does for a
  * stale pin): the file was renamed or dropped from testMatch, and the table
- * is no longer describing the suite.
+ * is no longer describing the suite. The reverse also refuses: a name in the
+ * testMatch alternation that selects no file is a spec deleted or renamed
+ * while its name stayed in playwright.config.ts.
  *
  * The planned set is what the `viewer-e2e-ci` `testMatch` regex, read from
  * playwright.config.ts, selects among the files under tests/e2e. Only that
@@ -49,7 +51,7 @@
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, posix, relative } from 'node:path';
+import { dirname, extname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
@@ -207,21 +209,53 @@ function walk(dir, out) {
     if (entry.name === 'node_modules') continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) walk(path, out);
-    else out.push(path);
+    else out.push(path.split('\\').join('/')); // testMatch is written with `/` separators
   }
   return out;
 }
 
 /**
- * Repo-relative paths of the files the project selects, sorted. Playwright
- * matches the regex against the absolute path of every file under testDir.
+ * The names in a `/prefix(a|b|c)suffix/` testMatch that select none of `files`.
+ * A spec deleted or renamed without its name leaving testMatch stays there
+ * silently (three did after the #12921 purge), because Playwright treats an
+ * alternative that matches nothing as nothing to run.
+ *
+ * Only the plain shape is read (word-and-`-` names, literal prefix and
+ * suffix), which selects exactly the paths containing prefix + name + suffix,
+ * so this is a substring test. Any other shape returns [].
+ * @param {RegExp} re
+ * @param {string[]} files
+ * @returns {string[]}
+ */
+function staleTestMatchNames(re, files) {
+  const literal = String.raw`(?:[\w-]|\\[./])*`;
+  const m = new RegExp(String.raw`^(${literal})\(([\w-]+(?:\|[\w-]+)*)\)(${literal})$`).exec(re.source);
+  if (!m) return [];
+  const unescape = (text) => text.replace(/\\(.)/g, '$1');
+  const [prefix, suffix] = [unescape(m[1]), unescape(m[3])];
+  return m[2].split('|').filter((name) => !files.some((f) => f.includes(`${prefix}${name}${suffix}`)));
+}
+
+const TEST_FILE_EXTENSION = /^\.[cm]?[jt]sx?$/;
+
+/**
+ * Repo-relative paths of the files the project selects, sorted. It applies
+ * Playwright 1.65's `collectFilesForProject` extension filter (no JS/TS
+ * extension, as in `foo.e2e.spec.ts-snapshots/snap.png`, is no test), then the
+ * regex to each absolute path. Refuses when a testMatch name selects no file.
  */
 export function selectedFiles(root = REPO_ROOT) {
   const re = projectTestMatch(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
-  return walk(join(root, E2E_DIR), [])
-    .filter((p) => re.test(p))
-    .map((p) => relative(root, p).split('\\').join('/'))
-    .sort();
+  const selected = walk(join(root, E2E_DIR), []).filter((p) => TEST_FILE_EXTENSION.test(extname(p)) && re.test(p));
+  const stale = staleTestMatchNames(re, selected);
+  if (stale.length > 0) {
+    fail(
+      `no file under ${E2E_DIR} matches the ${PROJECT} testMatch name(s) ${stale.map((n) => `\`${n}\``).join(', ')}. ` +
+        'If the spec was deleted or renamed, drop or fix the name in playwright.config.ts (the viewer-e2e and ' +
+        `viewer-e2e-ci lists); if it moved, move it back under ${E2E_DIR}, where the shard plan looks.`,
+    );
+  }
+  return selected.map((p) => relative(root, p).split('\\').join('/')).sort();
 }
 
 /**

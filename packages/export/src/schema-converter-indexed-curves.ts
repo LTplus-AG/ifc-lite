@@ -216,7 +216,7 @@ export class IndexedCurveConversion {
 }
 
 /** The export's report of the conversion; the Rust twin writes the same lines. */
-export function indexedCurveWarnings(written: number, flags: number, tags: number): string[] {
+function indexedCurveWarnings(written: number, flags: number, tags: number): string[] {
   if (written === 0) return [];
   const out = [`${written} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).`];
   if (flags + tags > 0) out.push(`${flags} SelfIntersect flag(s) and ${tags} point-list TagList(s) were dropped: IfcPolyline and IfcCartesianPoint have no slot for them (#12611).`);

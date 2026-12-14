@@ -1,0 +1,12 @@
+diff --git a/packages/provenance/src/certificate-claims.ts b/packages/provenance/src/certificate-claims.ts
+--- a/packages/provenance/src/certificate-claims.ts
++++ b/packages/provenance/src/certificate-claims.ts
+@@ -85,7 +85,7 @@ export async function verifyClaim(claim: Claim, resolver: NodeResolver): Promise
+     });
+   }
+   const expectedDelta = claim.after - claim.before;
+-  if (false && Math.abs(expectedDelta - claim.delta) > 1e-9) {
++  if (Math.abs(expectedDelta - claim.delta) > 1e-9) {
+     return fail('claim-scalar-delta-arithmetic', {
+       before: claim.before,
+       after: claim.after,

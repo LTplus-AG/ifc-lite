@@ -30,7 +30,7 @@ import { packRteClipBox, rtePlaneDistance } from '../rte-clip-space.js';
 export const UNBOUNDED_UNIFORM_FLOATS = 56;
 export const UNBOUNDED_UNIFORM_BYTES = UNBOUNDED_UNIFORM_FLOATS * 4; // 224 B
 export const UNBOUNDED_UNIFORM_STRIDE = 256; // WebGPU minUniformBufferOffsetAlignment
-export const UNBOUNDED_MAX_CLIP_PLANES = 5; // 1 primary + up to 4 extra planes
+const UNBOUNDED_MAX_CLIP_PLANES = 5; // 1 primary + up to 4 extra planes
 
 export const VIS_FLAG_HIDDEN = 1;
 export const VIS_FLAG_SELECTED = 2;
@@ -125,7 +125,7 @@ export function computeEntityVisFlags(
 }
 
 /** Structural set equality with O(1) reference and size fast paths. */
-export function setsEqual(
+function setsEqual(
   a: ReadonlySet<number> | null,
   b: ReadonlySet<number> | null,
 ): boolean {

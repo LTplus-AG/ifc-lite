@@ -3,6 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type * as http from 'node:http';
+import { readProvenance } from '@ifc-lite/ifcx';
+import type { IfcxFile } from '@ifc-lite/ifcx';
+import type { Principal } from './auth.js';
+import { LayerPushError, type LayerRegistryStore } from './layer-registry.js';
+import type { RegistryWebhook } from './registry-webhooks.js';
+
+export const REGISTRY_API_BASE = '/api/v1/';
+
+export interface LayerRegistryRouteContext {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  method: string;
+  segments: readonly string[];
+  principal: Principal | null;
+  registry: LayerRegistryStore;
+  maxBytes: number;
+  webhooks: readonly RegistryWebhook[];
+}
 
 /**
  * Registry credentials are `Authorization: Bearer` ONLY — no `?token=`
@@ -45,4 +63,27 @@ export function parseJson(text: string): { value?: unknown; error?: string } {
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/**
+ * The author a policy gate can attribute a layer to. `readProvenance` keeps a
+ * stored principal as written; at the gate a blank or whitespace one names
+ * nobody, exactly like an absent one.
+ */
+export function attributedAuthor(file: IfcxFile): string | undefined {
+  const principal = readProvenance(file)?.author.principal;
+  return principal?.trim() ? principal : undefined;
+}
+
+/**
+ * Map a store-thrown `LayerPushError` onto the HTTP surface: capacity
+ * exhaustion is 507, integrity/conflict gates are 409. Every route that
+ * writes through the store (push, ref PUT, merge, reviews) must route
+ * through this — an unwrapped throw becomes a bare 500.
+ */
+export function handlePushError(res: http.ServerResponse, err: unknown): true | undefined {
+  if (err instanceof LayerPushError) {
+    return json(res, err.code === 'registry-full' ? 507 : 409, { error: err.message, code: err.code });
+  }
+  return undefined;
 }

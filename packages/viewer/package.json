@@ -29,7 +29,6 @@
   ],
   "dependencies": {
     "@ifc-lite/sdk": "workspace:^",
-    "@ifc-lite/create": "workspace:^",
     "@ifc-lite/wasm": "workspace:^"
   },
   "devDependencies": {

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omitting the eventKind filter inside attachStepGate lets mismatched CustomEvent kinds complete the tour step, failing step-gate.test.ts (#13379).",
+  "key": "apps/viewer/src/lib/tours/step-gate.ts",
+  "mutation": "tests/evidence/viewer-tours-step-gate/event-kind-filter-dropped.oracle.patch",
+  "test": "apps/viewer/src/lib/tours/step-gate.test.ts"
+}

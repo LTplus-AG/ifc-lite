@@ -32,7 +32,8 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runCheck } from './check-rust-source-text-assertions.mjs';
-import { analyze, lex } from './lib/rust-source-text-detect.mjs';
+import { lex } from './lib/rust-lex.mjs';
+import { analyze } from './lib/rust-source-text-detect.mjs';
 
 const ROOT = 'rust';
 const TESTFILE = `${ROOT}/core/tests/subject_parity.rs`;
@@ -287,7 +288,7 @@ fn t() {
 test('a NESTED block comment ends where Rust says it ends', () => {
   const r = check({
     [TESTFILE]: `
-/* outer /* inner */ still comment, "src/decoy.rs" */
+/* outer /* inner */ still comment: std::fs::read_to_string("src/decoy.rs") */
 #[test]
 fn t() {
     let src = std::fs::read_to_string("src/lib.rs").unwrap();
@@ -422,10 +423,9 @@ test('the gate actually runs from a path containing a space', () => {
     const copied = join(dir, 'check-rust-source-text-assertions.mjs');
     mkdirSync(join(dir, 'lib'), { recursive: true });
     writeFileSync(copied, readFileSync(new URL('./check-rust-source-text-assertions.mjs', import.meta.url)));
-    writeFileSync(
-      join(dir, 'lib', 'rust-source-text-detect.mjs'),
-      readFileSync(new URL('./lib/rust-source-text-detect.mjs', import.meta.url))
-    );
+    for (const lib of ['rust-source-text-detect.mjs', 'rust-lex.mjs']) {
+      writeFileSync(join(dir, 'lib', lib), readFileSync(new URL(`./lib/${lib}`, import.meta.url)));
+    }
 
     const run = spawnSync(process.execPath, [copied], { encoding: 'utf8' });
     const output = `${run.stdout}${run.stderr}`;
@@ -433,6 +433,7 @@ test('the gate actually runs from a path containing a space', () => {
     // The copy has no rust/ tree, so a gate that ran must refuse to report a
     // pass over zero files. That refusal IS the evidence that it ran.
     assert.notEqual(output.trim(), '', 'the gate produced no output at all, so `isMain` was false and it never ran');
+    assert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND/, `copy every lib the gate imports into the temp dir:\n${output}`);
     assert.match(
       output,
       /rust-source-text-assertions: scan root missing/,

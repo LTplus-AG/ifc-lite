@@ -8,6 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Rust alignment decomposition (W1-03d)
+
+Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.
+The native mesh determinism pins passed. Timing was inconclusive because
+the baseline spread exceeded the noise threshold. On this short workload,
+small differences between runs can dominate the relative timing deltas.
+
 ## OPFS zero-copy instant reopen and offline app shell
 
 **Won on browser reopen.** Reopening a previously loaded local IFC model in an empty

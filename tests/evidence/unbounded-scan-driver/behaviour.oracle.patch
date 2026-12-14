@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/lib/unbounded/unbounded-scan-driver.ts b/apps/viewer/src/lib/unbounded/unbounded-scan-driver.ts
+--- a/apps/viewer/src/lib/unbounded/unbounded-scan-driver.ts
++++ b/apps/viewer/src/lib/unbounded/unbounded-scan-driver.ts
+@@ -137,5 +137,5 @@
+       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
+       schema, lengthScale, planeAngleToRadians, rtcZup, needsShift, stripeHashes,
+-      totalEntities, oversizedIdCount, truncatedRecordCount: 0, totalProducts,
++      totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
+       boundsMinYup, boundsMaxYup, preambleBase64: preambleBase64(scout.preamble),
+       knownRepMapIds: Array.from(result.knownRepMapIds), tileCount: result.tiles.length,

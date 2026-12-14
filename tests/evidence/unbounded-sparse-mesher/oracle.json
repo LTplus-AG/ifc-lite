@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Leave batch-local instancing enabled so single-occurrence IfcRepresentationMap instancing flattens instead of emitting an instance occurrence (#13165).",
+  "key": "rust/wasm-bindings/src/api/unbounded_mesh.rs",
+  "mutation": "tests/evidence/unbounded-sparse-mesher/behaviour.oracle.patch",
+  "test": "rust/wasm-bindings/src/api/unbounded_mesh_tests.rs"
+}

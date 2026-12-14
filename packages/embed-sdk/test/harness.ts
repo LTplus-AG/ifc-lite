@@ -16,13 +16,13 @@ import { IFCLiteEmbed, type EmbedOptions } from '../src/index.js';
 
 export const DEFAULT_ORIGIN = 'https://embed.ifclite.com';
 
-export interface PostedMessage {
+interface PostedMessage {
   msg: Record<string, unknown>;
   targetOrigin: string;
   transfer: unknown;
 }
 
-export interface InboundOptions {
+interface InboundOptions {
   origin?: string;
   /** Pass `null` to simulate a message from a window that is not our iframe. */
   source?: unknown;

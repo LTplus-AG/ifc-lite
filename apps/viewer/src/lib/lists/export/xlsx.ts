@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Workbook } from 'exceljs';
 import type { CellValue } from '@ifc-lite/lists';
 import { clampXlsxCellText, sanitizeSheetName } from '@ifc-lite/export';
-import { displayCell, neutralizeSpreadsheetFormula, totalsRowCells, type ExportModel, type ExportColumn } from './model';
+import { displayCell, exportMetadata, neutralizeSpreadsheetFormula, totalsRowCells, type ExportModel, type ExportColumn } from './model';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const NUM_FMT = '#,##0.####';
@@ -22,11 +23,35 @@ function cellValue(v: CellValue, c: ExportColumn): string | number | null {
   return clampXlsxCellText(neutralizeSpreadsheetFormula(displayCell(v)));
 }
 
-export async function toXlsx(model: ExportModel): Promise<Blob> {
+function worksheetName(title: string, used: Set<string>): string {
+  const base = sanitizeSheetName(title, 'List');
+  let name = base;
+  for (let i = 2; used.has(name.toLowerCase()); i++) {
+    const suffix = ` (${i})`;
+    // Reserve space for the suffix without cutting a UTF-16 surrogate pair.
+    name = base.slice(0, 31 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix;
+  }
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** Write each sheet as it arrives so only one list result has to be live at a time. */
+export async function toXlsx(input: ExportModel | Iterable<ExportModel> | AsyncIterable<ExportModel>): Promise<Blob> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'IFClite';
-  const ws = wb.addWorksheet(sanitizeSheetName(model.title, 'List'), {
+  const used = new Set<string>();
+  for await (const model of ('columns' in input ? [input] : input)) {
+    if (!model.columns.length) throw new Error('A worksheet needs at least one column.');
+    appendSheet(wb, model, worksheetName(model.title, used));
+  }
+  if (!used.size) throw new Error('Select at least one list.');
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], { type: XLSX_MIME });
+}
+
+function appendSheet(wb: Workbook, model: ExportModel, name: string) {
+  const ws = wb.addWorksheet(name, {
     views: [{ state: 'frozen', ySplit: 4 }],
   });
 
@@ -37,12 +62,24 @@ export async function toXlsx(model: ExportModel): Promise<Blob> {
   const ncol = cols.length;
 
   // Title + meta.
-  ws.addRow([clampXlsxCellText(model.title || 'List')]);
+  ws.addRow([clampXlsxCellText(neutralizeSpreadsheetFormula(model.title || 'List'))]);
   ws.mergeCells(1, 1, 1, ncol);
   ws.getCell(1, 1).font = { bold: true, size: 14 };
-  ws.addRow([clampXlsxCellText(`${model.totals.count.toLocaleString()} elements · ${model.generatedAt}`)]);
+  const metadata = clampXlsxCellText(exportMetadata(model));
+  ws.addRow([metadata]);
   ws.mergeCells(2, 1, 2, ncol);
   ws.getCell(2, 1).font = { italic: true, size: 9, color: { argb: 'FF94A3B8' } };
+  let extra = 0;
+  if (model.warning) {
+    ws.getCell(2, 1).font = { bold: true, size: 10, color: { argb: 'FF92400E' } };
+    ws.getCell(2, 1).alignment = { wrapText: true };
+    // Excel does not auto-fit wrapped merged cells. Keep narrow sheets
+    // readable and reserve extra space for word breaks and wider glyphs.
+    const width = cols.reduce((sum, col) => sum + excelWidth(col.width), 0);
+    extra = Math.max(0, 48 - width);
+    const lines = Math.ceil(metadata.length / ((width + extra) * 0.75)) + 1;
+    ws.getRow(2).height = Math.min(409, lines * 15);
+  }
   ws.addRow([]);
 
   // Header. Column labels can be user-authored (custom pset/regex columns), so
@@ -57,7 +94,7 @@ export async function toXlsx(model: ExportModel): Promise<Blob> {
   // Column widths + numeric formatting/alignment.
   cols.forEach((c, i) => {
     const col = ws.getColumn(i + 1);
-    col.width = excelWidth(c.width);
+    col.width = excelWidth(c.width) + (i === 0 ? extra : 0);
     if (c.numeric) { col.numFmt = NUM_FMT; col.alignment = { horizontal: 'right' }; }
   });
 
@@ -91,7 +128,4 @@ export async function toXlsx(model: ExportModel): Promise<Blob> {
     tr.font = { bold: true };
     tr.eachCell((cell) => { cell.border = { top: { style: 'double', color: { argb: 'FF334155' } } }; });
   }
-
-  const buf = await wb.xlsx.writeBuffer();
-  return new Blob([buf], { type: XLSX_MIME });
 }

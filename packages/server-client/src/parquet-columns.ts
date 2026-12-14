@@ -14,7 +14,7 @@
  * `apps/server/src/services/parquet_schema.rs`.
  */
 
-import type { MeshData } from './types.js';
+import type { MeshData } from './core-types.js';
 import type { ArrowTableLike } from './parquet-tables.js';
 
 /**

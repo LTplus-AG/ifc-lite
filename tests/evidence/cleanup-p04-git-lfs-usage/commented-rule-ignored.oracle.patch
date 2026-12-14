@@ -1,0 +1,11 @@
+--- a/scripts/lib/git-lfs-usage.mjs
++++ b/scripts/lib/git-lfs-usage.mjs
+@@ -50,7 +50,7 @@
+ function declaresLfs(text) {
+   return text.split('\n').some((raw) => {
+     const line = raw.replace(/\r$/, '').trim();
+-    if (!line) return false;
++    if (!line || line.startsWith('#')) return false;
+     return ATTR_LFS_RE.test(line);
+   });
+ }

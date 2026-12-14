@@ -18,11 +18,6 @@ preserve the source hashes, full logs and historical failures.
 This is observability prerequisite work, with no performance or complete IFC
 text/appearance verdict.
 
-`readSymbolicParseOutcomeCensus` is a standalone `page.evaluate` callback. It
-reads the viewer-private `readSymbolicParseOutcomes` action. It never enables an
-overlay, calls `ensureParseFor`, requests/renders a frame, intercepts uploads,
-or changes the timed comparator or authored-text identity guard.
-
 The canonical cache captures its already-computed key and binding when
 `ensureParseFor` visits a usable source. A passive read compares current source,
 room binding, spatial map references, mutation view/revision, and canonical

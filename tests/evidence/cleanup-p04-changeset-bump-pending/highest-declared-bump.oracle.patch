@@ -1,0 +1,11 @@
+--- a/scripts/lib/changeset-bump-pending.mjs
++++ b/scripts/lib/changeset-bump-pending.mjs
+@@ -126,7 +126,7 @@
+       if (!byPackage.has(name)) byPackage.set(name, { max: 'none', declarations: [] });
+       const slot = byPackage.get(name);
+       slot.declarations.push({ file, type });
+-      slot.max = type;
++      if ((RANK[type] ?? 0) > (RANK[slot.max] ?? 0)) slot.max = type;
+     }
+   }
+   return { files, byPackage, unreadable };

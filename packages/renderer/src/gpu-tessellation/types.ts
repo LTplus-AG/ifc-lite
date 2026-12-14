@@ -31,19 +31,14 @@ export const MAX_SMALL_ARB_VERTS = 32;
 export const MAX_MED_ARB_VERTS = 64;
 /** 128 bytes (32 words = 8 x vec4, includes compensated tLo) per parametric extrusion. */
 export const PARAMETRIC_EXTRUSION_STRIDE_WORDS = 32;
-export const PARAMETRIC_EXTRUSION_STRIDE_BYTES = PARAMETRIC_EXTRUSION_STRIDE_WORDS * 4;
 /** 112 bytes (28 words = 7 x vec4, includes compensated tLo) per arbitrary extrusion. */
 export const ARBITRARY_EXTRUSION_STRIDE_WORDS = 28;
-export const ARBITRARY_EXTRUSION_STRIDE_BYTES = ARBITRARY_EXTRUSION_STRIDE_WORDS * 4;
 /** 112 bytes (28 words = 7 x vec4, includes compensated tLo) per swept disk solid. */
 export const SWEPT_DISK_STRIDE_WORDS = 28;
-export const SWEPT_DISK_STRIDE_BYTES = SWEPT_DISK_STRIDE_WORDS * 4;
 /** 144 bytes (36 words = 9 x vec4, includes compensated tLo) per revolved area solid. */
 export const REVOLVED_STRIDE_WORDS = 36;
-export const REVOLVED_STRIDE_BYTES = REVOLVED_STRIDE_WORDS * 4;
 /** 128 bytes (32 words = 8 x vec4, includes compensated tLo) per surface-curve swept solid. */
 export const SURFACE_SWEEP_STRIDE_WORDS = 32;
-export const SURFACE_SWEEP_STRIDE_BYTES = SURFACE_SWEEP_STRIDE_WORDS * 4;
 
 /** IFC parametric profile discriminants: all 14 kinds are handled on GPU (0,3,4,5,13 fast analytic; rest complex tier). */
 export enum ParametricProfileKind {

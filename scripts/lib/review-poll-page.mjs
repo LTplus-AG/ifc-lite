@@ -20,8 +20,8 @@
  * the marker on page 1 was never seen.
  *
  * Pure over the already-normalised, surface-tagged comment list (see
- * `normaliseComments` in check-review-posted.mjs) so this is testable without
- * a network call.
+ * `normaliseComments` in ./review-posted-verdict.mjs) so this is testable
+ * without a network call.
  *
  * @param {{ surface: string }[]} comments
  * @param {number} perPage

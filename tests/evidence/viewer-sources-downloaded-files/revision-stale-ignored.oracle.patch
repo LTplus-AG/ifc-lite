@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/sources/downloadedFiles.ts
++++ b/apps/viewer/src/lib/sources/downloadedFiles.ts
+@@ -114,5 +114,7 @@ export function getDownloadedSourceFileStatus(
+   record?: DownloadedSourceFileRecord,
+ ): DownloadedSourceFileStatus {
+   if (!record) return 'never-loaded';
+-  return 'loaded-current';
++  return record.loadedRevisionId === file.currentRevisionId
++    ? 'loaded-current'
++    : 'update-available';
+ }

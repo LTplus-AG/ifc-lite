@@ -38,10 +38,10 @@ import {
   type LayerStore,
 } from './layer-store.js';
 
-export { checkRefPolicy, type MergeInit, type MergeOutcome, type Waiver } from '@ifc-lite/merge';
+export { type MergeInit, type MergeOutcome } from '@ifc-lite/merge';
 
 /** The shared flow's store surface, backed by the local `.ifc-lite/` store. */
-export function refStoreFor(store: LayerStore): LayerRefStore {
+function refStoreFor(store: LayerStore): LayerRefStore {
   return {
     loadLayer: (id) => loadLayer(store, id),
     storeLayer: (file) => storeLayer(store, file),

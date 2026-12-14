@@ -129,19 +129,15 @@ fn normal_angle_error(a: Vec3, b: Vec3, c: Vec3) -> (f64, f64) {
 /// the tests compare the MEASURED agreement against the tolerance.
 const MAX_NOISE_ANGLE: f64 = 0.1;
 
-pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
-    let count = mesh.tri_count();
-    if count == 0 {
-        return None;
-    }
-    // Everything position-dependent is measured from a point ON the mesh, not
-    // from the world origin (#5474). The box's centre used to be rebuilt as
-    // `sum_i c_i * axis_i` from offsets `dot(v, axis_i)` of ABSOLUTE vertex
-    // coordinates, so any error in the axes was multiplied by the element's
-    // distance from the origin: a 0.05 m panel 123 m out reported a 23 mm
-    // depth for a 20 mm overlap, and 1 km out a 65 mm one. Measured from
-    // `p0`, the lever arm is the element's own size.
-    let p0 = mesh.tri_verts(0)[0];
+struct NormalFamilies {
+    sums: [Vec3; 3],
+    err_num: [f64; 3],
+    group_of_tri: Vec<u8>,
+    coord_err: f64,
+    reach: f64,
+}
+
+fn collect_normal_families<M: MeshLike>(mesh: &M, count: usize, p0: Vec3) -> Option<NormalFamilies> {
     let mut groups = [[0.0f64; 3]; 3];
     let mut group_count = 0usize;
     // Per family: the direction error bound of its representative (the
@@ -213,26 +209,22 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
     if group_count != 3 {
         return None;
     }
-    let (axes, axis_err) = family_axes(&sums, &err_num)?;
-    for i in 0..3 {
-        for j in (i + 1)..3 {
-            // The families' own normals must be perpendicular, to within the
-            // sum of their direction errors; `OBB_EPS` stays as a FLOOR so a
-            // mesh at the origin is judged as strictly as before #5355.
-            let ni = scale(sums[i], 1.0 / dot(sums[i], sums[i]).sqrt());
-            let nj = scale(sums[j], 1.0 / dot(sums[j], sums[j]).sqrt());
-            let tol = (axis_err[i] + axis_err[j]).min(MAX_NOISE_ANGLE).max(OBB_EPS);
-            if dot(ni, nj).abs() > tol {
-                return None;
-            }
-        }
-    }
+    Some(NormalFamilies { sums, err_num, group_of_tri, coord_err, reach })
+}
 
+fn axis_extents_and_verify_two_planes<M: MeshLike>(
+    mesh: &M,
+    count: usize,
+    p0: Vec3,
+    axes: &[Vec3; 3],
+    axis_err: &[f64; 3],
+    families: &NormalFamilies,
+) -> Option<([f64; 3], [f64; 3])> {
     let mut min_off = [f64::INFINITY; 3];
     let mut max_off = [f64::NEG_INFINITY; 3];
     #[allow(clippy::needless_range_loop)]
     for t in 0..count {
-        let gi = group_of_tri[t];
+        let gi = families.group_of_tri[t];
         if gi == u8::MAX {
             continue;
         }
@@ -255,14 +247,14 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
     // relative `OBB_EPS` term is the floor that applied before #5474.
     #[allow(clippy::needless_range_loop)]
     for t in 0..count {
-        let gi = group_of_tri[t];
+        let gi = families.group_of_tri[t];
         if gi == u8::MAX {
             continue;
         }
         let gi = gi as usize;
         let [a, b, c] = mesh.tri_verts(t);
         let scale = 1.0f64.max(min_off[gi].abs()).max(max_off[gi].abs());
-        let tol = (OBB_EPS * scale).max(coord_err + axis_err[gi].min(MAX_NOISE_ANGLE) * reach);
+        let tol = (OBB_EPS * scale).max(families.coord_err + axis_err[gi].min(MAX_NOISE_ANGLE) * families.reach);
         for v in [a, b, c] {
             let o = dot(sub(v, p0), axes[gi]);
             let near_min = (o - min_off[gi]).abs() <= tol;
@@ -272,6 +264,40 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
             }
         }
     }
+    Some((min_off, max_off))
+}
+
+pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
+    let count = mesh.tri_count();
+    if count == 0 {
+        return None;
+    }
+    // Everything position-dependent is measured from a point ON the mesh, not
+    // from the world origin (#5474). The box's centre used to be rebuilt as
+    // `sum_i c_i * axis_i` from offsets `dot(v, axis_i)` of ABSOLUTE vertex
+    // coordinates, so any error in the axes was multiplied by the element's
+    // distance from the origin: a 0.05 m panel 123 m out reported a 23 mm
+    // depth for a 20 mm overlap, and 1 km out a 65 mm one. Measured from
+    // `p0`, the lever arm is the element's own size.
+    let p0 = mesh.tri_verts(0)[0];
+    let families = collect_normal_families(mesh, count, p0)?;
+    let (axes, axis_err) = family_axes(&families.sums, &families.err_num)?;
+    for i in 0..3 {
+        for j in (i + 1)..3 {
+            // The families' own normals must be perpendicular, to within the
+            // sum of their direction errors; `OBB_EPS` stays as a FLOOR so a
+            // mesh at the origin is judged as strictly as before #5355.
+            let ni = scale(families.sums[i], 1.0 / dot(families.sums[i], families.sums[i]).sqrt());
+            let nj = scale(families.sums[j], 1.0 / dot(families.sums[j], families.sums[j]).sqrt());
+            let tol = (axis_err[i] + axis_err[j]).min(MAX_NOISE_ANGLE).max(OBB_EPS);
+            if dot(ni, nj).abs() > tol {
+                return None;
+            }
+        }
+    }
+
+    let (min_off, max_off) =
+        axis_extents_and_verify_two_planes(mesh, count, p0, &axes, &axis_err, &families)?;
 
     let mut half = [0.0f64; 3];
     let mut c0 = [0.0f64; 3];

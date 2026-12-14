@@ -65,7 +65,7 @@ export function createRoomsInStore(store: IfcDataStore, editor: StoreEditor, sto
   });
 }
 
-export function setRoomAreasInStore(editor: StoreEditor, id: number, areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }, height: number, lengthUnitScale = 1): void {
+function setRoomAreasInStore(editor: StoreEditor, id: number, areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }, height: number, lengthUnitScale = 1): void {
   const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities';
   view.setQuantity(id, qto, 'GrossFloorArea', areas.grossArea, QuantityType.Area);
   view.setQuantity(id, qto, 'NetFloorArea', areas.netArea, QuantityType.Area);

@@ -138,40 +138,6 @@ export function triTriIntersect(a: Triangle, b: Triangle, planeEps: PlaneEps = 1
   return { kind: "cross", p0, p1 };
 }
 
-/**
- * True when triangles lie in the same plane within `planeEps`.
- * Both triangles must be non-degenerate.
- */
-export function trianglesCoplanar(a: Triangle, b: Triangle, planeEps = 1e-6): boolean {
-  if (isDegenerate(a) || isDegenerate(b)) return false;
-  const N2 = triangleNormalRaw(b);
-  const d2 = -dot3(N2, b.v0);
-  const n2Len = length3(N2);
-  if (n2Len === 0) return false;
-  if (Math.abs(dot3(N2, a.v0) + d2) / n2Len > planeEps) return false;
-  if (Math.abs(dot3(N2, a.v1) + d2) / n2Len > planeEps) return false;
-  if (Math.abs(dot3(N2, a.v2) + d2) / n2Len > planeEps) return false;
-
-  const N1 = triangleNormalRaw(a);
-  const d1 = -dot3(N1, a.v0);
-  const n1Len = length3(N1);
-  if (n1Len === 0) return false;
-  if (Math.abs(dot3(N1, b.v0) + d1) / n1Len > planeEps) return false;
-  if (Math.abs(dot3(N1, b.v1) + d1) / n1Len > planeEps) return false;
-  if (Math.abs(dot3(N1, b.v2) + d1) / n1Len > planeEps) return false;
-
-  return true;
-}
-
-/** Signed distance (unit-normalised) from point `p` to triangle's plane. */
-export function signedDistanceToPlane(t: Triangle, p: Vec3): number {
-  const n = triangleNormalRaw(t);
-  const ln = length3(n);
-  if (ln === 0) return 0;
-  const d = -dot3(n, t.v0);
-  return (dot3(n, p) + d) / ln;
-}
-
 function signOf(x: number, eps: number): -1 | 0 | 1 {
   if (x > eps) return 1;
   if (x < -eps) return -1;

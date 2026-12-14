@@ -298,3 +298,8 @@ export {
   type CachedBsddSourceOptions,
 } from './bsdd/cache.js';
 export { createIndexedDbBsddStore, type IndexedDbBsddStoreOptions } from './bsdd/idb-store.js';
+
+// Foreign-format import: IDS-Light YAML/JSON and requirement sheets, each committed as one import transaction
+export { importIdsLight } from './import/ids-light.js';
+export { MAX_IMPORT_BYTES, TOO_LARGE, type ImportOutcome } from './import/plan.js';
+export { detectSheetColumns, findHeaderRow, importSheet, sheetTableFromGrid, type SheetTable } from './import/sheet.js';

@@ -39,9 +39,8 @@ function costRel(
     tsParamTypes: [undefined, undefined, 'number[]'],
     tsReturn: 'number',
     call: (_sdk, args, context) => {
-      const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number) as IfcCreator;
-      const fn = (creator as unknown as Record<string, (a: number, b: number[]) => number>)[name];
-      return fn.call(creator, args[1] as number, args[2] as number[]);
+      const creator: IfcCreator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
+      return creator[name](args[1] as number, args[2] as number[]);
     },
     returns: 'value',
     llmSemantics: llm,
@@ -107,9 +106,10 @@ export function buildCostMethods(): MethodSchema[] {
       tsParamTypes: [undefined, tsParams],
       tsReturn: 'number',
       call: (_sdk, args, context) => {
-        const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number) as IfcCreator;
-        const fn = (creator as unknown as Record<string, (p: unknown) => number>)[name];
-        return fn.call(creator, args[1]);
+        const creator: IfcCreator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
+        const fn: unknown = Reflect.get(creator, name);
+        if (typeof fn !== 'function') throw new Error(`IfcCreator.${name} is not a function`);
+        return Reflect.apply(fn, creator, [args[1]]) as number;
       },
       returns: 'value',
       llmSemantics: llm,

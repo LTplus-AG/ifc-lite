@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/simplify/cavities/components.rs b/rust/geometry/src/simplify/cavities/components.rs
+--- a/rust/geometry/src/simplify/cavities/components.rs
++++ b/rust/geometry/src/simplify/cavities/components.rs
+@@ -148,5 +148,5 @@
+         .filter_map(|(tri, _)| welded_triangle(&weld, tri));
+     let (open, edges) = EdgeLedger::indexed_boundary_counts(triangles);
+-    if edges == 0 || (open / edges) as f64 > OUTER_OPEN_EDGE_RATIO_MAX {
++    if edges == 0 || open as f64 / edges as f64 > OUTER_OPEN_EDGE_RATIO_MAX {
+         return None;
+     }

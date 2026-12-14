@@ -31,8 +31,8 @@
  * WHAT THIS DOES. For every workflow under `.github/workflows`, it derives
  *   (a) which `node scripts/...` gates each job runs,
  *   (b) the globs that can trigger that job -- the workflow's own
- *       `on.pull_request.paths`, or, for `test.yml`, the union of the
- *       `changes` filters its `if:` names, and
+ *       `on.pull_request.paths`, or, for `test.yml`, the conditions on `changes` outputs,
+ *       subject to required upstream jobs in every workflow, and
  *   (c) the repo paths each gate script READS, read out of the gate's own
  *       source (path literals and `join(ROOT, ...)` chains that resolve to
  *       something real).
@@ -70,25 +70,22 @@
  * `check-ci-path-coverage.test.mjs` proves it fires.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+import { jobBlockers } from './lib/workflow-job-condition.mjs';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
-  parseFilterBlock,
-  splitJobs,
-  gatingFilters,
-  deriveInputs,
-  matchesAny,
-  gitignoreToGlobs,
+  splitJobs, gatingFilters, deriveInputs, matchesAny, gitignoreToGlobs, workflowPathRegExp,
 } from './lib/ci-path-coverage.mjs';
-import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
+import { blockedMessage, buildMixedVariants, parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
-const ROOT =
-  rootFlag !== -1 && process.argv[rootFlag + 1]
-    ? process.argv[rootFlag + 1]
-    : join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = rootFlag !== -1 && process.argv[rootFlag + 1]
+  ? process.argv[rootFlag + 1]
+  : join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const WORKFLOW_DIR = '.github/workflows';
 const FILTER_WORKFLOW = '.github/workflows/test.yml';
@@ -122,17 +119,7 @@ function fail(reason) {
 const abs = (p) => join(ROOT, p);
 const exists = (p) => existsSync(abs(p)), spelledExactly = createSpelledExactly(ROOT); // #7026
 
-/**
- * Everything `.gitignore` excludes, as globs.
- *
- * The walk must see COMMITTED content and nothing else. Untracked output --
- * `node_modules` after an install, a package's `dist` after a build, the
- * fetched `.ifc` corpus under `tests/models` -- can never be what a `paths:`
- * filter matches, but while the walk could see it the verdict moved with the
- * state of the working tree: this check passed on a clean checkout and failed
- * in CI on the identical commit. A check whose answer depends on what was
- * built last is not evidence about the commit.
- */
+// Walk non-ignored working-tree files so ignored outputs (node_modules, dist, fetched fixtures) never move the verdict.
 const IGNORED = exists('.gitignore')
   ? gitignoreToGlobs(readFileSync(abs('.gitignore'), 'utf8'))
   : [];
@@ -149,16 +136,20 @@ if (!exists(FILTER_WORKFLOW)) {
 
 let filters;
 try {
-  filters = parseFilterBlock(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
+  filters = unionFilters(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
 } catch (err) {
   console.error(`❌ check-ci-path-coverage: cannot parse the path filters -- ${err.message}`);
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// 2. Workflows -> jobs -> gates, with the globs that can trigger each.
-//    `null` glob set means "no path filter", i.e. every path triggers it.
-// ---------------------------------------------------------------------------
+// Check dedicated jobs in their enabled configuration. Ordinary jobs get no opt-in assumptions.
+function optIn(site) {
+  if (site === 'claude-review.yml:review') return "vars.CLAUDE_REVIEW_ENABLED == 'true'";
+  if (site === 'test.yml:viewer-tests-selected') return "vars.CI_PR_VIEWER_SELECT == 'shadow'";
+  if (site === 'test.yml:viewer-e2e-selected') return "vars.CI_PR_E2E_SELECT == 'shadow'";
+  if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')";
+  if (/^geometry-platform\.yml:(native-adapter|na-(native|emscripten|wasm|viewer|browser|cli-parity))$/.test(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')";
+}
 
 let workflowFiles;
 try {
@@ -174,17 +165,27 @@ if (workflowFiles.length === 0) {
   process.exit(1);
 }
 
-/** gate script -> { globs: string[] | null, sites: string[] } */
 const gates = new Map();
+const exclusionEntries = [];
+const allFilters = new Map();
+const prTriggers = [];
 let jobCount = 0;
 
-function recordGate(gate, globs, site) {
+const blockerPriority = (r) => (r.excluded?.length ? 3 : !r.names?.length || r.id !== r.site.split(':')[1] ? 2 : 1);
+
+function recordGate(gate, blocker, site, optional) {
   const prev = gates.get(gate);
-  if (!prev) return void gates.set(gate, { globs, sites: [site] });
+  if (!prev || (prev.optional && !optional)) return gates.set(gate, { blocker, optional, sites: [site] });
+  if (optional && !prev.optional) return;
   prev.sites.push(site);
-  // A gate reachable from ANY job with no path filter is fully reachable.
-  if (prev.globs === null || globs === null) prev.globs = null;
-  else prev.globs = [...new Set([...prev.globs, ...globs])];
+  const prior = prev.blocker;
+  prev.blocker = prior && blocker ? (path, extra, started) => {
+    const first = prior(path, extra, started);
+    if (!first) return null;
+    const next = blocker(path, extra, started);
+    if (!next) return null;
+    return blockerPriority(next) > blockerPriority(first) ? next : first;
+  } : null;
 }
 
 for (const file of workflowFiles) {
@@ -197,18 +198,45 @@ for (const file of workflowFiles) {
     process.exit(1);
   }
 
-  // Named, with the workflow that caused it. These parsers throw on a shape
-  // they cannot read rather than returning a wider answer, so the throw IS the
-  // check firing -- reporting it as an uncaught stack trace would leave the
-  // reader to work out which of 26 workflows it came from.
-  let triggersOnPr, pathsIgnore;
-  let prPaths;
-  let jobs;
+  let triggersOnPr, pathsIgnore, prPaths, jobs, matches;
+  const invocations = [];
+  let localExclusions;
   try {
     ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
-    jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id) : null }));
+    jobs = splitJobs(text).map(job => ({ ...job, optIn: optIn(`${file}:${job.id}`) }));
+    for (const job of jobs) {
+      // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
+      const commands = job.text.replace(/\\\r?\n/g, ' ').replace(
+        /\bnode[ \t]+(?:--test[ \t]+(?:--test-reporter[\w-]*=\S+[ \t]+)*|scripts\/ci-scripts-test-shards\.mjs[ \t]+(?:--(?:test-reporter(?:-destination)?|shard|of)=\S+[ \t]+)*)\$\([ \t]*printf[ \t]+'%s\\n'[ \t]+((?:scripts\/[\w./*-]+\.test\.mjs[ \t]+)+)\|[ \t]*(?:LC_ALL=C[ \t]+)?sort[ \t]+-u[ \t]*\)/g, (_, args) => `node --test ${args}`);
+      const scripts = [];
+      for (const m of commands.matchAll(/\bnode\s+(?:--test\s+(?:--test-reporter[\w-]*=\S+\s+)*)?((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) {
+        for (const script of m[1].trim().split(/\s+/)) scripts.push(script);
+      }
+      if (scripts.length > 0) invocations.push({ job, scripts });
+    }
+    if (invocations.length > 0) {
+      const localFilters = rel === FILTER_WORKFLOW
+        ? filters
+        : jobs.some(j => j.id === 'changes' && /dorny\/paths-filter@/i.test(j.text))
+          ? unionFilters(text)
+          : new Map();
+      allFilters.set(rel, localFilters);
+      const hits = new Map();
+      matches = (path, name) => {
+        const key = name + '\0' + path;
+        if (!hits.has(key)) hits.set(key, matchesAny(path, localFilters.get(name)));
+        return hits.get(key);
+      };
+      localExclusions = new Set();
+      const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, localExclusions);
+      for (const { job } of invocations) {
+        const blocked = blockers(job.id);
+        if (blocked) job.blocked = blocked;
+      }
+      for (const name of localExclusions) exclusionEntries.push({ workflow: rel, name, globs: localFilters.get(name) });
+    }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
     process.exit(1);
@@ -220,41 +248,22 @@ for (const file of workflowFiles) {
   }
   jobCount += jobs.length;
 
-  for (const job of jobs) {
-    let globs;
-    if (rel === FILTER_WORKFLOW) {
-      if (job.named === null) {
-        globs = prPaths; // may itself be null = everything
-      } else {
-        const unknown = job.named.filter((n) => !filters.has(n));
-        if (unknown.length > 0) {
-          console.error(
-            `❌ check-ci-path-coverage: job ${job.id} gates on unknown filter(s) ` +
-              `${unknown.join(', ')} -- the filter block and the job wiring disagree.`,
-          );
-          process.exit(1);
-        }
-        globs = job.named.flatMap((n) => filters.get(n));
-        if (prPaths !== null) {
-          console.error(
-            `❌ check-ci-path-coverage: ${rel} has BOTH on.pull_request.paths and ` +
-              `a changes-filter job gate; this check cannot intersect them safely.`,
-          );
-          process.exit(1);
-        }
+  const triggerId = prPaths === null ? null : prTriggers.push(prPaths) - 1;
+  for (const { job, scripts } of invocations) {
+    const site = `${rel}:${job.id}`;
+    const blocker = prPaths === null && !job.blocked ? null : (path, extra, started) => {
+      if (triggerId !== null && !matchesAny(path, prPaths, workflowPathRegExp) && !started.has(triggerId)) {
+        return { site, id: job.id, names: ['on.pull_request.paths'] };
       }
-    } else {
-      globs = prPaths;
-    }
-
-    // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
-    const commands = job.text.replace(/\\\r?\n/g, ' ').replace(
-      /\bnode[ \t]+(?:--test[ \t]+(?:--test-reporter[\w-]*=\S+[ \t]+)*|scripts\/ci-scripts-test-shards\.mjs[ \t]+(?:--(?:test-reporter(?:-destination)?|shard|of)=\S+[ \t]+)*)\$\([ \t]*printf[ \t]+'%s\\n'[ \t]+((?:scripts\/[\w./*-]+\.test\.mjs[ \t]+)+)\|[ \t]*(?:LC_ALL=C[ \t]+)?sort[ \t]+-u[ \t]*\)/g, (_, args) => `node --test ${args}`);
-    for (const m of commands.matchAll(/\bnode\s+(?:--test\s+(?:--test-reporter[\w-]*=\S+\s+)*)?((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) {
-      for (const script of m[1].trim().split(/\s+/)) {
-        recordGate(script, globs, `${rel}:${job.id}`);
+      const reason = job.blocked?.(name => extra.has(`${rel}\0${name}`) || matches(path, name));
+      if (!reason) return null;
+      if (!extra.size && reason.id === job.id && reason.names?.length && reason.names.some(n => matches(path, n))) {
+        const excluded = [...localExclusions].filter(n => matches(path, n));
+        return excluded.length ? { site, ...reason, excluded } : { site, id: reason.id, names: null };
       }
-    }
+      return { site, ...reason };
+    };
+    for (const script of scripts) recordGate(script, blocker, site, Boolean(job.optIn));
   }
 }
 
@@ -270,30 +279,30 @@ if (gates.size === 0) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// 3. Derive each gate's inputs from its own source.
-// ---------------------------------------------------------------------------
-
-/** gate -> input paths */
+// Derive each gate's inputs from its own source.
 const gateInputs = new Map();
 let totalInputs = 0;
 
+const variants = buildMixedVariants(exclusionEntries, allFilters, prTriggers, workflowPathRegExp);
+
 for (const [gate, info] of gates) {
   if (!exists(gate)) {
-    console.error(
-      `❌ check-ci-path-coverage: a workflow runs ${gate}, which does not exist in the tree.`,
-    );
+    console.error(`❌ check-ci-path-coverage: a workflow runs ${gate}, which does not exist in the tree.`);
     process.exit(1);
   }
-  // An ignored path is not a source input: it cannot be committed, so it can
-  // never be what a `paths:` filter matches. Dropping it HERE as well as in
-  // the walk keeps the reported input COUNT a function of the commit too --
-  // otherwise a warmed fixture cache silently moves the number in the summary.
+  // Exclude ignored files so local fixture caches cannot alter derived inputs.
   const derived = deriveInputs(readFileSync(abs(gate), 'utf8'), (q) => exists(q) && !isIgnored(q), spelledExactly);
-  // A gate's own source file is trivially an input; keep it, it is the
-  // self-coverage case and it must hold for every gate, not just this one.
+  // Keep each gate's own source for self-coverage.
   const inputs = [...new Set([gate, ...derived])].sort();
-  gateInputs.set(gate, { inputs, globs: info.globs, sites: info.sites });
+  const blocker = info.blocker && (path => {
+    for (const { extra, started, excluded } of variants) {
+      const blocked = info.blocker(path, extra, started);
+      if (blocked) return excluded.size && !blocked.excluded?.length ? { ...blocked, excluded: [...excluded] } : blocked;
+    }
+    return null;
+  });
+  const reaches = blocker && (path => blocker(path) === null);
+  gateInputs.set(gate, { inputs, blocker, reaches, sites: info.sites });
   totalInputs += inputs.length;
 }
 
@@ -332,7 +341,7 @@ for (const [n, raw] of readFileSync(abs(ALLOWLIST), 'utf8').split('\n').entries(
 // 5. The mechanical diff.
 // ---------------------------------------------------------------------------
 
-/** Files under a repo-relative path. Only walked when no glob covers the subtree. */
+/** Files under a repo-relative path. Check descendants too because exclusions can be narrower than the positive filter. */
 const walkCache = new Map();
 function filesUnder(rel) {
   const hit = walkCache.get(rel);
@@ -342,14 +351,8 @@ function filesUnder(rel) {
   return out;
 }
 
+// Asked about an ignored node directly: return [] so a derivation change cannot reopen it.
 function walkUncached(rel) {
-  // Asked about an ignored node directly: it is not committed, so it
-  // contributes no files. Belt and braces -- the derivation above already
-  // declines to hand an ignored path to the walk, so nothing observable
-  // depends on this line today. It is here because the old skip set filtered
-  // only a walk's CHILDREN and never the root it was asked about, which is the
-  // shape that let `node_modules` be enumerated once the derivation admitted
-  // it; a future change to the derivation must not be able to reopen it.
   if (isIgnored(rel)) return [];
   const target = abs(rel);
   let st;
@@ -383,16 +386,15 @@ function walkUncached(rel) {
  * one line worth reading (`apps/landing`) is buried among the favicons. It is
  * also the granularity an exemption should be written at.
  */
-function uncoveredNodes(rel, globs) {
-  if (matchesAny(rel, globs)) return [];
+function uncoveredNodes(rel, reaches) {
   const files = filesUnder(rel);
   if (files.length === 0) return [];
-  if (files.length === 1 && files[0] === rel) return [rel];
-  if (files.every((f) => !matchesAny(f, globs))) return [rel];
+  if (files.length === 1 && files[0] === rel) return reaches(rel) ? [] : [rel];
+  if (files.every((f) => !reaches(f))) return [rel];
 
   const byChild = new Map();
   for (const f of files) {
-    if (matchesAny(f, globs)) continue;
+    if (reaches(f)) continue;
     const slash = f.indexOf('/', rel.length + 1);
     // No further separator: `f` is a FILE directly in `rel`, so it is its own
     // node. Slicing at -1 here silently truncated the last character and
@@ -406,7 +408,7 @@ function uncoveredNodes(rel, globs) {
     if (child === rel) continue;
     const all = filesUnder(child);
     if (all.length === uncovered.length) out.push(child);
-    else out.push(...uncoveredNodes(child, globs));
+    else out.push(...uncoveredNodes(child, reaches));
   }
   return out;
 }
@@ -414,9 +416,9 @@ function uncoveredNodes(rel, globs) {
 const violations = [];
 
 for (const [gate, info] of gateInputs) {
-  if (info.globs === null) continue; // job has no path filter: everything reaches it
+  if (info.reaches === null) continue; // job has no path filter: everything reaches it
   for (const input of info.inputs) {
-    for (const node of uncoveredNodes(input, info.globs)) {
+    for (const node of uncoveredNodes(input, info.reaches)) {
       const hit = allow.find((a) => a.gate === gate && matchesAny(node, [a.glob]));
       if (hit) {
         hit.used = true;
@@ -446,9 +448,6 @@ if (unused.length > 0) {
 for (const [gate, file] of REQUIRED_COVERAGE) {
   const info = gateInputs.get(gate);
   if (!info) {
-    // Only a claim about THIS repo. A tree that does not run the gate at all
-    // (the synthetic fixtures in check-ci-path-coverage.test.mjs) is not a
-    // regression; a tree that HAS the gate and stopped running it is.
     if (exists(gate)) fail(`REQUIRED_COVERAGE names ${gate}, which no workflow runs any more.`);
     continue;
   }
@@ -456,13 +455,8 @@ for (const [gate, file] of REQUIRED_COVERAGE) {
     fail(`REQUIRED_COVERAGE names ${file}, which is not in the tree.`);
     continue;
   }
-  if (info.globs === null) continue;
-  if (!matchesAny(file, info.globs)) {
-    fail(
-      `${file} cannot trigger ${gate}. The gate runs in ${info.sites.join(', ')}, ` +
-        'and no glob in that job’s filters matches this file.',
-    );
-  }
+  const blocked = info.blocker?.(file);
+  if (blocked) fail(blockedMessage(file, gate, info.sites, blocked));
 }
 
 function assertSelfCoverage() {
@@ -471,15 +465,10 @@ function assertSelfCoverage() {
     fail(`${SELF} is not run by any workflow job -- this check cannot check itself.`);
     return;
   }
-  if (info.globs === null) return;
-  for (const own of [SELF, ALLOWLIST, 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
-    if (!matchesAny(own, info.globs)) {
-      fail(
-        `${own} is this check’s own config and cannot trigger it -- the exact defect ` +
-          'this check detects. Add it to a filter that reaches ' +
-          `${info.sites.join(', ')}.`,
-      );
-    }
+  if (!info.blocker) return;
+  for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs', 'scripts/lib/workflow-pr-paths.mjs']) {
+    const blocked = info.blocker(own);
+    if (blocked) fail(`${own} is this check’s own config — ${blockedMessage(own, SELF, info.sites, blocked)}`);
   }
 }
 assertSelfCoverage();
@@ -522,5 +511,5 @@ if (failures.length > 0) {
 console.log(
   `✅ check-ci-path-coverage: ${gates.size} gate(s) across ${jobCount} PR-triggered job(s); ` +
     `${totalInputs} derived input path(s), all inside their own trigger ` +
-    `(${allow.length} reasoned exemption(s)).`,
+    `(${allow.length} reasoned exemption(s), dedicated benchmark, native, review and selection jobs checked when enabled).`,
 );

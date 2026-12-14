@@ -4,8 +4,8 @@
 
 import { assertProfile, DEFAULT_PROFILE, type ProfileDefinition, type ProfileField, type ProfileType } from './profiles.js';
 import { isObject } from './types.js';
-export interface DictionaryTerm { name: string; definition: ProfileField }
-export interface DictionaryClass { name: string; definition: ProfileType }
+interface DictionaryTerm { name: string; definition: ProfileField }
+interface DictionaryClass { name: string; definition: ProfileType }
 export interface SemanticDictionary { id: string; version: string; vocabulary: string; properties: DictionaryTerm[]; classes: DictionaryClass[]; unsupported?: unknown[] }
 export interface DictionaryImport { profile: ProfileDefinition; raw: SemanticDictionary; diagnostics: string[] }
 /** Neutral supported-subset projection; this is deliberately not a normative bSDD import file. */

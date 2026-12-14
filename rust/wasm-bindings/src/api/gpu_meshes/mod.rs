@@ -72,3 +72,7 @@ mod c4_7b_tests;
 #[cfg(test)]
 #[path = "global_instancing_parity_tests.rs"]
 mod global_instancing_parity_tests;
+
+#[cfg(test)]
+#[path = "gpu_parametric_batch_tests.rs"]
+mod gpu_parametric_batch_tests;

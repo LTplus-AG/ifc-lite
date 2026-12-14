@@ -1,0 +1,11 @@
+--- a/packages/bcf/src/ids-reporter-grouping.ts
++++ b/packages/bcf/src/ids-reporter-grouping.ts
+@@ -77,7 +77,7 @@
+ 
+     for (const entity of specResult.entityResults) {
+       // Skip passing entities unless requested
+-      if (entity.passed && opts.includePassingEntities) continue;
++      if (entity.passed && !opts.includePassingEntities) continue;
+ 
+       qualifyingCount++;
+       if (topicCount >= opts.maxTopics) continue;

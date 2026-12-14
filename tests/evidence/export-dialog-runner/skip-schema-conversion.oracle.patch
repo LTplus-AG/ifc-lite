@@ -1,0 +1,19 @@
+--- a/apps/viewer/src/components/viewer/export-dialog-runner.ts
++++ b/apps/viewer/src/components/viewer/export-dialog-runner.ts
+@@ -54,8 +54,15 @@
+ export function getSchemaConversionDirection(
+   sourceSchema: SchemaVersion | '',
+   targetSchema: SchemaVersion | '',
+   isLandXmlCovered: boolean,
+ ): 'upgrade' | 'downgrade' | null {
+-  return null;
++  // A covered LandXML source has no IFC schema of origin, so an "upgraded
++  // from" banner would describe a fiction.
++  if (!sourceSchema || !targetSchema || isLandXmlCovered) return null;
++  const order: Record<string, number> = { IFC2X3: 1, IFC4: 2, IFC4X3: 3, IFC5: 4 };
++  const src = order[sourceSchema] ?? 0;
++  const dst = order[targetSchema] ?? 0;
++  if (src === dst) return null;
++  return src < dst ? 'upgrade' : 'downgrade';
+ }
+ 

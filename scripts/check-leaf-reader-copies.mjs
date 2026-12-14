@@ -4,7 +4,8 @@
 // No grandfathering or auto-baseline mode. Residuals remain failing debt.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { lex, isTestPath, cfgTestRanges } from './lib/rust-source-text-detect.mjs';
+import { lex } from './lib/rust-lex.mjs';
+import { isTestPath, cfgTestRanges } from './lib/rust-source-text-detect.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const canonical = 'rust/core/src/decoder/leaf_read.rs';

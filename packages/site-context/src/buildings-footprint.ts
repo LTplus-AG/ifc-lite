@@ -23,10 +23,10 @@ export const SUBJECT_MIN_OVERLAP = 0.5;
  * are vertical, so their base outline is the footprint; roof overhangs, which
  * stick out above, are left out.
  */
-export const BASE_BAND = 0.25;
+const BASE_BAND = 0.25;
 
 /** Andrew's monotone chain; counter-clockwise, no repeated closing point. */
-export function convexHull(points: MapPoint[]): MapPoint[] {
+function convexHull(points: MapPoint[]): MapPoint[] {
   const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
   if (pts.length < 3) return pts;
   const turn = (o: MapPoint, a: MapPoint, b: MapPoint) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -45,7 +45,7 @@ export function convexHull(points: MapPoint[]): MapPoint[] {
 }
 
 /** Signed shoelace area (counter-clockwise positive); a closing repeat of the first point is harmless. */
-export function ringArea(ring: MapPoint[]): number {
+function ringArea(ring: MapPoint[]): number {
   let a = 0;
   for (let i = 0; i < ring.length; i++) {
     const p = ring[i], q = ring[(i + 1) % ring.length];
@@ -73,7 +73,7 @@ export function baseFootprint(xyz: Float64Array): MapPoint[] {
 }
 
 /** Sutherland–Hodgman: `subject` (any simple ring) clipped by `clip` (convex, counter-clockwise). */
-export function clipToConvex(subject: MapPoint[], clip: MapPoint[]): MapPoint[] {
+function clipToConvex(subject: MapPoint[], clip: MapPoint[]): MapPoint[] {
   let out = subject;
   for (let i = 0; i < clip.length && out.length > 0; i++) {
     const a = clip[i], b = clip[(i + 1) % clip.length];
@@ -94,7 +94,7 @@ export function clipToConvex(subject: MapPoint[], clip: MapPoint[]): MapPoint[] 
 }
 
 /** Area of `ring` inside the convex counter-clockwise `hull`. */
-export function overlapArea(ring: MapPoint[], hull: MapPoint[]): number {
+function overlapArea(ring: MapPoint[], hull: MapPoint[]): number {
   if (hull.length < 3 || ring.length < 3) return 0;
   const ccw = ringArea(ring) < 0 ? [...ring].reverse() : ring;
   return Math.abs(ringArea(clipToConvex(ccw, hull)));

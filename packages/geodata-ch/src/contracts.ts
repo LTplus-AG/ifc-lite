@@ -129,15 +129,18 @@ export interface ParcelProvider {
  * `x = origin.x + col * resolution`, `y = origin.y - row * resolution`,
  * row-major from north to south. Missing data is `NaN`, never a substitute.
  *
- * A node that sits exactly on a corner of the source raster's pixels (pixel
- * centres lie half a pixel inside) is the bilinear mean of the four
- * surrounding pixels at the source resolution, equally weighted; a node on a
- * pixel centre reads that pixel. Spacing finer than the source is therefore
- * interpolation, not new information.
+ * Read at full resolution, a node that sits exactly on a corner of the source
+ * raster's pixels (pixel centres lie half a pixel inside) is the bilinear mean
+ * of the four surrounding pixels, equally weighted; a node on a pixel centre
+ * reads that pixel. Spacing finer than the source is therefore interpolation,
+ * not new information. An overview level is a sparser set of the same pixel
+ * centres (`sources[].gsd` says which level was read), so a node on one of
+ * those centres reads it and any other node is bilinear between them.
  *
  * A box wholly outside the provider's coverage is not an error: the grid has
  * the requested shape, every value is `NaN`, `hasData` is `false` and
- * `missingTiles` lists what was absent. Check `hasData` before using it.
+ * `missingTiles` lists every absent tile in the box. Check `hasData` before
+ * using it.
  */
 export interface ElevationGrid extends Sourced {
   /** The CRS of the heights, e.g. `EPSG:5728` (LN02). */
@@ -160,7 +163,7 @@ export interface ElevationGrid extends Sourced {
    * offers, so it states how much detail the values carry.
    */
   sources: Array<{ id: string; url: string; acquired: string | null; gsd: number }>;
-  /** Tiles the box needs that the provider does not have. */
+  /** Tiles the grid needed that the provider did not have, plus every absent tile in the box when no tile in the box was available for the grid. */
   missingTiles: string[];
 }
 

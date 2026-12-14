@@ -18,6 +18,7 @@ import {
   isSubtypeOf,
   listSome,
   literals,
+  namedRelation,
   replaceLiteral,
   tables,
 } from './util.js';
@@ -168,7 +169,7 @@ export const ENT_004: SpecRule = {
   fix: 'Switch the applicability to the occurrence class.',
   example: '<entity><name><simpleValue>IFCDOORTYPE</simpleValue></name></entity> + <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE">',
   check(spec, { ctx, doc }) {
-    const relation = [...spec.applicability, ...spec.requirements].find((f) => f.facet.type === 'partOf' && NOT_FOR_TYPES.has(f.facet.relation));
+    const relation = [...spec.applicability, ...spec.requirements].find((f) => f.facet.type === 'partOf' && NOT_FOR_TYPES.has(namedRelation(f.facet) ?? ''));
     if (!relation || relation.facet.type !== 'partOf') return [];
     const out: Finding[] = [];
     for (const view of spec.applicability) {

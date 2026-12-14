@@ -30,7 +30,7 @@ import { interpretsCrsEdit, interpretsMcEdit } from './attribute-overlay.js';
 import { exporterKey, MC_FIELDS } from './plan.js';
 import { GeoreferencingError } from './types.js';
 
-export type GeorefPart = 'MapConversion' | 'ProjectedCRS' | 'MapUnit' | 'RigidOperation' | 'site' | 'ePSet';
+type GeorefPart = 'MapConversion' | 'ProjectedCRS' | 'MapUnit' | 'RigidOperation' | 'site' | 'ePSet';
 
 export interface GeorefTrust {
   /** Why each part is untrusted. */

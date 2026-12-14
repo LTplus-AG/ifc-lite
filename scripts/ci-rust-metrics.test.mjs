@@ -169,7 +169,7 @@ test('each retained and CSG command has a distinct summary identity (#10279)', (
     const legs = matrix.include ?? matrix.leg.map((leg) => ({ leg }));
     const commandsByLeg = {};
     for (const leg of legs) {
-      let commands = 0;
+      const commands = [];
       const runLines = steps
         .filter((step) => !leg.leg || !step.if || step.if === `matrix.leg == '${leg.leg}'`)
         .flatMap((step) => (step.run || '').split('\n'));
@@ -183,12 +183,16 @@ test('each retained and CSG command has a distinct summary identity (#10279)', (
         const identity = `${match[1]} / ${match[2]}`;
         assert.equal(identities.has(identity), false, `ambiguous summary identity: ${identity}`);
         identities.add(identity);
-        commands++;
+        commands.push(identity);
       }
-      commandsByLeg[leg.leg ?? leg.gate] = commands;
+      // #13337: the CLI build now includes retained WASM. Keep the report separately timed.
+      if (leg.leg === 'cli') {
+        assert.deepEqual(commands, ['retained-cli-build / command', 'retained-cli-report / command']);
+      }
+      commandsByLeg[leg.leg ?? leg.gate] = commands.length;
     }
     assert.deepEqual(commandsByLeg, job === 'rust-retained'
-      ? { browser: 1, cli: 3, rust: 13 }
+      ? { browser: 1, cli: 2, rust: 13 }
       : { manifold: 2, topology: 2, both: 2 });
   }
 });

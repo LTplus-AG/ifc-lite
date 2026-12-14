@@ -80,7 +80,7 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
  * the current translation + yaw) and refold the affected bounds. Shared by
  * `translateSceneModel` and `rotateSceneModelInstances` — the two writers of
  * an instanced occurrence's transform (#4890). */
-export function placeSceneInstances(scene: TranslationScene, modelIndex: number): void {
+function placeSceneInstances(scene: TranslationScene, modelIndex: number): void {
   for (let i = 0; i < scene.templates.length; i++) {
     const gpu = scene.templates[i], cpu = scene.cpu[i];
     if (!gpu || !cpu || gpu.modelIndex !== modelIndex) continue;

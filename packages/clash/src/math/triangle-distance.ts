@@ -16,7 +16,7 @@ const EPS = 1e-12;
  * Ericson, Real-Time Collision Detection §5.1.9. Returns squared distance and
  * the closest point on each segment.
  */
-export function closestPtSegSeg(
+function closestPtSegSeg(
   p1: Vec3,
   q1: Vec3,
   p2: Vec3,

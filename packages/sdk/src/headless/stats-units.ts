@@ -19,7 +19,7 @@ import type { EntityData, EntityRef } from '../types.js';
 
 type RelatedLookup = NonNullable<Parameters<typeof resolveOwningIfcProjectId>[1]>;
 
-export interface ScalableQuantity {
+interface ScalableQuantity {
   name: string;
   value: unknown;
   type?: number;
@@ -46,7 +46,7 @@ export interface SourceUnitTracker {
  * Resolve the display symbol of the unit a quantity was authored in: its own
  * explicit `Unit` first, else its owning project's area/volume/length unit.
  */
-export function resolveQuantitySourceUnit(
+function resolveQuantitySourceUnit(
   q: { type?: number; explicitUnit?: string },
   units: ProjectUnits,
 ): string | undefined {

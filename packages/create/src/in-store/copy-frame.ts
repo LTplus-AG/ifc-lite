@@ -65,7 +65,7 @@ export function finiteCopyFrame(frame: RigidFrame, units = 'native model units')
   return frame;
 }
 
-export function numberTriple(value: unknown): CopyVec3 | null {
+function numberTriple(value: unknown): CopyVec3 | null {
   if (!Array.isArray(value) || value.length < 2) return null;
   const out = [0, 0, 0].map((_, i) => (i < value.length ? value[i] : 0));
   return out.every((v) => typeof v === 'number' && Number.isFinite(v)) ? (out as CopyVec3) : null;

@@ -15,8 +15,10 @@ import { QuantityType } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
-import { isUnrepresentableNumericValue } from './attribute-helpers.js';
-import { resolveUnitByRef, type ProjectUnits } from './project-units.js';
+import { isUnrepresentableNumericValue, strictRef } from './attribute-helpers.js';
+import { resolveUnitByRef } from './project-units.js';
+
+export { quantitySiScale } from './quantity-scale.js';
 
 /** Point records supplied by the native overlay path; source collection shares the same rules. */
 export interface QuantityEntityRecord {
@@ -25,7 +27,53 @@ export interface QuantityEntityRecord {
     attributes: readonly unknown[];
 }
 export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof resolveUnitByRef>;
+/** The quantity set a complex group was read from, so callers can apply set-level edits and dedup. */
+export interface ComplexSource { setId: number; name: string; globalId?: string }
+/** Keep complex children out of the flat result and charge them to the same native read budget. */
+export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource, discrimination?: unknown, groupId?: number) => void;
+// Related sets compete by identity before their children consume any read budget.
+export type GroupReader = (source: ComplexSource, publish: (visit?: ComplexVisitor) => void) => void;
+export class MissingQuantityChild extends Error {}
+export const MAX_QUANTITY_REFERENCES = 4_096;
+
+export interface QuantityReadContext {
+    childRefs: (refs: unknown[], groupId?: number) => unknown[];
+    sourceGroups?: Map<number, QuantityEntityRecord | null>;
+    sourceReadable?: Map<number, boolean>;
+    onMissingMember?: (id?: number, reason?: string) => void;
+    onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
+    onComplexInvalid?: () => void;
+}
+
+export const SOURCE_CHILD_BUDGET_FAILURE = 'Source complex quantity references exceed the read limit';
+
+/** Source complex child refs to ids; string `'#id'` tokens are never refs here. */
+export function sourceChildIds(refs: readonly unknown[]): number[] {
+    const ids: number[] = [];
+    for (const ref of refs) {
+        const id = strictRef(ref, false);
+        if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
+        ids.push(id);
+    }
+    return ids;
+}
+
+export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
+    let remaining = MAX_QUANTITY_REFERENCES;
+    return {
+        sourceGroups: new Map(), sourceReadable: new Map(), onMissingMember,
+        childRefs(refs) {
+            remaining -= refs.length;
+            if (remaining < 0) throw new MissingQuantityChild(SOURCE_CHILD_BUDGET_FAILURE);
+            return sourceChildIds(refs);
+        },
+    };
+}
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
+
+// Keep the shared zero fallback and record shape. Only material volumes need
+// to distinguish a missing measurement from a measured zero (#13363).
+export const missingMeasurements = new WeakSet<CollectedQuantity>();
 
 /** One extracted quantity, in the shape both call sites report. */
 export interface CollectedQuantity {
@@ -49,6 +97,11 @@ export interface CollectedQuantity {
 export interface QuantityLookupStore {
     entityIndex: { byId: { get(id: number): EntityRef | undefined } };
     deferredEntityIndex?: { get(id: number): EntityRef | undefined };
+}
+
+function sourceEntityRef(store: QuantityLookupStore, id: number): EntityRef | undefined {
+    // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
+    return store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
 }
 
 /**
@@ -88,23 +141,10 @@ const SIMPLE_QUANTITY_VALUE_SLOT = 3;
  * `quantity-extractor.ts` already does for a type it does not recognise, so all
  * three quantity readers now agree.
  *
- * **Its nested quantities are dropped with it, and that is a known gap with no
- * tracking issue behind it.** Not "tracked separately" — an earlier version of
- * this comment said so and nothing tracked it. The children are lost in every
- * case — #3254's fixture nests two `IfcQuantityArea` totalling 26 m² that read
- * back as nothing — and a set whose ONLY member is a complex quantity collects
- * nothing, so since #3261 {@link readQuantitySet} drops the whole
- * `IfcElementQuantity` rather than reporting an empty one.
- *
- * The gap is deliberate rather than overlooked. Flattening the children into
- * this list would feed new names to a dozen name-keyed consumers, and — via the
- * mutable property view that re-writes a touched `IfcElementQuantity` from these
- * records, and `step-property-sets.ts` which emits them as flat siblings — would
- * permanently destroy the complex structure on the next export. Surfacing them
- * safely needs a representation these records do not have: one that read-side
- * consumers can see and the write-back path provably skips. Until that exists,
- * under-reporting is the lesser harm, and this paragraph is the whole of what
- * anyone is doing about it.
+ * A read-only visitor may inspect complex members separately (for example,
+ * constituent widths). Their children must stay out of the flat result:
+ * property write-back would otherwise re-emit them as siblings and destroy
+ * the original grouping. A complex-only set still yields no flat rows.
  *
  * An entity of a type absent from {@link QUANTITY_TYPE_MAP} still reports as a
  * `Count`, keeping its value under a wrong label rather than vanishing. No
@@ -122,20 +162,49 @@ export function collectQuantitiesFromRefs(
     refs: unknown,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
+    { visitComplex, context, directChild = false }: {
+        context?: QuantityReadContext;
+        visitComplex?: (group: QuantityEntityRecord) => void;
+        directChild?: boolean;
+    } = {},
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
-    if (!Array.isArray(refs)) return quantities;
+    if (!Array.isArray(refs)) { context?.onMissingMember?.(); return quantities; }
 
     for (const qtyRef of refs) {
-        if (typeof qtyRef !== 'number') continue;
+        if (typeof qtyRef !== 'number') {
+            if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
+            context?.onMissingMember?.();
+            continue;
+        }
 
-        // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
-        const qtyEntityRef = store.entityIndex.byId.get(qtyRef) ?? store.deferredEntityIndex?.get(qtyRef);
+        const qtyEntityRef = sourceEntityRef(store, qtyRef);
+        // Related sets buffer visits before any child budget is charged. Decode
+        // each source group once, then validate or visit every occurrence through
+        // the same reader; plain flat reads and retries skip complex decoding.
+        if (!readEntity && !directChild && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
+            if (!visitComplex) continue;
+            let group = context?.sourceGroups?.get(qtyRef);
+            if (group === undefined) {
+                group = extractor.extractEntity(qtyEntityRef);
+                context?.sourceGroups?.set(qtyRef, group);
+            }
+            if (group) visitComplex(group);
+            else { context?.onComplexInvalid?.(); context?.onMissingMember?.(qtyRef); }
+            continue;
+        }
         const qtyEntity = readEntity ? readEntity(qtyRef) : qtyEntityRef ? extractor.extractEntity(qtyEntityRef) : null;
-        if (!qtyEntity) continue;
+        if (!qtyEntity) {
+            if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
+            context?.onMissingMember?.(qtyRef);
+            continue;
+        }
 
         const qtyTypeUpper = qtyEntity.type.toUpperCase();
-        if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) continue;
+        if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) {
+            visitComplex?.(qtyEntity);
+            continue;
+        }
 
         const qtyAttrs = qtyEntity.attributes || [];
         const qtyName = typeof qtyAttrs[0] === 'string' ? qtyAttrs[0] : '';
@@ -158,17 +227,10 @@ export function collectQuantitiesFromRefs(
             ? resolvedUnit : null;
         const rawValue = qtyAttrs[SIMPLE_QUANTITY_VALUE_SLOT];
 
-        // A measure the double range cannot hold is dropped with a diagnostic,
-        // not reported as `0`. `CollectedQuantity.value` is `number` and is
-        // consumed by callers that do arithmetic on it, so there is no
-        // in-band way to say "unrepresentable" — and `0` is the worst of the
-        // available lies, because a 0 m^3 volume reads as a measurement
-        // somebody took. An absent quantity is detectable; a zero one is not.
-        //
-        // This matches what the sibling path already does:
-        // `QuantityExtractor.extractQuantity` returns `null` and warns when
-        // slot 3 is not a number. That path and this one walk the same
-        // `Quantities` list, so they must agree.
+        // Out-of-range numbers are dropped with a diagnostic. For absent or
+        // nonnumeric values the flat API keeps a zero placeholder so the
+        // member remains editable. Readers that need a measured value must
+        // check missingMeasurements before treating that zero as real.
         //
         // The diagnostic is per occurrence, deliberately. Each line names a
         // different entity id and quantity name, so it is the list of what was
@@ -188,18 +250,21 @@ export function collectQuantitiesFromRefs(
                 `has a value outside the IEEE-754 double range (${String(rawValue)}); ` +
                 `dropping the quantity rather than reporting it as 0.`,
             );
+            // Keep a NaN sentinel for direct complex children so width visitors
+            // see the declared slot and refuse instead of falling back to type widths.
+            if (directChild) quantities.push({ name: qtyName, type: qtyType, value: Number.NaN });
             continue;
         }
 
-        const value = typeof rawValue === 'number' ? rawValue : 0;
-
-        quantities.push({
+        const quantity: CollectedQuantity = {
             name: qtyName,
             type: qtyType,
-            value,
+            value: typeof rawValue === 'number' ? rawValue : 0,
             ...(unit ? { explicitUnitSiScale: unit.resolved.siScale, explicitUnit: unit.resolved.symbol }
                 : unitRef !== null && unitRef !== undefined ? { explicitUnitUnresolved: true as const } : {}),
-        });
+        };
+        if (typeof rawValue !== 'number') missingMeasurements.add(quantity);
+        quantities.push(quantity);
     }
 
     return quantities;
@@ -257,10 +322,35 @@ export function readQuantitySet(
     store: QuantityLookupStore,
     extractor: EntityExtractor,
     qsetRef: EntityRef,
+    onComplex?: GroupReader,
+    context?: QuantityReadContext,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
-    if (!qsetEntity) return null;
-    return readQuantitySetRecord(store, extractor, qsetEntity);
+    if (!qsetEntity) {
+        if (context?.onIncompleteSet) context.onIncompleteSet({ setId: qsetRef.expressId, name: '' });
+        else context?.onMissingMember?.(qsetRef.expressId);
+        return null;
+    }
+    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
+}
+
+function checkSourceChildren(
+    store: QuantityLookupStore,
+    extractor: EntityExtractor,
+    refs: unknown[],
+    context?: QuantityReadContext,
+): void {
+    for (const ref of refs) {
+        const id = strictRef(ref, false);
+        if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
+        let readable = context?.sourceReadable?.get(id);
+        if (readable === undefined) {
+            const entityRef = sourceEntityRef(store, id);
+            readable = Boolean(entityRef && extractor.extractEntity(entityRef));
+            context?.sourceReadable?.set(id, readable);
+        }
+        if (!readable) throw new MissingQuantityChild('Source quantity child is unavailable');
+    }
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -270,6 +360,8 @@ export function readQuantitySetRecord(
     qsetEntity: QuantityEntityRecord,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
+    onComplex?: GroupReader,
+    context?: QuantityReadContext,
 ): CollectedQuantitySet | null {
     const qsetAttrs = qsetEntity.attributes || [];
     // Left empty rather than a fabricated `QuantitySet #<id>` when the source
@@ -278,62 +370,30 @@ export function readQuantitySetRecord(
     // the model had genuinely declared that name (#3530 census).
     const qsetName = typeof qsetAttrs[2] === 'string' ? qsetAttrs[2] : '';
     const qsetGlobalId = typeof qsetAttrs[0] === 'string' ? qsetAttrs[0] : undefined;
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit);
+    const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
+    // Related sets report missing members only after the merge chooses that set.
+    const report = context?.onIncompleteSet;
+    const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
+    // Receivers are idempotent per set, so repeated complex members need no guard.
+    const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
+        const [name, , refs, discrimination] = group.attributes || [];
+        if (typeof name !== 'string' || !Array.isArray(refs) || refs.length === 0) {
+            members?.onComplexInvalid?.();
+            members?.onMissingMember?.();
+            return;
+        }
+        onComplex(source, visit => {
+            const children = context ? context.childRefs(refs, group.expressId) : refs;
+            if (!visit) {
+                if (!readEntity) checkSourceChildren(store, extractor, children, context);
+                return;
+            }
+            // Stop at direct children even if the model contains cyclic groups.
+            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source, discrimination, group.expressId);
+        });
+    });
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };
-}
-
-/**
- * SI scale factor for a `Qto_` value, preferring its explicit `Unit` and then
- * resolving against the project's declared units.
- *
- * An `IfcQuantityLength`/`Area`/`Volume` is stored in the project's raw
- * author unit exactly like an `IfcPropertySingleValue` of the matching
- * measure type — the value is not pre-converted to SI by the exporter. A
- * consumer that hashes or otherwise compares `CollectedQuantity.value`
- * across two files (or against a base-SI literal) as-is therefore reads a
- * project's choice of length unit as a change in the design itself: the
- * same 2 m wall authored in millimetres carries the raw value `2000`
- * instead of `2`.
- *
- * `Weight` and `Time` scale by the project's `MASSUNIT`/`TIMEUNIT` (a value in
- * a tonne project is in tonnes); `1` for `Count`/`Number`.
- *
- * Area and Volume scale by the SQUARE and CUBE of the length factor (a
- * millimetre-authored 1 m² is stored as `1e6`, not `1e3`) — but only as a
- * FALLBACK: `IFC` lets a project declare an explicit `AREAUNIT`/`VOLUMEUNIT`
- * with no arithmetic relationship to `LENGTHUNIT`, so the file's own
- * declaration is preferred and the length-derived power is used only when
- * the project declares none. An explicit member `Unit` always wins; IFC uses
- * it specifically to let a quantity depart from its containing project's
- * assignment.
- */
-export function quantitySiScale(quantity: CollectedQuantity, units: ProjectUnits): number {
-    if (quantity.explicitUnitUnresolved) return Number.NaN;
-    if (quantity.explicitUnitSiScale !== undefined) return quantity.explicitUnitSiScale;
-
-    switch (quantity.type) {
-        case QuantityType.Length:
-            return units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-        case QuantityType.Area: {
-            const explicit = units.resolvedForUnitType('AREAUNIT')?.siScale;
-            if (explicit !== undefined) return explicit;
-            const length = units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-            return length ** 2;
-        }
-        case QuantityType.Volume: {
-            const explicit = units.resolvedForUnitType('VOLUMEUNIT')?.siScale;
-            if (explicit !== undefined) return explicit;
-            const length = units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-            return length ** 3;
-        }
-        // A conversion-based project unit (tonne, minute) scales the value too (#11469).
-        case QuantityType.Weight:
-            return units.unitForMeasure('IfcMassMeasure')?.siScale ?? 1;
-        case QuantityType.Time:
-            return units.unitForMeasure('IfcTimeMeasure')?.siScale ?? 1;
-        default:
-            return 1;
-    }
 }

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-test-wiring's scripts/ reference graph into scripts/lib/test-wiring-script-reach.mjs must keep blanking comments before reading references; a filename named in prose would otherwise confer reach on a gate nothing runs.",
+  "key": "scripts/lib/test-wiring-script-reach.mjs",
+  "mutation": "tests/evidence/cleanup-p04-test-wiring-script-reach/comment-mention-not-reach.oracle.patch",
+  "test": "scripts/check-test-wiring.test.mjs"
+}

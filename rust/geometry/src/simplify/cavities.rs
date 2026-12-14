@@ -18,30 +18,19 @@
 //! visible geometry. Only `indices` shrink; the vertex buffer is untouched
 //! (same contract as `Mesh::drop_thin_triangles`).
 
+mod components;
+
+use self::components::{identify, triangle_positions, Components, Shell, UNASSIGNED};
 use super::ray_parity::point_enclosed;
 use crate::mesh::Mesh;
-use crate::union_find::UnionFind;
-use rustc_hash::FxHashMap;
-
-/// Outer shells with more than this fraction of open (single-use) edges are
-/// considered non-watertight; ray parity against them is meaningless, so the
-/// whole pass becomes a no-op. Real closed shells sit at ~0; a missing facet
-/// or two stays under this, a genuinely open surface (sheet, ripped face)
-/// goes far above.
-const OUTER_OPEN_EDGE_RATIO_MAX: f64 = 0.05;
 
 /// A component whose area exceeds this fraction of the outer shell's area is
 /// never dropped — hidden detail is small by nature, and a "cavity" this
 /// large is more likely a mis-classified second body.
 const AREA_RATIO_MAX: f64 = 0.25;
 
-/// Bail out entirely above this many candidate components (pathological
-/// input; O(candidates x outer_tris) would blow up, and a mesh shattered
-/// into that many shells is not one this heuristic understands).
-const MAX_CANDIDATES: usize = 10_000;
-
 /// Hard budget on the parity workload in ray-triangle tests
-/// (sample points x 3 axis rays x outer-shell triangles). MAX_CANDIDATES
+/// (sample points x 3 axis rays x outer-shell triangles). A component limit
 /// alone does not bound the work — a dense outer shell multiplies every ray
 /// by its triangle count, and this pass runs synchronously on the wasm/UI
 /// thread. Above the budget the whole pass is a conservative no-op
@@ -64,172 +53,15 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
         return CavityStats::default();
     }
 
-    // -- Position-only weld map (same quantization contract as
-    // `mesh::weld_impl`, map only — no rebuilt buffers needed here).
-    let pos_scale = 1.0 / weld_eps.max(f32::MIN_POSITIVE);
-    let q = |v: f32| -> i64 { (v * pos_scale).round() as i64 };
-    let mut canonical: FxHashMap<[i64; 3], u32> = FxHashMap::default();
-    let mut weld: Vec<u32> = Vec::with_capacity(n_verts);
-    let mut n_welded: u32 = 0;
-    for i in 0..n_verts {
-        let key = [
-            q(mesh.positions[i * 3]),
-            q(mesh.positions[i * 3 + 1]),
-            q(mesh.positions[i * 3 + 2]),
-        ];
-        weld.push(*canonical.entry(key).or_insert_with(|| {
-            let id = n_welded;
-            n_welded += 1;
-            id
-        }));
-    }
-
-    // -- Connectivity over welded vertices.
-    let mut uf = UnionFind::new(n_welded as usize);
-    let welded_tri = |tri: &[u32]| -> Option<[u32; 3]> {
-        if (tri[0] as usize) >= n_verts
-            || (tri[1] as usize) >= n_verts
-            || (tri[2] as usize) >= n_verts
-        {
-            return None;
-        }
-        Some([
-            weld[tri[0] as usize],
-            weld[tri[1] as usize],
-            weld[tri[2] as usize],
-        ])
+    let Some(Components {
+        shells,
+        by_triangle,
+        outer,
+    }) = identify(mesh, weld_eps)
+    else {
+        return CavityStats::default();
     };
-    for tri in mesh.indices.chunks_exact(3) {
-        if let Some([a, b, c]) = welded_tri(tri) {
-            uf.union(a, b);
-            uf.union(b, c);
-        }
-    }
-
-    // -- Per-component accumulation (area, AABB, triangle count).
-    #[derive(Clone)]
-    struct Comp {
-        area: f64,
-        min: [f64; 3],
-        max: [f64; 3],
-        tris: u32,
-        edges: u64,
-        open_edges: u64,
-        /// The surface vertex realizing each AABB extreme (min x/y/z, then
-        /// max x/y/z) — enclosure sample points. The AABB CENTRE alone is not
-        /// enough: a component whose centre sits inside the outer solid can
-        /// still protrude through it (non-convex outers), and dropping it
-        /// would punch visible geometry away. Extremes are where a
-        /// protrusion pokes out.
-        ext: [[f64; 3]; 6],
-    }
-    let mut comp_of_root: FxHashMap<u32, usize> = FxHashMap::default();
-    let mut comps: Vec<Comp> = Vec::new();
-    // Component index per triangle (usize::MAX for invalid-index triangles,
-    // which are kept as-is — not this pass's business to drop them).
-    let mut comp_of_tri: Vec<usize> = Vec::with_capacity(n_tris);
-
-    let p = |i: u32| -> [f64; 3] {
-        let i = i as usize * 3;
-        [
-            mesh.positions[i] as f64,
-            mesh.positions[i + 1] as f64,
-            mesh.positions[i + 2] as f64,
-        ]
-    };
-
-    for tri in mesh.indices.chunks_exact(3) {
-        let Some([wa, _, _]) = welded_tri(tri) else {
-            comp_of_tri.push(usize::MAX);
-            continue;
-        };
-        let root = uf.find(wa);
-        let next = comps.len();
-        let ci = *comp_of_root.entry(root).or_insert(next);
-        if ci == comps.len() {
-            comps.push(Comp {
-                area: 0.0,
-                min: [f64::INFINITY; 3],
-                max: [f64::NEG_INFINITY; 3],
-                tris: 0,
-                edges: 0,
-                open_edges: 0,
-                ext: [[0.0; 3]; 6],
-            });
-        }
-        let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let cr = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        let comp = &mut comps[ci];
-        comp.area += 0.5 * (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
-        comp.tris += 1;
-        for vert in [a, b, c] {
-            for k in 0..3 {
-                if vert[k] < comp.min[k] {
-                    comp.min[k] = vert[k];
-                    comp.ext[k] = vert;
-                }
-                if vert[k] > comp.max[k] {
-                    comp.max[k] = vert[k];
-                    comp.ext[3 + k] = vert;
-                }
-            }
-        }
-        comp_of_tri.push(ci);
-    }
-
-    if comps.len() < 2 {
-        return CavityStats::default();
-    }
-    if comps.len() - 1 > MAX_CANDIDATES {
-        return CavityStats::default();
-    }
-
-    // -- Edge usage on the welded topology (open edge = used once), for the
-    // outer shell's watertightness gate.
-    let mut edge_use: FxHashMap<u64, u32> = FxHashMap::default();
-    for tri in mesh.indices.chunks_exact(3) {
-        let Some([wa, wb, wc]) = welded_tri(tri) else {
-            continue;
-        };
-        for (x, y) in [(wa, wb), (wb, wc), (wc, wa)] {
-            if x == y {
-                continue; // welded-degenerate edge carries no adjacency info
-            }
-            let key = ((x.min(y) as u64) << 32) | (x.max(y) as u64);
-            *edge_use.entry(key).or_insert(0) += 1;
-        }
-    }
-    for (&key, &count) in &edge_use {
-        let root = uf.find((key >> 32) as u32);
-        if let Some(&ci) = comp_of_root.get(&root) {
-            comps[ci].edges += 1;
-            if count == 1 {
-                comps[ci].open_edges += 1;
-            }
-        }
-    }
-
-    // -- Outer shell = largest total area; must be believably watertight.
-    let outer = comps
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| a.area.total_cmp(&b.area))
-        .map(|(i, _)| i)
-        .unwrap();
-    let outer_comp = comps[outer].clone();
-    if !(outer_comp.area > 0.0) || outer_comp.edges == 0 {
-        return CavityStats::default();
-    }
-    if outer_comp.open_edges as f64 / outer_comp.edges as f64 > OUTER_OPEN_EDGE_RATIO_MAX {
-        return CavityStats::default();
-    }
-
+    let outer_comp = &shells[outer];
     let diag = ((outer_comp.max[0] - outer_comp.min[0]).powi(2)
         + (outer_comp.max[1] - outer_comp.min[1]).powi(2)
         + (outer_comp.max[2] - outer_comp.min[2]).powi(2))
@@ -242,43 +74,20 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
     let outer_tris: Vec<[[f64; 3]; 3]> = mesh
         .indices
         .chunks_exact(3)
-        .zip(comp_of_tri.iter())
+        .zip(&by_triangle)
         .filter(|(_, &ci)| ci == outer)
-        .map(|(tri, _)| [p(tri[0]), p(tri[1]), p(tri[2])])
+        .map(|(tri, _)| triangle_positions(mesh, tri))
         .collect();
 
-    // -- Classify candidates. Phase 1: cheap AABB/area filters, collecting
-    // the enclosure sample points (AABB centre + the six extreme surface
-    // vertices) per surviving candidate.
-    let aabb_pad = 1e-9 * diag; // noise-only: outside the outer AABB => not enclosed
-    let mut candidates: Vec<(usize, Vec<[f64; 3]>)> = Vec::new();
-    for (ci, comp) in comps.iter().enumerate() {
-        if ci == outer || comp.tris == 0 {
+    let aabb_pad = 1e-9 * diag;
+    let mut candidates = Vec::new();
+    for (ci, shell) in shells.iter().enumerate() {
+        if ci == outer {
             continue;
         }
-        let inside_aabb = (0..3).all(|k| {
-            comp.min[k] >= outer_comp.min[k] - aabb_pad
-                && comp.max[k] <= outer_comp.max[k] + aabb_pad
-        });
-        if !inside_aabb {
-            continue;
+        if let Some(points) = enclosure_samples(shell, outer_comp, aabb_pad) {
+            candidates.push((ci, points));
         }
-        if comp.area > AREA_RATIO_MAX * outer_comp.area {
-            continue;
-        }
-        let center = [
-            0.5 * (comp.min[0] + comp.max[0]),
-            0.5 * (comp.min[1] + comp.max[1]),
-            0.5 * (comp.min[2] + comp.max[2]),
-        ];
-        let mut points: Vec<[f64; 3]> = Vec::with_capacity(7);
-        points.push(center);
-        for e in comp.ext {
-            if !points.contains(&e) {
-                points.push(e);
-            }
-        }
-        candidates.push((ci, points));
     }
 
     // Workload budget: sample points x 3 rays x outer triangles. Over budget
@@ -292,10 +101,9 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
         return CavityStats::default();
     }
 
-    // Phase 2: parity vote. Drop a component only when EVERY sample point is
-    // enclosed — one point outside the outer solid means the component
-    // protrudes (or grazes), and visible geometry must never be dropped.
-    let mut drop: Vec<bool> = vec![false; comps.len()];
+    // A single outside sample may mark a visible protrusion. Require every
+    // sample to lie inside the outer shell before removing a component.
+    let mut drop: Vec<bool> = vec![false; shells.len()];
     let mut components_dropped = 0u32;
     for (ci, points) in candidates {
         if points
@@ -313,8 +121,8 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
     // -- Apply: index subset, vertex buffer untouched.
     let mut kept: Vec<u32> = Vec::with_capacity(mesh.indices.len());
     let mut triangles_dropped = 0u32;
-    for (tri, &ci) in mesh.indices.chunks_exact(3).zip(comp_of_tri.iter()) {
-        if ci != usize::MAX && drop[ci] {
+    for (tri, &ci) in mesh.indices.chunks_exact(3).zip(&by_triangle) {
+        if ci != UNASSIGNED && drop[ci] {
             triangles_dropped += 1;
         } else {
             kept.extend_from_slice(tri);
@@ -324,5 +132,67 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
     CavityStats {
         components_dropped,
         triangles_dropped,
+    }
+}
+
+/// A small component inside the outer bounds still needs a parity vote at
+/// its centre and at each distinct surface extreme.
+fn enclosure_samples(comp: &Shell, outer_comp: &Shell, aabb_pad: f64) -> Option<Vec<[f64; 3]>> {
+    let inside_aabb = (0..3).all(|k| {
+        comp.min[k] >= outer_comp.min[k] - aabb_pad && comp.max[k] <= outer_comp.max[k] + aabb_pad
+    });
+    if !inside_aabb {
+        return None;
+    }
+    if comp.area > AREA_RATIO_MAX * outer_comp.area {
+        return None;
+    }
+    let center = [
+        0.5 * (comp.min[0] + comp.max[0]),
+        0.5 * (comp.min[1] + comp.max[1]),
+        0.5 * (comp.min[2] + comp.max[2]),
+    ];
+    let mut points: Vec<[f64; 3]> = Vec::with_capacity(7);
+    points.push(center);
+    for e in comp.extremes {
+        if !points.contains(&e) {
+            points.push(e);
+        }
+    }
+    Some(points)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simplify::boxify::box_from_corners;
+
+    #[test]
+    fn cavity_filter_preserves_unassigned_triangles_and_multiply_used_edges_13373() {
+        // The outer shell occurs between two cavities. A repeated bottom
+        // triangle gives three edges a third use. None is a boundary edge.
+        let cube = |lo, hi| box_from_corners(&Mesh::new(), [lo; 3], [hi; 3]);
+        let mut mesh = cube(1.0, 2.0);
+        let inner_indices = mesh.indices.len();
+        let outer_vertex = (mesh.positions.len() / 3) as u32;
+        let mut outer = cube(0.0, 10.0);
+        outer.indices.extend_from_within(..3);
+        // Counting the collapsed edge would put 1 of 19 edges on the
+        // boundary, just over the 5% limit for accepting the outer shell.
+        outer.indices.extend_from_slice(&[0, 0, 1]);
+        mesh.merge(&outer);
+        // The first edge bridges the cavity and the outer shell. The invalid
+        // third index must prevent that union while preserving the triangle.
+        mesh.indices.extend_from_slice(&[0, outer_vertex, u32::MAX]);
+        let expected = mesh.indices[inner_indices..].to_vec();
+        mesh.merge(&cube(7.0, 8.0));
+        let positions = mesh.positions.clone();
+
+        let stats = drop_enclosed_cavities(&mut mesh, 1e-6);
+
+        assert_eq!(stats.components_dropped, 2);
+        assert_eq!(stats.triangles_dropped, 24);
+        assert_eq!(mesh.indices, expected);
+        assert_eq!(mesh.positions, positions);
     }
 }

@@ -73,3 +73,16 @@ fn issue_7779_cartesian_trim_sense_and_parameter_fallback_survive() {
         [Point3::new(1., 2., 0.), Point3::new(3., 2., 0.)]
     );
 }
+
+#[test]
+fn standalone_ellipse_preserves_placement_and_unequal_radii_13373() {
+    let source = "#1=IFCCARTESIANPOINT((3.,4.,5.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCELLIPSE(#2,4.,2.);";
+    let points = sample(source, 3).unwrap();
+    assert!(points.len() > 3);
+    assert_eq!(points[0], Point3::new(7., 4., 5.));
+    assert!(points.iter().any(|p| (p.y - 6.).abs() < 1e-12));
+    for p in points {
+        let r2 = ((p.x - 3.) / 4.).powi(2) + ((p.y - 4.) / 2.).powi(2);
+        assert!((r2 - 1.).abs() < 1e-12 && p.z == 5.);
+    }
+}

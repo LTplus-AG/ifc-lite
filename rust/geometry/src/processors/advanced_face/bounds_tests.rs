@@ -62,3 +62,74 @@ fn a_touch_is_no_crossing_whichever_way_the_outer_edge_runs_issue_9945() {
     assert!(segments_cross(&p(5., -1.), &p(7., 3.), &p(0., 0.), &p(10., 0.)));
     assert!(segments_cross(&p(5., -1.), &p(7., 3.), &p(10., 0.), &p(0., 0.)));
 }
+
+// #13373. The first edge runs backwards around a translated quarter ellipse.
+// The bound reverses the complete loop again, including its straight sides.
+const SECTOR: &str = "
+#1=IFCCARTESIANPOINT((3.,4.,5.));
+#2=IFCCARTESIANPOINT((7.,4.,5.));
+#3=IFCCARTESIANPOINT((3.,6.,5.));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCELLIPSE(#4,4.,2.);
+#6=IFCVERTEXPOINT(#1);
+#7=IFCVERTEXPOINT(#2);
+#8=IFCVERTEXPOINT(#3);
+#9=IFCEDGECURVE(#7,#8,#5,.T.);
+#10=IFCEDGE(#7,#6);
+#11=IFCEDGE(#6,#8);
+#12=IFCORIENTEDEDGE(*,*,#9,.F.);
+#13=IFCORIENTEDEDGE(*,*,#10,.T.);
+#14=IFCORIENTEDEDGE(*,*,#11,.T.);
+#15=IFCEDGELOOP((#12,#13,#14));
+#16=IFCFACEOUTERBOUND(#15,.F.);
+#17=IFCFACE((#16));";
+
+fn sector_bounds(source: &str) -> Result<Vec<(bool, Vec<Point3<f64>>)>> {
+    let mut decoder = EntityDecoder::new(source);
+    let face = decoder.decode_by_id(17)?;
+    read_bounds(&face, &mut decoder, TessellationQuality::Medium)
+}
+
+#[test]
+fn reversed_ellipse_sector_keeps_both_axes_and_corner_order_13373() {
+    let bounds = sector_bounds(SECTOR).unwrap();
+    let [(true, points)] = bounds.as_slice() else { panic!("expected one outer bound") };
+    assert!(points.len() > 3);
+    assert_eq!(points[0], Point3::new(3., 4., 5.));
+    assert_eq!(points[1], Point3::new(7., 4., 5.));
+    assert_eq!(points.last(), Some(&Point3::new(3., 6., 5.)));
+    for pair in points[1..].windows(2) {
+        assert!(pair[0].x > pair[1].x && pair[0].y < pair[1].y);
+        let p = pair[1];
+        let r2 = ((p.x - 3.) / 4.).powi(2) + ((p.y - 4.) / 2.).powi(2);
+        assert!((r2 - 1.).abs() < 1e-12 && p.z == 5.);
+    }
+}
+
+#[test]
+fn broken_loop_members_refuse_the_face_without_skipping_an_edge_13373() {
+    for (original, malformed) in [
+        ("(#16)", "(#16,$)"),
+        ("#16=IFCFACEOUTERBOUND(#15,.F.)", "#16=IFCPOLYLINE((#2,#3))"),
+        ("(#12,#13,#14)", "(#12,$,#14)"),
+        ("(#12,#13,#14)", "(#12,#2,#14)"),
+        ("*,*,#9,.F.", "*,*,#1,.F."),
+        ("#7,#8,#5", "#2,#8,#5"),
+        ("#7,#8,#5", "#7,#8,#999"),
+        ("#5=IFCELLIPSE(#4,4.,2.)", "#5=IFCCOMPOSITECURVE((#2),.F.)"),
+    ] {
+        take_face_refused();
+        assert!(sector_bounds(&SECTOR.replace(original, malformed)).is_err(), "{malformed}");
+        assert_eq!(take_face_refused(), [IfcType::IfcFace], "{malformed}");
+    }
+}
+
+// #13373. An unrelated record can still resolve to a readable loop. Keep
+// the existing unclassified-bound behavior even with debug assertions on.
+#[test]
+fn unexpected_bound_type_with_a_resolvable_loop_honors_orientation_13373() {
+    let expected = sector_bounds(&SECTOR.replace("IFCFACEOUTERBOUND", "IFCFACEBOUND")).unwrap();
+    let actual = sector_bounds(&SECTOR.replace("IFCFACEOUTERBOUND", "IFCLINE")).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual[0].1[0], Point3::new(3., 4., 5.));
+}

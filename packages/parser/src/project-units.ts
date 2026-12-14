@@ -2,22 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Canonical resolution of a file's declared units for DISPLAY.
- *
- * This is the TypeScript mirror of the Rust source of truth in
- * `rust/core/src/project_units/`. Where {@link extractLengthUnitScale} resolves
- * only the LENGTH scale needed for geometry, this resolves the whole
- * `IfcUnitAssignment` into per-unit-type display symbols + SI scale factors,
- * covering `IfcSIUnit` (with prefixes), `IfcDerivedUnit` (composed, e.g. `m³/s`),
- * `IfcConversionBasedUnit` (°, ft, ...) and `IfcMonetaryUnit`, and maps a
- * property's IFC measure value type onto the unit it is shown in (issue #1573).
- *
- * The two implementations are pinned to the shared parity vectors in
- * `rust/core/tests/fixtures/unit_symbol_vectors.json`
- * (`packages/parser/src/project-units.parity.test.ts`), so they cannot drift.
- */
-
+// Display units mirror rust/core/src/project_units/. Both use unit_symbol_vectors.json.
 import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
@@ -152,6 +137,12 @@ function walkDeclaredUnit(extractor: EntityExtractor, entityIndex: EntityByIdInd
   }
 }
 
+// Unit records whose UnitType is attribute 1. Anything else falls through to the strict walk.
+const TYPED_UNITS = new Set(['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT']);
+
+const cleanEnum = (v: unknown): string | null =>
+  typeof v === 'string' ? v.replace(/\./g, '').trim().toUpperCase() : null;
+
 function resolveDeclaredUnit(
   extractor: EntityExtractor,
   entityIndex: EntityByIdIndexLike,
@@ -166,10 +157,10 @@ function resolveDeclaredUnit(
   const entity = readEntity ? readEntity(ref) : entRef ? extractor.extractEntity(entRef) : null;
   if (!entity) return null;
   const attrs = entity.attributes ?? [];
-  const cleanEnum = (v: unknown): string | null =>
-    typeof v === 'string' ? v.replace(/\./g, '').trim().toUpperCase() : null;
-
   switch (entity.type.toUpperCase()) {
+    case 'IFCCONTEXTDEPENDENTUNIT':
+      // Declared without an SI conversion. An omitted unit alone can inherit the default.
+      return { unitType: cleanEnum(attrs[1]), resolved: null, monetary: false };
     case 'IFCSIUNIT': {
       // [1]=UnitType, [2]=Prefix, [3]=Name
       const unitType = cleanEnum(attrs[1]);
@@ -317,6 +308,8 @@ export function extractProjectUnits(
   entityIndex: EntityIndexLike,
   projectId?: number,
   readEntity?: UnitEntityReader,
+  /** Native reads only: skip declared units outside these unit types. */
+  types?: ReadonlySet<string>,
 ): ProjectUnits {
   if (readEntity) {
     const point = readEntity;
@@ -375,8 +368,17 @@ export function extractProjectUnits(
       if (readEntity) throw new ProjectUnitReadError('Native project unit assignment member is unreadable');
       continue;
     }
-    const walk = newUnitWalk(!readEntity);
-    const walked = walkDeclaredUnit(extractor, entityIndex, unitRef, readEntity, walk);
+    let reader = readEntity;
+    if (readEntity && types) {
+      const point = readEntity;
+      const unit = point(unitRef);
+      const type = unit?.type.toUpperCase();
+      const kind = type && TYPED_UNITS.has(type) ? cleanEnum(unit?.attributes[1]) : null;
+      if (type === 'IFCMONETARYUNIT' || (kind && !types.has(kind))) continue;
+      reader = id => id === unitRef ? unit : point(id);
+    }
+    const walk = newUnitWalk(!reader);
+    const walked = walkDeclaredUnit(extractor, entityIndex, unitRef, reader, walk);
     // A refused walk keeps the unit declared, unresolved, never a partial scale (#7547).
     const entry = walked && walk.refused ? { ...walked, resolved: null } : walked;
     if (readEntity && (!entry?.resolved || !Number.isFinite(entry.resolved.siScale) || entry.resolved.siScale <= 0)) {

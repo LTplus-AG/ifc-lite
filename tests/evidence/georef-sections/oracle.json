@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/properties/georef-sections.tsx",
+  "why": "coordinateOperationTypeLabel must distinguish IfcRigidOperation from IfcMapConversion in the expanded Coordinate Operation section",
+  "mutation": "tests/evidence/georef-sections/always-map-conversion-type.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/properties/GeoreferencingPanel.sections.test.tsx"
+}

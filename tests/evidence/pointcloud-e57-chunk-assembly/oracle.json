@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Reset firstKept to 0 in selectStride so global multi-scan stride phase alignment fails e57-source.test.ts (#13375).",
+  "key": "packages/pointcloud/src/streaming/e57-chunk-assembly.ts",
+  "mutation": "tests/evidence/pointcloud-e57-chunk-assembly/stride-phase.oracle.patch",
+  "test": "packages/pointcloud/src/streaming/e57-source.test.ts"
+}

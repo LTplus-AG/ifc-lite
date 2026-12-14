@@ -9,7 +9,9 @@
  * views) to keep that file under the module-size budget.
  */
 
+import { useState } from 'react';
 import { Plus, Play, FileSpreadsheet, Trash2, Download, Pencil, Copy, Table2 } from 'lucide-react';
+import { toast } from '@/components/ui/toast';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -30,6 +32,7 @@ interface ListLibraryProps {
   onEdit: (def: ListDefinition) => void;
   onDuplicate: (def: ListDefinition) => void;
   onDelete: (id: string) => void;
+  onWorkbook: (lists: ListDefinition[]) => Promise<void>;
   onExport: (def: ListDefinition) => void;
 }
 
@@ -40,12 +43,27 @@ export function ListLibrary({
   hasData,
   onExecute,
   onCreateNew,
+  onWorkbook,
   onEdit,
   onDuplicate,
   onDelete,
   onExport,
 }: ListLibraryProps) {
   const { t } = useTranslation();
+  const [order, setOrder] = useState<string[] | null>(null);
+  const [writing, setWriting] = useState(false);
+  const selected = order?.filter(id => definitions.some(def => def.id === id)) ?? [];
+  const saveWorkbook = async () => {
+    setWriting(true);
+    try {
+      await onWorkbook(selected.map(id => definitions.find(def => def.id === id)!));
+      setOrder(null);
+    } catch (error) {
+      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setWriting(false);
+    }
+  };
   const rowProps = { activeListId, executing, hasData, onExecute, onDuplicate };
   // New list and Import live in the panel header (#8802); the library is the
   // saved lists beside the templates, side by side once the dock is wide.
@@ -70,8 +88,32 @@ export function ListLibrary({
               />
             ) : (
               <div className="px-3 py-2">
-                <h3 className={SECTION_LABEL}>{t('lists.library.savedLists')}</h3>
-                {definitions.map(def => (
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <h3 className={SECTION_LABEL}>{t('lists.library.savedLists')}</h3>
+                  {!order && <Button size="sm" variant="outline" disabled={!hasData || executing} onClick={() => setOrder([])}>
+                    <FileSpreadsheet className="h-3.5 w-3.5" />{t('lists.library.workbook')}
+                  </Button>}
+                </div>
+                {order ? (
+                  <div className="space-y-1 py-1">
+                    <p className="text-xs text-muted-foreground">{t('lists.library.sheetOrder')}</p>
+                    {definitions.map(def => {
+                      const index = selected.indexOf(def.id);
+                      return <Button type="button" variant="toggle" size="sm" key={def.id} aria-pressed={index >= 0} disabled={writing}
+                        className="w-full justify-start gap-2 px-1"
+                        onClick={() => setOrder(index >= 0 ? selected.filter(id => id !== def.id) : [...selected, def.id])}>
+                        <span className="min-w-5 rounded border text-center tabular-nums">{index >= 0 ? index + 1 : '–'}</span>
+                        <span className="truncate" title={def.name}>{def.name}</span>
+                      </Button>;
+                    })}
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      <Button size="sm" disabled={!hasData || !selected.length || writing} onClick={() => void saveWorkbook()}>
+                        {writing ? t('common.exporting') : t('lists.library.downloadWorkbook', { count: selected.length })}
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={writing} onClick={() => setOrder(null)}>{t('common.cancel')}</Button>
+                    </div>
+                  </div>
+                ) : definitions.map(def => (
                   <ListItem key={def.id} definition={def} {...rowProps} onEdit={onEdit} onDelete={onDelete} onExport={onExport} />
                 ))}
               </div>

@@ -31,7 +31,7 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
       nodes: [{ __typename: 'LabeledEvent', label: { name: 'queue' }, actor: { login: 'louistrue' } }],
     },
     files: { pageInfo: { hasNextPage: false }, nodes: [{ path: 'packages/x/src/a.ts' }] },
-    reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: true }] },
+    reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: 'a' }, nodes: [{ id: 'a', isResolved: true }] },
     commits: { nodes: [{ commit: { oid: head, message: 'feat: x' } }] },
     head: {
       nodes: [

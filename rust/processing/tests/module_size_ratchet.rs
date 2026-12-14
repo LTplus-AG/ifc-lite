@@ -57,11 +57,9 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 /// explicitly NOT guaranteed stable across Rust releases - a toolchain bump
 /// would rewrite the digest and fail CI for no reason.
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
-    ("apps/server", 4104424009168246343),
-    ("rust/core", 12047162731621104476),
+    ("rust/core", 5822652486558099667),
     ("rust/export", 10001806295860525734),
-    ("rust/geometry", 7911239158067931),
-    ("rust/processing", 17280176202079189016),
+    ("rust/geometry", 7754761934997782777),
     ("rust/wasm-bindings", 2938203718511825757),
 ];
 

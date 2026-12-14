@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Inverting dx > dy to dx < dy in applyShiftConstraint snaps along the minor axis instead of the dominant axis, failing annotation2DSnap.test.ts (#13379).",
+  "key": "apps/viewer/src/hooks/annotation2DSnap.ts",
+  "mutation": "tests/evidence/viewer-hooks-annotation2d-snap/shift-constraint-minor-axis.oracle.patch",
+  "test": "apps/viewer/src/hooks/annotation2DSnap.test.ts"
+}

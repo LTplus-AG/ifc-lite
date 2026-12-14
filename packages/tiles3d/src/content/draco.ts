@@ -91,11 +91,6 @@ export function defaultDracoLoader(moduleOptions: Record<string, unknown> = {}):
   };
 }
 
-/** True when the shared default decoder load has failed and is cached as failed. */
-export function dracoDecoderLoadFailed(): boolean {
-  return shared?.failed === true;
-}
-
 export interface DecodedDraco {
   indices: Uint32Array;
   pointCount: number;

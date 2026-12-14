@@ -1,0 +1,12 @@
+diff --git a/packages/provenance/src/dag-spec.ts b/packages/provenance/src/dag-spec.ts
+--- a/packages/provenance/src/dag-spec.ts
++++ b/packages/provenance/src/dag-spec.ts
+@@ -76,7 +76,7 @@ export function storeSpec(spec: AnyNodeSpec): StoredContent {
+         : { resolved: { kind: 'layer', payload: spec.payload } };
+     case 'element':
+       return isComposite(spec)
+-        ? { buildResolved: () => ({ kind: 'element', payload: { key: '', ifcType: '', components: [] } }) }
++        ? { buildResolved: (ch) => ({ kind: 'element', payload: spec.buildPayload(ch) }) }
+         : { resolved: { kind: 'element', payload: spec.payload } };
+     default: {
+       const exhaustive: never = spec;

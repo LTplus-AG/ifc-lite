@@ -101,8 +101,8 @@ export type DiffEntry =
     })
   | (FacetContext & {
       kind: 'facet.relationChanged';
-      old: { relation: PartOfRelation; rawRelation?: string };
-      new: { relation: PartOfRelation; rawRelation?: string };
+      old: { relation: PartOfRelation; rawRelation?: string; anyRelation?: true };
+      new: { relation: PartOfRelation; rawRelation?: string; anyRelation?: true };
     })
   | (FacetContext & {
       /** The facet's `@uri` (requirement property, classification and material facets). */

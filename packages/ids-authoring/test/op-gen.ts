@@ -114,7 +114,7 @@ export function randomOp(rng: Rng, doc: StudioDocument, newId: () => string): St
   const all = facets(doc);
   const spec = specs.length ? pick(rng, specs) : undefined;
   const f = all.length ? pick(rng, all) : undefined;
-  switch (int(rng, 45)) {
+  switch (int(rng, 47)) {
     case 0:
       return { kind: 'doc.setInfo', opId, payload: { field: pick(rng, ['title', 'author', 'purpose'] as InfoField[]), value: pick(rng, WORDS) } };
     case 21:
@@ -288,6 +288,20 @@ export function randomOp(rng: Rng, doc: StudioDocument, newId: () => string): St
       if (!entries.length) return undefined;
       const [nodeId, list] = pick(rng, entries);
       return { kind: 'meta.unsuppress', opId, payload: { nodeId, rule: pick(rng, list).rule } };
+    }
+    case 45: {
+      // Provenance may sit on any node, as suppressions may.
+      const nodeId = pick(rng, allNodeIds(doc));
+      const length = doc.meta.provenance[nodeId]?.length ?? 0;
+      const index = rng() < 0.5 ? int(rng, length + 1) : undefined;
+      const entry = { by: 'import' as const, format: pick(rng, ['yaml', 'csv'] as const), ...(rng() < 0.5 ? { ref: 'doors.yaml' } : {}), at: '2026-12-13T00:00:00Z', opId };
+      return { kind: 'meta.provenance.add', opId, payload: { nodeId, entry, ...(index === undefined ? {} : { index }) } };
+    }
+    case 46: {
+      const entries = Object.entries(doc.meta.provenance).filter(([, l]) => l.length > 0);
+      if (!entries.length) return undefined;
+      const [nodeId, list] = pick(rng, entries);
+      return { kind: 'meta.provenance.remove', opId, payload: { nodeId, index: int(rng, list.length) } };
     }
     case 43: {
       const t = f?.facet.type;

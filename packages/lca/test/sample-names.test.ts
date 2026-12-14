@@ -48,8 +48,8 @@ describe('sample material names (#13669)', () => {
     expect(await assigned('Granite sand')).toBe('03.013');
     // Whole words only.
     for (const name of ['Natural stoneware tiles', 'Granitersatz', 'Graniteware']) expect(await assigned(name), name).toBeUndefined();
-    // Stoneware is no natural stone: the brick key alone decides, as on main.
-    expect(await assigned('Natural stoneware brick')).toBe('02.001');
+    // Stoneware is no natural stone, graniteware no granite: the brick key alone decides, as on main.
+    for (const name of ['Natural stoneware brick', 'Graniteware brick']) expect(await assigned(name), name).toBe('02.001');
   });
 
   it('ranks the product a word names over its family: MDF, not Brettschichtholz', async () => {

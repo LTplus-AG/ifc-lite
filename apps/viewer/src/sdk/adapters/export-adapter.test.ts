@@ -972,19 +972,33 @@ it('#11247 returns STEP synchronously from a standalone adapter without preparat
   }
 });
 
-for (const scheduleIsEdited of [false, true]) {
-  test(`schedule ids ignore declaration text in strings and comments (#13370, edited=${scheduleIsEdited})`, () => {
-    const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first
+test('schedule ids ignore declaration text in strings and comments (#13370, edited=false)', () => {
+  const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first
 #999/**/=IFCOWNERHISTORY($);
 last');
 /* comment ;
 #998=IFCOWNERHISTORY($);
 */
 #10=/**/IFCOWNERHISTORY`);
-    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
-    assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
-  });
-}
+  const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+  assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  // On edited exports, a newline followed by `#N=TYPE(` inside a literal hits the accepted false refusal.
+  assert.throws(
+    () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('2', 'IFCTEXT'),
+  );
+});
+
+test('schedule ids ignore non-boundary declaration text in strings and comments (#13370, edited=true)', () => {
+  const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first #999/**/=IFCOWNERHISTORY($);
+last');
+/* comment ;
+#998=IFCOWNERHISTORY($);
+*/
+#10=/**/IFCOWNERHISTORY`);
+  const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+  assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+});
 
 for (const head of ['#77/**/=', '#77=/**/']) {
   test(`deleting the schedule removes ${head}IFCTASK and its relation (#13370)`, () => {
@@ -2261,5 +2275,130 @@ test('stripScheduleEntities uppercases raw keyword type labels consistently (#13
       malformedRecordRefusal('2', typeLabel),
       `${label}: reports #2 (${typeLabel})`,
     );
+  }
+});
+
+test('stripScheduleEntities refuses literals spanning a line-break record boundary while allowing benign multi-line strings (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const boundaryCases = [
+    {
+      label: 'LF boundary before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$)\n#6=IFCTASK(',',');",
+    },
+    {
+      label: 'CR boundary before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$)\r#6=IFCTASK(',',');",
+    },
+    {
+      label: 'CRLF boundary before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$)\r\n#6=IFCTASK(',',');",
+    },
+    {
+      label: 'LF boundary with STEP trivia around head',
+      snippet: "#5=IFCWALL('5'',$)\n /* c */ #6 /* id */ = /* t */ IFCTASK /* p */ (',',');",
+    },
+    {
+      label: 'LF boundary before complex instance',
+      snippet: "#5=IFCWALL('5'',$)\n#6=(IFCA(',','));",
+    },
+    {
+      label: 'LF boundary before non-ASCII keyword',
+      snippet: "#5=IFCWALL('5'',$)\n#6=ÄWALL(',',');",
+    },
+    {
+      label: 'well-formed literal matching line-break boundary triggers accepted false refusal',
+      snippet: "#5=IFCWALL('w',#10,'note\n#6=IFCWALL(',$,$,$,$,$,$);",
+    },
+  ];
+  for (const { label, snippet } of boundaryCases) {
+    const source = makeMinimalStep(snippet);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL'),
+        `${label}: edited export must refuse`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  }
+
+  // Odd 5th quote stops early in stepDeclarations before boundary checking, whereas the 6-quote
+  // #6=IFCTASK(',','); cases above reach hasLiteralRecordBoundary directly.
+  const oddQuoteMinimal = makeMinimalStep("#5=IFCWALL('5'',$)\n#6=IFCTASK(',');");
+  for (const schedule of [makeGeneratedSchedule(), null] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(oddQuoteMinimal, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unterminated string literal/,
+      'minimal file with odd quote after line-break IFCTASK still refuses on edited export',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(oddQuoteMinimal, null, STUB_STORE, { scheduleIsEdited: false }),
+    oddQuoteMinimal,
+    'minimal odd-quote file stays untouched when unedited',
+  );
+
+  const headerNewline = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4''))",
+    "#1=IFCTASK(',',');",
+    'ENDSEC;',
+    'DATA;',
+    '#10=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);',
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  const headerOffset = headerNewline.indexOf("FILE_SCHEMA(('IFC4''))");
+  const headerRefusal = new RegExp(
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${headerOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+  for (const schedule of [makeGeneratedSchedule(), null] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(headerNewline, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      headerRefusal,
+      'unmatched HEADER statement spanning line-break record boundary refuses when edited',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(headerNewline, null, STUB_STORE, { scheduleIsEdited: false }),
+    headerNewline,
+    'unmatched HEADER line-break boundary stays untouched when unedited',
+  );
+
+  const benignMultilineLines = [
+    "#11=IFCWALL('w',#10,'line 1\nline 2',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'line 1\r\n#5=old\r#abc=IFCWALL(1)\n#5 note\n#5=IFCWALL',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'line 1\n/* comment */\n#5=old',$,$,$,$,$,$);",
+  ];
+  for (const wallLine of benignMultilineLines) {
+    const source = SAMPLE_STEP
+      .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", wallLine)
+      .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(wallLine), `benign multi-line literal survives edited export: ${JSON.stringify(wallLine)}`);
+      assert.ok(!out.includes('#20=IFCTASK'), `benign multi-line literal still strips #20=IFCTASK: ${JSON.stringify(wallLine)}`);
+    }
   }
 });

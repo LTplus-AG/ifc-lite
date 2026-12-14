@@ -39,7 +39,7 @@ export { scheduleSourceIds };
  *      `,`, or wrapped `''` continuation modulo trivia) or unclean close,
  *      early stop on an unterminated string literal or unclosed comment,
  *      malformed unmatched/HEADER statement, or string literal spanning a
- *      record boundary (`; #id = TYPE(` or `(`).
+ *      record boundary (`;`, CR, or LF followed by `#id = TYPE(` or `(`).
  *   2. Drop records whose ID is in that set or whose sometimes-schedule type
  *      (`IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelAssignsToControl`)
  *      references one. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
@@ -115,8 +115,8 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
 }
 
 /**
- * True when a string literal's interior `text[start..end)` contains `;`
- * followed (modulo STEP trivia) by `#digits`, `=`, and `(` or `KEYWORD (`.
+ * True when a string literal's interior `text[start..end)` contains `;`, CR,
+ * or LF followed (modulo STEP trivia) by `#digits`, `=`, and `(` or `KEYWORD (`.
  */
 function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   let nextCloser = -1;
@@ -142,7 +142,9 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
   };
 
   for (let p = start; p < end; p++) {
-    if (text.charCodeAt(p) !== 0x3b /* ; */) continue;
+    const code = text.charCodeAt(p);
+    if (code !== 0x3b /* ; */ && code !== 0x0d && code !== 0x0a) continue;
+    while (p + 1 < end && isStepSpaceCode(text.charCodeAt(p + 1))) p++;
     let q = skipTriviaToEnd(p + 1);
     if (q < 0 || q >= end || text.charCodeAt(q) !== 0x23 /* # */) continue;
     const digitsStart = ++q;
@@ -165,7 +167,7 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
  * True when `text[start..end)` contains an apostrophe outside a valid
  * literal-start position (after `(`, `,`, or a wrapped `''` continuation
  * across a line break, modulo STEP trivia), a literal that does not close
- * cleanly, a literal spanning a `; #digits = TYPE (` record boundary, or an
+ * cleanly, a literal spanning a `;`/line-break `#digits = TYPE (` record boundary, or an
  * unclosed block comment (fail closed).
  */
 export function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
@@ -202,9 +204,9 @@ export function hasMalformedApostrophe(text: string, start: number, end: number)
  * apostrophe position/close, early stop on an unterminated literal or
  * unclosed comment, malformed unmatched/HEADER statements, or a literal
  * spanning a record boundary. Accepted false refusal: a well-formed literal
- * whose text itself looks like a record boundary (`;` then `#N=` then a
- * type and `(`, or `(` for a complex instance) is refused, because it
- * cannot be told apart from a swallowed record without guessing.
+ * whose text itself looks like a record boundary (`;` or a line break then
+ * `#N=` then a type and `(`, or `(` for a complex instance) is refused,
+ * because it cannot be told apart from a swallowed record without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];

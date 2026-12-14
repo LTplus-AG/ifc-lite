@@ -95,7 +95,8 @@ mint, as before, and `POST /collab/release` answers `409`.
 
 Room tokens never authorize the server-wide layer registry. When
 `COLLAB_TOKEN_SECRET` and `COLLAB_LAYER_REGISTRY` are both set, `/api/v1/…`
-therefore returns `401`. An embedded deployment that needs registry access must
+therefore returns `401`, and the startup log shows `registry: fs (locked)`
+with a warning. An embedded deployment that needs registry access must
 spread its `accessControl.serverOptions` first, then provide `authorizeRegistry`
 backed by a separate trusted project-membership credential;
 relaxing a room token's room binding would expose every registry object to

@@ -163,13 +163,15 @@ export function cleaning(name: string): Cleaned {
  */
 export function lexicalName(name: string): string {
   const cleaned = cleanMaterialName(name);
-  const flat = folded(cleaned);
+  // A negated look is none: `Natursteinplatte ohne Dekor` is the stone.
+  const flat = folded(cleaned).replace(/(?<!\p{L})(?:ohne|without|sans)[^\p{L}]+\p{L}+/gu, ' ');
   return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
 }
 
-/** Whether `name` qualifies binder `word` as one of `entryNames` does (`colle UF` of KBOB's MDF, not a bare `MDF colle`). */
+/** Whether `name` qualifies binder `word`, every time, as one of `entryNames` does (`colle UF` of KBOB's MDF, not a bare `MDF colle`). */
 export function qualifiedAlike(name: string, word: string, entryNames: readonly string[]): boolean {
-  const next = new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+(\\p{L}+)`, 'u').exec(folded(name))?.[1];
-  const alike = new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+${next}(?!\\p{L})`, 'u');
-  return next !== undefined && entryNames.some((n) => alike.test(folded(n)));
+  const uses = [...folded(name).matchAll(new RegExp(`(?<!\\p{L})${word}(?!\\p{L})(?:[^\\p{L}]+(\\p{L}+))?`, 'gu'))];
+  const alike = (next: string | undefined) => next !== undefined &&
+    entryNames.some((n) => new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+${next}(?!\\p{L})`, 'u').test(folded(n)));
+  return uses.length > 0 && uses.every((u) => alike(u[1]));
 }

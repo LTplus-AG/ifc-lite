@@ -10,7 +10,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { matchMaterials, parseDataset, type Matcher } from '../src/index.js';
+import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
+import { lexicalName } from '../src/clean.js';
+import { isBinder } from '../src/decide.js';
 import { readJson } from './helpers.js';
 import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
@@ -43,7 +45,7 @@ describe('sample material names (#13669, #13691)', () => {
   it('lets a unit key decide only when no other word names another material', async () => {
     // A second material, or a qualifier KBOB has as a product (`white`, `Platte`).
     // A word the entry only contains counts too (`sand` and `Kalk` in Kalksandstein).
-    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
+    const undecided = ['Sandlime blocks Platte', 'Sand lime brick weiss', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
     expect(await assigned(undecided)).toEqual(all(undecided, null));
     // A word that names the entry itself (`Stein`) leaves it decided.
     const decided = ['Sandlime blocks Stein', 'Sand lime brick wall'];
@@ -97,8 +99,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Sandlime blocks colle', 'Granit dalle crépi', 'Kalksandstein colle', 'Backstein crépi', 'MDF colle', 'colle pour MDF', 'MDF colle U', 'Sand lime brick joint compound', 'Sand lime masonry Steinwolle', 'Sand lime masonry Sand', 'Pierre naturelle',
     ];
     expect(await assigned(binders)).toEqual(all(binders, null));
-    // A qualifier that names nothing keeps the masonry; one that names the entry itself, or only resembles one (`weiss`), too.
-    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Sand lime brick weiss', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk'];
+    // A qualifier that names nothing keeps the masonry; one that names the entry itself, too.
+    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
   });
 
@@ -112,10 +114,37 @@ describe('sample material names (#13669, #13691)', () => {
       'Vinyl floor granite', 'Laminate flooring granite', 'granite worktop laminate', 'Laminate worktop granite', 'Granitoptik Fliesen',
       'Granitplatte Dekor', 'Granitarbeitsplatte Dekor', 'Natursteinplatte Dekor', 'Granitplatte Feinsteinzeugbelag', 'Granitplatten Hochglanzdekorfolie',
     ];
-    const picks = await assigned(looks);
-    expect(looks.filter((n) => picks[n] === '11.015' || picks[n] === '21.007')).toEqual([]);
-    // Read without the stone, as main reads it.
-    expect(picks['Kunstharz Arbeitsplatte Granit']).toEqual((await assigned(['Kunstharz Arbeitsplatte']))['Kunstharz Arbeitsplatte']);
+    expect(await assigned(looks)).toEqual(all(looks, null));
+    // Ranked without the stone, as main ranks it, but never assigned (Astra on 1e9915bcbf).
+    const top = async (name: string) => (await lexicalMatcher.match({ name }, dataset, 1))[0]?.code;
+    expect(await top('Kunstharz Arbeitsplatte Granit')).toBe(await top('Kunstharz Arbeitsplatte'));
+  });
+
+  it('reads every look word and treatment as no stone, unless negated (Astra and Opus on 1e9915bcbf)', async () => {
+    const words = [
+      'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'laminate', 'vinyl', 'ceramic', 'céramique', 'keramik', 'steinzeug',
+      'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamine', 'komposit', 'composite', 'quarz', 'quartz', 'engineered',
+      'mineralwerkstoff', 'acryl', 'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
+      'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofuge', 'imperméabilisant', 'Silikonfuge', 'Fugenfüller',
+    ];
+    const names = [...words.map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
+    expect(await assigned(names)).toEqual(all(names, null));
+    expect(await assigned(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'])).toEqual(
+      all(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'], '11.015'),
+    );
+    expect(await assigned(['Kalksandstein mörtellos'])).toEqual({ 'Kalksandstein mörtellos': '02.002' });
+    // Each word on its own, since a name like `Granite tiles faux` is also vetoed by `faux` naming Faux plafond.
+    for (const w of words.slice(0, 27)) expect(lexicalName(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
+    const binders = [
+      'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
+      'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofuge', 'impermeabilisant',
+      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugen',
+    ];
+    expect(binders.filter((w) => !isBinder(w))).toEqual([]);
+    expect(['mortarboard', 'rendering', 'moertelfrei', 'fugenlose'].filter(isBinder)).toEqual([]);
+    // A second material that scores as a compound does is another material too.
+    const competing = ['Sand lime masonry Kunstharz', 'Sand lime masonry Steinzeug', 'Sand lime brick Kunstharz', 'Sand lime brick Porenbeton'];
+    expect(await assigned(competing)).toEqual(all(competing, null));
   });
 
   it('never vetoes another matcher\'s pick (Astra and Opus on 92d046a3af)', async () => {

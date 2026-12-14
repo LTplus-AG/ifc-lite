@@ -11,11 +11,12 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, lexicalName, qualifiedAlike } from './clean.js';
+import { cleanMaterialName, lexicalName } from './clean.js';
+import { isFamilyKey, undecided } from './decide.js';
 import { hintedGroups } from './hints.js';
-import { expandSynonyms, headedBy, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
+import { expandSynonyms, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, BINDER_STEMS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY } from './synonyms.js';
+import { ABBREVIATIONS, NO_ENTRY_FAMILY, PHRASE_FAMILY } from './synonyms.js';
 import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -116,53 +117,17 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
   return false;
 }
 
-/** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
-const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)(?:e|en|er|es|em)?$/.test(t));
-
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 
-/** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
-const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
-
-/** The entry one word names with a synonym's confidence or better; memoised, since the same qualifiers recur. */
+/** The entry one word names with a compound's confidence or better (`Kunstharz`, `Komposit`); memoised, since the same qualifiers recur. */
 function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined {
   let byWord = outrightByWord.get(dataset);
   if (!byWord) outrightByWord.set(dataset, (byWord = new Map()));
   if (!byWord.has(word)) {
     const [best] = lexicalMatch({ name: word }, dataset, 1);
-    byWord.set(word, best && best.score >= WEIGHTS.synonym ? best : undefined);
+    byWord.set(word, best && best.score >= WEIGHTS.compound ? best : undefined);
   }
   return byWord.get(word);
-}
-
-/**
- * Whether the name leaves its best entry undecided. A unit entry (KBOB's
- * masonry, or what a unit or stone key names) beside a binder may mean the
- * mortar (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A decisive key
- * decides only when the rest of the name names no other material outright
- * (not `Sand lime brick Steinwolle`, `MDF Sand` or `Sandlime blocks Platte`).
- */
-function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
-  const words = tokens(name);
-  const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
-  // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
-  const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
-  if (unit && words.some((w) => isBinder(w) && !qualifiedAlike(name, w, [e.material.name.de, e.material.name.fr]))) return true;
-  if (units.length === 0) return false;
-  // The words the unit keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
-  const unitWords = units.flatMap((c) => c.words);
-  const rest = words.filter((w) => {
-    const at = unitWords.indexOf(w);
-    if (at >= 0) unitWords.splice(at, 1);
-    return at < 0;
-  });
-  const families = units.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
-  // A word of the key's family is no other material either (`holz` beside MDF).
-  const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families));
-  // Nor is the head of the entry's own compound (`Platte` of Faserplatte, `Stein` of Kalksandstein), but `sand` there is.
-  const other = rest.filter((w) => !ofFamily(w) && !e.nameTokens.some((t) => headedBy(t, w)));
-  // Each word on its own, scoring as a synonym would or better: `plate` only resembles `plat` (Flachglas, verre plat).
-  return other.some((w) => { const n = outright(w, dataset); return n !== undefined && n.score >= minScore && n.code !== e.material.code; });
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -391,7 +356,7 @@ export async function matchMaterials(
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName)) &&
-      (matcher !== lexicalMatcher || !undecided(lexicalName(m.materialName), top, dataset, minScore))
+      (matcher !== lexicalMatcher || !undecided(m.materialName, top, (w) => outright(w, dataset), minScore))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

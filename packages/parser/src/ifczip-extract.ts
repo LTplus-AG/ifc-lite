@@ -8,7 +8,7 @@
  * eager bundle of every app that imports the parser.
  */
 
-import type JSZip from 'jszip';
+import JSZip from 'jszip';
 import type { IfcZipContents } from './ifczip.js';
 import { declaredUncompressedSize, maxProducibleSize, validateZipStructure } from './zip-structure.js';
 
@@ -43,13 +43,6 @@ function isModelEntry(name: string): boolean {
 /** Largest entry JSZip can extract (its size field is read as signed int32). */
 const MAX_JSZIP_ENTRY_BYTES = 0x7fffffff;
 
-/** Extract the single model entry's bytes. */
-export async function extractModel(buffer: ArrayBuffer, maxUncompressedBytes: number): Promise<ArrayBuffer> {
-  const { entry, limit } = await openZipModelEntry(buffer, maxUncompressedBytes);
-  const bytes = await extractEntryWithLimit(entry, limit);
-  return bytes.buffer as ArrayBuffer;
-}
-
 /** Sibling raster-image entries `IfcImageTexture.URLReference` can point at. */
 const IMAGE_ENTRY_RE = /\.(png|jpe?g)$/i;
 
@@ -70,6 +63,13 @@ const MAX_IMAGE_BYTES = 256 * 1024 * 1024;
  */
 const MAX_TOTAL_IMAGE_BYTES = 512 * 1024 * 1024;
 const MAX_IMAGE_ENTRIES = 256;
+
+/** Extract the single model entry's bytes. */
+export async function extractModel(buffer: ArrayBuffer, maxUncompressedBytes: number): Promise<ArrayBuffer> {
+  const { entry, limit } = await openZipModelEntry(buffer, maxUncompressedBytes);
+  const bytes = await extractEntryWithLimit(entry, limit);
+  return bytes.buffer as ArrayBuffer;
+}
 
 /** Extract the model entry and its sibling raster images. */
 export async function extractModelWithResources(
@@ -210,7 +210,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
 }
 
 /** Open the archive, locate the SINGLE model entry, and run the zip-bomb
- *  guard. Shared by `unwrapIfcZipWithLimit` / `unwrapIfcZipWithResources`. */
+ *  guard. Shared by `extractModel` / `extractModelWithResources`. */
 async function openZipModelEntry(
   buffer: ArrayBuffer,
   maxUncompressedBytes: number,
@@ -227,7 +227,6 @@ async function openZipModelEntry(
   // (the browser streaming path) hand us a SharedArrayBuffer-backed view for
   // large files, which JSZip doesn't declare support for but a Uint8Array
   // over it reads identically to one over a plain ArrayBuffer.
-  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(new Uint8Array(buffer));
   const candidates = Object.values(zip.files).filter(
     (entry) => !entry.dir && isModelEntry(entry.name),

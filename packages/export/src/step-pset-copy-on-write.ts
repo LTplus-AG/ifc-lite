@@ -345,7 +345,7 @@ export function editedSourceMemberUnits(
   for (const { id, name, record, reusable, removed } of members) {
     if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (!mutation || (mutation.deleteAll && !mutation.renamedFrom)) continue;
+    if (mutation?.operation !== 'SET' || (mutation.deleteAll && !mutation.renamedFrom)) continue;
     if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4

@@ -5,10 +5,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
-import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 import { refuseUnwritableMembers, type LiveMember } from './step-pset-live-members.js';
 import { editedSourceMemberUnits } from './step-pset-copy-on-write.js';
+import { editedSourceEnumerations } from './step-property-set-enumerations.js';
+import { generatePropertySetEntities } from './step-property-set-generators.js';
+import type { PropertySetContext } from './step-property-set-readers.js';
+import { createSourceRefReader } from './source-ref-bounds.js';
+import { getEffectiveEntityIndex } from './effective-index.js';
 
 const fixture = `ISO-10303-21;
 HEADER;
@@ -2661,4 +2666,129 @@ it('requires renamedDestinations guard in collection so phantom unmodified sourc
 
   expect(write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(store, view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});
+
+const r12UnitTheftExtra = [
+  "#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),#2);",
+  "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
+  "#14=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(30.),#3);",
+].join('\n');
+
+const r12GeneratorContext = (store: IfcDataStore, view: MutablePropertyView, entityExtractor: EntityExtractor | null = null): PropertySetContext => {
+  let nextId = 100;
+  return {
+    dataStore: store,
+    entityExtractor,
+    mutationView: view,
+    isReadableSourceRef: createSourceRefReader(store.source),
+    allocateExpressId: () => nextId++,
+    ownerHistory: { fallbackRef: null, byEntity: new Map() },
+    applySourceLineMutations: (_id, text) => ({ text, attributed: false, retyped: false, positional: false, unreadable: false }),
+  };
+};
+
+it('does not let pass-through DELETE populate metadata or shift unit/member occurrence counters (#13362 Neon r12 R12-1)', async () => {
+  // 1. End-to-end repro (created unitless Width before reused #14, and reversed order #14 before created unitless Width).
+  for (const order of ['created-first', 'reused-first'] as const) {
+    const { store, view, write } = await setup(r12UnitTheftExtra);
+    new StoreEditor(store, view);
+    view.setOnDemandExtractor((id, v) => extractPropertiesOnDemand(store, id, v));
+    const psetP = view.createEntity('IfcPropertySet', ['1ddddddddddddddddddddd', null, 'P', 'Set P', ['#9', '#12']]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['1eeeeeeeeeeeeeeeeeeeee', null, null, null, ['#1'], `#${psetP}`]);
+    view.renameProperty([1], path('P', 'Width'), path('Q', 'OldWidth'));
+    const createdWidth = view.createEntity('IfcPropertySingleValue', ['Width', null, { typed: { type: 'IFCREAL', value: 20 } }, null]).expressId;
+    const refs = order === 'created-first'
+      ? ['#9', `#${createdWidth}`, '#14']
+      : ['#9', '#14', `#${createdWidth}`];
+    view.setPositionalAttribute(psetP, 4, refs);
+
+    const out = write();
+    const delta = writeDelta(store, view);
+    for (const [mode, step] of [['full', out], ['delta', delta]] as const) {
+      expect(step, `${order} (${mode}) created unitless`).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(20\.?0*\),\$\);/);
+      expect(step, `${order} (${mode}) no unit theft`).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(20\.?0*\),#3\)/);
+      expect(step, `${order} (${mode}) no flattened #14`).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(30\.?0*\),\$\)/);
+      expect(step, `${order} (${mode}) P references #14`).toMatch(/IFCPROPERTYSET\([^;]*'P',[^;]*\([^)]*#14[^)]*\)\);/);
+      expect(step, `${order} (${mode}) Q.OldWidth keeps #2`).toMatch(/IFCPROPERTYSINGLEVALUE\('OldWidth',\$,IFCLENGTHMEASURE\(35\.?0*\),#2\);/);
+    }
+    expect(out, `${order} (full) preserves #14`).toContain("#14=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(30.),#3);");
+  }
+
+  // 2. Direct unit checks for editedSourceMemberUnits, editedSourceEnumerations, and generatePropertySetEntities.
+  const { store, view } = await setup(r12UnitTheftExtra);
+  const extractor = new EntityExtractor(store.source);
+  const width14Record = extractor.extractEntity(store.entityIndex.byId.get(14)!)!;
+  const enum6Record = extractor.extractEntity(store.entityIndex.byId.get(6)!)!;
+  const passThroughDeleteView = new Proxy(view, {
+    get(target, key) {
+      if (key === 'getPropertyMutation') {
+        return () => ({ operation: 'DELETE' as const, renameRemoval: 'member' as const, removedId: 99 });
+      }
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  const directUnits = editedSourceMemberUnits(passThroughDeleteView, 1, 'P', [
+    { id: 14, name: 'Width', record: width14Record },
+  ]);
+  expect(directUnits.size).toBe(0);
+
+  const directEnums = editedSourceEnumerations(
+    r12GeneratorContext(store, passThroughDeleteView, extractor),
+    passThroughDeleteView,
+    1,
+    'A',
+    [{ id: 6, name: 'Status', record: enum6Record }],
+  );
+  expect(directEnums.size).toBe(0);
+
+  const effective = getEffectiveEntityIndex(store, view, true);
+  const canRef = (id: number) => id === 14 || id === 3;
+  const fresh = () => '0000000000000000000000';
+
+  const nullFirstOut = generatePropertySetEntities(
+    r12GeneratorContext(store, view),
+    1,
+    [{
+      name: 'P',
+      globalId: '',
+      properties: [
+        { name: 'Width', value: 20, type: PropertyValueType.Real },
+        { name: 'Width', value: 30, type: PropertyValueType.Real, dataType: 'IfcLengthMeasure' },
+      ],
+    }],
+    () => true,
+    effective,
+    undefined,
+    fresh,
+    new Map([['P', new Map([['Width', [null, { id: 14, name: 'Width' }]]])]]),
+    canRef,
+    new Map([['P', new Map([['Width', [null, 3]]])]]),
+  ).lines.join('\n');
+  expect(nullFirstOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCREAL(20.),$);");
+  expect(nullFirstOut).not.toContain('#3)');
+  expect(nullFirstOut).toMatch(/IFCPROPERTYSET\([^;]*'P',[^;]*\(#\d+,#14\)\);/);
+
+  const reusedFirstOut = generatePropertySetEntities(
+    r12GeneratorContext(store, view),
+    1,
+    [{
+      name: 'P',
+      globalId: '',
+      properties: [
+        { name: 'Width', value: 30, type: PropertyValueType.Real, dataType: 'IfcLengthMeasure' },
+        { name: 'Width', value: 20, type: PropertyValueType.Real },
+      ],
+    }],
+    () => true,
+    effective,
+    undefined,
+    fresh,
+    new Map([['P', new Map([['Width', [{ id: 14, name: 'Width' }, null]]])]]),
+    canRef,
+    new Map([['P', new Map([['Width', [null, 3]]])]]),
+  ).lines.join('\n');
+  expect(reusedFirstOut).toMatch(/IFCPROPERTYSET\([^;]*'P',[^;]*\(#14,#\d+\)\);/);
+  expect(reusedFirstOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCREAL(20.),#3);");
 });

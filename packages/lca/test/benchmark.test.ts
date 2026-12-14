@@ -295,7 +295,7 @@ describe('lexical matcher benchmark', () => {
     expect(bench.dataset).toBe(kbob.version);
   });
 
-  it('scores with one worker when asked for none (#13356)', async () => {
+  it('scores with at least one worker and at most one per case (#13356)', async () => {
     for (const concurrency of [0, Infinity]) expect((await scoreBenchmark(lexicalMatcher, kbob, bench.cases.slice(0, 2), concurrency)).n).toBe(2);
   });
 

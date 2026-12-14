@@ -84,6 +84,10 @@ describe('modelMatcher', () => {
     await matcher.match({ name: 'Xyzzy' }, ds, 30);
     expect(calls[0].messages[0]).toMatch(/Rank at most 5 entries\.$/);
     expect(calls[1].messages[0]).toMatch(/Rank at most 15 entries\.$/);
+    // Enforced too, when the model ranks more than asked.
+    const listing = (n: number) => rank(...Array.from({ length: n }, (_, i) => [i + 1, 1 - i / 100] as [number, number]));
+    const eager = modelMatcher({ model: 'm', budget: budget(), transport: stub((codes) => listing(codes.length)) });
+    expect(await eager.match({ name: 'Xyzzy' }, ds, 30)).toHaveLength(15);
   });
 
   it('keeps a hint the negations emptied empty, not the whole edition', async () => {
@@ -92,6 +96,10 @@ describe('modelMatcher', () => {
     const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) });
     expect(await matcher.match({ name: 'Xyzzy ohne Stahlprofil ohne Titanzinkblech', ifcType: 'IfcRailing' }, ds, 5)).toEqual([]);
     expect(calls).toHaveLength(0);
+    // A dataset with nothing under the hinted groups still reaches the model.
+    const unhinted = { ...ds, materials: ds.materials.filter((m) => !m.code.startsWith('06.')) };
+    await matcher.match({ name: 'Xyzzy', ifcType: 'IfcRailing' }, unhinted, 5);
+    expect(listed(calls[0])).toEqual(unhinted.materials.map((m) => m.code));
   });
 
   it('spends no request for topK 0 and rejects a negative topK', async () => {

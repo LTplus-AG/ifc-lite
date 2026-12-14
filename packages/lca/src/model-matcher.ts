@@ -109,8 +109,10 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
   // or in the whole edition.
   const left = admissible(query.name, dataset);
   const inHinted = hintedGroups(query.ifcType);
-  // A hint the negations emptied stays empty: not the whole edition.
-  const widened = inHinted ? left.filter((m) => inHinted(m.code)) : left;
+  // A hint the negations emptied stays empty, not the whole edition; a
+  // dataset with nothing under the hinted groups widens to all it has.
+  const hintCovers = inHinted !== undefined && dataset.materials.some((m) => inHinted(m.code));
+  const widened = hintCovers ? left.filter((m) => inHinted(m.code)) : left;
   const codes = new Set(first.map((m) => m.code));
   return [...first, ...widened.filter((m) => !codes.has(m.code))];
 }
@@ -175,7 +177,7 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
       );
       switch (outcome.kind) {
         case 'completed':
-          return parseRanking(outcome.text, candidates, query.name).slice(0, topK);
+          return parseRanking(outcome.text, candidates, query.name).slice(0, Math.min(topK, SHORTLIST));
         case 'cancelled':
           // Surface the caller's own reason, as `matchMaterials` does for its batch.
           signal?.throwIfAborted();

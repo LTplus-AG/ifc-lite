@@ -10,19 +10,41 @@ import { readStepSlots } from './step-argument-parser.js';
 import { currentSetLine } from './step-native-set-record.js';
 import { escapeStepString } from './step-serialization.js';
 
+/**
+ * Destination set name for member/metadata reuse and unwritable validation:
+ * a set's deleted state blocks reuse only when the set maps to itself (delete
+ * then recreate under the same name), never when it is a whole-set rename source.
+ */
+export function memberReuseDestination(
+  view: MutablePropertyView,
+  entityId: number,
+  destination: (name: string) => string | undefined,
+): (name: string) => string | undefined {
+  return (name) => {
+    const target = destination(name);
+    return target === name && view.isPropertySetDeleted?.(entityId, name) === true ? undefined : target;
+  };
+}
+
 /** Resolve native members by id. Extractors without ids retain path-based lookup.
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
 ) {
-  const deletedSet = (name: string) => view.isPropertySetDeleted?.(entityId, name) === true;
   const renamedSets = new Map<string, string>();
+  for (const set of sets) {
+    if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
+  }
+  // A native namesake deleted before A -> B still needs detaching,
+  // but cannot supply B's identity, description, members or validation errors.
+  const destinations = new Set(renamedSets.values());
+  const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
+  const memberDestination = memberReuseDestination(view, entityId, destination);
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
   const indexed = new Map<string, Map<string | number, LiveMember>>();
   for (const set of sets) {
-    if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
     const edits = new Map<string, LiveMember>();
     for (const prop of set.properties) {
       const origin = view.getPropertyMutation(entityId, set.name, prop.name)?.renamedFrom;
@@ -55,16 +77,12 @@ export function collectRenameSources(
       members.set(prop.name, [{ id: source.id, name: source.name }]);
     }
     if (edits.size) {
-      const sourceName = set.renamedFrom ?? (deletedSet(set.name) ? undefined : set.name);
-      const base = metadata.get(set.name) ?? (sourceName ? live.get(sourceName) ?? [] : []);
+      const sourceName = set.renamedFrom ?? set.name;
+      const base = metadata.get(set.name) ?? (memberDestination(sourceName) === set.name ? live.get(sourceName) ?? [] : []);
       metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
     }
   }
-  // A native namesake deleted before A -> B still needs detaching,
-  // but cannot supply B's identity, description, members or validation errors.
-  const destinations = new Set(renamedSets.values());
-  const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
-  return { destination, moved, reused, metadata };
+  return { destination, memberDestination, moved, reused, metadata };
 }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */

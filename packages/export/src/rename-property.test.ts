@@ -1571,3 +1571,33 @@ it('does not refuse unwritable edits on an id-less member natively renamed and h
   control.view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
   expect(control.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
+
+it('whole-set rename P -> R keeps unit-carrying member and refuses unwritable native edit on P (#13362 code review round 21 finding 2)', async () => {
+  const singleValueSet = [
+    "#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),#3);",
+    "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9));",
+    "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  ].join('\n');
+
+  // 1a. Unwritable HasProperties edit on renamed set P (#10) must refuse export even though P is in deletedPsets.
+  const unwritableSet = await setup(singleValueSet);
+  unwritableSet.view.setPositionalAttribute(10, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+  unwritableSet.view.renameProperty([1], path('P'), path('R'));
+  expect.soft(unwritableSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 1b. Unwritable member Name edit on #9 in renamed set P (moved is empty) must refuse export.
+  const unwritableMember = await setup(singleValueSet);
+  unwritableMember.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  unwritableMember.view.renameProperty([1], path('P'), path('R'));
+  expect.soft(unwritableMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 2. Unit-carrying member on P -> R hitting metadata fallback (delete + recreate R.Width loses renamedFrom) keeps source unit #3 and untouched #6.
+  const unitPreserved = await setup();
+  unitPreserved.view.renameProperty([1], path('A'), path('R'));
+  unitPreserved.view.deleteProperty(1, 'R', 'Width');
+  unitPreserved.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+  const out = unitPreserved.write();
+  expect.soft(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\)/);
+  expect.soft(out).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'R','Original description'");
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
+});

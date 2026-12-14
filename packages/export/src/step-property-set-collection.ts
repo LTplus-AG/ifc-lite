@@ -18,7 +18,7 @@ import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodif
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
-import { collectRenameSources } from './step-renamed-members.js';
+import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 
@@ -185,8 +185,8 @@ export function collectPropertyAndQuantitySetMutations(
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live) : undefined;
-    const deletedSet = (name: string) => mutationView.isPropertySetDeleted?.(entityId, name) === true;
     const destination = renames?.destination ?? ((name: string) => name);
+    const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination);
     const sourceMembers = new Map<string, Map<string, Array<SourceMember | null>>>(Array.from(renames?.reused ?? [], ([k, v]) => [k, new Map(v)]));
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
@@ -197,7 +197,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
-        if (!deletedSet(sourceName)) {
+        if (memberDestination(sourceName) === psetName) {
           const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, live.get(sourceName) ?? []);
           for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
           sourceMembers.set(psetName, untouched);
@@ -213,13 +213,13 @@ export function collectPropertyAndQuantitySetMutations(
     for (const set of relevantPsets) {
       const source = set.renamedFrom ?? set.name;
       const members = renames?.metadata.get(set.name)
-        ?? (replaces.get(set.name) !== null && destination(source) === set.name && !deletedSet(source) ? live.get(source) : undefined);
+        ?? (replaces.get(set.name) !== null && memberDestination(source) === set.name ? live.get(source) : undefined);
       if (!members) continue;
       sourceEnums.set(set.name, editedSourceEnumerations(ctx, mutationView, entityId, set.name, members));
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
     refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
-      pass.willBeEmitted(entityId), options.deltaOnly === true, name => (deletedSet(name) ? undefined : destination(name)), renames?.moved);
+      pass.willBeEmitted(entityId), options.deltaOnly === true, memberDestination, renames?.moved);
     if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
   }
 

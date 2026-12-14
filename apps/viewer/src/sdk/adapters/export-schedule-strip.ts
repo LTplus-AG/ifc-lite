@@ -171,8 +171,8 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * or no-DATA header statement whose literal holds `/*` or `#` is treated as
  * data, since the parser's record scanner does not track quotes there.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
- * followed by any type token (lead `[A-Za-z]`, `!` or non-ASCII, read up to
- * `(`, space or a comment, as the parser's record-head check accepts,
+ * followed by a type token (core's record-head lead `[A-Za-z]`, `!` or
+ * non-ASCII, read as `scanTypeTokenEnd` does,
  * including prose like `'Room #3 = Kitchen (north)'`) and `(` (or `#N=(` for a
  * complex instance) is refused, because it cannot be told apart from a swallowed
  * record without guessing.

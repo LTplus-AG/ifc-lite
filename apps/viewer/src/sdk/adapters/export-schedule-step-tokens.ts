@@ -109,8 +109,9 @@ function createCommentCloserFinder(body: string): (search: number) => number {
 }
 
 /**
- * True when `text[start..end)` contains `#digits = (` or `#digits = token (` modulo STEP trivia, where the
- * token has a `[A-Za-z]`, `!` or non-ASCII lead and reads to `(`, space or a comment, as core's record-head check does.
+ * True when `text[start..end)` contains `#digits = (` or `#digits = token (` modulo STEP trivia. The token
+ * takes core's record-head lead (`[A-Za-z]`, `!` or non-ASCII) and reads as `scanTypeTokenEnd` does. Core needs
+ * only the lead; requiring `(` is an accepted false pass for paren-free prose.
  */
 export function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   if (end - start < 4) return false;

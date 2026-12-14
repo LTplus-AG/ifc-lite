@@ -75,8 +75,9 @@ export interface FlowHost {
   readonly grants?: readonly Capability[];
   /**
    * Effective network capabilities. Headless entry points populate this only
-   * after intersecting graph requests with independent invocation/host grants;
-   * the viewer supplies its separately accepted grants. `HttpRequest` and
+   * after every graph request is covered by an independent invocation/host
+   * grant. The viewer still uses the graph's declared capabilities: it has no
+   * environment secrets and its fetch is CORS-bound. `HttpRequest` and
    * `bim.network.fetch` always check the actual destination against this list,
    * independently of the general node gate above.
    */

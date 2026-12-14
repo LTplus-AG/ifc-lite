@@ -88,7 +88,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import type { ToolContext } from '../context.js';
 import { EDIT_NETWORK, FLOW_RUN, READ_ONLY } from './annotations.js';
-import { authorizedExternalCapabilities } from './flow-authorization.js';
+import { authorizedExternalCapabilities, configuredFlowGrants } from './flow-authorization.js';
 
 const flowInputSchema = {
   flow: { description: 'Inline flow document (the parsed *.flow.json object). Provide this or flow_path.' },
@@ -150,7 +150,10 @@ const describeFlow: Tool = {
     // validating clean and producing nothing at run time.
     const diagnostics = validateFlowWiring(doc, registry);
     const io = describeFlowIO(doc, registry);
-    const availability = checkAvailability(doc, registry, mcpFlowFeatures());
+    // Grants are bound to the graph plus Player inputs; describe_flow has no
+    // inputs, so it reports what a run_flow without inputs would see.
+    const { grants } = configuredFlowGrants(doc, {}, registry, ctx);
+    const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
     const ok = diagnostics.length === 0 && unavailable.length === 0;
     return okResult(

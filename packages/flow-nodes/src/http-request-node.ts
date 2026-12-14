@@ -10,10 +10,10 @@
  * in exactly one implementation.
  *
  * The host allow-list check runs against `ctx.host.networkGrants`. Headless
- * callers populate it with graph requests only after independent host or
- * invocation authorization; viewer callers use separately accepted grants.
- * A document therefore cannot make its own destination effective merely by
- * declaring `network.fetch:<host>`.
+ * callers (CLI, MCP) populate it with graph requests only after independent
+ * host or invocation authorization, so there a document cannot make its own
+ * destination effective merely by declaring `network.fetch:<host>`. The
+ * viewer uses the declared capabilities (see `FlowHost.networkGrants`).
  *
  * `headers`/`body`/`url` are ordinary string/json params, so the graph
  * author can put a `{{secret:NAME}}` reference in a header value; secret

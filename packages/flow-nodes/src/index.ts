@@ -102,10 +102,10 @@ export const BROWSER_FEATURES: HostFeatures = {
  * `fetch` (no CORS), so a `network.fetch` bridge is always configured — the
  * per-request host allow-list check still runs against independently effective
  * grants (see `network-request.ts`). `secrets` is exactly the set of env var
- * names the caller passes (CLI: `Object.keys(process.env)`; MCP: the same —
- * see `flow.ts` in `@ifc-lite/cli` and `@ifc-lite/mcp`), never guessed here.
- * Availability does not authorize a read: `secrets.ts` separately requires
- * an exact host grant before inspecting an env entry. `openModel` is listed
+ * names the caller passes (CLI and MCP: `usableSecretNames(process.env,
+ * hostGrants)`), never guessed here. Availability does not authorize a read:
+ * `secrets.ts` separately requires an exact host grant before inspecting an
+ * env entry. `openModel` is listed
  * because both headless callers implement `FlowHost.openModel`
  * (`model.openFromSource`).
  */

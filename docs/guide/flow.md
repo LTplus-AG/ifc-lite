@@ -518,8 +518,8 @@ resolved from `process.env` **only** by `ifc-lite flow run` and MCP's
 `run_flow`. The viewer's `HostFeatures.secrets` is always empty, so a graph
 needing a secret shows `unavailable` in the panel before it ever runs.
 `ifc-lite flow validate` checks against its own environment: a referenced
-secret counts as available there only when the graph declares it and the
-variable is set to a value at least 6 characters long (the redaction
+secret counts as available there only when the graph declares it, the
+invocation grants it with `--grant secret.read:<NAME>`, and the variable is set to a value at least 6 characters long (the redaction
 minimum below), the same conditions `flow run` enforces.
 
 For the CLI, approve each external request on that invocation with repeated

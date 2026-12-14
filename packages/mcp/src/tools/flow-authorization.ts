@@ -11,6 +11,24 @@ import { isExternalCapability, missingExternalGrants, type FlowHost } from '@ifc
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
+/** The host's grants for the exact document and Player inputs, without checking what the graph requests. */
+export function configuredFlowGrants(
+  doc: FlowDocument,
+  inputs: Readonly<Record<string, unknown>>,
+  registry: NodeRegistry<FlowHost>,
+  ctx: ToolContext,
+): { readonly digest: string; readonly grants: readonly Capability[] } {
+  const digest = graphDigest(doc, inputs, registry);
+  const parsed = parseCapabilities(ctx.config.flowGrants?.[digest] ?? []);
+  if (!parsed.ok) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.INTERNAL_ERROR,
+      message: `the host has malformed Flow grants for authorization digest ${digest}`,
+    });
+  }
+  return { digest, grants: parsed.value };
+}
+
 /** Resolve grants for the exact document and Player inputs, refusing every unapproved external request. */
 export function authorizedExternalCapabilities(
   doc: FlowDocument,
@@ -20,16 +38,8 @@ export function authorizedExternalCapabilities(
   requested: readonly Capability[],
 ): readonly Capability[] {
   if (!requested.some(isExternalCapability)) return [];
-  const authorizationDigest = graphDigest(doc, inputs, registry);
-  const configured = ctx.config.flowGrants?.[authorizationDigest] ?? [];
-  const parsed = parseCapabilities(configured);
-  if (!parsed.ok) {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.INTERNAL_ERROR,
-      message: `the host has malformed Flow grants for authorization digest ${authorizationDigest}`,
-    });
-  }
-  const missing = missingExternalGrants(requested, parsed.value);
+  const { digest: authorizationDigest, grants } = configuredFlowGrants(doc, inputs, registry, ctx);
+  const missing = missingExternalGrants(requested, grants);
   if (missing.length > 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
@@ -38,5 +48,5 @@ export function authorizedExternalCapabilities(
       hint: `Review the exact graph and inputs, then configure one --flow-grant ${authorizationDigest}=<capability> for each approved request.`,
     });
   }
-  return parsed.value;
+  return grants;
 }

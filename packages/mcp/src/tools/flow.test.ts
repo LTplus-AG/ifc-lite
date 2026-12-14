@@ -309,6 +309,26 @@ describe('run_flow — table.joinByKey over MCP (#5167)', () => {
 
 
 describe('run_flow — secrets (#5167 phase 3.5)', () => {
+  it('describe_flow reports a secret available only when the host granted it for this exact graph', async () => {
+    if (!describeFlow) throw new Error('describe_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = {
+      flowVersion: 1, id: 's', name: 's', capabilities: ['secret.read:IFC_LITE_TEST_DESCRIBE_GRANT'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_DESCRIBE_GRANT}}' } } }],
+      edges: [],
+    };
+    process.env.IFC_LITE_TEST_DESCRIBE_GRANT = 'describe-grant-value-123';
+    try {
+      const status = async () => (structured(await describeFlow.handler({ flow: doc }, ctx)).availability as Array<{ nodeId: string; status: string }>)
+        .find((node) => node.nodeId === 'req')?.status;
+      expect(await status()).toBe('unavailable');
+      authorizeFlow(ctx, doc);
+      expect(await status()).not.toBe('unavailable');
+    } finally {
+      delete process.env.IFC_LITE_TEST_DESCRIBE_GRANT;
+    }
+  });
+
   it('redacts a secret a granted server echoes back, in the complete result (#5446 review)', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();

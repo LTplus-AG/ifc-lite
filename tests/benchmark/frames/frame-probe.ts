@@ -153,17 +153,29 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       : Math.max(0, (data?.byteLength ?? 0) - (typeof args[3] === 'number' ? args[3] : 0) * element);
     upload(bufferKind(args[0]), bytes);
   });
+  // Bytes per texel of the uncompressed formats the viewer writes; 0 = unknown.
+  const texelBytes = (format: unknown) => {
+    const name = typeof format === 'string' ? format : '';
+    if (/^rgba32/.test(name)) return 16;
+    if (/^(rgba16|rg32)/.test(name)) return 8;
+    if (/^(rgba8|bgra8|rg16|r32|rgb10a2|rg11b10|rgb9e5)/.test(name)) return 4;
+    if (/^(rg8|r16)/.test(name)) return 2;
+    if (/^r8/.test(name)) return 1;
+    return 0;
+  };
   patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
+    const destination = args[0] as { texture?: { format?: unknown } } | undefined;
     const data = args[1] as { byteLength?: number } | undefined;
-    const layout = args[2] as { offset?: number; bytesPerRow?: number; rowsPerImage?: number } | undefined;
-    const extent = args[3] as number[] | { height?: number; depthOrArrayLayers?: number } | undefined;
-    const [height, depth] = Array.isArray(extent) ? [extent[1] ?? 1, extent[2] ?? 1] : [extent?.height ?? 1, extent?.depthOrArrayLayers ?? 1];
-    // Bytes the copy reads: whole images, then the last one's rows. The
-    // source may be a larger shared buffer, so never count past the copy.
+    const layout = args[2] as { offset?: number } | undefined;
+    const extent = args[3] as number[] | { width?: number; height?: number; depthOrArrayLayers?: number } | undefined;
+    const [width, height, depth] = Array.isArray(extent)
+      ? [extent[0] ?? 0, extent[1] ?? 1, extent[2] ?? 1]
+      : [extent?.width ?? 0, extent?.height ?? 1, extent?.depthOrArrayLayers ?? 1];
+    // The texels the copy writes, without row padding, and never more than
+    // the bytes passed: the source may be a larger shared buffer.
     const available = Math.max(0, (data?.byteLength ?? 0) - (layout?.offset ?? 0));
-    const rowBytes = layout?.bytesPerRow;
-    const copied = rowBytes === undefined ? available : rowBytes * ((layout?.rowsPerImage ?? height) * (depth - 1) + height);
-    upload('texture', Math.min(available, copied));
+    const texel = texelBytes(destination?.texture?.format);
+    upload('texture', texel ? Math.min(available, width * height * depth * texel) : available);
   });
   for (const draw of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {
     patch(proto('GPURenderPassEncoder'), draw, () => bump('draws', 1));

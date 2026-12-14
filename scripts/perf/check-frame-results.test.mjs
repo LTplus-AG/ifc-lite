@@ -15,6 +15,7 @@ import { CRITERIA } from './frame-ratchet-evidence.mjs';
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
 const { drivenFrameRows, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
+const { installFrameProbe, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
 function evidence() {
   // Stated invariant: every fixture/scenario contains the full statistics
@@ -242,4 +243,37 @@ test('#13694 the upload breakdown sums per destination across frames and keeps t
   assert.equal(value.gpu_write_kib, 5);
   assert.deepEqual([value.gpu_write_vertex_kib, value.gpu_write_uniform_kib, value.gpu_texture_write_kib], [3, 2, 4.5]);
   assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
+});
+
+test('#13694 the probe counts the bytes a write copies: TypedArray elements and texture extents', (t) => {
+  const names = ['window', 'document', 'requestAnimationFrame', 'GPUQueue', FRAME_PROBE_GLOBAL];
+  const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  t.after(() => {
+    for (const name of names) {
+      if (saved[name]) Object.defineProperty(globalThis, name, saved[name]);
+      else delete globalThis[name];
+    }
+  });
+  class GPUQueue { writeBuffer() {} writeTexture() {} }
+  const callbacks = [];
+  Object.assign(globalThis, {
+    GPUQueue,
+    window: { addEventListener() {} },
+    document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true },
+    requestAnimationFrame: (callback) => callbacks.push(callback),
+  });
+  installFrameProbe({ workDone: false });
+  const frame = (ts) => { requestAnimationFrame(() => {}); for (const callback of callbacks.splice(0)) callback(ts); };
+
+  const queue = new GPUQueue();
+  queue.writeBuffer({ usage: 0x80 }, 0, new Float32Array(16), 0, 8); // 8 elements = 32 bytes, storage
+  queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(4096), { bytesPerRow: 256 }, [1, 1]); // 1 texel
+  queue.writeTexture({ texture: { format: 'rgba16float' } }, new ArrayBuffer(4096), {}, { width: 2, height: 2 }); // 4 texels
+  queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
+  frame(1);
+  frame(2);
+  const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
+
+  assert.equal(record.outsideWriteBytes, 8, 'the gated count is unchanged');
+  assert.deepEqual(record.uploads, { vertex: 0, index: 0, uniform: 0, storage: 32, other: 0, texture: 4 + 32 + 64, writes: 4, largest: 64 });
 });

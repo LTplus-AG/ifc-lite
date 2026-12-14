@@ -228,8 +228,11 @@ interface ZipUint8Stream {
 function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   const fail = (detail: string, spentBytes = 0) =>
     new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, spentBytes);
+  // No entry name: names are file data and must not steer the viewer's
+  // classification of this unclassified failure.
+  const unreadable = () => new ZipEntryLimitError('This .ifcZIP archive entry has unreadable size metadata.');
   const declaredSize = declaredUncompressedSize(entry);
-  if (declaredSize === undefined) return Promise.reject(fail('has unreadable size metadata'));
+  if (declaredSize === undefined) return Promise.reject(unreadable());
   if (declaredSize > limit) {
     return Promise.reject(fail(`exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit`));
   }
@@ -239,7 +242,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     return Promise.reject(fail('is 2 GiB or larger, beyond what the ZIP reader can extract'));
   }
   const producible = maxProducibleSize(entry);
-  if (producible === undefined) return Promise.reject(fail('has unreadable size metadata'));
+  if (producible === undefined) return Promise.reject(unreadable());
   if (declaredSize > producible) {
     return Promise.reject(fail('declares an uncompressed size its compressed data cannot produce'));
   }
@@ -271,7 +274,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       if (next > output.byteLength) {
         settled = true;
         stream.pause();
-        reject(fail('exceeds its declared uncompressed size', next));
+        reject(fail('exceeds its declared uncompressed size', output.byteLength));
         return;
       }
       output.set(chunk, offset);

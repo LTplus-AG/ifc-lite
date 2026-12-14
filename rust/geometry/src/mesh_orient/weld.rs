@@ -32,7 +32,7 @@ pub(super) fn triangle_vertices<'a>(
     vid_of: &mut FxHashMap<(i64, i64, i64), u32>,
     vpos: &mut Vec<[f64; 3]>,
     corner: &'a mut Vec<u32>,
-) -> impl Fn(usize) -> [u32; 3] + 'a {
+) -> impl Fn(usize) -> [u32; 3] + Copy + 'a {
     // Empty before use so no stale data leaks in; the reserves restore the
     // original `with_capacity` sizing. `reset_for` keeps the reset O(this mesh)
     // after an outsized one (the map is never iterated, so its size is unseen).
@@ -74,6 +74,7 @@ pub(super) fn triangle_vertices<'a>(
             corner.push(vid);
         }
     }
+    let corner = corner.as_slice();
     move |t: usize| {
         let b = 3 * t;
         if indexed {

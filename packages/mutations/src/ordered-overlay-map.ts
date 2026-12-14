@@ -7,6 +7,7 @@
 export class KeyOrder<K> {
   private readonly next = new Map<K, K | undefined>();
   private readonly previous = new Map<K | undefined, K>();
+  private deletions?: Set<Set<K>>;
 
   private link(key: K, before: K | undefined) {
     this.next.set(key, before);
@@ -21,6 +22,7 @@ export class KeyOrder<K> {
   }
 
   remove(key: K, nativeKeys: () => Iterable<K>) {
+    if (this.deletions) for (const set of this.deletions) set.add(key);
     const previous = this.previous.get(key);
     const next = this.next.get(key);
     if (this.next.delete(key)) {
@@ -44,30 +46,51 @@ export class KeyOrder<K> {
   place(key: K, before: K | undefined, nativeKeys: () => Iterable<K>) {
     if (key === before) return;
     this.remove(key, nativeKeys);
+    if (this.deletions) for (const set of this.deletions) set.delete(key);
     const previous = this.previous.get(before);
     if (previous !== undefined) this.link(previous, key);
     this.link(key, before);
   }
 
-  private *run(before: K | undefined): Generator<K> {
+  private runKeys(before: K | undefined): K[] {
     const reversed: K[] = [];
     for (let key = this.previous.get(before); key !== undefined; key = this.previous.get(key)) reversed.push(key);
-    yield* reversed.reverse();
+    return reversed.reverse();
   }
 
-  *keys(nativeKeys: Iterable<K>): MapIterator<K> {
-    for (const key of nativeKeys) {
-      if (this.next.has(key)) continue;
-      if (this.previous.has(key)) yield* this.run(key);
+  private *run(before: K | undefined, has: (key: K) => boolean, visited: Set<K>, deleted: Set<K>): Generator<K> {
+    for (const key of this.runKeys(before)) {
+      if (deleted.has(key) || visited.has(key) || !has(key)) continue;
+      visited.add(key);
       yield key;
     }
-    yield* this.run(undefined);
+  }
+
+  *keys(nativeKeys: Iterable<K>, has: (key: K) => boolean = () => true): MapIterator<K> {
+    const visited = new Set<K>();
+    const deleted = new Set<K>();
+    (this.deletions ??= new Set()).add(deleted);
+    try {
+      for (const key of nativeKeys) {
+        if (this.next.has(key)) continue;
+        deleted.delete(key);
+        if (this.previous.has(key)) yield* this.run(key, has, visited, deleted);
+        if (!deleted.has(key) && !visited.has(key) && has(key) && !this.next.has(key)) {
+          visited.add(key);
+          yield key;
+        }
+      }
+      yield* this.run(undefined, has, visited, deleted);
+    } finally {
+      this.deletions?.delete(deleted);
+      if (this.deletions?.size === 0) this.deletions = undefined;
+    }
   }
 
   publish(target: OrderedOverlayMap<K, unknown>) {
     for (const anchor of this.previous.keys()) {
       if (anchor !== undefined && this.next.has(anchor)) continue;
-      for (const key of this.run(anchor)) target.place(key, anchor);
+      for (const key of this.runKeys(anchor)) target.place(key, anchor);
     }
   }
 }
@@ -95,7 +118,7 @@ export class OrderedOverlayMap<K, V> extends Map<K, V> {
     return super.delete(key);
   }
   override clear() { this.order = undefined; super.clear(); }
-  override keys() { return this.order?.keys(super.keys()) ?? super.keys(); }
+  override keys() { return this.order?.keys(super.keys(), key => this.has(key)) ?? super.keys(); }
   // Without displaced keys, native order is already right.
   override values(): MapIterator<V> { return this.order ? this.orderedValues() : super.values(); }
   override entries(): MapIterator<[K, V]> { return this.order ? this.orderedEntries() : super.entries(); }

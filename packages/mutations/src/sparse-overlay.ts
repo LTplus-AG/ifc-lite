@@ -60,7 +60,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     yield* inserted;
   }
   function* keys(): MapIterator<K> {
-    if (keyOrder) { yield* keyOrder.keys(rawKeys()); return; }
+    if (keyOrder) { yield* keyOrder.keys(rawKeys(), has); return; }
     if (!ordering) { yield* rawKeys(); return; }
     for (const id of ordering.keys()) if (has(id as K)) yield id as K;
     for (const key of rawKeys()) if (!ordering.has(key as number)) yield key;

@@ -8,6 +8,7 @@ import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { applyMutationsBatch, type MutationApplyTarget } from './apply-mutations.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { MutablePropertyView, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
+import type { PropertyMutation } from './types.js';
 import * as mutationsApi from './index.js';
 
 const set = (psetName: string) => ({ psetName });
@@ -1119,6 +1120,58 @@ it('guards OrderedOverlayMap.place and delete against absent keys (#13362 review
   expect(map2.delete(undefined)).toBe(false);
   expect(map2.delete('absent')).toBe(false);
   expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
+});
+
+it('skips deleted keys and avoids revisits during OrderedOverlayMap.forEach (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItk)', () => {
+  interface OrderedMapWithForEach {
+    set(key: string, value: PropertyMutation): unknown;
+    delete(key: string): boolean;
+    place?(key: string, before: string | undefined): void;
+    forEach(cb: (value: PropertyMutation, key: string) => void): void;
+  }
+  const makeOrdered = (entries: Array<[string, string]>, placements: Array<[string, string | undefined]>): OrderedMapWithForEach => {
+    const view = new MutablePropertyView(null, 'model');
+    for (const [k, v] of entries) {
+      const [, pset, prop] = k.split(':');
+      view.setProperty(1, pset, prop, v);
+    }
+    const map: OrderedMapWithForEach = cooperativeOverlay(view).capture().propertyMutations;
+    for (const [k, before] of placements) map.place?.(k, before);
+    return map;
+  };
+  const collect = (map: OrderedMapWithForEach, onVisit?: (key: string) => void) => {
+    const seen: Array<[string, unknown]> = [];
+    map.forEach((value, key) => {
+      seen.push([key, value?.value]);
+      onVisit?.(key);
+    });
+    return seen;
+  };
+
+  // Unedited traversal keeps [A, B, C] order.
+  const plain = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
+  expect(collect(plain)).toEqual([['1:S:A', 'a'], ['1:S:B', 'b'], ['1:S:C', 'c']]);
+
+  // Deleting an unvisited anchor key B during A skips B and does not revisit A.
+  const delAnchor = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
+  expect(collect(delAnchor, key => {
+    if (key === '1:S:A') delAnchor.delete('1:S:B');
+  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c']]);
+
+  // Deleting an unvisited displaced key B inside a run [A, B] before C skips B and visits C once.
+  const delRunMember = makeOrdered([['1:S:C', 'c'], ['1:S:A', 'a'], ['1:S:B', 'b']], [['1:S:B', '1:S:C'], ['1:S:A', '1:S:B']]);
+  expect(collect(delRunMember, key => {
+    if (key === '1:S:A') delRunMember.delete('1:S:B');
+  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c']]);
+
+  // Deleting unvisited B and re-adding B during A visits B at the end, matching Map.forEach.
+  const delAndReadd = makeOrdered([['1:S:B', 'b'], ['1:S:C', 'c'], ['1:S:A', 'a']], [['1:S:A', '1:S:B']]);
+  expect(collect(delAndReadd, key => {
+    if (key === '1:S:A') {
+      delAndReadd.delete('1:S:B');
+      delAndReadd.set('1:S:B', { operation: 'SET', value: 'b2' });
+    }
+  })).toEqual([['1:S:A', 'a'], ['1:S:C', 'c'], ['1:S:B', 'b2']]);
 });
 
 it.each(['original-first', 'survivor-first'] as const)(

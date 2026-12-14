@@ -19,6 +19,7 @@ import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import { BufferEntitySource } from '../src/entity-source.js';
 import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from '../src/effective-metadata-record.js';
 import { materialAssignmentState, materialRecordReader } from '../src/material-overlay.js';
+import { selectionEditedRelationshipsForSubject } from '../src/selection-relationship-edits.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { appendRelatedQuantitySets } from '../src/property-set-merge.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
@@ -5379,7 +5380,7 @@ ${filler}`);
             sourceWarnSpy.mockRestore();
         }
 
-        // Permanent CurrentQuantityRefusal outcomes remain cached per store.
+        // Permanent CurrentQuantityRefusal outcomes remain cached per store, while SOURCE_ONLY_VIEW does not retain null getEntity rows in selectionRelationshipOverlay.
         let refusalReads = 0;
         const refusalStore: IfcDataStore = {
             ...retryBase,
@@ -5398,7 +5399,9 @@ ${filler}`);
         const refusal10 = extractMaterialVolumes(refusalStore, 10);
         expect(refusalReads).toBe(2);
         const refusal13 = extractMaterialVolumes(refusalStore, 13);
-        expect(refusalReads).toBe(2);
+        expect(refusalReads).toBe(3);
+        expect(readCurrentTypeQuantities(refusalStore, 13, SOURCE_ONLY_VIEW).status).toBe('unavailable');
+        expect(refusalReads).toBe(3);
         expect(refusal10).toMatchObject({ elementVolume: null, complete: false });
         expect(refusal10).toEqual(extractMaterialVolumes(refusalStore, 10, new MutablePropertyView(null, 'm')));
         expect(refusal13).toEqual(extractMaterialVolumes(refusalStore, 13, new MutablePropertyView(null, 'm')));
@@ -6168,6 +6171,64 @@ ${extraSets}
             getEntitySpy.mockRestore();
             getEdgesSpy.mockRestore();
         }
+    });
+
+    it('does not memoize selection relationship overlay or edits for SOURCE_ONLY_VIEW and recovers from transient null getEntity (#13363)', async () => {
+        const store = await parse(`#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#22));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#21=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#10),#20);`);
+        const getEntitySpy = vi.spyOn(store, 'getEntity');
+        const originalOverrideIds = SOURCE_ONLY_VIEW.getAttributeOverrideEntityIds;
+        let sourceOnlyOverrideCalls = 0;
+        SOURCE_ONLY_VIEW.getAttributeOverrideEntityIds = () => {
+            sourceOnlyOverrideCalls++;
+            return originalOverrideIds?.() ?? [];
+        };
+        const editsView = new MutablePropertyView(null, 'm');
+        const editsOverrideSpy = vi.spyOn(editsView, 'getAttributeOverrideEntityIds');
+        try {
+            expect(extractMaterialVolumes(store, 10).associations.map(a => a.definitionId)).toEqual([11]);
+            expect(extractMaterialVolumes(store, 10).associations.map(a => a.definitionId)).toEqual([11]);
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 51)).toHaveLength(2);
+
+            sourceOnlyOverrideCalls = 0;
+            expect([...selectionEditedRelationshipsForSubject(store, SOURCE_ONLY_VIEW, 10, ['IFCRELASSOCIATESMATERIAL'])]).toEqual([]);
+            expect([...selectionEditedRelationshipsForSubject(store, SOURCE_ONLY_VIEW, 10, ['IFCRELASSOCIATESMATERIAL'])]).toEqual([]);
+            expect(sourceOnlyOverrideCalls).toBe(2);
+
+            const view = new MutablePropertyView(null, 'm');
+            getEntitySpy.mockClear();
+            expect(materialAssignmentState(store, 10, view).defIds).toEqual([11]);
+            expect(materialAssignmentState(store, 10, view).defIds).toEqual([11]);
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 51)).toHaveLength(1);
+
+            expect([...selectionEditedRelationshipsForSubject(store, editsView, 10, ['IFCRELASSOCIATESMATERIAL'])]).toEqual([]);
+            expect([...selectionEditedRelationshipsForSubject(store, editsView, 10, ['IFCRELASSOCIATESMATERIAL'])]).toEqual([]);
+            expect(editsOverrideSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            SOURCE_ONLY_VIEW.getAttributeOverrideEntityIds = originalOverrideIds;
+            editsOverrideSpy.mockRestore();
+            getEntitySpy.mockRestore();
+        }
+
+        let failedOnce = false;
+        const transientStore: IfcDataStore = {
+            ...store,
+            getEntity(id) {
+                if (id === 51 && !failedOnce) {
+                    failedOnce = true;
+                    return null;
+                }
+                return store.getEntity(id);
+            },
+        };
+        const first = extractMaterialVolumes(transientStore, 10);
+        expect(first.associations).toEqual([]);
+        const second = extractMaterialVolumes(transientStore, 10);
+        expect(second.associations.map(a => a.definitionId)).toEqual([11]);
+        expect(second).toMatchObject({ elementVolume: 8, complete: true });
+        expect(second).toEqual(extractMaterialVolumes(transientStore, 10, new MutablePropertyView(null, 'm')));
     });
 });
 

@@ -57,7 +57,9 @@ it('counts an account\'s unpolled failed downloads against its retained cap, not
   } finally { await f.sessions.close(); }
 });
 it('reserves one global slot when the same cloud account signs in through another session (#13608)', async () => {
-  const f = await fixture(async () => new Response(model));
+  // Distinct payloads per path, so swapped artifacts between the two jobs would fail.
+  const f = await fixture(async (_input, init) => new Response(`${model}\n${new Headers(init?.headers).get('Dropbox-API-Arg')}`));
+  const payload = (path: string) => `${model}\n${JSON.stringify({ path })}`;
   try {
     const samePrincipal = signedOwner(f.sessions, 'user');
     const otherPrincipal = signedOwner(f.sessions, 'other-user');
@@ -68,10 +70,10 @@ it('reserves one global slot when the same cloud account signs in through anothe
       expect(f.jobs.status(f.owner, first).state).toBe('ready');
       expect(f.jobs.status(otherPrincipal, second).state).toBe('ready');
     });
-    await Promise.all([
+    expect(await Promise.all([
       f.jobs.claim(f.owner, first, new AbortController().signal).text(),
       f.jobs.claim(otherPrincipal, second, new AbortController().signal).text(),
-    ]);
+    ])).toEqual([payload('rev:first'), payload('rev:other-account')]);
   } finally { await f.sessions.close(); }
 });
 it('keeps cancelled preparation capacity until ignored upstream cancellation actually settles (#6840)', async () => {

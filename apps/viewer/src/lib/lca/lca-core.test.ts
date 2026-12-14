@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Factors, IndicatorKey, LcaResult, LcaRow } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride } from './override-history';
@@ -67,12 +67,14 @@ describe('impact colours (#13356)', () => {
 describe('what-if factor text (#13356)', () => {
   it('reads back unchanged in every shipped locale', () => {
     for (const locale of ['en', 'de', 'de-CH', 'fr', 'it']) {
-      for (const factor of [1, 1.5, 0.25, 1234.5]) assert.equal(parseLocaleNumber(locale, factorText(locale, factor)), factor, `${locale} ${factor}`);
+      for (const factor of [1, 1.5, 0.25, 1234.5, 1.5e-25]) assert.equal(parseLocaleNumber(locale, factorText(locale, factor)), factor, `${locale} ${factor}`);
     }
   });
 });
 
 describe('lcaSlice (#13356)', () => {
+  afterEach(() => useViewerStore.setState({ lcaOverrides: EMPTY_HISTORY }));
+
   it('does not record re-applying the same what-if as an undo step', () => {
     useViewerStore.setState({ lcaOverrides: EMPTY_HISTORY });
     const { setLcaOverride } = useViewerStore.getState();

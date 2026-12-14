@@ -82,8 +82,8 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
               <tr key={`${key}:edit`}>
                 <td colSpan={4} className="pb-2">
                   <LcaWhatIfEditor
-                    // Undo or redo while open starts the form again from the current what-if.
-                    key={JSON.stringify(override ?? null)}
+                    // Undo, redo or a language switch while open starts the form again from the current what-if.
+                    key={`${locale}:${JSON.stringify(override ?? null)}`}
                     materialName={row.materialName}
                     dataset={dataset}
                     current={override}

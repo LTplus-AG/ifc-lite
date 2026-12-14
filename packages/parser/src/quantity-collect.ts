@@ -21,11 +21,7 @@ import { resolveUnitByRef } from './project-units.js';
 export { quantitySiScale } from './quantity-scale.js';
 
 /** Point records supplied by the native overlay path; source collection shares the same rules. */
-export interface QuantityEntityRecord {
-    expressId: number;
-    type: string;
-    attributes: readonly unknown[];
-}
+export interface QuantityEntityRecord { expressId: number; type: string; attributes: readonly unknown[]; }
 export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof resolveUnitByRef>;
 /** The quantity set a complex group was read from, so callers can apply set-level edits and dedup. */
 export interface ComplexSource { setId: number; name: string; globalId?: string }
@@ -43,6 +39,7 @@ export interface QuantityReadContext {
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
     onComplexInvalid?: () => void;
+    validateMember?: (member: QuantityEntityRecord) => void;
 }
 
 export const SOURCE_CHILD_BUDGET_FAILURE = 'Source complex quantity references exceed the read limit';
@@ -205,6 +202,7 @@ export function collectQuantitiesFromRefs(
             visitComplex?.(qtyEntity);
             continue;
         }
+        if (!directChild) context?.validateMember?.(qtyEntity);
 
         const qtyAttrs = qtyEntity.attributes || [];
         const qtyName = typeof qtyAttrs[0] === 'string' ? qtyAttrs[0] : '';

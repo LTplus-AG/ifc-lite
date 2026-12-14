@@ -17,6 +17,7 @@ import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, jou
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 
 
 export const MAX_TYPE_DEFINITIONS = 256;
@@ -286,15 +287,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         charge(Array.isArray(record.attributes[5]) ? record.attributes[5] : refs);
         for (const ref of refs) {
             if (view.isDeleted(ref)) continue;
-            const quantity = readEntity(ref);
-            // Complex groups have HasQuantities in the simple quantity's Unit slot.
-            if (admitComplex && quantity?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') continue;
-            if (!quantity || QUANTITY_TYPE_MAP[quantity.type.toUpperCase()] === undefined) throw new CurrentQuantityRefusal('Native type quantity class is unavailable or unsupported');
-            const unit = quantity.attributes[2];
-            if (unit !== null && (typeof unit !== 'number' || !Number.isSafeInteger(unit) || unit <= 0)) throw new CurrentQuantityRefusal('Native quantity unit reference is unreadable');
-            if (typeof quantity.attributes[0] !== 'string' || !quantity.attributes[0]) throw new CurrentQuantityRefusal('Native type quantity name is unavailable');
-            if (typeof quantity.attributes[3] !== 'number' || !Number.isFinite(quantity.attributes[3])
-                || (quantity.attributes[3] < 0 && QUANTITY_TYPE_MAP[quantity.type.toUpperCase()] !== QuantityType.Number)) throw new CurrentQuantityRefusal('Native type quantity value is unavailable');
+            const refusal = typeQuantityMemberRefusal(readEntity(ref), admitComplex);
+            if (refusal) throw new CurrentQuantityRefusal(refusal);
         }
         // The collector consumes parsed numeric reference lists; normalize only
         // this already validated schema slot, without changing native metadata.

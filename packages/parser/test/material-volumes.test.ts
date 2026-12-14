@@ -5447,6 +5447,42 @@ ${psetDefs}`, '#3,#4', 'IFC4X3');
         expect(relEmptyView).toMatchObject({ elementVolume: null, complete: false });
         expect(extractMaterialVolumes(relStore, 10)).toEqual(relEmptyView);
     });
+
+    it('refuses strict source type quantity members invalid under view checks (#13363)', async () => {
+        const cases = [
+            { label: 'empty Name', member: "#73=IFCQUANTITYLENGTH('',$,$,1.0,$);" },
+            { label: 'unknown class', member: "#73=IFCQUANTITYCUSTOM('Other',$,$,1.0,$);" },
+            { label: 'missing value', member: "#73=IFCQUANTITYLENGTH('Length',$,$,$,$);" },
+            { label: 'non-finite value', member: "#73=IFCQUANTITYLENGTH('Length',$,$,1.0E400,$);" },
+            { label: 'negative volume', member: "#73=IFCQUANTITYVOLUME('GrossVolume',$,$,-1.0,$);" },
+        ] as const;
+
+        for (const { label, member } of cases) {
+            const store = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,#73));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+${member}
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+            const emptyView = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+            expect(emptyView, label).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+            expect(extractMaterialVolumes(store, 10), label).toEqual(emptyView);
+
+            if (label === 'empty Name') {
+                const expectedQsets = [{
+                    name: 'Qto_WallBaseQuantities',
+                    globalId: 'qt',
+                    quantities: [{ name: 'NetVolume', type: QuantityType.Volume, value: 2 }],
+                }];
+                expect(extractTypeQuantitiesOnDemand(store, 10)).toEqual({
+                    typeName: 'Type',
+                    typeId: 70,
+                    quantities: expectedQsets,
+                });
+                expect(extractTypeEntityOwnQuantities(store, 70)).toEqual(expectedQsets);
+            }
+        }
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

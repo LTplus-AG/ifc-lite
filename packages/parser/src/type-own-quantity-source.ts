@@ -7,6 +7,8 @@ import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceRelatedQuantityS
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { MAX_TYPE_DEFINITIONS, readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
+import { CurrentQuantityRefusal } from './current-type-relationships.js';
+import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
@@ -105,6 +107,14 @@ export function readTypeQuantitiesForElement(
         if (typeId === undefined) return { quantities: null, refused: false };
         let entry = cache?.get(typeId);
         if (!entry) { entry = {}; cache?.set(typeId, entry); }
+        const readFlatFallback = () => {
+            try {
+                return sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex);
+            } catch (error) {
+                if (error instanceof CurrentQuantityRefusal) return null;
+                throw error;
+            }
+        };
         if (!onComplex) {
             if (!entry.flat) {
                 try {
@@ -112,8 +122,13 @@ export function readTypeQuantitiesForElement(
                     const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
                     entry.flat = { quantities, refused };
                 } catch (error) {
-                    if (!(error instanceof MissingQuantityChild)) throw error;
-                    entry.flat = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), refused: true };
+                    if (error instanceof CurrentQuantityRefusal) {
+                        entry.flat = { quantities: null, refused: true };
+                    } else if (error instanceof MissingQuantityChild) {
+                        entry.flat = { quantities: readFlatFallback(), refused: true };
+                    } else {
+                        throw error;
+                    }
                 }
             }
             return entry.flat;
@@ -126,8 +141,13 @@ export function readTypeQuantitiesForElement(
                     () => { refused = true; }, admitComplex);
                 entry.visited = { quantities, groups, refused };
             } catch (error) {
-                if (!(error instanceof MissingQuantityChild)) throw error;
-                entry.visited = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), groups: [], refused: true };
+                if (error instanceof CurrentQuantityRefusal) {
+                    entry.visited = { quantities: null, groups: [], refused: true };
+                } else if (error instanceof MissingQuantityChild) {
+                    entry.visited = { quantities: readFlatFallback(), groups: [], refused: true };
+                } else {
+                    throw error;
+                }
             }
         }
         // A type can span projects. Replay raw children so each occurrence applies its own units.
@@ -172,6 +192,12 @@ function sourceTypeQuantities(
     let ownRawLength = 0;
     let ownValidCount = 0;
     const context = sourceQuantityRead(onMissingMember);
+    if (strictRelationships) {
+        context.validateMember = member => {
+            const refusal = typeQuantityMemberRefusal(member, true);
+            if (refusal) throw new CurrentQuantityRefusal(refusal);
+        };
+    }
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.

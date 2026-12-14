@@ -48,7 +48,7 @@ import {
   siblingVerifies,
   DROPPED_LOG_PREFIX,
 } from './validate-findings.mjs';
-import { OMITTED_FOR_PROMPT_REASON } from './build-review-input.mjs';
+import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
 import { addedLineRanges } from './lib/patch-lines.mjs';
 // #3652: the retry prompt this file's own tests exercise below.
 import { buildPrompt } from './run-reviewer.mjs';

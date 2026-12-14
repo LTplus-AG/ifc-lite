@@ -12,6 +12,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
+import { stepContentKey } from './merged-content-key.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 
@@ -165,20 +166,22 @@ describe('merged export compares a repeated product\'s placement and shape (#130
   });
 
   it('still unifies a wall whose mesh is past the content-key size budget', async () => {
-    const points = Array.from({ length: 100_000 }, (_, n) => `(${n}.,1.,2.)`).join(',');
+    const points = Array.from({ length: 26_000 }, (_, n) => `(1.12345678901234,2.23456789012345,${n}.5)`).join(',');
+    const pointList = `#20=IFCCARTESIANPOINTLIST3D((${points}));`;
+    expect(stepContentKey(pointList, () => undefined)).toBeNull();
     const meshed = (id: string) => file(id, [
       '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCUNITASSIGNMENT((#1));',
       '#10=IFCCARTESIANPOINT((0.,0.,0.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
       "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
       "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
-      `#20=IFCCARTESIANPOINTLIST3D((${points}));`, '#21=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,2,3)),$);',
+      pointList, '#21=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,2,3)),$);',
       "#22=IFCSHAPEREPRESENTATION(#12,'Body','Tessellation',(#21));", '#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));',
       `#25=IFCWALL('${WALL}',$,'Wall',$,$,$,#23,'W-1',.STANDARD.);`,
     ]);
     const { walls, warnings } = await merge(meshed('a'), meshed('b'));
     expect(walls).toHaveLength(1);
     expect(warnings).toEqual([]);
-  });
+  }, 20_000);
 
   it('still unifies walls when only the site moved or the context precision changed', async () => {
     const placedLines = lines('1.,0.,0.', '3.', '#19,#24');

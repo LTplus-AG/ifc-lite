@@ -566,6 +566,21 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?
     type: 'AbortError',
     value: 'PostHog request timed out',
   },
+  {
+    label: 'gecko chunk load from a local copy (#13718)',
+    type: 'TypeError',
+    value: 'error loading dynamically imported module: http://localhost:8123/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+  },
+  {
+    label: 'chromium chunk load from a loopback address (#13719)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: http://127.0.0.1:8123/assets/BLweBx53.js',
+  },
+  {
+    label: 'chunk load from an IPv6 loopback address (#13719)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: http://[::1]:8123/assets/BLweBx53.js',
+  },
 ];
 
 // The mirror of the list above: values that LOOK like registered noise and must
@@ -633,6 +648,22 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string; type
     label: 'non-posthog AbortError timeout (#12971)',
     type: 'AbortError',
     value: 'Request timed out after 3000ms',
+  },
+  {
+    // The production failure this arm must never hide (#2566, #10684).
+    label: 'chunk load from production (#13718)',
+    type: 'TypeError',
+    value: 'error loading dynamically imported module: https://www.ifclite.com/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+  },
+  {
+    label: 'chunk load from a host that only starts with localhost (#13718)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: https://localhost.example.com/assets/F6qrZo1V.js',
+  },
+  {
+    label: 'chunk load with localhost only in the path (#13718)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: https://www.ifclite.com/localhost/F6qrZo1V.js',
   },
 ];
 

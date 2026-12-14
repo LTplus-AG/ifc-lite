@@ -192,6 +192,34 @@ const POSTHOG_REQUEST_TIMEOUT_BARE =
 const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
   /^AbortError:[ \t]*PostHog request timed out(?: after \d+ms)?$/;
 
+// A lazy chunk that failed to load from a loopback host (#13718, #13719). The
+// PostHog key ships only in Vercel builds, so a chunk URL on localhost means a
+// copy of a production bundle served or proxied locally, whose asset serving we
+// do not control. A real production chunk failure names the production URL and
+// still reaches us. WebKit's wording carries no URL, so it is never matched.
+//
+// Whole value: the engine's sentence, then exactly one URL. The URL must parse,
+// and its hostname must be loopback, so `localhost.example.com` stays.
+const LOOPBACK_CHUNK_FAILURE =
+  /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/;
+
+const isLoopbackHostname = (hostname: string): boolean =>
+  hostname === 'localhost'
+  || hostname.endsWith('.localhost')
+  || hostname === '[::1]'
+  || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+
+const isLoopbackChunkFailure = (value: string): boolean => {
+  const match = LOOPBACK_CHUNK_FAILURE.exec(value.trim());
+  if (!match) return false;
+  try {
+    const url = new URL(match[1]);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && isLoopbackHostname(url.hostname);
+  } catch {
+    return false;
+  }
+};
+
 export const frameCount = (e: unknown): number => {
   const frames = (e as { stacktrace?: { frames?: unknown } } | null)
     ?.stacktrace?.frames;
@@ -231,6 +259,7 @@ export const isUnactionableThirdPartyException = (
     // this rule would blind us to the very condition it exists to de-noise.
     if (isMapWebglInitFailureMessage(value) && isUnhandled(entry)) return true;
     if (isPostHogRequestTimeout(entry, value)) return true;
+    if (isLoopbackChunkFailure(value)) return true;
     if (OPAQUE_CROSS_ORIGIN.test(value.trim()) && frameCount(entry) === 0) return true;
     if (RESIZE_OBSERVER_LOOP.test(value.trim()) && frameCount(entry) === 0) return true;
     return false;

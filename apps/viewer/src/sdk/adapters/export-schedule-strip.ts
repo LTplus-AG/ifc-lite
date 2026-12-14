@@ -201,7 +201,10 @@ export function hasMalformedApostrophe(text: string, start: number, end: number)
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
  * apostrophe position/close, early stop on an unterminated literal or
  * unclosed comment, malformed unmatched/HEADER statements, or a literal
- * spanning a record boundary.
+ * spanning a record boundary. Accepted false refusal: a well-formed literal
+ * whose text itself looks like a record boundary (`;` then `#N=` then a
+ * type and `(`, or `(` for a complex instance) is refused, because it
+ * cannot be told apart from a swallowed record without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];

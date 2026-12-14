@@ -50,13 +50,15 @@ export function closure(roots, depsOf) {
 }
 
 /**
- * Packages whose changeset entries are held back: SCAFFOLD_PINNED, what an
- * allowlisted package depends on, and all of their dependencies. Any bump
- * cascades to dependents (`updateInternalDependencies`), so no entry for
- * any of these may reach `changeset version`.
+ * Packages whose changeset entries are held back: SCAFFOLD_PINNED, what a
+ * publishable allowlisted package depends on, and all of their dependencies.
+ * Any bump cascades to dependents (`updateInternalDependencies`), so no
+ * entry for any of these may reach `changeset version`.
  * @param {(name: string) => string[]} depsOf
+ * @param {(name: string) => boolean} [isPrivate] a private allowlisted package never ships, so holds nothing
  */
-export const heldBack = (depsOf) => closure([...SCAFFOLD_PINNED, ...[...NIGHTLY_ALLOW.keys()].flatMap(depsOf)], depsOf);
+export const heldBack = (depsOf, isPrivate = () => false) =>
+  closure([...SCAFFOLD_PINNED, ...[...NIGHTLY_ALLOW.keys()].filter((n) => !isPrivate(n)).flatMap(depsOf)], depsOf);
 
 /**
  * Strip the held entries from parsed changesets. `edits` says, per touched
@@ -114,7 +116,7 @@ export function verifyAllowed({ names, dirOf, root, workDir, exec = execQuiet })
     } catch (error) {
       // pnpm prints its errors to stdout, node to stderr: the first error line of either.
       const lines = `${error?.stderr ?? ''}\n${error?.stdout ?? ''}`.split('\n').map((l) => l.trim());
-      failed.set(name, lines.find((l) => /error|ERR_/i.test(l)) ?? String(error?.message ?? error).split('\n')[0]);
+      failed.set(name, lines.find((l) => /^\w*Error:|ERR_/.test(l)) ?? lines.find((l) => /error/i.test(l)) ?? String(error?.message ?? error).split('\n')[0]);
     }
   }
   return failed;

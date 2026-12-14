@@ -45,6 +45,9 @@ test('heldBack: the pinned six, what the allowlist depends on, and all their dep
   const held = heldBack(depsOf);
   for (const name of [...SCAFFOLD_PINNED, '@ifc-lite/wasm', '@ifc-lite/wasm-lifecycle', '@ifc-lite/ai', '@ifc-lite/codegen']) assert.ok(held.has(name), name);
   for (const name of ['@ifc-lite/lca', '@ifc-lite/sdk', '@ifc-lite/bridge']) assert.equal(held.has(name), false, name);
+  // A private allowlisted package never ships, so it holds nothing back.
+  const whileLcaPrivate = heldBack(depsOf, (n) => n === '@ifc-lite/lca');
+  for (const name of ['@ifc-lite/ai', '@ifc-lite/codegen']) assert.equal(whileLcaPrivate.has(name), false, name);
 });
 
 test('pruneChangesets: strips held entries, keeps the summary, deletes what is left empty, and records the stale', () => {
@@ -86,4 +89,7 @@ test('verifyAllowed: packs, installs outside the repo from npm, runs the smoke s
   const pnpmFails = () => { calls.push('pnpm'); throw Object.assign(new Error('Command failed'), { stdout: 'ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL x' }); };
   assert.deepEqual(verifyAllowed({ ...input, workDir: join(TMP, 'verify3'), exec: pnpmFails }), new Map([['@ifc-lite/lca', 'ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL x']]));
   assert.deepEqual(calls, ['pnpm']);
+  // node prints the source line (which may say `Error`) before the error itself.
+  const throws = (cmd) => { if (cmd === 'node') throw Object.assign(new Error('Command failed'), { stderr: 'file:///x/smoke.mjs:9\nif (!(gwp > 0)) throw new Error("bad GWP");\n ^\n\nError: GWP 0\n    at x' }); };
+  assert.deepEqual(verifyAllowed({ ...input, workDir: join(TMP, 'verify4'), exec: throws }), new Map([['@ifc-lite/lca', 'Error: GWP 0']]));
 });

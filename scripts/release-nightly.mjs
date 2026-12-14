@@ -162,7 +162,7 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  * @returns {{ plan: object[][], releases: object[], dropped: string[], problems: string[] }}
  */
 export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new Set() }) {
-  const held = heldBack(depsOf);
+  const held = heldBack(depsOf, (n) => privateNames.has(n));
   const problems = [];
   const why = new Map();
   const entries = plan.flat();
@@ -173,7 +173,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new S
     else if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
     else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
     else if (NIGHTLY_EXCLUDED.has(entry.name)) why.set(entry.name, `${id}: ${NIGHTLY_EXCLUDED.get(entry.name)}`);
-    else if (held.has(entry.name)) why.set(entry.name, `${id}: held back while create-ifc-lite 1.16.2 pins it or a package depending on it (SCAFFOLD_PINNED)`);
+    else if (held.has(entry.name)) why.set(entry.name, `${id}: held back: create-ifc-lite 1.16.2 (SCAFFOLD_PINNED) or an allowlisted package (NIGHTLY_ALLOW) uses its npm version`);
     else if (staleWhy) why.set(entry.name, `${id}: ${staleWhy}`);
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
@@ -199,11 +199,12 @@ function dropFromPlan(plan, why, depsOf) {
 
 /**
  * True when every package the plan publishes already has `nightly` on this
- * commit, so publishing again would only add identical builds.
+ * commit. Allowlisted packages count only when nothing else is planned, so
+ * one failing its smoke test does not make every later run republish the rest.
  * @param {{ releases: {name: string}[], sha: string, nightlyOf: (name: string) => string|null }} input
  */
 export function alreadyPublished({ releases, sha, nightlyOf }) {
-  return releases.length > 0 && releases.every((r) => isNightlyOf(nightlyOf(r.name), sha));
+  return [releases.filter((r) => !NIGHTLY_ALLOW.has(r.name)), releases].find((l) => l.length > 0)?.every((r) => isNightlyOf(nightlyOf(r.name), sha)) ?? false;
 }
 
 // ------------------------------------------------------------------ the CLI
@@ -325,18 +326,18 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     outputs.count = String(count);
     line = count === 0 ? 'nightly skipped: no pending changesets, nothing to snapshot' : `nightly: ${count} pending changeset(s)`;
   } else if (mode === 'prune') {
-    // Loaded here: `target` and `pending` run before `pnpm install`.
-    const { default: parseChangeset } = await import('@changesets/parse');
+    const out = argValue(argv, '--out'); // read before any edit
+    const { default: parseChangeset } = await import('@changesets/parse'); // here: `target` and `pending` run before `pnpm install`
     const files = pendingChangesets(cwd);
     const parsed = files.map((file) => ({ file, ...parseChangeset(readFileSync(join(cwd, '.changeset', file), 'utf8')) }));
-    const { kept, edits, stale } = pruneChangesets(parsed, heldBack(manifestsOf(cwd).depsOf));
+    const { manifests, depsOf } = manifestsOf(cwd);
+    const { kept, edits, stale } = pruneChangesets(parsed, heldBack(depsOf, (n) => manifests.get(n)?.private === true));
     for (const e of edits) {
       const path = join(cwd, '.changeset', e.file);
       if (e.content === null) rmSync(path);
       else writeFileSync(path, e.content);
       console.log(`  ${e.file}: held back ${e.held.join(', ')}${e.content === null ? ' (removed)' : ''}`);
     }
-    const out = argValue(argv, '--out');
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify({ stale }, null, 2)}\n`);
     outputs.count = String(kept);
@@ -362,7 +363,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     } else if (releases.length === 0) {
       outputs.publish = 'false';
       line = 'nightly skipped: the publish plan is empty';
-    } else if (alreadyPublished({ releases: releases.filter((r) => !NIGHTLY_ALLOW.has(r.name)), sha, nightlyOf: (name) => tags.get(name)?.[NIGHTLY_TAG] })) {
+    } else if (alreadyPublished({ releases, sha, nightlyOf: (name) => tags.get(name)?.[NIGHTLY_TAG] })) {
       outputs.publish = 'false';
       line = `nightly skipped: every package's "${NIGHTLY_TAG}" tag already names ${sha.slice(0, 9)}`;
     } else {

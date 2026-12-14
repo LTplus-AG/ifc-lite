@@ -203,6 +203,14 @@ test('vetPlan: leaves out server-bin, whose binary only the stable release build
   assert.match(got.dropped[0], /server-v<version> GitHub release/);
 });
 
+test('vetPlan: a private allowlisted package holds nothing back', () => {
+  const plan = [[entry('@ifc-lite/ai', nightly('2.0.1'))]];
+  const depsOf = (n) => (n === '@ifc-lite/lca' ? ['@ifc-lite/ai'] : []);
+  const vet = (privateNames) => vetPlan({ plan, sha: SHA, privateNames, tagsOf: onNpm, depsOf }).plan.flat().map((e) => e.name);
+  assert.deepEqual(vet(new Set()), []);
+  assert.deepEqual(vet(new Set(['@ifc-lite/lca'])), ['@ifc-lite/ai']);
+});
+
 test('vetPlan: leaves out what create-ifc-lite 1.16.2 pins, with its dependents', () => {
   const plan = [[entry('@ifc-lite/server-client', nightly('6.3.0')), entry('@ifc-lite/geometry', nightly('7.0.0'))], [entry('@ifc-lite/ai', nightly('2.0.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
   const deps = { '@ifc-lite/ai': ['@ifc-lite/geometry'] };
@@ -248,6 +256,11 @@ test('alreadyPublished: only when every package already has nightly on this comm
   assert.equal(alreadyPublished({ releases, sha: SHA, nightlyOf: (n) => (n === 'a' ? nightly('1.0.0') : nightly('1.0.0', OTHER)) }), false);
   assert.equal(alreadyPublished({ releases, sha: SHA, nightlyOf: () => null }), false);
   assert.equal(alreadyPublished({ releases: [], sha: SHA, nightlyOf: () => nightly('1.0.0') }), false);
+  // The allowlist counts only when nothing else is planned.
+  const lcaBehind = (n) => (n === '@ifc-lite/lca' ? nightly('0.2.0', OTHER) : nightly('1.0.0'));
+  assert.equal(alreadyPublished({ releases: [...releases, { name: '@ifc-lite/lca' }], sha: SHA, nightlyOf: lcaBehind }), true);
+  assert.equal(alreadyPublished({ releases: [{ name: '@ifc-lite/lca' }], sha: SHA, nightlyOf: lcaBehind }), false);
+  assert.equal(alreadyPublished({ releases: [{ name: '@ifc-lite/lca' }], sha: SHA, nightlyOf: () => nightly('0.2.0') }), true);
 });
 
 /** A workspace with one public and one private package, and a GITHUB_OUTPUT file. */
@@ -342,6 +355,9 @@ test('CLI prune: removes the held-back entries, keeps the rest of a mixed change
   changeset('flow.md', ['@ifc-lite/flow']);
   const before = readFileSync(join(dir, 'flow.md'), 'utf8');
   const held = join(w.root, 'nightly', 'held.json');
+  // No --out: refused before any changeset is touched.
+  await assert.rejects(run(['prune'], { env: w.env, cwd: w.root }), /--out/);
+  assert.equal(readFileSync(join(dir, 'lca.md'), 'utf8'), '---\n"@ifc-lite/lca": minor\n"@ifc-lite/ai": minor\n---\n\nThe summary.\n\nMore of it.\n');
   await run(['prune', '--out', held], { env: w.env, cwd: w.root });
   assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'flow.md', 'lca.md', 'mixed.md']);
   assert.equal(readFileSync(join(dir, 'flow.md'), 'utf8'), before);

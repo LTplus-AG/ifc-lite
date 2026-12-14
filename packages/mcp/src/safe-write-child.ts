@@ -153,8 +153,12 @@ function replaceFile(config, payload) {
     : config.mode;
   // Fixed-length name: embedding the leaf would push long legal names past NAME_MAX.
   const temp = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.tmp';
+  // Clean up only a temp file this helper created: an EEXIST from the
+  // exclusive open must leave the existing entry alone.
+  let created = false;
   try {
     writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
+    created = true;
     try {
       fs.renameSync(temp, config.leaf);
     } catch (error) {
@@ -165,7 +169,9 @@ function replaceFile(config, payload) {
       replaceAside(config.leaf, temp);
     }
   } catch (error) {
-    try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
+    if (created) {
+      try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
+    }
     throw error;
   }
 }

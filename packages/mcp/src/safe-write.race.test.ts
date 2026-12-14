@@ -33,6 +33,7 @@ const { prepareSafeWritePath } = await import('./safe-path.js');
 const { SAFE_WRITE_CHILD_SOURCE } = await import('./safe-write-child.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
 const { fullScope } = await import('./auth/scope.js');
+const { writeTransformOutput } = await import('./tools/transform-schema.js');
 
 describe.skipIf(process.platform === 'win32')('anchored write after a parent swap', () => {
   let scratch: string;
@@ -71,6 +72,20 @@ describe.skipIf(process.platform === 'win32')('anchored write after a parent swa
     await writeOutputFile(target, 'new', toolCtx());
     expect(deleted).toBe(2);
     expect(await readFile(target, 'utf-8')).toBe('new');
+  });
+
+  it('does not write when the request is cancelled while the write is planned (#13605)', async () => {
+    const target = join(scratch, 'out.ifc');
+    await writeFile(target, 'old ifc');
+    const controller = new AbortController();
+    const ctx = { ...toolCtx(), signal: controller.signal };
+    let plans = 0;
+    // Plan 1 is prepareOutputDirectory; plan 2 is the primary write itself.
+    afterPlan.hook = () => { if (++plans === 2) controller.abort(); };
+    await expect(writeTransformOutput(ctx, [], target, new TextEncoder().encode('new ifc')))
+      .rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(plans).toBe(2);
+    expect(await readFile(target, 'utf-8')).toBe('old ifc');
   });
 
   it('refuses a payload shorter than the header declares (#13605)', async () => {

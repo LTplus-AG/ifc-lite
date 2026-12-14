@@ -29,6 +29,8 @@ interface WriteOptions {
   readonly mode?: number;
   /** Refuse an existing destination instead of replacing it (`flag: 'wx'`). */
   readonly exclusive?: boolean;
+  /** Runs after planning, just before the helper touches the file (cancel and scope checks). */
+  readonly beforeDispatch?: () => void;
 }
 
 type CheckpointMethod = 'load' | 'read' | 'write';
@@ -45,6 +47,7 @@ export async function writeOutputFile(
   options: WriteOptions = {},
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
+  options.beforeDispatch?.();
   const payload: Uint8Array = typeof data === 'string'
     ? Buffer.from(data, options.encoding ?? 'utf-8')
     : data;
@@ -58,8 +61,13 @@ export async function prepareOutputDirectory(path: string, ctx: PathContext): Pr
 }
 
 /** Remove an approved output without following a replacement leaf link. */
-export async function removeOutputFile(path: string, ctx: PathContext): Promise<void> {
+export async function removeOutputFile(
+  path: string,
+  ctx: PathContext,
+  beforeDispatch?: () => void,
+): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
+  beforeDispatch?.();
   await runChild<null>({ ...plan, operation: 'remove' });
 }
 

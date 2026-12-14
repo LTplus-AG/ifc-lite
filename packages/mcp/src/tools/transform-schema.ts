@@ -172,16 +172,19 @@ export async function writeTransformOutput(
       beforePrimary?.();
       // Invalidate the previous map before replacing the IFC. A revoked
       // request or failed map write after that point cannot leave a stale map.
+      // Planning each helper call is async: re-run the cancel and scope checks
+      // after it, right before the helper touches a file.
+      const recheck = () => beforeWrite(ctx, ...models);
       if (sidecar) {
-        await removeOutputFile(sidecar.path, ctx);
+        await removeOutputFile(sidecar.path, ctx, recheck);
         beforeWrite(ctx, ...models);
         beforePrimary?.();
       }
-      await writeOutputFile(primary, content, ctx);
+      await writeOutputFile(primary, content, ctx, { beforeDispatch: recheck });
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);
-        await writeOutputFile(sidecar.path, sidecar.data, ctx, { encoding: 'utf-8', mode: sidecar.mode, exclusive: true });
+        await writeOutputFile(sidecar.path, sidecar.data, ctx, { encoding: 'utf-8', mode: sidecar.mode, exclusive: true, beforeDispatch: recheck });
       } catch (error) {
         throw new ToolExecutionError({
           code: error instanceof ToolExecutionError ? error.code : ToolErrorCode.INTERNAL_ERROR,

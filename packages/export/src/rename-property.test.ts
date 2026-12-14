@@ -2477,6 +2477,19 @@ it('refuses a touched set on a partial view without getBasePropertiesForEntity i
     },
   });
   expect(() => touched.writeView(noBase)).toThrow('Cannot rebuild edited property set "P" on #1');
+
+  // A touched set the session deleted has nothing to rebuild, so the same partial view exports and withholds it.
+  const deletedSet = await setup(pSetExtra);
+  deletedSet.view.setPositionalAttribute(9, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
+  deletedSet.view.deletePropertySet(1, 'P');
+  const noBaseDeleted = new Proxy(deletedSet.view, {
+    get(target, key) {
+      if (key === 'getBasePropertiesForEntity') return undefined;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  expect(deletedSet.writeView(noBaseDeleted)).not.toMatch(/IFCPROPERTYSET\([^;]*'P'/);
 });
 
 it('keeps one unit slot per live occurrence when a rename is pinned to another source id (#13362 code review r12 finding 2)', () => {

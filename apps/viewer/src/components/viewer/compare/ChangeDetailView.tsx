@@ -18,7 +18,7 @@ import type { CompareRow } from './changeRow';
 export function ChangeDetailView({ row, detail }: { row: CompareRow; detail: ChangeDetail }) {
   const { t } = useTranslation();
   return (
-    <div className="border-t border-border shrink-0 max-h-[42%] overflow-auto" {...tourAnchor(TOUR_ANCHORS.compareDetail)}>
+    <div className="border-t border-border shrink-0 max-h-21/50 overflow-auto" {...tourAnchor(TOUR_ANCHORS.compareDetail)}>
       <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-1.5 sticky top-0 bg-background">
         <PencilLine className="h-3.5 w-3.5 text-primary shrink-0" />
         <span className="text-xs font-semibold truncate">{row.name || row.ifcType}</span>
@@ -99,21 +99,21 @@ function GeometryDetail({ summary }: { summary: GeometrySummary }) {
 
 function FieldDeltaRow({ delta }: { delta: FieldDelta }) {
   const kindColor: Record<FieldDelta['kind'], string> = {
-    changed: 'text-[#e0af68]',
-    added: 'text-[#9ece6a]',
-    removed: 'text-[#f7768e]',
+    changed: 'text-warn',
+    added: 'text-ok',
+    removed: 'text-danger',
   };
   return (
     <div className="rounded border border-border/40 px-2 py-1">
       <div className="flex items-baseline gap-1.5 min-w-0">
-        {delta.group && <span className="text-2xs text-muted-foreground shrink-0 truncate max-w-[40%]">{delta.group}</span>}
+        {delta.group && <span className="text-2xs text-muted-foreground shrink-0 truncate max-w-2/5">{delta.group}</span>}
         <span className="text-2xs font-medium truncate">{delta.name}</span>
         <span className={cn('ml-auto text-2xs shrink-0', kindColor[delta.kind])}>{delta.kind}</span>
       </div>
       <div className="flex items-center gap-1.5 text-2xs tabular-nums mt-0.5 min-w-0">
-        <span className="text-muted-foreground line-through truncate max-w-[45%]">{delta.before ?? '—'}</span>
+        <span className="text-muted-foreground line-through truncate max-w-9/20">{delta.before ?? '—'}</span>
         <span className="text-muted-foreground shrink-0">→</span>
-        <span className="truncate max-w-[45%]">{delta.after ?? '—'}</span>
+        <span className="truncate max-w-9/20">{delta.after ?? '—'}</span>
       </div>
     </div>
   );

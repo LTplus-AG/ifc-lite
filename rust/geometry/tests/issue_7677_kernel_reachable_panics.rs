@@ -12,6 +12,9 @@
 //! - KERNEL-30: `boolean` past about 1e77 overflowed f64 intermediates and
 //!   panicked in the exact tier. Operands past ±2^128 are now refused
 //!   through the existing non-conformity signal; below that, volumes are exact.
+//! - #13373: `retriangulate::earcut` read three vertices of any ring, so a
+//!   ring of zero to two vertices indexed past its end. It now returns no
+//!   triangles for those rings.
 //!
 //! The implicit points used here sit on exact grid coordinates, so each
 //! answer is checked against the explicit predicate on the same point.
@@ -20,6 +23,7 @@ use ifc_lite_geometry::kernel::arrangement::{
     boolean, boolean_with_conformity, box_mesh, difference_all, union_all, BoolOp,
 };
 use ifc_lite_geometry::kernel::predicates::{orient2d, orient2d_2i, orient2d_3i, orient2d_any, orient3d};
+use ifc_lite_geometry::kernel::{interner::Interner, retriangulate::earcut};
 use ifc_lite_geometry::kernel::{DropAxis, ImplicitPoint, Lpi, Sign};
 
 /// The vertical line through `(x, y)` meets the plane `z = 0` at `(x, y, 0)`.
@@ -200,4 +204,17 @@ fn issue_7677_kernel_27_orient3d_degenerate_implicit_point_is_zero_in_every_slot
     assert_eq!(orient3d(&degenerate, &b, &c, &d), Sign::Zero);
     assert_eq!(orient3d(&b, &degenerate, &c, &d), Sign::Zero);
     assert_eq!(orient3d(&b, &c, &d, &degenerate), Sign::Zero);
+}
+
+/// A ring needs three vertices to enclose any area. Shorter rings yield no
+/// triangles, and a three-vertex ring still yields itself.
+#[test]
+fn issue_13373_earcut_short_ring_has_no_triangles() {
+    let mut interner = Interner::new();
+    let ring = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| interner.intern(e(p)));
+    for len in 0..3 {
+        let triangles = earcut(&interner, &ring[..len], DropAxis::Z, Sign::Positive);
+        assert!(triangles.is_empty(), "a {len}-vertex ring has no area");
+    }
+    assert_eq!(earcut(&interner, &ring, DropAxis::Z, Sign::Positive), [ring]);
 }

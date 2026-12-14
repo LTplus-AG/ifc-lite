@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the SaveResult gate in commitExclusions (clashSlice.presetActions.ts), so an exclusion whose localStorage write was refused is still committed to the store and fails clashSlice.exclusions.test.ts.",
+  "key": "apps/viewer/src/store/slices/clashSlice.presetActions.ts",
+  "mutation": "tests/evidence/viewer-store-clash-rule-set-actions/commit-refused-exclusion.oracle.patch",
+  "test": "apps/viewer/src/store/slices/clashSlice.exclusions.test.ts"
+}

@@ -9,6 +9,7 @@ import { latestJobs } from '../core/plan-batches.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
+import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
 interface RawRun {
   id: number;
@@ -47,6 +48,20 @@ function toJob(j: RawJob): JobState {
 
 /** Log excerpts fetched per tick at most: one batch fails at a time, and a log can be large. */
 const MAX_EXCERPTS = 3;
+/** Requests one GET can spend: the first try, the client's default 3 retries and one token-refresh resend. */
+const READ_ATTEMPTS = 5;
+/**
+ * Run, job and log reads stop while `cost` more requests would cut into the action reserve. A
+ * tip's runs are then not listed and a run whose jobs cannot be read counts as unreadable
+ * (pending), so the tick still plans and its timeouts still fire (#13654).
+ */
+const canRead = (client: GitHubClient, cost: number): boolean => client.remainingBudget >= QUEUE_ACTION_REQUEST_RESERVE + cost;
+/**
+ * A listing or job page: a GET with retries, holding back the log reads (1 request each, no
+ * retries), so pages can never leave too little for the bottom batch's failed-job logs.
+ */
+const PAGE_COST = READ_ATTEMPTS + MAX_EXCERPTS;
+
 const FAILED = new Set(['failure', 'timed_out']);
 
 /**
@@ -69,6 +84,10 @@ export async function readRuns(
   for (let bi = 0; bi < memory.batches.length; bi++) {
     const b = memory.batches[bi];
     if (b.status !== 'testing' || b.refSha === null) continue;
+    if (!canRead(client, PAGE_COST)) {
+      console.warn(`queue-bot: request budget low (${client.remainingBudget} left); runs from ${b.ref} on are not read this tick`);
+      break;
+    }
     const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
     for (const run of res.data.workflow_runs) {
       if (run.head_branch !== null && run.head_branch !== b.ref) continue;
@@ -133,7 +152,7 @@ export async function readRuns(
     }
     return 4;
   };
-  await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
+  await addExcerpts(out, rank, (id) => readJobLog(client, api, id), () => canRead(client, 1));
   return out.map((o) => o.run);
 }
 
@@ -173,6 +192,10 @@ async function readJobPages(client: GitHubClient, api: string, runId: number, at
   const ids = new Set<number>();
   let firstTotal: number | undefined;
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+    if (!canRead(client, PAGE_COST)) {
+      console.warn(`queue-bot: request budget low (${client.remainingBudget} left); run ${runId} jobs not read in full this tick`);
+      return null;
+    }
     // The attempt's own endpoint, not `filter: latest`: a rerun starting between two
     // page reads would otherwise mix two attempts' jobs in one list.
     const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/attempts/${attempt}/jobs`, {
@@ -216,6 +239,7 @@ async function addExcerpts(
   runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }>,
   rank: (run: RunState, bottom: boolean, name: string) => number,
   read: (jobId: number) => Promise<JobLogResult>,
+  budgetLeft: () => boolean,
 ): Promise<void> {
   const failed = runs.flatMap(({ run, raws, bottom }, r) =>
     raws
@@ -225,7 +249,7 @@ async function addExcerpts(
   failed.sort((a, b) => rank(a.run, a.bottom, a.raw.name) - rank(b.run, b.bottom, b.raw.name) || a.order - b.order);
   let excerpts = 0;
   for (const { raw, job } of failed) {
-    if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {
+    if (excerpts >= MAX_EXCERPTS || raw.id === undefined || !budgetLeft()) {
       job.logError = { stage: 'not-read', status: null };
       continue;
     }

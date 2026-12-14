@@ -10,6 +10,7 @@ import { evaluateRuns } from '../../src/core/plan-batches.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES, readRuns } from '../../src/github/read-runs.js';
+import { QUEUE_ACTION_REQUEST_RESERVE } from '../../src/github/workflow-approval.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
@@ -731,6 +732,12 @@ describe('readWorld', () => {
       });
     const serveJobs = (gh: FakeGitHub, all: unknown[], total: number | null = all.length, path: string | RegExp = JOBS) =>
       servePaged(gh, () => all, () => total, path);
+    /** One completed run per testing batch tip: run 30 + n on `tip<n>`. */
+    const serveStackedRuns = (gh: FakeGitHub, memory: ReturnType<typeof testingBatch>) =>
+      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
+        const i = memory.batches.findIndex((b) => b.refSha === new URL(req.url).searchParams.get('head_sha')) + 1;
+        return { status: 200, body: { workflow_runs: [{ id: 30 + i, head_sha: sha(`tip${i}`), head_branch: `queue/main/b-000${i}`, run_attempt: 1, status: 'completed' }] } };
+      });
     const setup = () => {
       const h = harness();
       scriptRepo(h.gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
@@ -783,14 +790,68 @@ describe('readWorld', () => {
     it('four stacked 88-job batches cost 16 requests a tick: one run listing and three job pages each', async () => {
       const { gh, client } = harness();
       const memory = testingBatch(4);
-      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
-        const i = memory.batches.findIndex((b) => b.refSha === new URL(req.url).searchParams.get('head_sha')) + 1;
-        return { status: 200, body: { workflow_runs: [{ id: 30 + i, head_sha: sha(`tip${i}`), head_branch: `queue/main/b-000${i}`, run_attempt: 1, status: 'completed' }] } };
-      });
+      serveStackedRuns(gh, memory);
       serveJobs(gh, greens(88), undefined, /\/actions\/runs\/3\d\/attempts\/1\/jobs$/);
       const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
       expect(runs.map((r) => r.jobs.length)).toEqual([88, 88, 88, 88]);
       expect(gh.apiRequests).toHaveLength(16);
+    });
+
+    it('a tick that runs short of request budget while reading jobs goes pending instead of throwing (#13654)', async () => {
+      const FULL = JOB_PAGE_SIZE * MAX_JOB_PAGES;
+      const { gh, client } = harness({ requestBudget: 60 });
+      const memory = testingBatch(4);
+      scriptRepo(gh, { queueRefs: memory.batches.map((b, i) => ({ name: b.ref, sha: sha(`tip${i + 1}`) })) });
+      serveStackedRuns(gh, memory);
+      // Every run fills all 17 pages; run 31 holds a red job whose log would cost another request.
+      const red = { id: 931, name: 'Docs 1', status: 'completed', conclusion: 'failure' };
+      serveJobs(gh, [red, ...greens(FULL - 1)], undefined, `${API}/actions/runs/31/attempts/1/jobs`);
+      serveJobs(gh, greens(FULL), undefined, /\/actions\/runs\/3[234]\/attempts\/1\/jobs$/);
+      gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      // Run 31 is read in full, and its red job's log still fits: upper tips' pages stop short of the log reads.
+      // Run 32 is cut short (unreadable, pending) and the tips past it are not listed.
+      expect(r.world.runs.map((run) => [run.runId, run.unreadable === true, run.jobs.length])).toEqual([
+        [31, false, FULL],
+        [32, true, 0],
+      ]);
+      expect(r.world.runs[0].jobs[0].logExcerpt).toBe('boom');
+      expect(evaluateRuns(sha('tip2'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      // The switches are still read, and the action reserve is left.
+      expect(gh.calls('GET', `${API}/actions/variables/QUEUE_ENABLED`)).toHaveLength(1);
+      expect(client.remainingBudget).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+    });
+
+    // #13654: `failed` failed jobs on one run, whose only page is sent `resends + 1` times (502s, then 200).
+    const failedAfterResends = async (budget: number, resends: number, failed: number) => {
+      const { gh, client } = harness({ requestBudget: budget, maxRetries: resends });
+      const memory = testingBatch(1);
+      serveStackedRuns(gh, memory);
+      const reds = Array.from({ length: failed }, (_, i) => ({ id: 931 + i, name: `Build ${i}`, status: 'completed', conclusion: 'failure' }));
+      const page = { total_count: failed + 1, jobs: [green(0), ...reds] };
+      const bad = { status: 502, body: { message: 'Bad Gateway' } };
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, ...Array(resends).fill(bad), { status: 200, body: page });
+      gh.on('GET', /\/actions\/jobs\/93\d\/logs$/, { status: 200, body: 'boom' });
+      const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
+      return { runs, logReads: gh.calls('GET', /\/actions\/jobs\/93\d\/logs$/).length, remaining: client.remainingBudget };
+    };
+
+    it('a page that spends its worst case never leaves too few requests for the failed jobs logs (#13654)', async () => {
+      // 4 resends stand for the client's 3 retries plus a token refresh: 5 sends for one page.
+      for (let budget = 12; budget <= 30; budget++) {
+        const { runs, logReads, remaining } = await failedAfterResends(budget, 4, 3);
+        const settled = runs.length === 0 || runs[0].unreadable === true || logReads === 3;
+        expect({ budget, settled }).toEqual({ budget, settled: true });
+        expect(remaining).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+      }
+    });
+
+    it('a log read the budget cannot cover is skipped, not read into the action reserve (#13654)', async () => {
+      // 7 resends spend more than a page's floor counts, which the client's defaults cannot.
+      const { runs, logReads, remaining } = await failedAfterResends(19, 7, 1);
+      expect(logReads).toBe(0);
+      expect(runs[0].jobs[1].logError).toEqual({ stage: 'not-read', status: null });
+      expect(remaining).toBe(QUEUE_ACTION_REQUEST_RESERVE);
     });
 
     it('a short page while total_count says jobs remain is not complete: in progress, no jobs', async () => {

@@ -13,11 +13,11 @@
 import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
-import { type CoordinateInfo, type ModelSpatialReference } from '@ifc-lite/geometry';
+import { type CoordinateInfo } from '@ifc-lite/geometry';
 import { useViewerStore, type FederatedModel, type ViewerState } from '../../store/index.js';
 import { getEffectiveGeoreference, hasStandardGeoreferencing, type GeorefMutationDataLike } from '../../lib/geo/effective-georef.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
-import { buildCrossCrsPointMap, buildSpatialAlignmentTransform, isIdentitySpatialTransform, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
+import { buildSpatialAlignmentTransform, isIdentitySpatialTransform, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 import {
   alignEntityWorldAabbs,
@@ -31,16 +31,17 @@ import {
 } from './federationAlignAabb.js';
 import { alignNormals } from './alignment-normals.js';
 import { canonicalRendererPlacement } from './federationCanonicalReference.js';
-import { emptyAlignedCoordinateInfo } from './federationEmptyFrame.js';
 import { captureInlineClouds, commitInlineClouds, restoreInlineClouds, stageInlineClouds } from './federationAlignClouds.js';
+import {
+  alignGeometryAcrossCrs,
+  emptyBounds,
+  updateBounds,
+  zeroBounds,
+  type FederatedGeometryResult,
+  type ModelSpatialPlacement,
+} from './federationAlignCrossCrs.js';
 
-type FederatedGeometryResult = NonNullable<FederatedModel['geometryResult']>;
-
-/** One format-neutral model placement record used by every federation path. */
-export interface ModelSpatialPlacement {
-  spatialReference: ModelSpatialReference;
-  coordinateInfo?: CoordinateInfo;
-}
+export type { ModelSpatialPlacement } from './federationAlignCrossCrs.js';
 
 /**
  * The record a model keeps of the placement its geometry was re-baked into
@@ -82,31 +83,6 @@ export function extractModelSpatialPlacement(
       coordinateInfo,
     }),
   };
-}
-
-function emptyBounds() {
-  return {
-    min: { x: Infinity, y: Infinity, z: Infinity },
-    max: { x: -Infinity, y: -Infinity, z: -Infinity },
-  };
-}
-
-function zeroBounds() {
-  return {
-    min: { x: 0, y: 0, z: 0 },
-    max: { x: 0, y: 0, z: 0 },
-  };
-}
-
-function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, y: number, z: number): boolean {
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
-  bounds.min.x = Math.min(bounds.min.x, x);
-  bounds.min.y = Math.min(bounds.min.y, y);
-  bounds.min.z = Math.min(bounds.min.z, z);
-  bounds.max.x = Math.max(bounds.max.x, x);
-  bounds.max.y = Math.max(bounds.max.y, y);
-  bounds.max.z = Math.max(bounds.max.z, z);
-  return true;
 }
 
 function applyAlignmentTransformAndUpdateBounds(
@@ -274,217 +250,6 @@ function applyAlignmentTransformAndUpdateBounds(
   } catch (error) {
     restoreSourceFrame();
     console.warn('[ifc-lite] Same-CRS alignment aborted; restored the complete source frame.', error);
-    return false;
-  }
-}
-
-/**
- * Reproject every vertex from a source model's georeference into the reference
- * model's viewer-space frame using proj4 between the two projected CRSs.
- *
- * Used for federated loads where models declare different IfcProjectedCRSs
- * (e.g. EPSG:28992 + EPSG:7415 mixed RD/NAP Dutch sets, or EPSG:25831 UTM +
- * EPSG:28992 mixed). The pipeline per vertex:
- *
- *   viewer(Yup)  ──(source RTC/shift, axis swap)──▶  IFC(Zup, source)
- *   IFC(source)  ──(source MapConversion)──────────▶  source projected (eS,nS,hS)
- *   projected    ──(proj4: srcDef → refDef)────────▶  reference projected (eR,nR)
- *   projected    ──(reference MapConversion inverse)▶  IFC(Zup, reference)
- *   IFC(ref)     ──(axis swap, reference RTC/shift)─▶  viewer(Yup, reference frame)
- *
- * Vertical: height passes through unchanged only after the caller proves both
- * references declare the same vertical CRS. Browser-side proj4 has no vertical
- * datum transforms (no NTv2/gtx grids), so unknown or mismatched vertical
- * references are refused for explicit manual placement instead.
- *
- * Normals are NOT rotated. Cross-CRS rotations between projected systems in the
- * same locality are sub-degree, and recomputing per-vertex would require a
- * Jacobian per mesh — acceptable trade-off for now, document if it bites.
- */
-async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, source: ModelSpatialPlacement,
-  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy): Promise<boolean> {
-  // Reprojection is all-or-nothing.  Publishing a mesh with even one source
-  // vertex left in its old CRS creates geometry that no later re-alignment can
-  // repair: its pre-alignment snapshot contains one object in two frames.
-  // Keep the originals until every vertex has a target coordinate.
-  const originalPositions = geometry.meshes.map((mesh) => new Float32Array(mesh.positions));
-  const originalOrigins = geometry.meshes.map((mesh) => mesh.origin ? [...mesh.origin] as [number, number, number] : undefined);
-  const originalAabbs = geometry.meshes.map((mesh) => mesh.geometryAabb ? structuredClone(mesh.geometryAabb) : undefined);
-  const originalCoordinateInfo = structuredClone(geometry.coordinateInfo);
-  const originalInstancedAabbs = geometry.instancedGeometryAabbs
-    ? new Map(geometry.instancedGeometryAabbs)
-    : undefined;
-  const originalClouds = captureInlineClouds(geometry.pointClouds);
-  const restoreSourceFrame = () => {
-    restoreInlineClouds(geometry.pointClouds, originalClouds);
-    for (let index = 0; index < geometry.meshes.length; index++) {
-      geometry.meshes[index].positions = originalPositions[index];
-      geometry.meshes[index].origin = originalOrigins[index];
-      const aabb = originalAabbs[index];
-      if (aabb) geometry.meshes[index].geometryAabb = structuredClone(aabb);
-      else delete geometry.meshes[index].geometryAabb;
-    }
-    geometry.coordinateInfo = structuredClone(originalCoordinateInfo);
-    geometry.instancedGeometryAabbs = originalInstancedAabbs
-      ? new Map(originalInstancedAabbs)
-      : undefined;
-  };
-  const pointMap = await buildCrossCrsPointMap(source, reference, unknownVertical);
-  if (!pointMap) return false;
-  const sourceCrs = source.spatialReference.horizontal?.id;
-  const referenceCrs = reference.spatialReference.horizontal?.id;
-  const sourceOffset = totalYupOffset(source.coordinateInfo);
-  const refOffset = totalYupOffset(reference.coordinateInfo);
-
-  const bounds = emptyBounds();
-  let found = false;
-  let projFailures = 0;
-  let attempts = 0;
-  // Per-entity running bounds of the reprojected vertices — see the same-CRS
-  // path above and federationAlignAabb.ts.
-  const entityBounds = new Map<number, EntityBoundsAccumulator>();
-  const toReferenceFrame = pointMap.map;
-
-  const stagedMeshes: Array<{ positions: Float32Array; origin: [number, number, number] } | undefined> = new Array(geometry.meshes.length);
-  for (const [meshIndex, mesh] of geometry.meshes.entries()) {
-    const positions = mesh.positions;
-    // Fold the per-element local-frame origin into the world coord before the
-    // reprojection (proj4 is nonlinear, so it must run on the absolute world
-    // vertex). Output is absolute reference-frame coords; the stale origin is
-    // cleared below. No-op when origin is absent/[0,0,0].
-    const o = mesh.origin;
-    const oox = o ? o[0] : 0, ooy = o ? o[1] : 0, ooz = o ? o[2] : 0;
-    const entityBox = mesh.geometryAabb ? entityBoundsFor(entityBounds, mesh.expressId) : null;
-    const alignedVertices: Array<readonly [number, number, number]> = [];
-    for (let i = 0; i < positions.length; i += 3) {
-      const vx = positions[i] + oox;
-      const vy = positions[i + 1] + ooy;
-      const vz = positions[i + 2] + ooz;
-      if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) {
-        restoreSourceFrame();
-        console.warn('[ifc-lite] Cross-CRS alignment refused: source contains a non-finite vertex.');
-        return false;
-      }
-
-      attempts += 1;
-      const aligned = toReferenceFrame(vx, vy, vz);
-      if (!aligned) {
-        projFailures += 1;
-        restoreSourceFrame();
-        console.warn(
-          `[ifc-lite] Cross-CRS alignment refused: ${projFailures}/${attempts} vertex transforms failed; `
-          + 'the model remains wholly in its source frame.',
-          pointMap.firstError(),
-        );
-        return false;
-      }
-      const [alignedX, alignedY, alignedZ] = aligned;
-      found = updateBounds(bounds, alignedX, alignedY, alignedZ) || found;
-      alignedVertices.push(aligned);
-      if (entityBox) extendEntityBounds(entityBox, alignedX, alignedY, alignedZ);
-    }
-    if (alignedVertices.length === 0) continue;
-
-    // Keep the derived frame local: writing absolute ~million-metre positions
-    // to f32 loses centimetres. Transform the source origin when it exists;
-    // otherwise seed the local frame at the first transformed vertex.
-    const transformedOrigin = o
-      ? toReferenceFrame(oox, ooy, ooz)
-      : alignedVertices[0];
-    if (!transformedOrigin) {
-      restoreSourceFrame();
-      console.warn('[ifc-lite] Cross-CRS alignment refused: mesh origin could not be transformed.');
-      return false;
-    }
-    const staged = new Float32Array(positions.length);
-    for (let index = 0; index < alignedVertices.length; index += 1) {
-      const vertex = alignedVertices[index];
-      const x = vertex[0] - transformedOrigin[0];
-      const y = vertex[1] - transformedOrigin[1];
-      const z = vertex[2] - transformedOrigin[2];
-      const nx = Math.fround(x), ny = Math.fround(y), nz = Math.fround(z);
-      if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) {
-        restoreSourceFrame();
-        console.warn('[ifc-lite] Cross-CRS alignment refused: f32 output would overflow.');
-        return false;
-      }
-      const base = index * 3;
-      staged[base] = nx; staged[base + 1] = ny; staged[base + 2] = nz;
-    }
-    stagedMeshes[meshIndex] = { positions: staged, origin: [transformedOrigin[0], transformedOrigin[1], transformedOrigin[2]] };
-  }
-
-  const stagedClouds = stageInlineClouds(geometry.pointClouds, toReferenceFrame,
-    (x, y, z) => { found = updateBounds(bounds, x, y, z) || found; },
-    (succeeded) => { attempts += 1; if (!succeeded) projFailures += 1; });
-  if (!stagedClouds) {
-    restoreSourceFrame();
-    console.warn(`[ifc-lite] Cross-CRS alignment refused: an inline point cloud's origin or a point could not be reprojected, or its f32 residual would overflow (${projFailures}/${attempts} vertex transforms failed).`, pointMap.firstError());
-    return false;
-  }
-  if (!found) {
-    if (allowEmptyGeometry && attempts === 0) {
-      geometry.coordinateInfo = emptyAlignedCoordinateInfo(originalCoordinateInfo, reference.coordinateInfo);
-      return true;
-    }
-    restoreSourceFrame();
-    console.warn(
-      `[ifc-lite] Cross-CRS alignment failed: ${projFailures}/${attempts} `
-      + `vertex transforms failed for ${sourceCrs} → ${referenceCrs}; `
-      + 'no vertices were successfully reprojected. Leaving geometry untouched.',
-      pointMap.firstError(),
-    );
-    return false;
-  }
-
-  if (projFailures > 0) {
-    restoreSourceFrame();
-    console.warn(
-      `[ifc-lite] Cross-CRS alignment refused: ${projFailures}/${attempts} vertex transforms failed; `
-      + 'the model remains wholly in its source frame.',
-      pointMap.firstError(),
-    );
-    return false;
-  }
-
-  // Nothing has been published yet. Commit the complete staged vertex result
-  // before updating dependent boxes/frame metadata; any exception below rolls
-  // every touched field back through `restoreSourceFrame`.
-  try {
-    for (const [index, mesh] of geometry.meshes.entries()) {
-      const staged = stagedMeshes[index];
-      if (!staged) continue;
-      mesh.positions = staged.positions;
-      mesh.origin = staged.origin;
-    }
-    commitInlineClouds(stagedClouds);
-
-  // Same trip for the per-entity world boxes (#1891): meshed entities re-measured
-  // from the reprojected vertices, the instanced-only channel corner-transformed
-  // (proj4 is nonlinear, so those eight corners are reprojected individually and
-  // the AABB re-derived from the results) — see federationAlignAabb.ts.
-  alignEntityWorldAabbs(
-    geometry,
-    toAbsoluteFrameMap(toReferenceFrame, sourceOffset, refOffset),
-    finishEntityBounds(entityBounds, refOffset),
-  );
-
-  // A CRS reprojection also creates a derived vertex frame, so it must not
-  // manufacture source-byte `wasmRtcFrame` provenance. Identity alignment
-  // returns before this assignment and therefore preserves the exact frame.
-  geometry.coordinateInfo = {
-    originShift: reference.coordinateInfo?.originShift ?? { x: 0, y: 0, z: 0 },
-    originalBounds: bounds,
-    shiftedBounds: bounds,
-    hasLargeCoordinates: reference.coordinateInfo?.hasLargeCoordinates ?? false,
-    wasmRtcOffset: reference.coordinateInfo?.wasmRtcOffset,
-    buildingRotation: reference.coordinateInfo?.buildingRotation,
-  };
-
-    return true;
-  } catch (error) {
-    restoreSourceFrame();
-    console.warn('[ifc-lite] Cross-CRS alignment aborted; restored the complete source frame.', error);
     return false;
   }
 }

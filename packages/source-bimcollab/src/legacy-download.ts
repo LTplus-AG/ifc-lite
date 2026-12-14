@@ -21,7 +21,7 @@ export interface LegacyNames {
  * requested document's own row is then always in the index, so a lookalike
  * makes the match ambiguous and refused rather than silently unique.
  */
-export function inProject(row: IndexRecord, names: Pick<LegacyNames, 'project' | 'phases'>): boolean {
+function inProject(row: IndexRecord, names: Pick<LegacyNames, 'project' | 'phases'>): boolean {
   if (row.projectName !== null) return row.projectName === names.project;
   return row.projectPhaseName !== null && (names.phases ?? []).includes(row.projectPhaseName);
 }

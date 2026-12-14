@@ -5,6 +5,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { normalizeBcfBaseUrl } from '@ifc-lite/bcf-api';
+import type { BcfPublicationFailure } from './bcf-publication.js';
 import type { BcfWriteIntent } from './bcf-write-gateway.js';
 import type { StoredBcfAttempt, StoredBcfCheck, StoredBcfOutcome } from './bcf-publication-types.js';
 
@@ -37,7 +38,7 @@ export const NATIVE_METADATA = {
 } as const;
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 export const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 20_000;
-const date = (v: unknown) => text(v) && Number.isFinite(Date.parse(v));
+const date = (v: unknown): v is string => text(v) && Number.isFinite(Date.parse(v));
 export function refuse(message: string): never { throw new Error(`BCF publication refused: ${message}`); }
 export function hash(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 
@@ -125,58 +126,89 @@ export function intentDigest(intent: BcfWriteIntent): string {
   const { nodeType: _nodeType, ...effect } = intent;
   return hash(canonical(effect));
 }
+const isOptionalHashField = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+const isFailureCode = (v: unknown): v is BcfPublicationFailure['code'] =>
+  typeof v === 'string' && FAILURES.includes(v);
+const isCandidate = (v: unknown): v is { guid: string } =>
+  record(v) && text(v.guid) && Object.keys(v).length === 1;
+
 export function decodeAttempt(value: unknown, filename: string): StoredBcfAttempt {
-  if (!record(value) || value.version !== 1 || !text(value.id) || !text(value.digest) || !Number.isSafeInteger(value.generation)
-    || Number(value.generation) < 1 || !date(value.queuedAt) || !record(value.owner) || !Number.isSafeInteger(value.owner.pid)
-    || Number(value.owner.pid) < 1 || !text(value.owner.host) || !/^[a-f0-9]{64}$/.test(value.owner.host)
-    || Object.keys(value.owner).some(k => !['pid', 'host', 'boot', 'domain', 'instance'].includes(k))) refuse('malformed attempt');
+  if (!record(value) || value.version !== 1 || !text(value.id) || !text(value.digest)
+    || typeof value.generation !== 'number' || !Number.isSafeInteger(value.generation) || value.generation < 1
+    || !date(value.queuedAt) || !record(value.owner)) refuse('malformed attempt');
   const owner = value.owner;
+  const pid = owner.pid;
+  const host = owner.host;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1
+    || !text(host) || !/^[a-f0-9]{64}$/.test(host)
+    || Object.keys(owner).some(k => !['pid', 'host', 'boot', 'domain', 'instance'].includes(k))) refuse('malformed attempt');
   if (['boot', 'domain', 'instance'].some(k => owner[k] !== undefined)
-    && !['boot', 'domain', 'instance'].every(k => typeof owner[k] === 'string' && /^[a-f0-9]{64}$/.test(owner[k]))) refuse('incomplete owner identity');
+    && !['boot', 'domain', 'instance'].every(k => isOptionalHashField(owner[k]))) refuse('incomplete owner identity');
   const intent = normalizeIntent(value.intent);
   if (canonical(value.intent) !== canonical(intent) || value.digest !== intentDigest(intent)
     || value.id !== `${value.digest}-${value.generation}` || filename !== `${value.id}.intent.json`) refuse('attempt identity mismatch');
   if (Object.keys(value).some(k => !['version', 'id', 'digest', 'generation', 'intent', 'queuedAt', 'owner'].includes(k))) refuse('unknown attempt fields');
-  return value as unknown as StoredBcfAttempt;
+  return {
+    version: 1,
+    id: value.id,
+    digest: value.digest,
+    generation: value.generation,
+    intent,
+    queuedAt: value.queuedAt,
+    owner: {
+      pid,
+      host,
+      ...(isOptionalHashField(owner.boot) ? { boot: owner.boot } : {}),
+      ...(isOptionalHashField(owner.domain) ? { domain: owner.domain } : {}),
+      ...(isOptionalHashField(owner.instance) ? { instance: owner.instance } : {}),
+    },
+  };
 }
 export function decodeOutcome(value: unknown, attempt: StoredBcfAttempt, checked = false): StoredBcfOutcome {
   if (!record(value) || value.version !== 1 || value.id !== attempt.id || value.digest !== attempt.digest
-    || !['done', 'failed', 'uncertain'].includes(String(value.state))) refuse('malformed outcome');
+    || (value.state !== 'done' && value.state !== 'failed' && value.state !== 'uncertain')) refuse('malformed outcome');
   if (Object.keys(value).some(k => !['version', 'id', 'digest', 'state', 'receipt', 'failure'].includes(k))) refuse('unknown outcome fields');
+  let receipt: StoredBcfOutcome['receipt'];
+  let failure: StoredBcfOutcome['failure'];
   if (value.state === 'done') {
     const r = value.receipt;
     if (value.failure !== undefined || !record(r) || !text(r.remoteGuid) || !date(r.at)
-      || !['response', 'reconciled'].includes(String(r.evidence)) || (!checked && r.evidence !== 'response')
+      || (r.evidence !== 'response' && r.evidence !== 'reconciled') || (!checked && r.evidence !== 'response')
       || Object.keys(r).some(k => !['remoteGuid', 'at', 'evidence'].includes(k))) refuse('invalid receipt');
+    receipt = { remoteGuid: r.remoteGuid, at: r.at, evidence: r.evidence };
   } else {
     const f = value.failure;
-    if (value.receipt !== undefined || !record(f) || !(FAILURES.includes(String(f.code)) || (checked && f.code === 'confirmed-absent')) || !text(f.message) || !date(f.at)
-      || (f.status !== undefined && (!Number.isInteger(f.status) || Number(f.status) < 0 || Number(f.status) > 599))
+    if (value.receipt !== undefined || !record(f) || !(isFailureCode(f.code) || (checked && f.code === 'confirmed-absent'))
+      || !text(f.message) || !date(f.at)
+      || (f.status !== undefined && (typeof f.status !== 'number' || !Number.isInteger(f.status) || f.status < 0 || f.status > 599))
       || Object.keys(f).some(k => !['code', 'message', 'at', 'status'].includes(k))) refuse('invalid failure');
-  }
-  if (value.state === 'failed' && record(value.failure) && !['auth', 'permission', 'rejected', ...(checked ? ['confirmed-absent'] : [])].includes(String(value.failure.code))) refuse('uncertain failure marked definite');
-  if (value.state === 'uncertain' && record(value.failure) && !['no-response', 'server-error', 'conflict-exists', 'interrupted'].includes(String(value.failure.code))) refuse('definite failure marked uncertain');
-  if (record(value.failure)) {
-    const { code, status } = value.failure;
+    const code: BcfPublicationFailure['code'] = f.code === 'confirmed-absent' ? 'confirmed-absent' : f.code;
+    if (value.state === 'failed' && !['auth', 'permission', 'rejected', ...(checked ? ['confirmed-absent'] : [])].includes(code)) refuse('uncertain failure marked definite');
+    if (value.state === 'uncertain' && !['no-response', 'server-error', 'conflict-exists', 'interrupted'].includes(code)) refuse('definite failure marked uncertain');
+    const status = typeof f.status === 'number' ? f.status : undefined;
     if ((code === 'auth' && status !== 401) || (code === 'permission' && status !== undefined && status !== 403)
-      || (code === 'server-error' && (typeof status !== 'number' || status < 500))
+      || (code === 'server-error' && (status === undefined || status < 500))
       || (code === 'conflict-exists' && status !== 409)
-      || (code === 'rejected' && (typeof status !== 'number' || status < 400 || status >= 500 || [401, 403, 409].includes(status)))
-      || (['no-response', 'interrupted', 'confirmed-absent'].includes(String(code)) && status !== undefined && status !== 0)) refuse('failure status contradicts classification');
+      || (code === 'rejected' && (status === undefined || status < 400 || status >= 500 || [401, 403, 409].includes(status)))
+      || (['no-response', 'interrupted', 'confirmed-absent'].includes(code) && status !== undefined && status !== 0)) refuse('failure status contradicts classification');
+    failure = { code, message: f.message, at: f.at, ...(status !== undefined ? { status } : {}) };
   }
   credentialFree(value, []);
-  return value as unknown as StoredBcfOutcome;
+  return { version: 1, id: value.id, digest: value.digest, state: value.state, ...(receipt ? { receipt } : {}), ...(failure ? { failure } : {}) };
 }
 export function decodeCheck(value: unknown, attempt: StoredBcfAttempt, filename: string): StoredBcfCheck {
   if (!record(value) || value.version !== 1 || value.id !== attempt.id || value.digest !== attempt.digest || !text(value.checkId)
-    || !/^[1-9][0-9]{0,15}$/.test(value.checkId) || !Number.isSafeInteger(Number(value.checkId)) || (filename !== `${attempt.id}.check-${value.checkId}.json` && filename !== `${attempt.id}.checked-${value.checkId}.json`) || !record(value.check)) refuse('malformed check');
+    || !/^[1-9][0-9]{0,15}$/.test(value.checkId) || !Number.isSafeInteger(Number(value.checkId))
+    || (filename !== `${attempt.id}.check-${value.checkId}.json` && filename !== `${attempt.id}.checked-${value.checkId}.json`)
+    || !record(value.check)) refuse('malformed check');
   const c = value.check;
-  if (!date(c.at) || !['absent', 'ambiguous', 'unavailable'].includes(String(c.result)) || !Array.isArray(c.candidates)
-    || c.candidates.length > 50 || !c.candidates.every(v => record(v) && text(v.guid) && Object.keys(v).length === 1)
+  if (!date(c.at) || (c.result !== 'absent' && c.result !== 'ambiguous' && c.result !== 'unavailable')
+    || !Array.isArray(c.candidates) || c.candidates.length > 50 || !c.candidates.every(isCandidate)
     || (c.result !== 'ambiguous' && c.candidates.length > 0)
     || (c.fullReadAccessConfirmed !== undefined && (c.fullReadAccessConfirmed !== true || c.result !== 'absent'))
     || Object.keys(c).some(k => !['at', 'result', 'candidates', 'fullReadAccessConfirmed'].includes(k))
     || Object.keys(value).some(k => !['version', 'id', 'digest', 'checkId', 'check', 'settlement'].includes(k))) refuse('invalid checked candidates');
+  let settlement: StoredBcfCheck['settlement'];
   if (value.settlement !== undefined) {
     const settled = value.settlement;
     if (!record(settled) || !text(settled.proofCheckId) || Object.keys(settled).some(k => !['outcome', 'proofCheckId'].includes(k))) refuse('malformed settlement');
@@ -184,7 +216,20 @@ export function decodeCheck(value: unknown, attempt: StoredBcfAttempt, filename:
     if (!(outcome.state === 'done' && outcome.receipt?.evidence === 'reconciled')
       && !(outcome.state === 'failed' && outcome.failure?.code === 'confirmed-absent')) refuse('invalid settlement receipt');
     if (filename.includes('.checked-')) refuse('check response cannot settle an intent');
+    settlement = { outcome, proofCheckId: settled.proofCheckId };
   } else if (filename.includes('.check-') && (c.result !== 'unavailable' || c.candidates.length)) refuse('check reservation must be unavailable');
   credentialFree(value, []);
-  return value as unknown as StoredBcfCheck;
+  return {
+    version: 1,
+    id: value.id,
+    digest: value.digest,
+    checkId: value.checkId,
+    check: {
+      at: c.at,
+      result: c.result,
+      candidates: c.candidates.map(v => ({ guid: v.guid })),
+      ...(c.fullReadAccessConfirmed === true ? { fullReadAccessConfirmed: true } : {}),
+    },
+    ...(settlement ? { settlement } : {}),
+  };
 }

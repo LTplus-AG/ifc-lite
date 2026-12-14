@@ -58,7 +58,7 @@ export function BcfFromChange({
   if (createdTitle) {
     return (
       <div className="border-t border-border shrink-0 px-3 py-2.5 flex items-center gap-2 text-xs">
-        <CheckCircle2 className="h-4 w-4 text-[#9ece6a] shrink-0" />
+        <CheckCircle2 className="h-4 w-4 text-ok shrink-0" />
         <span className="min-w-0 truncate">{t('comparePanel.bcfFromChange.created', { title: createdTitle })}</span>
         <Button variant="outline" size="sm" className="ml-auto h-7 px-2 text-xs shrink-0" onClick={onOpenBcfPanel}>
           {t('comparePanel.bcfFromChange.openBcf')}

@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceQuantityInventoryDiffers } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds, resolveSourceTypeRelationships } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, SOURCE_CHILD_BUDGET_FAILURE, sourceChildIds, sourceQuantityRead,
@@ -14,7 +14,7 @@ import {
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
-import { nativeChildRefs } from './current-type-quantities.js';
+import { nativeChildRefs, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, type QuantityJournalView } from './quantity-journal-match.js';
 
 interface ComplexSetValidity { valid: boolean; childRefs: number }
@@ -79,9 +79,10 @@ export function readCurrentEntityQuantities(
     // and directDefinedSetIds, and dropped from set-valued targets on view reads.
     let refused = hasDanglingDefinedTarget(store, baseId, view)
         || (entityId !== baseId && hasDanglingDefinedTarget(store, entityId, view));
-    if (!view && !refused) {
-        refused = sourceQuantityInventoryDiffers(store, baseId, ids)
-            || (entityId !== baseId && sourceQuantityInventoryDiffers(store, entityId, ids));
+    if (!view && !refused && store.source?.length) {
+        const relationships = resolveSourceTypeRelationships(store);
+        refused = relationships === null
+            || quantitySetInventoryDiffers(store, entityId === baseId ? [baseId] : [entityId, baseId], SOURCE_ONLY_VIEW, ids, relationships);
     }
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.

@@ -25,6 +25,19 @@ export interface MetadataReadView extends EffectiveEntityOverlay {
   getEntityTypeMutation?(expressId: number): { readonly newType: string } | null | undefined;
 }
 
+const EMPTY_TOMBSTONES: ReadonlySet<number> = new Set();
+
+export const SOURCE_ONLY_VIEW: MetadataReadView = {
+  isDeleted: () => false,
+  getNewEntities: () => [],
+  getNewEntity: () => null,
+  getPositionalMutationsForEntity: () => null,
+  getAttributeMutationsForEntity: () => [],
+  getMutationRevision: () => 0,
+  getAttributeOverrideEntityIds: () => [],
+  getTombstones: () => EMPTY_TOMBSTONES,
+};
+
 const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source']; rows: Map<number, EffectiveEntityRecord | null>; names: SchemaEntityNameSnapshot }>>();
 
 /** One schema-name snapshot per memo: the memo already pins its answers to one

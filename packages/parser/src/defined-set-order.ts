@@ -6,7 +6,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './attribute-helpers.js';
-import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
@@ -256,18 +256,6 @@ export function relatedQuantitySetIds(store: IfcDataStore, id: number): readonly
     : directDefinedSetIds(store, id, 'IFCELEMENTQUANTITY')) ?? [];
 }
 
-const EMPTY_TOMBSTONES: ReadonlySet<number> = new Set();
-const SOURCE_ONLY_VIEW: MetadataReadView = {
-  isDeleted: () => false,
-  getNewEntities: () => [],
-  getNewEntity: () => null,
-  getPositionalMutationsForEntity: () => null,
-  getAttributeMutationsForEntity: () => [],
-  getMutationRevision: () => 0,
-  getAttributeOverrideEntityIds: () => [],
-  getTombstones: () => EMPTY_TOMBSTONES,
-};
-
 const sourceRelationshipCaches = new WeakMap<IfcDataStore, {
   source: IfcDataStore['source'];
   relationships: CurrentTypeRelationships | null;
@@ -292,7 +280,7 @@ function wrapSourceLookup(
   };
 }
 
-function resolveSourceTypeRelationships(store: IfcDataStore): CurrentTypeRelationships | null {
+export function resolveSourceTypeRelationships(store: IfcDataStore): CurrentTypeRelationships | null {
   const cached = sourceRelationshipCaches.get(store);
   if (cached && cached.source === store.source) return cached.relationships;
   try {
@@ -350,22 +338,6 @@ function readSourceRelationTargets(
     if (error instanceof CurrentQuantityRefusal) return null;
     throw error;
   }
-}
-
-export function sourceQuantityInventoryDiffers(store: IfcDataStore, ownerId: number, listed: readonly number[]): boolean {
-  if (!store.source?.length) return false;
-  if (hasSourceRelationshipRefusal(store)) return true;
-  if (!ownerNeedsSourceRelationshipRead(store, ownerId, 'IFCRELDEFINESBYPROPERTIES')) return false;
-  const current = readSourceRelationTargets(store, ownerId, 'definitionsOf');
-  if (!current) return true;
-  const saved = new Set(listed);
-  const attached = new Set(current);
-  const isQuantityOrUnreadable = (id: number) => {
-    const ref = getEntityRefFromStore(store, id);
-    return !ref || ref.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-  };
-  return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
-    || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
 }
 
 export function sourceTypeIdForElement(store: IfcDataStore, entityId: number): { typeId: number | undefined; refused: boolean } {

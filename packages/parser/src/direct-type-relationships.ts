@@ -3,17 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, MAX_RELATIONSHIPS, MAX_RELATION_REFERENCES, readRelation, type RelationRead, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { selectionRelationshipIds } from './selection-relationship-ids.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 
 const types = ['IFCRELDEFINESBYTYPE', 'IFCRELDEFINESBYPROPERTIES'];
-const noEdits: MetadataReadView = {
-  isDeleted: () => false, getNewEntities: () => [], getNewEntity: () => null,
-  getPositionalMutationsForEntity: () => null, getAttributeMutationsForEntity: () => [], getMutationRevision: () => 0,
-};
 
 /** The parser already counted the source rows while decoding their endpoints.
  * Only edits and exceptional unindexed rows can alter that aggregate coverage.
@@ -106,9 +102,9 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
     if (base && !unverified.has(id)) {
       if (index.typeExceptionalReferences.has(id)) references -= index.typeExceptionalReferences.get(id)!;
       else if (!index.typeRefusals.has(id)) {
-        const sourceRecord = effectiveMetadataRecord(store, id, noEdits);
+        const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW);
         if (sourceRecord) sourceRecords.set(id, sourceRecord);
-        const old = readRelation(store, id, noEdits);
+        const old = readRelation(store, id, SOURCE_ONLY_VIEW);
         if (old) references -= new Set(old.members).size * old.targets.length;
       }
     }

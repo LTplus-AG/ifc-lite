@@ -132,7 +132,7 @@ export interface RawComment {
 
 export interface RawContexts {
   pageInfo?: { hasNextPage: boolean; endCursor: string | null };
-  nodes: Array<RawContext | Record<string, never>>;
+  nodes: Array<RawContext | Record<string, never> | null>;
 }
 
 export interface RawLabelEvent {
@@ -155,31 +155,25 @@ export interface RawPr {
   mergeStateStatus: string;
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
-  labels: { nodes: Array<{ name: string }> };
+  labels: { nodes: Array<{ name: string } | null> }; // GitHub can null a node in these connections without an error (#13700)
   /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
   timelineItems?: {
     filteredCount?: number;
     pageInfo?: { hasPreviousPage: boolean; hasNextPage: boolean };
     nodes: Array<RawLabelEvent | null>;
   };
-  files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
-  reviewThreads: { totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; isResolved: boolean }> };
+  files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string } | null> };
+  reviewThreads: { totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; isResolved: boolean } | null> };
   commits: {
     /** Commits on the PR; more than `nodes` when it has over 50. */
     totalCount?: number;
-    /** GitHub can return a node, or its commit, as null (#13681). */
-    nodes: Array<{ commit: {
-      oid: string;
-      message: string;
-      committedDate?: string;
-      author?: { user: { login: string } | null } | null;
-      signature?: { isValid: boolean; wasSignedByGitHub: boolean } | null;
-    } | null } | null>;
+    nodes: Array<{ commit: { oid: string; message: string; committedDate?: string; author?: { user: { login: string } | null } | null;
+      signature?: { isValid: boolean; wasSignedByGitHub: boolean } | null } | null } | null>; // a node or its commit can be null (#13681)
   };
   head: {
-    nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
+    nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string } | null> }; statusCheckRollup: { contexts: RawContexts } | null } | null } | null>;
   };
-  comments: { nodes: RawComment[] };
+  comments: { nodes: Array<RawComment | null> };
 }
 
 /** Follow-up page of a head's check contexts, for heads with more than 100. */
@@ -239,8 +233,8 @@ export interface RawContextsBatchPage {
 export interface RawWorldPage {
   rateLimit?: { cost: number; remaining: number } | null;
   repository: {
-    pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: RawPr[] };
-    control?: { comments: { nodes: RawComment[] } } | null;
+    pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<RawPr | null> };
+    control?: { comments: { nodes: Array<RawComment | null> } } | null;
     [alias: `pr${number}`]: RawPr | null | undefined;
   } | null;
 }
@@ -274,7 +268,7 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
 export function reviewState({ nodes, pageInfo, totalCount }: RawPr['reviewThreads']) {
   const unresolvedThreads = nodes.filter((t) => t?.isResolved === false).length;
   const complete = pageInfo.hasNextPage === false && nodes.length === totalCount &&
-    nodes.every((t) => t?.id && typeof t.isResolved === 'boolean') && new Set(nodes.map((t) => t.id)).size === totalCount;
+    nodes.every((t) => t?.id && typeof t.isResolved === 'boolean') && new Set(nodes.map((t) => t?.id)).size === totalCount;
   return { unresolvedThreads, reviewThreadsIncomplete: !complete };
 }
 
@@ -287,9 +281,14 @@ export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maint
     latest.set(name, event?.__typename === 'LabeledEvent' ? event.actor?.login.toLowerCase() ?? null : null);
   }
   const authorized = new Set(maintainers.map((login) => login.toLowerCase()));
-  return pr.labels.nodes.map(({ name }) => name).filter(
+  return labelNames(pr).filter(
     (name) => !queueLabels.includes(name) || authorized.has(latest.get(name) ?? ''),
   );
+}
+
+/** Readable label names; `LabelProvenance.admit` holds a PR with a null label node. */
+export function labelNames(pr: RawPr): string[] {
+  return pr.labels.nodes.flatMap((l) => (l ? [l.name] : []));
 }
 
 /**
@@ -308,14 +307,15 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     headRepoIsFork: pr.isCrossRepository,
     forkWorkflowsApproved: false,
     draft: pr.isDraft,
-    labels: pr.labels.nodes.map((l) => l.name),
+    labels: labelNames(pr),
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
-    checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
+    // A null context may be a failing duplicate of a green check, so it counts as unread.
+    checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true || commit?.statusCheckRollup?.contexts.nodes.includes(null) === true,
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
-    changesFiles: pr.files.nodes.map((f) => f.path),
+    changesFiles: pr.files.nodes.flatMap((f) => (f ? [f.path] : [])), // a null path makes the reader list files over REST
     workflowApproval: workflowApproval(pr, headSeenAt),
     grokCommits: grokCommits(pr),
   };
@@ -363,7 +363,8 @@ export function isBotComment(c: RawComment): boolean {
 export function headPushedAt(pr: RawPr): Millis | null {
   const commit = pr.head.nodes[0]?.commit;
   if (!commit || commit.oid !== pr.headRefOid) return null;
-  const times = (commit.checkSuites?.nodes ?? []).map((s) => Date.parse(s.createdAt)).filter(Number.isFinite);
+  // Skipping a null suite can only move the earliest push later, which binds fewer approvals.
+  const times = (commit.checkSuites?.nodes ?? []).flatMap((s) => (s ? [Date.parse(s.createdAt)] : [])).filter(Number.isFinite);
   return times.length > 0 ? Math.min(...times) : null;
 }
 
@@ -389,6 +390,7 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
   let latest: { c: RawComment; at: Millis } | null = null;
   for (const c of pr.comments.nodes) {
+    if (!c) return null; // an unreadable comment may be a newer approval that blocks, so none binds (#13700)
     if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
     const at = Date.parse(c.createdAt);
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };

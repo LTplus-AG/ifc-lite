@@ -167,6 +167,12 @@ describe('readiness: one fixture per rule', () => {
 });
 
 describe('readiness: workflow-change hold', () => {
+  it('holds a workflow change pending while a comment reads as null: the approval may be unread (#13700)', () => {
+    const files = { changesFiles: ['.github/workflows/x.yml'] };
+    expect(readiness(pr(1, files), POLICY)).toMatchObject({ rule: 'workflow-change', pending: false });
+    expect(readiness(pr(1, { ...files, commentsIncomplete: true }), POLICY)).toMatchObject({ rule: 'workflow-change', pending: true });
+  });
+
   const files = ['.github/workflows/test.yml', 'packages/x/src/index.ts'];
   const head = 'h1'.padEnd(40, '0');
   const ok = { by: 'louistrue', atHeadSha: head, grokRun: null };

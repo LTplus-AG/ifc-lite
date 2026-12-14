@@ -947,6 +947,35 @@ describe('transient mergeable unknown', () => {
   });
 });
 
+describe('a PR node read as null (#13700)', () => {
+  it('keeps a queue entry missing from the read, and posts no "removed from the queue", until a full read', () => {
+    const p1 = pr(1);
+    const w = world({
+      prs: [],
+      memory: memory((m) => {
+        admitted(m, p1, T0 - 20_000);
+        m.lastCheck['1'] = { headSha: p1.headSha, status: 'queued', title: 'Queued: position 1 of 1' };
+      }),
+    });
+    const held = step({ ...w, prsIncomplete: true });
+    expect(held.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    expect(held.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+    // A PR that was read and lost its queue label still leaves, read in full or not.
+    const p2 = pr(2, { labels: [] });
+    const read = step({ ...w, prs: [p2], prsIncomplete: true, memory: memory((m) => {
+      admitted(m, p1, T0 - 20_000);
+      admitted(m, p2, T0 - 10_000);
+      m.lastCheck['2'] = { headSha: p2.headSha, status: 'queued', title: 'Queued: position 2 of 2' };
+    }) });
+    expect(Object.keys(read.memory.entries)).toEqual(['1']);
+    expect(read.actions).toContainEqual(expect.objectContaining({ pr: 2, title: 'Not queued: removed from the queue' }));
+    // A full read without the PR: it left the queue.
+    const full = step({ ...w, memory: held.memory });
+    expect(full.memory.entries['1']).toBeUndefined();
+    expect(full.actions).toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+  });
+});
+
 describe('unverified queue-label provenance (#13196)', () => {
   const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
 

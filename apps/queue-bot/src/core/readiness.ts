@@ -65,7 +65,7 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
     return blocked('fork-workflows', 'fork PR: workflow runs await maintainer approval');
   }
 
-  if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
+  if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON, pr.commentsIncomplete === true);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
 

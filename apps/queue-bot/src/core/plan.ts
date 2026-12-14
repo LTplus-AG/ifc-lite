@@ -363,7 +363,7 @@ function postChecks(ctx: PlanContext, display: Map<number, Display>): void {
   }
   // PRs that left the queue get one closing check.
   for (const key of Object.keys(mem.lastCheck)) {
-    if (display.has(Number(key))) continue;
+    if (display.has(Number(key)) || (ctx.world.prsIncomplete && !ctx.prs.has(Number(key)))) continue;
     const last = mem.lastCheck[key];
     delete mem.lastCheck[key];
     const title = 'Not queued: removed from the queue';
@@ -381,6 +381,8 @@ function cleanup(ctx: PlanContext): void {
   const live = new Set<number>();
   for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy)) live.add(pr.number);
   for (const b of mem.batches) for (const e of b.entries) live.add(e.pr);
+  // A PR read as null may still be queued: keep the entries of unread PRs until a full read (#13700).
+  if (ctx.world.prsIncomplete) for (const key of Object.keys(mem.entries)) if (!ctx.prs.has(Number(key))) live.add(Number(key));
   for (const key of Object.keys(mem.entries)) if (!live.has(Number(key))) delete mem.entries[key];
   const g = mem.grok;
   if (g) {

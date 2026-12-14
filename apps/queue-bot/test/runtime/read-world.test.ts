@@ -19,7 +19,7 @@ import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
 import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
-import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
+import { MAIN_SHA, MAIN_TREE_SHA, headCommit, rawPr, scriptRepo } from './github-fixture.js';
 
 let appKeyPem: string | undefined;
 /** An App private key for the tests that need App auth, generated on first use (keygen takes about a second). */
@@ -30,7 +30,7 @@ const CURSOR = { since: NOW - 3_600_000, seen: [] };
 
 /** Page one has no `Review posted`; the follow-up page has to supply it. */
 function armNextPage(pr: RawPr, cursor: string): void {
-  const contexts = pr.head.nodes[0]?.commit.statusCheckRollup?.contexts;
+  const contexts = headCommit(pr).statusCheckRollup?.contexts;
   if (!contexts) throw new Error('fixture');
   contexts.pageInfo = { hasNextPage: true, endCursor: cursor };
   contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
@@ -533,7 +533,7 @@ describe('readWorld', () => {
     // ifc-lite heads carry 120-180 check contexts (live, 2026-12-01).
     const { gh, client } = harness();
     const pr = rawPr(5);
-    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    const contexts = headCommit(pr).statusCheckRollup?.contexts;
     if (!contexts) throw new Error('fixture');
     contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
     contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' }];
@@ -564,7 +564,7 @@ describe('readWorld', () => {
   it('a head whose contexts cannot be paged keeps unread checks missing (fail closed)', async () => {
     const { gh, client } = harness();
     const pr = rawPr(5);
-    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    const contexts = headCommit(pr).statusCheckRollup?.contexts;
     if (!contexts) throw new Error('fixture');
     contexts.pageInfo = { hasNextPage: true, endCursor: 'gone' };
     contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
@@ -586,7 +586,7 @@ describe('readWorld', () => {
     it(`blocks the PR when ${name}, though every required check read so far is green`, async () => {
       const { gh, client } = harness();
       const pr = rawPr(5);
-      const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+      const contexts = headCommit(pr).statusCheckRollup?.contexts;
       if (!contexts) throw new Error('fixture');
       contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
       // Page one: every required PR check green. The red duplicate CLA is on a page never read.
@@ -1240,5 +1240,63 @@ describe('readWorld', () => {
     const run32 = r.world.runs.find((x) => x.runId === 32);
     expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
     expect(run31?.jobs.find((j) => j.name === reqNames[2])?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+});
+
+describe('readWorld with a null connection node (#13700)', () => {
+  const read = (client: Parameters<typeof readWorld>[0]['client']) =>
+    readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+
+  it('skips a null PR node and marks the read incomplete', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [null, rawPr(1)] });
+    const r = await read(client);
+    expect(r.world.prs.map((p) => p.number)).toEqual([1]);
+    expect(r.world.prsIncomplete).toBe(true);
+    // The unread PR keeps its cursor record, so its head time and caches survive the tick.
+    const kept = { sha: sha('h5'), at: NOW - 60_000 };
+    const { gh: gh3, client: client3 } = harness();
+    scriptRepo(gh3, { prs: [null, rawPr(1)] });
+    const r3 = await readWorld({ client: client3, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '5': kept } } });
+    expect(r3.heads?.['5']).toEqual(kept);
+    const { gh: gh2, client: client2 } = harness();
+    scriptRepo(gh2, { prs: [rawPr(1)] });
+    expect((await read(client2)).world.prsIncomplete).toBeUndefined();
+  });
+
+  it('keeps the prior approval anchor, unbound, while a comment reads as null', async () => {
+    const { gh, client } = harness();
+    const raw = rawPr(1, { comments: { nodes: [null] } });
+    const anchor = { commentId: 9, atHeadSha: sha('old') };
+    scriptRepo(gh, { prs: [raw] });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '1': { sha: raw.headRefOid, at: NOW - 60_000, workflowApproval: anchor } } } });
+    expect(r.world.prs[0].workflowApproval).toBeNull();
+    expect(r.heads?.['1'].workflowApproval).toEqual(anchor);
+  });
+
+  it('lists files over REST when a file node is null: the unread path may be a workflow', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: false }, nodes: [null, { path: 'a' }] } })] });
+    gh.on('GET', `${API}/pulls/1/files`, { status: 200, body: [{ filename: 'a' }, { filename: '.github/workflows/x.yml' }] });
+    const pr = (await read(client)).world.prs[0];
+    expect(pr.changesFiles).toEqual(['a', '.github/workflows/x.yml']);
+    expect(readiness(pr, POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
+  });
+
+  it.each([
+    ['a PR', [null, comment(11, '/queue hold')], [comment(10, '/queue pause flaky runners')], [10, 12]],
+    ['the control issue', [comment(11, '/queue hold')], [null, comment(10, '/queue pause flaky runners')], [11, 12]],
+  ] as const)('reads no commands from %s with a null comment, so none runs ahead of it, and still reads the others', async (_, on1, control, ids) => {
+    const { gh, client } = harness();
+    const policy = POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77');
+    scriptRepo(gh, {
+      policy: { status: 200, body: policy },
+      prs: [rawPr(1, { comments: { nodes: [...on1] } }), rawPr(2, { comments: { nodes: [comment(12, '/queue hold')] } })],
+      control: [...control],
+    });
+    gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
+    const r = await read(client);
+    expect(r.world.commands.map((c) => c.commentId).sort()).toEqual(ids);
+    expect(r.world.prs.find((p) => p.number === 1)?.commentsIncomplete).toBe(on1[0] === null ? true : undefined);
   });
 });

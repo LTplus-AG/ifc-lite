@@ -519,6 +519,8 @@ describe('release PR admission (automation-applied queue label)', () => {
     // GitHub can return a null node: the rule cannot verify it, so it refuses (#13681).
     ['a null commit node (#13681)', { commits: { totalCount: 2, nodes: [null, versionCommit] } }],
     ['a node with no commit (#13681)', { commits: { totalCount: 2, nodes: [{ commit: null }, versionCommit] } }],
+    ['a null commit node after the head (#13681)', { commits: { totalCount: 2, nodes: [versionCommit, null] } }],
+    ['a node with no commit after the head (#13681)', { commits: { totalCount: 2, nodes: [versionCommit, { commit: null }] } }],
     // Missing ids must fail closed (#13672 review).
     ['an earlier commit with no id', withEarlier(commit(undefined as unknown as string))],
     ['no head id and a commit with no id', { headRefOid: undefined as unknown as string, commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
@@ -567,5 +569,26 @@ describe('linkRel', () => {
     expect(linkRel(null, 'last', BASE)).toBeUndefined();
     expect(linkRel('<https://evil.example/x>; rel="last"', 'last', BASE)).toBeUndefined();
     expect(linkRel('<https://api.github.com.evil.example/x>; rel="last"', 'last', BASE)).toBeUndefined();
+  });
+});
+
+describe('a null label node (#13700)', () => {
+  const partial = () => rawPr(1, { labels: { nodes: [null, { name: 'queue' }] } });
+
+  it('never verifies a partial label list: an unread label may be the hold label', async () => {
+    const { client } = harness();
+    expect((await tick(client, [partial()])).get(1)).toMatchObject({ labels: [], unverified: false });
+  });
+
+  it('keeps a queue entry queued, held pending, when the null node may be its queue label', async () => {
+    const { client } = harness();
+    const pr = rawPr(1, { labels: { nodes: [null] } });
+    expect((await tick(client, [pr], { memory: queuedMemory(1) })).get(1)).toMatchObject({ labels: ['queue'], unverified: true });
+  });
+
+  it('keeps a queue entry\'s readable labels and holds it pending', async () => {
+    const { client } = harness();
+    const r = (await tick(client, [partial()], { memory: queuedMemory(1) })).get(1)!;
+    expect(r).toMatchObject({ labels: ['queue'], unverified: true });
   });
 });

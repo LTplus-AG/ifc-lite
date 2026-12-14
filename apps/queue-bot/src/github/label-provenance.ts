@@ -32,7 +32,7 @@ import type { DoMemory, PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, RateLimitError } from './errors.js';
 import { linkRel } from './http-util.js';
-import { admissionLabels, type RawLabelEvent, type RawPr } from './read-world-query.js';
+import { admissionLabels, labelNames, type RawLabelEvent, type RawPr } from './read-world-query.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
 /**
@@ -120,6 +120,13 @@ export class LabelProvenance {
   /** Sets `state.labels` from GraphQL or the cache, or provisionally and queues the PR for `resolve`. */
   admit(raw: RawPr, state: PrState): void {
     const { policy } = this.o;
+    // An unread label may be the hold label, so a partial label list is never verified (#13700).
+    if (raw.labels.nodes.includes(null)) {
+      this.provisional(raw, state);
+      // The null node may be the queue label itself: an entry keeps one, unverified, and is held rather than dropped.
+      if (state.queueLabelUnverified && !state.labels.some((l) => policy.labels.queue.includes(l))) state.labels.push(policy.labels.queue[0]);
+      return;
+    }
     if (isVersionPr(raw, policy.base)) return; // every applied label stands, as `toPrState` mapped it
     const applied = appliedQueueLabels(raw, policy.labels.queue);
     if (applied.length === 0 || graphqlHistoryComplete(raw, applied)) {
@@ -133,12 +140,17 @@ export class LabelProvenance {
       this.record(raw, state, cached);
       return;
     }
-    state.labels = admissionLabels({ ...raw, timelineItems: { nodes: [] } }, policy.labels.queue, policy.maintainers);
-    if (this.batch.has(raw.number) || this.o.memory.entries[key] !== undefined) {
-      state.labels = raw.labels.nodes.map((l) => l.name);
+    this.provisional(raw, state);
+    if (this.eligible.has(raw.number)) this.deferred.push({ raw, state, applied, batch: this.batch.has(raw.number) });
+  }
+
+  /** Drops unverified queue labels, except on a batch member or queue entry, which keeps them and holds pending. */
+  private provisional(raw: RawPr, state: PrState): void {
+    state.labels = admissionLabels({ ...raw, timelineItems: { nodes: [] } }, this.o.policy.labels.queue, this.o.policy.maintainers);
+    if (this.batch.has(raw.number) || this.o.memory.entries[String(raw.number)] !== undefined) {
+      state.labels = labelNames(raw);
       state.queueLabelUnverified = true;
     }
-    if (this.eligible.has(raw.number)) this.deferred.push({ raw, state, applied, batch: this.batch.has(raw.number) });
   }
 
   /** Reads REST label events for the deferred PRs, batch members first, within the tick's cap and reserve. */
@@ -210,7 +222,7 @@ export class LabelProvenance {
 }
 
 function appliedQueueLabels(pr: RawPr, queueLabels: readonly string[]): string[] {
-  return [...new Set(pr.labels.nodes.map((l) => l.name).filter((name) => queueLabels.includes(name)))];
+  return [...new Set(labelNames(pr).filter((name) => queueLabels.includes(name)))];
 }
 
 /**

@@ -4453,3 +4453,51 @@ test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted unm
   });
   assert.match(controlOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, 'comment-only quote in unmatched DATA allows #5');
 });
+
+test('r24 finding 5: scheduleSourceIds ignores IFCOWNERHISTORY with a bare = outside literals and comments (#13370 code review r24 finding 5)', async () => {
+  const exactReproducer = makeMinimalStep(
+    '#5=IFCOWNERHISTORY(#2,#3,$,.ADDED.,$,$,$,1=0);\n#6=IFCWALL($);',
+  );
+  const exactCoreIds = await scanCoreExpressIds(exactReproducer);
+  if (exactCoreIds !== null) assert.deepEqual(exactCoreIds, [6], 'exact reproducer: core indexes only #6');
+  const exactOut = injectScheduleIntoStep(exactReproducer, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(exactOut, /#7=IFCWORKSCHEDULE\('[^']+',\$,/, 'exact reproducer: unedited append omits #5 owner');
+  assert.doesNotMatch(exactOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'exact reproducer: must not reference #5');
+
+  const fallbackOwner = makeMinimalStep(
+    '#5=IFCOWNERHISTORY(#2,#3,$,.ADDED.,$,$,$,1=0);\n#10=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);',
+  );
+  const fallbackCoreIds = await scanCoreExpressIds(fallbackOwner);
+  if (fallbackCoreIds !== null) assert.deepEqual(fallbackCoreIds, [10], 'fallback owner: core indexes #10');
+  const fallbackOut = injectScheduleIntoStep(fallbackOwner, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(fallbackOut, /#11=IFCWORKSCHEDULE\('[^']+',#10,/, 'skips #5 with bare = to later clean #10');
+  assert.doesNotMatch(fallbackOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'must not reference #5');
+
+  const allowedEqualsCases = [
+    {
+      label: 'equals inside string literal',
+      body: "#5=IFCOWNERHISTORY(#2,#3,$,.ADDED.,'a=b',$,$,0);",
+    },
+    {
+      label: 'equals inside block comment in attribute span',
+      body: '#5=IFCOWNERHISTORY(#2,#3,$,.ADDED.,/* a=b */$,$,$,0);',
+    },
+    {
+      label: 'equals inside trailing block comment before semicolon',
+      body: '#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0) /* a=b */ ;',
+    },
+  ];
+  for (const { label, body } of allowedEqualsCases) {
+    const source = makeMinimalStep(body);
+    const coreIds = await scanCoreExpressIds(source);
+    if (coreIds !== null) assert.deepEqual(coreIds, [5], `${label}: core indexes #5`);
+    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(out, /#6=IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: preserves #5 owner`);
+  }
+});

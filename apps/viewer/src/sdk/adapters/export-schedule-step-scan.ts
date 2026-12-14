@@ -44,6 +44,8 @@ export interface StepEntityStatement {
   resynced: boolean;
   /** True when an apostrophe appeared outside block comments in the statement body. */
   hasQuote: boolean;
+  /** True when a bare `=` appeared outside literals and block comments in the statement body. */
+  hasBareEquals: boolean;
   /** True when scanning stopped at a following `#digits =` record head before `;`. */
   stoppedAtRecordHead: boolean;
 }
@@ -113,7 +115,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       ownerDisabled = true;
     }
     if (stmt.kind !== 'entity') continue;
-    const { id, typeUpper, attrEnd, stoppedAtRecordHead } = stmt;
+    const { id, typeUpper, attrEnd, stoppedAtRecordHead, hasBareEquals } = stmt;
     if (isValidExpressId(id)) {
       maxId = Math.max(maxId, id);
       if (
@@ -121,6 +123,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
         && !ownerDisabled
         && attrEnd >= 0
         && !stoppedAtRecordHead
+        && !hasBareEquals
       ) {
         ownerHistoryId ??= id;
       }
@@ -226,6 +229,7 @@ export function* stepDeclarations(
     let attrEnd = -1;
     let resyncEnd: number | undefined;
     let sawQuote = false;
+    let sawBareEquals = false;
     let stoppedAtRecordHead = false;
     let depth = 0;
     while (i < text.length) {
@@ -265,6 +269,7 @@ export function* stepDeclarations(
         }
         i = next;
       } else if (c === ';') break;
+      else if (c === '=') sawBareEquals = true;
       else if (c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, trivia)) {
         stoppedAtRecordHead = true;
         i -= 1;
@@ -329,6 +334,7 @@ export function* stepDeclarations(
       attrEnd,
       resynced: resyncEnd !== undefined,
       hasQuote: sawQuote,
+      hasBareEquals: sawBareEquals,
       stoppedAtRecordHead,
     };
   }

@@ -140,7 +140,6 @@
    788 packages/server-client/src/data-model-decoder.ts
    500 scripts/check-agents-md-size.mjs
    526 scripts/check-ci-path-coverage.mjs
-   560 scripts/check-isolate-expansion-routing.mjs
    512 scripts/check-module-size.mjs
    425 scripts/check-source-text-assertions.mjs
    605 scripts/check-test-revert-oracle.mjs

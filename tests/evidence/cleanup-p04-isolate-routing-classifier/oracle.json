@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the isolate-expansion gate's classifier into scripts/lib/presentation-channel-classify.mjs must keep a plain member-access rebinding (`const apply = store.getState().isolateEntities; apply(ids)`) counted as a candidate channel; without that, a new channel written this way is invisible to the gate and isolates raw assembly ids into a blank viewport (#3338).",
+  "key": "scripts/lib/presentation-channel-classify.mjs",
+  "mutation": "tests/evidence/cleanup-p04-isolate-routing-classifier/member-access-alias-is-a-candidate.oracle.patch",
+  "test": "scripts/check-isolate-expansion-routing.test.mjs"
+}

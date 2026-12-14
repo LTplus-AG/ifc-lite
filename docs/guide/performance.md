@@ -171,15 +171,15 @@ The job opens PRs with the repository secret `PERF_RATCHET_PAT`, never `GITHUB_T
 **Raising is a human decision.** If a PR has to grow a metric, edit the entry in `tests/perf-ratchets/<family>.json` in that PR: set `ceiling` to the new measured value and `provenance` to the commit you measured, and justify the cost in the PR description (what grew, why it is worth it, what was tried to avoid it). Never widen `tolerance` to make a breach pass. Reproduce the CI measurement locally with:
 
 ```bash
-git fetch origin main
-git switch --detach && git merge --no-edit origin/main   # the base CI measured; switch back afterwards
+git fetch origin refs/pull/<N>/merge && git switch --detach FETCH_HEAD   # the tree a PR run builds
 pnpm build:wasm
-env -u VERCEL_GIT_COMMIT_SHA GITHUB_SHA=$(git rev-parse HEAD) pnpm build:e2e
+env -u VERCEL_GIT_COMMIT_SHA GITHUB_SHA=$(git rev-parse HEAD) VITE_LLM_FREE_MODELS=openai/gpt-4o-mini pnpm build:e2e
 node scripts/perf-ratchet/measure-bundle.mjs --out /tmp/bundle.json
 node scripts/perf-ratchet/perf-ratchet.mjs check --measured /tmp/bundle.json
+git switch -
 ```
 
-A PR run measures the PR merged into `main` as it was at the run's event, and a queue batch adds the PRs queued before it, so merge the base that run used. A branch measured on its own older base can read several KB low (#13716). `vite.config.ts` inlines the first 12 characters of `VERCEL_GIT_COMMIT_SHA` or `GITHUB_SHA`, or `dev` when neither is set, so the SHA must be set the way CI sets it. With both, the viewer bytes match CI's exactly. The engine WASM can still differ slightly if the local Rust toolchain is not CI's.
+Measure the PR's merge ref, not the branch: CI builds the PR merged into `main`, and a branch on an older base can read several KB low (#13716). A queue batch adds the PRs queued before it. `vite.config.ts` inlines the first 12 characters of `VERCEL_GIT_COMMIT_SHA` or `GITHUB_SHA` (else `dev`), and `test.yml` sets `VITE_LLM_FREE_MODELS` for every job, which the viewer inlines too. Unset any other `VITE_*` variables. With that, the viewer's raw byte counts match CI's. The engine WASM can still differ slightly if the local Rust toolchain is not CI's.
 
 **Why the bundle is gated raw, not brotli (#7007).** Raw bytes of the viewer JS repeat exactly: three clean builds of one tree, and CI re-runs of one commit, give the same raw size for every eager file. Brotli-11 of the entry chunk (about 4.4 MB when #7007 measured it) does not. Swapping only the 24-character build timestamp that `vite.config.ts` bakes in (`__BUILD_DATE__`, same length, nothing else changed) moves its brotli size by up to about 0.5%, the width of the old band. Every build has a new timestamp, and any real edit perturbs the compressor the same way, so a brotli gate on this JS fails or passes on compressor luck. A raw gate has no noise, so its 0.1% band is only slack for small growth, not a noise allowance. The brotli sizes are still measured and listed under "Informational, not gated" in the report (`informational` in the measured JSON). The engine WASM embeds no timestamp but is gated raw for the same reason: CI measured edits that left its raw size unchanged moving its brotli size by more than the headroom `main` had left (the ledger entry in `scripts/perf/README.md` has the numbers). Its brotli size stays in the report, because `wasm-opt` can shrink the raw file while growing the transfer size, and a reviewer should see that trade.
 

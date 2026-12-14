@@ -19,11 +19,13 @@ const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
 const SAND_LIME_UNITS = ['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`));
+// `stone_sand-lime`: the stone is the masonry unit.
+const SAND_LIME_ALL = [...SAND_LIME_UNITS, 'stone sand lime', 'sand lime stone', 'sand lime stones'];
+const BINDERS = ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters', 'moertel', 'putz', 'kleber', 'mortier', 'enduit', 'colle'];
 const SAND_LIME_MASONRY = Object.fromEntries([
-  // `stone_sand-lime`: the stone is the masonry unit.
-  ...[...SAND_LIME_UNITS, 'stone sand lime', 'sand lime stone', 'sand lime stones'].map((key) => [key, ['Kalksandstein']]),
+  ...SAND_LIME_ALL.map((key) => [key, ['Kalksandstein']]),
   // What the units are laid or finished with is no unit (`Sandlime blocks mortar`): no KBOB term, so unassigned.
-  ...SAND_LIME_UNITS.flatMap((unit) => ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters'].map((binder) => [`${unit} ${binder}`, []])),
+  ...SAND_LIME_ALL.flatMap((unit) => BINDERS.map((binder) => [`${unit} ${binder}`, []])),
 ]);
 // MDF is wood: beside a wood word it is still MDF, not Brettschichtholz (`wood_mdf_plate`).
 const WOOD_MDF = Object.fromEntries(['wood', 'bois', 'holz'].flatMap((w) => [`${w} mdf`, `mdf ${w}`]).map((key) => [key, ['Mitteldichte Faserplatte']]));
@@ -35,7 +37,7 @@ const STONE_MASONRY = Object.fromEntries(['granite', 'natural stone'].map((stone
  * key's terms when the key is negated: `ohne aluminum` also rules out
  * `Fensterrahmen Aluminium`, which no leaf term names. A phrase key that
  * swallows a family word keeps its family, so a name negating it stays unclear
- * (`Wood MDF ohne Holz`).
+ * (`Wood MDF ohne Holz`), and negating the phrase rules out the family too.
  */
 export const FAMILY: Readonly<Record<string, string>> = {
   aluminum: 'aluminium',

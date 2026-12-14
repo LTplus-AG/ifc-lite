@@ -163,12 +163,13 @@ function resyncRecordHeadIdWith(
   const eq = trivia.skip(d);
   if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */ || cache.failedEq.has(eq)) return undefined;
   const afterEq = trivia.skip(eq + 1);
+  const id = Number(text.slice(q + 1, d));
   if (afterEq >= 0) {
-    if (text.charCodeAt(afterEq) === 0x28 /* ( */) return Number(text.slice(q + 1, d));
+    if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
     if (!cache.failedHead.has(afterEq)) {
       const headEnd = scanRecordHeadEnd(text, afterEq);
       const open = headEnd >= 0 ? trivia.skip(headEnd) : -1;
-      if (open >= 0 && text.charCodeAt(open) === 0x28 /* ( */) return Number(text.slice(q + 1, d));
+      if (open >= 0 && text.charCodeAt(open) === 0x28 /* ( */) return id;
       cache.failedHead.add(afterEq);
     }
   }

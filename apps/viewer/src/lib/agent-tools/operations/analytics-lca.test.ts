@@ -144,6 +144,26 @@ describe('LCA operations (#13356)', () => {
     assert.equal(layer(), undefined);
   });
 
+  it('writes after a visibility, collapse or rename change during the match (#13657)', async () => {
+    beforeCommit(() => {
+      const s = useViewerStore.getState();
+      s.setModelVisibility('a', false);
+      s.setModelCollapsed('a', true);
+      s.setModelName('a', 'Renamed');
+    });
+    assert.equal((await run('lca.setIndicator', { indicator: 'pe' })).indicator, 'pe');
+  });
+
+  it('writes the input it was called with when the caller edits it during the match (#13657)', async () => {
+    const indicator = { indicator: 'pe' };
+    beforeCommit(() => Object.assign(indicator, { indicator: 'bogus' }));
+    assert.equal((await run('lca.setIndicator', indicator)).indicator, 'pe');
+    const override = { materialName: 'Beton', code: '07.002', quantityFactor: 2 };
+    beforeCommit(() => Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 }));
+    await run('lca.setOverride', override);
+    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.002', quantityFactor: 2 }]);
+  });
+
   it('refuses an undo whose step was undone after the check (/code-review on 86f7123891)', async () => {
     useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.002' });
     beforeCommit(() => useViewerStore.getState().undoLcaOverride());

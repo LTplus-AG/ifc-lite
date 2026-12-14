@@ -142,8 +142,6 @@
   1318 packages/geometry/src/index.ts
    597 packages/ids/src/parser/xml-parser.ts
    636 packages/ids/src/types.ts
-   408 packages/mcp/src/server.ts
-   648 packages/mcp/src/tools/query.ts
    558 packages/mutations/src/csv-connector.ts
    856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts

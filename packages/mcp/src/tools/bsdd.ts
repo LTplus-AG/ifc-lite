@@ -185,7 +185,7 @@ const bsddClass: Tool = {
         message: `bSDD has no class for '${input.ifc_type}'.`,
       });
     }
-    return okResult(summarizeClassInfo(info), info as unknown as Record<string, unknown>);
+    return okResult(summarizeClassInfo(info), { ...info });
   },
 };
 

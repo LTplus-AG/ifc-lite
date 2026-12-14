@@ -154,13 +154,9 @@ describe('Autodesk session gateway', () => {
     } finally { h.release(); }
   });
   it('frees the slot of a sign-in whose identity lookup fails (#13665)', async () => {
-    let identityCalls = 0;
-    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', maxSessions: 1, fetch: async input => {
-      if (String(input).endsWith('/token')) return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 });
-      return identityCalls++ === 0 ? new Response('unavailable', { status: 500 }) : Response.json({ sub: 'autodesk-user' });
-    } });
-    expect(redirect(await handler((await pendingSignIn(handler)).callback()))).toMatchObject({ connected: null, session: false });
-    expect(redirect(await handler((await pendingSignIn(handler)).callback()))).toMatchObject({ connected: '1', session: true });
+    const h = harness({ maxSessions: 1, identityFailures: 1 });
+    expect(redirect(await h.handler((await pendingSignIn(h.handler)).callback()))).toMatchObject({ connected: null, session: false });
+    expect(redirect(await h.handler((await pendingSignIn(h.handler)).callback()))).toMatchObject({ connected: '1', session: true });
   });
   it('shutdown during an anonymous exchange leaves no session and refuses later sign-ins (#13665)', async () => {
     const h = gatedHarness(); const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];

@@ -10,7 +10,7 @@ import { OPERATIONS_PER_ACCOUNT, validateConfig, validTenant, type CloudConfig }
 const origin = 'https://viewer.example';
 const config: CloudConfig = { origin, apps: { dropbox: { clientId: 'dropbox-app', clientSecret: 'private-secret' }, msgraph: { clientId: 'microsoft-app', clientSecret: 'private-secret' } } };
 /** A Dropbox handler whose token exchanges wait until the test calls `release()` or the exchange is aborted. */
-function gatedCloud(extra: Partial<CloudConfig> = {}) {
+function gatedCloud(extra: Partial<CloudConfig> = {}, { ignoreAbort = false } = {}) {
   // `release()` lets held and later exchanges through; `hold()` makes exchanges started after it wait again.
   let open!: () => void; let gate!: Promise<void>;
   const hold = () => { gate = new Promise<void>(resolve => { open = resolve; }); }; hold();
@@ -19,16 +19,17 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
   const app = createCloudHandler({ ...config, ...extra, fetch: async (input, init) => {
     if (!String(input).endsWith('/oauth2/token')) { counts.identity++; return Response.json({ account_id: 'fixture-user' }); }
     counts.token++; signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
-    await new Promise<void>((resolve, reject) => { void gate.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
+    await new Promise<void>((resolve, reject) => { void gate.then(resolve); if (!ignoreAbort) init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
     return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
   } });
   const handle = (path: string, init?: RequestInit) => app.handle(new Request(`${origin}/api/cloud/dropbox/${path}`, init));
   /** Resolves once `n` token exchanges have started. */
   const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
   /** Discovers an anonymous session and posts authorize, returning the raw authorize response. */
-  const authorize = async () => {
-    const discovery = await handle('session'); const { csrf } = await discovery.json() as { csrf: string };
-    return { csrf, response: await handle('authorize', { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } }) };
+  /** Reads the CSRF token for `cookie` (a fresh anonymous one when omitted) and posts authorize with it. */
+  const authorize = async (cookie?: string) => {
+    const discovery = await handle('session', cookie ? { headers: { cookie } } : undefined); const { csrf } = await discovery.json() as { csrf: string };
+    return { csrf, response: await handle('authorize', { method: 'POST', headers: { cookie: cookie ?? discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } }) };
   };
   /** Starts an anonymous sign-in: its pending cookie, CSRF token and a starter for the provider callback. */
   const pendingSignIn = async () => {
@@ -138,6 +139,17 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }
   });
+  it('creates no session when the provider answers a cancelled exchange anyway (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 1 }, { ignoreAbort: true });
+    try {
+      const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
+      expect((await h.handle('cancel-signin', { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
+      h.release();
+      expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      // No session holds the one slot, so a fresh sign-in still fits.
+      expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
+    } finally { h.release(); await h.app.close(); }
+  });
   it('exchanges a pending sign-in once when its callback arrives twice (#13665)', async () => {
     const h = gatedCloud();
     try {
@@ -210,8 +222,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     try {
       const cookie = redirect(await (await h.pendingSignIn()).callback()).cookie ?? '';
       h.hold(); const anonymous = (await h.pendingSignIn()).callback(); await h.exchanges(2);
-      const { csrf } = await (await h.handle('session', { headers: { cookie } })).json() as { csrf: string };
-      const { state } = await (await h.handle('authorize', { method: 'POST', headers: { cookie, Origin: origin, 'x-ifclite-csrf': csrf } })).json() as { state: string };
+      const { state } = await (await h.authorize(cookie)).response.json() as { state: string };
       const rotation = h.handle(`callback?code=fixture&state=${state}`, { headers: { cookie } }); await h.exchanges(3);
       h.release();
       expect(redirect(await rotation)).toMatchObject({ connected: '1', session: true });

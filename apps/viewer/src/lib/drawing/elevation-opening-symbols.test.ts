@@ -230,3 +230,26 @@ it('updates metadataKey and elevation lines through the mutation overlay (#13312
   assert.ok(has(doorPts, 1, 1.05), 'mutated door hinge moved to left');
   assert.ok(has(winPts, 1.45, 2.1), 'reassigned window type draws top-hung apex');
 });
+
+it('reads panel layout from IfcWindowStyle.OperationType for IFC2X3 double-panel windows (#13312)', async () => {
+  const step2x3 = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#10=IFCWINDOW('0Win2x3000000000000010',$,'Casement2x3',$,$,$,$,$,2.1,0.9);
+#20=IFCWINDOWPANELPROPERTIES('0Panel000000000000020',$,'Left',$,.SIDEHUNGLEFTHAND.,.LEFT.,$,$,$);
+#21=IFCWINDOWPANELPROPERTIES('0Panel000000000000021',$,'Right',$,.SIDEHUNGRIGHTHAND.,.RIGHT.,$,$,$);
+#30=IFCWINDOWSTYLE('0WinStyle0000000000030',$,'Casement2x3Style',$,$,(#20,#21),$,$,.NOTDEFINED.,.DOUBLE_PANEL_VERTICAL.,.F.,.F.);
+#40=IFCRELDEFINESBYTYPE('0RelType00000000000040',$,$,$,(#10),#30);
+ENDSEC;
+END-ISO-10303-21;`;
+  useViewerStore.setState({ ifcDataStore: await new IfcParser().parseColumnar(new TextEncoder().encode(step2x3).buffer, { disableWorkerScan: true }) });
+  const { points } = await elevation(10, 'IfcWindow');
+  assert.ok(has(points, 1, 1.05), 'IFC2X3 left panel hinged on its left');
+  assert.ok(has(points, 1.9, 1.05), 'IFC2X3 right panel hinged on its right');
+  assert.ok(!has(points, 1.45, 1.05), 'IFC2X3 double-panel has no apex between panels');
+});

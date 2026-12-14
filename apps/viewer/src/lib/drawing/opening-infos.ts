@@ -65,7 +65,7 @@ function resolveCurrentTypeId(
   return store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse')[0];
 }
 
-/** `OperationType` / `PartitioningType` of the occurrence, else of its current type (IfcRelDefinesByType); the panel operations of the type for windows when requested. */
+/** `OperationType` / `PartitioningType` of the occurrence, else of its current type (IfcRelDefinesByType; falling back to `IfcWindowStyle.OperationType` in IFC2X3); the panel operations of the type for windows when requested. */
 function openingInfo(
   store: IfcDataStore,
   view: MetadataView,
@@ -78,11 +78,17 @@ function openingInfo(
   const typeId = resolveCurrentTypeId(store, view, overlay, id);
   const records = [effectiveMetadataRecord(store, id, view), typeId === undefined ? undefined : effectiveMetadataRecord(store, typeId, view)];
   // null/undefined/`$` and NOTDEFINED are not statements.
-  const stated = (name: string) => records.map((r) => r?.attributes[r.names.indexOf(name)])
-    .find((v): v is string => typeof v === 'string' && v.trim() !== '' && v.replace(/\./g, '').toUpperCase() !== 'NOTDEFINED');
-  const partitioningType = stated('PartitioningType');
+  const attrOf = (r: (typeof records)[number], name: string) => {
+    const v = r?.attributes[r.names.indexOf(name)];
+    return typeof v === 'string' && v.trim() !== '' && v.replace(/\./g, '').toUpperCase() !== 'NOTDEFINED' ? v : undefined;
+  };
+  const stated = (name: string) => records.map((r) => attrOf(r, name)).find((v): v is string => v !== undefined);
+  const isWindow = WINDOW_TYPES.test(records[0]?.type ?? ifcType ?? '');
+  // IFC2X3 has no PartitioningType attribute; IfcWindowStyle.OperationType carries the panel layout instead.
+  const partitioningType = stated('PartitioningType')
+    ?? (isWindow && records[1]?.type.toUpperCase() === 'IFCWINDOWSTYLE' ? attrOf(records[1], 'OperationType') : undefined);
   let panelOperations: string[] | undefined;
-  if (panelCache && typeId !== undefined && WINDOW_TYPES.test(records[0]?.type ?? ifcType ?? '')) {
+  if (panelCache && typeId !== undefined && isWindow) {
     const cacheKey = `${viewKey}:${typeId}`;
     let panels = panelCache.get(cacheKey);
     if (!panels) {

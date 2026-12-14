@@ -2,6 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use super::*;
+use serde_json::json;
+
+fn artifact(snapshot: &Snapshot, blobs: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
+    let mut bytes = Vec::new();
+    write(snapshot, blobs, &mut bytes, u64::MAX)?;
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid IFCX test output".into())
+}
 
 // A real binary glTF triangle fixture, with a node translation and material.
 fn triangle() -> Vec<u8> {
@@ -34,7 +41,7 @@ fn snapshot() -> Snapshot {
 #[test]
 fn repeated_instances_keep_coordinates_material_and_source_properties() {
     let snapshot = snapshot();
-    let file = convert(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap();
+    let file = artifact(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap();
     let data = file["data"].as_array().unwrap();
     let meshes: Vec<_> = data.iter().filter_map(|n| n["attributes"].get("usd::usdgeom::mesh")).collect();
     assert_eq!(meshes.len(), 2);
@@ -51,15 +58,15 @@ fn repeated_instances_keep_coordinates_material_and_source_properties() {
 fn cycles_and_missing_revisions_report_failure() {
     let mut snapshot = snapshot();
     snapshot.elements.get_mut("part").unwrap().children.push(Child { key:"back".into(), urn:"root".into(), transform:None });
-    assert!(convert(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap_err().contains("Cycle"));
+    assert!(artifact(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap_err().contains("Cycle"));
     snapshot.elements.remove("part");
-    assert!(convert(&snapshot, &BTreeMap::new()).unwrap_err().contains("Missing"));
+    assert!(artifact(&snapshot, &BTreeMap::new()).unwrap_err().contains("Missing"));
 }
 #[test]
 fn selection_and_transform_fail_closed() {
     let mut snapshot = snapshot();
     snapshot.elements.get_mut("part").unwrap().representations.get_mut("volumeMesh").unwrap()["selection"]["value"] = json!("other");
-    assert!(convert(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap_err().contains("no geometry"));
+    assert!(artifact(&snapshot, &BTreeMap::from([(":blob".into(), triangle())])).unwrap_err().contains("no geometry"));
     assert!(matrix(Some([0.0;16])).is_err());
     let mut m: [f64;16] = std::array::from_fn(|i| if i % 5 == 0 { 1.0 } else { 0.0 }); m[0] = f64::NAN;
     assert!(matrix(Some(m)).is_err());
@@ -69,12 +76,48 @@ fn long_acyclic_chains_are_bounded_without_recursion() {
     let mut snapshot = snapshot();
     for i in 0..300 { snapshot.elements.insert(format!("chain{i}"), Element { urn:format!("chain{i}"), properties:Value::Null, metadata:Value::Null, representations:BTreeMap::new(), children:vec![Child{key:"next".into(), urn:format!("chain{}",i+1),transform:None}] }); }
     snapshot.revision_id = "chain0".into();
-    assert!(convert(&snapshot, &BTreeMap::new()).unwrap_err().contains("limit"));
+    assert!(artifact(&snapshot, &BTreeMap::new()).unwrap_err().contains("limit"));
 }
 #[test]
 fn wide_repeated_instances_are_bounded_before_the_queue_expands() {
     let mut snapshot = snapshot();
     snapshot.elements.get_mut("root").unwrap().children = (0..=MAX_OCCURRENCES)
         .map(|i| Child { key: i.to_string(), urn: "part".into(), transform: None }).collect();
-    assert!(convert(&snapshot, &BTreeMap::new()).unwrap_err().contains("queued occurrence limit"));
+    assert!(artifact(&snapshot, &BTreeMap::new()).unwrap_err().contains("queued occurrence limit"));
+}
+
+#[test]
+// Regression for #13607.
+fn repeated_occurrences_reserve_output_before_queue_expansion() {
+    let mut snapshot = snapshot();
+    snapshot.elements.get_mut("part").unwrap().metadata = json!({"payload":"x".repeat(4096)});
+    let root_floor = output::element_output_floor(snapshot.elements.get("root").unwrap()).unwrap()
+        + output::value_output_floor(&snapshot.site).unwrap();
+    let part_floor = output::element_output_floor(snapshot.elements.get("part").unwrap()).unwrap();
+    let limit = root_floor + "forma".len() as u64 + part_floor + "forma/key-61".len() as u64;
+    let mut bytes = Vec::new();
+    let error = write(&snapshot, &BTreeMap::from([(":blob".into(), triangle())]), &mut bytes, limit).unwrap_err();
+    assert_eq!(error, OUTPUT_LIMIT_ERROR);
+    // Admission rejects the second child while the root's children are queued,
+    // before any data record is emitted. Without the reservation the writer
+    // would still fail on the byte limit, but only after streaming records.
+    assert!(bytes.ends_with(br#""data":["#), "occurrence admission must refuse before any record is written");
+    assert!(bytes.len() as u64 <= limit);
+}
+
+#[test]
+// Regression for #13607.
+fn counting_writer_never_crosses_output_limit() {
+    let snapshot = snapshot();
+    let blobs = BTreeMap::from([(":blob".into(), triangle())]);
+    let mut complete = Vec::new();
+    write(&snapshot, &blobs, &mut complete, u64::MAX).unwrap();
+    let exact_limit = complete.len() as u64;
+    let mut exact = Vec::new();
+    write(&snapshot, &blobs, &mut exact, exact_limit).unwrap();
+    assert_eq!(exact, complete);
+    let limit = exact_limit - 1;
+    let mut limited = Vec::new();
+    assert_eq!(write(&snapshot, &blobs, &mut limited, limit).unwrap_err(), OUTPUT_LIMIT_ERROR);
+    assert!(limited.len() as u64 <= limit);
 }

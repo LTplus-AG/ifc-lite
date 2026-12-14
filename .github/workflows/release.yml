@@ -69,7 +69,8 @@ on:
 # `nightly` dist-tag, which the stable path never writes or reads (it
 # publishes plain versions to `latest`, and npm accepts each version once).
 # A release commit that lands mid-build moves main's tip, so the nightly's
-# check right before publishing skips rather than ship the older commit.
+# check right before publishing skips rather than ship the older commit; only
+# a merge during the publish step itself (a few minutes) is not caught.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}
   queue: max
@@ -1077,7 +1078,7 @@ jobs:
           if [ "${DRY_RUN}" = "true" ]; then echo "Dry run: packed, not published." | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
       # Main may have moved during the build. Ask again, right before
-      # publishing, so only main's green tip ships.
+      # publishing; that narrows the window to the publish step itself.
       - name: Is this commit still main's green tip
         id: recheck
         if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true

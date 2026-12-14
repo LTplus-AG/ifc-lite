@@ -22,7 +22,7 @@
  *            push run on main must have succeeded (PR and queue runs of the
  *            same commit do not count; a re-run in progress is not green).
  *            npm provenance names the run's GITHUB_SHA, so any other commit
- *            skips and a later run tonight retries. The job runs it twice:
+ *            skips and the next scheduled run retries. The job runs it twice:
  *            before the build, and again right before publishing, so a
  *            merge during the ~30 minute build skips the publish. The walk
  *            down main's first parents, modelled on deploy-nightly.yml's (40
@@ -67,9 +67,13 @@ export const CI_WORKFLOW = 'test.yml';
  * The gate's verdict for one commit, read from main's own CI only: the
  * LATEST `push` run of test.yml on `main` for that commit. The aggregate also
  * runs on PRs and queue branches with the same commit and name, so a green
- * queue run must not hide a red main run. `absent` when main has no run yet
- * or its gate job has not been created; the run's own status while a run or
- * a re-run of it is still going, so a re-run of a green run is not green.
+ * queue run must not hide a red main run. `absent` when main has no push run
+ * for the commit: not yet, or never (the inner commits of a multi-commit
+ * push; only the publish needs the tip's verdict, the walk below it only
+ * proves that something is green). The run's own status while a run or a
+ * re-run of it is still going, so a re-run of a green run is not green. A
+ * finished run with no gate job (a startup failure, a cancel) gives its own
+ * conclusion.
  * The API query already filters on event, branch and commit; the filter here
  * repeats it on purpose, so the rule does not rest on a query string.
  * @param {string} sha
@@ -84,7 +88,8 @@ export function mainGateVerdict(sha, runs, gateJobOf) {
   if (!last) return 'absent';
   if (last.status !== 'completed') return last.status;
   const job = gateJobOf(last);
-  return job ? job.conclusion || job.status : 'absent';
+  if (job) return job.conclusion || job.status;
+  return last.conclusion === 'success' ? 'absent' : last.conclusion || 'absent';
 }
 
 /**
@@ -275,13 +280,13 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       line = `nightly target: ${self} (main's tip, with a green '${CI_GATE}')`;
     } else if (sha) {
       if (tip.verdict === 'success') {
-        line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)}, which is green; a later run publishes it`;
+        line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)}, which is green; the next scheduled run publishes it`;
       } else {
         // A tip still in CI is routine; a settled non-green one holds every run.
         if (SETTLED_NOT_GREEN.includes(tip.verdict)) {
           console.log(`::warning title=Nightly waits for a green main::main's tip ${tip.sha.slice(0, 9)} has '${CI_GATE}' ${tip.verdict}; no nightly until main is green again`);
         }
-        line = `nightly skipped: main's tip ${tip.sha.slice(0, 9)} is not green ('${CI_GATE}' ${tip.verdict}; this run is for ${String(self).slice(0, 9)}); a later run retries`;
+        line = `nightly skipped: main's tip ${tip.sha.slice(0, 9)} is not green ('${CI_GATE}' ${tip.verdict}; this run is for ${String(self).slice(0, 9)}); the next scheduled run retries`;
       }
     } else {
       // None green in 40 commits is main red for a day, or a renamed gate that

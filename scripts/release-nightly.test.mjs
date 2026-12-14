@@ -62,7 +62,9 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
   assert.equal(mainGateVerdict(SHA, [ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' })), 'in_progress');
   // The run decides only through its gate job: a green run whose gate was skipped is not green.
   assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success')], gateJobs({ 1: 'skipped' })), 'skipped');
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'failure')], gateJobs({})), 'absent');
+  // A finished run that never created its gate job (startup failure, cancel) is settled, not pending.
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'startup_failure')], gateJobs({})), 'startup_failure');
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'cancelled')], gateJobs({})), 'cancelled');
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {

@@ -137,13 +137,17 @@ export function readFilterGlobs(workflowText) {
     const declarations = jobDeclarations(jobs, id);
     const blocker = jobBlockers(jobs, declarations, filters, gatingFilters)(id);
     if (!blocker || !blocker(() => false)) return ['**'];
-    const gating = [...filters.keys()].filter((name) => !blocker((n) => n === name));
-    const rest = new Set(Object.keys(declarations).filter((k) => declarations[k].needs)
-      .flatMap((k) => gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations) ?? [])
-      .filter((n) => !gating.includes(n)));
-    if (rest.size && !blocker((n) => rest.has(n))) gating.push(...rest);
-    if (!gating.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
-    return gating.flatMap((name) => filters.get(name));
+    const cand = [...new Set(Object.keys(declarations).filter((k) => declarations[k].needs)
+      .flatMap((k) => gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations) ?? []))];
+    if (cand.length > 12) throw new Error(`too many filters on ${id} to derive inputs`);
+    const gating = new Set();
+    for (let mask = 0; mask < (1 << cand.length); mask += 1) {
+      const active = new Set(cand.filter((_, i) => mask & (1 << i)));
+      if (blocker((n) => active.has(n))) continue;
+      for (const name of active) if (blocker((n) => n !== name && active.has(n))) gating.add(name);
+    }
+    if (!gating.size) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
+    return [...filters.keys()].filter((name) => gating.has(name)).flatMap((name) => filters.get(name));
   };
   const perfGlobs = jobGlobs('perf-ratchet');
   const nativeGlobs = jobGlobs('native-instructions');

@@ -1602,6 +1602,22 @@ test('#13321 readFilterGlobs derives prerequisite filter globs when measurement 
   );
   assert.throws(() => readFilterGlobs(mk(null, 'false')), /not path-gated/);
   assert.throws(() => readFilterGlobs(mk("always() && needs.build.result != 'skipped'", 'false')), /not path-gated/);
+
+  // Optional opt prerequisite gated on docs must NOT leak docs when AND-combined with required build + rust.
+  const andWithOpt = mk(
+    "always() && needs.build.result == 'success' && (needs.opt.result == 'success' || needs.opt.result == 'skipped') && needs.changes.outputs.rust == 'true'",
+  ).replace("            rust:\n              - 'rust/**'", "            docs:\n              - 'docs/**'\n            rust:\n              - 'rust/**'")
+    .replace('    outputs: {', `    outputs: {docs: '\${{ steps.filter.outputs.docs }}', `)
+    .replace('    needs: [changes, build]', '    needs: [changes, build, opt]')
+    .replace('  perf-ratchet:', "  opt:\n    needs: changes\n    if: needs.changes.outputs.docs == 'true'\n    runs-on: ubuntu-latest\n  perf-ratchet:");
+  assert.deepEqual(readFilterGlobs(andWithOpt).perfGlobs, ['src/**', 'scripts/**', '.github/workflows/**', 'rust/**']);
+
+  // Exclusions (!= 'true') on an OR arm or optional filter must not break derivation.
+  const excludedArm = andWithOpt
+    .replace("if: needs.changes.outputs.frontend == 'true'", "if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true'")
+    .replace("&& (needs.opt.result == 'success' || needs.opt.result == 'skipped') && needs.changes.outputs.rust == 'true'", "&& needs.changes.outputs.rust == 'true' && needs.changes.outputs.docs != 'true'")
+    .replace('    needs: [changes, build, opt]', '    needs: [changes, build]');
+  assert.deepEqual(readFilterGlobs(excludedArm).perfGlobs, ['src/**', 'scripts/**', '.github/workflows/**', 'rust/**']);
 });
 
 test('#13321 skipped changes producer does not fold constant outputs to true on PR', () => {

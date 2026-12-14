@@ -5879,8 +5879,9 @@ ${extraSets}
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(${ownerRefs}),#11);
 #36=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(${ownerRefs}),#32);
-#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#100),#999);
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#100,'bad'),#999);
 #76=IFCRELDEFINESBYPROPERTIES('ry',$,$,$,(#101),#32);`, '#3,#4', 'IFC4X3');
+        expect(Array.from(base.relationships.forward.edgeRelIds)).not.toContain(75);
 
         let reads75 = 0;
         let reads76 = 0;

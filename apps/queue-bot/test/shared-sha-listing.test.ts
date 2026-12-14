@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// #13708 review: an upper batch whose merges were all no-ops shares the lower batch's SHA. When the lower
-// tip's run listing fails, the upper listing must not stand in for it: there, a stale green run with no
-// branch passes the filter while the newer red run on the lower ref does not.
+// #13708 review: an upper batch whose merges were all no-ops shares the lower batch's SHA, and the planner
+// matches runs by SHA. When either tip's run listing fails, the other tip's listing must not stand in:
+// a stale green run with no branch, or green runs on the lower ref alone, would let a red batch merge.
 
 import { expect, it } from 'vitest';
 
@@ -15,7 +15,8 @@ import { readRuns } from '../src/github/read-runs.js';
 import { API, REPO, harness } from './github/fake-github.js';
 import { REQUIRED, T0, admitted, batch, memory, pr, world } from './helpers.js';
 
-it.each([false, true])('a newer red run on the lower batch prevents its merge, whether its run listing fails (%s) or not', async (listingFails) => {
+/** A lower testing batch and an upper batch built on it with only a no-op merge, so both tips are one SHA. */
+async function sharedTip() {
   const { gh, client } = harness();
   const p1 = pr(1);
   const lower = batch('b-0001', p1);
@@ -40,7 +41,11 @@ it.each([false, true])('a newer red run on the lower batch prevents its merge, w
   if (effect?.kind !== 'build') throw new Error('expected a build effect');
   const after = recordBuild(before, upper.id, effect.result, T0);
   expect(after.batches.map((b) => b.refSha)).toEqual([tip, tip]);
+  return { gh, client, prs, lower, tip, after };
+}
 
+it.each([false, true])('a newer red run on the lower batch prevents its merge, whether its run listing fails (%s) or not', async (listingFails) => {
+  const { gh, client, prs, lower, tip, after } = await sharedTip();
   const runsPage = {
     status: 200,
     body: {
@@ -57,5 +62,15 @@ it.each([false, true])('a newer red run on the lower batch prevents its merge, w
   const runs = await readRuns(client, API, after, REQUIRED);
   // The upper listing was read, so its stale green run had the chance to stand in.
   expect(gh.calls('GET', `${API}/actions/runs/31/attempts/1/jobs`).length).toBeGreaterThan(0);
+  expect(step(world({ prs, memory: after, runs })).actions.filter((a) => a.kind === 'mergeEntry')).toEqual([]);
+});
+
+it('a failed upper listing on the shared SHA holds the lower batch, though the lower lists only green runs', async () => {
+  const { gh, client, prs, lower, tip, after } = await sharedTip();
+  // The lower listing reads a green run; the upper listing fails on every try, so a red run on the upper ref may go unseen.
+  const green = { status: 200, body: { workflow_runs: [{ id: 33, head_sha: tip, head_branch: lower.ref, status: 'completed', run_attempt: 1 }] } };
+  gh.on('GET', `${API}/actions/runs`, green, ...Array(4).fill({ status: 502 }));
+  gh.on('GET', `${API}/actions/runs/33/attempts/1/jobs`, { status: 200, body: { jobs: REQUIRED.map((name) => ({ name, status: 'completed', conclusion: 'success' })) } });
+  const runs = await readRuns(client, API, after, REQUIRED);
   expect(step(world({ prs, memory: after, runs })).actions.filter((a) => a.kind === 'mergeEntry')).toEqual([]);
 });

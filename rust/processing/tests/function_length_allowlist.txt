@@ -38,5 +38,3 @@
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve
    331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
    181 rust/processing/src/pdf_vector/interpret_ops.rs Interpreter::operation
-   165 rust/processing/src/simplify_session.rs simplify_element
-   296 rust/processing/src/symbolic/items.rs extract_symbolic_item_inner

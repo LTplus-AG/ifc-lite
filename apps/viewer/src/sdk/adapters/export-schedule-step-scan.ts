@@ -123,6 +123,30 @@ function extendRawRecordHead(
 }
 
 /**
+ * Rust `next_entity` does not track quotes between records: it opens a comment
+ * at `/*` and reads `#N=` inside a literal. A quoted statement exempted as an
+ * inert header or late DATA marker must carry neither inside a literal.
+ */
+function hasLiteralScannerHazard(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 0x2f /* / */ && text.charCodeAt(i + 1) === 0x2a /* * */) {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0 || close + 2 > end) return true;
+      i = close + 1;
+      continue;
+    }
+    if (c !== 0x27 /* ' */) continue;
+    const close = stepStringLiteralEnd(text, i);
+    if (close < 0 || close > end) return true;
+    const literal = text.slice(i, close);
+    if (literal.includes('/*') || literal.includes('#')) return true;
+    i = close - 1;
+  }
+  return false;
+}
+
+/**
  * Walk complete statements, including header text, so only a real declaration can supply an id.
  * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
  * scan early, or `undefined` on normal completion.
@@ -220,10 +244,12 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       const wasAfterEndSec = afterEndSec;
       afterEndSec = false;
       if (resyncEnd !== undefined || sawQuote) {
-        const isLateDataMarker = wasAfterEndSec && resyncEnd === undefined && isDataSectionMarker(text, start, stmtEnd);
+        const isLateDataMarker = wasAfterEndSec && resyncEnd === undefined
+          && isDataSectionMarker(text, start, stmtEnd) && !hasLiteralScannerHazard(text, start, stmtEnd);
         const inData = !isLateDataMarker && (dataStart >= 0
           ? stmtEnd > dataStart
-          : fallbackHeader !== 1 || resyncEnd !== undefined || !isCleanHeaderStatement(text, start, stmtEnd));
+          : fallbackHeader !== 1 || resyncEnd !== undefined || !isCleanHeaderStatement(text, start, stmtEnd)
+            || hasLiteralScannerHazard(text, start, stmtEnd));
         yield {
           kind: 'unmatched',
           start,

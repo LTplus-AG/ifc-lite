@@ -3556,6 +3556,30 @@ test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers afte
     '',
   ].join('\n');
   expectUnmatchedRefusal('joined exchange file with second header after END-ISO-10303-21', joinedExchangeFile, "FILE_DESCRIPTION(('second'),'2;1');");
+  // Rust next_entity ignores quotes between records: '/*' inside a marker literal opens a comment,
+  // and '#N=' inside one indexes a phantom record. Both must refuse instead of exporting.
+  const lateMarkerWith = (args: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCWALL('w1',$,'W1',$,$,$,$,$,$);",
+    'ENDSEC;',
+    `DATA(${args});`,
+    "#10=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w2',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    '/* note */',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  const commentOpener = lateMarkerWith("'/*',('IFC4')");
+  expectUnmatchedRefusal('late DATA marker with comment opener inside a literal', commentOpener, "DATA('/*'");
+  const phantomHead = lateMarkerWith("'#5=IFCTASK x',('IFC4')");
+  expectUnmatchedRefusal('late DATA marker with record head inside a literal', phantomHead, "DATA('#5=");
 });
 
 test('findDataSectionStart applies header byte caps in UTF-8 bytes to match Rust data_section_start (#13370)', () => {

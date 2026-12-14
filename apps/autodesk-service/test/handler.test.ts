@@ -146,7 +146,7 @@ describe('Autodesk session gateway', () => {
     const url = `${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`;
     const gone = new AbortController(); gone.abort();
     await h.handler(new Request(url, { headers: { cookie: signed.cookie }, signal: gone.signal }));
-    expect(h.calls.find(call => call.url.includes('signeds3download'))?.signal?.aborted).toBe(true);
+    expect(h.calls.find(call => call.url.includes('signeds3download'))?.abortedAtCall).toBe(true);
     const unread = await h.handler(new Request(url, { headers: { cookie: signed.cookie } }));
     expect(unread.status).toBe(200);
     const { csrf } = await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }))).json() as { csrf: string };

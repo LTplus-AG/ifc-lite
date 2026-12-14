@@ -24,7 +24,7 @@
  * `queueLabelUnverified`, which readiness holds as pending: nothing is ejected
  * for a deferral. Any other unresolved queue label is dropped.
  *
- * Release PRs are the one exception: see `isReleasePr`.
+ * Release PRs are the one exception: see `isVersionPr`.
  */
 
 import { TRAIN_HEAD_PREFIX } from '../core/order.js';

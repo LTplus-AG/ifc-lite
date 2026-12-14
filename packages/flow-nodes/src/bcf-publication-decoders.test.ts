@@ -110,6 +110,29 @@ describe('decodeCheck (#13375)', () => {
   });
 });
 
+describe('single-element arrays in string fields (#13375)', () => {
+  // Earlier decoders compared `String(value)`, so `['failed']` passed as `'failed'`.
+  it('refuses an array-valued outcome state', () => {
+    const raw = { version: 1, id, digest, state: ['failed'], failure: { code: 'auth', message: 'Unauthorized', at: AT, status: 401 } };
+    expect(() => decodeOutcome(raw, attempt)).toThrow(/malformed outcome/);
+  });
+
+  it('refuses an array-valued failure code', () => {
+    const raw = { version: 1, id, digest, state: 'failed', failure: { code: ['auth'], message: 'Unauthorized', at: AT, status: 401 } };
+    expect(() => decodeOutcome(raw, attempt)).toThrow(/invalid failure/);
+  });
+
+  it('refuses an array-valued receipt evidence on a checked outcome', () => {
+    const raw = { version: 1, id, digest, state: 'done', receipt: { remoteGuid: 'topic-1', at: AT, evidence: ['reconciled'] } };
+    expect(() => decodeOutcome(raw, attempt, true)).toThrow(/invalid receipt/);
+  });
+
+  it('refuses an array-valued check result', () => {
+    const raw = { version: 1, id, digest, checkId: '1', check: { at: AT, result: ['absent'], candidates: [] } };
+    expect(() => decodeCheck(raw, attempt, `${id}.checked-1.json`)).toThrow(/invalid checked candidates/);
+  });
+});
+
 describe('recovery epoch markers (#13375)', () => {
   const previous = () => ({ version: 1, id, digest, checkId: '16', check: { at: AT, result: 'unavailable', candidates: [] } });
   const markers = () => new Map<number, unknown>([

@@ -1,5 +1,4 @@
 ---
-"@ifc-lite/query": patch
 "@ifc-lite/flood-check": patch
 "@ifc-lite/flow-nodes": patch
 "@ifc-lite/geo": patch
@@ -7,4 +6,4 @@
 "@ifc-lite/load-trace": patch
 ---
 
-Replace avoidable `any`, `as unknown as`, and unannotated promise-swallow escape hatches with typed interfaces and explicit guards. `EntityQuery.whereProperty` and `QueryInterface.getProperties` now declare `PropertyValue` / `Map<string, PropertySet>` instead of `any`, matching the values they already accepted and returned at runtime.
+Replace avoidable `as unknown as` casts and an unannotated promise swallow with typed guards and explicit decoders. Public signatures are unchanged. Stored BCF publication records now decode to fresh records, and fields that must be strings (`state`, failure `code`, receipt `evidence`, check `result`) are no longer accepted as single-element arrays.

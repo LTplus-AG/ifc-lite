@@ -176,11 +176,11 @@ export async function createCommutationCertificate(input: CommutationInput): Pro
   };
 }
 
-export interface CommutationVerificationOk {
+interface CommutationVerificationOk {
   ok: true;
 }
 
-export interface CommutationVerificationFailure {
+interface CommutationVerificationFailure {
   ok: false;
   reason: string;
   details?: unknown;

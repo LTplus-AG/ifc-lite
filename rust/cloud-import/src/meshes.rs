@@ -7,7 +7,8 @@ use nalgebra::{Matrix4, Vector4};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-pub fn extract(bytes: &[u8], rep: &Value, forma: &Matrix4<f64>, total: &mut usize) -> Result<Vec<Value>> {
+pub fn extract<F: FnMut(Value) -> Result<()>>(bytes: &[u8], rep: &Value, forma: &Matrix4<f64>,
+    total: &mut usize, mut emit: F) -> Result<usize> {
     let glb = gltf::Gltf::from_slice(bytes).map_err(|_| "Invalid GLB mesh")?;
     let binary = glb.blob.as_ref().ok_or("Forma mesh must be binary GLB")?;
     if glb.document.buffers().any(|b| !matches!(b.source(), Source::Bin)) {
@@ -18,7 +19,7 @@ pub fn extract(bytes: &[u8], rep: &Value, forma: &Matrix4<f64>, total: &mut usiz
     let scene = glb.default_scene().or_else(|| glb.scenes().next()).ok_or("GLB contains no scene")?;
     let mut stack: Vec<_> = scene.nodes().map(|n| (n, Matrix4::identity(), HashSet::new())).collect();
     let mut visits = 0;
-    let mut output = Vec::new();
+    let mut output_count = 0;
     while let Some((node, parent, mut ancestors)) = stack.pop() {
         visits += 1;
         if visits > MAX_OCCURRENCES || ancestors.len() > 256 { return Err("GLB hierarchy exceeds the limit".into()); }
@@ -65,7 +66,7 @@ pub fn extract(bytes: &[u8], rep: &Value, forma: &Matrix4<f64>, total: &mut usiz
             let material = primitive.material().pbr_metallic_roughness();
             let color = material.base_color_factor();
             let opacity = if primitive.material().alpha_mode() == gltf::material::AlphaMode::Opaque { 1.0 } else { color[3] };
-            output.push(json!({
+            emit(json!({
                 "usd::usdgeom::mesh":{"points":points,"faceVertexIndices":indices},
                 "bsi::ifc::presentation::diffuseColor":[color[0],color[1],color[2]],
                 "bsi::ifc::presentation::opacity":opacity,
@@ -73,8 +74,9 @@ pub fn extract(bytes: &[u8], rep: &Value, forma: &Matrix4<f64>, total: &mut usiz
                 // These limitations travel with the artifact; no fabricated material fidelity.
                 "autodesk::TextureOmitted":material.base_color_texture().is_some(),
                 "autodesk::VertexColorsOmitted":reader.read_colors(0).is_some()
-            }));
+            }))?;
+            output_count += 1;
         }
     }
-    Ok(output)
+    Ok(output_count)
 }

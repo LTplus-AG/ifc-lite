@@ -4,9 +4,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createAuthorizationRequest, parseAuthorizationCallback } from '@ifc-lite/oauth-pkce';
 import type { SourceIdentity } from '@ifc-lite/plugin-api';
-import { CloudError, endpoints, type CloudConfig, type Vendor } from './config.js';
+import { CloudError, endpoints, OPERATIONS_PER_ACCOUNT, type CloudConfig, type Vendor } from './config.js';
 import { readJson } from './bounded.js';
 import { downloadStore } from './download-file.js';
+import { PrincipalSlots } from './principal-slots.js';
 export interface CloudSession {
   id: string; csrf: string; active: boolean; expiresAt: number; lastSeen: number;
   vendor: Vendor; generation: number; identity?: SourceIdentity;
@@ -26,12 +27,15 @@ export class CloudSessions {
   private readonly transactionKey = randomBytes(32);
   private readonly consumedTransactions = new Map<string, number>();
   private closed = false;
-  private operations = 0;
+  private readonly operations: PrincipalSlots<string>;
   private readonly pending = new Set<Promise<void>>();
   readonly downloads;
   readonly now: () => number;
   readonly fetcher: typeof fetch;
-  constructor(readonly config: CloudConfig) { this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
+  constructor(readonly config: CloudConfig) {
+    const capacity = config.maxOperations ?? 32;
+    this.operations = new PrincipalSlots(capacity, Math.max(OPERATIONS_PER_ACCOUNT, Math.floor(capacity / 2)));
+    this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
   private cookieValue(request: Request, vendor: Vendor): string | undefined {
     const name = `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=`;
     return request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(name))?.slice(name.length);
@@ -99,11 +103,18 @@ export class CloudSessions {
   cancel(session: CloudSession): void { session.generation++; session.transaction = undefined; for (const controller of session.operations) controller.abort(); }
   operation(session: CloudSession, timeout = 30_000, external?: AbortSignal): { signal: AbortSignal; done: () => void } {
     if (!session.active) throw new CloudError(401, 'signed-out', 'Sign in again.');
-    if (this.operations >= (this.config.maxOperations ?? 32)) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
-    const controller = new AbortController(); session.operations.add(controller); this.operations++; let finished = false;
+    // Before the callback resolves an account, all login work shares one bucket: per-provider buckets
+    // would let fresh cookies across both providers fill the whole pool.
+    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : 'unsigned';
+    const releaseSlot = this.operations.tryAcquire(principal);
+    if (!releaseSlot) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
+    const controller = new AbortController(); session.operations.add(controller); let finished = false;
     let settled: (() => void) | undefined; const pending = new Promise<void>(resolve => { settled = resolve; }); this.pending.add(pending);
     const signals = [controller.signal, AbortSignal.timeout(timeout)]; if (external) signals.push(external);
-    return { signal: AbortSignal.any(signals), done: () => { if (!finished) { finished = true; session.operations.delete(controller); this.operations--; this.pending.delete(pending); settled?.(); } } };
+    return { signal: AbortSignal.any(signals), done: () => { if (!finished) {
+      finished = true; session.operations.delete(controller); releaseSlot();
+      this.pending.delete(pending); settled?.();
+    } } };
   }
   async authorize(session: CloudSession): Promise<{ url: string; state: string }> {
     const app = this.config.apps[session.vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
@@ -180,7 +191,7 @@ export class CloudSessions {
       const raw = await readJson(response, 64 * 1024);
       if (!raw || typeof raw !== 'object') throw new CloudError(502, 'identity-failed', 'Cloud account could not be loaded.');
       const value = raw as Record<string, unknown>; const id = session.vendor === 'dropbox' ? value.account_id : value.id;
-      if (typeof id !== 'string') throw new CloudError(502, 'identity-failed', 'Cloud account returned no identity.');
+      if (typeof id !== 'string' || !id) throw new CloudError(502, 'identity-failed', 'Cloud account returned no identity.');
       const name = value.name && typeof value.name === 'object' ? (value.name as Record<string, unknown>).display_name : value.displayName;
       const email = value.email ?? value.mail ?? value.userPrincipalName;
       identity = { id, displayName: typeof name === 'string' ? name : undefined, email: typeof email === 'string' ? email : undefined };

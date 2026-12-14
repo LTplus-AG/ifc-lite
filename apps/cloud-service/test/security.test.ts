@@ -118,11 +118,34 @@ describe('hosted cloud security invariants (#6840)', () => {
   it('requires HTTPS and rejects partial credentials', () => {
     expect(() => validateConfig({ origin: 'http://viewer.example', apps: {} })).toThrow('HTTPS');
     expect(() => validateConfig({ origin, apps: { dropbox: { clientId: 'id', clientSecret: '' } } })).toThrow('both');
+    expect(() => validateConfig({ origin, apps: {}, maxOperations: 5 })).toThrow('reserve space');
+    expect(() => validateConfig({ origin, apps: {}, maxOperations: 6 })).not.toThrow();
   });
-  it('aborts owned work on signout and keeps operation capacity until settlement', () => {
-    const sessions = new CloudSessions({ ...config, maxOperations: 1 }); const session = sessions.create('dropbox'); const operation = sessions.operation(session);
-    expect(() => sessions.operation(session)).toThrow('busy'); sessions.discard(session); expect(operation.signal.aborted).toBe(true);
-    const other = sessions.create('msgraph'); expect(() => sessions.operation(other)).toThrow('busy');
-    operation.done(); const next = sessions.operation(other); next.done(); sessions.close();
+  it('reserves operation capacity by provider account and holds cancelled work until settlement (#13608)', () => {
+    const sessions = new CloudSessions({ ...config, maxOperations: 6 });
+    const session = sessions.create('dropbox'); session.identity = { id: 'account-a' };
+    const samePrincipal = sessions.create('dropbox'); samePrincipal.identity = { id: 'account-a' };
+    const other = sessions.create('msgraph'); other.identity = { id: 'account-b' };
+    const waiting = sessions.create('dropbox'); waiting.identity = { id: 'account-c' };
+    // Three per account: a retained download, a request, and the token refresh nested inside it.
+    const operation = sessions.operation(session);
+    const held = [sessions.operation(samePrincipal), sessions.operation(samePrincipal)];
+    expect(() => sessions.operation(samePrincipal)).toThrow('busy');
+    const otherOperations = [sessions.operation(other), sessions.operation(other), sessions.operation(other)];
+    expect(() => sessions.operation(waiting)).toThrow('busy');
+    sessions.discard(session); expect(operation.signal.aborted).toBe(true);
+    expect(() => sessions.operation(waiting)).toThrow('busy');
+    operation.done(); const next = sessions.operation(waiting);
+    for (const op of [...held, ...otherOperations]) op.done(); next.done(); sessions.close();
+  });
+  it('shares one reservation across providers for login work before an account is known (#13608)', () => {
+    const sessions = new CloudSessions({ ...config, maxOperations: 6 });
+    const dropbox = sessions.operation(sessions.create('dropbox'));
+    const microsoft = sessions.operation(sessions.create('msgraph'));
+    const another = sessions.operation(sessions.create('msgraph'));
+    expect(() => sessions.operation(sessions.create('dropbox'))).toThrow('busy');
+    const signed = sessions.create('dropbox'); signed.identity = { id: 'account-a' };
+    const owned = sessions.operation(signed);
+    dropbox.done(); microsoft.done(); another.done(); owned.done(); sessions.close();
   });
 });

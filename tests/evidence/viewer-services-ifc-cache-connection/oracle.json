@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip the read-only transaction liveness probe in liveConnection (ifc-cache-connection.ts) so a stale memoised connection is returned without reopening and fails 'a write after the connection closes still persists (reopens)' in ifc-cache.test.ts.",
+  "key": "apps/viewer/src/services/ifc-cache-connection.ts",
+  "mutation": "tests/evidence/viewer-services-ifc-cache-connection/skip-live-connection-probe.oracle.patch",
+  "test": "apps/viewer/src/services/ifc-cache.test.ts"
+}

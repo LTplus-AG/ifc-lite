@@ -5,6 +5,7 @@
 import { useId, useState } from 'react';
 import { RefreshCw, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { aiBlockOrigin, type AiClaimStatus } from '@/lib/document/ai-report-types';
 import type { DocumentSpec } from '@/lib/document/types';
@@ -79,8 +80,8 @@ export function AiReportRefresh({ document, onChange }: { document: DocumentSpec
           <p className="text-2xs text-muted-foreground">{t('aiReports.regeneratedText')}</p>
           <p className="whitespace-pre-wrap break-words">{conflict.regenerated}</p>
         </>}
-        <label className="flex items-start gap-2"><input type="checkbox" aria-describedby={`${conflictId}-${conflict.blockId}`} checked={replace.has(conflict.blockId)}
-          onChange={event => toggle(conflict.blockId, event.target.checked)} />
+        <label className="flex items-start gap-2"><Checkbox aria-describedby={`${conflictId}-${conflict.blockId}`} checked={replace.has(conflict.blockId)}
+          onCheckedChange={checked => toggle(conflict.blockId, checked)} />
           {t(conflict.regenerated === null ? 'aiReports.removeEdit' : 'aiReports.replaceEdit')}</label>
       </div>)}
       <div className="flex flex-wrap gap-1">

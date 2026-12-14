@@ -41,7 +41,7 @@ const MIN_PIECE = 1e-3;
 const WALL_TYPES = new Set(['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE']);
 
 /** Whether `ifcType` is a wall, whose corners seen at an angle are drawn. */
-export function isWallType(ifcType: string | undefined | null): boolean {
+function isWallType(ifcType: string | undefined | null): boolean {
   return typeof ifcType === 'string' && WALL_TYPES.has(ifcType.toUpperCase());
 }
 

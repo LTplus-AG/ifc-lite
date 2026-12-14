@@ -16,6 +16,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { posthog, trackExportCompleted } from '@/lib/analytics';
@@ -120,12 +121,10 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
           <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => fileInput.current?.click()}>
             {t('comparePanel.exportBar.importMapButton')}
           </Button>
-          <input
+          <HiddenFileInput
             ref={fileInput}
-            type="file"
             accept=".json,application/json"
             aria-label={t('comparePanel.exportBar.importAriaLabel')}
-            className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
@@ -135,7 +134,7 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
         </div>
       </div>
       {message && (
-        <output className="block px-3 pb-2 text-2xs text-[#e0af68] break-words">
+        <output className="block px-3 pb-2 text-2xs text-warn break-words">
           {message}
         </output>
       )}

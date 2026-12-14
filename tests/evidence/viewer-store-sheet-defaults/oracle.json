@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Keep sheetEnabled true in getClearedSheetState (sheetSlice.defaults.ts) so clearSheet leaves sheetEnabled active and fails sheetSlice.test.ts.",
+  "key": "apps/viewer/src/store/slices/sheetSlice.defaults.ts",
+  "mutation": "tests/evidence/viewer-store-sheet-defaults/keep-sheet-enabled-on-clear.oracle.patch",
+  "test": "apps/viewer/src/store/slices/sheetSlice.test.ts"
+}

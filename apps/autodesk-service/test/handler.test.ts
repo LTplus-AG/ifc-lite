@@ -115,6 +115,74 @@ describe('Autodesk session gateway', () => {
     expect(await response.text()).toBe('ISO-10303-21;');
     expect(h.calls.find((call) => call.url.includes('amazonaws.com'))?.auth).toBeNull();
   });
+  it('reserves storage stream capacity across sessions belonging to the same Autodesk account (#13608)', async () => {
+    const h = harness({ maxConcurrentStorageStreams: 2, identities: ['account-a', 'account-a', 'account-b'] });
+    const a = await login(h.handler); const samePrincipal = await login(h.handler); const otherPrincipal = await login(h.handler);
+    const storage = `storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`;
+    const first = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: a.cookie } }));
+    expect(first.status).toBe(200);
+    const blocked = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: samePrincipal.cookie } }));
+    expect(blocked.status).toBe(429); expect(await blocked.json()).toMatchObject({ code: 'storage-busy' });
+    const reserved = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: otherPrincipal.cookie } }));
+    expect(reserved.status).toBe(200);
+    await Promise.all([first.text(), reserved.text()]);
+  });
+  it('holds a storage slot only until completion, cancellation, disconnect, sign-out or failed setup (#13608)', async () => {
+    let failNext = false;
+    const h = harness({ maxConcurrentStorageStreams: 2, storageResponse: () => {
+      if (!failNext) return new Response('ISO-10303-21;');
+      failNext = false; return new Response(null, { status: 500 });
+    } });
+    let signed = await login(h.handler);
+    const get = (signal?: AbortSignal, region = 'EMEA') => h.handler(new Request(
+      `${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region })}`,
+      { headers: { cookie: signed.cookie }, signal }));
+    const held = async () => {
+      const blocked = await get(); expect(blocked.status).toBe(429);
+      expect(await blocked.json()).toMatchObject({ code: 'storage-busy' });
+    };
+    // Rejected input never occupies a slot.
+    expect((await get(undefined, 'MARS')).status).toBe(400);
+    const completed = await get(); expect(completed.status).toBe(200); await held();
+    expect(await completed.text()).toBe('ISO-10303-21;');
+    const cancelled = await get(); expect(cancelled.status).toBe(200); await held();
+    await cancelled.body!.cancel();
+    const disconnect = new AbortController();
+    const dropped = await get(disconnect.signal); expect(dropped.status).toBe(200); await held();
+    disconnect.abort();
+    const unread = await get(); expect(unread.status).toBe(200); await held();
+    const { csrf } = await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }))).json() as { csrf: string };
+    expect((await h.handler(new Request(`${origin}/api/autodesk/signout`, { method: 'POST', headers: { cookie: signed.cookie, origin, 'x-ifclite-csrf': csrf } }))).status).toBe(200);
+    signed = await login(h.handler);
+    failNext = true;
+    expect((await get()).status).toBe(502);
+    const last = await get(); expect(last.status).toBe(200);
+    expect(await last.text()).toBe('ISO-10303-21;');
+  });
+  it('aborts storage setup for a request already gone and never ends an abandoned body as complete (#13608)', async () => {
+    const h = harness({ maxConcurrentStorageStreams: 2 });
+    const signed = await login(h.handler);
+    const url = `${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`;
+    const gone = new AbortController(); gone.abort();
+    await h.handler(new Request(url, { headers: { cookie: signed.cookie }, signal: gone.signal }));
+    expect(h.calls.find(call => call.url.includes('signeds3download'))?.abortedAtCall).toBe(true);
+    const unread = await h.handler(new Request(url, { headers: { cookie: signed.cookie } }));
+    expect(unread.status).toBe(200);
+    const { csrf } = await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }))).json() as { csrf: string };
+    await h.handler(new Request(`${origin}/api/autodesk/signout`, { method: 'POST', headers: { cookie: signed.cookie, origin, 'x-ifclite-csrf': csrf } }));
+    // Sign-out drops the source; the client sees an error, not a truncated body that looks whole.
+    await expect(unread.text()).rejects.toThrow();
+  });
+  it('reports the size limit, not a sign-out, when a storage body grows past it mid-stream (#13608)', async () => {
+    // No Content-Length, so only the streaming bound can catch the oversize body.
+    const h = harness({ maxArtifactBytes: 4, storageResponse: () => new Response(new ReadableStream<Uint8Array>({
+      start(output) { output.enqueue(new Uint8Array(8)); output.close(); },
+    })) });
+    const signed = await login(h.handler);
+    const response = await h.handler(new Request(`${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`, { headers: { cookie: signed.cookie } }));
+    expect(response.status).toBe(200);
+    await expect(response.arrayBuffer()).rejects.toMatchObject({ code: 'artifact-limit' });
+  });
   it('does not advertise or run missing native conversion adapters', async () => {
     const h = harness(); const signed = await login(h.handler);
     const response = await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }));

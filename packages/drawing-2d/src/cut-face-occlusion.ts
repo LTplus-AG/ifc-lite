@@ -19,7 +19,7 @@ import type { DrawingLine, DrawingPolygon, Point2D } from './types.js';
 import { isFeatureElementType } from './feature-elements.js';
 
 /** How close to a cut face's outline a piece of line counts as on it, drawing units (metres): 0.1 mm. */
-export const CUT_FACE_EDGE_TOLERANCE = 1e-4;
+const CUT_FACE_EDGE_TOLERANCE = 1e-4;
 
 interface Face {
   entityId: number;

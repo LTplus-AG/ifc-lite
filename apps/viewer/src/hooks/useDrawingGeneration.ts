@@ -20,7 +20,6 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   createSectionConfig,
   currentFloorBands,
-  sameMaterialCutKey,
   StoreyFloorLevels,
   type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
@@ -43,6 +42,7 @@ import { saveGeneratedSectionConfig, useRestoredSectionPlane } from './useDrawin
 import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibility';
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
+import { useMaterialJoinMutationKey } from './useMaterialJoinMutationKey.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
 import { drawingRenderShift } from './drawingRenderShift.js';
 import { AXIS_MAP } from './drawingSectionAxis.js';
@@ -50,6 +50,7 @@ import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
+import { singleMaterialCutKey } from '@/lib/drawing/single-material-cut-key';
 import { isGeometryHeld } from '@/lib/pick-gating';
 import { assertInstancedReady, DrawingGeometryPendingError, drawingHasGeometry, instancedEpoch, useInstancedDrawingRevision } from '@/lib/drawing/drawing-instanced-presence';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -145,6 +146,7 @@ export function useDrawingGeneration({
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const retypedClasses = useRetypedClasses();
+  const materialMutationKey = useMaterialJoinMutationKey((ifcDataStore as IfcDataStore | null) ?? null);
   const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
   const symbolicStore = useViewerStore((s) => {
     if (ifcDataStore) return ifcDataStore;
@@ -571,6 +573,10 @@ export function useDrawingGeneration({
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
       const planSymbols = (await import('@/lib/drawing/plan-opening-symbols')).planOpeningSymbols(config); // door swings, window frames (#12672)
+      // Walls of one plain material carry no `materialId` on their mesh: key them by the model's own association.
+      const materialKey = singleMaterialCutKey(useViewerStore.getState(), (ifcDataStore as IfcDataStore | null) ?? null);
+      const symbolEntityIds = new Set<number>();
+      for (const id of entitiesWithSymbols) symbolEntityIds.add(toGlobal(id));
       const result = drawingWithMaterialLayerFills(await generator.generateFromSource(
         planSymbols.tee(geometry.source(keep, { instanced: true })),
         config,
@@ -583,7 +589,7 @@ export function useDrawingGeneration({
           includeEdges: projectionOn,
           mergeLines: true,
           // An element drawn from its symbol loses its cut below, so it must not join a neighbour that would then miss the shared edge.
-          likeCuts: (polygon) => (entitiesWithSymbols.has(polygon.entityId) ? null : sameMaterialCutKey(polygon)),
+          likeCuts: (polygon) => (symbolEntityIds.has(polygon.entityId) ? null : materialKey(polygon)),
           outlineProvider,
           onProgress: progressCallback,
         },
@@ -908,7 +914,7 @@ export function useDrawingGeneration({
     const plane = JSON.stringify([sectionPlane.axis, sectionPlane.position, sectionPlane.flipped,
       sectionPlane.custom]);
     const inputs = [geometryResult, geometryResult?.meshes.length, ifcDataStore,
-      displayOptions, typeVisibility, structuralViewMode, retypedClasses, combinedHiddenIds, combinedIsolatedIds,
+      displayOptions, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, combinedHiddenIds, combinedIsolatedIds,
       computedIsolatedIds, models, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
     const changed = inputs.some((value, index) => value !== previousInputs.current[index]);
     const planeChanged = plane !== previousPlane.current;

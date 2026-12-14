@@ -84,7 +84,7 @@ export type Claim = SubtreeUntouchedClaim | HashEqualityClaim | ScalarDeltaClaim
  *  that accepts `[{alg: 'not-ed25519'}, {}, null]` today is a field M4 inherits
  *  full of garbage, and "the verifier ignores it" is exactly the reasoning that
  *  makes a downgrade look harmless. */
-export interface CertificateSignature {
+interface CertificateSignature {
   alg: 'ed25519';
   key: string;
   sig: string;

@@ -19,8 +19,8 @@
  * single-slot case: one guest model at offset 0 (`globalId === expressId`).
  *
  * Runs against a disposable signed relay and a private `vite preview` of this
- * checkout's build (`tests/e2e/collab/{relay,preview}.ts`, shared with the
- * #4446 relay acceptance); see `pnpm test:e2e:collab` in
+ * checkout's build (`tests/e2e/collab/{relay,preview}.ts`); see
+ * `pnpm test:e2e:collab` in
  * `docs/contributing/collaboration-testing.md`. Skips, never fails, when the
  * fixture, the viewer build or the relay build is absent; needs real Google
  * Chrome (the project's `channel: 'chrome'`, for WebGPU) — that one it cannot

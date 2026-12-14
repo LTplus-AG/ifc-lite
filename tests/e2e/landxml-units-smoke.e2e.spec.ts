@@ -17,8 +17,8 @@
  * Before #5175 the rule existed only in the streaming session, so the
  * non-streaming path rendered unitless terrain silently.
  *
- * Runs in the headed WebGPU project (`viewer-e2e`) alongside rte-gpu-witness
- * and federation-control-triplet. State is read through the store singleton
+ * Runs in the headed WebGPU project (`viewer-e2e`) alongside
+ * federation-control-triplet. State is read through the store singleton
  * the app registers at `globalThis.__ifc_lite_viewer_store__`.
  *
  * Both halves load IMMEDIATELY after setup, with no wait for renderer

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Process plumbing shared by the relay acceptance's two child processes
+ * Process plumbing shared by the collab e2e harness's two child processes
  * (`relay.ts`, `preview.ts`): an ephemeral loopback port, a stdout/stderr
  * line collector for the evidence JSON, and a kill that falls back to
  * SIGKILL when the child ignores the polite one.

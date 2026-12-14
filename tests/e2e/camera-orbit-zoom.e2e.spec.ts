@@ -27,6 +27,8 @@ interface ModelSpec {
 const TELEMETRY_ONLY = process.env.CAMERA_E2E_TELEMETRY_ONLY === '1';
 const OUT_DIR = process.env.CAMERA_E2E_OUT_DIR ?? '';
 const EXTRA_MODEL_PATH = process.env.CAMERA_E2E_EXTRA_MODEL ?? '';
+/** CDP CPU slowdown factor (e.g. 4-6) to reproduce a loaded CI runner locally (#13673). */
+const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE ?? '0');
 
 /** Small 2 m × 2 m × 1.5 m hollow-room cabin with interior column (IFC4, metres, Z-up). */
 function smallCabinIfc(): { name: string; content: string } {
@@ -99,6 +101,7 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
+  if (CPU_THROTTLE > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
   await page.goto(server.url);
   if (model.filePath) await page.locator('#file-input-open').setInputFiles(model.filePath);
   else if (model.syntheticIfc) {
@@ -414,23 +417,52 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference');
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
+  // The smoother advances one step per animation frame (~7 to drain a notch), then the
+  // zoom event fires 150 ms after it settles. Post-load work (the fast-path spare
+  // workers' prewarm) starved frames to 1-2 s apart on loaded runners, so a wall-clock
+  // per-notch wait timed out while zoom was fine (#13673). Wait for the scene to settle
+  // and frames to run steadily before the first notch, then bound each notch in frames.
+  await page.evaluate(async () => {
+    const settled = (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__;
+    const deadline = performance.now() + 60_000;
+    let streak = 0, last = performance.now();
+    while (streak < 10) {
+      // A timer tick stands in for a frame that never came, so a page that stopped drawing still reaches the deadline.
+      const now = await Promise.race([
+        new Promise<number>((r) => requestAnimationFrame(r)),
+        new Promise<number>((r) => setTimeout(() => r(performance.now()), 1000)),
+      ]);
+      if (now > deadline) throw new Error('Viewer did not reach 10 consecutive frames under 100 ms with the scene settled within 60 s');
+      streak = now - last <= 100 && (!settled || settled()) ? streak + 1 : 0;
+      last = now;
+    }
+  });
   const dispatchAndDrain = async (deltaY: number) => page.evaluate(async ({ deltaY, x, y }) => {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
-        reject(new Error('Timed out waiting for zoom camera-interaction event after wheel notch'));
-      }, 3000);
-      const onInteracted = (event: Event) => {
-        if ((event as CustomEvent<{ kind?: string }>).detail?.kind !== 'zoom') return;
-        clearTimeout(timer);
-        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
-        resolve();
-      };
-      window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+    let zoomed = false;
+    const onInteracted = (event: Event) => {
+      if ((event as CustomEvent<{ kind?: string }>).detail?.kind === 'zoom') zoomed = true;
+    };
+    window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+    try {
       document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(
         new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
       );
-    });
+      // ~7 frames to drain plus the 150 ms gesture-end timer: ~20 frames at 60 Hz. The
+      // 30 s cap only catches a page that stopped drawing altogether.
+      const deadline = performance.now() + 30_000;
+      let frames = 0;
+      while (!zoomed) {
+        if (frames >= 120) throw new Error('No zoom camera-interaction event within 120 frames of a wheel notch');
+        if (performance.now() > deadline) throw new Error(`Page drew only ${frames} frames in 30 s after a wheel notch`);
+        const drew = await Promise.race([
+          new Promise<boolean>((r) => requestAnimationFrame(() => r(true))),
+          new Promise<boolean>((r) => setTimeout(() => r(false), 1000)),
+        ]);
+        if (drew) frames++;
+      }
+    } finally {
+      window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+    }
   }, { deltaY, x: cx, y: cy });
 
   for (let i = 0; i < 35; i++) await dispatchAndDrain(-120);

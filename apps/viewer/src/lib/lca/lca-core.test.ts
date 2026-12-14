@@ -5,7 +5,7 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Factors, IndicatorKey, LcaResult, LcaRow } from '@ifc-lite/lca';
-import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride } from './override-history';
+import { commit, EMPTY_HISTORY, findOverride, redo, undo, withOverride, withoutOverride } from './override-history';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import { factorText } from './labels';
@@ -32,6 +32,16 @@ describe('override history (#13356)', () => {
     assert.equal(branched.future.length, 0);
     assert.equal(undo(EMPTY_HISTORY), EMPTY_HISTORY);
     assert.equal(redo(EMPTY_HISTORY), EMPTY_HISTORY);
+  });
+
+  it('records no step for an edit that leaves the list as it was, in any order', () => {
+    const steel = { materialName: 'Stahl', code: '06.002', quantityFactor: 1.4 };
+    const glass = { materialName: 'Glas', code: '04.001' };
+    const h = commit(EMPTY_HISTORY, [steel, glass]);
+    assert.equal(commit(h, [glass, { ...steel, materialName: ' Stahl ' }]), h);
+    assert.equal(commit(EMPTY_HISTORY, []), EMPTY_HISTORY);
+    assert.notEqual(commit(h, [glass, { ...steel, quantityFactor: undefined }]), h);
+    assert.equal(findOverride(h.present, ' Stahl')?.code, '06.002');
   });
 
   it('keeps at most 100 undo steps', () => {

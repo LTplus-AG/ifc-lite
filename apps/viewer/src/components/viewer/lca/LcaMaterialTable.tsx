@@ -9,13 +9,14 @@
 
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import { materialKey, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
+import type { IndicatorKey, LcaDataset, LcaResult, Override } from '@ifc-lite/lca';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { selectCostTargets } from '@/lib/cost/select-targets';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { entryName } from '@/lib/lca/labels';
+import { findOverride } from '@/lib/lca/override-history';
 import { LcaWhatIfEditor } from './LcaWhatIfEditor';
 
 interface Props {
@@ -51,7 +52,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           const key = row.materialName ?? '';
           const label = row.materialName ?? t('lcaPanel.unnamed');
           const entry = row.code ? byCode.get(row.code) : undefined;
-          const override = row.materialName ? overrides.find((o) => materialKey(o.materialName) === key) : undefined;
+          const override = row.materialName ? findOverride(overrides, row.materialName) : undefined;
           return [
             <tr key={key} className="border-t border-border align-top">
               <td className="py-1 pr-1">

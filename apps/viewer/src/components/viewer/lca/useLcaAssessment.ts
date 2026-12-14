@@ -45,9 +45,8 @@ export function useLcaAssessment(): LcaAssessment {
   const overrides = useViewerStore((s) => s.lcaOverrides.present);
 
   const [dataset, setDataset] = useState<LcaDataset | null>(null);
-  // Each error names the attempt (and shares) it came from, so a retry or an edit outdates it.
-  const [datasetError, setDatasetError] = useState<{ attempt: number; message: string } | null>(null);
-  const [matchError, setMatchError] = useState<{ attempt: number; shares: readonly MaterialQuantity[]; message: string } | null>(null);
+  // An error names the attempt it came from, and a match error its shares, so a retry or an edit outdates it.
+  const [error, setError] = useState<{ attempt: number; shares: readonly MaterialQuantity[] | null; message: string } | null>(null);
   const [matched, setMatched] = useState<Matched | null>(null);
   // Bumped by Retry: reloads a failed dataset and re-runs a failed match.
   const [attempt, setAttempt] = useState(0);
@@ -56,7 +55,7 @@ export function useLcaAssessment(): LcaAssessment {
   useEffect(() => {
     if (dataset) return;
     let live = true;
-    loadBundledDataset().then((d) => live && setDataset(d), (err: unknown) => live && setDatasetError({ attempt, message: message(err) }));
+    loadBundledDataset().then((d) => live && setDataset(d), (err: unknown) => live && setError({ attempt, shares: null, message: message(err) }));
     return () => { live = false; };
   }, [dataset, attempt]);
 
@@ -71,18 +70,16 @@ export function useLcaAssessment(): LcaAssessment {
     // A superseded run must not overwrite a newer one's result or error.
     matchMaterials(shares, dataset, { signal: abort.signal }).then(
       ({ assignments }) => { if (!abort.signal.aborted) setMatched({ shares, assignments }); },
-      (err: unknown) => { if (!abort.signal.aborted) setMatchError({ attempt, shares, message: message(err) }); },
+      (err: unknown) => { if (!abort.signal.aborted) setError({ attempt, shares, message: message(err) }); },
     );
     return () => abort.abort();
   }, [shares, dataset, attempt]);
 
   return useMemo<LcaAssessment>(() => {
-    const error = datasetError?.attempt === attempt ? datasetError.message
-      : matchError?.attempt === attempt && matchError.shares === shares ? matchError.message : null;
-    if (error) return { status: 'error', message: error, retry };
+    if (error?.attempt === attempt && (error.shares === null || error.shares === shares)) return { status: 'error', message: error.message, retry };
     // Matches for older shares would price the wrong elements: wait for the current ones.
     if (!dataset || matched?.shares !== shares) return { status: 'loading' };
     const assignments = applyOverrides(matched.assignments, overrides);
     return { status: 'ready', dataset, result: calculate(shares, dataset, assignments) };
-  }, [datasetError, matchError, attempt, retry, dataset, matched, shares, overrides]);
+  }, [error, attempt, retry, dataset, matched, shares, overrides]);
 }

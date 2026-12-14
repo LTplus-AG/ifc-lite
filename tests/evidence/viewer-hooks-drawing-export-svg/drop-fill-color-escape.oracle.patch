@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/hooks/drawingExportSvg.ts
++++ b/apps/viewer/src/hooks/drawingExportSvg.ts
+@@ -132,7 +132,7 @@ function renderDrawingSvgBody(
+   svg += `${indent}<g id="polygon-fills">\n`;
+   for (const { polygon, style: { fillColor, fillOpacity }, geometry: pathData } of styledPolygons) {
+     if (!pathData) continue;
+-    svg += `${indent}  <path d="${pathData}" fill="${fillColor}" fill-opacity="${svgNum(fillOpacity, 2)}" fill-rule="evenodd" ${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"/>\n`;
++    svg += `${indent}  <path d="${pathData}" fill="${escapeXml(fillColor)}" fill-opacity="${svgNum(fillOpacity, 2)}" fill-rule="evenodd" ${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"/>\n`;
+   }
+   svg += `${indent}</g>\n`;
+ 

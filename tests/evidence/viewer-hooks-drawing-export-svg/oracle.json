@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping escapeXml(fillColor) in generateExportDrawingSvg lets XML metacharacters in override fillColor break SVG well-formedness and inject attributes, failing useDrawingExport.svgColorEscaping.test.tsx (#13379).",
+  "key": "apps/viewer/src/hooks/drawingExportSvg.ts",
+  "mutation": "tests/evidence/viewer-hooks-drawing-export-svg/drop-fill-color-escape.oracle.patch",
+  "test": "apps/viewer/src/hooks/useDrawingExport.svgColorEscaping.test.tsx"
+}

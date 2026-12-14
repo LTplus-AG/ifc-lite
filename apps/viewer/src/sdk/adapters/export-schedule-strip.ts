@@ -91,6 +91,7 @@ const UNESCAPED_APOSTROPHE = 'has an unescaped apostrophe';
 const LITERAL_RECORD_BOUNDARY = 'has a string literal that spans a record boundary';
 const UNTERMINATED_LITERAL = 'has an unterminated string literal';
 const UNCLOSED_COMMENT = 'has an unclosed comment';
+const MISSING_SEMICOLON_BEFORE_RECORD = 'is missing its terminating semicolon before the next record';
 
 function recordSubject(text: string, idKey: string, typeUpper: string, attrStart: number): string {
   return `record #${idKey} (${formatRecordTypeLabel(text, typeUpper, attrStart)})`;
@@ -191,13 +192,21 @@ export function stripScheduleEntities(stepContent: string): string {
     const stmt = next.value;
     if (stmt.kind === 'unmatched') {
       const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.start, stmt.end)
-        ?? (stmt.stoppedAtRecordHead || (stmt.inData && stmt.hasQuote) ? UNESCAPED_APOSTROPHE : undefined);
+        ?? (stmt.stoppedAtRecordHead
+          ? MISSING_SEMICOLON_BEFORE_RECORD
+          : stmt.inData && stmt.hasQuote
+            ? UNESCAPED_APOSTROPHE
+            : undefined);
       if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
       continue;
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.attrStart, rangeEnd)
-      ?? (stmt.stoppedAtRecordHead || (stmt.attrEnd < 0 && stmt.hasQuote) ? UNESCAPED_APOSTROPHE : undefined);
+      ?? (stmt.stoppedAtRecordHead
+        ? MISSING_SEMICOLON_BEFORE_RECORD
+        : stmt.attrEnd < 0 && stmt.hasQuote
+          ? UNESCAPED_APOSTROPHE
+          : undefined);
     if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

@@ -66,6 +66,7 @@ END-ISO-10303-21;
 `;
 
 const RECORD_BOUNDARY_DETAIL = 'has a string literal that spans a record boundary';
+const MISSING_SEMICOLON_DETAIL = 'is missing its terminating semicolon before the next record';
 
 /** Matches the refusal for a malformed record `#idKey` of type `typeLabel`. */
 function malformedRecordRefusal(
@@ -2632,7 +2633,7 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
   for (const schedule of [makeGeneratedSchedule(), null] as const) {
     assert.throws(
       () => injectScheduleIntoStep(incompleteWithQuote, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      malformedRecordRefusal('5', 'IFCLABEL'),
+      malformedRecordRefusal('5', 'IFCLABEL', MISSING_SEMICOLON_DETAIL),
       'incomplete IFCLABEL record containing apostrophe must refuse edited export',
     );
   }
@@ -2648,7 +2649,7 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
   for (const schedule of [makeGeneratedSchedule(), null] as const) {
     assert.throws(
       () => injectScheduleIntoStep(strayParenWithQuote, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      malformedRecordRefusal('5', 'IFCLABEL'),
+      malformedRecordRefusal('5', 'IFCLABEL', MISSING_SEMICOLON_DETAIL),
       'incomplete IFCLABEL record with stray closing paren and apostrophe must refuse edited export',
     );
   }
@@ -2658,7 +2659,7 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
   );
   assert.throws(
     () => injectScheduleIntoStep(incompleteComplex, null, STUB_STORE, { scheduleIsEdited: true }),
-    malformedRecordRefusal('5', 'complex instance'),
+    malformedRecordRefusal('5', 'complex instance', MISSING_SEMICOLON_DETAIL),
     'incomplete complex instance containing apostrophe refuses with complex instance label',
   );
 
@@ -2667,7 +2668,7 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
   );
   assert.throws(
     () => injectScheduleIntoStep(incompleteNonAscii, null, STUB_STORE, { scheduleIsEdited: true }),
-    malformedRecordRefusal('5', 'ÄWALL'),
+    malformedRecordRefusal('5', 'ÄWALL', MISSING_SEMICOLON_DETAIL),
     'incomplete non-ASCII record containing apostrophe refuses with ÄWALL label',
   );
 
@@ -2848,6 +2849,7 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
         "#5 IFCWALL(1,2\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
       ),
       marker: '#5 IFCWALL(1,2',
+      detail: MISSING_SEMICOLON_DETAIL,
     },
     {
       label: 'preceding block comment before unmatched #5 head in DATA',
@@ -2855,6 +2857,7 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
         "/* c */ #5 IFCWALL(1,2\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
       ),
       marker: '#5 IFCWALL(1,2',
+      detail: MISSING_SEMICOLON_DETAIL,
     },
     {
       label: 'unmatched keyword call with valid string literal in DATA',
@@ -2862,6 +2865,7 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
         "JUNK('a');\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
       ),
       marker: "JUNK('a');",
+      detail: 'has an unescaped apostrophe',
     },
     {
       label: 'unmatched DATA statement after ed.3 DATA(name, schema) header',
@@ -2870,6 +2874,7 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
         "DATA('section_1', ('IFC4'));",
       ),
       marker: '#5 IFCWALL(1,2',
+      detail: MISSING_SEMICOLON_DETAIL,
     },
     {
       label: 'DATA directive missing semicolon before IFCTASK',
@@ -2878,14 +2883,15 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
         'DATA',
       ),
       marker: 'DATA\n#6=IFCTASK',
+      detail: MISSING_SEMICOLON_DETAIL,
     },
   ];
 
-  for (const { label, source, marker } of refusalCases) {
+  for (const { label, source, marker, detail } of refusalCases) {
     const offset = source.indexOf(marker);
     assert.ok(offset >= 0, `${label}: marker present`);
     const expected = new RegExp(
-      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${detail}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
     );
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
@@ -3069,7 +3075,7 @@ test('stripScheduleEntities aligns unmatched DATA-section tracking with parser d
     const offset = source.indexOf(marker);
     assert.ok(offset >= 0, `${label}: marker present`);
     const expected = new RegExp(
-      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${MISSING_SEMICOLON_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
     );
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
@@ -3512,7 +3518,12 @@ test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers afte
     'END-ISO-10303-21;',
     '',
   ].join('\n');
-  expectUnmatchedRefusal('second DATA marker missing semicolon before task record', missingSemiInSecondData, "DATA('b',('IFC4'))\n#3=IFCTASK");
+  expectUnmatchedRefusal(
+    'second DATA marker missing semicolon before task record',
+    missingSemiInSecondData,
+    "DATA('b',('IFC4'))\n#3=IFCTASK",
+    MISSING_SEMICOLON_DETAIL,
+  );
 
   const bareHashInSecondDataArgs = [
     'ISO-10303-21;',
@@ -3529,7 +3540,12 @@ test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers afte
     'END-ISO-10303-21;',
     '',
   ].join('\n');
-  expectUnmatchedRefusal('second DATA marker with bare # record inside args', bareHashInSecondDataArgs, 'DATA(#3=IFCTASK');
+  expectUnmatchedRefusal(
+    'second DATA marker with bare # record inside args',
+    bareHashInSecondDataArgs,
+    'DATA(#3=IFCTASK',
+    MISSING_SEMICOLON_DETAIL,
+  );
 
   const joinedExchangeFile = [
     'ISO-10303-21;',
@@ -3603,7 +3619,7 @@ test('findDataSectionStart applies header byte caps in UTF-8 bytes to match Rust
     const offset = source.indexOf(marker);
     assert.ok(offset >= 0, `${label}: marker present`);
     const expected = new RegExp(
-      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${MISSING_SEMICOLON_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
     );
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
@@ -3748,7 +3764,7 @@ test('dataMarkerEnd ignores bare semicolons inside ed.3 DATA parameter lists lik
   const offset = malformedInDataAfterSemicolonMarker.indexOf('#5 IFCWALL(1,2');
   assert.ok(offset >= 0);
   const expected = new RegExp(
-    `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${MISSING_SEMICOLON_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
@@ -4123,7 +4139,7 @@ test('B2.1: quote-free unmatched spans holding a record head reserve ids/owners 
     const offset = source.indexOf(body);
     assert.ok(offset >= 0);
     const expectedRefusal = new RegExp(
-      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${MISSING_SEMICOLON_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
     );
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
@@ -4179,9 +4195,42 @@ test('B2.2: records missing semicolon before next #id= reserve ids/owners on une
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        malformedRecordRefusal('1', 'IFCWALL'),
+        malformedRecordRefusal('1', 'IFCWALL', MISSING_SEMICOLON_DETAIL),
         `${label}: edited path refuses #1 rather than swallowing #2/#5/#900`,
       );
     }
   }
+});
+
+test('r23 nit 4: stoppedAtRecordHead refusals report missing terminating semicolon instead of unescaped apostrophe (#13370 code review r23 nit 4)', () => {
+  const entitySource = makeMinimalStep('#1=IFCWALL($)\n#2=IFCWALL($);');
+  assert.throws(
+    () => injectScheduleIntoStep(entitySource, null, STUB_STORE, { scheduleIsEdited: true }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL', MISSING_SEMICOLON_DETAIL));
+      assert.ok(!err.message.includes('has an unescaped apostrophe'));
+      return true;
+    },
+    'entity stoppedAtRecordHead reports missing terminating semicolon',
+  );
+
+  const unmatchedSource = makeMinimalStep('X\n#1=IFCWALL($);');
+  const offset = unmatchedSource.indexOf('X\n#1=IFCWALL($);');
+  assert.ok(offset >= 0);
+  assert.throws(
+    () => injectScheduleIntoStep(unmatchedSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(
+        err.message,
+        new RegExp(
+          `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${MISSING_SEMICOLON_DETAIL}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+        ),
+      );
+      assert.ok(!err.message.includes('has an unescaped apostrophe'));
+      return true;
+    },
+    'unmatched stoppedAtRecordHead reports missing terminating semicolon',
+  );
 });

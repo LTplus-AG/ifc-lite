@@ -264,7 +264,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       const expected = read.includes(k) ? 'read Entity' : k === 'xl/_rels/workbook.xml.rels empty' ? 'the workbook has no worksheet' : 'the xlsx file is not a workbook it can read';
       assert.equal(v, expected, k);
     }
-    assert.equal(Object.keys(outcomes).length, kept.length * 3 + 1);
+    assert.deepEqual(kept.sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']);
     // Broken XML is a workbook it cannot read; an error exceljs names keeps its words.
     const sheet1 = 'xl/worksheets/sheet1.xml';
     assert.equal(await outcome(edited(sheet1, (x) => x.replace('</row>', '</sheetData>'))), 'the xlsx file is not a workbook it can read');
@@ -341,6 +341,15 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const zip = zipSync({ '_rels/.rels': REL });
     await assert.rejects(xlsxTable(zip.slice().buffer, 'rich', Promise.resolve(fake) as never), /more than 8,000,000 characters of text \(row 1\)/);
     assert.equal(read, 41);
+  });
+
+  it("passes through what is not the file's fault, such as running out of memory", async () => {
+    const oom = new RangeError('Array buffer allocation failed');
+    class Workbook {
+      xlsx = { load: async () => { throw oom; } };
+    }
+    const zip = zipSync({ '_rels/.rels': REL });
+    await assert.rejects(xlsxTable(zip.slice().buffer, 'oom', Promise.resolve({ default: { Workbook } }) as never), (e) => e === oom);
   });
 
   it('refuses more than 1000 parts', async () => {

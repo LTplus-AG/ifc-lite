@@ -338,11 +338,14 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
   // zipSync returns an array filling its own buffer, so the buffer is the zip. A part exceljs cannot make sense
-  // of (empty, cut off, missing what it reads) makes it throw a TypeError; its own errors name the problem.
+  // of (empty, cut off, missing what it reads) makes it throw a TypeError; its own errors (plain Errors) name the
+  // problem. Anything else, such as running out of memory, is not the file's fault and passes through.
   try {
     await wb.xlsx.load(bounded.buffer as ArrayBuffer);
   } catch (cause) {
-    throw unreadable(cause, cause instanceof TypeError ? undefined : cause instanceof Error ? cause.message : String(cause));
+    if (cause instanceof TypeError) throw unreadable(cause);
+    if (cause instanceof Error && cause.constructor === Error && cause.message) throw unreadable(cause, cause.message);
+    throw cause;
   }
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');

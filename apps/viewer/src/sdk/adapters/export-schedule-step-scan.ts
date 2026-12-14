@@ -165,14 +165,14 @@ export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart
       && text.slice(attrStart - typeUpper.length, attrStart).toUpperCase() === typeUpper
     ) {
       const end = scanTypeTokenEnd(text, attrStart);
-      if (end > attrStart) return text.slice(attrStart - typeUpper.length, end);
+      if (end > attrStart) return text.slice(attrStart - typeUpper.length, end).toUpperCase();
     }
     return typeUpper;
   }
   if (attrStart >= 0 && attrStart < text.length) {
     const lead = text.charCodeAt(attrStart);
     if (lead === 0x28 /* ( */) return 'complex instance';
-    if (isTypeLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1));
+    if (isTypeLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1)).toUpperCase();
   }
   return 'unknown type';
 }

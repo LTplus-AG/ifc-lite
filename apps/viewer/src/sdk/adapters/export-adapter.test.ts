@@ -2230,3 +2230,36 @@ test('stripScheduleEntities refuses a header literal swallowing a section bounda
     'well-formed literal matching ;#id=TYPE( triggers accepted false refusal',
   );
 });
+
+test('stripScheduleEntities uppercases raw keyword type labels consistently (#13370)', () => {
+  const cases = [
+    {
+      label: 'mixed-case hyphenated keyword',
+      line: "#2=IfcWall-x('Owner's',1);",
+      typeLabel: 'IFCWALL-X',
+    },
+    {
+      label: 'mixed-case non-ASCII character inside keyword',
+      line: "#2=IfcWäll('Owner's',1);",
+      typeLabel: 'IFCWÄLL',
+    },
+    {
+      label: 'mixed-case non-ASCII leading keyword',
+      line: "#2=äWall('Owner's',1);",
+      typeLabel: 'ÄWALL',
+    },
+    {
+      label: 'mixed-case user-defined ! keyword',
+      line: "#2=!userDef('Owner's',1);",
+      typeLabel: '!USERDEF',
+    },
+  ];
+  for (const { label, line, typeLabel } of cases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('2', typeLabel),
+      `${label}: reports #2 (${typeLabel})`,
+    );
+  }
+});

@@ -209,7 +209,6 @@
    560 scripts/check-isolate-expansion-routing.mjs
    957 scripts/check-issue-queue.mjs
    512 scripts/check-module-size.mjs
-   463 scripts/check-pr-review-signal.mjs
    855 scripts/check-review-posted.mjs
    425 scripts/check-source-text-assertions.mjs
    423 scripts/check-test-glob-coverage.mjs

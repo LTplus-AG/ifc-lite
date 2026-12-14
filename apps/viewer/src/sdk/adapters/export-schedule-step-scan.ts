@@ -158,7 +158,17 @@ export function scanTypeTokenEnd(text: string, from: number, end = text.length):
 
 /** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
 export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
-  if (typeUpper) return typeUpper;
+  if (typeUpper) {
+    if (
+      attrStart >= typeUpper.length
+      && attrStart < text.length
+      && text.slice(attrStart - typeUpper.length, attrStart).toUpperCase() === typeUpper
+    ) {
+      const end = scanTypeTokenEnd(text, attrStart);
+      if (end > attrStart) return text.slice(attrStart - typeUpper.length, end);
+    }
+    return typeUpper;
+  }
   if (attrStart >= 0 && attrStart < text.length) {
     const lead = text.charCodeAt(attrStart);
     if (lead === 0x28 /* ( */) return 'complex instance';

@@ -2006,3 +2006,64 @@ test('stripScheduleEntities allows valid literals with ;#id= while refusing lite
     );
   }
 });
+
+test('stripScheduleEntities reports full raw type label when non-ASCII or non-identifier char appears inside keyword (#13370 code review round 14 finding 3)', () => {
+  const cases = [
+    {
+      label: 'non-ASCII character inside keyword',
+      line: "#2=IFCWÄLL('Owner's wall',1);",
+      typeLabel: 'IFCWÄLL',
+    },
+    {
+      label: 'hyphen inside keyword',
+      line: "#2=IFCW-ALL('Owner's wall',1);",
+      typeLabel: 'IFCW-ALL',
+    },
+    {
+      label: 'non-ASCII character inside keyword before comment',
+      line: "#2=IFCWÄLL/* c */('Owner's wall',1);",
+      typeLabel: 'IFCWÄLL',
+    },
+    {
+      label: 'trivia after ASCII keyword must not merge following token',
+      line: "#2=IFCWALL /* c */ JUNK('Owner's wall',1);",
+      typeLabel: 'IFCWALL',
+    },
+  ];
+  for (const { label, line, typeLabel } of cases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('2', typeLabel),
+      `${label}: reports #2 (${typeLabel})`,
+    );
+  }
+
+  const earlyStopLiteral = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    "#2=IFCWÄLL('unterminated,1);\nENDSEC;\nEND-ISO-10303-21;",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(earlyStopLiteral, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite the schedule: record #2 \(IFCWÄLL\) has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+    'early-stop non-ASCII inside keyword reports full IFCWÄLL label',
+  );
+
+  const earlyStopComment = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    '#2=IFCWALL/*unclosed\nENDSEC;\nEND-ISO-10303-21;',
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(earlyStopComment, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite the schedule: record #2 \(IFCWALL\) has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+    'early-stop unclosed comment immediately after keyword keeps IFCWALL label',
+  );
+
+  const validSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#2=IFCWÄLL('ok',1);\n#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+  );
+  const out = injectScheduleIntoStep(validSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(out.includes("#2=IFCWÄLL('ok',1);"), 'valid record with non-ASCII keyword survives edited strip');
+  assert.ok(!out.includes('#20=IFCTASK'), 'schedule task still stripped alongside valid non-ASCII keyword record');
+});

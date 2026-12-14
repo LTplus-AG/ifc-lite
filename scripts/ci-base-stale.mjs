@@ -49,7 +49,8 @@
 
 import { unionFilters } from './lib/changes-filters.mjs';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { gatingFilters, splitJobs } from './lib/ci-path-coverage.mjs';
+import { jobBlockers, jobDeclarations } from './lib/workflow-job-condition.mjs';
+import { gatingFilters, referencedFilters, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
 import { evaluatePr } from './lib/base-stale-evaluate.mjs';
@@ -133,13 +134,23 @@ export function readFilterGlobs(workflowText) {
   const jobGlobs = (id) => {
     const job = jobs.find((j) => j.id === id);
     if (!job) throw new Error(`test.yml has no ${id} job`);
-    const gating = gatingFilters(job.text, id);
-    if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
-    return gating.flatMap((name) => {
-      const globs = filters.get(name);
-      if (!globs) throw new Error(`${id} is gated on filter ${name}, which test.yml does not define`);
-      return globs;
-    });
+    const declarations = jobDeclarations(jobs, id);
+    const blocker = jobBlockers(jobs, declarations, filters, gatingFilters)(id);
+    if (!blocker || !blocker(() => false)) return ['**'];
+    const refs = new Set();
+    for (const k of Object.keys(declarations)) if (declarations[k].needs) {
+      gatingFilters(jobs.find((j) => j.id === k).text, k, filters, declarations, (e) => referencedFilters(e, filters).forEach((n) => refs.add(n)));
+    }
+    const cand = [...refs];
+    if (cand.length > 12) throw new Error(`too many filters on ${id} to derive inputs`);
+    const gating = new Set();
+    for (let mask = 0; mask < (1 << cand.length); mask += 1) {
+      const active = new Set(cand.filter((_, i) => mask & (1 << i)));
+      if (blocker((n) => active.has(n))) continue;
+      for (const name of active) if (blocker((n) => n !== name && active.has(n))) gating.add(name);
+    }
+    if (!gating.size) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
+    return [...filters.keys()].filter((name) => gating.has(name)).flatMap((name) => filters.get(name));
   };
   const perfGlobs = jobGlobs('perf-ratchet');
   const nativeGlobs = jobGlobs('native-instructions');

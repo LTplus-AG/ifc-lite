@@ -53,6 +53,12 @@ describe('lcadataSource', () => {
     expect(matchesEdition('current', 'anything')).toBe(true);
   });
 
+  it('refuses a base URL that URL parsing would rewrite, before any check or request (#13621)', () => {
+    for (const baseUrl of [' http://remote.invalid/', 'http://remote.invalid/ ', '/\t/evil.example', 'https://mirror.example/a\nb', '\u0000/x']) {
+      expect(() => lcadataSource({ baseUrl }), JSON.stringify(baseUrl)).toThrow(/spaces or control characters/);
+    }
+  });
+
   it('requires https, allowing plain http only on this machine', async () => {
     const { fetch } = fakeFetch(200, syntheticJson());
     expect(() => lcadataSource({ baseUrl: 'http://mirror.example' })).toThrow(/must be https/);
@@ -76,6 +82,65 @@ describe('lcadataSource', () => {
     controller.abort(reason);
     const fetch: typeof globalThis.fetch = (_url, init) => Promise.reject(init?.signal?.reason);
     await expect(lcadataSource({ fetch }).load(controller.signal)).rejects.toBe(reason);
+  });
+
+  it('redacts an error that races an abort, and a non-Error rejection (#13621)', async () => {
+    const baseUrl = 'https://mirror.example/base?token=q-secret#f-secret';
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    controller.abort(reason);
+    // The racing error quotes the URL; the caller gets its own reason instead.
+    const racing: typeof fetch = (url) => Promise.reject(new TypeError(`bad request to ${String(url)}`));
+    await expect(lcadataSource({ baseUrl, fetch: racing }).load(controller.signal)).rejects.toBe(reason);
+    // A timeout keeps its name, but not a secret its message quotes.
+    const timeout: typeof fetch = (url) => Promise.reject(Object.assign(new Error(`timed out on ${String(url)}`), { name: 'TimeoutError' }));
+    const timedOut = await lcadataSource({ baseUrl, fetch: timeout }).load().catch((err: Error) => err);
+    expect((timedOut as Error).name).toBe('TimeoutError');
+    expect((timedOut as Error).message).not.toMatch(/secret/);
+    const quietCause: typeof fetch = (url) =>
+      Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError', cause: new TypeError(`on ${String(url)}`) }));
+    const aborted = await lcadataSource({ baseUrl, fetch: quietCause }).load().catch((err: Error) => err);
+    expect((aborted as Error).name).toBe('AbortError');
+    expect(String((aborted as Error).cause ?? '')).not.toMatch(/secret/);
+    const unprintable: typeof fetch = () => Promise.reject(Object.create(null));
+    await expect(lcadataSource({ fetch: unprintable }).load()).rejects.toBeInstanceOf(DatasetError);
+    const thrown: typeof fetch = (url) => Promise.reject(`refused ${String(url)}`);
+    const plain = await lcadataSource({ baseUrl, fetch: thrown }).load().catch((err: Error) => err);
+    expect(plain).toBeInstanceOf(DatasetError);
+    expect((plain as Error).message).not.toMatch(/secret/);
+  });
+
+  it('refuses an apiKey with control characters, and never quotes the key (#13621)', () => {
+    expect(() => lcadataSource({ apiKey: 'key-secret\nX-Injected: 1' })).toThrow(/control characters/);
+    const refused = (() => {
+      try {
+        lcadataSource({ apiKey: 'key-secret\r' });
+      } catch (err) {
+        return err as Error;
+      }
+    })();
+    expect(refused?.message).toMatch(/control characters/);
+    expect(refused?.message).not.toMatch(/secret/);
+  });
+
+  it('keeps the apiKey out of fetch errors and server diagnostics (#13621)', async () => {
+    const apiKey = 'key-secret';
+    const echoes: typeof fetch = (_url, init) =>
+      Promise.reject(new TypeError(`invalid header ${new Headers(init?.headers).get('Authorization') ?? ''}`));
+    const echoed = await lcadataSource({ apiKey, fetch: echoes }).load().catch((err: Error) => err);
+    expect((echoed as Error).message).toMatch(/could not reach/);
+    expect((echoed as Error).message).not.toMatch(/secret/);
+    const answer = (body: string): typeof fetch => () => Promise.resolve(new Response(body, { status: 200 }));
+    const bodies = { notJson: `not json ${apiKey}`, badSchema: JSON.stringify({ schema: `echo ${apiKey}` }), version: JSON.stringify({ ...syntheticJson(), version: apiKey }) };
+    for (const [label, body] of Object.entries(bodies)) {
+      const error = await lcadataSource({ apiKey, version: '9.0', fetch: answer(body) }).load().catch((err: Error) => err);
+      expect(error, label).toBeInstanceOf(DatasetError);
+      expect((error as Error).message, label).not.toMatch(/secret/);
+    }
+    // Not JSON: nothing of the body is quoted, whatever the server echoed.
+    const htmlEcho = await lcadataSource({ fetch: answer('<html>session=echoed-cookie</html>') }).load().catch((err: Error) => err);
+    expect((htmlEcho as Error).message).toMatch(/not JSON/);
+    expect((htmlEcho as Error).message).not.toMatch(/echoed-cookie/);
   });
 
   it('keeps user, password and query out of error messages (#13621)', async () => {

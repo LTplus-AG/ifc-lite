@@ -8,7 +8,7 @@
  * load it from here (or from a file through `staticSource`).
  */
 
-import { DatasetError, parseDataset, type LcaDataSource } from './dataset.js';
+import { DatasetError, parseDataset, type LcaDataset, type LcaDataSource } from './dataset.js';
 import { trimEnd } from './clean.js';
 
 export interface LcadataOptions {
@@ -110,22 +110,31 @@ export function withoutSecrets(href: string): string {
   return href.split(/[?#]/)[0].replace(new RegExp(`^(${SCHEME}//)[^/@]*@`, 'i'), '$1');
 }
 
-/**
- * Fetch's own errors quote the URL they were given, key and all: name it only as
- * `shown`, and scrub any other URL in the text. An abort passes through as is.
- */
-function fetchError(err: unknown, url: string, shown: string, signal?: AbortSignal): unknown {
-  // An abort rejects with the caller's own reason, whatever its name.
-  if (signal?.aborted || !(err instanceof Error) || err.name === 'AbortError' || err.name === 'TimeoutError') return err;
-  // A refused redirect or connection says why only in its cause; an AggregateError may carry only a code.
+/** How much of a server-supplied diagnostic an error quotes. */
+const MAX_QUOTED = 200;
+
+/** An error's message, with the cause a refused redirect or connection keeps its reason in. */
+function messageWithCause(err: unknown): string {
+  if (!(err instanceof Error)) {
+    try {
+      return String(err);
+    } catch {
+      return 'an unprintable error';
+    }
+  }
+  // An AggregateError may carry only a code.
   const { cause } = err;
   const why = cause instanceof Error ? cause.message || (cause as { code?: string }).code : undefined;
-  const text = why && !err.message.includes(why) ? `${err.message}: ${why}` : err.message;
-  return new DatasetError(`could not reach ${shown}: ${text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets)}`);
+  return why && !err.message.includes(why) ? `${err.message}: ${why}` : err.message;
 }
 
 /** An absolute base must be https (http only on this machine); a path stays same-origin. */
 function checkBaseUrl(baseUrl: string): void {
+  // URL parsing drops leading and trailing spaces and control characters, and tab, CR and LF anywhere, so the
+  // checks below would test a different URL than fetch requests. Refused outright, not echoed.
+  if ([...baseUrl].some((c) => c.charCodeAt(0) <= 0x20 || c.charCodeAt(0) === 0x7f)) {
+    throw new DatasetError('lcadata base URL must not contain spaces or control characters');
+  }
   // `//host`, and `/\host` or `\\host` that WHATWG URL parsing reads the same way.
   if (/^[/\\]{2}/.test(baseUrl)) throw new DatasetError('lcadata base URL must be https:// or a path, not scheme-relative (//host)');
   if (!ABSOLUTE.test(baseUrl)) return;
@@ -156,45 +165,71 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   // A full key is asked for as is; lcadata.ch serves a key and its label alike.
   const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
   const shown = withoutSecrets(url);
+  // A control character would make fetch reject the header, quoting it.
+  if (apiKey !== undefined && [...apiKey].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) {
+    throw new DatasetError('apiKey must not contain control characters such as a newline');
+  }
+  /** Text from fetch or the server, fit for an error: the URL only as `shown`, no other URL's secrets, no key. */
+  const redact = (text: string): string => {
+    const scrubbed = text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets);
+    return apiKey ? scrubbed.split(apiKey).join('<apiKey>') : scrubbed;
+  };
+  /** A value the server supplied, shortened: diagnostics quote it. */
+  const quote = (text: string): string => redact(text).slice(0, MAX_QUOTED);
+
+  async function fetchDataset(signal?: AbortSignal): Promise<LcaDataset> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    // Resolved per load, so a fetch installed after construction is used.
+    // No redirect is followed, so no request (or key) ever reaches a host other than the one asked.
+    const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal, redirect: 'error' });
+    if (!response.ok) {
+      // Release the connection; an unread body holds it in Node until GC.
+      cancelQuietly(response);
+      const { status } = response;
+      throw new DatasetError(
+        status === 404 ? `lcadata.ch has no KBOB edition '${version}' (404 for ${shown})` : `lcadata.ch answered ${status} for ${shown}`,
+        { status },
+      );
+    }
+    const text = await readCapped(response, shown);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // JSON.parse quotes the body, which may echo anything the server was sent.
+      throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${shown}`);
+    }
+    let dataset: LcaDataset;
+    try {
+      dataset = parseDataset(body);
+    } catch (err) {
+      throw new DatasetError(`lcadata.ch sent an invalid dataset for ${shown}: ${quote(messageWithCause(err))}`);
+    }
+    if (!matchesEdition(version, dataset.version)) {
+      throw new DatasetError(`asked lcadata.ch for '${version}', got '${quote(dataset.version)}'`);
+    }
+    return dataset;
+  }
+
   return {
     async load(signal) {
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      // Resolved per load, so a fetch installed after construction is used.
-      // No redirect is followed, so no request (or key) ever reaches a host other than the one asked.
-      let response: Response;
       try {
-        response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal, redirect: 'error' });
+        return await fetchDataset(signal);
       } catch (err) {
-        throw fetchError(err, url, shown, signal);
+        // Once the caller's signal fired, the rejection is its reason, whatever error raced it. An abort or
+        // timeout from elsewhere keeps its name, so callers can tell a cancel from a failure, but not a secret.
+        if (signal?.aborted) throw signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
+        if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+          // Its cause may quote the URL too: rebuilt without it when anything needed redacting.
+          const clean = redact(messageWithCause(err)) === messageWithCause(err);
+          throw clean ? err : new DOMException(redact(err.message), err.name);
+        }
+        // Everything else is redacted at this boundary (server diagnostics were also shortened where quoted):
+        // fetch's own errors quote the URL and headers, key and all.
+        if (err instanceof DatasetError) throw new DatasetError(redact(err.message), { status: err.status });
+        throw new DatasetError(`could not reach ${shown}: ${redact(messageWithCause(err))}`);
       }
-      if (!response.ok) {
-        // Release the connection; an unread body holds it in Node until GC.
-        cancelQuietly(response);
-        const { status } = response;
-        throw new DatasetError(
-          status === 404 ? `lcadata.ch has no KBOB edition '${version}' (404 for ${shown})` : `lcadata.ch answered ${status} for ${shown}`,
-          { status },
-        );
-      }
-      // Read, then parse: an abort keeps its own error, a dropped connection is reported with its cause.
-      let text: string;
-      try {
-        text = await readCapped(response, shown);
-      } catch (err) {
-        throw err instanceof DatasetError ? err : fetchError(err, url, shown, signal);
-      }
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch (err) {
-        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${shown}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      const dataset = parseDataset(body);
-      if (!matchesEdition(version, dataset.version)) {
-        throw new DatasetError(`asked lcadata.ch for '${version}', got '${dataset.version}'`);
-      }
-      return dataset;
     },
   };
 }

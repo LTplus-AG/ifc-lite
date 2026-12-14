@@ -52,6 +52,9 @@ describe('loadLcaDataset errors (#13621)', () => {
       `http://user:${SECRET}@remote.example/?token=${SECRET}`,
       `//user:${SECRET}@remote.example/?token=${SECRET}`,
       `https://user:${SECRET}@[bad/?token=${SECRET}`,
+      // URL parsing drops a leading space and inner tabs; the checks must see what fetch would.
+      ` http://user:${SECRET}@127.0.0.1:9/`,
+      `/\t/${SECRET}.example`,
       // Refused by fetch itself, which quotes the URL.
       `http://user:${SECRET}@127.0.0.1:9/`,
       `/relative?token=${SECRET}`,

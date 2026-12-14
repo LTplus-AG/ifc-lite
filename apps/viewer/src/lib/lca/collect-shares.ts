@@ -24,23 +24,31 @@ export interface LcaModelInput {
   view: MutablePropertyView | null;
 }
 
+type LcaSourceState = Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>;
+// Weakly keyed on all three fields, so a removed or replaced model is not kept alive by the cache.
+const NO_STORE = {};
+const cache = new WeakMap<LcaSourceState['models'], WeakMap<LcaSourceState['mutationViews'], WeakMap<object, LcaModelInput[]>>>();
+
 /**
  * Every loaded model with its edits. A legacy single-model load keeps its
  * view under its own alias, so look it up the way the mutation slice stores it.
  */
-type LcaSourceState = Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>;
-let cached: { models: LcaSourceState['models']; ifcDataStore: LcaSourceState['ifcDataStore']; mutationViews: LcaSourceState['mutationViews']; inputs: LcaModelInput[] } | null = null;
-
 export function lcaModelInputs(state: LcaSourceState): LcaModelInput[] {
   // The panel's selectors call this on every store update: recompute only when what it reads changed.
-  if (cached?.models === state.models && cached.ifcDataStore === state.ifcDataStore && cached.mutationViews === state.mutationViews) return cached.inputs;
+  let byViews = cache.get(state.models);
+  if (!byViews) cache.set(state.models, (byViews = new WeakMap()));
+  let byStore = byViews.get(state.mutationViews);
+  if (!byStore) byViews.set(state.mutationViews, (byStore = new WeakMap()));
+  const storeKey = state.ifcDataStore ?? NO_STORE;
+  const hit = byStore.get(storeKey);
+  if (hit) return hit;
   const inputs = getAllModelEntries(state).flatMap(([modelId, model]): LcaModelInput[] => (model.ifcDataStore ? [{
     modelId,
     store: model.ifcDataStore,
     idOffset: model.idOffset,
     view: isLegacySourceRef(state, modelId) ? getLegacySourceMutationView(state) : state.mutationViews.get(modelId) ?? null,
   }] : []));
-  cached = { models: state.models, ifcDataStore: state.ifcDataStore, mutationViews: state.mutationViews, inputs };
+  byStore.set(storeKey, inputs);
   return inputs;
 }
 

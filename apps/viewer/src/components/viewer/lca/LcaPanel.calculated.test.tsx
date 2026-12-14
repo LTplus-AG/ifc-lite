@@ -71,6 +71,22 @@ describe('LcaPanel with volumes (#13356)', () => {
     assert.doesNotMatch(rowOf(c, 'Beton')?.textContent ?? '', /what-if/);
   });
 
+  it('drops a superseded match that would land after the current one (Neon r2 on PR4)', async () => {
+    // Many names keep the first match busy past the second, which has one.
+    const names = ['Beton', 'Stahl', 'Glas', 'Kupfer', 'Zink', 'Aluminium', 'Ziegel', 'Kalksandstein', 'Gips', 'Holz', 'Mineralwolle', 'Steinwolle', 'Glaswolle', 'Polystyrol', 'Bitumen', 'Kies', 'Sand', 'Mörtel', 'Putz', 'Lehm', 'Linoleum', 'Parkett'];
+    const many: ReadElementVolumes = (_store, entityId) => ({
+      entityId, elementVolume: 1, complete: true,
+      associations: [{ unresolved: false, shares: [{ materialName: entityId === 200 ? 'Brettschichtholz' : names[entityId - 100], volume: 1 }] }],
+    });
+    useViewerStore.setState({ ...fixtureModels(fixtureModel('a', { entities: names.map((_, i) => ({ expressId: 100 + i, type: 'IfcWall' })) })), mutationViews: new Map() });
+    const c = render(<LcaPanel readVolumes={many} />);
+    act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('b', { entities: [{ expressId: 200, type: 'IfcWall' }] })) }));
+    await waitFor(() => !!rowOf(c, 'Brettschichtholz') && impactOf(rowOf(c, 'Brettschichtholz')!) !== null, 'the glulam row priced');
+    // Give the first match time to land: it must not take the row's match away.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    assert.notEqual(impactOf(rowOf(c, 'Brettschichtholz')!), null);
+  });
+
   it('opens and closes the what-if editor from the row', async () => {
     const c = mount();
     await waitFor(() => !!rowOf(c, 'Beton'), 'a concrete row');
@@ -82,9 +98,9 @@ describe('LcaPanel with volumes (#13356)', () => {
 
   it('switches the indicator and draws a legend from the thresholds', async () => {
     const c = mount();
-    await waitFor(() => /kg CO2-eq$/.test(total(c)), 'a GWP total');
+    await waitFor(() => total(c).endsWith('kg CO2-eq'), 'a GWP total');
     click(c.querySelector('input[type="radio"][value="ubp21"]')!);
-    await waitFor(() => / UBP$/.test(total(c)), 'a UBP total');
+    await waitFor(() => total(c).endsWith(' UBP'), 'a UBP total');
     click(c.querySelector('[data-panel-action="lca-colour"]')!);
     await waitFor(() => c.querySelector('ul[aria-label="Colour by impact"]') !== null, 'the legend');
     const legend = c.querySelector('ul[aria-label="Colour by impact"]')?.textContent ?? '';

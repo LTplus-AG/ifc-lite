@@ -68,6 +68,16 @@ describe('collectShares (#13356)', () => {
     assert.deepEqual(collectShares([input(a, view)], 1, beton).map((s) => [s.elementId, s.ifcType]), [[11, 'IfcSlab']]);
   });
 
+  it('reads a live retype through the view (Neon r2 on PR4)', () => {
+    const a = fixtureModel('a', { entities });
+    assert.ok(a.ifcDataStore);
+    // The retype pass reads the source record's class by id, which the fixture does not index.
+    Object.assign(a.ifcDataStore.entityIndex, { byId: new Map(entities.map((e) => [e.expressId, { type: e.type.toUpperCase() }])) });
+    const view = liveView(a, 'a');
+    view.setEntityType(10, 'IfcColumn', null, 'IfcWall', true);
+    assert.deepEqual(collectShares([input(a, view)], 1, beton).map((s) => [s.elementId, s.ifcType]), [[10, 'IfcColumn'], [11, 'IfcSlab']]);
+  });
+
   it('pairs a legacy single-model load with the view the mutation slice keeps for it (Neon r1 on PR4)', () => {
     const a = fixtureModel('a', { entities });
     assert.ok(a.ifcDataStore);

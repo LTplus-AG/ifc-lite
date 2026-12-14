@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
+import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
 import { expandSynonyms, nameNegations } from '../src/normalize.js';
@@ -293,6 +293,23 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
 describe('lexical matcher benchmark', () => {
   it('labels the bundled edition', () => {
     expect(bench.dataset).toBe(kbob.version);
+  });
+
+  it('stops the other workers and aborts in-flight matches on the first failure (Neon r1, #13356)', async () => {
+    let calls = 0;
+    const signals: AbortSignal[] = [];
+    const failing: Matcher = {
+      match: (_query, _dataset, _topK, signal) => {
+        const call = calls++;
+        if (signal) signals.push(signal);
+        return new Promise((resolve, reject) => setTimeout(() => (call === 0 ? reject(new Error('provider down')) : resolve([])), call === 0 ? 5 : 10));
+      },
+    };
+    await expect(scoreBenchmark(failing, kbob, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(calls).toBe(4);
+    expect(signals).toHaveLength(4);
+    expect(signals.every((s) => s.aborted)).toBe(true);
   });
 
   it('scores with at least one worker and at most one per case (#13356)', async () => {

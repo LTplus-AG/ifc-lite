@@ -24,6 +24,12 @@ const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), '
 const kbob = parseDataset(read('../datasets/kbob-2009-1-2022-v9.0.json'));
 const bench = read('../test/fixtures/match-benchmark.json');
 
+const unknown = process.argv.slice(2).filter((arg) => arg !== '--model');
+if (unknown.length > 0) {
+  console.error(`unknown argument ${unknown.join(' ')}; usage: node scripts/bench-matcher.mjs [--model]`);
+  process.exit(1);
+}
+
 function matcherFromArgs() {
   if (!process.argv.includes('--model')) return { label: 'lexical', matcher: lexicalMatcher };
   const config = flowAiConfig(process.env);

@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Retrieve and rerank: a {@link Matcher} that shortlists KBOB entries with a
- * the lexical matcher and lets a language model rank the
- * shortlist by physical plausibility for the element type. Ported from the
+ * Retrieve and rerank: a {@link Matcher} that shortlists KBOB entries with
+ * the lexical matcher and lets a language model rank the shortlist by
+ * physical plausibility for the element type. Ported from the
  * llm-lca-material-match hybrid engine.
  *
  * Every model failure throws {@link ModelMatchError}. Falling back to the
@@ -55,7 +55,7 @@ const SYSTEM = [
 ].join(' ');
 
 // Receipts keep only [A-Za-z0-9._-]; bump it with SYSTEM, OUTPUT_SCHEMA or the prompt layout.
-const PROMPT_VERSION = 'lca-rerank.v2';
+const PROMPT_VERSION = 'lca-rerank.v3';
 
 const OUTPUT_SCHEMA = {
   name: 'kbob_ranking',
@@ -143,14 +143,17 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
   return {
     async match(query, dataset, topK, signal) {
       if (!Number.isInteger(topK) || topK < 0) throw new RangeError(`topK must be an integer >= 0, got ${topK}`);
+      // A cancelled caller hears so, also where no request would be sent.
+      signal?.throwIfAborted();
       // A paid request whose answer would be sliced away.
       if (topK === 0) return [];
       const limit = Math.min(topK, SHORTLIST);
       const candidates = shortlistFor(query, dataset);
       if (candidates.length === 0) return [];
       const prompt = [
-        `Authored material name: ${query.name}`,
-        `IFC element type: ${query.ifcType ?? 'unknown'}`,
+        // Quoted, so a name cannot add lines that read as instructions or entries.
+        `Authored material name: ${JSON.stringify(query.name)}`,
+        `IFC element type: ${query.ifcType === undefined ? 'unknown' : JSON.stringify(query.ifcType)}`,
         '',
         'KBOB entries:',
         ...candidates.map((m, i) => `${i + 1}. ${describe(m)}`),
@@ -186,7 +189,8 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
         case 'truncated':
           throw new ModelMatchError('truncated', query.name, `output stopped at the ceiling (${outcome.finishReason})`);
         case 'timeout':
-          throw new ModelMatchError('timeout', query.name, `no answer within ${timeoutMs} ms`);
+          // The effective timer: @ifc-lite/ai clamps an out-of-range timeoutMs.
+          throw new ModelMatchError('timeout', query.name, `no answer within ${outcome.receipt.provenance?.timeoutMs ?? timeoutMs} ms`);
         case 'error':
           throw new ModelMatchError('error', query.name, outcome.message);
         case 'refused':

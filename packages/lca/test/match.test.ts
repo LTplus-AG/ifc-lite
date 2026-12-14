@@ -246,6 +246,8 @@ describe('lexicalMatch', () => {
     expect(wall?.('01.002')).toBe(true);
     expect(hintedGroups('IfcStairFlight')?.('01.002')).toBe(hintedGroups('IfcStair')?.('01.002'));
     expect(hintedGroups('constructor')).toBeUndefined();
+    // A group is a code prefix up to its dot: `06.` holds 06.001, not 060.001.
+    expect(hintedGroups('IfcRailing')?.('060.001')).toBe(false);
   });
 
   it('rejects a negative or fractional topK (#13361 review)', async () => {

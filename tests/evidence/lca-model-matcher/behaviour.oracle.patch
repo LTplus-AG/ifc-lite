@@ -1,0 +1,11 @@
+--- a/packages/lca/src/model-matcher.ts
++++ b/packages/lca/src/model-matcher.ts
+@@ -107,7 +107,7 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
+   // The retrieved entries first, so an off-hint hit below the threshold is
+   // kept; then what the name's negations leave in the element type's groups,
+   // or in the whole edition.
+-  const left = admissible('', dataset);
++  const left = admissible(query.name, dataset);
+   const inHinted = hintedGroups(query.ifcType);
+   // A hint the negations emptied stays empty, not the whole edition; a
+   // dataset with nothing under the hinted groups widens to all it has.

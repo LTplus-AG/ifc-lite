@@ -782,6 +782,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.deepEqual(Array.from(side.voidVals), [7000]);
     assert.deepEqual(Array.from(side.styleVals), [8000]);
     assert.deepEqual(Array.from(side.matVals), [9000]);
+    assert.deepEqual(Array.from(side.typeKeys), [4200]);
+    assert.deepEqual(Array.from(side.typeVals), [6000]);
     const cached = ctrl.readCachedTile(1);
     assert.equal(new TextDecoder().decode(cached!), 'TILE-PAYLOAD-1');
 

@@ -165,7 +165,7 @@ export class EntityBlockIndex {
   }
 
   /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
-  findSpansForId(expressId: number): EntityBlockSpan[] {
+  findSpansForId(expressId: number, probes?: { remaining: number }): EntityBlockSpan[] {
     if (this.len === 0) return [];
     const uid = expressId >>> 0;
     // Upper bound: last block with minIds[i] <= uid.
@@ -184,6 +184,9 @@ export class EntityBlockIndex {
     }
     const out: EntityBlockSpan[] = [];
     for (let i = right; i >= 0 && this.prefixMaxIds[i]! >= uid; i--) {
+      // A broad overlapping range can cover almost the entire index. Charge
+      // candidates, including misses, to the requesting tile before allocating.
+      if (probes && --probes.remaining < 0) throw new RangeError('IFC block lookup budget exceeded');
       if (uid >= this.minIds[i]! && uid <= this.maxIds[i]!) {
         out.push({ start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! });
       }

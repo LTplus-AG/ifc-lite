@@ -53,7 +53,8 @@ async function startScan(cleanupError?: Error) {
     scout: {
       schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
       blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
-      voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+      voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty, matKeys: empty, matVals: empty,
+      typeKeys: empty, typeVals: empty,
       window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
     },
     takeWindow0Blob: () => new ArrayBuffer(1),

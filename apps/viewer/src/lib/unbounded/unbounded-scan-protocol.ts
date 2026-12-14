@@ -26,6 +26,10 @@ export interface ScoutResult extends ScanFrame {
   voidVals: Uint32Array;
   styleKeys: Uint32Array;
   styleVals: Uint32Array;
+  matKeys: Uint32Array;
+  matVals: Uint32Array;
+  typeKeys: Uint32Array;
+  typeVals: Uint32Array;
   window0BoundsMin: Point;
   window0BoundsMax: Point;
 }

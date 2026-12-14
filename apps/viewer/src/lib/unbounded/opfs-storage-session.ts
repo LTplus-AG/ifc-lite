@@ -334,15 +334,20 @@ export class OpfsStorageController {
     voidKeys: Uint32Array; voidVals: Uint32Array;
     styleKeys: Uint32Array; styleVals: Uint32Array;
     matKeys: Uint32Array; matVals: Uint32Array;
+    typeKeys: Uint32Array; typeVals: Uint32Array;
   } {
     const s = this.requireReadySession();
-    const voids = s.voids.lookupSortedKeys(sortedIds);
-    const styles = s.styles.lookupSortedKeys(sortedIds);
-    const mats = s.materials.lookupSortedKeys(sortedIds);
+    // Bound each reply while reading the table, before allocating transferable arrays.
+    const maxPairs = 65_536;
+    const voids = s.voids.lookupSortedKeys(sortedIds, maxPairs);
+    const styles = s.styles.lookupSortedKeys(sortedIds, maxPairs);
+    const types = s.types.lookupSortedKeys(sortedIds, maxPairs);
+    const mats = s.materials.lookupSortedKeys(sortedIds, maxPairs);
     return {
       voidKeys: voids.keys, voidVals: voids.vals,
       styleKeys: styles.keys, styleVals: styles.vals,
       matKeys: mats.keys, matVals: mats.vals,
+      typeKeys: types.keys, typeVals: types.vals,
     };
   }
 

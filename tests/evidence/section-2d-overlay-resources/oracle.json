@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Witnesses lazy GPU resource initialization, dynamic-offset clip stride alignment, lazy centreline depth policy, and single-owner dispose/rebuild epoch hygiene in section-2d-overlay-resources.ts.",
+  "key": "packages/renderer/src/section-2d-overlay-resources.ts",
+  "mutation": "tests/evidence/section-2d-overlay-resources/preserve-clip-stride-alignment.oracle.patch",
+  "test": "packages/renderer/src/section-2d-overlay-resources.test.ts"
+}

@@ -1015,12 +1015,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Until a create-ifc-lite that skips prereleases is `latest` (RELEASE.md,
-      # "Held back for now"). `count` is what is left: `changeset version`
-      # fails on zero changesets, so none left skips the rest.
+      # "Held back for now"; scripts/lib/nightly-hold.mjs). `count` is what is
+      # left: `changeset version` fails on zero changesets, so none left skips
+      # the rest. held.json names the held packages that lost an entry, whose
+      # dependents `vet` then leaves out.
       - name: Hold back what stable scaffolds pin
         id: prune
         if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
-        run: node scripts/release-nightly.mjs prune
+        run: node scripts/release-nightly.mjs prune --out "${RUNNER_TEMP}/nightly/held.json"
 
       # No GITHUB_TOKEN here on purpose: the changelog's GitHub enrichment
       # then falls back to the plain summary (.changeset/changelog-resilient.cjs)
@@ -1033,8 +1035,8 @@ jobs:
         run: |
           pnpm changeset version --snapshot nightly
           pnpm changeset publish-plan --output "${RUNNER_TEMP}/nightly/plan.json"
-          node scripts/release-nightly.mjs vet \
-            --plan "${RUNNER_TEMP}/nightly/plan.json" --out "${RUNNER_TEMP}/nightly/vetted.json" --sha "${SHA}"
+          node scripts/release-nightly.mjs vet --plan "${RUNNER_TEMP}/nightly/plan.json" \
+            --held "${RUNNER_TEMP}/nightly/held.json" --out "${RUNNER_TEMP}/nightly/vetted.json" --sha "${SHA}"
 
       - name: Setup WASM build toolchain
         if: steps.vet.outputs.publish == 'true'
@@ -1076,9 +1078,18 @@ jobs:
           done
           grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
 
+      # An allowlisted package (lib/nightly-hold.mjs NIGHTLY_ALLOW) ships
+      # although it depends on held packages, so it must work with their npm
+      # versions: packed, installed outside the repo from npm, and smoke
+      # tested. A failure leaves it out of vetted.json. Runs on dry runs too.
+      - name: Verify allowlisted packages against npm
+        id: allow
+        if: steps.vet.outputs.publish == 'true'
+        run: node scripts/release-nightly.mjs verify --plan "${RUNNER_TEMP}/nightly/vetted.json" --dir "${RUNNER_TEMP}/nightly/verify"
+
       # Exactly the vetted plan is packed and then published.
       - name: Pack
-        if: steps.vet.outputs.publish == 'true'
+        if: steps.allow.outputs.publish == 'true'
         env:
           DRY_RUN: ${{ inputs.dry_run == true }}
         run: |
@@ -1089,14 +1100,14 @@ jobs:
       # publishing; that narrows the window to the publish step itself.
       - name: Is this commit still main's green tip
         id: recheck
-        if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true
+        if: steps.allow.outputs.publish == 'true' && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: node scripts/release-nightly.mjs target --recheck
 
       - name: Publish to the nightly dist-tag
-        if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha
+        if: steps.allow.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha
         env:
           NPM_CONFIG_PROVENANCE: 'true'
         run: pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag

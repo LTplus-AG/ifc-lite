@@ -15,7 +15,7 @@
  * release.yml in the `release-publish` environment because npm trusted
  * publishing matches on exactly that workflow file and environment.
  *
- * The workflow orders the steps; this script makes the three decisions:
+ * The workflow orders the steps; this script makes the decisions:
  *
  *   target   Whether this run's commit ships: main's tip, with a green gate
  *            on main's own CI (see `mainGateVerdict`), because npm provenance
@@ -24,33 +24,36 @@
  *            deploy-nightly.yml, only proves something is green: none fails.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
- *   prune    Removes, on the runner only, the changeset entries that would
- *            give a SCAFFOLD_PINNED package a nightly (see `heldBack`);
- *            a changeset left empty is deleted.
+ *   prune    Strips, on the runner only, the held changeset entries
+ *            (lib/nightly-hold.mjs) and records which held packages lost one.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
  *            after `changeset version --snapshot nightly`, drops what cannot
  *            ship as a nightly (see `vetPlan`) and writes the rest retagged
  *            to `nightly`. Skips when every planned package's current
  *            `nightly` tag already names this commit (a re-run, or no green
  *            commit since the last nightly).
+ *   verify   Packs each allowlisted package and runs its smoke test against
+ *            npm's published dependencies; a failure leaves it out.
  *
  *   node scripts/release-nightly.mjs target [--recheck]
  *   node scripts/release-nightly.mjs pending
- *   node scripts/release-nightly.mjs prune
- *   node scripts/release-nightly.mjs vet --plan <publish-plan.json> --out <vetted.json> --sha <commit>
+ *   node scripts/release-nightly.mjs prune --out <held.json>
+ *   node scripts/release-nightly.mjs vet --plan <publish-plan.json> --held <held.json> --out <vetted.json> --sha <commit>
+ *   node scripts/release-nightly.mjs verify --plan <vetted.json> --dir <scratch dir outside the repo>
  *
  * Results go to $GITHUB_OUTPUT (`sha`, `count`, `publish`) and a line to
  * $GITHUB_STEP_SUMMARY. Inputs for `target`: REPO, GH_TOKEN.
  */
 
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { NIGHTLY_ALLOW, heldBack, pruneChangesets, staleReason, verifyAllowed } from './lib/nightly-hold.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
 
 /** The repo's composite verdict on a push to main; deploy-nightly.yml gates on the same check. */
@@ -69,17 +72,22 @@ export const CI_WORKFLOW = 'test.yml';
  * `absent`: no such run (yet, or ever for the inner commits of a multi-commit
  * push). A run still going, a re-run included, gives its status. A finished
  * run with no gate job gives its conclusion, or `no-gate` if that is green
- * (the gate was renamed), so it warns rather than reads as pending.
- * @param {{id: number, check_suite_id: number, status: string, conclusion: string|null, created_at: string}[]} runs
+ * (the gate was renamed), so it warns rather than reads as pending. The run
+ * is read again after the gate: a re-run started since the listing makes the
+ * gate just read stale, so it counts as that re-run's status, never green.
+ * @param {{id: number, check_suite_id: number, run_attempt: number, status: string, conclusion: string|null, created_at: string}[]} runs
  * @param {(run: {check_suite_id: number}) => {status: string, conclusion: string|null}|null} gateJobOf
+ * @param {(run: {id: number}) => {status: string, run_attempt: number}} runNow
  */
-export function mainGateVerdict(runs, gateJobOf) {
+export function mainGateVerdict(runs, gateJobOf, runNow) {
   const last = [...runs]
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
     .at(-1);
   if (!last) return 'absent';
   if (last.status !== 'completed') return last.status;
   const job = gateJobOf(last);
+  const now = runNow(last);
+  if (now.status !== 'completed' || now.run_attempt !== last.run_attempt) return now.status === 'completed' ? 'pending' : now.status;
   if (job) return job.conclusion || job.status;
   return last.conclusion && last.conclusion !== 'success' ? last.conclusion : 'no-gate';
 }
@@ -120,37 +128,12 @@ export function isNightlyOf(version, sha) {
   return m !== null && m[1] === commitSuffix(sha);
 }
 
-/**
- * What create-ifc-lite <= 1.16.2 pins into a scaffold: the newest entry of
- * npm's `versions` list, prereleases included, so a nightly would reach
- * stable users. REMOVE once a newer create-ifc-lite (which skips
- * prereleases) is `latest`; keep server-bin's own NIGHTLY_EXCLUDED entry.
- */
-export const SCAFFOLD_PINNED = ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client'];
-
 /** Packages a nightly cannot serve, and why. */
 export const NIGHTLY_EXCLUDED = new Map([
   // Its install downloads the binary from the `server-v<own version>` GitHub
   // release, which only the stable release creates (packages/server-bin/src/binary.ts).
   ['@ifc-lite/server-bin', 'its binary comes from the server-v<version> GitHub release, which only the stable release creates'],
 ]);
-
-/**
- * What a nightly must not bump: SCAFFOLD_PINNED and all they depend on. Any
- * bump cascades to dependents (`updateInternalDependencies`), so only a
- * changeset naming none of these cannot reach them.
- * @param {(name: string) => string[]} depsOf
- */
-export function heldBack(depsOf) {
-  const held = new Set();
-  for (const queue = [...SCAFFOLD_PINNED]; queue.length > 0; ) {
-    const name = queue.pop();
-    if (held.has(name)) continue;
-    held.add(name);
-    queue.push(...depsOf(name));
-  }
-  return held;
-}
 
 /** Any nightly snapshot version, of any commit. */
 const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
@@ -168,16 +151,17 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  *   - a package not on npm at all: a nightly must never be its first version
  *     (npm would point `latest` at it), and trusted publishing cannot create
  *     a package anyway (E404 on PUT). Its first version is published by hand;
- *   - a package in NIGHTLY_EXCLUDED or held back (see `heldBack`).
+ *   - a package in NIGHTLY_EXCLUDED, held back, or built against a held
+ *     package's unreleased source (lib/nightly-hold.mjs, `stale`).
  * REFUSED, failing the run: a private package, a git-tag entry, or a nightly
  * of another commit. None can happen unless something upstream broke.
  *
  * @param {{ plan: {kind: string, name: string, version: string, tag?: string}[][], sha: string,
  *   privateNames: Set<string>, tagsOf: (name: string) => Record<string, string>|null,
- *   depsOf: (name: string) => string[] }} input
+ *   depsOf: (name: string) => string[], stale?: Set<string> }} input
  * @returns {{ plan: object[][], releases: object[], dropped: string[], problems: string[] }}
  */
-export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
+export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new Set() }) {
   const held = heldBack(depsOf);
   const problems = [];
   const why = new Map();
@@ -189,25 +173,27 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
     else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
     else if (NIGHTLY_EXCLUDED.has(entry.name)) why.set(entry.name, `${id}: ${NIGHTLY_EXCLUDED.get(entry.name)}`);
     else if (held.has(entry.name)) why.set(entry.name, `${id}: held back while create-ifc-lite 1.16.2 pins it or a package depending on it (SCAFFOLD_PINNED)`);
+    else if (staleReason(entry.name, depsOf, stale)) why.set(entry.name, `${id}: ${staleReason(entry.name, depsOf, stale)}`);
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
   }
-  // Dependents of a dropped package, until nothing changes (the plan is small).
+  const kept = dropFromPlan(plan, why, depsOf).map((chunk) => chunk.map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)));
+  return { plan: kept, releases: kept.flat().filter((e) => e.kind === 'publish'), dropped: [...why.values()], problems };
+}
+
+/** `plan` without the packages `why` names and, added to `why`, every planned package depending on one. */
+export function dropFromPlan(plan, why, depsOf) {
   for (let grew = true; grew; ) {
     grew = false;
-    for (const entry of entries) {
-      if (why.has(entry.name)) continue;
-      const dep = depsOf(entry.name).find((d) => why.has(d));
+    for (const entry of plan.flat()) {
+      const dep = why.has(entry.name) ? null : depsOf(entry.name).find((d) => why.has(d));
       if (dep) {
         why.set(entry.name, `${entry.name}@${entry.version}: depends on ${dep}, which is not published`);
         grew = true;
       }
     }
   }
-  const kept = plan
-    .map((chunk) => chunk.filter((e) => !why.has(e.name)).map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)))
-    .filter((chunk) => chunk.length > 0);
-  return { plan: kept, releases: kept.flat().filter((e) => e.kind === 'publish'), dropped: [...why.values()], problems };
+  return plan.map((chunk) => chunk.filter((e) => !why.has(e.name))).filter((chunk) => chunk.length > 0);
 }
 
 /**
@@ -221,9 +207,9 @@ export function alreadyPublished({ releases, sha, nightlyOf }) {
 
 // ------------------------------------------------------------------ the CLI
 
-/** Internal (workspace) dependencies of each package, from the manifests. */
+/** Each workspace manifest (with its `dir`), and each package's workspace dependencies. */
 function manifestsOf(cwd) {
-  const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, m.json]));
+  const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, { ...m.json, dir: join(cwd, dirname(m.path)) }]));
   const depsOf = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(manifests.get(name)?.[k] ?? {})).filter((d) => manifests.has(d));
   return { manifests, depsOf };
 }
@@ -247,10 +233,10 @@ export function readTarget(env, api = ghApiWithRetry) {
   const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
-    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, check_suite_id, status, conclusion, created_at}]}']);
+    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, check_suite_id, run_attempt, status, conclusion, created_at}]}']);
     // A partial read cannot prove "green", and it must not read as "absent" either.
     if (page.total > page.runs.length) throw new Error(`more ${CI_WORKFLOW} push runs on ${sha.slice(0, 9)} than one page returned`);
-    return mainGateVerdict(page.runs, gateJobOf);
+    return mainGateVerdict(page.runs, gateJobOf, (r) => ghJson([`repos/${repo}/actions/runs/${r.id}`, '--jq', '{status, run_attempt}']));
   };
   // The run's check suite holds its jobs' check runs: one small read for the gate.
   const gateJobOf = (r) => ghJson([`repos/${repo}/check-suites/${r.check_suite_id}/check-runs`, '--method', 'GET', '-f', `check_name=${CI_GATE}`, '-f', 'filter=latest', '--jq', '[.check_runs[] | {status, conclusion}]']).at(-1) ?? null;
@@ -258,6 +244,7 @@ export function readTarget(env, api = ghApiWithRetry) {
 }
 
 const countPending = (cwd) => pendingChangesets(cwd).length;
+const execQuiet = (cmd, args, { cwd }) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600_000 });
 
 /** A package's npm dist-tags, or null when npm has no such package. */
 async function npmDistTags(name) {
@@ -291,10 +278,11 @@ function argValue(argv, flag) {
 
 /**
  * @param {string[]} argv
- * @param {{ env?: Record<string, string|undefined>, cwd?: string, target?: typeof readTarget, pending?: typeof countPending, distTags?: typeof npmDistTags }} [deps]
+ * @param {{ env?: Record<string, string|undefined>, cwd?: string, target?: typeof readTarget, pending?: typeof countPending,
+ *   distTags?: typeof npmDistTags, verify?: typeof verifyAllowed, exec?: typeof execQuiet }} [deps]
  * @returns {Promise<{ code: number, outputs: Record<string, string>, line: string }>}
  */
-export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, distTags = npmDistTags } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, distTags = npmDistTags, verify = verifyAllowed, exec = execQuiet } = {}) {
   const mode = argv[0];
   const outputs = {};
   let line;
@@ -339,22 +327,20 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
   } else if (mode === 'prune') {
     // Loaded here: `target` and `pending` run before `pnpm install`.
     const { default: parseChangeset } = await import('@changesets/parse');
-    const held = heldBack(manifestsOf(cwd).depsOf);
     const files = pendingChangesets(cwd);
-    let kept = 0;
-    for (const file of files) {
-      const path = join(cwd, '.changeset', file);
-      const { releases, summary } = parseChangeset(readFileSync(path, 'utf8'));
-      const rest = releases.filter((r) => !held.has(r.name));
-      if (rest.length > 0) kept++;
-      if (rest.length === releases.length) continue;
-      // Only the held entries go: the others in a mixed changeset still ship.
-      if (rest.length === 0) rmSync(path);
-      else writeFileSync(path, `---\n${rest.map((r) => `${JSON.stringify(r.name)}: ${r.type}`).join('\n')}\n---\n\n${summary}\n`);
-      console.log(`  ${file}: held back ${releases.filter((r) => held.has(r.name)).map((r) => r.name).join(', ')}${rest.length ? '' : ' (removed)'}`);
+    const parsed = files.map((file) => ({ file, ...parseChangeset(readFileSync(join(cwd, '.changeset', file), 'utf8')) }));
+    const { kept, edits, stale } = pruneChangesets(parsed, heldBack(manifestsOf(cwd).depsOf));
+    for (const e of edits) {
+      const path = join(cwd, '.changeset', e.file);
+      if (e.content === null) rmSync(path);
+      else writeFileSync(path, e.content);
+      console.log(`  ${e.file}: held back ${e.held.join(', ')}${e.content === null ? ' (removed)' : ''}`);
     }
+    const out = argValue(argv, '--out');
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${JSON.stringify({ stale }, null, 2)}\n`);
     outputs.count = String(kept);
-    line = `nightly: ${kept} of ${files.length} changeset(s) left after holding back what create-ifc-lite 1.16.2 pins`;
+    line = `nightly: ${kept} of ${files.length} changeset(s) left after holding back what create-ifc-lite 1.16.2 pins; ${stale.length} held package(s) are ahead of npm`;
   } else if (mode === 'vet') {
     const sha = argValue(argv, '--sha');
     const out = argValue(argv, '--out');
@@ -363,7 +349,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const { manifests, depsOf } = manifestsOf(cwd);
     const privateNames = new Set([...manifests.values()].filter((m) => m.private === true).map((m) => m.name));
     const tags = await readDistTags(file.plan.flat().filter((e) => e.kind === 'publish').map((e) => e.name), distTags);
-    const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf });
+    const stale = new Set(JSON.parse(readFileSync(argValue(argv, '--held'), 'utf8')).stale);
+    const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf, stale });
     for (const d of dropped) console.log(`::warning title=Left out of the nightly::${d}`);
     const list = releases.map((r) => `${r.name}@${r.version} (${r.tag})`);
     for (const l of list) console.log(`  ${l}`);
@@ -383,8 +370,20 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       outputs.publish = 'true';
       line = `nightly: ${releases.length} package(s) to publish to "${NIGHTLY_TAG}" from ${sha.slice(0, 9)}\n\n\`\`\`\n${list.join('\n')}\n\`\`\``;
     }
+  } else if (mode === 'verify') {
+    const planPath = argValue(argv, '--plan');
+    const { plan } = JSON.parse(readFileSync(planPath, 'utf8'));
+    const { manifests, depsOf } = manifestsOf(cwd);
+    const names = plan.flat().map((e) => e.name).filter((n) => NIGHTLY_ALLOW.has(n));
+    const failed = verify({ names, dirOf: (n) => manifests.get(n).dir, root: cwd, workDir: argValue(argv, '--dir'), exec });
+    const why = new Map([...failed].map(([n, error]) => [n, `${n}: its smoke test failed against npm's published dependencies (${error})`]));
+    const kept = dropFromPlan(plan, why, depsOf);
+    for (const d of why.values()) console.log(`::warning title=Left out of the nightly::${d}`);
+    writeFileSync(planPath, `${JSON.stringify({ version: 1, plan: kept }, null, 2)}\n`);
+    outputs.publish = String(kept.length > 0);
+    line = `nightly: ${names.length - failed.size} of ${names.length} allowlisted package(s) passed their smoke test; ${kept.flat().length} package(s) to publish`;
   } else {
-    throw new Error('usage: release-nightly.mjs target [--recheck] | pending | prune | vet --plan <file> --out <file> --sha <commit>');
+    throw new Error('usage: release-nightly.mjs target [--recheck] | pending | prune | vet | verify (see the header)');
   }
   console.log(line);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, Object.entries(outputs).map(([k, v]) => `${k}=${v}\n`).join(''));

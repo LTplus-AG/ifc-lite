@@ -12,9 +12,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
@@ -22,8 +23,6 @@ import {
   CI_GATE,
   alreadyPublished,
   isNightlyOf,
-  SCAFFOLD_PINNED,
-  heldBack,
   mainGateVerdict,
   readTarget,
   pickGreenCommit,
@@ -32,6 +31,8 @@ import {
 } from './release-nightly.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// The script under test, named from this file so no literal source path appears here.
+const SCRIPT = join('scripts', basename(fileURLToPath(import.meta.url)).replace('.test', ''));
 const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
 
 const TMP = mkdtempSync(join(tmpdir(), 'release-nightly-'));
@@ -43,32 +44,39 @@ const nightly = (v, sha = SHA) => `${v}-nightly-20261214135630.g${sha.slice(0, 7
 const entry = (name, version, extra = {}) => ({ kind: 'publish', name, version, access: 'public', tag: 'latest', ...extra });
 
 // One of main's test.yml push runs, as readTarget's query returns it.
-const ciRun = (id, conclusion, extra = {}) => ({ id, check_suite_id: id, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
+const ciRun = (id, conclusion, extra = {}) => ({ id, check_suite_id: id, run_attempt: 1, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
+// The run read again after the gate: unchanged unless a test says otherwise.
+const same = (r) => ({ status: r.status, run_attempt: r.run_attempt });
 const gateJobs = (byRun) => ({ id }) => (id in byRun ? { status: 'completed', conclusion: byRun[id] } : null);
 
 test('mainGateVerdict: the latest main run decides, by its gate job; a run in progress is not green', () => {
-  assert.equal(mainGateVerdict([], gateJobs({})), 'absent');
-  assert.equal(mainGateVerdict([ciRun(1, 'failure'), ciRun(2, 'success')], gateJobs({ 1: 'failure', 2: 'success' })), 'success');
-  assert.equal(mainGateVerdict([ciRun(2, 'failure'), ciRun(1, 'success')], gateJobs({ 1: 'success', 2: 'failure' })), 'failure');
+  assert.equal(mainGateVerdict([], gateJobs({}), same), 'absent');
+  assert.equal(mainGateVerdict([ciRun(1, 'failure'), ciRun(2, 'success')], gateJobs({ 1: 'failure', 2: 'success' }), same), 'success');
+  assert.equal(mainGateVerdict([ciRun(2, 'failure'), ciRun(1, 'success')], gateJobs({ 1: 'success', 2: 'failure' }), same), 'failure');
   // A re-run of a green run is in progress again.
-  assert.equal(mainGateVerdict([ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' })), 'in_progress');
+  assert.equal(mainGateVerdict([ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' }), same), 'in_progress');
   // The run decides only through its gate job: a green run whose gate was skipped is not green.
-  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'skipped' })), 'skipped');
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'skipped' }), same), 'skipped');
   // A finished run that never created its gate job (startup failure, cancel) is settled, not pending.
-  assert.equal(mainGateVerdict([ciRun(1, 'startup_failure')], gateJobs({})), 'startup_failure');
-  assert.equal(mainGateVerdict([ciRun(1, 'cancelled')], gateJobs({})), 'cancelled');
+  assert.equal(mainGateVerdict([ciRun(1, 'startup_failure')], gateJobs({}), same), 'startup_failure');
+  assert.equal(mainGateVerdict([ciRun(1, 'cancelled')], gateJobs({}), same), 'cancelled');
   // A green run with no gate job: the gate was renamed or removed, never green.
-  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({})), 'no-gate');
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({}), same), 'no-gate');
+  // A re-run that started after the listing: the gate just read may be the old attempt's.
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'success' }), () => ({ status: 'queued', run_attempt: 2 })), 'queued');
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'success' }), () => ({ status: 'completed', run_attempt: 2 })), 'pending');
 });
 
 /**
  * A fake `gh api` serving only the endpoints readTarget should call, the way
  * GitHub does: the run listing honours its query filters, and a check suite's
- * check runs are filtered by `check_name` and default to the latest one. Any other endpoint (the commit-wide
- * check runs, say) throws. Each `runs` entry is a test.yml run whose check
- * suite holds the gate's check runs, oldest first.
+ * check runs are filtered by `check_name` and default to the latest one, and
+ * a run reads back its status and attempt. Any other endpoint (the
+ * commit-wide check runs, say) throws. Each `runs` entry is a test.yml run
+ * whose check suite holds the gate's check runs, oldest first; `onGateRead`
+ * can change a run while its gate is being read.
  */
-function fakeGitHub({ main, runs }) {
+function fakeGitHub({ main, runs, onGateRead = () => {} }) {
   return (args) => {
     const url = new URL(args[0], 'https://api.github.test/');
     const q = (k) => url.searchParams.get(k);
@@ -77,10 +85,16 @@ function fakeGitHub({ main, runs }) {
     }
     if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
       const hit = runs.filter((r) => (q('head_sha') ?? r.sha) === r.sha && (q('event') ?? r.event) === r.event && (q('branch') ?? r.branch) === r.branch);
-      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.suite, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
+      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at })) });
+    }
+    const runId = /^\/repos\/o\/r\/actions\/runs\/(\d+)$/.exec(url.pathname)?.[1];
+    if (runId) {
+      const r = runs.find((x) => x.id === Number(runId));
+      return JSON.stringify({ status: r.status, run_attempt: r.attempt });
     }
     const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
     const checkName = args[args.indexOf(`check_name=${CI_GATE}`)] ? CI_GATE : null;
+    if (suite) onGateRead(runs.find((r) => r.suite === Number(suite)));
     if (suite) return JSON.stringify((runs.find((r) => r.suite === Number(suite))?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
@@ -88,7 +102,7 @@ function fakeGitHub({ main, runs }) {
 
 const gate = (conclusion) => [{ name: CI_GATE, status: 'completed', conclusion }];
 // A run's check suite id differs from its run id, as on GitHub.
-const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, suite: id + 900, sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
+const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, suite: id + 900, attempt: 1, status: 'completed', sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
 
 test('readTarget: main\'s red push run decides, though newer queue, PR and dispatch runs of the same commit are green', () => {
   const api = fakeGitHub({
@@ -114,6 +128,12 @@ test('readTarget: a re-run of main\'s push run that failed after a success is re
   assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'failure' });
   const green = fakeGitHub({ main: [SHA], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00')] });
   assert.deepEqual(readTarget({ REPO: 'o/r' }, green), { tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] });
+});
+
+test('readTarget: a re-run that starts while the gate is read is not green on the old attempt\'s gate', () => {
+  const rerunStarts = (r) => Object.assign(r, { status: 'in_progress', attempt: 2 });
+  const api = fakeGitHub({ main: [SHA, OTHER], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00'), fakeRun(21, OTHER, 'push', 'main', 'success', '08:00')], onGateRead: (r) => r.sha === SHA && rerunStarts(r) });
+  assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'in_progress' });
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -198,14 +218,14 @@ test('vetPlan: leaves out what create-ifc-lite 1.16.2 pins, with its dependents'
   assert.match(closure.dropped.join('\n'), /@ifc-lite\/encoding@.*: held back/);
 });
 
-test('heldBack: the scaffold-pinned packages and everything they depend on, not their dependents', () => {
-  const deps = { '@ifc-lite/geometry': ['@ifc-lite/wasm'], '@ifc-lite/wasm': ['@ifc-lite/wasm-lifecycle'], '@ifc-lite/ai': ['@ifc-lite/geometry'], '@ifc-lite/lca': ['@ifc-lite/ai'] };
-  const held = heldBack((n) => deps[n] ?? []);
-  for (const name of [...SCAFFOLD_PINNED, '@ifc-lite/wasm', '@ifc-lite/wasm-lifecycle']) assert.ok(held.has(name), name);
-  assert.equal(held.has('@ifc-lite/ai'), false);
-  assert.equal(held.has('@ifc-lite/lca'), false);
-  // The six create-ifc-lite 1.16.2 resolves (templates/*.js, getPinnedPackageVersion).
-  assert.deepEqual([...SCAFFOLD_PINNED].sort(), ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client']);
+test('vetPlan: leaves out what was built against a held package\'s unreleased source, except the allowlist', () => {
+  const deps = { '@ifc-lite/sdk': ['@ifc-lite/bridge'], '@ifc-lite/bridge': ['@ifc-lite/parser'], '@ifc-lite/lca': ['@ifc-lite/ai'], '@ifc-lite/ai': ['@ifc-lite/parser'] };
+  const plan = [[entry('@ifc-lite/sdk', nightly('3.0.0')), entry('@ifc-lite/flow', nightly('1.0.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
+  const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: (n) => deps[n] ?? [], stale: new Set(['@ifc-lite/parser']) });
+  assert.deepEqual(got.plan.flat().map((e) => e.name), ['@ifc-lite/flow', '@ifc-lite/lca']);
+  assert.deepEqual(got.dropped, [`@ifc-lite/sdk@${nightly('3.0.0')}: built against main's @ifc-lite/parser, whose held-back changes are not on npm`]);
+  // Nothing stale: the same plan ships whole.
+  assert.equal(vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: (n) => deps[n] ?? [] }).releases.length, 3);
 });
 
 test('vetPlan: refuses another commit, a private package and a git-tag entry', () => {
@@ -240,6 +260,13 @@ function workspace(name) {
   writeFileSync(env.GITHUB_OUTPUT, '');
   return { root, env, output: () => readFileSync(env.GITHUB_OUTPUT, 'utf8') };
 }
+
+/** A prune record: which held packages lost a changeset entry. */
+const heldFile = (root, stale = []) => {
+  const file = join(root, 'held.json');
+  writeFileSync(file, JSON.stringify({ stale }));
+  return file;
+};
 
 const writePlan = (root, plan) => {
   const file = join(root, 'plan.json');
@@ -303,6 +330,7 @@ test('CLI prune: removes the held-back entries, keeps the rest of a mixed change
   pkg('wasm', { name: '@ifc-lite/wasm', version: '3.0.0' });
   pkg('ai', { name: '@ifc-lite/ai', version: '2.0.0', dependencies: { '@ifc-lite/geometry': 'workspace:^' } });
   pkg('lca', { name: '@ifc-lite/lca', version: '0.1.0', dependencies: { '@ifc-lite/ai': 'workspace:^' } });
+  pkg('flow', { name: '@ifc-lite/flow', version: '1.0.0' });
   const dir = join(w.root, '.changeset');
   mkdirSync(dir, { recursive: true });
   const changeset = (file, names) => writeFileSync(join(dir, file), `---\n${names.map((n) => `"${n}": minor`).join('\n')}\n---\n\nThe summary.\n\nMore of it.\n`);
@@ -310,13 +338,18 @@ test('CLI prune: removes the held-back entries, keeps the rest of a mixed change
   changeset('wasm.md', ['@ifc-lite/wasm']);
   changeset('mixed.md', ['@ifc-lite/lca', '@ifc-lite/geometry']);
   writeFileSync(join(dir, 'README.md'), '# not a changeset\n');
-  const before = readFileSync(join(dir, 'lca.md'), 'utf8');
-  const r = await run(['prune'], { env: w.env, cwd: w.root });
-  assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md', 'mixed.md']);
-  assert.equal(readFileSync(join(dir, 'lca.md'), 'utf8'), before);
-  assert.equal(readFileSync(join(dir, 'mixed.md'), 'utf8'), '---\n"@ifc-lite/lca": minor\n---\n\nThe summary.\n\nMore of it.\n');
-  assert.equal(w.output(), 'count=2\n');
-  assert.match(r.line, /2 of 3 changeset\(s\) left/);
+  changeset('flow.md', ['@ifc-lite/flow']);
+  const before = readFileSync(join(dir, 'flow.md'), 'utf8');
+  const held = join(w.root, 'nightly', 'held.json');
+  await run(['prune', '--out', held], { env: w.env, cwd: w.root });
+  assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'flow.md', 'lca.md', 'mixed.md']);
+  assert.equal(readFileSync(join(dir, 'flow.md'), 'utf8'), before);
+  // ai is held too: lca, allowlisted, depends on it.
+  const lcaOnly = '---\n"@ifc-lite/lca": minor\n---\n\nThe summary.\n\nMore of it.\n';
+  assert.equal(readFileSync(join(dir, 'lca.md'), 'utf8'), lcaOnly);
+  assert.equal(readFileSync(join(dir, 'mixed.md'), 'utf8'), lcaOnly);
+  assert.deepEqual(JSON.parse(readFileSync(held, 'utf8')), { stale: ['@ifc-lite/ai', '@ifc-lite/geometry', '@ifc-lite/wasm'] });
+  assert.equal(w.output(), 'count=3\n');
 });
 
 test('CLI target --recheck: a built nightly that does not ship warns', async () => {
@@ -330,10 +363,17 @@ test('CLI target --recheck: a built nightly that does not ship warns', async () 
   assert.equal(warned(await logsOf(() => run(['target', '--recheck'], { env, target: () => ({ tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] }) }))).length, 0);
 });
 
-test('the script imports only node builtins and local files: `target` and `pending` run before `pnpm install`', () => {
-  const source = readFileSync(join(REPO_ROOT, 'scripts/release-nightly.mjs'), 'utf8');
-  const bare = [...source.matchAll(/^import [^;]*? from '([^']+)';/gms)].map((m) => m[1]).filter((spec) => !spec.startsWith('node:') && !spec.startsWith('.'));
-  assert.deepEqual(bare, []);
+test('`target` and `pending` load with no node_modules anywhere: they run before `pnpm install`', () => {
+  const bare = join(TMP, 'no-node-modules');
+  cpSync(join(REPO_ROOT, 'scripts'), join(bare, 'scripts'), { recursive: true });
+  mkdirSync(join(bare, '.changeset'));
+  writeFileSync(join(bare, '.changeset', 'a.md'), '---\n"@x/y": patch\n---\n\nx\n');
+  const pending = spawnSync(process.execPath, [SCRIPT, 'pending'], { cwd: bare, encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.equal(pending.status, 0, pending.stderr);
+  // No REPO: `target` loaded and reached its own input check.
+  const target = spawnSync(process.execPath, [SCRIPT, 'target'], { cwd: bare, encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.equal(target.status, 1);
+  assert.equal(target.stderr.trim(), '[release-nightly] ERROR: REPO (owner/name) is required');
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {
@@ -346,7 +386,7 @@ test('CLI pending: zero is a skip, the count is written either way', async () =>
 test('CLI vet: a clean plan is written retagged and publishes', async () => {
   const w = workspace('vet-clean');
   const out = join(w.root, 'vetted.json');
-  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.equal(r.code, 0);
   assert.equal(w.output(), 'publish=true\n');
   const vetted = JSON.parse(readFileSync(out, 'utf8'));
@@ -357,7 +397,7 @@ test('CLI vet: a clean plan is written retagged and publishes', async () => {
 test('CLI vet: a package not on npm yet is left out; nothing left means no publish', async () => {
   const w = workspace('vet-first');
   const out = join(w.root, 'vetted.json');
-  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => null });
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => null });
   assert.equal(r.code, 0);
   assert.match(r.line, /plan is empty/);
   assert.equal(existsSync(out), false);
@@ -366,7 +406,7 @@ test('CLI vet: a package not on npm yet is left out; nothing left means no publi
 test('CLI vet: a private package in the plan fails and writes no plan', async () => {
   const w = workspace('vet-private');
   const out = join(w.root, 'vetted.json');
-  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/priv', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/priv', nightly('1.0.1'))]]), '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.equal(r.code, 1);
   assert.equal(w.output(), 'publish=false\n');
   assert.equal(existsSync(out), false);
@@ -376,13 +416,33 @@ test('CLI vet: skips when every package already has nightly on this commit, and 
   const w = workspace('vet-skip');
   const out = join(w.root, 'vetted.json');
   const plan = writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]);
-  const again = await run(['vet', '--plan', plan, '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0', nightly: nightly('1.0.1') }) });
+  const again = await run(['vet', '--plan', plan, '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0', nightly: nightly('1.0.1') }) });
   assert.equal(again.code, 0);
   assert.match(again.line, /already names 1d07f1448/);
-  const empty = await run(['vet', '--plan', writePlan(w.root, []), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
+  const empty = await run(['vet', '--plan', writePlan(w.root, []), '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.match(empty.line, /plan is empty/);
   assert.equal(w.output(), 'publish=false\npublish=false\n');
   assert.equal(existsSync(out), false);
+});
+
+test('CLI verify: an allowlisted package that fails its smoke test is left out, with its dependents', async () => {
+  const w = workspace('verify');
+  const plan = [[entry('@ifc-lite/pub', nightly('1.0.1'), { tag: 'nightly' })], [entry('@ifc-lite/lca', nightly('0.2.0'), { tag: 'nightly' })]];
+  const file = writePlan(w.root, plan);
+  const calls = [];
+  const fails = async () => {
+    const r = await run(['verify', '--plan', file, '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: (input) => { calls.push(input.names); return new Map([['@ifc-lite/lca', 'Cannot find export runModelRequest']]); } });
+    return r;
+  };
+  await fails();
+  assert.deepEqual(calls, [['@ifc-lite/lca']]);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).plan, [plan[0]]);
+  const passes = await run(['verify', '--plan', writePlan(w.root, plan), '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: () => new Map() });
+  assert.deepEqual(JSON.parse(readFileSync(join(w.root, 'plan.json'), 'utf8')).plan, plan);
+  assert.equal(passes.code, 0);
+  // Only lca, failing, in the plan: nothing left to publish.
+  await run(['verify', '--plan', writePlan(w.root, [plan[1]]), '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: () => new Map([['@ifc-lite/lca', 'x']]) });
+  assert.equal(w.output(), 'publish=true\npublish=true\npublish=false\n');
 });
 
 test('CLI: unknown mode, missing flag, and a plan of the wrong version throw', async () => {
@@ -425,7 +485,10 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   assert.match(vet, /^pnpm changeset version --snapshot nightly\n/);
   // The held-back changesets are gone before Changesets reads any, and none left
   // skips `changeset version`, which fails on zero changesets.
-  assert.equal(step('Hold back what stable scaffolds pin').run, 'node scripts/release-nightly.mjs prune');
+  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
+  assert.equal(step('Hold back what stable scaffolds pin').run, 'node scripts/release-nightly.mjs prune --out "${RUNNER_TEMP}/nightly/held.json"');
+  // vet reads what prune recorded, to leave out what was built against unreleased held source.
+  assert.match(vet, /release-nightly\.mjs vet --plan \S+ \\\n\s+--held "\$\{RUNNER_TEMP\}\/nightly\/held\.json"/);
   const at = (name) => nightlyJob.steps.findIndex((s) => s.name === name);
   assert.ok(at('Install Dependencies') < at('Hold back what stable scaffolds pin'));
   assert.ok(at('Hold back what stable scaffolds pin') < at('Version, plan and vet the snapshot'));
@@ -439,7 +502,15 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
   assert.equal(publish.run, 'pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag');
   assert.equal(publish.env.NPM_CONFIG_PROVENANCE, 'true');
-  assert.equal(publish.if, "steps.vet.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha");
+  assert.equal(publish.if, "steps.allow.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha");
+  // The allowlist check runs after the build, on dry runs too, and decides what is packed.
+  const allow = step('Verify allowlisted packages against npm');
+  assert.equal(allow.id, 'allow');
+  assert.equal(allow.if, "steps.vet.outputs.publish == 'true'");
+  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
+  assert.equal(allow.run, 'node scripts/release-nightly.mjs verify --plan "${RUNNER_TEMP}/nightly/vetted.json" --dir "${RUNNER_TEMP}/nightly/verify"');
+  assert.ok(at('Build Packages') < at(allow.name) && at(allow.name) < at('Pack'));
+  assert.equal(step('Pack').if, "steps.allow.outputs.publish == 'true'");
   assert.doesNotMatch(runs, /git push|git tag|--tag latest|npm dist-tag/);
   // No credential that can push: no PAT, and the checkout keeps none.
   assert.doesNotMatch(JSON.stringify(nightlyJob), /RELEASE_PAT/);

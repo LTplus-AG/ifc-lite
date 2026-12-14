@@ -222,18 +222,24 @@ export async function flowCommand(args: string[]): Promise<void> {
     // output naming a port no node has would otherwise validate clean and
     // then produce nothing at run time.
     const wiring = validateFlowWiring(doc, registry);
-    const availability = checkAvailability(doc, registry, cliFeatures(invocationGrants(args)));
+    const grants = invocationGrants(args);
+    // `flow run` refuses these before anything else, so validate must too.
+    const caps = parseCapabilities(doc.capabilities);
+    const ungranted = caps.ok ? missingExternalGrants(caps.value, grants).map((capability) => capability.raw) : [];
+    const availability = checkAvailability(doc, registry, cliFeatures(grants));
     const problems = availability.filter((a) => a.status === 'unavailable' || a.status === 'unknown');
     // The report goes out in either format FIRST, then the exit code — a
     // `--json` run that printed `ok: false` and returned 0 let CI read an
     // unrunnable graph as a successful validation.
-    if (json) printJson({ ok: problems.length === 0 && wiring.length === 0, wiring, nodes: availability });
+    if (json) printJson({ ok: problems.length === 0 && wiring.length === 0 && ungranted.length === 0, wiring, ungranted, nodes: availability });
     else {
       for (const w of wiring) process.stdout.write(`  wiring      ${w.path}: ${w.message}\n`);
+      for (const capability of ungranted) process.stdout.write(`  ungranted   ${capability}: pass --grant ${capability} to approve it\n`);
       for (const a of availability) process.stdout.write(`  ${a.status.padEnd(11)} ${a.nodeId} (${a.type})${a.reasons.length ? `: ${a.reasons.join('; ')}` : ''}\n`);
     }
-    if (problems.length > 0 || wiring.length > 0) {
+    if (problems.length > 0 || wiring.length > 0 || ungranted.length > 0) {
       if (wiring.length > 0) process.stderr.write(`${wiring.length} wiring problem(s)\n`);
+      if (ungranted.length > 0) process.stderr.write(`${ungranted.length} external capability request(s) not granted\n`);
       if (problems.length > 0) process.stderr.write(`${problems.length} node(s) cannot run on this host\n`);
       process.exit(2);
     }

@@ -105,6 +105,26 @@ describe('ifc-lite flow', () => {
     expect(c.err.join('')).toMatch(/unknown node "ghost"/);
   });
 
+  it('validate refuses a network request the invocation did not grant, as run does', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
+    const graph = join(dir, 'fetch.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 'f', name: 'f', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/x' } }],
+      edges: [],
+    }));
+    let c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await expect(flowCommand(['validate', graph, '--json'])).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(c.json()).toMatchObject({ ok: false, ungranted: ['network.fetch:api.example.com'] });
+    vi.restoreAllMocks();
+
+    c = capture();
+    await flowCommand(['validate', graph, '--grant', 'network.fetch:api.example.com', '--json']);
+    expect(c.json()).toMatchObject({ ok: true, ungranted: [] });
+  });
+
   it('validate --json still exits 2 when a node cannot run, and a bad --input key is refused before the run', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
     const graph = join(dir, 'secret.flow.json');

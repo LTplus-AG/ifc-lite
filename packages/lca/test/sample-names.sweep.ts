@@ -54,22 +54,25 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
 }
 
 const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
+const UNIT_FORM = /\b(?:brick|block|stone|masonry|mauerwerk|maçonnerie|brique|bloc)/i;
 const STONE = /\b(?:granite?|natural stone|pierre naturelle)\b/i;
+const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
 const MDF = /\bmdf\b/i;
-const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
+const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
+const NEGATION = /\b(?:ohne|without|sans)\b/i;
 
 /**
- * Whether a name may assign `now` where main assigned `main`: a sand-lime name
- * Kalksandstein or nothing, a granite or natural stone name a natural stone
- * slab or worktop or nothing, an MDF name MDF or nothing, and a masonry unit
- * beside a binder nothing. Nothing else moves.
+ * Whether a name may assign `now` where main assigned `main`: Kalksandstein
+ * for a sand-lime unit, a natural stone slab or worktop for a granite or
+ * natural stone slab, tile or worktop, and MDF for an MDF name. Those names
+ * may also drop to unassigned, and so may a masonry unit beside a binder.
+ * Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
-  if (main?.startsWith('02.') && BINDER.test(name) && now === null) return true;
-  const allowed = [
-    ...(SAND_LIME.test(name) ? ['02.002'] : []),
-    ...(STONE.test(name) ? ['11.015', '21.007'] : []),
-    ...(MDF.test(name) ? ['07.012'] : []),
-  ];
-  return allowed.length > 0 && (now === null || allowed.includes(now));
+  if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
+  const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
+  if (now === null) return sandLime || stone || mdf;
+  if (now === '02.002') return sandLime && UNIT_FORM.test(name);
+  if (now === '11.015' || now === '21.007') return stone && STONE_FORM.test(name);
+  return now === '07.012' && mdf;
 }

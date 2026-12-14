@@ -59,6 +59,8 @@ describe('sample material names (#13669, #13691)', () => {
     const none = [
       'stone_granite_masonry', 'White granite masonry', 'Granite façade', 'Granite composite', 'Granite steel', 'Granite pavers jointing sand',
       'Granite pavers sealer', 'Granite tiles adhesive', 'Sand lime plasterboard', 'Sand lime Kies', 'Calcium silicate board',
+      // Nor do the stem's own words, nor a word the family entry only contains (`sand` in Kalksandstein).
+      'Pierre naturelle steel', 'Pierre naturelle façade', 'Sand lime paint', 'Sandlime sand steel', 'Sandlime pavers jointing sand',
     ];
     expect(await assigned(none)).toEqual(all(none, null));
     const reversed = ['brick sand lime', 'block Calcium silicate', 'Silico-calcaire brique', 'Calcium silicate Mauerwerk', 'maçonnerie Silico-calcaire'];
@@ -82,8 +84,8 @@ describe('sample material names (#13669, #13691)', () => {
     // Negating the wood the name also affirms leaves it unclear, as on main.
     const negated = ['Wood MDF ohne Holz', 'bois MDF without wood', 'MDF wood sans bois', 'Wood MDF without timber'];
     expect(await assigned(negated)).toEqual(all(negated, null));
-    // Another material beside MDF leaves it undecided.
-    expect(await assigned(['MDF Sand'])).toEqual({ 'MDF Sand': null });
+    // Another material beside MDF leaves it undecided, also a wood product that shares the family (`plywood`).
+    expect(await assigned(['MDF Sand', 'MDF plywood'])).toEqual({ 'MDF Sand': null, 'MDF plywood': null });
   });
 
   it('moves no sweep name from main except as the fix allows', async () => {

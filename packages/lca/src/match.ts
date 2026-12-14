@@ -15,7 +15,7 @@ import { cleanMaterialName } from './clean.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, headedBy, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
+import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
 import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -121,7 +121,10 @@ const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b) || t === `${b
 
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 
-/** The entry one word names outright, by itself or a synonym; memoised, since the same qualifiers recur. */
+/** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
+const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
+
+/** The entry one word names with a synonym's confidence or better; memoised, since the same qualifiers recur. */
 function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined {
   let byWord = outrightByWord.get(dataset);
   if (!byWord) outrightByWord.set(dataset, (byWord = new Map()));
@@ -150,9 +153,9 @@ function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: numb
   const unitWords = new Set(units.flatMap((c) => c.words));
   const families = units.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
   // A word of the key's family is no other material either (`holz` beside MDF).
-  const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => c.shared !== undefined && families.includes(c.shared));
+  const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families));
   const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)) && !ofFamily(w));
-  // Each word on its own, outright, by a whole word or a synonym: `plate` only resembles `plat` (Flachglas, verre plat).
+  // Each word on its own, scoring as a synonym would or better: `plate` only resembles `plat` (Flachglas, verre plat).
   return rest.some((w) => {
     const other = outright(w, dataset);
     return other !== undefined && other.score >= minScore && other.code !== e.material.code;
@@ -194,15 +197,20 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
-  const direct = [...tokens(cleaned), ...swallowed];
   const expanded = expandSynonyms(cleaned);
   // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
-  // so the other words cannot pick a product (`Granite façade`). Other matchers may still know better.
-  const families = expanded.concepts.flatMap((c) => (c.terms.length === 0 ? [NO_ENTRY_FAMILY[c.key]] : []));
-  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens));
-  // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF.
-  const subsumed = new Set(expanded.concepts.map((c) => PHRASE_FAMILY[c.key]));
-  const kept = (c: SynonymConcept) => c.terms.length > 0 && !(c.shared !== undefined && subsumed.has(c.shared));
+  // and its own words name none, so the other words cannot pick a product (`Granite façade`,
+  // `Pierre naturelle steel`). Other matchers may still know better.
+  // The entry must also name every other word whole: `sand` in Kalksandstein is no `Sandlime sand steel`.
+  const noEntry = expanded.concepts.filter((c) => c.terms.length === 0);
+  const families = noEntry.map((c) => NO_ENTRY_FAMILY[c.key]);
+  const stemWords = new Set(noEntry.flatMap((c) => c.words));
+  const authored = tokens(cleaned).filter((w) => !stemWords.has(w));
+  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) && (families.length === 0 || authored.every((w) => e.nameTokens.includes(w)));
+  const direct = [...authored, ...swallowed];
+  // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF (but `MDF plywood` names two boards).
+  const subsumed = expanded.concepts.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
+  const kept = (c: SynonymConcept) => c.terms.length > 0 && !isFamilyKey(c.key, subsumed);
   const synonyms = { ...expanded, concepts: expanded.concepts.filter(kept) };
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 

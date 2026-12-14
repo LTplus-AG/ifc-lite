@@ -4,6 +4,7 @@
 
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 /** A persisted optional RGB override, with an explicit reset to its default. */
 export function OptionalColorPicker({ label, resetLabel, value, defaultValue, onChange }: {
@@ -14,7 +15,7 @@ export function OptionalColorPicker({ label, resetLabel, value, defaultValue, on
   return <div className="inline-flex items-center gap-1">
     <label className="inline-flex items-center gap-1 text-muted-foreground">
       {label}
-      <input type="color" className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0.5" aria-label={label}
+      <Input type="color" className="h-6 w-8 cursor-pointer rounded border-border p-0.5 shadow-none" aria-label={label}
         value={value ?? defaultValue} onChange={(event) => onChange(event.target.value)} />
     </label>
     <Button variant="ghost" size="sm" className="h-6 px-1" disabled={value === undefined}

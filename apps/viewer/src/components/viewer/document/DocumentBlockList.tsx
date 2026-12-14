@@ -4,6 +4,8 @@
 
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { GripVertical } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { reorderDocumentBlocks } from '@/lib/document/reorder-blocks';
 import type { DocumentBlock, DocumentSpec } from '@/lib/document/types';
@@ -71,16 +73,16 @@ export function DocumentBlockList({ document, selected, onToggle, onSelectOnly, 
         <option value="">{t('document.selection.moveBefore')}</option>
         {document.blocks.map((block, index) => !selected.has(block.id) && <option key={block.id} value={block.id}>{label(block, index)}</option>)}
       </select>
-      <button type="button" className="rounded border border-border px-2 py-1 disabled:opacity-40" disabled={!selected.size}
-        onClick={() => move(selected, null)}>{t('document.selection.moveBottom')}</button>
+      <Button variant="ghost" type="button" className="h-auto rounded border border-border px-2 py-1 text-xs font-normal hover:bg-muted hover:text-foreground disabled:opacity-40" disabled={!selected.size}
+        onClick={() => move(selected, null)}>{t('document.selection.moveBottom')}</Button>
       <output className="sr-only"><span key={announcement.sequence}>{announcement.text}</span></output>
     </div>
     <p className="text-muted-foreground">{t('document.selection.hint')}</p>
     {document.blocks.map((block, index) => <div key={block.id} data-block-list-item={block.id}
-      className={`rounded-md border-t-2 ${over === block.id ? 'border-t-sky-500' : 'border-t-transparent'} ${selected.has(block.id) ? 'ring-1 ring-sky-500' : ''}`}
+      className={`rounded-md border-t-2 ${over === block.id ? 'border-t-primary' : 'border-t-transparent'} ${selected.has(block.id) ? 'ring-1 ring-primary' : ''}`}
       onDragOver={event => dragOver(event, block.id)} onDrop={event => drop(event, block.id)}>
       <div className="flex items-center gap-2 px-2 py-1">
-        <button type="button" draggable className="cursor-grab rounded p-1 text-muted-foreground hover:bg-muted focus-visible:ring-2"
+        <Button variant="ghost" type="button" draggable className="h-auto cursor-grab rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 [&_svg]:size-3.5"
           aria-label={t('document.selection.drag', { number: String(index + 1) })}
           onDragStart={event => {
             const ids = selected.has(block.id) ? new Set(selected) : new Set([block.id]);
@@ -88,15 +90,15 @@ export function DocumentBlockList({ document, selected, onToggle, onSelectOnly, 
             drag.current = ids;
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('application/x-ifc-document-blocks', document.id);
-          }} onDragEnd={cancel}><GripVertical className="h-3.5 w-3.5" /></button>
+          }} onDragEnd={cancel}><GripVertical className="h-3.5 w-3.5" /></Button>
         <label className="flex min-w-0 cursor-pointer items-center gap-2">
-          <input type="checkbox" checked={selected.has(block.id)} onChange={() => onToggle(block.id)} />
+          <Checkbox checked={selected.has(block.id)} onCheckedChange={() => onToggle(block.id)} />
           <span className="truncate">{label(block, index)}</span>
         </label>
       </div>
       {children(block, index, edges(block))}
     </div>)}
-    <div className={`min-h-8 rounded border border-dashed p-2 text-center text-muted-foreground ${over === null ? 'border-sky-500 bg-sky-500/10' : 'border-border'}`}
+    <div className={`min-h-8 rounded border border-dashed p-2 text-center text-muted-foreground ${over === null ? 'border-primary bg-active-surface' : 'border-border'}`}
       data-block-drop-end onDragOver={event => dragOver(event, null)} onDrop={event => drop(event, null)}>
       {t('document.selection.dropEnd')}
     </div>

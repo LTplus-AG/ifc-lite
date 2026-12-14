@@ -82,7 +82,7 @@ export function DocumentPanel({ pdfSeams }: DocumentPanelProps) {
 
   useEffect(() => { ensureActiveDocument(); }, [documents, activeDocumentId, storage.phase]);
 
-  const document = useMemo(() => documents.find((d) => d.id === activeDocumentId) ?? null, [documents, activeDocumentId, storage.phase]);
+  const document = useMemo(() => documents.find((d) => d.id === activeDocumentId) ?? null, [documents, activeDocumentId]);
   const data = useDocumentData(document);
   const charts = useMemo(() => dashboards.flatMap((d) => d.charts.map((chart) => ({ dashboard: d.name, chart }))), [dashboards]);
   const selection = useBlockSelection(document);
@@ -278,7 +278,7 @@ export function DocumentPanel({ pdfSeams }: DocumentPanelProps) {
 
       {document && (
         <div className="flex min-h-0 flex-1">
-          <div className="flex w-[420px] shrink-0 flex-col gap-2 overflow-y-auto overflow-x-hidden border-r border-border p-2" data-document-blocks>
+          <div className="flex w-105 shrink-0 flex-col gap-2 overflow-y-auto overflow-x-hidden border-r border-border p-2" data-document-blocks>
             <PageHeadingEditor document={document} onChange={update} />
             {document.aiReport && <AiReportRefresh key={document.id} document={document} onChange={update} />}
             <DocumentBlockList key={document.id} document={document} selected={selection.ids} onToggle={selection.toggle}

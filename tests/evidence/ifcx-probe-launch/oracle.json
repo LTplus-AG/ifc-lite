@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "launchLabel must tell a CDP run whose fixtures were staged in Windows' temp dir from one reading them through 9P, so a resume or A/A reference never mixes the two (#13035).",
+  "key": "scripts/perf/load-scoreboard-launch.mjs",
+  "mutation": "tests/evidence/ifcx-probe-launch/staged-launch-label.oracle.patch",
+  "test": "scripts/perf/viewer-load-probe-ifcx.test.mjs"
+}

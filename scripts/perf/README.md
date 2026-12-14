@@ -1254,12 +1254,15 @@ parametric-objects PRs that touch ingest get a before and after.
   the instruction counter are skipped, its CPU is recorded as unknown (never a measured 0), and the `boot` lane,
   which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
   and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
-  Each browser row records `launchMode`, `isolation`, `fullyCold`, `cdpUrl` and `chromeArgs` (the host record and each
-  segment too), the report says so, `--resume` refuses to mix launch modes, and an A/A `report.json` floors only
-  comparisons of its own launch mode. Every CDP call is bounded (30 s), since Playwright's CDP session has no timeout
-  of its own. From WSL each fixture is copied to Windows' temp dir before the open, untimed, so Windows Chrome does
-  not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine running the harness,
-  not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`).
+  Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
+  `chromeArgs` and `fixturesStaged`, and the report names CDP rows and those that read their fixture through 9P.
+  `--resume` refuses to mix launch modes, and an A/A `report.json` floors only browser runs of its own launch mode (native-only runs are not checked; checked
+  before any sample, and by the IFCX wrapper before its plan lands); over CDP a staged and a 9P-read fixture count as different launches. The CDP connect, context, protocol sends,
+  detach and closes are bounded (30 s), since Playwright's CDP session has no timeout of its own; page evaluations keep
+  the probe's usual waits. From WSL the run resolves Windows' temp dir once and copies each fixture there before its
+  open, untimed, so Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe
+  the WSL machine running the harness, not the Chrome host. Both IFCX probes use one launch
+  (`load-scoreboard-launch.mjs`) and record the same launch modes.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.

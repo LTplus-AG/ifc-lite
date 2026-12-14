@@ -37,21 +37,30 @@ export function launchProvenance(mode, env = process.env) {
     : { launchMode: 'local', isolation: 'process', fullyCold: true, cdpUrl: null, chromeArgs: CHROME_ARGS };
 }
 
-/** A resumed run continues one launch mode; segments from before launch modes were recorded were local launches. */
-export function checkResumeLaunchMode(segments, mode) {
-  const other = (segments ?? []).find((seg) => (seg.launchMode ?? 'local') !== mode);
+/**
+ * What a row's timings depend on in its launch: the mode, and over CDP whether the fixture was staged in Windows' temp
+ * dir (`cdp+staged`) or read through 9P (`cdp`). A record from before launch modes were recorded was a local launch.
+ */
+export const launchLabel = (rec) => {
+  const mode = rec?.launchMode ?? 'local';
+  return mode === 'cdp' && rec?.fixturesStaged ? 'cdp+staged' : mode;
+};
+
+/** A resumed run continues one launch (`launch`: this run's provenance). */
+export function checkResumeLaunchMode(segments, launch) {
+  const other = (segments ?? []).find((seg) => launchLabel(seg) !== launchLabel(launch));
   if (other) {
-    throw new Error(`--resume would mix launch modes: an earlier segment ran ${other.launchMode ?? 'local'}, this one is ${mode} `
-      + '(IFC_GPU_CDP_URL decides). Their rows are not comparable; resume with the same launch or start a new --out.');
+    throw new Error(`--resume would mix launch modes: an earlier segment ran ${launchLabel(other)}, this one is ${launchLabel(launch)} `
+      + '(IFC_GPU_CDP_URL and the Windows temp dir decide). Their rows are not comparable; resume with the same launch or start a new --out.');
   }
 }
 
-/** An A/A reference only floors comparisons of its own launch mode (a report from before modes were recorded is local). */
-export function checkReferenceLaunchMode(refHost, mode, refPath) {
-  const modes = new Set([refHost?.launchMode ?? 'local', ...(refHost?.segments ?? []).map((seg) => seg.launchMode ?? 'local')]);
-  if (modes.size !== 1 || !modes.has(mode)) {
-    throw new Error(`--aa-reference was measured with launch mode ${[...modes].join('+')}, this run is ${mode} (IFC_GPU_CDP_URL decides): `
-      + `its floors do not apply. Record an A/A in the same launch mode: ${refPath}`);
+/** An A/A reference only floors comparisons of its own launch (`launch`: this run's provenance). */
+export function checkReferenceLaunchMode(refHost, launch, refPath) {
+  const modes = new Set([refHost, ...(refHost?.segments ?? [])].map(launchLabel));
+  if (modes.size !== 1 || !modes.has(launchLabel(launch))) {
+    throw new Error(`--aa-reference was measured with launch mode ${[...modes].join('+')}, this run is ${launchLabel(launch)} `
+      + `(IFC_GPU_CDP_URL and the Windows temp dir decide): its floors do not apply. Record an A/A in the same launch mode: ${refPath}`);
   }
 }
 
@@ -90,14 +99,31 @@ export function windowsTempDir(env = process.env) {
 
 /**
  * Copy `filePath` under `stageRoot` (outside any timer), so Windows Chrome reads it from its own disk instead of
- * through \\wsl.localhost (9P). No root: the file is used where it is. `cleanup()` removes the copy.
+ * through \\wsl.localhost (9P). No root: the file is used where it is. A failed copy removes its dir before it throws;
+ * `cleanup()` removes the copy and never throws (Windows may still hold the file after a bounded close gave up).
  */
 export function stageFile(filePath, stageRoot) {
   if (!stageRoot) return { path: filePath, cleanup: () => {} };
   const dir = mkdtempSync(join(stageRoot, 'ifcx-stage-'));
+  const remove = () => {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* swallow-ok: a staged copy left in Windows' temp dir */ }
+  };
   const path = join(dir, basename(filePath));
-  copyFileSync(filePath, path);
-  return { path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  try { copyFileSync(filePath, path); } catch (err) { remove(); throw err; }
+  return { path, cleanup: remove };
+}
+
+/**
+ * A scoreboard run's launch, resolved once: its mode (a run with no browser row attaches nothing, so it is local
+ * whatever IFC_GPU_CDP_URL says), the Windows temp dir its CDP samples stage fixtures in (null: read where they are),
+ * and the provenance every browser row and segment carries, including whether fixtures were staged. A wrapper that
+ * already resolved it hands the stage dir down in IFC_SCOREBOARD_STAGE_DIR (empty: none), so both see one lookup.
+ */
+export function runLaunch(browserRows, env = process.env, tempDir = windowsTempDir) {
+  const mode = browserRows ? launchModeOf(env) : 'local';
+  const handed = env.IFC_SCOREBOARD_STAGE_DIR;
+  const stageDir = mode !== 'cdp' ? null : handed !== undefined ? (handed && existsSync(handed) ? handed : null) : tempDir(env);
+  return { stageDir, provenance: { ...launchProvenance(mode, env), fixturesStaged: Boolean(stageDir) } };
 }
 
 /**
@@ -128,12 +154,14 @@ export async function closeProbeContext({ browser, context, mode, timeoutMs = CD
 /** Report lines naming the launch modes of the browser rows; empty when every row was a local launch. */
 export function launchSection(samples) {
   const rows = samples.filter((row) => String(row.lane ?? '').startsWith('browser'));
-  const cdp = rows.filter((row) => row.launchMode === 'cdp').length;
+  const cdpRows = rows.filter((row) => row.launchMode === 'cdp'), cdp = cdpRows.length;
   if (cdp === 0) return [];
   const mixed = cdp < rows.length ? ` ${rows.length - cdp} row(s) were local launches: the two modes are not comparable.` : '';
+  const unstaged = cdpRows.filter((row) => !row.fixturesStaged).length;
+  const viaNinep = unstaged ? ` ${unstaged} of the CDP rows read the fixture through \\\\wsl.localhost (9P): their opens include that read.` : '';
   return ['', '## Launch mode', '',
     `${cdp} of ${rows.length} browser row(s) attached over IFC_GPU_CDP_URL: each open got a fresh context (empty storage and `
     + 'IndexedDB) in an already-running Chrome whose browser and GPU processes were warm. Their `browser-cold` values are not '
     + 'fully cold; compare them only with rows of the same launch mode. The host-load columns (load1, pressure) describe the '
-    + `machine running this harness, not the Chrome host.${mixed}`];
+    + `machine running this harness, not the Chrome host.${mixed}${viaNinep}`];
 }

@@ -37,7 +37,7 @@ import { IDENTITY_QUERY, corruptStoredSnapshots, readSceneIdentity, settleIdenti
 import { epochWindow, markTraceWindow, startCpuTraceSafe, stopCpuTrace } from './load-scoreboard-cputrace.mjs';
 import { outsideOwnCgroup } from './load-scoreboard-host.mjs';
 import { INSTR_WRAPPER, laneInstructions, parseInstrSamples } from './load-scoreboard-instr.mjs';
-import { CDP_TIMEOUT_MS, CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs, closeProbeContext, openProbeContext, stageFile, windowsTempDir, withTimeout } from './load-scoreboard-launch.mjs';
+import { CDP_TIMEOUT_MS, CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs, closeProbeContext, openProbeContext, stageFile, withTimeout } from './load-scoreboard-launch.mjs';
 
 /** Lane-name suffix of each arm; the default arm keeps the default lane names. */
 export const ARM_LANE_SUFFIX = { quiet: '', 'first-paint': '-early', 'boot-settled': '-settled' };
@@ -159,7 +159,7 @@ function summarizeOpen(open, memory) {
  * quiet shell alone and is reported as a different protocol.
  * Returns { lanes: { 'browser-cold<suffix>', 'browser-warm1<suffix>', 'browser-warm<suffix>' }, warmOpens, meta }.
  */
-export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false, cdpTimeoutMs = CDP_TIMEOUT_MS, cdpStageDir }) {
+export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false, cdpTimeoutMs = CDP_TIMEOUT_MS, cdpStageDir = null }) {
   const suffix = ARM_LANE_SUFFIX[arm];
   if (suffix === undefined) throw new Error(`unknown arm ${arm}`);
   const early = arm === 'first-paint';
@@ -249,7 +249,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   // through \\wsl.localhost (9P). Without a Windows temp dir (or off WSL) it is read where it is.
   let staged = null;
   try {
-    if (cdpUrl) staged = stageFile(fixture.path, cdpStageDir === undefined ? windowsTempDir() : cdpStageDir);
+    if (cdpUrl) staged = stageFile(fixture.path, cdpStageDir); // the run's stage dir (runLaunch); null: read where it is
     ({ browser, context } = await openProbeContext({ chromium, mode: cdpUrl ? 'cdp' : 'local', profileDir, env,
       executablePath: instrOut ? INSTR_WRAPPER : executablePath, timeoutMs: cdpTimeoutMs }));
     meta.browserVersion = (browser ?? context.browser())?.version() ?? null;

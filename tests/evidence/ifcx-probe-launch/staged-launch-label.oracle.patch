@@ -1,0 +1,12 @@
+diff --git a/scripts/perf/load-scoreboard-launch.mjs b/scripts/perf/load-scoreboard-launch.mjs
+--- a/scripts/perf/load-scoreboard-launch.mjs
++++ b/scripts/perf/load-scoreboard-launch.mjs
+@@ -43,7 +43,7 @@ export function launchProvenance(mode, env = process.env) {
+  */
+ export const launchLabel = (rec) => {
+   const mode = rec?.launchMode ?? 'local';
+-  return mode;
++  return mode === 'cdp' && rec?.fixturesStaged ? 'cdp+staged' : mode;
+ };
+ 
+ /** A resumed run continues one launch (`launch`: this run's provenance). */

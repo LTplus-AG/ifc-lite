@@ -235,35 +235,63 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
   }
 });
 
-test('an A/A reference floors only comparisons of its own launch mode (#13035)', async () => {
+test('an A/A reference floors only runs of its own launch mode, refused before the run writes anything (#13035)', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
-  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const script = fileURLToPath(new URL('./load-scoreboard.mjs', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'ifcx-ref-mode-'));
   const env = { ...process.env };
   delete env.DISPLAY;
   delete env.IFC_GPU_CDP_URL;
+  delete env.WSL_DISTRO_NAME; // no Windows temp dir: a CDP run here reads its fixtures where they are
   try {
-    const [dist, dist2] = ['dist', 'dist2'].map((name) => { const d = join(dir, name); mkdirSync(d); writeFileSync(join(d, 'index.html'), ''); return d; });
-    const floor = { interactiveMs: 0.05, frameMs: 0.05 };
-    const floors = Object.fromEntries(committedPlan.fixtures.map((f) => [f.name, Object.fromEntries(committedPlan.lanes.map((l) => [l, floor]))]));
-    const ref = (name, host) => { const p = join(dir, name); writeFileSync(p, JSON.stringify({ kind: 'aa', host: { timedEvidence: true, ...host }, floors })); return p; };
-    const compare = (reference, extraEnv) => spawnSync(process.execPath, [script, 'run', '--out', join(dir, `cmp-${Math.random().toString(36).slice(2)}`),
-      '--base-dist', dist, '--branch-dist', dist2, '--aa-reference', reference], { encoding: 'utf8', env: { ...env, ...extraEnv } });
+    const dist = join(dir, 'dist'), planPath = join(dir, 'plan.json'), fixturePath = join(dir, 'model.ifcx');
+    mkdirSync(dist);
+    writeFileSync(join(dist, 'index.html'), '');
+    writeFileSync(fixturePath, '{}');
+    writeFileSync(planPath, JSON.stringify({ name: 'ref-mode', lanes: ['browser-cold'], rounds: 1, seed: 1,
+      sides: { base: { label: 'A', dist }, branch: { label: 'B', dist } }, fixtures: [{ name: 'model', path: fixturePath }] }));
+    const writeRef = (path, host) => writeFileSync(path, JSON.stringify({ kind: 'aa', host: { timedEvidence: true, ...host }, floors: {} }));
+    let runs = 0;
+    const compare = (reference, extraEnv) => {
+      const out = join(dir, `cmp-${++runs}`);
+      const result = spawnSync(process.execPath, [script, 'run', '--plan', planPath, '--out', out, '--aa-reference', reference],
+        { encoding: 'utf8', env: { ...env, ...extraEnv } });
+      assert.equal(existsSync(join(out, 'host.json')) || existsSync(join(out, 'plan.json')), false, 'refused before the run writes anything');
+      return result;
+    };
 
-    const cdpRef = ref('aa-cdp.json', { launchMode: 'cdp', segments: [{ launchMode: 'cdp' }] });
+    const cdpRef = join(dir, 'aa-cdp.json');
+    writeRef(cdpRef, { launchMode: 'cdp', segments: [{ launchMode: 'cdp' }] });
     const local = compare(cdpRef, {});
-    assert.equal(local.status, 2);
+    assert.equal(local.status, 1);
     assert.match(local.stderr, /measured with launch mode cdp, this run is local/);
 
     // A reference from before launch modes were recorded was a local launch.
-    const legacyRef = ref('aa-legacy.json', {});
+    const legacyRef = join(dir, 'aa-legacy.json');
+    writeRef(legacyRef, {});
     const overCdp = compare(legacyRef, { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' });
-    assert.equal(overCdp.status, 2);
+    assert.equal(overCdp.status, 1);
     assert.match(overCdp.stderr, /measured with launch mode local, this run is cdp/);
+
+    // A CDP A/A whose fixtures were staged in Windows' temp dir is no floor for a CDP run reading them through 9P.
+    const stagedRef = join(dir, 'aa-cdp-staged.json');
+    writeRef(stagedRef, { launchMode: 'cdp', fixturesStaged: true, segments: [{ launchMode: 'cdp', fixturesStaged: true }] });
+    const unstaged = compare(stagedRef, { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' });
+    assert.equal(unstaged.status, 1);
+    assert.match(unstaged.stderr, /measured with launch mode cdp\+staged, this run is cdp \(/);
+
+    // The IFCX wrapper refuses it before its plan lands, so the out dir stays usable for a run with the right reference.
+    const wrapper = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+    const ifcxOut = join(dir, 'ifcx-out');
+    const viaWrapper = spawnSync(process.execPath, [wrapper, 'run', '--out', ifcxOut, '--base-dist', dist, '--branch-dist', dist,
+      '--aa-reference', cdpRef], { encoding: 'utf8', env });
+    assert.equal(viaWrapper.status, 2);
+    assert.match(viaWrapper.stderr, /measured with launch mode cdp, this run is local/);
+    assert.equal(existsSync(join(ifcxOut, 'ifcx-plan.json')), false, 'no plan landed');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -441,6 +469,67 @@ test('a CDP sample uploads a staged copy of the fixture and removes it afterward
   }
 });
 
+test('a scoreboard run resolves its launch once: no browser row is local, a CDP run stages in one dir and says so (#13035)', async () => {
+  const { runLaunch } = await import('./load-scoreboard-launch.mjs');
+  const env = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' };
+  let lookups = 0;
+  const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
+  // A native-only run attaches no Chrome, so an exported IFC_GPU_CDP_URL neither tags it cdp nor blocks its resume.
+  assert.deepEqual([runLaunch(false, env, tempDir).provenance.launchMode, lookups], ['local', 0]);
+  const cdp = runLaunch(true, env, tempDir);
+  assert.deepEqual([cdp.stageDir, cdp.provenance.launchMode, cdp.provenance.fixturesStaged, lookups], ['/mnt/c/Temp', 'cdp', true, 1]);
+  const unstaged = runLaunch(true, env, () => null);
+  assert.deepEqual([unstaged.stageDir, unstaged.provenance.fixturesStaged], [null, false], 'rows read through 9P say so');
+  assert.deepEqual([runLaunch(true, {}, tempDir).provenance.fixturesStaged, lookups], [false, 1], 'a local run looks up no Windows temp dir');
+  // The IFCX wrapper resolved it already and hands its stage dir down (empty: none): the child does not look again.
+  const { tmpdir } = await import('node:os');
+  assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir).stageDir, lookups], [tmpdir(), 1]);
+  // A stale handed dir that no longer exists stages nothing, and the rows say so.
+  assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: '/nonexistent/ifcx-stage' }, tempDir).provenance.fixturesStaged, lookups], [false, 1]);
+  assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: '' }, tempDir).provenance.fixturesStaged, lookups], [false, 1]);
+});
+
+test('a resume or reference never mixes staged and 9P-read CDP rows, and the report names the 9P rows (#13035)', async () => {
+  const { checkReferenceLaunchMode, checkResumeLaunchMode, launchSection } = await import('./load-scoreboard-launch.mjs');
+  const staged = { launchMode: 'cdp', fixturesStaged: true }, viaNinep = { launchMode: 'cdp', fixturesStaged: false };
+  assert.doesNotThrow(() => checkResumeLaunchMode([staged], staged));
+  assert.throws(() => checkResumeLaunchMode([staged], viaNinep), /an earlier segment ran cdp\+staged, this one is cdp \(/);
+  assert.throws(() => checkResumeLaunchMode([viaNinep], staged), /an earlier segment ran cdp, this one is cdp\+staged/);
+  assert.doesNotThrow(() => checkReferenceLaunchMode({ ...staged, segments: [staged] }, staged, 'aa/report.json'));
+  assert.throws(() => checkReferenceLaunchMode({ ...staged, segments: [staged, viaNinep] }, staged, 'aa/report.json'), /cdp\+staged\+cdp/);
+  const cdpRow = (fixturesStaged) => ({ lane: 'browser-cold', launchMode: 'cdp', fixturesStaged });
+  const sectionOf = (cdpRows) => launchSection(cdpRows).join('\n');
+  assert.match(sectionOf([cdpRow(true), cdpRow(false)]), /1 of the CDP rows read the fixture through \\\\wsl\.localhost \(9P\)/);
+  assert.doesNotMatch(sectionOf([cdpRow(true), cdpRow(true)]), /9P/);
+});
+
+test('stageFile removes its dir when the copy fails, and its cleanup never throws (#13035)', async () => {
+  const { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { dirname, join } = await import('node:path');
+  const { stageFile } = await import('./load-scoreboard-launch.mjs');
+  const base = mkdtempSync(join(tmpdir(), 'ifcx-stagefile-'));
+  const root = join(base, 'windows-temp'), model = join(base, 'model.ifcx');
+  mkdirSync(root);
+  writeFileSync(model, '{}');
+  try {
+    assert.throws(() => stageFile(join(base, 'missing.ifcx'), root), /ENOENT/);
+    assert.deepEqual(readdirSync(root), [], 'a failed copy leaves no stage dir behind');
+    const staged = stageFile(model, root);
+    // A copy Windows still holds cannot be removed (here: its dir is read-only); the sample's finally must go on.
+    chmodSync(dirname(staged.path), 0o500);
+    try {
+      if (process.getuid?.() !== 0) assert.doesNotThrow(() => staged.cleanup());
+    } finally {
+      chmodSync(dirname(staged.path), 0o700);
+    }
+    staged.cleanup();
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('a local sample launches a fresh headed profile with the scoreboard flags (#13035)', async () => {
   const { events, sampleArgs, restore } = await cdpSampleRig({ cdp: false });
   try {
@@ -506,6 +595,7 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, records the 
     const baseEnv = { ...process.env, LOAD_SCOREBOARD_QUIET_WAIT_MS: '0' };
     delete baseEnv.DISPLAY;
     delete baseEnv.IFC_GPU_CDP_URL;
+    delete baseEnv.WSL_DISTRO_NAME; // no Windows temp dir: the same run on WSL and elsewhere
     const noDisplay = spawnSync(process.execPath, [script, 'run', '--out', join(dir, 'out-no-cdp'),
       '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { encoding: 'utf8', env: baseEnv });
     assert.equal(noDisplay.status, 1);
@@ -526,10 +616,11 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, records the 
       // A fresh context in a running Chrome: storage isolated, browser and GPU processes warm, so not a fully cold open.
       assert.deepEqual([row.launchMode, row.isolation, row.fullyCold], ['cdp', 'context', false]);
       assert.deepEqual([row.cdpUrl, row.chromeArgs], [cdpUrl, ['--cdp-test-flag']], 'the attached Chrome is identifiable afterwards');
+      assert.equal(row.fixturesStaged, false, 'no Windows temp dir: the row says its fixture was read where it is');
     }
     const hostJson = JSON.parse(readFileSync(join(dir, 'out-with-cdp', 'host.json'), 'utf8'));
-    assert.equal(hostJson.launchMode, 'cdp');
-    assert.deepEqual(hostJson.segments.map((seg) => [seg.launchMode, seg.cdpUrl]), [['cdp', cdpUrl]]);
+    assert.deepEqual([hostJson.launchMode, hostJson.cdpUrl, hostJson.fixturesStaged], ['cdp', cdpUrl, false], 'the host record carries the launch too');
+    assert.deepEqual(hostJson.segments.map((seg) => [seg.launchMode, seg.cdpUrl, seg.fixturesStaged]), [['cdp', cdpUrl, false]]);
     const reportMd = readFileSync(join(dir, 'out-with-cdp', 'report.md'), 'utf8');
     // @source-text-assertion-ok subject is the generated report, not a source file
     assert.match(reportMd, /## Launch mode[\s\S]*not fully cold/);

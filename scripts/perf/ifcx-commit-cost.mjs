@@ -28,8 +28,11 @@ import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
 import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
-import { CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
-import { closeProbeContext, launchProvenance, openProbeContext, privateDisplay, stageFile, windowsTempDir } from './load-scoreboard-launch.mjs';
+import { NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
+import { closeProbeContext, openProbeContext, privateDisplay, runLaunch, stageFile } from './load-scoreboard-launch.mjs';
+
+/** The installed Chrome's flags for a local launch off Linux (no Vulkan flags, no private display). */
+const LOCAL_ARGS = ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 /** The property the repository's own fire-rating overlay fixtures edit. */
@@ -81,7 +84,7 @@ async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, com
       ({ browser, context } = await openProbeContext({ chromium, mode, profileDir: profile, env, executablePath }));
     } else {
       context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, viewport: null,
-        args: ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'] });
+        args: LOCAL_ARGS });
     }
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1`);
@@ -159,15 +162,11 @@ async function main() {
   const executablePath = !cdpUrl && process.platform === 'linux' ? (process.env.CHROME || chromium.executablePath()) : null;
   const { server, baseUrl } = await startViewerServer(() => dist);
   // Over CDP from WSL, overlays and the cold-open fixtures live in Windows' own temp dir, so Windows Chrome reads them
-  // natively instead of through \\wsl.localhost (9P); the fixtures are copied once here, outside every timer.
-  const winTemp = cdpUrl ? windowsTempDir() : null;
-  const overlayDir = mkdtempSync(join(winTemp ?? tmpdir(), 'ifcx-overlays-'));
-  for (const fixture of fixtures) fixture.coldPath = stageFile(join(ROOT, fixture.path), winTemp ? overlayDir : null).path;
+  // natively instead of through \\wsl.localhost (9P); the fixtures are copied once, at the top of the try below,
+  // outside every timer.
+  const launch = runLaunch(true), winTemp = launch.stageDir;
   const sessions = Object.fromEntries(fixtures.map((f) => [f.name, []]));
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-  const launchMode = cdpUrl ? 'cdp' : process.platform === 'linux' ? 'linux-xvfb' : 'local';
-  const chromeArgs = cdpUrl ? cdpChromeArgs()
-    : process.platform === 'linux' ? CHROME_ARGS : ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
   const provenance = {
     commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',
     // The build measured may not be this checkout's: index.html names its hashed bundles.
@@ -176,14 +175,19 @@ async function main() {
     workerKind: process.env.IFC_WORKER_KIND ?? null, workerJobId: process.env.IFC_WORKER_JOB_ID ?? null,
     // Over CDP each session is a fresh context in a running Chrome: its cold open is not a fully cold browser. load1 is
     // this harness's machine (WSL), not the Chrome host's.
-    timedEvidence: process.env.IFC_WORKER_KIND === 'benchmark', launchMode, chromeArgs,
-    isolation: launchProvenance(cdpUrl ? 'cdp' : 'local').isolation, fullyCold: !cdpUrl, cdpUrl, fixturesStaged: Boolean(winTemp),
+    // The scoreboard's launch record; off Linux a local launch uses the plain flags, on Linux it names its private Xvfb.
+    timedEvidence: process.env.IFC_WORKER_KIND === 'benchmark', ...launch.provenance,
+    ...(cdpUrl || process.platform === 'linux' ? {} : { chromeArgs: LOCAL_ARGS }),
+    xvfbDisplay: !cdpUrl && process.platform === 'linux' ? display : null,
     rounds, commits,
   };
   const report = () => ({ ...provenance,
     summary: Object.fromEntries(Object.entries(sessions).filter(([, s]) => s.length).map(([name, s]) => [name, summarize(s, commits)])),
     sessions });
+  const overlayDir = mkdtempSync(join(winTemp ?? tmpdir(), 'ifcx-overlays-'));
   try {
+    // Inside the try: a failed copy still removes overlayDir and what was staged in it.
+    for (const fixture of fixtures) fixture.coldPath = stageFile(join(ROOT, fixture.path), winTemp ? overlayDir : null).path;
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
         const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
@@ -196,7 +200,8 @@ async function main() {
     }
   } finally {
     server.close();
-    rmSync(overlayDir, { recursive: true, force: true });
+    // Windows may still hold a staged file after a bounded close gave up: the run's own outcome is what is reported.
+    try { rmSync(overlayDir, { recursive: true, force: true }); } catch { /* swallow-ok: a staged dir left in Windows' temp dir */ }
   }
   console.log(JSON.stringify({ ...report(), sessions: undefined }, null, 2));
 }

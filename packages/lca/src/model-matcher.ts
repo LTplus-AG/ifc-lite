@@ -145,6 +145,7 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
       if (!Number.isInteger(topK) || topK < 0) throw new RangeError(`topK must be an integer >= 0, got ${topK}`);
       // A paid request whose answer would be sliced away.
       if (topK === 0) return [];
+      const limit = Math.min(topK, SHORTLIST);
       const candidates = shortlistFor(query, dataset);
       if (candidates.length === 0) return [];
       const prompt = [
@@ -155,7 +156,7 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
         ...candidates.map((m, i) => `${i + 1}. ${describe(m)}`),
         '',
         // Keeps a widened list of hundreds of entries under the output ceiling.
-        `Rank at most ${Math.min(topK, SHORTLIST)} entries.`,
+        `Rank at most ${limit} entries.`,
       ].join('\n');
       const outcome = await runModelRequest(
         {
@@ -177,7 +178,7 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
       );
       switch (outcome.kind) {
         case 'completed':
-          return parseRanking(outcome.text, candidates, query.name).slice(0, Math.min(topK, SHORTLIST));
+          return parseRanking(outcome.text, candidates, query.name).slice(0, limit);
         case 'cancelled':
           // Surface the caller's own reason, as `matchMaterials` does for its batch.
           signal?.throwIfAborted();

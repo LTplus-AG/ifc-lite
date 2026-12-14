@@ -9,6 +9,7 @@
  */
 
 import type { JSONSchemaType } from 'ajv';
+import { shallow } from 'zustand/shallow';
 import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaResult } from '@ifc-lite/lca';
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
@@ -21,8 +22,12 @@ import { invalidInput, stale, unavailable } from './refusals';
 
 type Indicator = (typeof PANEL_INDICATORS)[number];
 
-/** What matching reads: a change to any of these while it runs makes it stale. */
-const inputsOf = (s: ViewerState) => [s.models, s.ifcDataStore, s.mutationViews, s.mutationVersion] as const;
+/**
+ * What matching reads, field by field: a change to any of these while it runs
+ * makes it stale. Visibility, collapse and rename replace the models Map but
+ * change none of them (as in the panel's `useLcaAssessment`).
+ */
+const inputsOf = (s: ViewerState, models = lcaModelInputs(s)): unknown[] => [s.mutationVersion, ...models.flatMap((m) => [m.modelId, m.store, m.idOffset, m.view])];
 
 /** Shares and their KBOB matches. Overrides, indicator and colours do not change them. */
 async function match(c: ViewerOperationContext) {
@@ -32,15 +37,15 @@ async function match(c: ViewerOperationContext) {
   const shares = collectShares(inputs, before.mutationVersion);
   const dataset = await loadBundledDataset();
   const { assignments } = await matchMaterials(shares, dataset, { signal: c.signal });
-  const matched = { dataset, shares, assignments, inputs: inputsOf(before) };
+  const matched = { dataset, shares, assignments, inputs: inputsOf(before, inputs) };
   checkpoint(c);
   assertCurrent(matched);
   return matched;
 }
 type Matched = Awaited<ReturnType<typeof match>>;
 
-function assertCurrent({ inputs }: { inputs: ReturnType<typeof inputsOf> }) {
-  if (inputsOf(useViewerStore.getState()).some((value, i) => value !== inputs[i])) throw stale('The models changed during the assessment.');
+function assertCurrent({ inputs }: { inputs: unknown[] }) {
+  if (!shallow(inputsOf(useViewerStore.getState()), inputs)) throw stale('The models changed during the assessment.');
 }
 
 /** The calculation with the overrides in the store now. */
@@ -111,27 +116,28 @@ export const analyticsLcaOperations = [
 
   viewerOperation<{ indicator: Indicator }>(lca('lca.setIndicator', 'Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.', ['configuration']), {
     type: 'object', properties: { indicator: { type: 'string', enum: [...PANEL_INDICATORS] } }, required: ['indicator'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ indicator: Indicator }>, (i, c) => write(c, () => useViewerStore.getState().setLcaIndicator(i.indicator))),
+  } satisfies JSONSchemaType<{ indicator: Indicator }>, ({ indicator }, c) => write(c, () => useViewerStore.getState().setLcaIndicator(indicator))),
 
   viewerOperation<{ materialName: string; code: string; quantityFactor: number }>(lca('lca.setOverride', 'Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step. Like every lca write, returns totals and counts; lca.assess lists the overrides and materials.', ['configuration']), {
     type: 'object',
     properties: { materialName: { type: 'string', minLength: 1, maxLength: 500, pattern: '\\S' }, code: { type: 'string', minLength: 1, maxLength: 50 }, quantityFactor: { type: 'number', minimum: 0, maximum: 1e6 } },
     required: ['materialName', 'code', 'quantityFactor'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ materialName: string; code: string; quantityFactor: number }>, async (i, c) => {
+  } satisfies JSONSchemaType<{ materialName: string; code: string; quantityFactor: number }>, async ({ materialName: name, code, quantityFactor }, c) => {
+    // The validated values, read before the match awaits: a caller that edits its input object meanwhile changes nothing.
+    const materialName = name.trim();
     const matched = await match(c);
-    if (!matched.dataset.materials.some((m) => m.code === i.code)) throw invalidInput('unknown-target', `No KBOB entry has code '${i.code}'.`);
-    const materialName = i.materialName.trim();
+    if (!matched.dataset.materials.some((m) => m.code === code)) throw invalidInput('unknown-target', `No KBOB entry has code '${code}'.`);
     if (!matched.shares.some((share) => share.materialName?.trim() === materialName)) throw invalidInput('unknown-target', `No assessed material is named '${materialName}'.`);
-    return write(c, () => useViewerStore.getState().setLcaOverride({ materialName, code: i.code, quantityFactor: i.quantityFactor }), matched);
+    return write(c, () => useViewerStore.getState().setLcaOverride({ materialName, code, quantityFactor }), matched);
   }),
 
   viewerOperation<{ action: 'undo' | 'redo' | 'clear' }>(lca('lca.history', 'Undo or redo one what-if step, or clear every override as one undoable step.', ['configuration']), {
     type: 'object', properties: { action: { type: 'string', enum: ['undo', 'redo', 'clear'] } }, required: ['action'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ action: 'undo' | 'redo' | 'clear' }>, async (i, c) => {
+  } satisfies JSONSchemaType<{ action: 'undo' | 'redo' | 'clear' }>, async ({ action }, c) => {
     const refuseEmpty = () => {
       const { past, present, future } = useViewerStore.getState().lcaOverrides;
-      if (!(i.action === 'undo' ? past : i.action === 'redo' ? future : present).length) {
-        throw unavailable(i.action === 'clear' ? 'There are no what-if overrides to clear.' : `There is nothing to ${i.action}.`);
+      if (!(action === 'undo' ? past : action === 'redo' ? future : present).length) {
+        throw unavailable(action === 'clear' ? 'There are no what-if overrides to clear.' : `There is nothing to ${action}.`);
       }
     };
     refuseEmpty();
@@ -139,11 +145,11 @@ export const analyticsLcaOperations = [
     return write(c, () => {
       refuseEmpty();
       const s = useViewerStore.getState();
-      if (i.action === 'undo') s.undoLcaOverride(); else if (i.action === 'redo') s.redoLcaOverride(); else s.clearLcaOverrides();
+      if (action === 'undo') s.undoLcaOverride(); else if (action === 'redo') s.redoLcaOverride(); else s.clearLcaOverrides();
     });
   }),
 
   viewerOperation<{ shown: boolean }>(lca('lca.setColours', 'Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed: the colours are those of this call\'s assessment until the next lca write, while the open panel keeps them current.', ['configuration', 'view']), {
     type: 'object', properties: { shown: { type: 'boolean' } }, required: ['shown'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ shown: boolean }>, (i, c) => write(c, () => useViewerStore.getState().setLcaColoursShown(i.shown))),
+  } satisfies JSONSchemaType<{ shown: boolean }>, ({ shown }, c) => write(c, () => useViewerStore.getState().setLcaColoursShown(shown))),
 ];

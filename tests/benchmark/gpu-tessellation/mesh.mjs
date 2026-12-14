@@ -110,7 +110,10 @@ export function compare(renderer, gpu, cpu, modelSize) {
         cpuSignedVolume: cpu.signedVolume, gpuSignedVolume: gpu.signedVolume },
     });
   }
-  if (!report.watertightOk || gpu.openEdges || gpu.nonManifoldEdges) {
+  // Independently closed solids can share an edge after product-wide
+  // welding. Compare that topology with the CPU product while requiring
+  // each dispatched solid to be closed in measureGpu.
+  if (gpu.openEdges !== cpu.openEdges || gpu.nonManifoldEdges !== cpu.nonManifoldEdges) {
     failures.push({
       criterion: 'watertightness', magnitude: { cpuOpen: cpu.openEdges, cpuNonManifold: cpu.nonManifoldEdges,
         gpuOpen: gpu.openEdges, gpuNonManifold: gpu.nonManifoldEdges },

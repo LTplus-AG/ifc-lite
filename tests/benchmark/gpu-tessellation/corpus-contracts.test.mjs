@@ -38,6 +38,12 @@ test('GPU corpus gate routes the rotated IFC box through IFGP and measures the C
     assert.equal(cpu.openEdges, 0);
     const good = { ...cpu, invalidEntityLanes: 0 };
     assert.deepEqual(compare(renderer, good, cpu, 4), []);
+    // Touching closed spans can produce the same non-manifold edges after
+    // welding the product on both routes. Extra GPU edges still fail.
+    const touching = { ...cpu, nonManifoldEdges: 3 };
+    assert.deepEqual(compare(renderer, { ...good, nonManifoldEdges: 3 }, touching, 4), []);
+    assert.deepEqual(compare(renderer, { ...good, nonManifoldEdges: 4 }, touching, 4).map(f => f.criterion),
+      ['watertightness']);
     assert.deepEqual(compare(renderer, {
       ...good, bboxMax: good.bboxMax.map(v => v + 5e-7),
       signedVolume: -cpu.signedVolume * 1.002, openEdges: 3,

@@ -18,8 +18,9 @@ real IFGP payload, uses the viewer's color-bucket packing and dispatch, and read
 the production buffers and shader flags back. For emitted products it repeats
 the same WASM jobs with emission disabled. Both meshes are compared in the
 post-RTC Y-up frame. The bbox tolerance uses the diagonal of the CPU model, and
-the volume tolerance is 0.1%. The gate checks watertightness, signed-volume
-orientation and area-weighted normal agreement. It retains every failing product
+the volume tolerance is 0.1%. The gate requires closed GPU spans and checks that
+the welded CPU and GPU products have equal open and non-manifold edge counts.
+It also checks signed-volume orientation and area-weighted normal agreement. It retains every failing product
 express ID and criterion with numerical details.
 
 The coverage denominator counts unique product IDs per IFC solid class. A

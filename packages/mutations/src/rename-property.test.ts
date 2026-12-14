@@ -1612,10 +1612,10 @@ it('clears restored sourceId and renameRemoval when renaming a property back to 
         { expressId: 12, name: 'W', value: 'from12', type: PropertyValueType.String },
       ],
     },
-    { name: 'Q', properties: [{ expressId: 10, name: 'Y', value: 'from10', type: PropertyValueType.String }] },
+    { name: 'Q', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
   ]);
   sharedAtom.renameProperty([1], member('P', 'X'), member('R', 'X'));
-  sharedAtom.renameProperty([1], member('Q', 'Y'), member('P', 'X'));
+  sharedAtom.renameProperty([1], member('Q', 'X'), member('P', 'X'));
   expect(sharedAtom.getPropertyMutation(1, 'P', 'X')).toMatchObject({
     operation: 'SET',
     renameRemoval: 'member',

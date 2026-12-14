@@ -47,7 +47,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * `Stahlbetonbewehrung`).
  */
 export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
-export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
+export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
  * Whole words that imply as an {@link IMPLIES} key does: `Ortbeton - bewehrt`

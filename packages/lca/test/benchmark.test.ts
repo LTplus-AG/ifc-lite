@@ -158,6 +158,18 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
     for (const name of ['Unreinforced concrete', 'Unbewehrter Beton', 'Beton']) expect(await assigned(name), name).toBe('01.002');
   });
 
+  it('reads keys inside compounds and modifiers as one concept (rebase onto #13361)', async () => {
+    // A negated compound headed by a one-word key excludes what the key names.
+    expect(nameNegations('Wand ohne Hartgipsplatte').excluded).toContain('gipskartonplatte');
+    expect(nameNegations('Dach ohne Polymerbitumenbahn').excluded).toContain('dichtungsbahn bituminoes');
+    // A key consumed inside a compound leaves no word behind: `Betonbewehrung` is rebar, not concrete too.
+    expect(expandSynonyms('Betonbewehrung').concepts).toEqual(expandSynonyms('Bewehrung').concepts);
+    expect(await assigned('Betonbewehrung')).toBe(await assigned('Bewehrung'));
+    // `Steel` only says how the concrete is reinforced.
+    expect(codes('Steel reinforced concrete', 1)).toEqual(['01.002']);
+    expect(await assigned('Steel reinforced concrete')).toBeUndefined();
+  });
+
   it('affirms only a lone term or the family all alternatives share', async () => {
     const lacking = (de: string) => ({ ...material(kbob, '02.001'), code: '02.990', name: { de, fr: de } });
     const forced = async (entry: string, name: string) =>

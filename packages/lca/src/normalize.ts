@@ -373,7 +373,8 @@ function matchConcepts(name: string): { keys: (typeof SYNONYM_KEYS)[number][]; r
     keys.push(key);
     // A matched key consumes its text, so the generic `rigid insulation`
     // inside `semi-rigid insulation` adds nothing of its own.
-    rest = rest.replace(all, ' ');
+    // A mark, not a space, so what a compound leaves (`beton` of `Betonbewehrung`) starts no key of its own.
+    rest = rest.replace(all, '#');
   }
   return { keys, rest };
 }

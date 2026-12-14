@@ -13,9 +13,10 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { groupHintsFor } from './hints.js';
-import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within, type SynonymConcept } from './normalize.js';
+import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 import { ABBREVIATIONS } from './synonyms.js';
+import { conceptCoverage, coverage, edge, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
 export interface MatchQuery {
@@ -32,95 +33,6 @@ export interface MatchCandidate {
 export interface Matcher {
   /** `signal` aborts when another match in the same batch failed or the caller cancelled. */
   match(query: MatchQuery, dataset: LcaDataset, topK: number, signal?: AbortSignal): Promise<readonly MatchCandidate[]>;
-}
-
-/**
- * Lexical scoring weights. They are tuned together with `minScore` in
- * {@link matchMaterials}; change them as a set and re-run the benchmark.
- */
-const WEIGHTS = {
-  /** The candidate token is a compound of the query token (`beton` in `hochbaubeton`). */
-  compound: 0.85,
-  /** The query token is a compound of the candidate token: the candidate is more generic. */
-  generic: 0.7,
-  /** Coverage blend: mean best match per query token vs the single best. */
-  mean: 0.6,
-  best: 0.4,
-  /** Coverage through synonym concepts counts slightly less than the authored words. */
-  synonym: 0.9,
-  /** The authored word itself, when synonyms explain the whole name: a fallback below them. */
-  explained: 0.7,
-  /** Bonus for matching the material group heading. */
-  group: 0.1,
-  /**
-   * Factor for entries outside the element type's plausible groups: a hint,
-   * not a filter. Mild enough that an exact off-hint name (0.9) still beats
-   * a half-matching hinted one (0.8 with the group bonus).
-   */
-  offHint: 0.9,
-} as const;
-
-/** `inner` starts or ends `outer`. */
-const edge = (outer: string, inner: string): boolean => outer.startsWith(inner) || outer.endsWith(inner);
-
-/** `inner` starts or ends the compound `outer`: `stahl` in `Stahlbeton`, not `roof` in `Fireproofing`. */
-const affix = (outer: string, inner: string): boolean => inner.length >= MIN_CONTAINED && edge(outer, inner);
-
-function tokenSimilarity(q: string, c: string, generic: number): number {
-  if (q === c) return 1;
-  if (within(c, q)) return WEIGHTS.compound;
-  return affix(q, c) ? generic : 0;
-}
-
-/** The best similarity of query token `q` to any candidate token. */
-function bestSimilarity(q: string, candidate: readonly string[], generic: number): number {
-  let best = 0;
-  for (const c of candidate) {
-    best = Math.max(best, tokenSimilarity(q, c, generic));
-    if (best === 1) break;
-  }
-  return best;
-}
-
-/** How well candidate tokens cover the query tokens, 0..1. `generic` is the credit for a candidate token inside a query token. */
-function coverage(query: readonly string[], candidate: readonly string[], generic: number = WEIGHTS.generic): number {
-  if (query.length === 0 || candidate.length === 0) return 0;
-  let sum = 0;
-  let max = 0;
-  for (const q of query) {
-    const best = bestSimilarity(q, candidate, generic);
-    sum += best;
-    max = Math.max(max, best);
-  }
-  return WEIGHTS.mean * (sum / query.length) + WEIGHTS.best * max;
-}
-
-/** The share of a KBOB term's words the candidate names: half of `Dichtungsbahn Gummi EPDM` is no EPDM membrane. */
-function termCoverage(term: readonly string[], candidate: readonly string[]): number {
-  let sum = 0;
-  for (const q of term) sum += bestSimilarity(q, candidate, 0);
-  return term.length === 0 ? 0 : sum / term.length;
-}
-
-/**
- * Mean over concepts of the best-covered alternative: OR within a key, AND
- * across keys. Every key counts the same, so a long key does not carry a
- * short one it misses (`rigid insulation steel`). The mean is scaled by the
- * share of keys covered at all, so one uncovered key of two halves the
- * score twice: `steel insulation` ranks Glaswolle but never assigns it. A
- * candidate in the family every alternative shares covers the key too, less
- * than a term: `Sperrholz` is wood.
- */
-function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
-  let sum = 0;
-  let covered = 0;
-  for (const { terms, shared } of concepts) {
-    let best = shared !== undefined && candidate.some((t) => within(t, shared)) ? WEIGHTS.generic : 0;
-    for (const term of terms) best = Math.max(best, termCoverage(term, candidate));
-    sum += best;
-    if (best > 0) covered++;
-  }
-  return concepts.length === 0 ? 0 : (sum / concepts.length) * (covered / concepts.length);
 }
 
 interface Indexed {

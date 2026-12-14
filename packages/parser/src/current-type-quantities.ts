@@ -19,7 +19,7 @@ import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
 
-const MAX_TYPE_DEFINITIONS = 256;
+export const MAX_TYPE_DEFINITIONS = 256;
 const MAX_UNIT_READS = 512;
 const TOP_LEVEL_MEMBER_REFUSAL = 'Native type quantity references are unreadable';
 const COMPLEX_CHILD_REFUSAL = 'Native complex quantity children are unreadable';

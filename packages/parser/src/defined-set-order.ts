@@ -300,14 +300,6 @@ export function sourceRelatedQuantitySetIds(
     onMissingMember?.();
     return [];
   }
-  const index = store.selectionRelationshipIndex;
-  if (index
-    && index.retryTypeRows.length === 0
-    && index.typeExceptionalReferences.size === 0
-    && (index.exceptionalSubjects.get(ownerId)?.length ?? 0) === 0
-    && !(store.relationshipsPending && (index.typeDefinitions.get(ownerId)?.length ?? 0) > 0)) {
-    return relatedQuantitySetIds(store, ownerId);
-  }
   try {
     return relationships.definitionsOf(ownerId);
   } catch (error) {

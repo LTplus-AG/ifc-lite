@@ -6,7 +6,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceRelatedQuantitySetIds, sourceTypeIdForElement } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
+import { MAX_TYPE_DEFINITIONS, readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
@@ -169,6 +169,8 @@ function sourceTypeQuantities(
     const seenQsetKeys = new Set<string>();
     const { ownedGroups, visitOwn } = ownedGroupReader(onComplex, Boolean(onMissingMember));
     const ownSetIds = new Set<number>();
+    let ownRawLength = 0;
+    let ownValidCount = 0;
     const context = sourceQuantityRead(onMissingMember);
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
@@ -178,9 +180,14 @@ function sourceTypeQuantities(
     } else {
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
+            ownRawLength = hasPropertySets.length;
             for (const id of hasPropertySets) {
-                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
-                else onMissingMember?.();
+                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
+                    ownSetIds.add(id);
+                    ownValidCount++;
+                } else {
+                    onMissingMember?.();
+                }
             }
         } else if (hasPropertySets !== null) {
             onMissingMember?.();
@@ -193,6 +200,10 @@ function sourceTypeQuantities(
         : relatedQuantitySetIds(store, typeId);
     if (strictRelationships) {
         if (relationRefused) return null;
+        if (ownRawLength > MAX_TYPE_DEFINITIONS || ownValidCount + typeQsetIds.length > MAX_TYPE_DEFINITIONS) {
+            onMissingMember?.();
+            return null;
+        }
         const hasUnsupported = (ids: Iterable<number>) => {
             for (const id of ids) {
                 const ref = getEntityRefFromStore(store, id);

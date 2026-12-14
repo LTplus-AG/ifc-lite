@@ -15,7 +15,7 @@ const ARC_STEP = Math.PI / 36;
 const MIN_ARC_SEGMENTS = 4;
 const MAX_ARC_SEGMENTS = 128;
 
-export function arcSegmentCount(sweepRad: number): number {
+function arcSegmentCount(sweepRad: number): number {
   const n = Math.ceil(Math.abs(sweepRad) / ARC_STEP);
   return Math.min(MAX_ARC_SEGMENTS, Math.max(MIN_ARC_SEGMENTS, n));
 }

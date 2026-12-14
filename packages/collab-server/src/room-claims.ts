@@ -35,21 +35,21 @@ export const EXPIRY_SLACK_SEC = 60;
  * caller bounds the total). Further mints for a pending room are refused,
  * not left unrecorded.
  */
-export const MAX_PENDING_CLAIM_TOKENS = 4;
+const MAX_PENDING_CLAIM_TOKENS = 4;
 
 /** The id and expiry (seconds since epoch) of a minted token. */
-export interface MintedToken {
+interface MintedToken {
   jti: string;
   exp: number;
 }
 
 /** A pending claim as persisted: claim time and `jti -> exp` of its tokens. */
-export interface PendingClaimRecord {
+interface PendingClaimRecord {
   at: number;
   tokens: Record<string, number>;
 }
 
-export type ReleaseOutcome =
+type ReleaseOutcome =
   /** Removed; every token it recorded (`jti -> exp`) must now be revoked. */
   | { kind: 'released'; tokens: Map<string, number> }
   /** Confirmed (joined, or adopted from disk) or holding persisted data. */

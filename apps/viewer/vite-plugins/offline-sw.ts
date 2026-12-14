@@ -15,6 +15,9 @@ import type { Plugin } from 'vite';
 // modules because the output names can consist of only a hash (#13288).
 const REOPEN_MODULES = new Set([
   'src/components/viewer/Viewport.tsx', // Lazy since #13687, required to draw a reopened model.
+  // Both lazy hosts activate as soon as the reopened model is present.
+  'src/components/viewer/ViewportModelOverlaysActive.tsx',
+  'src/components/viewer/ViewportModelAssetsActive.tsx',
   'src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts', 'src/lib/geo/georef-diagnosis.ts',
   'src/lib/overlay-parse/index.ts', 'src/lib/search/tier1-index.ts',
   'src/services/opfs-cache/opfs-cpu-geometry.ts',

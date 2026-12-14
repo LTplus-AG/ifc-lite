@@ -133,6 +133,12 @@ describe('offlineServiceWorker Vite plugin', () => {
         imports: ['assets/renderer.js'],
       },
       'assets/renderer.js': { type: 'chunk' as const, imports: [] },
+      'assets/Xv42s.js': {
+        type: 'chunk' as const, moduleIds: ['/repo/apps/viewer/src/components/viewer/ViewportModelOverlaysActive.tsx'],
+      },
+      'assets/Gf58w.js': {
+        type: 'chunk' as const, moduleIds: ['/repo/apps/viewer/src/components/viewer/ViewportModelAssetsActive.tsx'],
+      },
       'assets/DEV9tD9N.js': {
         type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/hooks/opfsSnapshotWrite.ts'],
       },
@@ -145,6 +151,8 @@ describe('offlineServiceWorker Vite plugin', () => {
     }
     assert.ok(urls.includes('/assets/K83nD2wf.js'), '#13687 offline reopen needs the lazy viewport');
     assert.ok(urls.includes('/assets/renderer.js'), '#13687 the viewport must load its dependencies offline');
+    assert.ok(urls.includes('/assets/Xv42s.js'), '#13687 model overlays mount on offline reopen');
+    assert.ok(urls.includes('/assets/Gf58w.js'), '#13687 model assets mount on offline reopen');
     assert.ok(urls.includes('/features.json'), '#12980 installs the catalogue even without a link in index.html');
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-huge.js'), false);

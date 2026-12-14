@@ -7,6 +7,7 @@
  * write plan was built must be refused by the helper's anchored walk, not
  * only by path re-validation.
  */
+import { spawnSync } from 'node:child_process';
 import { renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,12 +28,9 @@ vi.mock('./safe-path.js', async (original) => {
   };
 });
 
-/** Delete synchronously inside the plan hook; a second call finds nothing. */
-function unlinkSyncQuiet(path: string): void {
-  try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-}
-
 const { removeOutputFile, writeOutputFile } = await import('./safe-write.js');
+const { prepareSafeWritePath } = await import('./safe-path.js');
+const { SAFE_WRITE_CHILD_SOURCE } = await import('./safe-write-child.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
 const { fullScope } = await import('./auth/scope.js');
 
@@ -60,13 +58,35 @@ describe.skipIf(process.platform === 'win32')('anchored write after a parent swa
 
   it('treats a destination deleted after planning as absent (#13605)', async () => {
     const target = join(scratch, 'map.json');
-    afterPlan.hook = () => unlinkSyncQuiet(target);
+    let deleted = 0;
+    afterPlan.hook = () => {
+      unlinkSync(target);
+      deleted += 1;
+    };
     await writeFile(target, 'old');
     await removeOutputFile(target, toolCtx());
+    expect(deleted).toBe(1);
     await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' });
     await writeFile(target, 'old');
     await writeOutputFile(target, 'new', toolCtx());
+    expect(deleted).toBe(2);
     expect(await readFile(target, 'utf-8')).toBe('new');
+  });
+
+  it('refuses a payload shorter than the header declares (#13605)', async () => {
+    const target = join(scratch, 'out.ifc');
+    await writeFile(target, 'good');
+    const plan = await prepareSafeWritePath(target, toolCtx());
+    const header = Buffer.from(JSON.stringify({ ...plan, operation: 'write', payloadLength: 10 }));
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(header.length);
+    // What a host killed mid-export leaves on the helper's stdin.
+    const run = spawnSync(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], {
+      cwd: plan.anchor,
+      input: Buffer.concat([length, header, Buffer.from('abc')]),
+    });
+    expect(JSON.parse(run.stdout.toString('utf-8'))).toMatchObject({ ok: false, code: 'EINVAL' });
+    expect(await readFile(target, 'utf-8')).toBe('good');
   });
 
   it('refuses when the parent becomes a link out of the root after planning', async () => {

@@ -122,7 +122,7 @@ async function runChild<T>(
   config: SafeWritePlan & Record<string, unknown>,
   payload: Uint8Array = new Uint8Array(0),
 ): Promise<T> {
-  const header = Buffer.from(JSON.stringify(config), 'utf-8');
+  const header = Buffer.from(JSON.stringify({ ...config, payloadLength: payload.byteLength }), 'utf-8');
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(header.length);
   // Host preloads (NODE_OPTIONS --require/--import) must not run in, or write

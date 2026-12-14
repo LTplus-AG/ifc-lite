@@ -130,14 +130,24 @@ function createExclusive(config, payload) {
   writeNew(config.leaf, payload, config.mode == null ? 0o666 : config.mode);
 }
 
+/**
+ * The checks a destination must pass before it is replaced or removed.
+ * prepare runs them too, so a transform refuses before it drops its old map.
+ */
+function replaceableDestination(config) {
+  const previous = verifyExpected(config, true);
+  if (!previous) return undefined;
+  // A rename would silently replace a FIFO, socket or device with a plain file.
+  if (!previous.isFile()) failure('EINVAL', 'The output destination is not a regular file.');
+  // The swap needs only the parent to be writable; keep honouring a
+  // destination its owner made read-only, as an in-place write would.
+  fs.accessSync(config.leaf, fs.constants.W_OK);
+  return previous;
+}
+
 function replaceFile(config, payload) {
   if (config.exclusive) return createExclusive(config, payload);
-  const previous = verifyExpected(config, true);
-  // The swap below needs only the parent to be writable; keep honouring a
-  // destination its owner made read-only, as an in-place write would.
-  if (previous) fs.accessSync(config.leaf, fs.constants.W_OK);
-  // A rename would silently replace a FIFO, socket or device with a plain file.
-  if (previous && !previous.isFile()) failure('EINVAL', 'The output destination is not a regular file.');
+  const previous = replaceableDestination(config);
   const mode = config.mode == null
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
@@ -170,11 +180,12 @@ function replaceAside(leaf, temp) {
     fs.renameSync(aside, leaf);
     throw error;
   }
-  fs.unlinkSync(aside);
+  // The new output is in place; a leftover copy of the old one is not a failure.
+  try { fs.unlinkSync(aside); } catch { /* best effort */ }
 }
 
 function removeFile(config) {
-  const current = verifyExpected(config, true);
+  const current = replaceableDestination(config);
   if (!current) return;
   fs.unlinkSync(config.leaf);
 }
@@ -213,12 +224,18 @@ async function main() {
   if (headerLength > input.length - 4) failure('EINVAL', 'Invalid safe-write request header.');
   const config = JSON.parse(input.subarray(4, 4 + headerLength).toString('utf8'));
   const payload = input.subarray(4 + headerLength);
+  // A host that dies mid-request closes stdin early: never write a short payload.
+  if (payload.length !== config.payloadLength) failure('EINVAL', 'Incomplete safe-write request payload.');
   const createMissing = config.operation === 'prepare' || config.operation === 'write';
   let result = null;
   if (!enterParent(config, createMissing)) result = missingParent(config);
   // prepare runs before a transform removes its old sidecar; refusing an
-  // unwritable parent here keeps that map when the swap could never happen.
-  else if (config.operation === 'prepare') fs.accessSync('.', fs.constants.W_OK);
+  // unwritable parent or destination here keeps that map when the swap could
+  // never happen.
+  else if (config.operation === 'prepare') {
+    fs.accessSync('.', fs.constants.W_OK);
+    replaceableDestination(config);
+  }
   else if (config.operation === 'write') replaceFile(config, payload);
   else if (config.operation === 'remove') removeFile(config);
   else if (config.operation === 'checkpoint') result = await checkpoint(config);

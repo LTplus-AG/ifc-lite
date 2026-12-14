@@ -277,6 +277,33 @@ describe('resolveSafePath', () => {
       }
     });
 
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the GUID map when the primary cannot be replaced (#13605)', async () => {
+      const ctx = toolCtx(scratch);
+      const map = join(scratch, 'map.json');
+      const fifo = join(scratch, 'fifo.ifc');
+      const locked = join(scratch, 'readonly.ifc');
+      execFileSync('mkfifo', [fifo]);
+      await writeFile(locked, 'old ifc');
+      await chmod(locked, 0o444);
+      for (const primary of [fifo, locked]) {
+        await writeFile(map, 'old map');
+        const sidecar = { path: await resolveSafePath(map, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+        await expect(writeTransformOutput(ctx, [], await resolveSafePath(primary, ctx, 'write'), bytes('new'), sidecar))
+          .rejects.toThrow();
+        expect(await readFile(map, 'utf-8')).toBe('old map');
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a FIFO as the GUID map destination (#13605)', async () => {
+      const ctx = toolCtx(scratch);
+      const fifo = join(scratch, 'map.fifo');
+      execFileSync('mkfifo', [fifo]);
+      const sidecar = { path: await resolveSafePath(fifo, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(join(scratch, 'o.ifc'), ctx, 'write'), bytes('new'), sidecar))
+        .rejects.toThrow(/not a regular file/);
+      expect((await lstat(fifo)).isFIFO()).toBe(true);
+    });
+
     it('refuses a dangling leaf link that points outside the root (#13605 filesystem-authorization.safe-path-toctou)', async () => {
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-dangling-outside-')));
       const escaped = join(outside, 'escaped.ifc');

@@ -56,13 +56,14 @@ export const CDP_BROWSER_OUTSIDE = Object.freeze({ cpuMs: null, pressureUs: null
 
 /**
  * Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. Playwright's
- * CDPSession.send has no timeout, so every protocol call and the detach are bounded by `timeoutMs`.
+ * CDPSession.send has no timeout, so every protocol call, the detach and the open's own page reads (short reads; the
+ * readiness wait is waitForFunction with its own timeout) are bounded by `timeoutMs`.
  */
 export async function wrapPageForCdpUpload(context, page, { toHostPath = toCdpHostPath, timeoutMs = CDP_TIMEOUT_MS } = {}) {
   const cdp = await withTimeout(context.newCDPSession(page), timeoutMs, 'CDP newCDPSession');
   const send = (method, params) => withTimeout(cdp.send(method, params), timeoutMs, `CDP ${method}`);
   const target = {
-    evaluate: page.evaluate.bind(page),
+    evaluate: (fn, arg) => withTimeout(page.evaluate(fn, arg), timeoutMs, 'CDP page evaluate'),
     waitForFunction: page.waitForFunction.bind(page),
     locator: (selector) => ({
       setInputFiles: async (files) => {

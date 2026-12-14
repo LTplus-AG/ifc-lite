@@ -301,11 +301,11 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * A browserSample rig with a fake Playwright Chrome reached over CDP (IFC_GPU_CDP_URL set for the sample's duration).
  * `hang` makes the file upload, the failure screenshot, the GPU-health read, the CDP detach and both closes never
  * answer, as a stalled remote Chrome would.
- * `hangGpu` makes only the GPU-health read never answer, after a clean cold open.
+ * `hangGpu` makes only the GPU-health read never answer, after a clean cold open; `hangArm` the open's clock arm.
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -351,7 +351,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, cdp = true } = {}) 
     evaluate: async (fn, arg) => {
       if (fn.name === 'shellState') return { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
       if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
-      if (fn.name === 'armLoadClock') { events.sequence.push('arm'); return 100; }
+      if (fn.name === 'armLoadClock') { if (hangArm) return never(); events.sequence.push('arm'); return 100; }
       if (fn.name === 'readBenchLongTasks') return [];
       const src = String(fn);
       if (src.includes('__benchSettle')) return undefined;
@@ -490,6 +490,20 @@ test('a CDP sample whose upload, failure diagnostics, detach and closes never an
     const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
     assert.equal(sample.lanes['browser-cold'].ok, false);
     assert.match(sample.lanes['browser-cold'].error, /CDP DOM\.setFileInputFiles did not answer within 100 ms/);
+  } finally {
+    clearTimeout(timer);
+    restore();
+  }
+});
+
+test('a CDP sample whose open reads never answer fails within its bound (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hangArm: true });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
+    assert.equal(sample.lanes['browser-cold'].ok, false);
+    assert.match(sample.lanes['browser-cold'].error, /CDP page evaluate did not answer within 100 ms/);
   } finally {
     clearTimeout(timer);
     restore();

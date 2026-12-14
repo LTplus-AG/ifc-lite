@@ -215,15 +215,8 @@ export function isSectionKeyword(text: string, start: number, end: number, upper
   return after === end - 1 && text.charCodeAt(after) === 0x3b /* ; */;
 }
 
-/** True when `text[start..end)` is a single `KEYWORD(...);` header entity with no bare `#`. */
-export function isCleanHeaderStatement(text: string, start: number, end: number): boolean {
-  if (end <= start || text.charCodeAt(end - 1) !== 0x3b /* ; */) return false;
-  const q = firstNonTriviaOffset(text, start, end);
-  if (q >= end || !isAsciiLetterCode(text.charCodeAt(q))) return false;
-  let k = q + 1;
-  while (k < end && isAsciiIdentCode(text.charCodeAt(k))) k++;
-  const open = firstNonTriviaOffset(text, k, end);
-  if (open >= end || text.charCodeAt(open) !== 0x28 /* ( */) return false;
+function hasBalancedCleanArgs(text: string, open: number, end: number): boolean {
+  if (open >= end - 1 || text.charCodeAt(open) !== 0x28 /* ( */) return false;
   let depth = 0;
   for (let i = open; i < end - 1; ) {
     const lex = skipHeaderLexical(text, i, end - 1);
@@ -238,6 +231,26 @@ export function isCleanHeaderStatement(text: string, start: number, end: number)
     i++;
   }
   return false;
+}
+
+/** True when `text[start..end)` is a single `KEYWORD(...);` header entity with no bare `#`. */
+export function isCleanHeaderStatement(text: string, start: number, end: number): boolean {
+  if (end <= start || text.charCodeAt(end - 1) !== 0x3b /* ; */) return false;
+  const q = firstNonTriviaOffset(text, start, end);
+  if (q >= end || !isAsciiLetterCode(text.charCodeAt(q))) return false;
+  let k = q + 1;
+  while (k < end && isAsciiIdentCode(text.charCodeAt(k))) k++;
+  const open = firstNonTriviaOffset(text, k, end);
+  return hasBalancedCleanArgs(text, open, end);
+}
+
+/** True when `text[start..end)` is a well-formed `DATA;` or ed.3 `DATA(...);` section marker with no bare `#`. */
+export function isDataSectionMarker(text: string, start: number, end: number): boolean {
+  if (end <= start || text.charCodeAt(end - 1) !== 0x3b /* ; */) return false;
+  const q = firstNonTriviaOffset(text, start, end);
+  if (q + 4 >= end || !matchesAsciiKeyword(text, q, 'DATA')) return false;
+  const after = firstNonTriviaOffset(text, q + 4, end);
+  return after === end - 1 || hasBalancedCleanArgs(text, after, end);
 }
 
 /**

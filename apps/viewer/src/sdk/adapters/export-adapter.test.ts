@@ -3356,3 +3356,204 @@ test('stripScheduleEntities aligns unmatched DATA-section tracking with parser d
   ].join('\n');
   expectUnmatchedRefusal('missing DATA; marker with bare #6 record inside HEADER statement', missingDataHeaderRefInArgs, 'FILE_DESCRIPTION(#6=IFCTASK');
 });
+
+test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers after ENDSEC while refusing malformed or non-section markers (#13370)', () => {
+  const expectUnmatchedRefusal = (
+    label: string,
+    source: string,
+    marker: string,
+    detail = 'has an unescaped apostrophe',
+  ): void => {
+    const offset = source.indexOf(marker);
+    assert.ok(offset >= 0, `${label}: marker present`);
+    const expected = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} ${detail}, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expected,
+        `${label}: edited export must refuse at offset ${offset}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  };
+
+  const multiDataValid = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#2=IFCWALL('w1',$,'W1',$,$,$,$,$,$);",
+    'ENDSEC;',
+    "DATA('b',('IFC4'));",
+    "#3=IFCWALL('w',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(multiDataValid, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(out.includes("DATA('a',('IFC4'));"), 'first ed.3 DATA marker preserved');
+    assert.ok(out.includes("#2=IFCWALL('w1',$,'W1',$,$,$,$,$,$);"), 'first DATA section wall preserved');
+    assert.ok(out.includes("DATA('b',('IFC4'));"), 'second ed.3 DATA marker preserved');
+    assert.ok(out.includes("#3=IFCWALL('w',$,'W2',$,$,$,$,$,$);"), 'second DATA section wall preserved');
+    assert.ok(!out.includes('#1=IFCTASK'), '#1=IFCTASK stripped');
+  }
+
+  const threeDataTriviaValid = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#2=IFCWALL('w1',$,'W1',$,$,$,$,$,$);",
+    "/* it's done */ ENDSEC;",
+    "data /* c */ ( 'b' , ( 'IFC4' ) ) ;",
+    "#3=IFCWALL('w2',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    "DATA('c''1',('IFC4'));",
+    "#4=IFCWALL('w3',$,'W3',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(threeDataTriviaValid, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(out.includes("data /* c */ ( 'b' , ( 'IFC4' ) ) ;"), 'case-insensitive DATA marker with comment trivia preserved');
+    assert.ok(out.includes("DATA('c''1',('IFC4'));"), 'third ed.3 DATA marker with escaped quote preserved');
+    assert.ok(out.includes("#4=IFCWALL('w3',$,'W3',$,$,$,$,$,$);"), 'third DATA section wall preserved');
+    assert.ok(!out.includes('#1=IFCTASK'), '#1=IFCTASK stripped');
+  }
+
+  const midDataMarker = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#2=IFCWALL('w1',$,'W1',$,$,$,$,$,$);",
+    "DATA('b',('IFC4'));",
+    "#3=IFCWALL('w',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('DATA marker not preceded by ENDSEC', midDataMarker, "DATA('b',('IFC4'));");
+
+  const unescapedQuoteInSecondData = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    "DATA('b's',('IFC4'));",
+    "#3=IFCWALL('w',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('second DATA marker with unescaped apostrophe', unescapedQuoteInSecondData, "DATA('b's',('IFC4'));");
+
+  const recordBoundaryInSecondData = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    "DATA('#9=IFCTASK(',('IFC4'));",
+    "#3=IFCWALL('w',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal(
+    'second DATA marker with literal spanning record boundary',
+    recordBoundaryInSecondData,
+    "DATA('#9=IFCTASK(',('IFC4'));",
+    RECORD_BOUNDARY_DETAIL,
+  );
+
+  const missingSemiInSecondData = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    "DATA('b',('IFC4'))",
+    "#3=IFCTASK('t2',$,'T2',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('second DATA marker missing semicolon before task record', missingSemiInSecondData, "DATA('b',('IFC4'))\n#3=IFCTASK");
+
+  const bareHashInSecondDataArgs = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    "DATA(#3=IFCTASK('t2',$,'T2',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.));",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('second DATA marker with bare # record inside args', bareHashInSecondDataArgs, 'DATA(#3=IFCTASK');
+
+  const joinedExchangeFile = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('first'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('a',('IFC4'));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#2=IFCWALL('w1',$,'W1',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('second'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('b',('IFC4'));",
+    "#3=IFCWALL('w2',$,'W2',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('joined exchange file with second header after END-ISO-10303-21', joinedExchangeFile, "FILE_DESCRIPTION(('second'),'2;1');");
+});

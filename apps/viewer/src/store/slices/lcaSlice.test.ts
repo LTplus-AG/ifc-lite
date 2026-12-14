@@ -68,4 +68,12 @@ describe('lcaSlice (#13356)', () => {
     assert.equal(state().lcaOverrides, EMPTY_HISTORY);
     assert.equal(state().lcaColoursShown, false);
   });
+
+  it('keeps overrides when a non-active model goes while no model is active (/code-review on PR4)', () => {
+    useViewerStore.setState({ ...fixtureModels(fixtureModel('a', { idOffset: 0 }), fixtureModel('b', { idOffset: 1000 })), activeModelId: null });
+    state().setLcaOverride(steel);
+    state().removeModel('b');
+    assert.deepEqual(present(), [steel]);
+    assert.equal(state().lcaColoursShown, false);
+  });
 });

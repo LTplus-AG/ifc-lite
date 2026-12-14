@@ -28,13 +28,20 @@ export interface LcaModelInput {
  * Every loaded model with its edits. A legacy single-model load keeps its
  * view under its own alias, so look it up the way the mutation slice stores it.
  */
-export function lcaModelInputs(state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>): LcaModelInput[] {
-  return getAllModelEntries(state).flatMap(([modelId, model]): LcaModelInput[] => (model.ifcDataStore ? [{
+type LcaSourceState = Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>;
+let cached: { models: LcaSourceState['models']; ifcDataStore: LcaSourceState['ifcDataStore']; mutationViews: LcaSourceState['mutationViews']; inputs: LcaModelInput[] } | null = null;
+
+export function lcaModelInputs(state: LcaSourceState): LcaModelInput[] {
+  // The panel's selectors call this on every store update: recompute only when what it reads changed.
+  if (cached?.models === state.models && cached.ifcDataStore === state.ifcDataStore && cached.mutationViews === state.mutationViews) return cached.inputs;
+  const inputs = getAllModelEntries(state).flatMap(([modelId, model]): LcaModelInput[] => (model.ifcDataStore ? [{
     modelId,
     store: model.ifcDataStore,
     idOffset: model.idOffset,
     view: isLegacySourceRef(state, modelId) ? getLegacySourceMutationView(state) : state.mutationViews.get(modelId) ?? null,
   }] : []));
+  cached = { models: state.models, ifcDataStore: state.ifcDataStore, mutationViews: state.mutationViews, inputs };
+  return inputs;
 }
 
 export function collectShares(

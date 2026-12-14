@@ -53,5 +53,5 @@ export const lcaPanelEn = {
   'lcaPanel.legend.credit': 'Credit (0 or less)',
   'lcaPanel.legend.unquantified': 'Not fully calculated',
   'lcaPanel.legend.upTo': 'up to {value}',
-  'panelNoModel.line.lca': 'Price the model\'s materials with KBOB data and try what-ifs. Load a model to assess it.',
+  'panelNoModel.line.lca': 'Assess the model\'s materials with KBOB data and try what-ifs. Load a model to assess it.',
 } as const;

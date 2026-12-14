@@ -75,7 +75,8 @@ export const lcaTeardown = defineSliceTeardown(
     'session-reset': reset,
     // Overrides are keyed by material name, which the remaining models may
     // still use; with the last model gone they name nothing.
-    'model-removed': (scope) => (scope.nextActiveModelId === null ? reset() : {}),
+    // Decided from the models left, not the active id, which can be null with models loaded.
+    'model-removed': (scope, state) => ([...(state.models?.keys() ?? [])].some((id) => id !== scope.modelId) ? {} : reset()),
     'all-models-cleared': reset,
   },
 );

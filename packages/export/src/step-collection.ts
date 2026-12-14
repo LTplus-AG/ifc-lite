@@ -145,6 +145,7 @@ export function collectModifications(
       }
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
+    collectEffectivePropertyRenames(mutationView, entityPropMutations, renamedOwners);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
 
     // Build a reverse index of IfcRelDefinesByProperties → (relId, psetId)
@@ -212,6 +213,59 @@ export function collectModifications(
     const before = pass.warnings.length;
     applyGeoreferencingMutations(pass, options.georefMutations, ctx.georefContext(options.deltaOnly === true));
     pass.georeferencingWarnings.push(...pass.warnings.slice(before));
+  }
+}
+
+function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: string): void {
+  if (!setName) return;
+  let sets = map.get(entityId);
+  if (!sets) map.set(entityId, sets = new Set());
+  sets.add(setName);
+}
+
+/** Enumerate effective property/set renames when a restored overlay has no journal. */
+function collectEffectivePropertyRenames(
+  mutationView: MutablePropertyView,
+  entityPropMutations: Map<number, Set<string>>,
+  renamedOwners: Set<number>,
+): void {
+  if (typeof mutationView.getEffectiveChanges !== 'function') return;
+  const recordRenameRow = (
+    entityId: number,
+    setName: string,
+    mut: ReturnType<NonNullable<MutablePropertyView['getPropertyMutation']>> | undefined,
+  ) => {
+    if (!mut?.renamedFrom && !mut?.renameDestination && !mut?.renameRemoval) return;
+    renamedOwners.add(entityId);
+    addSetTarget(entityPropMutations, entityId, setName);
+    if (mut.renamedFrom?.psetName) addSetTarget(entityPropMutations, entityId, mut.renamedFrom.psetName);
+  };
+  let setsByEntity: Map<number, ReturnType<MutablePropertyView['getForEntity']>> | undefined;
+  for (const change of mutationView.getEffectiveChanges()) {
+    if (!change.setName) continue;
+    if (change.kind === 'property' && change.name) {
+      recordRenameRow(
+        change.entityId,
+        change.setName,
+        mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name),
+      );
+      continue;
+    }
+    if (change.kind !== 'pset-added' && change.kind !== 'pset-deleted') continue;
+    for (const [, mut] of mutationView.getPropertyMutationsForSet?.(change.entityId, change.setName) ?? []) {
+      recordRenameRow(change.entityId, change.setName, mut);
+    }
+    if (change.kind === 'pset-added' && typeof mutationView.getForEntity === 'function') {
+      setsByEntity ??= new Map();
+      let sets = setsByEntity.get(change.entityId);
+      if (!sets) setsByEntity.set(change.entityId, sets = mutationView.getForEntity(change.entityId, () => []));
+      const added = sets.find((set) => set.name === change.setName);
+      if (added?.renamedFrom) {
+        renamedOwners.add(change.entityId);
+        addSetTarget(entityPropMutations, change.entityId, added.name);
+        addSetTarget(entityPropMutations, change.entityId, added.renamedFrom);
+      }
+    }
   }
 }
 

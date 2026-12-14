@@ -187,6 +187,7 @@ function collectPropertyChanges(
   snapshot: EffectiveChangesSnapshot,
   resolvers: EffectiveChangesResolvers,
   changes: EffectiveChange[],
+  preserveNoOp: WeakSet<EffectiveChange>,
 ): void {
   for (const entityId of snapshot.propertyKeysByEntity.keys()) {
     const entityPropKeys = snapshot.propertyKeysByEntity.get(entityId)!;
@@ -205,7 +206,7 @@ function collectPropertyChanges(
         visited.add(key);
         const mutation = resolveMutation(snapshot.propertyMutations, key);
         if (!mutation) continue;
-        changes.push({
+        const change: EffectiveChange = {
           entityId,
           kind: 'property',
           setName: pset.name,
@@ -213,7 +214,11 @@ function collectPropertyChanges(
           previousValue: stringifyEffectiveValue(prop.value),
           newValue: mutation.operation === 'DELETE' ? undefined : stringifyEffectiveValue(mutation.value),
           deleted: mutation.operation === 'DELETE' ? true : undefined,
-        });
+        };
+        if (mutation.renamedFrom || mutation.renameDestination || mutation.renameRemoval || mutation.deleteAll) {
+          preserveNoOp.add(change);
+        }
+        changes.push(change);
       }
 
       const psetPrefix = `${entityId}:${pset.name}:`;
@@ -348,10 +353,11 @@ export function collectEffectiveChanges(
   resolvers: EffectiveChangesResolvers,
 ): EffectiveChange[] {
   const changes: EffectiveChange[] = [];
+  const preserveNoOp = new WeakSet<EffectiveChange>();
 
   collectAttributeAndTypeChanges(snapshot, resolvers, changes);
   collectSetLevelChanges(snapshot, changes);
-  collectPropertyChanges(snapshot, resolvers, changes);
+  collectPropertyChanges(snapshot, resolvers, changes, preserveNoOp);
   collectQuantityChanges(snapshot, resolvers, changes);
   collectEntityChanges(snapshot, changes);
 
@@ -360,7 +366,7 @@ export function collectEffectiveChanges(
   return changes.filter((c) => {
     if (snapshot.forgottenCreatedEntities.has(c.entityId)) return false;
     if (c.kind !== 'entity-deleted' && snapshot.tombstones.has(c.entityId)) return false;
-    if (isNoOpChange(c)) return false;
+    if (!preserveNoOp.has(c) && isNoOpChange(c)) return false;
     return true;
   });
 }

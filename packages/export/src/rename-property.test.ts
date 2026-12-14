@@ -2958,3 +2958,71 @@ it('refuses unmoved empty-name unwritable member on a renamed set (#13362 Neon r
   expect(liveRenamed.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(liveRenamed.store, liveRenamed.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
+
+it('exports effective property and set renames when a restored overlay has an empty journal (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItV)', async () => {
+  const HASH = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
+
+  // 1. Member rename A.Mid -> B.Size with empty journal.
+  const { store, view, writeView } = await setup('', single);
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Mid');
+  view.renameProperty([1], path('A', 'Mid'), path('B', 'Size'));
+  const dto = JSON.parse(snapshotOverlay(view, { sourceContentHash: HASH })) as { journal: unknown[] };
+  dto.journal = [];
+
+  const restored = new MutablePropertyView(null, 'wall');
+  restoreOverlay(restored, JSON.stringify(dto), { sourceContentHash: HASH });
+  restored.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, restored));
+  expect(restored.getMutations()).toEqual([]);
+  expect(restored.getForEntity(1).map(s => ({ name: s.name, props: s.properties.map(p => p.name) }))).toEqual([
+    { name: 'B', props: ['Size'] },
+  ]);
+
+  const out = writeView(restored);
+  expect(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(out).not.toContain("'Mid'");
+  const { store: parsed } = await setup('', out);
+  const reparsedSets = extractPropertiesOnDemand(parsed, 1);
+  expect(reparsedSets.find(s => s.name === 'A')).toBeUndefined();
+  expect(reparsedSets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
+
+  // 2. Whole-set rename A -> B with empty journal.
+  const whole = await setup('', single);
+  whole.view.renameProperty([1], path('A'), path('B'));
+  const wholeDto = JSON.parse(snapshotOverlay(whole.view, { sourceContentHash: HASH })) as { journal: unknown[] };
+  wholeDto.journal = [];
+  const wholeRestored = new MutablePropertyView(null, 'wall');
+  restoreOverlay(wholeRestored, JSON.stringify(wholeDto), { sourceContentHash: HASH });
+  wholeRestored.setOnDemandExtractor(id => extractPropertiesOnDemand(whole.store, id, wholeRestored));
+  const wholeOut = whole.writeView(wholeRestored);
+  expect(wholeOut).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'B','Original description'");
+  expect(wholeOut).not.toContain("'A'");
+
+  // 3. Move A.Width -> B.Size where B already had a deleted Size=35 (no-op value diff) with empty journal.
+  const sameVal = await setup(`#9=IFCPROPERTYSINGLEVALUE('Size',$,IFCREAL(35.),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B',$,(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`, single);
+  sameVal.view.deleteProperty(1, 'B', 'Size');
+  sameVal.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  const sameValDto = JSON.parse(snapshotOverlay(sameVal.view, { sourceContentHash: HASH })) as { journal: unknown[] };
+  sameValDto.journal = [];
+  const sameValRestored = new MutablePropertyView(null, 'wall');
+  restoreOverlay(sameValRestored, JSON.stringify(sameValDto), { sourceContentHash: HASH });
+  sameValRestored.setOnDemandExtractor(id => extractPropertiesOnDemand(sameVal.store, id, sameValRestored));
+  const sameValOut = sameVal.writeView(sameValRestored);
+  expect(sameValOut).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(sameValOut).not.toMatch(/^#4=/m);
+
+  // 4. Partial view without getEffectiveChanges still uses the journal path cleanly.
+  const journalOnly = await setup('', single);
+  journalOnly.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  const partialView = new Proxy(journalOnly.view, {
+    get(target, prop) {
+      if (prop === 'getEffectiveChanges') return undefined;
+      const val = Reflect.get(target, prop, target);
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+  expect(journalOnly.writeView(partialView)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+});

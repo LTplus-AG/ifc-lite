@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-changeset-bump's baseline reads into scripts/lib/changeset-bump-baseline.mjs must keep treating an empty git log as no release anchor; returning an empty SHA would let the gate compare against nothing instead of refusing.",
+  "key": "scripts/lib/changeset-bump-baseline.mjs",
+  "mutation": "tests/evidence/cleanup-p04-changeset-bump-baseline/no-anchor-refuses.oracle.patch",
+  "test": "scripts/check-changeset-bump.test.mjs"
+}

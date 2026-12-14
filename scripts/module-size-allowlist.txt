@@ -205,7 +205,7 @@
    788 packages/server-client/src/data-model-decoder.ts
    595 packages/server-client/src/types.ts
    500 scripts/check-agents-md-size.mjs
-   591 scripts/check-changeset-bump.mjs
+   503 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs

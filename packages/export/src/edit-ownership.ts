@@ -39,15 +39,20 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
   return inverse;
 }
 
+/** Source-only reverse references, for readers with no edit session. */
+export function sourceReferencers(store: IfcDataStore): (id: number) => readonly number[] {
+  const inverse = sourceInverse(store);
+  return (id) => [...(inverse.get(id) ?? [])];
+}
+
 /**
  * The live reverse-reference lookup: which entities reference `id` once the
  * overlay is applied (created records, edited source records and tombstones).
  * The immutable source inverse is cached per model; authored and edited
  * creations are read by indexed reference candidate on demand.
- * Build one lookup per synchronous planning request. A null view reads the source inverse only.
+ * Build one lookup per synchronous planning request.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView | null): (id: number) => readonly number[] {
-  if (!view) return (id) => [...(sourceInverse(store).get(id) ?? [])];
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): (id: number) => readonly number[] {
   let baseline: Map<number, number[]> | undefined;
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();

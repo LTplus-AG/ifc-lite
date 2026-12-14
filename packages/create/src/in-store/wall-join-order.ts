@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { effectiveReferencers } from '@ifc-lite/export';
+import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { sourceInventorySignature } from './source-inventory-signature.js';
 
@@ -32,7 +32,7 @@ export function orderedWallJoinCandidates(
     || typeof view.getNewEntitiesReferencing !== 'function'
     || typeof view.getAttributeOverrideReferenceCandidates !== 'function')) return reader.ids(type);
   // Without a view the bounded source-inverse lookup still applies; nothing was created this session.
-  const referencing = effectiveReferencers(store, view ?? null);
+  const referencing = view ? effectiveReferencers(store, view) : sourceReferencers(store);
   const candidates = [...new Set([...walls].flatMap(id => referencing(id)))];
   return orderEntityCandidates(store, view ?? NO_CREATIONS, reader, type, candidates) ?? reader.ids(type);
 }

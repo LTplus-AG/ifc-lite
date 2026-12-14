@@ -6316,6 +6316,7 @@
     "serializeEntitySubgraph: function",
     "serializeStepValue: function",
     "serializeSubset: function",
+    "sourceReferencers: function",
     "stripNodePathPrefix: function",
     "tableToCsv: function",
     "validatePropertyDataType: function"

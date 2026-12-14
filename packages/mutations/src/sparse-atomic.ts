@@ -3,6 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
+import { adoptCompoundRecords } from './compound-recording.js';
 import { sparseOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { guardMutableEntities } from './mutable-entity-guard.js';
@@ -30,6 +31,8 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     if (view.getMutationRevision() !== revision || view.peekNextExpressId() !== nextExpressId) throw new Error('The IFC overlay changed during a prepared transaction.');
     guard.validate();
     access.publish(prepared.publish(), prepared.changedIds);
+    // Compound edits recorded on the draft stay undoable as one step each.
+    adoptCompoundRecords(draft, view);
     return { result, inverse: prepared.inverse, written: prepared.written };
   } finally {
     guard.dispose();

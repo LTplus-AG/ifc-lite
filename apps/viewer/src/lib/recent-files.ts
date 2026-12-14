@@ -24,6 +24,7 @@ const DB_VERSION = 2;
 const STORE_NAME = 'files';
 const TIMESTAMP_INDEX = 'timestamp';
 const MAX_CACHED_FILES = 5;
+const MAX_RECENT_FILES = 10;
 /** Max file size to cache (150 MB) — avoids filling IndexedDB quota */
 const MAX_CACHE_SIZE = 150 * 1024 * 1024;
 
@@ -86,9 +87,10 @@ function isRecentFile(entry: unknown): entry is RecentFileEntry {
 function parseRecentFiles(value: string | null): RecentFileEntry[] {
   try {
     // Only usable rows count as load history for browsers predating the
-    // completion marker. A corrupt row must not hide its valid siblings.
+    // completion marker. A corrupt row must not hide its valid siblings, and a
+    // tampered or legacy value is capped like a write.
     const parsed: unknown = JSON.parse(value ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter(isRecentFile) : [];
+    return Array.isArray(parsed) ? parsed.filter(isRecentFile).slice(0, MAX_RECENT_FILES) : [];
   } catch { return []; }
 }
 
@@ -119,7 +121,7 @@ export function recordRecentFiles(files: RecentFileInput[]) {
       size: f.size,
       timestamp: Date.now(),
     }));
-    localStorage.setItem(KEY, JSON.stringify([...entries, ...existing].slice(0, 10)));
+    localStorage.setItem(KEY, JSON.stringify([...entries, ...existing].slice(0, MAX_RECENT_FILES)));
   } catch (err) {
     console.warn('[recent-files] failed to persist recent files metadata', err);
     return;

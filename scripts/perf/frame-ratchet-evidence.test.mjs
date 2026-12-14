@@ -66,6 +66,15 @@ test('#6975 the ratchet gates exactly the supported rows and tolerances, with ce
   assertLiveCeilings(CEILINGS);
 });
 
+// #13694: KiB rows get no default lowering headroom (compare.mjs), so without
+// one the daily job pins the ceiling to a single low run and same-build runs
+// then breach the band.
+test('#13694 every relative live row keeps lowering headroom of at least its tolerance', () => {
+  for (const entry of CEILINGS.entries.filter((e) => e.tolerance.kind === 'relative')) {
+    assert.ok(entry.headroom >= entry.tolerance.value, `${entry.id}: headroom ${entry.headroom}`);
+  }
+});
+
 test('#7955 lowered live ceilings pass; raised or unusable ceilings and changed tolerances fail', () => {
   for (const frozen of FROZEN.entries) {
     const changed = (value) => {

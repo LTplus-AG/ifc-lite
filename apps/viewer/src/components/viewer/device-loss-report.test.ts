@@ -501,6 +501,84 @@ describe('subscribeViewportHealth wires every way the view can stop', () => {
     }
   });
 
+  for (const [name, busy] of [
+    ['loading', { loading: true }],
+    ['activeLoadCanceller', { activeLoadCanceller: () => {} }],
+    ['activeStreamCanceller', { activeStreamCanceller: () => {} }],
+  ] as const) {
+    it(`does not retire the prewarm while ${name} is set: it recovers (#13668)`, async () => {
+      const h = makeSource();
+      let recoveries = 0;
+      h.source.recoverDevice = async () => {
+        recoveries++;
+        return { ok: true, omissions: [] };
+      };
+      useViewerStore.setState(busy);
+      const unsubscribe = subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+      try {
+        h.listeners.deviceLost[0]({ message: 'Device was destroyed.', reason: 'destroyed' });
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        assert.equal(recoveries, 1);
+      } finally {
+        unsubscribe();
+        useViewerStore.setState({ loading: false, activeLoadCanceller: null, activeStreamCanceller: null });
+      }
+    });
+  }
+
+  it('does not retire the prewarm while a recovery is in flight (#13668)', async () => {
+    const h = makeSource();
+    const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
+    let recoveries = 0;
+    let finish = () => {};
+    h.source.recoverDevice = () => {
+      recoveries++;
+      return new Promise((resolve) => { finish = () => resolve({ ok: true, omissions: [] }); });
+    };
+    let allowRetire = false;
+    const unsubscribe = subscribeViewportHealth(h.source, undefined, undefined, undefined, () => allowRetire);
+    try {
+      h.listeners.deviceLost[0](loss);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.equal(recoveries, 1);
+      allowRetire = true;
+      h.listeners.deviceLost[0](loss);
+      // A retire here would latch the subscription and drop the next loss.
+      allowRetire = false;
+      finish();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      h.listeners.deviceLost[0](loss);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.equal(recoveries, 2, 'the loss after recovery is still handled');
+    } finally {
+      finish();
+      unsubscribe();
+    }
+  });
+
+  it('retiring does not capture an already-reported loss again (#13668)', () => {
+    const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
+    reportDeviceLost(loss);
+    const h = makeSource();
+    let recoveries = 0;
+    h.source.recoverDevice = async () => {
+      recoveries++;
+      return { ok: true, omissions: [] };
+    };
+    subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+    h.listeners.deviceLost[0](loss);
+    assert.equal(recoveries, 0, 'the loss took the retire path');
+    assert.equal(captures.length, 1);
+  });
+
+  it('retiring leaves the report latch open for a later loss (#13668)', () => {
+    const h = makeSource();
+    subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+    h.listeners.deviceLost[0]({ message: 'Device was destroyed.', reason: 'destroyed' });
+    reportDeviceLost({ message: 'later loss', reason: 'unknown' });
+    assert.equal(captures.length, 2);
+  });
+
   it('keeps the recovery budget across a viewport remount', async () => {
     const h = makeSource();
     let recoveries = 0;

@@ -394,3 +394,28 @@ describe('extractGridAxesForStorey: IfcGridAxis.SameSense (#8159)', () => {
     expect(result['1']).toEqual([[0.5, 0], [-7.5, 0]]);
   });
 });
+
+describe('extractGridAxesForStorey: structural overlay views', () => {
+  it('honors named attribute edits from structural overlay views without instanceof MutablePropertyView', async () => {
+    const store = await parse(FILE_GRID);
+    const view = new MutablePropertyView(null, 'm');
+    view.setAttribute(73, 'AxisTag', '1B');
+    const structuralOverlay = {
+      isDeleted: (id: number) => view.isDeleted(id),
+      getNewEntities: () => view.getNewEntities(),
+      getNewEntity: (id: number) => view.getNewEntity(id),
+      getEntityTypeMutation: (id: number) => view.getEntityTypeMutation(id),
+      getAttributeMutationsForEntity: (id: number) => view.getAttributeMutationsForEntity(id),
+      getPositionalMutationsForEntity: (id: number) => view.getPositionalMutationsForEntity(id),
+    };
+    const structuralAxes = extractGridAxesForStorey(store, 50, structuralOverlay).axes;
+    expect(structuralAxes.map((axis) => axis.AxisTag)).toEqual(['1B', 'A']);
+
+    const positionalOverlay = {
+      getNewEntities: () => [],
+      getPositionalMutationsForEntity: (id: number) => (id === 73 ? new Map([[0, '1C']]) : null),
+    };
+    const positionalAxes = extractGridAxesForStorey(store, 50, positionalOverlay).axes;
+    expect(positionalAxes.map((axis) => axis.AxisTag)).toEqual(['1C', 'A']);
+  });
+});

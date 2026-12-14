@@ -10,7 +10,7 @@ import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
 import {
-  clearPhotorealPanelOpening, notePhotorealPanelOpening, photorealPanelOpening, photorealPanelShown, photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
+  clearPhotorealPanelOpening, notePhotorealPanelOpening, photorealPanelOpening, photorealPanelShown, photorealRequested, readLiveStatus, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
@@ -62,7 +62,7 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Render,
     surfaces: paletteAndRibbon,
     enabled: alwaysEnabled,
-    // One press renders: it opens the Render panel, which starts tracing as
+    // One press renders: it opens the Render panel, which starts Live as
     // it appears (a panel already shown but stopped starts again). While
     // rendering, or while a start is on its way, it stops and gives the right
     // pane back: to Properties, or by closing the lower split half when
@@ -76,7 +76,7 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
         if (store.sidebarSecondaryPanel === 'render') store.setSidebarSecondaryPanel(null);
         else if (store.sidebarActivePanel === 'render') store.showWorkspacePanel('properties');
       };
-      if (photorealRequested()) {
+      if (photorealRequested() || readLiveStatus() === 'ready' || readLiveStatus() === 'preparing') {
         stopPhotorealLazily();
         handBack();
         return;

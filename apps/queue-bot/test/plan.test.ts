@@ -1051,6 +1051,19 @@ describe('a partial read holds instead of acting (#13700)', () => {
     expect(step(world(base)).memory.batches.map((x) => x.id)).toEqual(['b-0001']);
   });
 
+  it('composes with an unreadable run (#13708): frozen, then pending, then merged once both read in full', () => {
+    const b = batch('b-0001', pr(1));
+    const tip = b.refSha ?? '';
+    const unreadable = { ...greenRun(tip), runId: 0, jobs: [], unreadable: true as const };
+    const tick = (p: ReturnType<typeof pr>, runs: ReturnType<typeof greenRun>[]) =>
+      step(world({ prs: [p], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), queueRefs: [{ name: b.ref, sha: tip }], runs }));
+    for (const out of [tick(pr(1, { readIncomplete: true }), [unreadable]), tick(pr(1), [unreadable])]) {
+      for (const kind of ['mergeEntry', 'eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+      expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    }
+    expect(ofKind(tick(pr(1), [greenRun(tip)]).actions, 'mergeEntry')).toHaveLength(1);
+  });
+
   it('still discards a frozen batch stacked on a discarded one', () => {
     const below = batch('b-0001', pr(1));
     const above = batch('b-0002', pr(2), { baseSha: below.refSha ?? '' });

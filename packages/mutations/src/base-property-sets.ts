@@ -19,6 +19,7 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
           value: prop.value as PropertyValue,
           dataType: prop.dataType,
         };
+        if (prop.expressId !== undefined) Object.defineProperty(p, 'expressId', { value: prop.expressId });
         if (prop.values) p.values = [...prop.values];
         // Rules read a list / table member by member (#5475); a base
         // property seen through the overlay must keep saying it is one.
@@ -101,4 +102,9 @@ export function editableOwner(
   return named.find(set => !set.predefined && has(set))
     ?? (preferOrdinary ? named.find(set => !set.predefined) : undefined)
     ?? named.find(has);
+}
+
+/** The member `editableOwner` claims for `propName`. */
+export function editableMember(named: readonly PropertySet[], propName: string): Property | undefined {
+  return editableOwner(named, propName)?.properties.find(prop => prop.name === propName);
 }

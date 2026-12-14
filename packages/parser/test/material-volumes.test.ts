@@ -6001,6 +6001,43 @@ ${extraSets}
         expect(readTypeQuantitiesForElement(store, 10)).toEqual({ quantities: expected, refused: true });
         expect(extractTypeQuantitiesOnDemand(store, 10)).toEqual(expected);
     });
+
+    it('dedupes warnedReads by error message so distinct SOURCE_ONLY_VIEW failures each warn once (#13363)', async () => {
+        const base = await parse(`#20=IFCWALL('w2',$,'Wall2',$,$,$,$,$,$);
+#35=IFCRELASSOCIATESMATERIAL('a1',$,$,$,(#10,#20),#11);
+#70=IFCWALLTYPE('t1',$,'Type70',$,$,$,$,$,$,.STANDARD.);
+#74=IFCRELDEFINESBYTYPE('rt1',$,$,$,(#10),#70);
+#80=IFCWALLTYPE('t2',$,'Type80',$,$,$,$,$,$,.STANDARD.);
+#84=IFCRELDEFINESBYTYPE('rt2',$,$,$,(#20),#80);`);
+        const store: IfcDataStore = {
+            ...base,
+            getEntity: id => {
+                if (id === 70) throw new TypeError('type #70 decode failed');
+                if (id === 80) throw new TypeError('type #80 decode failed');
+                return base.getEntity(id);
+            },
+        };
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+            expect(warnSpy.mock.calls[0]?.[1]).toBeInstanceOf(TypeError);
+            expect((warnSpy.mock.calls[0]?.[1] as TypeError | undefined)?.message).toBe('type #70 decode failed');
+
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+
+            expect(extractMaterialVolumes(store, 20)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(2);
+            expect(warnSpy.mock.calls[1]?.[1]).toBeInstanceOf(TypeError);
+            expect((warnSpy.mock.calls[1]?.[1] as TypeError | undefined)?.message).toBe('type #80 decode failed');
+
+            expect(extractMaterialVolumes(store, 20)).toMatchObject({ elementVolume: null, complete: false });
+            expect(warnSpy).toHaveBeenCalledTimes(2);
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

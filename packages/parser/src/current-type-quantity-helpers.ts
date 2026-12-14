@@ -70,3 +70,30 @@ export function nativeChildRefs(
     }
     return ids;
 }
+
+const MAX_WARNED_READ_KEYS = 64;
+const warnedReads = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
+    revision: number;
+    source: IfcDataStore['source'];
+    keys: Set<string>;
+}>>();
+
+function readFailureKey(error: unknown): string {
+    return error instanceof Error ? `${error.name}:${error.message}` : String(error);
+}
+
+/** Log each distinct unexpected read failure once per store, view, revision, and source. */
+export function warnTypeQuantityReadFailure(store: IfcDataStore, view: MetadataReadView, error: unknown): void {
+    let byView = warnedReads.get(store);
+    if (!byView) { byView = new WeakMap(); warnedReads.set(store, byView); }
+    const revision = view.getMutationRevision();
+    let entry = byView.get(view);
+    if (!entry || entry.revision !== revision || entry.source !== store.source) {
+        entry = { revision, source: store.source, keys: new Set() };
+        byView.set(view, entry);
+    }
+    const key = readFailureKey(error);
+    if (entry.keys.has(key) || entry.keys.size >= MAX_WARNED_READ_KEYS) return;
+    entry.keys.add(key);
+    console.warn('[type quantities] Native current quantity read failed', error);
+}

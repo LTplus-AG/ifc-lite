@@ -9,7 +9,7 @@ import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
-import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs } from './current-type-quantity-helpers.js';
+import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs, warnTypeQuantityReadFailure } from './current-type-quantity-helpers.js';
 export { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
@@ -78,19 +78,11 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
     return readCurrentSafely(store, entityId, view);
 }
 
-const warnedReads = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source'] }>>();
 function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = false) {
     try {
         return refusalOf(() => readCurrent(store, entityId, view, onComplex, admitComplex));
     } catch (error) {
-        let byView = warnedReads.get(store);
-        if (!byView) { byView = new WeakMap(); warnedReads.set(store, byView); }
-        const revision = view.getMutationRevision();
-        const prev = byView.get(view);
-        if (!prev || prev.revision !== revision || prev.source !== store.source) {
-            byView.set(view, { revision, source: store.source });
-            console.warn('[type quantities] Native current quantity read failed', error);
-        }
+        warnTypeQuantityReadFailure(store, view, error);
         return unavailable('Native current type quantities are unreadable');
     }
 }

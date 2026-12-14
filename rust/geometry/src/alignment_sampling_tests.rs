@@ -378,3 +378,99 @@ fn issue_6600_curve_segment_references_spend_validation_work_without_dropping_re
         .iter()
         .any(|d| d.express_id == Some(20) && d.message.contains("curve-reference work budget")));
 }
+
+#[test]
+fn spatial_segment_uses_ref_direction_for_heading_and_axis_for_tilt_13373() {
+    let data = model("$", "
+        #30=IFCCARTESIANPOINT((7.,-3.,12.));
+        #31=IFCDIRECTION((0.,0.,1.));
+        #32=IFCDIRECTION((0.,1.,0.));
+        #33=IFCAXIS2PLACEMENT3D(#30,#31,#32);
+        #34=IFCVECTOR(#32,1.);
+        #35=IFCLINE(#30,#34);
+        #36=IFCCURVESEGMENT(.CONTINUOUS.,#33,IFCLENGTHMEASURE(2.),IFCLENGTHMEASURE(6.),#35);
+        #37=IFCCOMPOSITECURVE((#36),.F.);
+        #38=IFCSHAPEREPRESENTATION($,'Axis',$,(#37));
+        #39=IFCPRODUCTDEFINITIONSHAPE($,$,(#38));")
+        .replace("'Road',$,$,$,$,#12", "'Road',$,$,$,#39,$")
+        .replace("IFC4X1", "IFC4X3");
+    let axis = AlignmentAxis::from_content(&data, 20).unwrap();
+    assert_eq!(axis.GlobalId.as_deref(), Some("a"));
+    assert_eq!(axis.Name.as_deref(), Some("Road"));
+    near(axis.length_m(), 6.);
+    assert_eq!(axis.evaluate(0.).unwrap().point, [7., -3., 12.]);
+    let end = axis.evaluate(axis.length_m()).unwrap();
+    near(end.point[0], 7.);
+    near(end.point[1], 3.);
+    near(end.point[2], 12.);
+    near(end.tangent[1], 1.);
+
+    for invalid in ["#30,#32,#32", "#30,#31,#31", "#30,#31,#30"] {
+        let bad = data.replace("#30,#31,#32", invalid);
+        assert!(AlignmentAxis::from_content(&bad, 20).is_err(), "{invalid}");
+    }
+    // A bad member between valid segments must not disappear during validation.
+    let sparse = data.replace("((#36),.F.)", "((#36,$,#36),.F.)");
+    let Err(error) = AlignmentAxis::from_content(&sparse, 20) else {
+        panic!("validation accepted a missing segment");
+    };
+    assert!(error.to_string().contains("Curve segment must be a reference"));
+}
+
+/// #13567. Exercise the segment sampler directly, past strict validation.
+/// Only a missing first number refuses the segment, and an unresolved
+/// heading means +X.
+#[test]
+fn planar_sampler_keeps_tolerant_leaf_decoding_13373() {
+    let sample = |coords: &str, ratios: &str, reference: &str| {
+        let data = format!(
+            "DATA;\n#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
+             #3=IFCAXIS2PLACEMENT2D(#1,{reference});\n#4=IFCVECTOR(#2,1.);\n\
+             #5=IFCLINE(#1,#4);\n#6=IFCCURVESEGMENT(.CONTINUOUS.,#3,0.,4.,#5);\nENDSEC;"
+        );
+        let mut decoder = EntityDecoder::new(&data);
+        let segment = decoder.decode_by_id(6).unwrap();
+        let points = crate::curve_segment::sample_curve_segment(&segment, &mut decoder)
+            .map(|points| points.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>());
+        assert!(decoder.refused_record_ids().is_empty(), "{coords} / {ratios} / {reference}");
+        points
+    };
+    let line = |x: f64, y: f64| Some(vec![[x, y, 0.], [x + 4., y, 0.]]);
+    assert_eq!(sample("7.,-3.", "1.,0.", "$"), line(7., -3.));
+    assert_eq!(sample("7.", "1.,0.", "#2"), line(7., 0.), "a missing Y reads as 0");
+    assert_eq!(sample("IFCLENGTHMEASURE(7.),-3.", "1.,0.", "#2"), line(7., -3.));
+    assert_eq!(sample("7.,-3.", "1.,$", "#2"), line(7., -3.), "a missing ratio reads as 0");
+    assert_eq!(sample("7.,-3.", "1.,0.", "#999"), line(7., -3.), "dangling heading is +X");
+    assert_eq!(sample("$,-3.", "1.,0.", "#2"), None, "the first coordinate is required");
+    assert_eq!(sample("7.,-3.", "$,1.", "#2"), None, "the first ratio is required");
+}
+
+/// #13567. Through the composite-curve sampler (directrix and linear
+/// placement), a sloppy placement leaf samples densely, exactly like its
+/// clean equivalent.
+#[test]
+fn composite_curve_keeps_tolerant_placement_leaves_13373() {
+    let clean = "#30=IFCCARTESIANPOINT((7.,-3.,12.));\n#31=IFCDIRECTION((0.,0.,1.));\n\
+                 #32=IFCDIRECTION((0.,1.,0.));\n#33=IFCAXIS2PLACEMENT3D(#30,#31,#32);\n\
+                 #34=IFCVECTOR(#32,1.);\n#35=IFCLINE(#30,#34);\n\
+                 #36=IFCCURVESEGMENT(.CONTINUOUS.,#33,IFCLENGTHMEASURE(2.),IFCLENGTHMEASURE(6.),#35);\n\
+                 #37=IFCCOMPOSITECURVE((#36),.F.);";
+    let points = |from: &str, to: &str| {
+        assert_eq!(clean.matches(from).count(), 1, "{from}");
+        let data = format!("DATA;\n{}\nENDSEC;", clean.replace(from, to));
+        let mut decoder = EntityDecoder::new(&data);
+        let curve = decoder.decode_by_id(37).unwrap();
+        crate::ProfileProcessor::new(ifc_lite_core::IfcSchema::new())
+            .get_curve_points(&curve, &mut decoder, crate::TessellationQuality::Medium)
+            .map_err(|e| e.to_string())
+    };
+    for (from, sloppy, equivalent) in [
+        ("((7.,-3.,12.))", "((IFCLENGTHMEASURE(7.),-3.,12.))", "((7.,-3.,12.))"),
+        ("((0.,1.,0.))", "((1.,$,0.))", "((1.,0.,0.))"),
+        ("#30,#31,#32", "#30,#31,#999", "#30,#31,$"),
+    ] {
+        let expected = points(from, equivalent).unwrap();
+        assert_eq!(expected.first(), Some(&nalgebra::Point3::new(7., -3., 12.)), "{sloppy}");
+        assert_eq!(points(from, sloppy), Ok(expected), "{sloppy}");
+    }
+}

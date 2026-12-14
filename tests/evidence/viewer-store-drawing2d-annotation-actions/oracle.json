@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop setAnnotation2DActiveTool (drawing2DSlice.annotationActions.ts) from clearing dimension2DPoints, so a tool switch keeps the in-progress dimension and fails drawing2DDimensions.test.ts.",
+  "key": "apps/viewer/src/store/slices/drawing2DSlice.annotationActions.ts",
+  "mutation": "tests/evidence/viewer-store-drawing2d-annotation-actions/keep-dimension-points-on-tool-switch.oracle.patch",
+  "test": "apps/viewer/src/store/slices/drawing2DDimensions.test.ts"
+}

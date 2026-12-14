@@ -11,7 +11,6 @@
  * single .bcfzip via `bcf_export`.
  */
 
-import { writeFile } from 'node:fs/promises';
 import {
   addCommentToTopic,
   addTopicToProject,
@@ -28,6 +27,7 @@ import type { Tool } from './types.js';
 import { fmtInt, okResult } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
+import { writeOutputFile } from '../safe-write.js';
 import { DESTRUCTIVE, DESTRUCTIVE_NOT_IDEMPOTENT, EDIT, FILE_WRITE, READ_ONLY } from './annotations.js';
 
 // One project per server instance. We keep it on a module-level Map keyed by
@@ -216,7 +216,7 @@ const bcfExport: Tool = {
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     const blob = await writeBCF(project);
     const buffer = Buffer.from(await blob.arrayBuffer());
-    await writeFile(filePath, buffer);
+    await writeOutputFile(filePath, buffer, ctx);
     return okResult(`Wrote BCF (${fmtInt(buffer.length)} bytes, ${project.topics.size} topic(s)) to ${filePath}.`, {
       filePath,
       bytes: buffer.length,

@@ -127,7 +127,7 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 
 When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
 
-**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
+**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts or its request budget ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
 For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
 The failure policy that acts on these classes is C-5, below.
@@ -251,6 +251,19 @@ account can label PRs on its behalf. A label applied by another writer, or one
 whose history cannot be verified, does not admit the PR. A maintainer can
 remove and reapply the queue label to authorize it. Holds and the normal
 readiness gates still apply.
+
+The changesets version PR is the one exception. Release automation applies
+`queue` to it as `github-actions`. A PR from this repo's
+`changeset-release/<base>` branch into the base, opened by
+`ifc-lite-release-bot` (the `RELEASE_PAT` account in `release.yml`), whose
+head commit is among the commits read and whose every commit is authored by
+that account and signed by GitHub (the release action commits through
+the API), is admitted on any applied queue label, whoever applied it:
+anyone who can label PRs can queue it. Its label history is not read: it
+runs to hundreds of label events, beyond what REST can page back through.
+A commit by another author, or made locally with the release account's
+email, ends the exception; a writer who pushes an existing signed
+release-account commit keeps it.
 
 The world query reads the label events with `timelineItems(last: 100)`, but
 GitHub can return fewer nodes than the connection's `filteredCount` (label

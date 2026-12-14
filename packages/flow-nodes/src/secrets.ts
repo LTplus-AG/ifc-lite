@@ -242,19 +242,23 @@ export function usableSecretNames(
  * into the run's own output, not just the literal param it was
  * interpolated into.
  */
-export function redactDeep<T>(value: T, redaction: ReadonlyMap<string, string>): T {
+function redactUnknown(value: unknown, redaction: ReadonlyMap<string, string>): unknown {
   if (redaction.size === 0) return value;
-  if (typeof value === 'string') return redactText(value, redaction) as unknown as T;
-  if (Array.isArray(value)) return value.map((v) => redactDeep(v, redaction)) as unknown as T;
+  if (typeof value === 'string') return redactText(value, redaction);
+  if (Array.isArray(value)) return value.map((v) => redactUnknown(v, redaction));
   // Keys too: a script can return an object keyed by a secret, and
   // `core.groupBy` can group by one (#5446 review).
   if (value instanceof Map) {
-    return new Map([...value.entries()].map(([k, v]) => [redactDeep(k, redaction), redactDeep(v, redaction)])) as unknown as T;
+    return new Map([...value.entries()].map(([k, v]) => [redactUnknown(k, redaction), redactUnknown(v, redaction)]));
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [redactText(k, redaction), redactDeep(v, redaction)]),
-    ) as unknown as T;
+      Object.entries(value).map(([k, v]) => [redactText(k, redaction), redactUnknown(v, redaction)]),
+    );
   }
   return value;
+}
+
+export function redactDeep<T>(value: T, redaction: ReadonlyMap<string, string>): T {
+  return redactUnknown(value, redaction) as T;
 }

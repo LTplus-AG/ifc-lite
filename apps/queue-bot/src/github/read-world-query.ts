@@ -67,7 +67,7 @@ fragment QueuePr on PullRequest {
   }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
   reviewThreads(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved } }
-  commits(last: 50) { nodes { commit { oid message committedDate } } }
+  commits(last: 50) { totalCount nodes { commit { oid message committedDate author { user { login } } signature { isValid wasSignedByGitHub } } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
       pageInfo { hasNextPage endCursor }
@@ -164,7 +164,18 @@ export interface RawPr {
   };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
   reviewThreads: { totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; isResolved: boolean }> };
-  commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
+  commits: {
+    /** Commits on the PR; more than `nodes` when it has over 50. */
+    totalCount?: number;
+    /** GitHub can return a node, or its commit, as null (#13681). */
+    nodes: Array<{ commit: {
+      oid: string;
+      message: string;
+      committedDate?: string;
+      author?: { user: { login: string } | null } | null;
+      signature?: { isValid: boolean; wasSignedByGitHub: boolean } | null;
+    } | null } | null>;
+  };
   head: {
     nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
   };
@@ -322,10 +333,15 @@ export function isQueueCommand(body: string): boolean {
   return QUEUE_COMMAND.test(body);
 }
 
-/** Commits among the PR's last 50 that carry a `Grok-Bot-Run:` trailer, with the optional finding. */
+/**
+ * Commits among the PR's last 50 that carry a `Grok-Bot-Run:` trailer, with the optional finding.
+ * A null node is skipped, so like a commit past the 50 it goes uncounted in Grok budgets.
+ */
 export function grokCommits(pr: RawPr): GrokCommit[] {
   const out: GrokCommit[] = [];
-  for (const { commit } of pr.commits.nodes) {
+  for (const node of pr.commits.nodes) {
+    const commit = node?.commit;
+    if (!commit) continue;
     const run = grokTrailer(commit.message);
     if (!run) continue;
     const at = Date.parse(commit.committedDate ?? '');

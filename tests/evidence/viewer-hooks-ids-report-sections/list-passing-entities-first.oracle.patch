@@ -1,0 +1,12 @@
+--- a/apps/viewer/src/hooks/ids/idsReportSections.ts
++++ b/apps/viewer/src/hooks/ids/idsReportSections.ts
+@@ -270,8 +270,8 @@
+   esc: typeof escapeHtml,
+ ): string {
+   const ordered = [
+-    ...spec.entityResults.filter(e => e.passed),
+     ...spec.entityResults.filter(e => !e.passed),
++    ...spec.entityResults.filter(e => e.passed),
+   ];
+   return ordered.slice(0, ENTITY_ROWS_CAP).map(entity => {
+     const failedReqs = entity.requirementResults.filter(r => r.status === 'fail');

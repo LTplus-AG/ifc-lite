@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Decode VIEWPORT_CANVAS_HEX in B, G, R order in viewportTheme.ts so getThemeClearColor returns a channel-swapped canvas colour and fails viewportTheme.test.ts.",
+  "key": "apps/viewer/src/utils/viewportTheme.ts",
+  "mutation": "tests/evidence/viewer-utils-viewport-theme/swap-red-blue-channels.oracle.patch",
+  "test": "apps/viewer/src/utils/viewportTheme.test.ts"
+}

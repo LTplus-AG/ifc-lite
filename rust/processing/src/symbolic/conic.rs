@@ -5,7 +5,7 @@
 //! The one reader of an `IfcConic` (`IfcCircle` / `IfcEllipse`) for the 2D
 //! symbolic path: placement, semi-axes and parameterisation.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::transform::{parse_axis2_placement_2d, Transform2D};
 
@@ -23,7 +23,7 @@ pub(super) fn conic_basis(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
 ) -> Transform2D {
-    let Some(pos_ref) = conic.get_ref(0) else {
+    let Some(pos_ref) = conic.get_ref(slot::IfcConic::POSITION.index()) else {
         return Transform2D::unresolved(); // mandatory Position absent
     };
     match decoder.decode_by_id(pos_ref) {
@@ -55,8 +55,14 @@ impl Conic {
         let length =
             |i: usize| curve.get(i).and_then(|a| a.as_float()).unwrap_or(0.0) * unit_scale;
         let (semi_a, semi_b) = match curve.ifc_type {
-            IfcType::IfcCircle => (length(1), length(1)),
-            IfcType::IfcEllipse => (length(1), length(2)),
+            IfcType::IfcCircle => (
+                length(slot::IfcCircle::RADIUS.index()),
+                length(slot::IfcCircle::RADIUS.index()),
+            ),
+            IfcType::IfcEllipse => (
+                length(slot::IfcEllipse::SEMI_AXIS1.index()),
+                length(slot::IfcEllipse::SEMI_AXIS2.index()),
+            ),
             _ => return None,
         };
         let valid = |v: f64| v.is_finite() && v > 0.0;

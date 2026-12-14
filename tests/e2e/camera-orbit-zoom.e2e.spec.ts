@@ -102,6 +102,14 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
+  await page.addInitScript(() => {
+    // The next animation frame's timestamp, or null after 100 ms without one, so a wait
+    // on frames still wakes, and can meet its deadline, while frames stall (#13673).
+    (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__ = () => new Promise((r) => {
+      const timer = setTimeout(() => r(null), 100);
+      requestAnimationFrame((t) => { clearTimeout(timer); r(t); });
+    });
+  });
   if (CPU_THROTTLE > 1) {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
@@ -123,7 +131,13 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     return !!s && !s.loading && s.models.size === 1 && !!s.cameraCallbacks.getViewpoint?.()
       && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
   }, undefined, { timeout: deadline === undefined ? 180_000 : Math.max(1, deadline - Date.now()) });
-  await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); });
+  await page.evaluate(async (deadline) => {
+    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
+    for (let frames = 0; frames < 4; ) {
+      if (await nextFrame() !== null) frames++;
+      if (deadline !== null && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames ran after load before the test deadline`);
+    }
+  }, deadline ?? null);
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): {
       geometryResult?: { coordinateInfo?: { shiftedBounds?: { min: Vec3; max: Vec3 } } };
@@ -419,31 +433,31 @@ for (const model of MODELS) {
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
   const BUDGET_MS = 90_000;
   test.setTimeout(BUDGET_MS);
-  // The load settle, the steady-frame wait and every notch share one deadline 10 s inside
-  // the budget, so they fail with their own message, not Playwright's timeout (#13673).
-  // loadModel's goto, setInputFiles and 4-frame wait keep Playwright's own timeouts.
+  // The load settle and frame waits, the steady-frame wait and every notch share one
+  // deadline (epoch ms) 10 s inside the budget, checked in the page against Date.now(), so
+  // they fail with their own message, not Playwright's timeout (#13673). loadModel's goto
+  // and setInputFiles keep Playwright's own timeouts.
   const deadline = Date.now() + BUDGET_MS - 10_000;
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
   // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later. Frames
   // can stall for seconds after load (spare-worker prewarm), so wait for steady frames
-  // first. Both waits wake on a frame or after 100 ms, so a stalled page still reaches the deadline.
-  await page.evaluate(async (budgetMs) => {
-    const end = performance.now() + budgetMs;
-    let streak = 0, frames = 0;
+  // first, measured between real frame timestamps.
+  await page.evaluate(async (deadline) => {
+    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
+    let streak = 0, frames = 0, lastFrame: number | null = null;
     while (streak < 10) {
-      const drew = await new Promise<boolean>((r) => {
-        const timer = setTimeout(() => r(false), 100);
-        requestAnimationFrame(() => { clearTimeout(timer); r(true); });
-      });
-      if (performance.now() > end) throw new Error(`No run of 10 animation frames under 100 ms apart before the test deadline (${frames} frames ran)`);
-      if (drew) frames++;
-      streak = drew ? streak + 1 : 0;
+      const t = await nextFrame();
+      if (Date.now() > deadline) throw new Error(`No run of 10 animation frames under 100 ms apart before the test deadline (${frames} frames ran)`);
+      if (t === null) continue;
+      frames++;
+      streak = lastFrame !== null && t - lastFrame <= 100 ? streak + 1 : 0;
+      lastFrame = t;
     }
-  }, deadline - Date.now());
-  const dispatchAndDrain = async (deltaY: number, notch: string) => page.evaluate(async ({ deltaY, x, y, budgetMs, notch }) => {
-    const end = performance.now() + budgetMs;
+  }, deadline);
+  const dispatchAndDrain = async (deltaY: number, notch: string) => page.evaluate(async ({ deltaY, x, y, deadline, notch }) => {
+    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
     let zoomed = false;
     const onInteracted = (event: Event) => {
       if ((event as CustomEvent<{ kind?: string }>).detail?.kind === 'zoom') zoomed = true;
@@ -456,20 +470,17 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
       // The deadline is checked after every wake, the one that sees the event included, so a late event fails too.
       let frames = 0;
       for (;;) {
-        const drew = await new Promise<boolean>((r) => {
-          const timer = setTimeout(() => r(false), 100);
-          requestAnimationFrame(() => { clearTimeout(timer); r(true); });
-        });
-        if (performance.now() > end) {
+        const t = await nextFrame();
+        if (Date.now() > deadline) {
           throw new Error(`No zoom camera-interaction event for ${notch} before the test deadline (${frames} animation frames ran since the notch)`);
         }
         if (zoomed) return;
-        if (drew) frames++;
+        if (t !== null) frames++;
       }
     } finally {
       window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
     }
-  }, { deltaY, x: cx, y: cy, budgetMs: deadline - Date.now(), notch });
+  }, { deltaY, x: cx, y: cy, deadline, notch });
 
   for (let i = 1; i <= 35; i++) await dispatchAndDrain(-120, `zoom-in notch ${i}`);
   const closeDist = distOf((await readCameraState(page)).vp);

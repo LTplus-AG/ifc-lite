@@ -344,7 +344,7 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
     await wb.xlsx.load(bounded.buffer as ArrayBuffer);
   } catch (cause) {
     const why = cause instanceof TypeError ? '' : cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
-    throw unreadable(cause, why.slice(0, 200) || undefined);
+    throw unreadable(cause, String(why).slice(0, 200) || undefined);
   }
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');

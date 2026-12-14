@@ -350,6 +350,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       [new TypeError("Cannot read properties of undefined (reading 'sheets')"), 'the xlsx file is not a workbook it can read'],
       [new Error(''), 'the xlsx file is not a workbook it can read'],
       ['invalid signature', 'the xlsx file is not a workbook it can read: invalid signature'],
+      [Object.assign(new Error(), { message: 42 }), 'the xlsx file is not a workbook it can read: 42'],
       [new Error(`Invalid Address: ${'A'.repeat(1000)}`), `the xlsx file is not a workbook it can read: Invalid Address: ${'A'.repeat(183)}`],
     ] as const) {
       class Workbook {

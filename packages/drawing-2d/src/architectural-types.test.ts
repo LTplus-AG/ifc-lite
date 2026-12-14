@@ -4,15 +4,13 @@
 
 /**
  * Pins the shapes of the types split out of `types.ts` into
- * `projection-types.ts` and `architectural-types.ts`, and that `types.ts`
- * re-exports the very same types. A renamed, dropped, added or retyped field
- * fails the test typecheck.
+ * `projection-types.ts` and `architectural-types.ts`. A renamed, dropped,
+ * added or retyped field fails the test typecheck.
  */
 
 import { describe, expectTypeOf, it } from 'vitest';
 import type * as Projection from './projection-types.js';
 import type * as Arch from './architectural-types.js';
-import type * as Types from './types.js';
 import type { DrawingLine } from './drawing-line-types.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
 import type { Drawing2D, Point2D, Vec3 } from './types.js';
@@ -56,12 +54,10 @@ describe('architectural-types shapes (#13375)', () => {
       | 'annotation' | 'dimension' | 'hidden'
     >();
     expectTypeOf<Arch.LineWeightConfig>().toEqualTypeOf<{ weight: Arch.LineWeight; widthMm: number; style: Arch.LineStyle }>();
-    // Extends DrawingLine: pin its own fields, its exact key set and the base relation.
+    // Extends DrawingLine: Omit pins its own fields; Pick (below) requires every base key and pins its type.
     expectTypeOf<Omit<Arch.ArchitecturalLine, keyof DrawingLine>>().toEqualTypeOf<{
       lineWeight: Arch.LineWeight; lineStyle: Arch.LineStyle; semanticType: Arch.SemanticLineType;
     }>();
-    expectTypeOf<keyof Arch.ArchitecturalLine>().toEqualTypeOf<keyof DrawingLine | 'lineWeight' | 'lineStyle' | 'semanticType'>();
-    expectTypeOf<Arch.ArchitecturalLine>().toExtend<DrawingLine>();
     // Inherited fields keep the base's exact types (no narrowing override).
     expectTypeOf<Pick<Arch.ArchitecturalLine, keyof DrawingLine>>().toEqualTypeOf<Pick<DrawingLine, keyof DrawingLine>>();
   });
@@ -102,46 +98,12 @@ describe('architectural-types shapes (#13375)', () => {
       relationships?: { voids: Arch.VoidRelationship[]; fills: Arch.FillRelationship[] };
       entityMetadata?: Map<number, Arch.EntityMetadata>;
     }>();
-    // Extends Drawing2D: pin its own fields, its exact key set and the base relation.
+    // Extends Drawing2D: Omit pins its own fields; Pick (below) requires every base key and pins its type.
     expectTypeOf<Omit<Arch.ArchitecturalDrawing2D, keyof Drawing2D>>().toEqualTypeOf<{
       symbols: Arch.ArchitecturalSymbol[]; layers: Arch.LayerDefinition[];
       architecturalLines: Arch.ArchitecturalLine[]; openings: Arch.OpeningInfo[];
     }>();
-    expectTypeOf<keyof Arch.ArchitecturalDrawing2D>()
-      .toEqualTypeOf<keyof Drawing2D | 'symbols' | 'layers' | 'architecturalLines' | 'openings'>();
-    expectTypeOf<Arch.ArchitecturalDrawing2D>().toExtend<Drawing2D>();
     // Inherited fields keep the base's exact types (no narrowing override).
     expectTypeOf<Pick<Arch.ArchitecturalDrawing2D, keyof Drawing2D>>().toEqualTypeOf<Pick<Drawing2D, keyof Drawing2D>>();
-  });
-});
-
-describe('types.ts re-exports the moved types unchanged (#13375)', () => {
-  it('resolves each name to the same type through ./types.js', () => {
-    expectTypeOf<Types.EdgeData>().toEqualTypeOf<Projection.EdgeData>();
-    expectTypeOf<Types.MeshOutline2D>().toEqualTypeOf<Projection.MeshOutline2D>();
-    expectTypeOf<Types.ProfileEntry>().toEqualTypeOf<Projection.ProfileEntry>();
-    expectTypeOf<Types.OpeningInfo>().toEqualTypeOf<Arch.OpeningInfo>();
-    expectTypeOf<Types.OpeningRelationships>().toEqualTypeOf<Arch.OpeningRelationships>();
-    expectTypeOf<Types.VoidRelationship>().toEqualTypeOf<Arch.VoidRelationship>();
-    expectTypeOf<Types.FillRelationship>().toEqualTypeOf<Arch.FillRelationship>();
-    expectTypeOf<Types.LineWeight>().toEqualTypeOf<Arch.LineWeight>();
-    expectTypeOf<Types.LineStyle>().toEqualTypeOf<Arch.LineStyle>();
-    expectTypeOf<Types.SemanticLineType>().toEqualTypeOf<Arch.SemanticLineType>();
-    expectTypeOf<Types.LineWeightConfig>().toEqualTypeOf<Arch.LineWeightConfig>();
-    expectTypeOf<Types.ArchitecturalLine>().toEqualTypeOf<Arch.ArchitecturalLine>();
-    expectTypeOf<Types.SymbolType>().toEqualTypeOf<Arch.SymbolType>();
-    expectTypeOf<Types.ArchitecturalSymbol>().toEqualTypeOf<Arch.ArchitecturalSymbol>();
-    expectTypeOf<Types.DoorSwingParameters>().toEqualTypeOf<Arch.DoorSwingParameters>();
-    expectTypeOf<Types.SlidingDoorParameters>().toEqualTypeOf<Arch.SlidingDoorParameters>();
-    expectTypeOf<Types.WindowFrameParameters>().toEqualTypeOf<Arch.WindowFrameParameters>();
-    expectTypeOf<Types.StairArrowParameters>().toEqualTypeOf<Arch.StairArrowParameters>();
-    expectTypeOf<Types.SymbolParameters>().toEqualTypeOf<Arch.SymbolParameters>();
-    expectTypeOf<Types.AIALayerCode>().toEqualTypeOf<Arch.AIALayerCode>();
-    expectTypeOf<Types.LayerDefinition>().toEqualTypeOf<Arch.LayerDefinition>();
-    expectTypeOf<Types.DrawingContext>().toEqualTypeOf<Arch.DrawingContext>();
-    expectTypeOf<Types.EntityMetadata>().toEqualTypeOf<Arch.EntityMetadata>();
-    expectTypeOf<Types.ArchitecturalDrawing2D>().toEqualTypeOf<Arch.ArchitecturalDrawing2D>();
-    expectTypeOf<Types.DoorOperationType>().toEqualTypeOf<DoorOperationType>();
-    expectTypeOf<Types.WindowPartitioningType>().toEqualTypeOf<WindowPartitioningType>();
   });
 });

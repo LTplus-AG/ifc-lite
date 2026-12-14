@@ -37,9 +37,13 @@ gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU l
   test.skip(!existsSync(fixture), 'Run pnpm fixtures');
   const buffer = await readFile(fixture);
   await page.addInitScript(() => {
-    const host = globalThis as typeof globalThis & { tessellatedDraws: number };
-    host.tessellatedDraws = 0;
-    if (typeof GPURenderPassEncoder === 'undefined') return;
+    const host = Object.assign(globalThis, { tessellatedDraws: 0, tessellationDispatches: 0 });
+    if (typeof GPUDevice === 'undefined' || typeof GPURenderPassEncoder === 'undefined') return;
+    const createEncoder = GPUDevice.prototype.createCommandEncoder;
+    GPUDevice.prototype.createCommandEncoder = function (this: GPUDevice, descriptor?: GPUCommandEncoderDescriptor) {
+      if (descriptor?.label?.startsWith('gpu-tess-')) host.tessellationDispatches++;
+      return createEncoder.call(this, descriptor);
+    };
     const original = GPURenderPassEncoder.prototype.setVertexBuffer;
     GPURenderPassEncoder.prototype.setVertexBuffer = function (this: GPURenderPassEncoder, ...args: Parameters<typeof original>) {
       original.apply(this, args);
@@ -52,11 +56,15 @@ gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU l
   await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(1);
   await expect.poll(settled, { timeout: 120_000 }).toBe(true);
   await expect.poll(() => page.evaluate(() => (globalThis as { tessellatedDraws?: number }).tessellatedDraws ?? 0)).toBeGreaterThan(0);
+  const dispatches = () => page.evaluate(() => (globalThis as { tessellationDispatches?: number }).tessellationDispatches ?? 0);
+  const gpuDispatches = await dispatches();
+  expect(gpuDispatches).toBeGreaterThan(0);
 
   await page.evaluate(() => { (globalThis as { __IFC_LITE_GPU_TESSELLATION?: number }).__IFC_LITE_GPU_TESSELLATION = 0; });
   await page.locator('#file-input-add').setInputFiles({ name: 'HouseZ CPU.ifc', mimeType: 'application/octet-stream', buffer });
   await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(2);
   await expect.poll(settled, { timeout: 120_000 }).toBe(true);
+  expect(await dispatches()).toBe(gpuDispatches);
   await state(page, (s) => {
     const [gpu, cpu] = [...s.models.keys()];
     if (!gpu || !cpu) throw new Error('Expected both versions of HouseZ');

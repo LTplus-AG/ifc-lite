@@ -36,11 +36,11 @@ describe('sample material names (#13669)', () => {
     expect(await assigned('wood_mdf_plate')).toBe('07.012');
   });
 
-  it('keeps calcium silicate boards and sand limestone off Kalksandstein (code review)', async () => {
+  it('keeps calcium silicate boards and sand limestone off Kalksandstein', async () => {
     for (const name of ['Calcium silicate board', 'Sand limestone']) expect(await assigned(name), name).not.toBe('02.002');
   });
 
-  it('charges a word only an entry has whole, not a compound part (code review)', async () => {
+  it('charges a word only an entry has whole, not a compound part', async () => {
     // `fibre` is inside MDF's `fibres`, `fenster` inside Fensterrahmen: neither asks for a more specific product.
     expect(await assigned('Wood fibre board')).toBe('07.002');
     expect(await assigned('Glas Fenster')).toBe('05.001');

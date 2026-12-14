@@ -198,3 +198,30 @@ fn ellipse_trim_keeps_authored_bounds_and_clockwise_sweep_13373() {
         assert!((x * x + z * z - 1.).abs() < 1e-9);
     }
 }
+
+/// #13373. A missing coordinate must not fabricate an origin. A malformed
+/// orientation triggers the line sampler's whole-vector +X fallback.
+#[test]
+fn bare_line_uses_counted_leaves_before_recovery_13373() {
+    let sample = |coords: &str, ratios: &str| {
+        let data = format!(
+            "#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
+             #3=IFCVECTOR(#2,2.);\n#4=IFCLINE(#1,#3);"
+        );
+        let mut decoder = EntityDecoder::new(&data);
+        let line = decoder.decode_by_id(4).unwrap();
+        let sample = ProfileProcessor::new(IfcSchema::new())
+            .get_line_points_3d(&line, &mut decoder, 0., 1.);
+        (sample, decoder.refused_record_ids())
+    };
+    let (invalid, refused) = sample("4.", "0.,1.");
+    assert!(invalid.is_err());
+    assert_eq!(refused, [1]);
+
+    let (valid, refused) = sample("4.,3.", "0.,1.");
+    assert_eq!(valid.unwrap()[1], Point3::new(4., 5., 0.));
+    assert!(refused.is_empty());
+    let (fallback, refused) = sample("4.,3.", "0.,1.,$");
+    assert_eq!(fallback.unwrap()[1], Point3::new(6., 3., 0.));
+    assert_eq!(refused, [2]);
+}

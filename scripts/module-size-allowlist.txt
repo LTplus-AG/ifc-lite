@@ -97,7 +97,7 @@
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts
    768 packages/renderer/src/snap-detector.ts
-   788 packages/server-client/src/data-model-decoder.ts
+   583 packages/server-client/src/data-model-decoder.ts
    526 scripts/check-ci-path-coverage.mjs
    512 scripts/check-module-size.mjs
    425 scripts/check-source-text-assertions.mjs

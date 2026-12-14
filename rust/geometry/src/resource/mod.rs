@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Explicit admission for audited allocations. This is not an allocator or RSS bound.
 mod account;
+mod cancellation;
 #[cfg(feature = "retained-runtime")]
 mod budget;
 #[cfg(all(feature = "retained-runtime", test))]
@@ -24,6 +25,9 @@ mod storage;
 pub(crate) use storage::reserve_headers;
 pub mod mesh;
 pub use account::{ExecutionAccount, Reservation, Usage};
+#[doc(hidden)]
+pub use cancellation::with_cancellation;
+pub(crate) use cancellation::requested as cancellation_requested;
 pub use pool::{ModelResourcePool, RequestAdmission};
 use std::cell::{Cell, RefCell};
 
@@ -128,7 +132,6 @@ pub fn ambient_scope_active() -> bool {
         || SOURCE_STOP.with(|slot| slot.borrow().is_some())
         || TERMINAL.with(|slot| slot.get().is_some())
 }
-
 pub fn current_account() -> Option<ExecutionAccount> {
     CURRENT.with(|slot| slot.borrow().clone())
 }
@@ -151,6 +154,10 @@ pub fn check_current() -> Result<(), ProgramStop> {
     if let Err(error) = account {
         return Err(stop(error));
     }
+    // External cancellation is not latched into account or source state.
+    if cancellation_requested() {
+        return Err(ProgramStop::Cancelled);
+    }
     if let Some(error) = current_terminal() {
         return Err(error);
     }
@@ -168,6 +175,9 @@ fn current_terminal() -> Option<ProgramStop> {
 /// source-only authority. Presence and the source's atomic stop are read afresh.
 #[inline]
 pub fn is_stopped() -> bool {
+    if cancellation_requested() {
+        return true;
+    }
     let source_stopped = SOURCE_STOP.with_borrow(|source| {
         source
             .as_ref()

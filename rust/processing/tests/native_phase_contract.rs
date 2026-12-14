@@ -91,3 +91,24 @@ fn issue_7782_sink_cancellation_keeps_only_the_completed_chunk() {
         }
     }
 }
+
+/// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f: a request already
+/// cancelled by its transport must not begin parsing or geometry, while the
+/// same source remains processable by a fresh request.
+#[test]
+fn cancelled_native_request_stops_without_poisoning_the_source() {
+    use std::sync::atomic::AtomicBool;
+
+    let content = load("../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
+    let cancel = Arc::new(AtomicBool::new(true));
+    let stopped = process(
+        &content,
+        &ProcessingRequest::full_pass().cancel(cancel),
+        &mut (),
+    );
+    assert!(stopped.meshes.is_empty());
+    assert_eq!(stopped.stats.total_meshes, 0);
+
+    let fresh = process(&content, &ProcessingRequest::full_pass(), &mut ());
+    assert!(!fresh.meshes.is_empty());
+}

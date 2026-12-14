@@ -9,6 +9,7 @@ use super::cache_keys::{
     parquet_metadata_key, stored_size,
 };
 use super::cache_read::{resident_body, Replay};
+use super::cancellation::{refuse_cancelled, CancelBlockingParseOnDrop};
 use super::replay_header::mark_header_from_cache;
 use super::{
     admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
@@ -30,7 +31,7 @@ use axum::{
     response::Response,
 };
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, MeshCoordinateSpace,
+    extract_symbolic_data_with_provenance_in_frame, process, Batching, MeshCoordinateSpace,
     ProcessingRequest, ProcessingResult, SymbolicDataWithProvenance, TessellationQuality,
 };
 use serde::{Deserialize, Serialize};
@@ -100,8 +101,16 @@ pub async fn parse_parquet(
     );
 
     let serialize_start = tokio::time::Instant::now();
-    let parsed =
-        run_parquet_parse_blocking(data, &query, tessellation_quality, admission_guard).await?;
+    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
+    let parsed = run_parquet_parse_blocking(
+        data,
+        &query,
+        tessellation_quality,
+        cancel_on_drop.token(),
+        admission_guard,
+    )
+    .await?;
+    cancel_on_drop.disarm();
     let serialize_time = serialize_start.elapsed();
     tracing::info!(
         meshes = parsed.mesh_count,
@@ -251,6 +260,7 @@ async fn run_parquet_parse_blocking(
     content: bytes::Bytes,
     query: &ParseQuery,
     tessellation_quality: TessellationQuality,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
     admission_guard: AdmissionGuard,
 ) -> Result<ParquetParseOutput, ApiError> {
     // Process geometry and data model extraction + serialization ALL in parallel.
@@ -263,6 +273,7 @@ async fn run_parquet_parse_blocking(
     // Guard rides the blocking task (see parse_full): a cancelled handler
     // future must not release the admission slot while the work runs on.
     tokio::task::spawn_blocking(move || -> Result<ParquetParseOutput, ApiError> {
+        let parse_batch_size = rayon::current_num_threads().max(1);
         // First: extract geometry and the data model in parallel.
         // #5984: the pass joins each mesh's finish itself (`with_finishes`).
         let mut finishes = CollectedFinishes::default();
@@ -275,7 +286,9 @@ async fn run_parquet_parse_blocking(
                             ProcessingRequest::full_pass()
                                 .opening_filter(opening_filter)
                                 .quality(tessellation_quality)
-                                .layer_slicing(layer_slicing),
+                                .layer_slicing(layer_slicing)
+                                .batching(Batching::new(parse_batch_size, parse_batch_size))
+                                .cancel(Arc::clone(&cancel)),
                         ),
                         &mut finishes,
                     )
@@ -287,6 +300,7 @@ async fn run_parquet_parse_blocking(
                     )
                 },
             );
+        refuse_cancelled(&cancel)?;
         let meshes = finishes.attach(std::mem::take(&mut geometry_result.meshes));
 
         // Capture stats before moving data_model. They describe the MODEL
@@ -309,7 +323,11 @@ async fn run_parquet_parse_blocking(
         // its meshes dropped (#4706). Moved down beside the serialization
         // instead of made sequential, so it still overlaps other work.
         let (symbolic_data, (geo_parquet, dm_parquet)) = rayon::join(
-            || extract_symbolic_data_with_provenance_in_frame(&content, geometry_result.frame),
+            || {
+                ifc_lite_geometry::resource::with_cancellation(Arc::clone(&cancel), || {
+                    extract_symbolic_data_with_provenance_in_frame(&content, geometry_result.frame)
+                })
+            },
             || {
                 rayon::join(
                     || {
@@ -329,6 +347,7 @@ async fn run_parquet_parse_blocking(
             },
         );
 
+        refuse_cancelled(&cancel)?;
         let symbolic_data = symbolic_data?;
         let combined_parquet = geo_parquet?;
         let data_model_parquet = dm_parquet?;

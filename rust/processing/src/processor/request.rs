@@ -148,7 +148,8 @@ pub struct ProcessingRequest {
     pub entity_ids: Option<Arc<HashSet<u32>>>,
     /// A prebuilt index of the SAME bytes, instead of building one inline.
     pub entity_index: Option<Arc<EntityIndex>>,
-    /// Cooperative cancellation between job chunks and before final sink events.
+    /// Cooperative cancellation during scanning, phase boundaries, worker jobs,
+    /// long geometry kernels, and before final sink events.
     /// A cancelled pass returns a PARTIAL result that the caller must not
     /// present as complete.
     pub cancel: Option<Arc<AtomicBool>>,
@@ -221,6 +222,14 @@ impl ProcessingRequest {
     pub fn cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
         self.cancel = Some(cancel);
         self
+    }
+
+    /// Whether cooperative cancellation has been requested for this pass.
+    #[inline]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// The request a [`StreamingOptions`] literal stands for. For the

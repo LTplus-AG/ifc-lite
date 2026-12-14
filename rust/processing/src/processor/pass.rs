@@ -79,6 +79,8 @@ pub(super) struct PassContext<'c> {
     /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
     pub(super) worker_point_caches: WorkerPointCaches,
     pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
+    /// Request cancellation propagated explicitly onto every Rayon worker.
+    pub(super) cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Some job of this pass started on a thread inside a resource scope
     /// (account, source stop, terminal domain) it did not install: its output
     /// may be refused or degraded by that scope (`jobs::run_job`).
@@ -213,6 +215,7 @@ impl<'c> PassContext<'c> {
             // Sized identically to `worker_point_caches`: memoizes each worker's
             // resolved placements and representation contexts across the model.
             worker_decoder_caches: new_worker_decoder_caches(),
+            cancel: req.cancel.clone(),
             foreign_resource_scope: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -232,9 +235,7 @@ struct ResolvedInputs {
 /// Whether the caller asked the pass to stop meshing and emitting. The
 /// result is partial by contract; see `ProcessingRequest::cancel`.
 pub(super) fn cancelled(req: &ProcessingRequest) -> bool {
-    req.cancel
-        .as_ref()
-        .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    req.is_cancelled()
 }
 
 /// #8341 C4-13a: with `Features::finishes`, the finish join over this pass's

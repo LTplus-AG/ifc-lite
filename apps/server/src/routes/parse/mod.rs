@@ -7,11 +7,13 @@
 pub(crate) mod cache_keys;
 pub(crate) mod cache_read;
 mod cached_replay;
+mod cancellation;
 mod stream_batch;
 mod stream_data_model;
 mod stream_event;
 mod stream_progress;
 mod fetch;
+mod full_parse_job;
 mod json;
 mod parquet;
 mod parquet_optimized;

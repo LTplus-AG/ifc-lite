@@ -156,6 +156,20 @@ pub(crate) fn process_observed(
     req: &ProcessingRequest,
     sink: &mut dyn ProcessingSink,
 ) -> (ProcessingResult, PassObservations) {
+    match req.cancel.as_ref() {
+        Some(cancel) => ifc_lite_geometry::resource::with_cancellation(
+            std::sync::Arc::clone(cancel),
+            || process_observed_inner(content, req, sink),
+        ),
+        None => process_observed_inner(content, req, sink),
+    }
+}
+
+fn process_observed_inner(
+    content: &[u8],
+    req: &ProcessingRequest,
+    sink: &mut dyn ProcessingSink,
+) -> (ProcessingResult, PassObservations) {
     let total_start = mark(Mark::PipelineStart, Clock::now());
     let parse_start = Clock::now();
 

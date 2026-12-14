@@ -6,17 +6,16 @@
 
 use super::cache_keys::json_response_cache_key;
 use super::cache_read::resident_body;
+use super::cancellation::CancelBlockingParseOnDrop;
+use super::full_parse_job::{encode_response, run_full_parse, FullParseJob, FullParseOutput};
 use crate::routes::cache::DECODE_COPIES;
 use super::{
     admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
 };
 use crate::admission::ResidentBytes;
 use crate::error::ApiError;
-use crate::services::axis::mesh_to_yup_in_place;
 use crate::services::process_streaming;
-use crate::types::{
-    with_finishes, CollectedFinishes, MetadataResponse, ParseResponse, SymbolicParseResponse, StreamEvent,
-};
+use crate::types::{MetadataResponse, SymbolicParseResponse, StreamEvent};
 use crate::AppState;
 use axum::{
     extract::{Multipart, Query, State},
@@ -31,7 +30,6 @@ use ifc_lite_core::EntityScanner;
 use ifc_lite_processing::discovery::{Discovery, TypeGeometryPlan};
 use ifc_lite_processing::element::TypeGeometryMode;
 use ifc_lite_processing::scan::ScanClass;
-use ifc_lite_processing::{process, ProcessingRequest};
 use std::convert::Infallible;
 
 /// POST /api/v1/parse - Full synchronous parse.
@@ -104,6 +102,11 @@ pub async fn parse_full(
     let content = data;
     let opening_filter = query.opening_filter;
     let response_key = cache_key.clone();
+    // One wave keeps every Rayon worker useful while bounding the work that can
+    // already be in flight when request cancellation reaches the chunk loop.
+    let parse_batch_size = rayon::current_num_threads().max(1);
+    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
+    let cancel_for_task = cancel_on_drop.token();
 
     // Process on blocking thread pool (CPU-intensive). Bundle the 3D
     // geometry with the 2D symbolic-data extraction (issue #843) so
@@ -112,48 +115,24 @@ pub async fn parse_full(
     // whole-model encode run in the same task, not on the async worker that
     // resumes this handler (#4696), and one encoded body serves both the
     // client and the cache.
-    // The guard moves INTO the blocking task and comes back with the result:
-    // if the TimeoutLayer (or a disconnect) cancels this handler future, the
-    // detached blocking work keeps running - and keeps its admission slot -
-    // until it actually exits, so a replacement cannot be admitted on top.
-    let (body, symbolic_data, admission) = tokio::task::spawn_blocking(move || {
-        // #5984: each mesh's IFC-authored finish, joined by the pass itself.
-        let mut finishes = CollectedFinishes::default();
-        let result = process(
-            &content,
-            &with_finishes(ProcessingRequest::full_pass().opening_filter(opening_filter).quality(tessellation_quality).layer_slicing(query.layer_slicing)),
-            &mut finishes,
-        );
-        // In the frame the meshes above were baked in, not one this re-derives
-        // for itself: the two travel in one response, so a site-local model's
-        // symbols have to lose the same site translation and rotation its
-        // meshes did (#4706).
-        let symbolic = ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(
-            &content,
-            result.frame,
-        )?;
-        let mut meshes = finishes.attach(result.meshes);
-        drop(content);
-
-        // Emit the SAME Y-up wire frame as the parquet transports (issue #1841).
-        // This route used to ship `result.meshes` verbatim — i.e. raw IFC Z-up —
-        // while `/parse/parquet*` swapped to Y-up server-side, so a client that
-        // (correctly) treats every transport alike rendered JSON-loaded models
-        // rotated. The frame now comes from one place: services::axis.
-        for mesh in &mut meshes {
-            mesh_to_yup_in_place(mesh);
-        }
-
-        // The native mapping the FFI shares (#8341 C4-13b), with this route's
-        // additions explicit: the Y-up meshes carrying their finish above
-        // replace the result's, and the symbolic stream keeps its provenance.
-        let rest = ifc_lite_processing::ProcessingResult { meshes: Vec::new(), ..result };
-        let response = SymbolicParseResponse::new(ParseResponse::from_result(response_key, rest), symbolic)
-            .with_meshes(meshes);
-        let body = encode_response(&response)?;
-        Ok::<_, ApiError>((body, response.symbolic_data, admission_guard))
+    // The guard moves INTO the blocking task and comes back with the result.
+    // If the handler is dropped, `cancel_on_drop` signals the parser and the
+    // bounded geometry chunks; the guard remains with that cooperative exit, so
+    // a replacement cannot be admitted on top of work that has not stopped yet.
+    let FullParseOutput { body, symbolic_data, admission } = tokio::task::spawn_blocking(move || {
+        run_full_parse(FullParseJob {
+            content,
+            response_key,
+            opening_filter,
+            tessellation_quality,
+            layer_slicing: query.layer_slicing,
+            parse_batch_size,
+            cancel: cancel_for_task,
+            admission: admission_guard,
+        })
     })
     .await??;
+    cancel_on_drop.disarm();
 
     // Cache result (background). Also mirror the symbolic stream into the
     // dedicated `{cache_key}-symbolic-v5` entry so it's reachable through
@@ -170,15 +149,6 @@ pub async fn parse_full(
     });
 
     Ok(json_body(body, admission.into_resident()))
-}
-
-/// Encode a `POST /api/v1/parse` body. It is the whole model, so call this
-/// only on the blocking pool (#4696). The bytes are the ones `Json` would
-/// write and `DiskCache::set` would store.
-fn encode_response(response: &SymbolicParseResponse) -> Result<Bytes, ApiError> {
-    let body = serde_json::to_vec(response)?;
-    tracing::info!(cache_key = %response.cache_key, size = body.len(), "JSON parse response encoded");
-    Ok(body.into())
 }
 
 /// An already-encoded JSON body, with the content type `Json` sets, keeping

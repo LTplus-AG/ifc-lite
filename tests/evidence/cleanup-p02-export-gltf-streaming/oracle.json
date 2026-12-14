@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Extracts streaming glTF and bounded GLB writer submodules from rust/export/src/gltf.rs without changing output bytes; verifies glb_container_size 4-byte JSON chunk alignment in streaming.rs is observed by gltf_tests.rs.",
+  "key": "rust/export/src/gltf/streaming.rs",
+  "mutation": "tests/evidence/cleanup-p02-export-gltf-streaming/glb-container-size.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

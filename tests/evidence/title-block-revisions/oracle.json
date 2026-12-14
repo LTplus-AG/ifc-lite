@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping onAddRevision from the submit button prevents revision entries from being added and fails TitleBlockEditor.revisions.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/TitleBlockRevisionsSection.tsx",
+  "mutation": "tests/evidence/title-block-revisions/skip-add-revision.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/TitleBlockEditor.revisions.test.tsx"
+}

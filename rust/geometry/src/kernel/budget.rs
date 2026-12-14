@@ -351,10 +351,8 @@ pub fn note_escalation() {
 /// not), so the element's remaining cuts bail to the #635 AABB fallback.
 #[inline]
 pub fn tripped() -> bool {
-    incidence_work::tripped()
-        || COUNT.with(|c| c.get()) >= OP_CAP.with(|c| c.get())
+    incidence_work::tripped() || COUNT.with(|c| c.get()) >= OP_CAP.with(|c| c.get())
         || ELEM_COUNT.with(|c| c.get()) >= ELEM_CAP.with(|c| c.get())
-        || crate::resource::cancellation_requested()
 }
 
 /// Escalations counted so far in the current boolean (diagnostics / cap

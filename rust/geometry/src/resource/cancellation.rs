@@ -20,9 +20,12 @@ thread_local! {
 /// deadline can stop work already inside one element, not only between batches.
 #[inline]
 pub(crate) fn requested() -> bool {
-    if INSTALLED.load(Ordering::Relaxed) == 0 {
-        return false;
-    }
+    INSTALLED.load(Ordering::Relaxed) != 0 && installed_and_raised()
+}
+
+#[cold]
+#[inline(never)]
+fn installed_and_raised() -> bool {
     CURRENT.with_borrow(|slot| {
         slot
             .as_ref()

@@ -556,21 +556,21 @@ describe('subscribeViewportHealth wires every way the view can stop', () => {
     }
   });
 
-  it('retiring respects the report latch and never sets it (#13668)', () => {
+  it('retiring does not capture an already-reported loss again (#13668)', () => {
     const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
     reportDeviceLost(loss);
-    const first = makeSource();
-    subscribeViewportHealth(first.source, undefined, undefined, undefined, () => true);
-    first.listeners.deviceLost[0](loss);
-    assert.equal(captures.length, 1, 'an already-reported loss is not captured again');
+    const h = makeSource();
+    subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+    h.listeners.deviceLost[0](loss);
+    assert.equal(captures.length, 1);
+  });
 
-    resetDeviceLossReportForTests();
-    captures = [];
-    const second = makeSource();
-    subscribeViewportHealth(second.source, undefined, undefined, undefined, () => true);
-    second.listeners.deviceLost[0](loss);
+  it('retiring leaves the report latch open for a later loss (#13668)', () => {
+    const h = makeSource();
+    subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
+    h.listeners.deviceLost[0]({ message: 'Device was destroyed.', reason: 'destroyed' });
     reportDeviceLost({ message: 'later loss', reason: 'unknown' });
-    assert.equal(captures.length, 2, 'retiring leaves the latch open for a later loss');
+    assert.equal(captures.length, 2);
   });
 
   it('keeps the recovery budget across a viewport remount', async () => {

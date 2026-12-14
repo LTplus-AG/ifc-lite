@@ -39,6 +39,8 @@ use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
 
+type ItemAppearance = ([f32; 4], Option<[f32; 2]>);
+
 fn is_supported_gpu_item(ifc_type: &IfcType) -> bool {
     matches!(
         ifc_type,
@@ -212,7 +214,8 @@ impl GeometryRouter {
     /// - elements with void openings requiring boolean subtraction
     ///   (`opening_requires_subtraction`),
     /// - elements eligible for material-layer slicing
-    ///   (`is_material_layer_sliceable`) or per-element material colours, and
+    ///   (`is_material_layer_sliceable`) or needing per-submesh material
+    ///   selection, and
     /// - opening subtypes, class-toggled classes, and alignment/window/door
     ///   entities that must remain on the CPU mesh pipeline.
     #[inline(never)]
@@ -221,6 +224,22 @@ impl GeometryRouter {
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,
         color_for_item: &dyn Fn(u32) -> [f32; 4],
+        is_item_blocked: &dyn Fn(u32) -> bool,
+        writer: &mut GpuParametricWriter,
+    ) -> bool {
+        self.try_extract_gpu_parametric_element_styled(
+            element, decoder, &|id| (color_for_item(id), None), is_item_blocked, writer,
+        )
+    }
+
+    /// Like `try_extract_gpu_parametric_element`, with optional authored metallic
+    /// and roughness lanes for each item. A missing lane is encoded as NaN.
+    #[inline(never)]
+    pub fn try_extract_gpu_parametric_element_styled(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        appearance_for_item: &dyn Fn(u32) -> ItemAppearance,
         is_item_blocked: &dyn Fn(u32) -> bool,
         writer: &mut GpuParametricWriter,
     ) -> bool {
@@ -264,7 +283,8 @@ impl GeometryRouter {
 
         for (_, items) in &admitted.representations {
             for item in items {
-                let color = color_for_item(item.id);
+                let (color, finish) = appearance_for_item(item.id);
+                writer.set_finish(finish);
                 let ok = match item.ifc_type {
                     IfcType::IfcExtrudedAreaSolid => {
                         emit_extrusion(element.id, self, item, decoder, quality, &base_world, color, writer)
@@ -295,6 +315,7 @@ impl GeometryRouter {
                     }
                     _ => false,
                 };
+                writer.set_finish(None);
                 if !ok {
                     writer.rollback(cp);
                     return false;

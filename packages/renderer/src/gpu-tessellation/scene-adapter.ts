@@ -17,7 +17,7 @@ import { entityIdAnchor } from '../entity-color-table.js';
 import { meshUniformArena } from '../mesh-uniform-arena.js';
 import type { RenderPipeline } from '../pipeline.js';
 import { registerGpuBatchSpanMeta } from '../scene-gpu-batches.js';
-import type { BatchedMesh } from '../types.js';
+import type { BatchedMesh, MeshFinish } from '../types.js';
 import { classifyGpuEquivalence, measurePackedGpuMesh } from './equivalence.js';
 import {
   assertStorageBindingLimit, createGpuDataBuffer, createGpuTimestampPair, destroyGpuTimestampPair,
@@ -65,7 +65,7 @@ export function collectSpanEntityBounds(
 export function createGpuTessellatedBatchedMesh(
   result: GpuTessellationResult,
   options: {
-    id?: number; colorKey: string; color: [number, number, number, number];
+    id?: number; colorKey: string; color: [number, number, number, number]; finish?: MeshFinish;
     device: GPUDevice; pipeline: Pick<RenderPipeline, 'getUniformBufferSize' | 'getBindGroupLayout'>; modelIndex?: number; origin?: [number, number, number];
     dispatchHandle?: { fallbackBuffer: GPUBuffer | null } | null;
   },
@@ -131,7 +131,7 @@ export function createGpuTessellatedBatchedMesh(
   const dh = options.dispatchHandle;
   if (dh?.fallbackBuffer) { dh.fallbackBuffer.destroy(); dh.fallbackBuffer = null; }
   const bounds = { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] };
-  const batch: BatchedMesh = { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
+  const batch: BatchedMesh = { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin, ...(options.finish ? { finish: options.finish } : {}) };
   registerGpuBatchSpanMeta(batch, options.device, spanMap, spanBounds);
   return batch;
 }

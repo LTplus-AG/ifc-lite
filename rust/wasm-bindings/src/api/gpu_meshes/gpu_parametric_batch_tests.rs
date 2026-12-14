@@ -106,3 +106,55 @@ fn gpu_parametric_off_by_default_and_emits_ifgp_when_enabled() {
     assert_eq!(opening_meshes.len(), 1, "IfcOpeningStandardCase #34 stays on CPU");
     assert_eq!(opening_meshes.get(0).unwrap().express_id(), 34);
 }
+
+#[test]
+fn gpu_parametric_single_material_uses_cpu_color_precedence() {
+    let bytes = SAMPLE_IFC.as_bytes();
+    let jobs = jobs_for(SAMPLE_IFC, &[14]);
+    let api = IfcAPI::new();
+    let material = [54, 97, 126, 152];
+    let direct = [11, 99, 250, 255];
+    let batch = |gpu, style_ids: &[u32], style_colors: &[u8], materials: &[u8]| {
+        api.set_gpu_parametric_enabled(gpu);
+        api.process_geometry_batch(
+            bytes, &jobs, 1.0, 0.0, 0.0, 0.0, false,
+            &[], &[], &[], style_ids, style_colors, None,
+            Some(vec![14]), Some(vec![(materials.len() / 4) as u32]), Some(materials.to_vec()),
+        )
+    };
+
+    for (style_ids, style_colors, expected) in [
+        (&[][..], &[][..], material),
+        (&[11][..], &direct[..], direct),
+    ] {
+        let cpu = batch(false, style_ids, style_colors, &material);
+        let expected = expected.map(|channel| f32::from(channel) / 255.0);
+        assert_eq!(cpu.get(0).expect("CPU extrusion").color(), expected);
+
+        let mut gpu = batch(true, style_ids, style_colors, &material);
+        assert_eq!(gpu.len(), 0);
+        let ifgp = gpu.take_gpu_parametric();
+        assert_eq!(u32::from_le_bytes(ifgp[8..12].try_into().unwrap()), 1);
+        let color: Vec<_> = ifgp[20..36].chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        assert_eq!(color, expected);
+    }
+
+    let materials = [material, direct].concat();
+    let mut multiple = batch(true, &[], &[], &materials);
+    assert!(multiple.take_gpu_parametric().is_empty());
+    assert_eq!(multiple.len(), 1, "an alternating palette stays on CPU");
+
+    api.set_style_finishes(&[11], &[0.25, 0.5]);
+    let cpu = batch(false, &[11], &direct, &material);
+    let mesh = cpu.get(0).expect("CPU extrusion");
+    let mut finished = batch(true, &[11], &direct, &material);
+    assert_eq!(finished.len(), 0);
+    let ifgp = finished.take_gpu_parametric();
+    assert_eq!(u32::from_le_bytes(ifgp[12..16].try_into().unwrap()), 1 << 31);
+    assert_eq!(u32::from_le_bytes(ifgp[132..136].try_into().unwrap()), 48);
+    let metallic = f32::from_le_bytes(ifgp[136..140].try_into().unwrap());
+    let roughness = f32::from_le_bytes(ifgp[140..144].try_into().unwrap());
+    assert_eq!((Some(metallic), Some(roughness)), (mesh.metallic(), mesh.roughness()));
+}

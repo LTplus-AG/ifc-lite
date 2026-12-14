@@ -6,11 +6,12 @@
  * Compact `IFGP` v1 binary decoder for GPU compute tessellation descriptors emitted by
  * `@ifc-lite/wasm` (`IfcAPI.setGpuParametricEnabled(true)`).
  *
- * Groups decoded items by `(colorKey, lanePage)` so every resulting GPU `BatchedMesh`
- * shares one material colour and stays within a single 2^24 entity-ID lane page, and
+ * Groups decoded items by colour, finish and lane page so every resulting GPU
+ * `BatchedMesh` shares one material and stays within a single 2^24 entity-ID lane page, and
  * converts IFC Z-up post-RTC transforms to the viewer's Y-up frame (`ifcZUpToViewerYUp`).
  */
 
+import type { MeshFinish } from '../types.js';
 import { ifcZUpToViewerYUp } from './scene-adapter.js';
 import type {
   Affine3x4,
@@ -30,6 +31,7 @@ const KIND_ARBITRARY_EXTRUSION = 1;
 const KIND_SWEPT_DISK = 2;
 const KIND_REVOLVED = 3;
 const KIND_SURFACE_SWEEP = 4;
+const HAS_FINISH = 0x8000_0000;
 
 const HEADER_BYTES = 12;
 const ITEM_HEADER_BYTES = 124;
@@ -37,6 +39,7 @@ const ITEM_HEADER_BYTES = 124;
 export interface DecodedGpuParametricBucket {
   readonly colorKey: string;
   readonly color: [number, number, number, number];
+  readonly finish?: MeshFinish;
   readonly parametric: ParametricExtrusionInput[];
   readonly arbitrary: ArbitraryExtrusionInput[];
   readonly sweptDisk: SweptDiskInput[];
@@ -65,7 +68,11 @@ function readF64Array(dv: DataView, off: number, count: number): number[] {
   return out;
 }
 
-/** Decode one `IFGP` v1 binary blob into `(colorKey, lanePage)` buckets ready for `GpuTessellator`. */
+function validFinishLane(value: number): boolean {
+  return Number.isNaN(value) || (value >= 0 && value <= 1);
+}
+
+/** Decode one `IFGP` v1 binary blob into colour, finish and lane-page buckets. */
 export function decodeGpuParametricBlob(
   bytes: ArrayBuffer | Uint8Array,
   options: DecodeGpuParametricOptions = {},
@@ -79,13 +86,16 @@ export function decodeGpuParametricBlob(
 
   const entityIdBias = options.entityIdBias ?? 0;
   const buckets = new Map<string, DecodedGpuParametricBucket>();
-  const getBucket = (color: [number, number, number, number], entityId: number): DecodedGpuParametricBucket => {
-    const colorKey = makeColorKey(color[0], color[1], color[2], color[3]);
-    const page = (entityId >>> 24) & 0xff;
-    const mapKey = `${colorKey}:${page}`;
+  const getBucket = (color: [number, number, number, number], entityId: number, finish: DecodedGpuParametricBucket['finish']): DecodedGpuParametricBucket => {
+    // A finish is part of the batch material, so it is part of the key, as in
+    // `chunk-grid.ts`'s `colorKey`. An unfinished bucket keeps its colour key.
+    const colorKey = finish
+      ? `${makeColorKey(color[0], color[1], color[2], color[3])}_${finish.metallic ?? ''}_${finish.roughness ?? ''}`
+      : makeColorKey(color[0], color[1], color[2], color[3]);
+    const mapKey = `${colorKey}:${(entityId >>> 24) & 0xff}`;
     let b = buckets.get(mapKey);
     if (!b) {
-      b = { colorKey, color, parametric: [], arbitrary: [], sweptDisk: [], revolved: [], surfaceSweep: [] };
+      b = { colorKey, color, ...(finish ? { finish } : {}), parametric: [], arbitrary: [], sweptDisk: [], revolved: [], surfaceSweep: [] };
       buckets.set(mapKey, b);
     }
     return b;
@@ -94,7 +104,8 @@ export function decodeGpuParametricBlob(
   let off = HEADER_BYTES;
   for (let idx = 0; idx < itemCount; idx++) {
     if (off + ITEM_HEADER_BYTES > dv.byteLength) break;
-    const kind = dv.getUint32(off, true);
+    const recordKind = dv.getUint32(off, true);
+    const kind = recordKind & ~HAS_FINISH;
     const localId = dv.getUint32(off + 4, true);
     const entityId = localId + entityIdBias;
     const color: [number, number, number, number] = [
@@ -108,12 +119,24 @@ export function decodeGpuParametricBlob(
       dv.getFloat64(off + 56, true), dv.getFloat64(off + 64, true), dv.getFloat64(off + 72, true), dv.getFloat64(off + 80, true),
       dv.getFloat64(off + 88, true), dv.getFloat64(off + 96, true), dv.getFloat64(off + 104, true), dv.getFloat64(off + 112, true),
     ];
-    const payloadLen = dv.getUint32(off + 120, true);
-    const pStart = off + ITEM_HEADER_BYTES;
+    let payloadLen = dv.getUint32(off + 120, true);
+    let pStart = off + ITEM_HEADER_BYTES;
     const pEnd = pStart + payloadLen;
     if (pEnd > dv.byteLength) break;
     off = pEnd;
 
+    let finish: DecodedGpuParametricBucket['finish'];
+    if ((recordKind & HAS_FINISH) !== 0) {
+      if (payloadLen < 8) continue;
+      const metallic = dv.getFloat32(pStart, true);
+      const roughness = dv.getFloat32(pStart + 4, true);
+      if (!validFinishLane(metallic) || !validFinishLane(roughness)) continue;
+      finish = {};
+      if (!Number.isNaN(metallic)) finish.metallic = metallic;
+      if (!Number.isNaN(roughness)) finish.roughness = roughness;
+      pStart += 8;
+      payloadLen -= 8;
+    }
     const transform: Affine3x4 = ifcZUpToViewerYUp(zup);
 
     if (kind === KIND_PARAMETRIC_EXTRUSION) {
@@ -126,7 +149,7 @@ export function decodeGpuParametricBlob(
         dv.getFloat32(pStart + 24, true), dv.getFloat32(pStart + 28, true),
         dv.getFloat32(pStart + 32, true), dv.getFloat32(pStart + 36, true),
       ];
-      getBucket(color, entityId).parametric.push({ entityId, kind: profileKind, params, depth, transform });
+      getBucket(color, entityId, finish).parametric.push({ entityId, kind: profileKind, params, depth, transform });
     } else if (kind === KIND_ARBITRARY_EXTRUSION) {
       if (payloadLen < 16) continue;
       const depth = dv.getFloat32(pStart, true);
@@ -147,7 +170,7 @@ export function decodeGpuParametricBlob(
         hp += hc * 16;
       }
       if (!ok) continue;
-      getBucket(color, entityId).arbitrary.push({
+      getBucket(color, entityId, finish).arbitrary.push({
         entityId, outer, holes: holes.length > 0 ? holes : undefined, depth,
         smoothRadial: (flags & 1) !== 0, skipCaps: (flags & 2) !== 0, transform,
       });
@@ -165,7 +188,7 @@ export function decodeGpuParametricBlob(
       const points = readF32Array(dv, pStart + 20, ptCount * 3);
       const uAxes = hasAxes ? readF32Array(dv, pStart + 20 + ptBytes, ptCount * 3) : undefined;
       const vAxes = hasAxes ? readF32Array(dv, pStart + 20 + ptBytes * 2, ptCount * 3) : undefined;
-      getBucket(color, entityId).sweptDisk.push({ entityId, points, uAxes, vAxes, radius, innerRadius, segments, closed, transform });
+      getBucket(color, entityId, finish).sweptDisk.push({ entityId, points, uAxes, vAxes, radius, innerRadius, segments, closed, transform });
     } else if (kind === KIND_REVOLVED) {
       if (payloadLen < 44) continue;
       const axisLocation: [number, number, number] = [dv.getFloat32(pStart, true), dv.getFloat32(pStart + 4, true), dv.getFloat32(pStart + 8, true)];
@@ -188,7 +211,7 @@ export function decodeGpuParametricBlob(
         hp += hc * 8;
       }
       if (!ok) continue;
-      getBucket(color, entityId).revolved.push({
+      getBucket(color, entityId, finish).revolved.push({
         entityId, outer, holes: holes.length > 0 ? holes : undefined,
         axisLocation, axisDirection, angle, segments, fullCircle, transform,
       });
@@ -217,7 +240,7 @@ export function decodeGpuParametricBlob(
       const points = readF32Array(dv, p, dirPts * 3); p += ptBytes;
       const uAxes = hasAxes ? readF32Array(dv, p, dirPts * 3) : undefined;
       const vAxes = hasAxes ? readF32Array(dv, p + ptBytes, dirPts * 3) : undefined;
-      getBucket(color, entityId).surfaceSweep.push({
+      getBucket(color, entityId, finish).surfaceSweep.push({
         entityId, outer, holes: holes.length > 0 ? holes : undefined,
         points, uAxes, vAxes, closed, transform,
       });

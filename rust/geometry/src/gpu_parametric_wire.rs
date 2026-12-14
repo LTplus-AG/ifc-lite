@@ -55,6 +55,9 @@ pub(crate) const IFGP_KIND_ARBITRARY_EXTRUSION: u32 = 1;
 pub(crate) const IFGP_KIND_SWEPT_DISK: u32 = 2;
 pub(crate) const IFGP_KIND_REVOLVED: u32 = 3;
 pub(crate) const IFGP_KIND_SURFACE_SWEEP: u32 = 4;
+// An extended record carries two f32 finish lanes before its geometry payload.
+// Older readers see an unknown kind and recover the product through CPU remesh.
+const IFGP_HAS_FINISH: u32 = 1 << 31;
 
 /// Parametric profile kinds matching `ParametricProfileKind` in TS (ZShape=12 excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +81,7 @@ pub(crate) enum GpuParametricKind {
 pub struct GpuParametricWriter {
     buf: Vec<u8>,
     item_count: u32,
+    finish: Option<[f32; 2]>,
 }
 
 impl GpuParametricWriter {
@@ -102,6 +106,10 @@ impl GpuParametricWriter {
     pub(crate) fn rollback(&mut self, cp: (usize, u32)) {
         self.buf.truncate(cp.0);
         self.item_count = cp.1;
+    }
+
+    pub(crate) fn set_finish(&mut self, finish: Option<[f32; 2]>) {
+        self.finish = finish;
     }
 
     /// Finalize header and return the binary `IFGP` blob (empty `Vec` when 0 items).
@@ -183,10 +191,18 @@ impl GpuParametricWriter {
         if self.buf.is_empty() {
             self.write_u32s(&[IFGP_MAGIC, IFGP_VERSION, 0]);
         }
+        let finish = self.finish;
+        let (kind, payload_bytes) = match finish {
+            Some(_) => (kind | IFGP_HAS_FINISH, payload_bytes + 8),
+            None => (kind, payload_bytes),
+        };
         self.write_u32s(&[kind, entity_id]);
         self.write_f32s(&color);
         self.write_f64s(transform);
         self.write_u32s(&[payload_bytes]);
+        if let Some(finish) = finish {
+            self.write_f32s(&finish);
+        }
         self.item_count += 1;
     }
 

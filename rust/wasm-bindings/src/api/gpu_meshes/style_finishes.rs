@@ -90,10 +90,6 @@ impl<'a> BatchFinishes<'a> {
         self.join.as_ref()?.finish_for_source(source)
     }
 
-    /// Whether any specular finish is installed for this batch's style wire.
-    pub(super) fn has_finishes(&self) -> bool {
-        self.join.is_some()
-    }
 }
 
 /// Entry `i` of a [`BatchFinishes::for_sources`] result (empty means none).

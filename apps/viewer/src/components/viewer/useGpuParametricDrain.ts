@@ -223,6 +223,7 @@ export function subscribeGpuParametricDrain(
                   try {
                     const batch = mod.createGpuTessellatedBatchedMesh(handle.result, {
                       colorKey: bucket.colorKey, color: bucket.color, device, pipeline: activePipeline, modelIndex, dispatchHandle: handle,
+                      ...(bucket.finish ? { finish: bucket.finish } : {}),
                     });
                     scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
                     // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.

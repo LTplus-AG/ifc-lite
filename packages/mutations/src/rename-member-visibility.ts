@@ -22,7 +22,7 @@ export type DeleteIdentity = RemovedIds & {
   };
 };
 
-/** Native member ids or id-less source names hidden across a set by rename removals or live source claims. */
+/** Native member ids, plus id-less STEP source names consulted only by STEP regeneration (`liveSetMembers` and `refuseUnwritableMembers`), hidden across a set by rename removals or live source claims. */
 export interface RenameHiddenIds {
   readonly removed?: ReadonlySet<number>;
   readonly claimed?: ReadonlySet<number>;
@@ -37,7 +37,7 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** Native member ids or id-less source names hidden by `renameRemoval` tombstones or live `renamedFrom` claims in `setName`. */
+/** Native member ids (and id-less source names for STEP regeneration callers) hidden by `renameRemoval` tombstones or live `renamedFrom` claims in `setName`. */
 export function renameHiddenIds(
   rows: Iterable<readonly [string, DeleteIdentity & { readonly renameRemoval?: string }]>,
   setName: string,
@@ -70,14 +70,16 @@ export function renameHiddenIds(
 }
 
 /**
- * True when `mutation` or set-level rename state hides `expressId` (or id-less
- * `sourceName`) across every same-named instance: `setHiddenIds.removed` /
- * `removedNames` hide explicitly removed entries, `setHiddenIds.claimed` /
- * `claimedNames` hide live-claimed `renamedFrom` entries under any other native
- * name so one source record backs at most one live member, and `deleteAll` hides
- * every base member at that key except a same-set SET row restoring `expressId`.
- * `survivingBaseMember` filters with this predicate and additionally applies the
- * DELETE claiming-instance rule via `deleteSurvivesOnInstance`.
+ * True when `mutation` or set-level rename state hides `expressId` across every
+ * same-named instance, or (for STEP regeneration callers that pass
+ * `sourceName`) hides an id-less member natively renamed away from its file
+ * name: `setHiddenIds.removed` / `removedNames` hide explicitly removed
+ * entries, `setHiddenIds.claimed` / `claimedNames` hide live-claimed
+ * `renamedFrom` entries under any other native name so one source record backs
+ * at most one live member, and `deleteAll` hides every base member at that key
+ * except a same-set SET row restoring `expressId`. Mutations-side view callers
+ * omit `sourceName` because base `Property` rows have no separate pre-native
+ * file name and id-less key removals follow claiming-instance semantics instead.
  */
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
@@ -183,7 +185,7 @@ export function preservedRenameRemoval(
   return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
 }
 
-/** First non-predefined base member claimed for `propName` that survives `mutation`, or undefined if hidden or absent. Excludes members hidden by `memberHiddenByRemoval` and, for DELETE rows, additionally applies the claiming-instance rule via `deleteSurvivesOnInstance` to match `mutatedMembersForInstance`. */
+/** First non-predefined base member claimed for `propName` that survives `mutation`, or undefined if hidden or absent. Excludes members hidden by `memberHiddenByRemoval` (without `sourceName`, since base `Property` rows carry no separate pre-native file name) and, for DELETE rows, additionally applies the claiming-instance rule via `deleteSurvivesOnInstance` to match `mutatedMembersForInstance`. */
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,

@@ -2843,3 +2843,37 @@ it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects s
   const view = new MutablePropertyView(null, 'm');
   expect(() => view.applyMutations([renameDelProp])).toThrow(/missing renamedPath/);
 });
+
+it('keeps id-less base member deleted after rename + set + delete and leaves same-named sibling alive (#13362 code review round 21 finding 4)', () => {
+  // 1. Recreating then deleting an id-less key after renameRemoval must keep the base property deleted (no resurrection).
+  const single = new MutablePropertyView(null, 'm');
+  single.setOnDemandExtractor(() => [
+    {
+      name: 'A',
+      properties: [
+        { name: 'Width', value: 'orig', type: PropertyValueType.String },
+        { name: 'Status', value: 'keep', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  single.renameProperty([1], member('A', 'Width'), member('B', 'Size'));
+  single.setProperty(1, 'A', 'Width', 'temp');
+  expect(single.deleteProperty(1, 'A', 'Width')).not.toBeNull();
+  expect(single.getPropertyValue(1, 'A', 'Width')).toBeNull();
+  expect(single.getForEntity(1).find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Status', value: 'keep' }]);
+  expect(single.getPropertyValue(1, 'B', 'Size')).toBe('orig');
+
+  // 2. An id-less renameRemoval on inst1 leaves a sibling inst2 member alive in getForEntity.
+  let exposeSecond = false;
+  const sibling = new MutablePropertyView(null, 'm');
+  sibling.setOnDemandExtractor(() => [
+    { name: 'P', globalId: 'inst1', properties: [{ name: 'X', value: 'first', type: PropertyValueType.String }] },
+    ...(exposeSecond
+      ? [{ name: 'P', globalId: 'inst2', properties: [{ expressId: 10, name: 'X', value: 'second', type: PropertyValueType.String }] }]
+      : []),
+  ]);
+  sibling.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSecond = true;
+  expect(sibling.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties))
+    .toMatchObject([{ name: 'X', value: 'second' }]);
+});

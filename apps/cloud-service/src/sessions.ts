@@ -40,6 +40,9 @@ export class CloudSessions {
     const capacity = config.maxOperations ?? 32;
     this.operations = new PrincipalSlots(capacity, Math.max(OPERATIONS_PER_ACCOUNT, Math.floor(capacity / 2)));
     this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
+  private assertOpen(): void {
+    if (this.closed) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
+  }
   private cookieValue(request: Request, vendor: Vendor): string | undefined {
     const name = `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=`;
     return request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(name))?.slice(name.length);
@@ -92,7 +95,8 @@ export class CloudSessions {
     return { id: opaque(), csrf: opaque(), vendor, active: true, generation: 0, expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), operations: new Set() };
   }
   create(vendor: Vendor): CloudSession {
-    if (this.closed || this.entries.size >= (this.config.maxSessions ?? 1000)) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
+    this.assertOpen();
+    if (this.entries.size >= (this.config.maxSessions ?? 1000)) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
     const session = this.makeSession(vendor);
     this.entries.set(session.id, session); return session;
   }
@@ -138,7 +142,7 @@ export class CloudSessions {
     return { url: auth.url, state: auth.state };
   }
   async authorizeBootstrap(vendor: Vendor, csrf: string, previous?: CloudPendingAuthorization): Promise<{ url: string; state: string; transaction: CloudPendingAuthorization }> {
-    if (this.closed) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
+    this.assertOpen();
     if (previous) this.cancelPending(previous);
     const app = this.config.apps[vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
     const auth = await this.authorizationRequest(vendor, app);
@@ -210,8 +214,9 @@ export class CloudSessions {
     this.discard(session); const signedIn = this.create(session.vendor); signedIn.token = token; signedIn.identity = identity; return signedIn;
   }
   async callbackPending(request: Request, transaction: CloudPendingAuthorization): Promise<CloudSession> {
-    if (this.closed) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
-    // Refuse before consuming, so a busy service leaves the sign-in usable for a retry.
+    this.assertOpen();
+    // Refuse before consuming, so a busy service leaves the sign-in usable for a retry. Nothing awaits
+    // between this check and grant()'s tryAcquire, so the slot cannot be taken in between.
     if (!this.operations.canAcquire(unsignedPrincipal)) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
     if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
     const session = this.makeSession(transaction.vendor);

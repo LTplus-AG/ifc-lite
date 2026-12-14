@@ -16,21 +16,26 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
   const app = createCloudHandler({ ...config, ...extra, fetch: async (input, init) => {
     if (!String(input).endsWith('/oauth2/token')) { counts.identity++; return Response.json({ account_id: 'fixture-user' }); }
     counts.token++; signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
-    await new Promise<void>((resolve, reject) => { void gate.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)); });
+    await new Promise<void>((resolve, reject) => { void gate.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
     return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
   } });
   const handle = (path: string, init?: RequestInit) => app.handle(new Request(`${origin}/api/cloud/dropbox/${path}`, init));
   /** Resolves once `n` token exchanges have started. */
   const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
-  /** Starts an anonymous sign-in and returns its callback request plus the pending cookie and CSRF token. */
-  const pendingSignIn = async () => {
+  /** Discovers an anonymous session and posts authorize, returning the raw authorize response. */
+  const authorize = async () => {
     const discovery = await handle('session'); const { csrf } = await discovery.json() as { csrf: string };
-    const authorize = await handle('authorize', { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } });
-    const { state } = await authorize.json() as { state: string };
-    const cookie = authorize.headers.get('set-cookie')?.split(';')[0] ?? '';
+    return { csrf, response: await handle('authorize', { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } }) };
+  };
+  /** Starts an anonymous sign-in: its pending cookie, CSRF token and a starter for the provider callback. */
+  const pendingSignIn = async () => {
+    const { csrf, response } = await authorize(); const { state } = await response.json() as { state: string };
+    const cookie = response.headers.get('set-cookie')?.split(';')[0] ?? '';
     return { cookie, csrf, callback: () => handle(`callback?code=fixture&state=${state}`, { headers: { cookie } }) };
   };
-  return { app, handle, counts, signals, release, exchanges, pendingSignIn };
+  /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
+  const beforeExchange = (n: number, callback: Promise<Response>) => Promise.race([callback.then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
+  return { app, handle, counts, signals, release, exchanges, beforeExchange, authorize, pendingSignIn };
 }
 /** The redirect's query parameters and whether it set a live session cookie. */
 function redirect(response: Response) {
@@ -130,8 +135,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     const h = gatedCloud();
     try {
       const signIn = await h.pendingSignIn(); const first = signIn.callback(); await h.exchanges(1);
-      const duplicate = await Promise.race([signIn.callback().then(redirect), h.exchanges(2).then(() => 'second exchange started')]);
-      expect(duplicate).toEqual({ connected: null, error: 'access_denied', session: false });
+      expect(await h.beforeExchange(2, signIn.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
       h.release();
       expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
       expect(h.counts.token).toBe(1);
@@ -158,11 +162,9 @@ describe('hosted cloud security invariants (#6840)', () => {
     await closing;
     expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
     expect(h.counts.identity).toBe(0);
-    const refused = await Promise.race([later.callback().then(redirect), h.exchanges(2).then(() => 'exchange started after shutdown')]);
-    expect(refused).toEqual({ connected: null, error: 'access_denied', session: false });
+    expect(await h.beforeExchange(2, later.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
     expect(h.counts.token).toBe(1);
-    const discovery = await h.handle('session'); const { csrf } = await discovery.json() as { csrf: string };
-    expect((await h.handle('authorize', { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } })).status).toBe(503);
+    expect((await h.authorize()).response.status).toBe(503);
   });
   it('bounds sessions and makes cancellation invalidate an outstanding callback', async () => {
     const sessions = new CloudSessions({ ...config, maxSessions: 1 }); const session = sessions.create('dropbox');

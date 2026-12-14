@@ -31,13 +31,23 @@ export async function bootstrap(handler: ReturnType<typeof createAutodeskHandler
   const body = await response.json() as { csrf: string; identity: unknown };
   return { cookie, csrf: body.csrf };
 }
-export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
+/** Bootstraps an anonymous viewer and posts authorize, returning the raw authorize response. */
+export async function authorize(handler: ReturnType<typeof createAutodeskHandler>) {
   const session = await bootstrap(handler);
-  const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
-  const transaction = await authorize.json() as { url: string; state: string };
-  const pendingCookie = authorize.headers.get('set-cookie')!.split(';')[0];
-  const callback = await handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie: pendingCookie } }));
-  return { ...session, transaction, callback, cookie: callback.headers.get('set-cookie')!.split(';')[0] };
+  const response = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
+  return { csrf: session.csrf, response };
+}
+/** Starts an anonymous sign-in: its pending cookie, CSRF token and a factory for the provider callback. */
+export async function pendingSignIn(handler: ReturnType<typeof createAutodeskHandler>) {
+  const { csrf, response } = await authorize(handler);
+  const transaction = await response.json() as { url: string; state: string };
+  const cookie = response.headers.get('set-cookie')!.split(';')[0];
+  return { csrf, cookie, transaction, callback: () => new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie } }) };
+}
+export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
+  const signIn = await pendingSignIn(handler);
+  const callback = await handler(signIn.callback());
+  return { csrf: signIn.csrf, transaction: signIn.transaction, callback, cookie: callback.headers.get('set-cookie')!.split(';')[0] };
 }
 /** A handler whose Autodesk token exchanges wait until the test calls `release()`. */
 export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'> = {}) {
@@ -52,15 +62,9 @@ export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'>
   } });
   /** Resolves once `n` token exchanges have started. */
   const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
-  /** Starts an anonymous sign-in and returns its callback request plus the pending cookie and CSRF token. */
-  const pendingSignIn = async () => {
-    const session = await bootstrap(handler);
-    const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
-    const { state } = await authorize.json() as { state: string };
-    const cookie = authorize.headers.get('set-cookie')!.split(';')[0];
-    return { cookie, csrf: session.csrf, callback: () => new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie } }) };
-  };
-  return { handler, counts, release, exchanges, pendingSignIn };
+  /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
+  const beforeExchange = (n: number, callback: Request) => Promise.race([handler(callback).then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
+  return { handler, counts, release, exchanges, beforeExchange, pendingSignIn: () => pendingSignIn(handler) };
 }
 /** The redirect's query parameters and whether it set a live session cookie. */
 export function redirect(response: Response) {

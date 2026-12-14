@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
-import { harness, bootstrap, gatedHarness, login, origin, redirect } from './handler-fixture.js';
+import { harness, authorize, bootstrap, gatedHarness, login, origin, redirect } from './handler-fixture.js';
 import { boundedResponse, apsUrl, signedUrl } from '../src/upstream.js';
 describe('Autodesk session gateway', () => {
   it('keeps tokens server-side and rotates the opaque session after PKCE login', async () => {
@@ -78,8 +78,7 @@ describe('Autodesk session gateway', () => {
   it('exchanges a pending sign-in once when its callback arrives twice', async () => {
     const h = gatedHarness(); const signIn = await h.pendingSignIn();
     const first = h.handler(signIn.callback()); await h.exchanges(1);
-    const duplicate = await Promise.race([h.handler(signIn.callback()).then(redirect), h.exchanges(2).then(() => 'second exchange started')]);
-    expect(duplicate).toEqual({ connected: null, error: 'expired-transaction', session: false });
+    expect(await h.beforeExchange(2, signIn.callback())).toEqual({ connected: null, error: 'expired-transaction', session: false });
     h.release();
     expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
     expect(h.counts.token).toBe(1);
@@ -87,8 +86,7 @@ describe('Autodesk session gateway', () => {
   it('bounds concurrent anonymous code exchanges by maxSessions', async () => {
     const h = gatedHarness({ maxSessions: 1 }); const [first, second] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const firstCallback = h.handler(first.callback()); await h.exchanges(1);
-    const outcome = await Promise.race([h.handler(second.callback()).then(response => redirect(response).error), h.exchanges(2).then(() => 'second exchange started')]);
-    expect(outcome).toBe('session-capacity');
+    expect(await h.beforeExchange(2, second.callback())).toEqual({ connected: null, error: 'session-capacity', session: false });
     h.release();
     expect(redirect(await firstCallback).connected).toBe('1');
   });
@@ -98,11 +96,9 @@ describe('Autodesk session gateway', () => {
     await h.handler.close(); h.release();
     expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
     expect(h.counts.userinfo).toBe(0);
-    const refused = await Promise.race([h.handler(later.callback()).then(redirect), h.exchanges(2).then(() => 'exchange started after shutdown')]);
-    expect(refused).toEqual({ connected: null, error: 'service-stopping', session: false });
+    expect(await h.beforeExchange(2, later.callback())).toEqual({ connected: null, error: 'service-stopping', session: false });
     expect(h.counts.token).toBe(1);
-    const fresh = await bootstrap(h.handler);
-    expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: fresh.cookie, origin, 'x-ifclite-csrf': fresh.csrf } }))).status).toBe(503);
+    expect((await authorize(h.handler)).response.status).toBe(503);
   });
   it('rejects the callback after a cancelled server transaction', async () => {
     const h = harness(); const session = await bootstrap(h.handler);

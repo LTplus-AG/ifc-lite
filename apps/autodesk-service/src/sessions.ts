@@ -55,6 +55,9 @@ export class Sessions {
     this.closed = true;
     for (const session of [...this.sessions.values(), ...this.exchanging.values()]) this.discard(session);
   }
+  private assertOpen(): void {
+    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
+  }
   private cookieValue(request: Request): string | undefined {
     return (request.headers.get('cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
   }
@@ -120,7 +123,7 @@ export class Sessions {
     };
   }
   create(): Session {
-    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
+    this.assertOpen();
     this.prune();
     if (this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     const session = this.makeSession();
@@ -158,7 +161,7 @@ export class Sessions {
     return { url: request.url, state: request.state };
   }
   async authorizeBootstrap(csrf: string, previous?: PendingAuthorization): Promise<{ url: string; state: string; transaction: PendingAuthorization }> {
-    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
+    this.assertOpen();
     if (previous) this.cancelPending(previous);
     const request = await this.authorizationRequest();
     return { url: request.url, state: request.state, transaction: { csrf, state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 } };
@@ -211,7 +214,7 @@ export class Sessions {
     }
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
-    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
+    this.assertOpen();
     // Exchanges in flight are bounded like stored sessions were before sign-in moved into the cookie.
     if (this.exchanging.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');

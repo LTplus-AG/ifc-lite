@@ -165,7 +165,7 @@ function decodeLayoutMembers(
         }
         if (materialId === undefined && kind === 'constituent') unresolved = true;
         const rawFraction = kind === 'constituent' ? fields[3] : undefined;
-        const fraction = kind === 'constituent' ? decodeConstituentFraction(rawFraction) : undefined;
+        const fraction = decodeConstituentFraction(rawFraction);
         // Present invalid fractions (e.g. percent-style 70/30) fail strict resolution
         // rather than silently switching volumes to an equal or width-based split.
         if (mode === 'strict' && rawFraction != null && fraction === undefined) unresolved = true;

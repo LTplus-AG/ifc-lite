@@ -2963,3 +2963,103 @@ test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe
     }
   }
 });
+
+test('stripScheduleEntities ignores apostrophes inside block comments on incomplete records and unmatched DATA statements while refusing outside-comment apostrophes (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const commentOnlyPassCases = [
+    {
+      label: 'incomplete record with apostrophe only inside block comment',
+      body: "#5=IFCWALL(1, 2 /* it's */;\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      kept: "#5=IFCWALL(1, 2 /* it's */;",
+    },
+    {
+      label: 'incomplete quote-free record with semicolon',
+      body: "#5=IFCWALL(1, 2;\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      kept: '#5=IFCWALL(1, 2;',
+    },
+    {
+      label: 'incomplete record missing semicolon before ENDSEC with comment-only apostrophe',
+      body: "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#5=IFCWALL(1, 2 /* it's */)",
+      kept: "#5=IFCWALL(1, 2 /* it's */)",
+    },
+    {
+      label: 'incomplete record with stray trailing token and comment-only apostrophe',
+      body: "#5=IFCWALL(1, 2) /* it's */ JUNK;\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      kept: "#5=IFCWALL(1, 2) /* it's */ JUNK;",
+    },
+    {
+      label: 'unmatched DATA statement with comment-only apostrophe',
+      body: "#5 IFCWALL(1, 2 /* it's */);\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      kept: "#5 IFCWALL(1, 2 /* it's */);",
+    },
+  ];
+  for (const { label, body, kept } of commentOnlyPassCases) {
+    const source = makeMinimalStep(body);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(kept), `${label}: comment-only/quote-free snippet survives edited export`);
+      assert.ok(!out.includes('#6=IFCTASK'), `${label}: #6=IFCTASK still stripped`);
+    }
+  }
+
+  const outsideCommentRecordRefusals = [
+    {
+      label: 'incomplete record with apostrophe outside comment',
+      body: "#5=IFCWALL(1, /* it's */ 'a';\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+    {
+      label: 'incomplete record with clean literal after unclosed outer paren',
+      body: "#5=IFCWALL(1, /* it's */ ('a');\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+    {
+      label: 'incomplete record with stray trailing token and apostrophe outside comment',
+      body: "#5=IFCWALL(1, 2) /* it's */ 'a';\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+  ];
+  for (const { label, body } of outsideCommentRecordRefusals) {
+    const source = makeMinimalStep(body);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL'),
+        `${label}: edited export must refuse`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  }
+
+  const unmatchedOutsideBody = "#5 IFCWALL(1, /* it's */ 'a');\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const unmatchedOutsideSource = makeMinimalStep(unmatchedOutsideBody);
+  const unmatchedOffset = unmatchedOutsideSource.indexOf('#5 IFCWALL');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(unmatchedOutsideSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      new RegExp(
+        `Cannot rewrite the schedule: malformed STEP statement at character offset ${unmatchedOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+      ),
+      'unmatched DATA statement with apostrophe outside comment refuses edited export',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(unmatchedOutsideSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    unmatchedOutsideSource,
+    'unmatched DATA statement stays untouched when unedited',
+  );
+});

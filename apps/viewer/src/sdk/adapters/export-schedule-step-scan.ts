@@ -33,6 +33,8 @@ export interface StepEntityStatement {
   attrEnd: number;
   /** True when the statement was delimited by resync after an unclean apostrophe. */
   resynced: boolean;
+  /** True when an apostrophe appeared outside block comments in the statement body. */
+  hasQuote: boolean;
 }
 
 export interface StepUnmatchedStatement {
@@ -384,6 +386,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       attrStart,
       attrEnd,
       resynced: resyncEnd !== undefined,
+      hasQuote: sawQuote,
     };
   }
 }

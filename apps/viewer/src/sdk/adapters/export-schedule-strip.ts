@@ -169,14 +169,14 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  let nextQuote = stepContent.indexOf("'");
-  const hasQuoteInRange = (start: number, end: number): boolean => {
-    if (nextQuote >= 0 && nextQuote < start) nextQuote = stepContent.indexOf("'", start);
-    return nextQuote >= 0 && nextQuote < end;
-  };
-  const statementFailure = (resynced: boolean, start: number, end: number): string | undefined => {
+  const statementFailure = (
+    resynced: boolean,
+    hasQuote: boolean,
+    start: number,
+    end: number,
+  ): string | undefined => {
     if (resynced) return UNESCAPED_APOSTROPHE;
-    return hasQuoteInRange(start, end) ? malformedLiteralDetail(stepContent, start, end) : undefined;
+    return hasQuote ? malformedLiteralDetail(stepContent, start, end) : undefined;
   };
   const declarations = stepDeclarations(stepContent);
   for (;;) {
@@ -187,14 +187,14 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     const stmt = next.value;
     if (stmt.kind === 'unmatched') {
-      const detail = statementFailure(stmt.resynced, stmt.start, stmt.end)
+      const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.start, stmt.end)
         ?? (stmt.inData && stmt.hasQuote ? UNESCAPED_APOSTROPHE : undefined);
       if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
       continue;
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
-    const detail = statementFailure(stmt.resynced, stmt.attrStart, rangeEnd)
-      ?? (stmt.attrEnd < 0 && hasQuoteInRange(stmt.attrStart, rangeEnd) ? UNESCAPED_APOSTROPHE : undefined);
+    const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.attrStart, rangeEnd)
+      ?? (stmt.attrEnd < 0 && stmt.hasQuote ? UNESCAPED_APOSTROPHE : undefined);
     if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

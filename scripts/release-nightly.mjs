@@ -19,8 +19,9 @@
  *
  *   target   Whether this run's commit ships. The newest commit on main's
  *            first-parent line whose latest `Build + WASM + Rust + Node` run
- *            succeeded, the walk deploy-nightly.yml uses (40 commits, one
- *            named check per commit, so no page to fall off). It must be the
+ *            succeeded, modelled on deploy-nightly.yml's walk (40 commits, one
+ *            named check per commit, so no page to fall off; unlike it, a
+ *            queued re-run counts as the newest run). It must be the
  *            run's own GITHUB_SHA, because npm provenance names that commit;
  *            otherwise the run skips and a later one tonight retries. None
  *            green fails the run.
@@ -246,6 +247,10 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       line = `nightly target: ${sha} (main's tip, with a green '${CI_GATE}')`;
     } else if (sha) {
       outputs.sha = '';
+      const tip = skipped.find((x) => x.sha === self);
+      if (tip && ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'].includes(tip.verdict)) {
+        console.log(`::warning title=Nightly waits for a green main::main's tip ${String(self).slice(0, 9)} has '${CI_GATE}' ${tip.verdict}; no nightly until main is green again`);
+      }
       line = `nightly skipped: this run's commit ${String(self).slice(0, 9)} is not the newest green one (${sha.slice(0, 9)} is), and provenance must name the commit that was built; a later run retries`;
     } else {
       line = `nightly failed: no commit in the last ${MAX_WALK} on main has a green '${CI_GATE}' (main red that long, or the gate was renamed)`;

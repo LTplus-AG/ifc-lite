@@ -37,7 +37,8 @@ on:
     # Three tries a night, off the top of the hour and clear of the other
     # crons. The nightly publishes only when main's tip is green (provenance
     # names the run's commit), so a tip still in CI at 01:43 is caught at
-    # 03:43 or 05:43; once a commit is out, the later runs skip.
+    # 03:43 or 05:43; once a commit is out, the later runs skip (after the
+    # install and `changeset version`, a few minutes each).
     - cron: '43 1,3,5 * * *'
   workflow_dispatch:
     inputs:
@@ -969,6 +970,8 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # `changeset version` looks up the commit that added each changeset.
+          fetch-depth: 0
           lfs: false
           persist-credentials: false
 
@@ -1040,8 +1043,9 @@ jobs:
         if: steps.vet.outputs.publish == 'true'
         run: pnpm fixtures:check
 
-      # Built AFTER versioning, so anything that embeds its package version
-      # embeds the nightly one. The same checks `pnpm release` runs.
+      # Built AFTER versioning, so anything that embeds its npm package version
+      # embeds the nightly one. sync-versions.js is not run: crate and Cargo
+      # versions stay at the stable release. The same checks `pnpm release` runs.
       - name: Build Packages
         if: steps.vet.outputs.publish == 'true'
         run: |

@@ -7,7 +7,8 @@
  * fixtures/sample-names-main.json holds what main's `matchMaterials` assigns
  * each name on fixtures/synthetic-matcher.json (`null`: unassigned), and
  * INTENDED what this branch changes on purpose. A later change that moves a
- * name rebuilds the baseline from main's src and replaces INTENDED with its
+ * name rebuilds the baseline (run main's `matchMaterials` over SWEEP_NAMES on
+ * the fixture and write `{ name: code | null }`) and replaces INTENDED with its
  * own changes.
  */
 
@@ -20,11 +21,11 @@ const MODIFIERS = [
 
 export const SWEEP_NAMES = [...new Set(STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])))];
 
-/** Names whose match the fix changes on purpose, and the code they get now (`null`: unassigned). */
 /**
  * Names whose match the fix changes on purpose, and the code they get now
  * (`null`: unassigned). A later word naming another product (`brick mortar`)
- * is still ignored, as on main, where these were Backstein or Sand (#13691).
+ * is still ignored, as on main, where these were Backstein or Sand: a fix
+for #13691 updates them.
  */
 export const INTENDED: Readonly<Record<string, string | null>> = {
   ...Object.fromEntries(

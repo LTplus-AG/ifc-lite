@@ -56,8 +56,9 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * WHOLE_WORD keys also end it: they occur at the start of unrelated
  * compounds (`holz` in `Holzfenster`, `ortbeton` in `Ortbetonbohrpfahl`).
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
- * `Stahlbetonbewehrung`). Phrase keys are whole words too, so `sand lime
- * block` is no part of `Sand lime blockboard`.
+ * `Stahlbetonbewehrung`). The sand-lime, stone masonry and wood MDF phrase
+ * keys are whole words too, so `sand lime block` is no part of `Sand lime
+ * blockboard`.
  */
 export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_MASONRY), ...Object.keys(WOOD_MDF)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);

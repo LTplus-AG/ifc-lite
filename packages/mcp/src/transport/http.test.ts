@@ -196,15 +196,9 @@ describe('HttpTransport origin boundary', () => {
     expect(preflight.status).toBe(204);
   });
 
-  it('refuses allowlist entries that are not bare origins', () => {
+  it('refuses allowlist entries that are not bare origins', async () => {
     for (const entry of ['not a url', 'null', 'https://x.example/app', 'https://x.example/?', 'https://u:p@x.example', 'file:///tmp']) {
-      expect(() => new HttpTransport({
-        port: 0,
-        host: '127.0.0.1',
-        allowedOrigins: [entry],
-        authenticator: { authenticate: () => ALICE },
-        sessionFactory: { build: (scope, sessionId) => createMCPServer({ version: VERSION, scope, sessionId }) },
-      }), entry).toThrow(/Invalid allowed origin/);
+      await expect(start({ authentications: 0, builds: 0 }, [entry]), entry).rejects.toThrow(/Invalid allowed origin/);
     }
   });
 

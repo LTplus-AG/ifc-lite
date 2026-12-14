@@ -141,11 +141,10 @@ export class HttpTransport {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // The Host check runs first, so a request with a bad Host gets 421 even
-    // when its Origin is also refused. Both answer before any session work.
     // DNS-rebinding defense: a malicious page can point a hostname it controls
     // at our loopback IP, but the browser still sends that hostname in Host.
-    // Reject any Host that isn't the expected bind host / loopback alias.
+    // Reject any Host that isn't the expected bind host / loopback alias. This
+    // runs before the Origin check, so a bad Host wins with 421.
     const host = parseHostHeader(req.headers.host);
     if (this.enforceHostCheck && host && !this.allowedHosts.has(host)) {
       res.statusCode = 421; // Misdirected Request
@@ -382,8 +381,8 @@ export class AllowAllAuth implements HttpAuthenticator {
  */
 function normalizeAllowedOrigin(entry: string): string {
   const origin = normalizeOrigin(entry);
-  const url = origin === null ? null : new URL(entry);
-  if (origin === null || !url || url.username || url.password || url.pathname !== '/' || /[?#]/.test(entry)) {
+  // `href` keeps credentials, a path and an empty `?` or `#`; `origin` does not.
+  if (origin === null || new URL(entry).href !== `${origin}/`) {
     throw new Error(`Invalid allowed origin "${entry}": expected http(s)://host[:port] with no path, query or credentials`);
   }
   return origin;

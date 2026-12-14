@@ -69,6 +69,9 @@ export interface HttpTransportOptions extends SessionCapacityOptions {
    * cross-origin. Empty / undefined (the default) means NO browser cross-origin
    * access — a page the user visits cannot invoke tools. Operators who
    * genuinely need browser access opt in explicitly (CLI `--allow-origin`).
+   * Each entry must be a bare http(s) origin (`scheme://host[:port]`); it is
+   * normalized to the form browsers send, and the constructor throws on an
+   * entry with a path, query or credentials, since it could never match.
    */
   allowedOrigins?: string[];
 }

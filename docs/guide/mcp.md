@@ -435,6 +435,13 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     output downstream of it comes back with no data rather than reporting the
     half-applied model as a success.
 
+    `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+    not grants. `run_flow` refuses them before reading the environment or
+    starting a request unless the MCP host was started with matching
+    `--flow-grant <digest>=<capability>` entries. A refusal returns the exact
+    graph-and-Player-input authorization digest; changing either invalidates
+    the configured grant. Repeat the flag for every approved external request.
+
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible
     transport and root budget. A review-capable `run_flow` requires a new

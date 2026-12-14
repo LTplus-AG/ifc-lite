@@ -635,6 +635,12 @@ a new allowed `checkpoint_path` and return a pending artifact. A separate
 current scope, restores the original budget and consumes one durable disk claim.
 See the [MCP guide](../../docs/guide/mcp.md) for further pauses and refusals.
 
+Flow `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+not authority. `run_flow` reports an authorization digest when either lacks a
+matching host grant; after reviewing that exact graph and Player input set,
+restart with repeatable `--flow-grant <digest>=<capability>` options. No Flow
+environment value is read before the digest-bound grant succeeds.
+
 `propose_flow` lets a read-only MCP caller run a native read/AI-only graph to
 a pending artifact. It rejects declared or node-defined effects and permits
 only `model.read` and `network.ai`. The current read scope and model allowlist

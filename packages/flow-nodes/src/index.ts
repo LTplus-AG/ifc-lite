@@ -98,12 +98,14 @@ export const BROWSER_FEATURES: HostFeatures = {
  * deliberately absent here: a viewer node must report `noop`, not pretend.
  * `network` is always `true`: both headless callers have a real, unrestricted
  * `fetch` (no CORS), so a `network.fetch` bridge is always configured — the
- * per-request host allow-list check still runs against the graph's actual
+ * per-request host allow-list check still runs against independently effective
  * grants (see `network-request.ts`). `secrets` is exactly the set of env var
  * names the caller passes (CLI: `Object.keys(process.env)`; MCP: the same —
  * see `flow.ts` in `@ifc-lite/cli` and `@ifc-lite/mcp`), never guessed here.
- * `openModel` is listed because both headless callers implement
- * `FlowHost.openModel` (`model.openFromSource`).
+ * Availability does not authorize a read: `secrets.ts` separately requires
+ * an exact host grant before inspecting an env entry. `openModel` is listed
+ * because both headless callers implement `FlowHost.openModel`
+ * (`model.openFromSource`).
  */
 export function headlessFeatures(secrets: Iterable<string> = []): HostFeatures {
   return { backend: new Set(['mutate', 'store', 'files', 'sandbox', 'openModel']), network: true, secrets: new Set(secrets) };

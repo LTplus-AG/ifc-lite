@@ -66,6 +66,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
     --bsdd <url>            Override bSDD endpoint.
     --allow <path>          Restrict file-system access to this directory or
                             file (repeatable). Applies to stdio and HTTP.
+    --flow-grant <d>=<cap>  Grant one Flow external capability to the exact
+                            graph-and-input digest reported by run_flow
+                            (repeatable). Documents cannot grant themselves.
     --allow-origin <origin> Permit a browser Origin to read HTTP responses
                             cross-origin (repeatable). Default: none — visited
                             web pages cannot read responses or invoke tools.
@@ -163,7 +166,13 @@ export async function runMcpCli(argv: string[], identity: McpCliIdentity): Promi
 
 /** Server config both transports share; stdio adds the viewer fields. */
 function baseConfig(opts: CliOptions) {
-  return { readOnly: opts.readOnly, bsddEndpoint: opts.bsdd, allowedPaths: opts.allowedPaths, samplingEnabled: false };
+  return {
+    readOnly: opts.readOnly,
+    bsddEndpoint: opts.bsdd,
+    allowedPaths: opts.allowedPaths,
+    samplingEnabled: false,
+    flowGrants: opts.flowGrants,
+  };
 }
 
 async function runStdio(opts: CliOptions, tag: string): Promise<void> {

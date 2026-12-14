@@ -6,7 +6,7 @@
  * `ifc-lite flow <run|describe|validate>` — evaluate a `*.flow.json` graph
  * headlessly over the same `HeadlessBackend` every other command uses.
  *
- *   flow run      <graph.flow.json> <model.ifc> [--input k=v]... [--out F] [--tracking F|--no-tracking] [--json]
+ *   flow run      <graph.flow.json> <model.ifc> [--input k=v]... [--grant capability]... [--out F] [--tracking F|--no-tracking] [--json]
  *   flow describe <graph.flow.json> [--json]        inputs/outputs schema (the Hops `/io`)
  *   flow validate <graph.flow.json> [--json]        document + node availability report
  *   flow review   <checkpoint.json> [--approve D | --reject]   review a paused run (see `flow-review.ts`)
@@ -19,18 +19,18 @@
  *
  * The CLI is a trusted caller running a local file, so no capability grants
  * are applied to model/viewer/export capabilities; the graph's declared
- * `capabilities` are still reported. `network.ai`, `network.fetch:<host>` and
- * `secret.read:<NAME>` are the exception: they are ALWAYS checked against
- * the graph's own declared capabilities regardless of trust level (see
- * `FlowHost.networkGrants`'s doc comment in `@ifc-lite/flow-nodes`) — a
- * local trusted run is still not trusted to reach an arbitrary host or leak
- * an env var the graph never wrote down. Viewer nodes run as no-ops
+ * `capabilities` are still reported. `network.fetch:<host>` and
+ * `secret.read:<NAME>` are requests that must also be covered by an explicit
+ * `--grant` on this invocation; the graph cannot authorize its own external
+ * effects or environment reads. `network.ai` remains independently enabled by
+ * the host's provider configuration. Viewer nodes run as no-ops
  * (`headlessFeatures`), so a graph that colorizes failures in the viewer
  * validates and runs in CI unchanged.
  *
  * Secrets: `{{secret:NAME}}` references in node params are validated
- * against the graph's `secret.read:<NAME>` capabilities and the real
- * environment BEFORE the run starts (`validateSecretReferences`), then
+ * against the graph's `secret.read:<NAME>` requests, the invocation's
+ * independent grants, and the real environment BEFORE the run starts
+ * (`validateSecretReferences`), then
  * substituted into a throwaway copy of the document (`interpolateSecrets`)
  * — the original document, and anything derived from it before this point
  * (wiring/availability reports), never carries a real secret value.
@@ -48,7 +48,7 @@ import {
   validateFlowWiring, type FlowDocument, type RunResult
 } from '@ifc-lite/flow';
 import { resumeOutputs } from '@ifc-lite/flow/checkpoint';
-import { parseCapabilities } from '@ifc-lite/extensions';
+import { hasCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
@@ -72,15 +72,15 @@ import { flowBcfCommand } from './flow-bcf.js';
 import { fatal, getAllFlags, hasFlag, printJson } from '../output.js';
 import { defaultTrackingPath, FileTrackingStore } from './flow-tracking.js';
 
-const USAGE = 'Usage: ifc-lite flow <run|resume|describe|validate|review> <graph.flow.json> [<model.ifc>] [--input k=v]... [--out F] [--tracking F | --no-tracking] [--checkpoint F] [--json]; or ifc-lite flow bcf <list|check|reconcile|confirm-absent>';
+const USAGE = 'Usage: ifc-lite flow <run|resume|describe|validate|review> <graph.flow.json> [<model.ifc>] [--input k=v]... [--grant capability]... [--out F] [--tracking F | --no-tracking] [--checkpoint F] [--json]; or ifc-lite flow bcf <list|check|reconcile|confirm-absent>';
 
 /** The standard nodes plus the AI nodes, so an AI graph reports what it lacks instead of an unknown type. */
 function cliRegistry(): ReturnType<typeof createStandardRegistry> {
   return createStandardRegistry().registerAll(aiNodes);
 }
 
-function cliFeatures(): ReturnType<typeof headlessFeatures> {
-  const base = headlessFeatures(usableSecretNames(process.env));
+function cliFeatures(hostGrants: readonly Capability[] = []): ReturnType<typeof headlessFeatures> {
+  const base = headlessFeatures(usableSecretNames(process.env, hostGrants));
   const features = { ...base, backend: new Set([...base.backend, 'review']) };
   return flowAiConfig(process.env) ? { ...features, backend: new Set([...features.backend, AI_FEATURE]) } : features;
 }
@@ -107,7 +107,7 @@ async function loadDocument(path: string | undefined): Promise<FlowDocument> {
   }
 }
 
-const VALUE_FLAGS = new Set(['--input', '--out', '--tracking', '--checkpoint', '--next-checkpoint', '--approve', '--ai-max-requests', '--ai-max-output-tokens']);
+const VALUE_FLAGS = new Set(['--input', '--grant', '--out', '--tracking', '--checkpoint', '--next-checkpoint', '--approve', '--ai-max-requests', '--ai-max-output-tokens']);
 
 /** Arguments that are neither flags nor the value of a value-taking flag. */
 function positionalArgs(args: string[]): string[] {
@@ -130,6 +130,34 @@ function requireFlagValue(args: string[], flag: string): string | undefined {
   const value = args[idx + 1];
   if (value === undefined || value.startsWith('--')) fatal(`${flag} needs a value`);
   return value;
+}
+
+/** Parse the operator's invocation-scoped grants; a graph declaration is never included implicitly. */
+function invocationGrants(args: string[]): readonly Capability[] {
+  const raws: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] !== '--grant') continue;
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith('--')) fatal('--grant needs a capability value');
+    raws.push(value);
+    i += 1;
+  }
+  const parsed = parseCapabilities(raws);
+  if (!parsed.ok) fatal(`invalid --grant: ${parsed.errors.map((error) => error.message).join('; ')}`);
+  if (parsed.value.some((capability) => !independentlyAuthorized(capability))) {
+    fatal('--grant accepts only secret.read or network.fetch capabilities');
+  }
+  return parsed.value;
+}
+
+function independentlyAuthorized(capability: Capability): boolean {
+  return (capability.scope === 'secret' && capability.action === 'read')
+    || (capability.scope === 'network' && capability.action === 'fetch');
+}
+
+/** External capabilities are document requests intersected with this invocation's grants. */
+function missingInvocationGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
+  return requested.filter((capability) => independentlyAuthorized(capability) && !hasCapability(granted, capability));
 }
 
 /**
@@ -202,7 +230,7 @@ export async function flowCommand(args: string[]): Promise<void> {
     // output naming a port no node has would otherwise validate clean and
     // then produce nothing at run time.
     const wiring = validateFlowWiring(doc, registry);
-    const availability = checkAvailability(doc, registry, cliFeatures());
+    const availability = checkAvailability(doc, registry, cliFeatures(invocationGrants(args)));
     const problems = availability.filter((a) => a.status === 'unavailable' || a.status === 'unknown');
     // The report goes out in either format FIRST, then the exit code — a
     // `--json` run that printed `ok: false` and returned 0 let CI read an
@@ -237,11 +265,18 @@ export async function flowCommand(args: string[]): Promise<void> {
   // instead of the malformed capability itself (#5446 review).
   const capsResult = parseCapabilities(doc.capabilities);
   if (!capsResult.ok) fatal(`the graph declares malformed capabilities: ${capsResult.errors.map((e) => e.message).join('; ')}`);
+  const hostGrants = invocationGrants(args);
+  const missingGrants = missingInvocationGrants(capsResult.value, hostGrants);
+  if (missingGrants.length > 0) {
+    fatal(
+      `the graph requests external capabilities this invocation did not grant: ${missingGrants.map((capability) => capability.raw).join(', ')}; `
+      + 'review the graph and pass each approved capability with --grant',
+    );
+  }
 
-  // Secrets: validated against the real environment BEFORE anything else
-  // touches the graph — an undeclared or unset `{{secret:NAME}}` reference
-  // is refused here, never interpolated as an empty string.
-  const secretErrors = validateSecretReferences(doc, process.env);
+  // Secret authorization is checked before the environment lookup: a graph
+  // declaration alone cannot probe or read a host variable.
+  const secretErrors = validateSecretReferences(doc, process.env, hostGrants);
   if (secretErrors.length > 0) {
     for (const e of secretErrors) process.stderr.write(`  error secrets: ${e.message}\n`);
     fatal(`${secretErrors.length} secret reference problem(s); see above`);
@@ -250,7 +285,7 @@ export async function flowCommand(args: string[]): Promise<void> {
   // A resume's restored nodes are not executed again, so they need no host
   // service: replaying a reviewed AI proposal needs no provider.
   const restored = new Set(sub === 'resume' ? await checkpointNodes(checkpointPath!) : []);
-  const unavailable = checkAvailability(doc, registry, cliFeatures(), { inputs, restored })
+  const unavailable = checkAvailability(doc, registry, cliFeatures(hostGrants), { inputs, restored })
     .filter((node) => !restored.has(node.nodeId) && (node.status === 'unknown' || node.status === 'unavailable'));
   if (unavailable.length) fatal(`Flow cannot run on this host: ${unavailable.map((node) => `${node.nodeId}: ${node.reasons.join('; ')}`).join(' | ')}`);
   const reviewsAhead = doc.nodes.some((n) => registry.get(n.type)?.review && !restored.has(n.id));
@@ -263,7 +298,7 @@ export async function flowCommand(args: string[]): Promise<void> {
   }
   const destinations = [checkpointPath, sub === 'resume' ? nextCheckpoint : undefined, out, hasFlag(args, '--no-tracking') ? undefined : trackingPath].filter((path): path is string => path !== undefined);
   try { await checkDistinctDestinations(destinations); } catch (error) { fatal((error as Error).message); }
-  const secretValues = resolveSecretValues(doc, process.env);
+  const secretValues = resolveSecretValues(doc, process.env, hostGrants);
   const redaction = buildRedactionMap(secretValues);
   const runDoc = interpolateSecrets(doc, secretValues);
   const modelInput = await readModelInput(modelPath);
@@ -302,7 +337,7 @@ export async function flowCommand(args: string[]): Promise<void> {
     // must be authored into the graph's own node params, not passed at the
     // command line, where it would land in shell history / process args.
     inputs,
-    features: cliFeatures(),
+    features: cliFeatures(hostGrants),
     ...(resume ? { resume: resumeOutputs(resume.checkpoint) } : {}),
     modelRevisions: { [host.defaultModelId ?? 'model']: 0 },
     tracking,

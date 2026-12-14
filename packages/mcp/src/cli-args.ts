@@ -15,6 +15,7 @@
  */
 
 import { resolve } from 'node:path';
+import { parseCapability } from '@ifc-lite/extensions';
 
 /** Flags that consume the following argv token as their value. */
 export const MCP_VALUE_FLAGS: readonly string[] = [
@@ -26,6 +27,7 @@ export const MCP_VALUE_FLAGS: readonly string[] = [
   '--bsdd',
   '--allow',
   '--allow-origin',
+  '--flow-grant',
   '--viewer-port',
   '--bridge-port',
   '--bridge-viewer-url',
@@ -64,6 +66,8 @@ export interface CliOptions {
   readOnlyTokens: string[];
   bsdd?: string;
   allowedPaths?: string[];
+  /** Exact graph digest → independently approved external capabilities. */
+  flowGrants: Record<string, string[]>;
   /** Browser Origins allowed to read HTTP responses cross-origin. Empty = none. */
   allowedOrigins?: string[];
   autoViewer: boolean;
@@ -135,6 +139,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
     openBrowser: false,
     insecure: false,
     bridge: false,
+    flowGrants: {},
     channel: false,
     help: false,
     version: false,
@@ -203,6 +208,20 @@ export function parseArgs(rawArgv: string[]): CliOptions {
     else if (arg === '--allow') {
       const path = value(arg);
       if (path !== undefined) (opts.allowedPaths ??= []).push(resolve(path));
+    } else if (arg === '--flow-grant') {
+      const raw = value(arg);
+      if (raw === undefined) continue;
+      const separator = raw.indexOf('=');
+      const digest = raw.slice(0, separator);
+      const capability = raw.slice(separator + 1);
+      const parsed = parseCapability(capability);
+      const external = parsed.ok && ((parsed.value.scope === 'secret' && parsed.value.action === 'read')
+        || (parsed.value.scope === 'network' && parsed.value.action === 'fetch'));
+      if (separator < 0 || !/^[0-9a-f]{64}$/.test(digest) || !external) {
+        opts.errors.push('--flow-grant must be <64-character-lowercase-graph-digest>=<secret.read or network.fetch capability>.');
+      } else {
+        (opts.flowGrants[digest] ??= []).push(capability);
+      }
     } else if (arg === '--allow-origin') {
       const origin = value(arg);
       if (origin !== undefined) (opts.allowedOrigins ??= []).push(origin);

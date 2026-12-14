@@ -179,6 +179,12 @@ export interface ServerConfig {
   ociHosts?: string[];
   /** Sampling capability is opt-in per spec §10. */
   samplingEnabled: boolean;
+  /**
+   * Independent grants for Flow external capabilities, keyed by the exact
+   * `graphDigest` of the document and Player inputs. Document capabilities
+   * are requests and never populate this host-controlled map.
+   */
+  flowGrants?: Readonly<Record<string, readonly string[]>>;
   /** When true, the MCP CLI auto-opens the viewer at startup. */
   autoOpenViewer?: boolean;
   /** Preferred viewer port (0 = auto). */

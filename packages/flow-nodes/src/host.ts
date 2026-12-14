@@ -74,14 +74,11 @@ export interface FlowHost {
    */
   readonly grants?: readonly Capability[];
   /**
-   * The graph's own declared `network.ai`, `network.fetch:<host>` and `secret.read:<NAME>`
-   * capabilities — ALWAYS populated by every caller (CLI, MCP, viewer),
-   * independent of `grants`/the trust gate above. Real network access and
-   * secret reads are the one place "trusted local caller" does not mean
-   * "unrestricted": a request still needs the graph to have written down
-   * which host it may reach, so `HttpRequest` (and `bim.network.fetch` in
-   * the sandbox) always check the actual host against this list rather
-   * than relying on `grants` being undefined to skip the check entirely.
+   * Effective network capabilities. Headless entry points populate this only
+   * after intersecting graph requests with independent invocation/host grants;
+   * the viewer supplies its separately accepted grants. `HttpRequest` and
+   * `bim.network.fetch` always check the actual destination against this list,
+   * independently of the general node gate above.
    */
   readonly networkGrants?: readonly Capability[];
   /**

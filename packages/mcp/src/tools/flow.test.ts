@@ -16,6 +16,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { parseFlowDocument } from '@ifc-lite/flow';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
+import { createStandardRegistry } from '@ifc-lite/flow-nodes';
+import { aiNodes } from '@ifc-lite/flow-nodes/ai';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
@@ -56,6 +60,13 @@ async function contextWithModel(): Promise<ToolContext> {
 
 function structured(result: CallToolResult): Record<string, unknown> {
   return result.structuredContent as Record<string, unknown>;
+}
+
+function authorizeFlow(ctx: ToolContext, value: unknown, inputs: Readonly<Record<string, unknown>> = {}): string {
+  const doc = parseFlowDocument(JSON.stringify(value));
+  const digest = graphDigest(doc, inputs, createStandardRegistry().registerAll(aiNodes));
+  ctx.config = { ...ctx.config, flowGrants: { ...ctx.config.flowGrants, [digest]: doc.capabilities } };
+  return digest;
 }
 
 describe('#5167 describe_flow / run_flow', () => {
@@ -302,20 +313,35 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();
     process.env.IFC_LITE_TEST_ECHO_5446 = 'echoed-secret-value-5446';
-      const echo = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+    const doc = {
+      flowVersion: 1, id: 's', name: 's',
+      capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'req', port: 'body', label: 'body' }],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/echo', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_ECHO_5446}}' } } }],
+      edges: [],
+    };
+    const echo = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
         new Response(JSON.stringify({ receivedAuthorization: new Headers(init?.headers).get('authorization') }), { status: 200 }));
     try {
-      const result = await runFlow.handler({ flow: {
-        flowVersion: 1, id: 's', name: 's',
-        capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'], inputs: [],
-        outputs: [{ nodeId: 'req', port: 'body', label: 'body' }],
-        nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/echo', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_ECHO_5446}}' } } }],
-        edges: [],
-      }, model_id: 'sample' }, ctx);
+      const denied = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx).catch((error: unknown) => error);
+      expect(denied).toMatchObject({ code: 'PERMISSION_DENIED', details: {
+        missing_capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'],
+      } });
+      expect(echo).not.toHaveBeenCalled();
+      const digest = authorizeFlow(ctx, doc);
+      expect((denied as { details: { authorization_digest: string } }).details.authorization_digest).toBe(digest);
+
+      const result = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx);
       expect(echo).toHaveBeenCalledOnce();
       const everything = JSON.stringify(result);
       expect(everything).toContain('<secret:IFC_LITE_TEST_ECHO_5446>');
       expect(everything).not.toContain('echoed-secret-value-5446');
+
+      const altered = { ...doc, nodes: [{ ...doc.nodes[0], params: { ...doc.nodes[0].params, url: 'https://api.example.com/changed' } }] };
+      await expect(runFlow.handler({ flow: altered, model_id: 'sample' }, ctx)).rejects.toMatchObject({
+        code: 'PERMISSION_DENIED',
+      });
+      expect(echo).toHaveBeenCalledOnce();
     } finally {
       echo.mockRestore();
       delete process.env.IFC_LITE_TEST_ECHO_5446;
@@ -341,6 +367,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/{{secret:DEFINITELY_NOT_SET_5167_MCP}}' } }],
       edges: [],
     };
+    authorizeFlow(ctx, doc);
     expect(process.env.DEFINITELY_NOT_SET_5167_MCP).toBeUndefined();
     await expect(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)).rejects.toThrow(/declared but not set/);
   });
@@ -354,6 +381,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_TOKEN_5167_MCP}}' } } }],
       edges: [],
     };
+    authorizeFlow(ctx, doc);
     process.env.IFC_LITE_TEST_TOKEN_5167_MCP = 'super-secret-mcp-token-value-xyz789';
     try {
       const result = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx);

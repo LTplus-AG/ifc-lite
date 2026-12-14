@@ -14,7 +14,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -416,6 +416,16 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(clobber.status).toBe(1);
     expect(clobber.stderr).toContain('input model');
     expect(readFileSync(modelPath, 'utf8')).toEqual(before);
+
+    // ...also through a symlink or hard link to it (same device + inode)
+    for (const [kind, makeLink] of [['symlink', symlinkSync], ['hardlink', linkSync]] as const) {
+      const alias = join(dir, `${kind}.csv`);
+      makeLink(modelPath, alias);
+      const viaLink = runCli(['lca', modelPath, '--csv', '--out', alias], dir);
+      expect(viaLink.status, kind).toBe(1);
+      expect(viaLink.stderr, kind).toContain('input model');
+      expect(readFileSync(modelPath, 'utf8'), kind).toEqual(before);
+    }
   }, 60_000);
 
   it('handles --help, empty models, invalid flags, and the committed sample model cleanly', () => {

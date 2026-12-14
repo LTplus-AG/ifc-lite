@@ -6,6 +6,7 @@
  * `ifc-lite lca <file.ifc>` — life cycle assessment against KBOB 2009/1:2022 v9.0.
  */
 
+import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
@@ -40,6 +41,24 @@ function readValue(args: readonly string[], index: number, flag: string): string
   const value = args[index + 1];
   if (value === undefined) fatal(`${flag} requires a value.\n${USAGE}`);
   return value;
+}
+
+/**
+ * True when `out` names the input file: the same resolved path, or the same
+ * existing file by device + inode (following symlinks), so a symlink or hard
+ * link to the input is refused. A missing path cannot be the input.
+ */
+function isInputFile(out: string, input: string): boolean {
+  if (resolve(out) === resolve(input)) return true;
+  try {
+    // bigint: a 64-bit file id does not fit a JS number exactly.
+    const x = statSync(out, { bigint: true });
+    const y = statSync(input, { bigint: true });
+    return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    // swallow-ok: a missing or unreadable path cannot be the input; loading the model or writing --out reports it
+    return false;
+  }
 }
 
 function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
@@ -91,7 +110,7 @@ function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
 
   // An empty or repeated --out is refused by checkOutFlag in index.ts before this runs.
   const filePath = positional[0];
-  if (outPath !== undefined && resolve(outPath) === resolve(filePath)) {
+  if (outPath !== undefined && isInputFile(outPath, filePath)) {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
   }
 

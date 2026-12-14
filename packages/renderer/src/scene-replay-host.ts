@@ -36,11 +36,13 @@ export function isSceneReplayHost<T extends object>(scene: T): scene is T & Scen
 }
 
 /**
- * The scene's replay epoch, read straight off the object as the former cast read it: `undefined`
- * when absent (a custom adapter), whether or not the scene carries the rest of the replay state.
+ * The scene's replay epoch: one plain property read off the object, exactly as the former cast read
+ * it (`undefined` when absent, e.g. a custom adapter), kept opaque (`unknown`): replay only compares
+ * it for identity, whether or not the scene carries the rest of the replay state.
  */
-export function sceneReplayEpoch(scene: object): number | undefined {
-  return 'replayEpoch' in scene && typeof scene.replayEpoch === 'number' ? scene.replayEpoch : undefined;
+export function sceneReplayEpoch(scene: object): unknown {
+  const epoch: unknown = Reflect.get(scene, 'replayEpoch');
+  return epoch;
 }
 
 /** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */

@@ -43,11 +43,11 @@ class ReplayTransaction {
   private readonly fragments = new Set<BatchedFragment>();
   private readonly boxes = new Map<number, BoundingBox>();
   private readonly groups = new Map<number, Map<number, BoundingBox>>();
-  readonly epoch: number | undefined;
-  constructor(private readonly scene: object, private readonly host: SceneReplayHost | undefined, epoch: number | undefined) { this.epoch = epoch; }
+  readonly epoch: unknown;
+  constructor(private readonly scene: object, private readonly host: SceneReplayHost | undefined, epoch: unknown) { this.epoch = epoch; }
 
   /** The scene's replay epoch now (an adapter without one reads `undefined`, so it never reads as moved). */
-  currentEpoch(): number | undefined { return sceneReplayEpoch(this.scene); }
+  currentEpoch(): unknown { return sceneReplayEpoch(this.scene); }
 
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
@@ -65,7 +65,7 @@ class ReplayTransaction {
   /** Complete: union the staged bounds into the scene's (nothing after a clear() or recovery reset). */
   commit(): void {
     const { host } = this;
-    if (host && this.currentEpoch() === this.epoch) {
+    if (this.currentEpoch() === this.epoch && host) {
       for (const [id, box] of this.boxes) { const prior = host.boundingBoxes.get(id); host.boundingBoxes.set(id, prior ? unionBox(prior, box) : box); }
       for (const [id, staged] of this.groups) {
         const current = host.modelTranslations.releasedEntities.get(id) ?? new Map<number, BoundingBox>();
@@ -109,7 +109,7 @@ export async function replayReleasedGeometry(
   renderer: Pick<Renderer, 'getScene' | 'getGPUDevice' | 'getPipeline' | 'requestRender'>,
   batches: AsyncIterable<readonly MeshData[]>,
   options: ReleasedGeometryReplayOptions = {},
-  calledAtEpoch?: number, // the scene's replay epoch when the public entry was called (`released-geometry-replay-lazy.ts`)
+  calledAtEpoch?: unknown, // the scene's replay epoch when the public entry was called (`released-geometry-replay-lazy.ts`)
 ): Promise<ReleasedGeometryReplayResult> {
   const device = renderer.getGPUDevice();
   if (!device) return { status: 'unavailable', reason: 'no-device' };
@@ -137,7 +137,7 @@ export async function replayReleasedGeometry(
 async function replayOwnPass(
   renderer: Pick<Renderer, 'getGPUDevice' | 'requestRender'>, scene: ReturnType<Renderer['getScene']>, host: SceneReplayHost | undefined, device: GPUDevice,
   pipeline: NonNullable<ReturnType<Renderer['getPipeline']>>, batches: AsyncIterable<readonly MeshData[]>, options: ReleasedGeometryReplayOptions,
-  calledAt: number | undefined,
+  calledAt: unknown,
 ): Promise<ReleasedGeometryReplayResult> {
   const startDevice = device;
   const current = () => (options.isCurrent?.() ?? true) && renderer.getGPUDevice() === startDevice;

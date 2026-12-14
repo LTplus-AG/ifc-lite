@@ -20,25 +20,10 @@ import { MESH_UNIFORM_BYTES } from './mesh-rte-uniforms.js';
 import type { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage ??= {
-  MAP_READ: 1,
-  MAP_WRITE: 2,
-  COPY_SRC: 4,
-  COPY_DST: 8,
-  INDEX: 16,
-  VERTEX: 32,
-  UNIFORM: 64,
-  STORAGE: 128,
-  INDIRECT: 256,
-  QUERY_RESOLVE: 512,
+  MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512,
 };
 (globalThis as Record<string, unknown>).GPUMapMode ??= { READ: 1, WRITE: 2 };
-(globalThis as Record<string, unknown>).GPUTextureUsage ??= {
-  COPY_SRC: 1,
-  COPY_DST: 2,
-  TEXTURE_BINDING: 4,
-  STORAGE_BINDING: 8,
-  RENDER_ATTACHMENT: 16,
-};
+(globalThis as Record<string, unknown>).GPUTextureUsage ??= { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
 (globalThis as Record<string, unknown>).GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 
 function makeReplayHarness() {
@@ -361,6 +346,38 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     const result = await replayReleasedGeometry(adapterRenderer(epochHolder, h.device, h.pipeline), moving());
     assert.deepEqual(result, { status: 'superseded', batches: 0, meshes: 0 });
     assert.deepEqual(calls, ['ephemeral:true']);
+  });
+
+  it('compares a non-numeric adapter replayEpoch by identity, as the cast did', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    const epochHolder = Object.assign(scene, { replayEpoch: 'a' });
+    async function* moving(): AsyncIterable<readonly MeshData[]> {
+      yield [];
+      epochHolder.replayEpoch = 'b';
+      yield [triangleMesh(40)];
+    }
+    const result = await replayReleasedGeometry(adapterRenderer(epochHolder, h.device, h.pipeline), moving());
+    assert.deepEqual(result, { status: 'superseded', batches: 0, meshes: 0 });
+    assert.deepEqual(calls, ['ephemeral:true']);
+  });
+
+  it('fences a real Scene whose replayEpoch is readable but hidden from `in` when it clears mid-replay', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(41)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const hidden = new Proxy(real, { has: (target, key) => key !== 'replayEpoch' && Reflect.has(target, key) });
+    async function* clearing(): AsyncIterable<readonly MeshData[]> {
+      yield [triangleMesh(42)];
+      h.scene.clear();
+      yield [triangleMesh(43)];
+    }
+    const result = await replayReleasedGeometry(adapterRenderer(hidden, h.device, h.pipeline), clearing());
+    assert.equal(result.status, 'superseded');
+    assert.equal(h.scene.getBatchedMeshes().length, 0);
+    assert.equal(h.scene.getEntityBoundingBox(42), null);
   });
 
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {

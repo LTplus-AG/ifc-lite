@@ -109,8 +109,10 @@ fn member_record(pass: &Pass<'_, '_>, id: u32, edited: bool) -> MemberRead {
     }
 }
 
-/// Refuse any unwritable edit on a member of a regenerated property set whose
-/// host will be emitted and whose property was not deleted in the overlay.
+/// Refuse unwritable edits on a regenerated property set whose host will be
+/// emitted: set-level errors refuse whenever the set is regenerated (including
+/// deleted then recreated), whereas member-level errors are skipped for a
+/// deleted self set or a property deleted in the overlay.
 pub(crate) fn refuse_unwritable_members(
     pass: &Pass<'_, '_>,
     entity: u32,

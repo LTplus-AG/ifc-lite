@@ -38,9 +38,6 @@ const isAsciiLetterCode = (code: number): boolean =>
 const isKeywordLeadCode = (code: number): boolean =>
   isAsciiLetterCode(code) || code >= 0x80;
 
-/** A keyword lead core's record-head check accepts after `=`: `[A-Za-z]`, `!` or non-ASCII (scanner.rs next_entity). */
-const isRecordHeadLeadCode = (code: number): boolean => isKeywordLeadCode(code) || code === 0x21 /* ! */;
-
 const isStepKeywordContCode = (code: number): boolean =>
   isKeywordLeadCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
 
@@ -58,9 +55,10 @@ export function scanStepKeywordEnd(text: string, from: number, end = text.length
   return i;
 }
 
-/** End offset of a record-head type token at `from` (core's lead, then `scanTypeTokenEnd`), or -1 when `from` is not a valid lead. */
+/** End of a record-head type token at `from` (core's lead `[A-Za-z]`, `!` or non-ASCII, then `scanTypeTokenEnd`), else -1. */
 export function scanRecordHeadEnd(text: string, from: number, end = text.length): number {
-  if (from >= end || !isRecordHeadLeadCode(text.charCodeAt(from))) return -1;
+  const lead = from < end ? text.charCodeAt(from) : -1;
+  if (!isKeywordLeadCode(lead) && lead !== 0x21 /* ! */) return -1;
   return scanTypeTokenEnd(text, from + 1, end);
 }
 

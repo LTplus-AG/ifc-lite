@@ -655,7 +655,7 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     } finally { await f.cleanup(); }
   });
 
-  it('does not write through a link planted at the temporary name', async () => {
+  it('does not write through a link planted at the old fixed temporary name', async () => {
     const f = await linkFixture();
     try {
       const victim = f.join(f.outside, 'victim.txt');
@@ -665,6 +665,24 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
       expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
       expect((await f.fs.lstat(f.path)).isSymbolicLink()).toBe(false);
     } finally { await f.cleanup(); }
+  });
+
+  it('refuses a link planted at the exact temporary name (exclusive create)', async () => {
+    // Pin the random suffix so the planted link sits at the name write() uses.
+    vi.resetModules();
+    vi.doMock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomUUID: () => 'pinned' }));
+    const f = await linkFixture();
+    try {
+      const victim = f.join(f.outside, 'victim.txt');
+      await f.fs.writeFile(victim, 'outside content');
+      await f.fs.symlink(victim, `${f.path}.${process.pid}.pinned.tmp`);
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
+    } finally {
+      vi.doUnmock('node:crypto');
+      vi.resetModules();
+      await f.cleanup();
+    }
   });
 
   it('refuses to reclaim a lock that is a link to another directory', async () => {

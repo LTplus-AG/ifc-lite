@@ -168,7 +168,7 @@ describe('resolveSafePath', () => {
       expect(out).toBe(resolve(real));
     });
 
-    it('refuses a parent swapped outside the root after validation (filesystem-authorization.safe-path-toctou)', async () => {
+    it('refuses a parent swapped outside the root before the write plan is built (filesystem-authorization.safe-path-toctou)', async () => {
       const approved = join(scratch, 'approved');
       const retained = join(scratch, 'retained');
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-race-outside-')));

@@ -124,9 +124,9 @@ function indexed(dataset: LcaDataset): Indexed[] {
   let entries = index.get(dataset);
   if (!entries) {
     entries = dataset.materials.map((material) => {
-      const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
-      const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
       const de = tokens(material.name.de);
+      const nameTokens = [...de, ...tokens(material.name.fr)];
+      const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
       return {
         material,
         nameTokens,
@@ -157,7 +157,6 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const { excluded, swallowed } = nameNegations(query.name);
   const synonyms = expandSynonyms(cleaned);
   const direct = [...tokens(cleaned), ...swallowed];
-  // A key that names no entry (`sand lime`) is a material KBOB lacks.
   const noEntry = synonyms.concepts.some((c) => c.terms.length === 0);
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 

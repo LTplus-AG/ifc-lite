@@ -46,6 +46,8 @@ describe('sample material names (#13669)', () => {
     for (const name of ['Granite composite', 'Granite White', 'Sand lime composite', 'Granite sand']) expect(await assigned(name), name).toBeUndefined();
     // A product word KBOB names in German only is a second concept beside the slab.
     for (const name of ['Granite tile adhesive', 'Granite tile mortar']) expect(await assigned(name), name).toBeUndefined();
+    // Only beside a stone: `EPS mortar` keeps its EPS.
+    for (const name of ['EPS mortar', 'Adhesive EPS']) expect(await assigned(name), name).toBe('10.004.03');
   });
 
   it('assigns no masonry block to granite masonry', async () => {

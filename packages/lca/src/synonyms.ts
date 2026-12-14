@@ -18,9 +18,9 @@ const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 /**
- * No KBOB term: the key explains its words without naming an entry, so a
- * name it explains in full stays unassigned (`Granite`, `Sand lime`), and
- * beside another key it makes a second concept (`granite masonry`).
+ * No KBOB term: the key explains its words without naming an entry, so a name
+ * built on it stays unassigned (`Granite`, `Sand lime wall`, `Granite
+ * composite`), and beside another key it makes a second concept (`granite masonry`).
  */
 const NO_ENTRY: readonly string[] = [];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
@@ -32,11 +32,13 @@ const SAND_LIME_MASONRY = Object.fromEntries([
   'sand lime stones',
 ].map((key) => [key, ['Kalksandstein']]));
 // Stone as a slab is the generic natural stone slab; as aggregate (`crushed granite`, `Natural stone gravel`) it is not.
-const STONE_SLABS = Object.fromEntries(
-  ['granite', 'natural stone'].flatMap((stone) =>
-    ['slab', 'slabs', 'tile', 'tiles', 'paving', 'cladding', 'floor', 'floors', 'flooring'].map((use) => [`${stone} ${use}`, ['Natursteinplatte']]),
-  ),
-);
+const STONES = ['granite', 'natural stone'];
+const SLAB_USES = ['slab', 'slabs', 'tile', 'tiles', 'paving', 'cladding', 'floor', 'floors', 'flooring'];
+const STONE_SLABS = Object.fromEntries([
+  ...STONES.flatMap((stone) => SLAB_USES.map((use) => [`${stone} ${use}`, ['Natursteinplatte']])),
+  // The adhesive or mortar a slab is laid in is no slab, and KBOB names it in German only.
+  ...STONES.flatMap((stone) => SLAB_USES.flatMap((use) => ['adhesive', 'mortar'].map((product) => [`${stone} ${use} ${product}`, NO_ENTRY]))),
+]);
 // Whole words, so `Granite floorboards` and `Sand lime stoneware` are no slab or brick.
 const PHRASES = [...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_SLABS)];
 
@@ -147,9 +149,6 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   sandlime: NO_ENTRY,
   ...SAND_LIME_MASONRY,
   granite: NO_ENTRY,
-  // Products KBOB names in German only: beside a stone they are a second concept (`Granite tile adhesive`).
-  mortar: NO_ENTRY,
-  adhesive: NO_ENTRY,
   'natural stone': NO_ENTRY,
   ...STONE_SLABS,
   'concrete block': ['Zementstein'],

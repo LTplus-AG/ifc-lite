@@ -121,7 +121,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const heads: ReadWorldResult['heads'] = raws.incomplete ? { ...opts.cursor.heads } : {}; // a PR read as null keeps its record (#13700)
+  // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
+  const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
     heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
@@ -142,8 +143,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
-    if (raw.files.pageInfo.hasNextPage || raw.files.nodes.includes(null)) state.changesFiles = await listFiles(client, api, raw.number);
-    if (raw.comments.nodes.includes(null)) state.commentsIncomplete = true;
+    if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
@@ -159,7 +159,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const unreadComments = new Set(raws.prs.filter((raw) => raw.comments.nodes.includes(null)).map((raw) => raw.number));
   await carryWorkflowApprovals(workflowComparisonBudget(client, api), prs, policy, { prior: opts.cursor.heads, heads, unreadComments });
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
-  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true } : {}), queueRefs, runs, commands, memory };
+  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true } : {}), ...(raws.controlIncomplete ? { controlIncomplete: true } : {}), queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }
 
@@ -190,6 +190,7 @@ async function readPolicy(client: GitHubClient, api: string, sha: string): Promi
 interface QueriedPrs {
   prs: RawPr[];
   incomplete: boolean; // a PR node came back null
+  controlIncomplete: boolean; // a control-issue comment came back null; a target with one gives no commands, so none overtakes it
   /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
   comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
 }
@@ -203,6 +204,7 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;
   let incomplete = false;
+  let controlIncomplete = false;
   for (let page = 0; page < maxPages; page++) {
     const query = buildWorldQuery({ labels: policy.labels.queue, extraPrs: page === 0 ? batchPrs : [], controlIssue: policy.controlIssue, firstPage: page === 0, pageSize });
     const data: RawWorldPage = await client.graphql<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
@@ -215,8 +217,8 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
         const extra = r[`pr${n}`];
         if (extra && extra.state === 'OPEN') found.push(extra);
       }
-      // A target with a comment read as null gives no commands this tick: a newer one must not run before it (#13700).
-      for (const c of r.control?.comments.nodes.includes(null) ? [] : r.control?.comments.nodes ?? []) if (c) comments.push({ target: 'control', comment: c, pr: null });
+      controlIncomplete = r.control?.comments.nodes.includes(null) === true;
+      for (const c of controlIncomplete ? [] : r.control?.comments.nodes ?? []) if (c) comments.push({ target: 'control', comment: c, pr: null });
     }
     for (const pr of found) {
       if (byNumber.has(pr.number)) continue;
@@ -226,7 +228,7 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, comments };
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, controlIncomplete, comments };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */

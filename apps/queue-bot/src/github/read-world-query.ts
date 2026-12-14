@@ -21,6 +21,7 @@
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
+import { labelNames, readIncomplete } from './null-nodes.js';
 
 // Check-run folding lives in check-run-fold.ts; re-exported for existing callers.
 export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js';
@@ -286,11 +287,6 @@ export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maint
   );
 }
 
-/** Readable label names; `LabelProvenance.admit` holds a PR with a null label node. */
-export function labelNames(pr: RawPr): string[] {
-  return pr.labels.nodes.flatMap((l) => (l ? [l.name] : []));
-}
-
 /**
  * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
  * filled in by the reader. `headSeenAt` is when the reader first saw the
@@ -311,11 +307,12 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
     // A null context may be a failing duplicate of a green check, so it counts as unread.
-    checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true || commit?.statusCheckRollup?.contexts.nodes.includes(null) === true,
+    checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
+    ...(readIncomplete(pr) ? { readIncomplete: true } : {}),
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
-    changesFiles: pr.files.nodes.flatMap((f) => (f ? [f.path] : [])), // a null path makes the reader list files over REST
+    changesFiles: pr.files.nodes.flatMap((f) => (f ? [f.path] : [])),
     workflowApproval: workflowApproval(pr, headSeenAt),
     grokCommits: grokCommits(pr),
   };

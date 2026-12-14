@@ -1253,12 +1253,18 @@ describe('readWorld with a null connection node (#13700)', () => {
     const r = await read(client);
     expect(r.world.prs.map((p) => p.number)).toEqual([1]);
     expect(r.world.prsIncomplete).toBe(true);
-    // The unread PR keeps its cursor record, so its head time and caches survive the tick.
+    // The unread PR keeps its cursor record (its caches), but not its head: it may have moved and come back unseen.
     const kept = { sha: sha('h5'), at: NOW - 60_000 };
     const { gh: gh3, client: client3 } = harness();
     scriptRepo(gh3, { prs: [null, rawPr(1)] });
     const r3 = await readWorld({ client: client3, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '5': kept } } });
-    expect(r3.heads?.['5']).toEqual(kept);
+    expect(r3.heads?.['5']).toEqual({ ...kept, sha: '' });
+    // Read again at the same head: its head time restarts, so no comment from the unseen gap binds to it.
+    const { gh: gh4, client: client4 } = harness();
+    scriptRepo(gh4, { prs: [rawPr(5)] });
+    const later = NOW + 600_000;
+    const r4 = await readWorld({ client: client4, repo: REPO, memory: emptyMemory(), now: later, cursor: { ...CURSOR, heads: r3.heads } });
+    expect(r4.heads?.['5']).toMatchObject({ sha: rawPr(5).headRefOid, at: later });
     const { gh: gh2, client: client2 } = harness();
     scriptRepo(gh2, { prs: [rawPr(1)] });
     expect((await read(client2)).world.prsIncomplete).toBeUndefined();
@@ -1274,13 +1280,20 @@ describe('readWorld with a null connection node (#13700)', () => {
     expect(r.heads?.['1'].workflowApproval).toEqual(anchor);
   });
 
-  it('lists files over REST when a file node is null: the unread path may be a workflow', async () => {
+  it('holds a PR with a null file node, keeping the readable paths: no REST list replaces them', async () => {
     const { gh, client } = harness();
-    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: false }, nodes: [null, { path: 'a' }] } })] });
-    gh.on('GET', `${API}/pulls/1/files`, { status: 200, body: [{ filename: 'a' }, { filename: '.github/workflows/x.yml' }] });
+    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: false }, nodes: [null, { path: '.github/workflows/x.yml' }] } })] });
     const pr = (await read(client)).world.prs[0];
-    expect(pr.changesFiles).toEqual(['a', '.github/workflows/x.yml']);
-    expect(readiness(pr, POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
+    expect(pr.changesFiles).toEqual(['.github/workflows/x.yml']);
+    expect(gh.calls('GET', `${API}/pulls/1/files`)).toHaveLength(0);
+    expect(readiness(pr, POLICY)).toMatchObject({ ready: false, rule: 'read-incomplete', pending: true });
+  });
+
+  it('reads a PR with a null label node without failing, and holds it (#13700)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { labels: { nodes: [null, { name: 'queue' }] } })] });
+    const pr = (await read(client)).world.prs[0];
+    expect(pr.readIncomplete).toBe(true);
   });
 
   it.each([
@@ -1297,6 +1310,7 @@ describe('readWorld with a null connection node (#13700)', () => {
     gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
     const r = await read(client);
     expect(r.world.commands.map((c) => c.commentId).sort()).toEqual(ids);
-    expect(r.world.prs.find((p) => p.number === 1)?.commentsIncomplete).toBe(on1[0] === null ? true : undefined);
+    expect(r.world.prs.find((p) => p.number === 1)?.readIncomplete).toBe(on1[0] === null ? true : undefined);
+    expect(r.world.controlIncomplete).toBe(control[0] === null ? true : undefined);
   });
 });

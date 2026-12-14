@@ -176,7 +176,7 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   const transientMergeable = !r.ready && r.pending && r.rule === 'mergeable';
   if (!r.ready && !(transientMergeable && e.admitted && e.ejectedHead !== pr.headSha)) {
     // A queue label whose provenance the GitHub layer could not verify this tick keeps its place but is not batched.
-    if (!transientMergeable && r.rule !== 'label-provenance') {
+    if (!transientMergeable && r.rule !== 'label-provenance' && r.rule !== 'read-incomplete') {
       e.readySince = null;
       e.admitted = false;
       e.admitDecisionId = null;
@@ -275,7 +275,7 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
  */
 function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
   const { mem, policy, world } = ctx;
-  if (activePause(mem)) return;
+  if (activePause(mem) || world.controlIncomplete) return; // an unread control comment may be a pause (#13700)
   const size = batchSize(mem, policy);
   const alone = (p: PrState) => isSingleton(p, policy) || isReleaseTrain(p);
   const shadow: BatchMemory[] = [];
@@ -338,7 +338,8 @@ function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number, pr: num
 function queuedDisplay(ctx: PlanContext, index: number, total: number): Display {
   const where = `position ${index + 1} of ${total}`;
   if (!ctx.enabled) return { status: 'queued', title: `Queued (report-only): ${where}` };
-  return { status: 'queued', title: `Queued: ${where}${pauseNote(ctx.mem, false)}` };
+  const unread = ctx.world.controlIncomplete && !activePause(ctx.mem) ? ' (no new batch starts: the control issue was not read in full)' : '';
+  return { status: 'queued', title: `Queued: ${where}${pauseNote(ctx.mem, false)}${unread}` };
 }
 
 /** Check-title suffix naming the governing pause. A manual pause still merges running batches. */
@@ -363,7 +364,8 @@ function postChecks(ctx: PlanContext, display: Map<number, Display>): void {
   }
   // PRs that left the queue get one closing check.
   for (const key of Object.keys(mem.lastCheck)) {
-    if (display.has(Number(key)) || (ctx.world.prsIncomplete && !ctx.prs.has(Number(key)))) continue;
+    const unread = ctx.prs.get(Number(key))?.readIncomplete === true || (ctx.world.prsIncomplete && !ctx.prs.has(Number(key)));
+    if (display.has(Number(key)) || unread) continue;
     const last = mem.lastCheck[key];
     delete mem.lastCheck[key];
     const title = 'Not queued: removed from the queue';
@@ -379,7 +381,7 @@ function summaryFor(d: Display): string {
 function cleanup(ctx: PlanContext): void {
   const { mem } = ctx;
   const live = new Set<number>();
-  for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy)) live.add(pr.number);
+  for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy) || pr.readIncomplete) live.add(pr.number);
   for (const b of mem.batches) for (const e of b.entries) live.add(e.pr);
   // A PR read as null may still be queued: keep the entries of unread PRs until a full read (#13700).
   if (ctx.world.prsIncomplete) for (const key of Object.keys(mem.entries)) if (!ctx.prs.has(Number(key))) live.add(Number(key));

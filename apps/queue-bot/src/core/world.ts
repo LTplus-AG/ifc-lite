@@ -53,9 +53,8 @@ export interface PrState {
   changesRequested?: boolean;
   reviewPostedAtHead: boolean;
   changesFiles: string[]; // Changed paths, for singleton (ceilings), workflow-change and release rules.
-  /** Latest unmarked maintainer `/queue approve-workflows` and any verified successor head, or null. */
-  workflowApproval: WorkflowApproval | null;
-  commentsIncomplete?: boolean; // a comment read as null: a missing approval may be unread, so the hold is pending (#13700)
+  workflowApproval: WorkflowApproval | null; // Latest unmarked maintainer `/queue approve-workflows` and any verified successor head.
+  readIncomplete?: boolean; // A connection read as null: readiness holds the PR pending, and nothing acts on it this tick (#13700).
   /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
 }
@@ -369,6 +368,7 @@ export interface World {
   /** Open PRs with a queue label, plus any PR still referenced by a batch. */
   prs: PrState[];
   prsIncomplete?: boolean; // a PR node came back null: a queue entry missing from `prs` may still be open (#13700)
+  controlIncomplete?: boolean; // a control-issue comment came back null: an unread pause may hold, so no batch starts (#13700)
   queueRefs: { name: string; sha: string }[];
   runs: RunState[];
   commands: Command[];

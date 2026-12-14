@@ -580,10 +580,10 @@ describe('a null label node (#13700)', () => {
     expect((await tick(client, [partial()])).get(1)).toMatchObject({ labels: [], unverified: false });
   });
 
-  it('keeps a queue entry queued, held pending, when the null node may be its queue label', async () => {
+  it('marks a queue entry unverified even when the null node may be its queue label (the planner holds it as readIncomplete)', async () => {
     const { client } = harness();
     const pr = rawPr(1, { labels: { nodes: [null] } });
-    expect((await tick(client, [pr], { memory: queuedMemory(1) })).get(1)).toMatchObject({ labels: ['queue'], unverified: true });
+    expect((await tick(client, [pr], { memory: queuedMemory(1) })).get(1)).toMatchObject({ labels: [], unverified: true });
   });
 
   it('keeps a queue entry\'s readable labels and holds it pending', async () => {

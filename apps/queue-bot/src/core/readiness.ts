@@ -24,6 +24,7 @@ export type ReadinessRule =
   | 'workflow-change'
   | 'hold'
   | 'label-provenance'
+  | 'read-incomplete'
   | 'changes-requested'
   | 'required-check'
   | 'review-posted'
@@ -44,6 +45,8 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+  // A partial read hides signals (a hold label, a hold comment, a red check), so it masks every rule, real blocks included (#13700).
+  if (pr.readIncomplete) return blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
   const r = signalReadiness(pr, policy);
   // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
   // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
@@ -65,7 +68,7 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
     return blocked('fork-workflows', 'fork PR: workflow runs await maintainer approval');
   }
 
-  if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON, pr.commentsIncomplete === true);
+  if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
 

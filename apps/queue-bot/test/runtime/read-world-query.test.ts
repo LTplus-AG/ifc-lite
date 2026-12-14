@@ -16,6 +16,7 @@ import {
   isQueueCommand,
   toPrState,
   workflowApproval,
+  type RawPr,
 } from '../../src/github/read-world-query.js';
 import { headCommit, rawPr } from './github-fixture.js';
 
@@ -177,13 +178,23 @@ describe('a null head or check-context node (#13700)', () => {
     expect(toPrState(pr)).toMatchObject({ unresolvedThreads: 1, reviewThreadsIncomplete: true });
   });
 
-  it('treats a null check context as unread, since it may be a failing duplicate of a green check', () => {
+  // One rule for every connection: a null node marks the PR readIncomplete, which readiness holds pending (#13700).
+  it.each([
+    ['labels', (p: RawPr) => p.labels.nodes.push(null)],
+    ['files', (p: RawPr) => p.files.nodes.push(null)],
+    ['comments', (p: RawPr) => p.comments.nodes.push(null)],
+    ['review threads', (p: RawPr) => p.reviewThreads.nodes.push(null)],
+    ['commits', (p: RawPr) => p.commits.nodes.push(null)],
+    ['a commit node', (p: RawPr) => p.commits.nodes.push({ commit: null })],
+    ['the head', (p: RawPr) => p.head.nodes.splice(0, 1, null)],
+    ['the head commit', (p: RawPr) => p.head.nodes.splice(0, 1, { commit: null })],
+    ['check suites', (p: RawPr) => headCommit(p).checkSuites?.nodes.push(null)],
+    ['check contexts', (p: RawPr) => headCommit(p).statusCheckRollup?.contexts.nodes.push(null)],
+  ] as const)('marks a PR with a null node in %s as read incomplete', (_, addNull) => {
+    expect(toPrState(rawPr(1)).readIncomplete).toBeUndefined();
     const pr = rawPr(1);
-    headCommit(pr).statusCheckRollup?.contexts.nodes.push(null);
-    const s = toPrState(pr);
-    expect(s.checksIncomplete).toBe(true);
-    expect(s.checks.CLA).toBe('success');
-    expect(toPrState(rawPr(1)).checksIncomplete).toBe(false);
+    addNull(pr);
+    expect(toPrState(pr).readIncomplete).toBe(true);
   });
 
   it.each([

@@ -32,7 +32,8 @@ import type { DoMemory, PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, RateLimitError } from './errors.js';
 import { linkRel } from './http-util.js';
-import { admissionLabels, labelNames, type RawLabelEvent, type RawPr } from './read-world-query.js';
+import { labelNames } from './null-nodes.js';
+import { admissionLabels, type RawLabelEvent, type RawPr } from './read-world-query.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
 /**
@@ -122,9 +123,7 @@ export class LabelProvenance {
     const { policy } = this.o;
     // An unread label may be the hold label, so a partial label list is never verified (#13700).
     if (raw.labels.nodes.includes(null)) {
-      this.provisional(raw, state);
-      // The null node may be the queue label itself: an entry keeps one, unverified, and is held rather than dropped.
-      if (state.queueLabelUnverified && !state.labels.some((l) => policy.labels.queue.includes(l))) state.labels.push(policy.labels.queue[0]);
+      this.provisional(raw, state); // the PR is held as `readIncomplete`; its entry stays even if the null was its queue label
       return;
     }
     if (isVersionPr(raw, policy.base)) return; // every applied label stands, as `toPrState` mapped it

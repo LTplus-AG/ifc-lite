@@ -167,10 +167,13 @@ describe('readiness: one fixture per rule', () => {
 });
 
 describe('readiness: workflow-change hold', () => {
-  it('holds a workflow change pending while a comment reads as null: the approval may be unread (#13700)', () => {
-    const files = { changesFiles: ['.github/workflows/x.yml'] };
-    expect(readiness(pr(1, files), POLICY)).toMatchObject({ rule: 'workflow-change', pending: false });
-    expect(readiness(pr(1, { ...files, commentsIncomplete: true }), POLICY)).toMatchObject({ rule: 'workflow-change', pending: true });
+  it('holds a partly read PR pending over every rule, a real block included: the unread part may hide a hold (#13700)', () => {
+    const blocked = pr(1, { changesFiles: ['.github/workflows/x.yml'], labels: ['queue', POLICY.labels.hold] });
+    expect(readiness(blocked, POLICY)).toMatchObject({ pending: false });
+    expect(readiness({ ...blocked, readIncomplete: true }, POLICY)).toEqual({
+      ready: false, rule: 'read-incomplete', reason: 'GitHub returned part of this PR unread; waiting for a full read', pending: true,
+    });
+    expect(readiness(pr(1, { readIncomplete: true }), POLICY)).toMatchObject({ ready: false, rule: 'read-incomplete', pending: true });
   });
 
   const files = ['.github/workflows/test.yml', 'packages/x/src/index.ts'];

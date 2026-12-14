@@ -35,7 +35,7 @@ export interface ListResultsHeaderRowProps {
   /** Absent when the table cannot write grouping back to the definition: no column menu. */
   onToggleGroup?: (colId: string) => void;
   onToggleSum: (colId: string) => void;
-  onColorBy: (col: ColumnDefinition, colIdx: number) => void;
+  onColorBy: (col: ColumnDefinition) => void;
   setWidthOverrides: Dispatch<SetStateAction<Record<string, number>>>;
 }
 
@@ -85,7 +85,7 @@ export function ListResultsHeaderRow({
                 onToggleGroup={() => onToggleGroup(col.id)}
                 onToggleSum={() => onToggleSum(col.id)}
                 onColorBy={col.source === 'material' && materialLayers
-                  ? undefined : () => onColorBy(col, colIdx)}
+                  ? undefined : () => onColorBy(col)}
               />
             )}
             <ColumnResizeHandle

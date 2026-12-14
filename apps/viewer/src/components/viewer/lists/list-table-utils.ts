@@ -35,6 +35,12 @@ export function rebuildGrouping(
   return { ...previous, columnId: columnIds[0] ?? '', columnIds, sumColumnIds };
 }
 
+/** The index of the column with `id` in `columns`, or null when it is unset or gone. */
+export function columnIndexOf(columns: readonly ColumnDefinition[], id: string | null | undefined): number | null {
+  const index = id == null ? -1 : columns.findIndex((col) => col.id === id);
+  return index >= 0 ? index : null;
+}
+
 export function formatCellValue(value: CellValue): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';

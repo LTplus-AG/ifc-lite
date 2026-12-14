@@ -220,11 +220,10 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       const wasAfterEndSec = afterEndSec;
       afterEndSec = false;
       if (resyncEnd !== undefined || sawQuote) {
-        const inData = wasAfterEndSec && resyncEnd === undefined && isDataSectionMarker(text, start, stmtEnd)
-          ? false
-          : dataStart >= 0
-            ? stmtEnd > dataStart
-            : fallbackHeader !== 1 || resyncEnd !== undefined || !isCleanHeaderStatement(text, start, stmtEnd);
+        const isLateDataMarker = wasAfterEndSec && resyncEnd === undefined && isDataSectionMarker(text, start, stmtEnd);
+        const inData = !isLateDataMarker && (dataStart >= 0
+          ? stmtEnd > dataStart
+          : fallbackHeader !== 1 || resyncEnd !== undefined || !isCleanHeaderStatement(text, start, stmtEnd));
         yield {
           kind: 'unmatched',
           start,

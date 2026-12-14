@@ -1,0 +1,11 @@
+--- a/packages/mcp/src/tools/query-inspect.ts
++++ b/packages/mcp/src/tools/query-inspect.ts
+@@ -266,7 +266,7 @@
+     for (const e of m.bim.query().toArray()) {
+       const mat = m.bim.materials(e.ref);
+       if (!mat) continue;
+-      const key = '(unnamed)';
++      const key = materialFallbackName(mat) ?? '(unnamed)';
+       counts.set(key, (counts.get(key) ?? 0) + 1);
+     }
+     const list = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));

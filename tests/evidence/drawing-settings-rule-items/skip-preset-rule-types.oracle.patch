@@ -1,0 +1,20 @@
+--- a/apps/viewer/src/components/viewer/DrawingRuleItems.tsx
++++ b/apps/viewer/src/components/viewer/DrawingRuleItems.tsx
+@@ -51,6 +51,17 @@
+ 
+ /** Format the IFC class summary label shown for a read-only preset rule. */
+ export function formatPresetRuleTypes(criteria: GraphicOverrideRule['criteria']): string {
++  if ('ifcTypes' in criteria && criteria.ifcTypes) {
++    return criteria.ifcTypes.join(', ');
++  }
++  if ('conditions' in criteria) {
++    // Find ifcType criteria in conditions
++    for (const condition of criteria.conditions) {
++      if ('ifcTypes' in condition && condition.ifcTypes) {
++        return condition.ifcTypes.join(', ');
++      }
++    }
++  }
+   return 'All';
+ }
+ 

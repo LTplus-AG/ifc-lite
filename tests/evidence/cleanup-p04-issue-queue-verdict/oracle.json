@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The timeline is newest-last. labelApplier must walk it backwards so the actor who applied the CURRENT label decides. Walking forwards credits whoever applied it first: a label a contributor applied, removed and a maintainer re-applied is then attributed to the contributor, and the gate fails a PR it should pass.",
+  "key": "scripts/lib/issue-queue-verdict.mjs",
+  "mutation": "tests/evidence/cleanup-p04-issue-queue-verdict/newest-applier-decides.oracle.patch",
+  "test": "scripts/check-issue-queue.test.mjs"
+}

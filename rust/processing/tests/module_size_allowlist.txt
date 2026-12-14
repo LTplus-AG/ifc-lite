@@ -167,7 +167,6 @@
 # for external struct literals; the setter lives in router/config.rs.
      703 rust/geometry/src/router/mod.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
-     619 rust/geometry/src/router/voids/aabb_clip.rs
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.
 # C2-7 (#8263): voids/mod.rs is 268 lines after the void-cut stage split; its row is removed.
 # NEW: analytic prism (stepped-extrusion) subtraction on the host mesh — the

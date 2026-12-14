@@ -1,0 +1,9 @@
+--- a/packages/export/src/effective-index-refs.ts
++++ b/packages/export/src/effective-index-refs.ts
+@@ -40,5 +40,5 @@
+   if (trimmed.length < 2 || trimmed[0] !== '#') return [];
+   const digits = trimmed.slice(1);
+   const id = Number.parseInt(digits, 10);
+-  return Number.isInteger(id) && id > 0 ? [id] : [];
++  return Number.isInteger(id) && id > 0 && String(id) === digits ? [id] : [];
+ }

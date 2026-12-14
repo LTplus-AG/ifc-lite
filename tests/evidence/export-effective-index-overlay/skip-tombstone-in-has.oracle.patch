@@ -1,0 +1,11 @@
+--- a/packages/export/src/effective-index-overlay.ts
++++ b/packages/export/src/effective-index-overlay.ts
+@@ -61,7 +61,8 @@
+   }
+ 
+   has(id: number): boolean {
++    if (this.tombstones.has(id)) return false;
+     return this.created.has(id) || this.base.has(id);
+   }
+ 
+   get size(): number {

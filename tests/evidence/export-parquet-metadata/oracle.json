@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Hardcode meshCount: 0 in parquet-metadata.ts buildParquetMetadata so Metadata.json statistics mismatch and fail parquet-geometry.test.ts (#13382).",
+  "key": "packages/export/src/parquet-metadata.ts",
+  "mutation": "tests/evidence/export-parquet-metadata/zero-mesh-count.oracle.patch",
+  "test": "packages/export/src/parquet-geometry.test.ts"
+}

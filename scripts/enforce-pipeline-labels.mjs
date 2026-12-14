@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { normaliseLogin, readConfig, IssueQueueError } from './check-issue-queue.mjs';
+import { normaliseLogin, readConfig, IssueQueueError } from './lib/issue-queue-inputs.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CONFIG = join(ROOT, 'issue-queue.config.json');

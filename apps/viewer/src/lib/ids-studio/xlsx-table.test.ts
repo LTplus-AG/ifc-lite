@@ -265,9 +265,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       assert.equal((await xlsxTable(other.slice().buffer, target)).headers[0], 'x', target);
     }
     assert.equal(text(unzipSync(await boundedXlsx(chart))['xl/workbook.xml']).match(/<sheet /g)?.length, 1);
-    // One in a part exceljs would read and the table does not is refused, not passed over for the next.
+    // One in a part the zip holds, that exceljs reads and the table does not, is refused, not passed over; with no
+    // such part, exceljs passes it over too.
     const odd = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target="worksheets/sheet1.xml.bak"'));
-    await assert.rejects(xlsxTable(odd.slice().buffer, 'odd'), /its first sheet is in a part the table does not read/);
+    assert.equal((await xlsxTable(odd.slice().buffer, 'odd')).headers[0], 'x');
+    const held = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': unzipSync(odd)['xl/worksheets/sheet1.xml'] });
+    await assert.rejects(xlsxTable(held.slice().buffer, 'held'), /its first sheet is in a part the table does not read/);
     // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.
     const wide = new ExcelJS.Workbook();
     for (let i = 0; i < 500; i++) wide.addWorksheet(`S${i}`).getCell('XFD1').value = 1;

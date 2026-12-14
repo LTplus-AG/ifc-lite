@@ -76,6 +76,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const count = u16(bytes, eocd + 10);
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const raw = new Map<string, Uint8Array>();
+  const names = new Set<string>();
   const decoder = new TextDecoder();
   let total = 0;
   let at = u32(bytes, eocd + 16);
@@ -103,6 +104,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // exceljs strips a leading `/`. A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) is refused, not
     // read once and counted once: which copy exceljs would read is not for this to guess.
     const kept = name.replace(/^\//, '');
+    names.add(kept);
     if (!neededPart(kept)) continue;
     if (raw.has(kept)) throw new Error(`the xlsx file holds "${kept.slice(0, 40)}" twice`);
     raw.set(kept, out);
@@ -110,7 +112,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   // The directory holds more records than the end record counts.
   if (at !== dirEnd) throw broken();
   // Only names `rebuiltParts` asks for reach zipSync, so no `__proto__` part can.
-  return zipSync(rebuiltParts(SaxesParser, raw), { level: 0 });
+  return zipSync(rebuiltParts(SaxesParser, raw, names), { level: 0 });
 }
 
 /** A date as an ISO date, or date-time when it has a time; an invalid date is no value. */

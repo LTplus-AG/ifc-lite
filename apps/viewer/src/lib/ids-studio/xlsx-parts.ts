@@ -125,14 +125,19 @@ interface Budget { elements: number; seen: Map<Kept, number>; mergedCells: numbe
 type Keep = (name: string, attributes: Record<string, string>) => boolean;
 
 /**
- * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated): the relationships,
- * styles and strings, the workbook with one sheet, and that sheet's worksheet. The sheet is the first listed whose
- * relationship names a worksheet the zip holds, so a chart sheet before it is passed over, as exceljs passes it over.
- * The part is found as exceljs finds it: `xl/` and the target, less any leading space or `/xl/`, the last
- * relationship of an id winning. A first sheet whose part exceljs would read and the table does not is refused
- * rather than passed over. No other worksheet is read. Each part leaves `raw` as it is rebuilt, the rest after.
+ * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated; `names` are all the
+ * zip's parts): the relationships, styles and strings, the workbook with one sheet, and that sheet's worksheet. The
+ * sheet is the first listed whose relationship names a worksheet the zip holds, so a chart sheet before it is passed
+ * over, as exceljs passes it over. The part is found as exceljs finds it: `xl/` and the target, less any leading
+ * space or `/xl/`, the last relationship of an id winning. A first sheet in a part the zip holds that exceljs reads
+ * and the table does not is refused rather than passed over. No other worksheet is read. Each part leaves `raw` as
+ * it is rebuilt, the rest after.
  */
-export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Map<string, Uint8Array>): Record<string, Uint8Array> {
+export function rebuiltParts(
+  Parser: typeof import('saxes').SaxesParser,
+  raw: Map<string, Uint8Array>,
+  names: Set<string>,
+): Record<string, Uint8Array> {
   const budget: Budget = { elements: 0, seen: new Map(), mergedCells: 0, bytes: 0 };
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
@@ -142,14 +147,14 @@ export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Ma
     if (bytes) parts[name] = rebuiltPart(Parser, decoder.decode(bytes), kind, budget, keep);
   };
   // By relationship id, the worksheet each names, resolved once (a sheet dropped costs one lookup): null for a part
-  // exceljs would read as a worksheet and the table does not.
+  // the zip holds that exceljs reads as a worksheet and the table does not.
   const worksheets = new Map<string, string | null | undefined>();
   let sheet: string | undefined;
   const keeps: Partial<Record<keyof typeof PARTS, Keep>> = {
     'xl/_rels/workbook.xml.rels': (name, a) => {
       if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) {
         const path = `xl/${a.Target.replace(/^(\s|\/xl\/)+/, '')}`;
-        worksheets.set(a.Id, WORKSHEET.test(path) ? path : EXCELJS_WORKSHEET.test(path) ? null : undefined);
+        worksheets.set(a.Id, WORKSHEET.test(path) ? path : EXCELJS_WORKSHEET.test(path) && names.has(path) ? null : undefined);
       }
       return true;
     },

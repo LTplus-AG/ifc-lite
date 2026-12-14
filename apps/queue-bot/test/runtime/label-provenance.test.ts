@@ -465,6 +465,95 @@ describe('readWorld label provenance budget (#13196)', () => {
   });
 });
 
+describe('release PR admission (automation-applied queue label)', () => {
+  // Release automation labels the version PR as `github-actions` (#13017, 2026-12-13 22:47 UTC).
+  const botLabel = slice(1, [gql('labeled', 'github-actions')]);
+  type Commit = RawPr['commits']['nodes'][number];
+  const HEAD = rawPr(13017).headRefOid;
+  const commit = (oid: string, over: Partial<Commit['commit']> = {}): Commit => ({
+    commit: {
+      oid,
+      message: 'chore: version packages',
+      author: { user: { login: 'ifc-lite-release-bot' } },
+      signature: { isValid: true, wasSignedByGitHub: true },
+      ...over,
+    },
+  });
+  const versionCommit = commit(HEAD);
+  const release = (over: Partial<RawPr> = {}): RawPr =>
+    rawPr(13017, {
+      headRefName: 'changeset-release/main',
+      author: { login: 'ifc-lite-release-bot' },
+      commits: { totalCount: 1, nodes: [versionCommit] },
+      timelineItems: botLabel,
+      ...over,
+    });
+  /** The tip stays the valid head commit, so only `earlier` can fail the check. */
+  const withEarlier = (earlier: Commit): Partial<RawPr> => ({ commits: { totalCount: 2, nodes: [earlier, versionCommit] } });
+
+  it('refuses a bot-applied queue label on a non-release PR', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(41, { author: { login: 'ifc-lite-release-bot' }, timelineItems: botLabel });
+    expect(await labelsOf(client, pr)).toEqual([]);
+    expect(gh.requests).toEqual([]);
+  });
+
+  // Each case changes one thing from the admitted release PR.
+  it.each<[string, Partial<RawPr>]>([
+    ['another author', { author: { login: 'dev' } }],
+    ['an author login with a [bot] suffix', { author: { login: 'ifc-lite-release-bot[bot]' } }],
+    ['no author', { author: null }],
+    ['a fork', { isCrossRepository: true }],
+    ['no repo identity', { isCrossRepository: undefined as unknown as boolean }],
+    ['another changeset-release branch', { headRefName: 'changeset-release/experiment' }],
+    ['another base', { baseRefName: 'next' }],
+    ['no base', { baseRefName: undefined }],
+    ['an earlier commit by another author', withEarlier(commit('d'.repeat(40), { author: { user: { login: 'dev' } } }))],
+    ['an earlier commit with an invalid signature', withEarlier(commit('e'.repeat(40), { signature: { isValid: false, wasSignedByGitHub: true } }))],
+    ['an earlier commit not signed by GitHub', withEarlier(commit('f'.repeat(40), { signature: { isValid: true, wasSignedByGitHub: false } }))],
+    ['an earlier unsigned commit', withEarlier(commit('a'.repeat(40), { signature: null }))],
+    ['a head commit by another author', { commits: { totalCount: 1, nodes: [commit(HEAD, { author: { user: { login: 'dev' } } })] } }],
+    ['a head commit not signed by GitHub', { commits: { totalCount: 1, nodes: [commit(HEAD, { signature: { isValid: true, wasSignedByGitHub: false } })] } }],
+    ['a signed release commit that is not the head', { commits: { totalCount: 1, nodes: [commit('b'.repeat(40))] } }],
+    ['a commit with no id', { commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    // Missing ids must fail closed (#13672 review).
+    ['an earlier commit with no id', withEarlier(commit(undefined as unknown as string))],
+    ['no head id and a commit with no id', { headRefOid: undefined as unknown as string, commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    ['an empty head id and an empty commit id', { headRefOid: '', commits: { totalCount: 1, nodes: [commit('')] } }],
+    ['more than 50 commits', { commits: { totalCount: 51, nodes: [versionCommit] } }],
+    ['no commit count', { commits: { nodes: [versionCommit] } }],
+    ['no commits', { commits: { totalCount: 0, nodes: [] } }],
+  ])('refuses the release PR with %s', async (_, over) => {
+    const { client } = harness();
+    expect(await labelsOf(client, release(over))).toEqual([]);
+  });
+
+  it('finds the head by id, not by its place in the commit list (#13672)', async () => {
+    const { client } = harness();
+    const older = commit('c'.repeat(40));
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, older] } }))).toEqual(['queue']);
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [older, versionCommit] } }))).toEqual(['queue']);
+  });
+
+  it('matches the release login case-insensitively', async () => {
+    const { client } = harness();
+    const upper = commit(HEAD, { author: { user: { login: 'IFC-Lite-Release-Bot' } } });
+    const pr = release({ author: { login: 'IFC-Lite-Release-Bot' }, commits: { totalCount: 1, nodes: [upper] } });
+    expect(await labelsOf(client, pr)).toEqual(['queue']);
+  });
+
+  it('admits the release PR with a bot-applied label, reading no label history', async () => {
+    const { gh, client } = harness();
+    expect(await labelsOf(client, release())).toEqual(['queue']);
+    // #13017's shape: 281 label events, the GraphQL slice incomplete and REST unable to reach the newest.
+    const long = release({ timelineItems: slice(281, [gql('labeled', 'github-actions')]) });
+    const r = (await tick(client, [long], { memory: queuedMemory(13017) })).get(13017)!;
+    expect(r.labels).toEqual(['queue']);
+    expect(r.unverified).toBe(false);
+    expect(gh.requests).toEqual([]);
+  });
+});
+
 describe('linkRel', () => {
   const header = `<${BASE}/x?page=2>; rel="next", <${BASE}/x?page=9>; rel="last", <${BASE}/x?page=1>; rel="prev first"`;
   it('reads each relation and rejects links outside the API origin', () => {

@@ -23,6 +23,8 @@ export interface Session {
 export interface PendingAuthorization {
   csrf: string; state: string; verifier: string; expiresAt: number;
 }
+/** A sign-in refused before its transaction was consumed, so the browser may retry the same callback. */
+export class RetryableSignIn extends ServiceError {}
 const transactionAad = Buffer.from('ifclite-autodesk-oauth-v1');
 const maxConsumedTransactions = 10_000;
 /** Bounded single-process store. Restart signs users out; never persists tokens to disk. */
@@ -215,8 +217,10 @@ export class Sessions {
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
     this.assertOpen();
-    // Exchanges in flight are bounded like stored sessions were before sign-in moved into the cookie.
-    if (this.exchanging.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
+    // Exchanges in flight are bounded like stored sessions were before sign-in moved into the cookie, and a
+    // full store is refused before the code is spent on an exchange whose session create() would reject.
+    const maxSessions = this.config.maxSessions ?? 1000; this.prune();
+    if (this.exchanging.size >= maxSessions || this.sessions.size >= maxSessions) throw new RetryableSignIn(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
     const session = this.makeSession();
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expiresAt: transaction.expiresAt };

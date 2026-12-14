@@ -65,7 +65,7 @@ describe('Autodesk session gateway', () => {
     } }));
     expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
   });
-  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange', async (action) => {
+  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange (#13665)', async (action) => {
     const h = gatedHarness({ maxSessions: 1 }); const signIn = await h.pendingSignIn();
     const callback = h.handler(signIn.callback()); await h.exchanges(1);
     expect((await h.handler(new Request(`${origin}/api/autodesk/${action}`, { method: 'POST', headers: { cookie: signIn.cookie, origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
@@ -75,7 +75,7 @@ describe('Autodesk session gateway', () => {
     expect(h.counts.userinfo).toBe(0);
     expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
   });
-  it('exchanges a pending sign-in once when its callback arrives twice', async () => {
+  it('exchanges a pending sign-in once when its callback arrives twice (#13665)', async () => {
     const h = gatedHarness(); const signIn = await h.pendingSignIn();
     const first = h.handler(signIn.callback()); await h.exchanges(1);
     expect(await h.beforeExchange(2, signIn.callback())).toMatchObject({ connected: null, error: 'expired-transaction', session: false });
@@ -83,7 +83,7 @@ describe('Autodesk session gateway', () => {
     expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
     expect(h.counts.token).toBe(1);
   });
-  it('bounds concurrent anonymous code exchanges by maxSessions', async () => {
+  it('bounds concurrent anonymous code exchanges by maxSessions (#13665)', async () => {
     const h = gatedHarness({ maxSessions: 1 }); const [first, second] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const firstCallback = h.handler(first.callback()); await h.exchanges(1);
     const refused = await h.beforeExchange(2, second.callback());
@@ -95,7 +95,16 @@ describe('Autodesk session gateway', () => {
     // The refusal kept the sign-in's cookie, so the browser can retry the same callback once a slot is free.
     expect(redirect(await h.handler(second.callback(typeof refused === 'string' ? '' : refused.cookie)))).toMatchObject({ connected: '1', session: true });
   });
-  it('shutdown during an anonymous exchange leaves no session and refuses later sign-ins', async () => {
+  it('refuses a callback while the session store is full before spending its code (#13665)', async () => {
+    const h = gatedHarness({ maxSessions: 1 }); h.release();
+    const signedIn = redirect(await h.handler((await h.pendingSignIn()).callback())); expect(signedIn.connected).toBe('1');
+    const waiting = await h.pendingSignIn();
+    const refused = await h.beforeExchange(2, waiting.callback());
+    expect(refused).toMatchObject({ connected: null, error: 'session-capacity', session: false });
+    expect(typeof refused === 'string' ? '' : refused.cookie).toContain('=oauth.');
+    expect(h.counts.token).toBe(1);
+  });
+  it('shutdown during an anonymous exchange leaves no session and refuses later sign-ins (#13665)', async () => {
     const h = gatedHarness(); const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const callback = h.handler(inFlight.callback()); await h.exchanges(1);
     await h.handler.close(); h.release();

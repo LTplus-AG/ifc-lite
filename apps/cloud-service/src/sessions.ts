@@ -20,6 +20,8 @@ export interface CloudPendingAuthorization {
   vendor: Vendor; csrf: string; state: string; verifier: string; expires: number;
 }
 const opaque = () => randomBytes(32).toString('base64url');
+/** A sign-in refused before its transaction was consumed, so the browser may retry the same callback. */
+export class RetryableSignIn extends CloudError {}
 const transactionAad = Buffer.from('ifclite-cloud-oauth-v1');
 const maxConsumedTransactions = 10_000;
 /** Operation-slot bucket shared by all login work before an account is known. */
@@ -215,9 +217,10 @@ export class CloudSessions {
   }
   async callbackPending(request: Request, transaction: CloudPendingAuthorization): Promise<CloudSession> {
     this.assertOpen();
-    // Refuse before consuming, so a busy service leaves the sign-in usable for a retry. Nothing awaits
-    // between this check and grant()'s tryAcquire, so the slot cannot be taken in between.
-    if (!this.operations.canAcquire(unsignedPrincipal)) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
+    // Refuse before consuming, so a busy or full service leaves the sign-in usable for a retry. Nothing
+    // awaits between this check and grant()'s tryAcquire, so the slot cannot be taken in between.
+    if (!this.operations.canAcquire(unsignedPrincipal)) throw new RetryableSignIn(503, 'busy', 'Cloud service is busy. Try again.');
+    if (this.entries.size >= (this.config.maxSessions ?? 1000)) throw new RetryableSignIn(503, 'capacity', 'Cloud connections are at capacity.');
     if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
     const session = this.makeSession(transaction.vendor);
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expires: transaction.expires };

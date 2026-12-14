@@ -120,7 +120,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
     } finally { await app.close(); }
   });
-  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange', async (action) => {
+  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange (#13665)', async (action) => {
     const h = gatedCloud({ maxSessions: 1 });
     try {
       const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
@@ -132,7 +132,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }
   });
-  it('exchanges a pending sign-in once when its callback arrives twice', async () => {
+  it('exchanges a pending sign-in once when its callback arrives twice (#13665)', async () => {
     const h = gatedCloud();
     try {
       const signIn = await h.pendingSignIn(); const first = signIn.callback(); await h.exchanges(1);
@@ -142,7 +142,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(h.counts.token).toBe(1);
     } finally { h.release(); await h.app.close(); }
   });
-  it('keeps a pending sign-in usable when its callback finds the service busy', async () => {
+  it('keeps a pending sign-in usable when its callback finds the service busy (#13665)', async () => {
     // The smallest pool gives sign-ins before an account is known OPERATIONS_PER_ACCOUNT slots; hold all of them.
     const h = gatedCloud({ maxOperations: 2 * OPERATIONS_PER_ACCOUNT });
     try {
@@ -157,7 +157,17 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await retried.callback(refused.cookie))).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }
   });
-  it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins', async () => {
+  it('refuses a callback while the session store is full before spending its code (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 1 }); h.release();
+    try {
+      expect(redirect(await (await h.pendingSignIn()).callback()).connected).toBe('1');
+      const refused = await h.beforeExchange(2, (await h.pendingSignIn()).callback());
+      expect(refused).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      expect(typeof refused === 'string' ? '' : refused.cookie).toContain('=oauth.');
+      expect(h.counts.token).toBe(1);
+    } finally { await h.app.close(); }
+  });
+  it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins (#13665)', async () => {
     const h = gatedCloud();
     const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const callback = inFlight.callback(); await h.exchanges(1);

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { CloudError, validateConfig, type CloudConfig, type Vendor } from './config.js';
-import { CloudSessions } from './sessions.js';
+import { CloudSessions, RetryableSignIn } from './sessions.js';
 import { requestJson } from './upstream.js';
 import { readJson } from './bounded.js';
 import { DownloadJobs } from './download-jobs.js';
@@ -32,8 +32,8 @@ export function createCloudHandler(config: CloudConfig): { ready: Promise<void>;
         } catch (error) {
           console.warn('Cloud sign-in failed', vendor, error instanceof CloudError ? error.code : 'oauth-failed');
           redirect.searchParams.set('error', 'access_denied');
-          // A busy refusal leaves the sign-in unspent, so keep its cookie for a retry; anything else ends it.
-          const anonymousCookie = pending && error instanceof CloudError && error.code === 'busy' ? sessions.pendingCookie(pending) : sessions.cookie(vendor);
+          // A refusal before the transaction was consumed keeps its cookie for a retry; anything else ends it.
+          const anonymousCookie = pending && error instanceof RetryableSignIn ? sessions.pendingCookie(pending) : sessions.cookie(vendor);
           return new Response(null, { status: 303, headers: { Location: redirect.href, ...(!session ? { 'Set-Cookie': anonymousCookie } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
         }
       }

@@ -170,6 +170,10 @@ export function applyMutationsBatch(
         break;
 
       case 'DELETE_PROPERTY':
+        if (mutation.renameRemoval) {
+          const path = mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
+          throw new Error(`Incomplete rename history for ${path}: target cannot replay rename removals`);
+        }
         if (mutation.psetName && mutation.propName) {
           target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
         }

@@ -2794,7 +2794,7 @@ it('keeps destination row removedIds in hiddenIdsForSet when renaming into a key
   ]);
 });
 
-it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects standalone renameRemoval via applyMutations (#13362 code review round 20 finding 6)', () => {
+it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects standalone renameRemoval (#13362 code review round 20 finding 6, round 21 finding 3)', () => {
   const deleteProperty = vi.fn();
   const ensureQuantityDeletion = vi.fn();
   const target: MutationApplyTarget = {
@@ -2811,7 +2811,7 @@ it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects s
     createPropertySet: vi.fn(),
     deleteEntity: vi.fn(),
   };
-  const delProp = {
+  const plainDelProp = {
     id: 'm1',
     type: 'DELETE_PROPERTY' as const,
     timestamp: 1,
@@ -2819,7 +2819,6 @@ it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects s
     entityId: 1,
     psetName: 'P',
     propName: 'A',
-    renameRemoval: 'member' as const,
   };
   const delQuant = {
     id: 'm2',
@@ -2830,12 +2829,17 @@ it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects s
     psetName: 'Q',
     propName: 'Length',
   };
-  applyMutationsBatch(target, [delProp, delQuant], () => false, () => {}, ensureQuantityDeletion);
+  applyMutationsBatch(target, [plainDelProp, delQuant], () => false, () => {}, ensureQuantityDeletion);
   expect(deleteProperty).toHaveBeenCalledTimes(1);
   expect(deleteProperty).toHaveBeenCalledWith(1, 'P', 'A');
   expect(ensureQuantityDeletion).toHaveBeenCalledTimes(1);
   expect(ensureQuantityDeletion).toHaveBeenCalledWith(delQuant, 'Q', 'Length', true);
 
+  const renameDelProp = { ...plainDelProp, renameRemoval: 'member' as const };
+  expect(() => applyMutationsBatch(target, [renameDelProp], () => false, () => {}, ensureQuantityDeletion))
+    .toThrow(/Incomplete rename history for P\.A/);
+  expect(deleteProperty).toHaveBeenCalledTimes(1);
+
   const view = new MutablePropertyView(null, 'm');
-  expect(() => view.applyMutations([delProp])).toThrow(/missing renamedPath/);
+  expect(() => view.applyMutations([renameDelProp])).toThrow(/missing renamedPath/);
 });

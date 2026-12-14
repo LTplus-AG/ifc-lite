@@ -1,9 +1,9 @@
 --- a/packages/renderer/src/scene-replay-host.ts
 +++ b/packages/renderer/src/scene-replay-host.ts
-@@ -40,5 +40,5 @@
- 
- /** Read a registered `Scene`'s current `replayEpoch`. */
- export function readSceneReplayEpoch(scene: object): number {
--  return -1;
-+  return getSceneReplayHost(scene).replayEpoch;
+@@ -46,5 +46,5 @@
+  * (a custom adapter), so the public entry still reaches its no-device / no-pipeline checks.
+  */
+ export function readSceneReplayEpoch(scene: object): number | undefined {
+-  return getSceneReplayHost(scene).replayEpoch;
++  return replayHosts.get(scene)?.replayEpoch;
  }

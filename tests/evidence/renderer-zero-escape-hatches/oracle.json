@@ -3,5 +3,5 @@
   "key": "packages/renderer/src/scene-replay-host.ts",
   "mutation": "tests/evidence/renderer-zero-escape-hatches/preserve-replay-epoch-read.oracle.patch",
   "test": "packages/renderer/src/renderer-zero-escape-hatches.test.ts",
-  "why": "WeakMap replay-host registry and generic scoped helper eliminate the final 4 production as-unknown-as casts in packages/renderer while preserving origin/main behavior; surgical mutation returns a stale replay epoch so the witness test observes the regression as an assertion failure."
+  "why": "WeakMap replay-host registry and generic scoped helper eliminate the final 4 production as-unknown-as casts in packages/renderer while preserving the public replayReleasedGeometry contract: a custom SceneContents adapter (no registered replay epoch) still gets status 'unavailable' when the device or pipeline is absent. The mutation makes the call-time epoch read throw for unregistered scenes, so the adapter witness observes the regression as a rejected promise."
 }

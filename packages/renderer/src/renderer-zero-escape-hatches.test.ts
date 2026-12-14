@@ -170,29 +170,33 @@ describe('Renderer zero escape hatches replay contract (#13378)', () => {
     assert.ok(h.scene.getEntityBoundingBox(21) !== null);
   });
 
-  it('fences replay on call-time replayEpoch when scene clears before first batch yields', async () => {
+  it('fences replay on the call-time replayEpoch when the scene clears during the lazy import', async () => {
     const h = makeReplayHarness();
     h.scene.appendToBatches([triangleMesh(11)], h.device, h.pipeline, false);
     h.scene.releaseGeometryData();
     h.scene.resetReleasedForRebuild();
 
-    async function* supersededBatches(): AsyncIterable<readonly MeshData[]> {
-      h.scene.clear();
+    async function* replayBatches(): AsyncIterable<readonly MeshData[]> {
       yield [triangleMesh(22)];
     }
 
-    const result = await replayReleasedGeometry(
+    const pending = replayReleasedGeometry(
       {
         getScene: () => h.renderer.getScene(),
         getGPUDevice: () => h.device,
         getPipeline: () => h.pipeline,
         requestRender: () => h.renderer.requestRender(),
       },
-      supersededBatches(),
+      replayBatches(),
     );
+    // Cleared after the call but before the lazily imported body runs: only an epoch captured at
+    // call time (and forwarded) sees this clear.
+    h.scene.clear();
+    const result = await pending;
 
     assert.deepEqual(result, { status: 'superseded', batches: 0, meshes: 0 });
     assert.equal(h.scene.getBatchedMeshes().length, 0);
+    assert.equal(h.scene.getEntityBoundingBox(22), null);
   });
 
   it('reports unavailable when device or pipeline is absent', async () => {
@@ -220,6 +224,37 @@ describe('Renderer zero escape hatches replay contract (#13378)', () => {
         requestRender: () => h.renderer.requestRender(),
       },
       emptyBatches(),
+    );
+    assert.deepEqual(noPipeline, { status: 'unavailable', reason: 'no-pipeline' });
+  });
+
+  it('keeps reporting unavailable for a custom SceneContents adapter without a device or pipeline', async () => {
+    const h = makeReplayHarness();
+    // A host-supplied adapter scene: not built by `new Scene()`, so it carries no replay epoch.
+    const adapterScene = {} as ReturnType<Renderer['getScene']>;
+    async function* replayBatches(): AsyncIterable<readonly MeshData[]> {
+      yield [triangleMesh(24)];
+    }
+
+    const noDevice = await replayReleasedGeometry(
+      {
+        getScene: () => adapterScene,
+        getGPUDevice: () => null,
+        getPipeline: () => h.pipeline,
+        requestRender: () => { /* no-op */ },
+      },
+      replayBatches(),
+    );
+    assert.deepEqual(noDevice, { status: 'unavailable', reason: 'no-device' });
+
+    const noPipeline = await replayReleasedGeometry(
+      {
+        getScene: () => adapterScene,
+        getGPUDevice: () => h.device,
+        getPipeline: () => null,
+        requestRender: () => { /* no-op */ },
+      },
+      replayBatches(),
     );
     assert.deepEqual(noPipeline, { status: 'unavailable', reason: 'no-pipeline' });
   });

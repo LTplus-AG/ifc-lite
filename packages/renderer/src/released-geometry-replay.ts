@@ -27,7 +27,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import { getSceneReplayHost, readSceneReplayEpoch, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
+import { getSceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
@@ -106,8 +106,10 @@ export async function replayReleasedGeometry(
   const pipeline = renderer.getPipeline();
   if (!pipeline) return { status: 'unavailable', reason: 'no-pipeline' };
   const scene = renderer.getScene();
+  // Only a `Scene` built by this package can replay (checked after device and pipeline, as before).
+  const host = getSceneReplayHost(scene);
   // The scene's replay epoch when this replay was CALLED: a clear() or recovery reset since voids it.
-  const calledAt = calledAtEpoch ?? readSceneReplayEpoch(scene);
+  const calledAt = calledAtEpoch ?? host.replayEpoch;
   // One pass at a time per scene: wait for the previous replay to close its own pass.
   const prior = passes.get(scene) ?? Promise.resolve();
   let release!: () => void;
@@ -116,7 +118,7 @@ export async function replayReleasedGeometry(
   passes.set(scene, tail);
   await prior;
   try {
-    return await replayOwnPass(renderer, scene, device, pipeline, batches, options, calledAt);
+    return await replayOwnPass(renderer, scene, host, device, pipeline, batches, options, calledAt);
   } finally {
     release();
     if (passes.get(scene) === tail) passes.delete(scene);
@@ -124,14 +126,13 @@ export async function replayReleasedGeometry(
 }
 
 async function replayOwnPass(
-  renderer: Pick<Renderer, 'getGPUDevice' | 'requestRender'>, scene: ReturnType<Renderer['getScene']>, device: GPUDevice,
+  renderer: Pick<Renderer, 'getGPUDevice' | 'requestRender'>, scene: ReturnType<Renderer['getScene']>, host: SceneReplayHost, device: GPUDevice,
   pipeline: NonNullable<ReturnType<Renderer['getPipeline']>>, batches: AsyncIterable<readonly MeshData[]>, options: ReleasedGeometryReplayOptions,
   calledAt: number,
 ): Promise<ReleasedGeometryReplayResult> {
   const startDevice = device;
   const current = () => (options.isCurrent?.() ?? true) && renderer.getGPUDevice() === startDevice;
   let count = 0, meshes = 0;
-  const host = getSceneReplayHost(scene);
   const tx = new ReplayTransaction(host, calledAt);
   const reason = (): 'cancelled' | 'superseded' | undefined =>
     options.signal?.aborted ? 'cancelled' : !current() || host.replayEpoch !== tx.epoch ? 'superseded' : undefined;

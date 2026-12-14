@@ -41,7 +41,10 @@ export function getSceneReplayHost(scene: object): SceneReplayHost {
   return host;
 }
 
-/** Read a registered `Scene`'s current `replayEpoch`. */
-export function readSceneReplayEpoch(scene: object): number {
-  return getSceneReplayHost(scene).replayEpoch;
+/**
+ * Read a registered `Scene`'s current `replayEpoch`; `undefined` for any other `SceneContents`
+ * (a custom adapter), so the public entry still reaches its no-device / no-pipeline checks.
+ */
+export function readSceneReplayEpoch(scene: object): number | undefined {
+  return replayHosts.get(scene)?.replayEpoch;
 }

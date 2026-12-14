@@ -17,6 +17,17 @@ const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   owners: Set<number>;
 }>>();
 
+const unindexedRowCaches = new WeakMap<IfcDataStore, {
+  source: IfcDataStore['source'];
+  members: Map<number, ReadonlySet<number> | null>;
+}>();
+
+const sourceDanglingCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView | IfcDataStore, {
+  revision: number | undefined;
+  source: IfcDataStore['source'];
+  verdicts: Map<number, boolean>;
+}>>();
+
 function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataReadView): boolean {
   if (target <= 0) return true;
   if (view.isDeleted(target)) return false;
@@ -53,6 +64,46 @@ function sourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, vie
   return relating.ids.some(target => view ? isDanglingTarget(store, target, view) : (target <= 0 || !getEntityRefFromStore(store, target)));
 }
 
+function unindexedRowMembers(store: IfcDataStore, relId: number): ReadonlySet<number> | null {
+  let cache = unindexedRowCaches.get(store);
+  if (!cache || cache.source !== store.source) {
+    cache = { source: store.source, members: new Map() };
+    unindexedRowCaches.set(store, cache);
+  }
+  if (cache.members.has(relId)) return cache.members.get(relId) ?? null;
+  const entity = store.getEntity(relId);
+  if (!entity) {
+    cache.members.set(relId, null);
+    return null;
+  }
+  const members = new Set<number>();
+  if (Array.isArray(entity.attributes[4])) {
+    for (const member of entity.attributes[4]) {
+      const id = strictRef(member);
+      if (id !== null) members.add(id);
+    }
+  }
+  cache.members.set(relId, members);
+  return members;
+}
+
+function cachedSourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, view?: MetadataReadView): boolean {
+  let byStore = sourceDanglingCaches.get(store);
+  if (!byStore) { byStore = new WeakMap(); sourceDanglingCaches.set(store, byStore); }
+  const key = view ?? store;
+  const revision = view?.getMutationRevision?.();
+  let cache = byStore.get(key);
+  if (!cache || cache.revision !== revision || cache.source !== store.source) {
+    cache = { revision, source: store.source, verdicts: new Map() };
+    if (!view || revision !== undefined) byStore.set(key, cache);
+  }
+  const cached = cache.verdicts.get(relId);
+  if (cached !== undefined) return cached;
+  const result = sourceRelationHasDanglingTarget(store, relId, view);
+  cache.verdicts.set(relId, result);
+  return result;
+}
+
 function unindexedRowDangles(
   store: IfcDataStore, relId: number, ownerId: number, knownSubject: boolean,
   view: MetadataReadView | undefined, retypes: TypeMutationMap | undefined, listEdits: boolean,
@@ -64,11 +115,11 @@ function unindexedRowDangles(
     }
     if (!store.source?.length) return false;
     if (!knownSubject) {
-      const entity = store.getEntity(relId);
-      if (!entity) return true;
-      if (!Array.isArray(entity.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) return false;
+      const members = unindexedRowMembers(store, relId);
+      if (members === null) return true;
+      if (!members.has(ownerId)) return false;
     }
-    return sourceRelationHasDanglingTarget(store, relId, view);
+    return cachedSourceRelationHasDanglingTarget(store, relId, view);
   } catch {
     // swallow-ok: one undecodable unindexed relationship row makes ownership unknowable for all owners, so report dangling conservatively
     return true;

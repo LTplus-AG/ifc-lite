@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { QuantityTableBuilder, QuantityType, RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-    buildMaterialUsageIndex, collectMaterialLeaves, EntityExtractor, extractAllMaterialsOnDemand,
+    buildMaterialUsageIndex, collectMaterialLeaves, contiguousSourceBytes, EntityExtractor, extractAllMaterialsOnDemand,
     extractMaterialVolumes, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities,
     extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore, OccurrenceQuantityReadError,
     readCurrentTypeQuantities, resolveAllMaterialDefIds,
@@ -5870,6 +5870,108 @@ ${extraSets}
         expect(quantitySetInventoryDiffers(store, [10], attrEditedView, [32])).toBe(false);
 
         expect(quantitySetInventoryDiffers(store, [10], SOURCE_ONLY_VIEW, [32, 999])).toBe(true);
+    });
+
+    it('caches unindexed retryTypeRows member lookups across many owners while preserving null-as-dangling and invalidation (#13363)', async () => {
+        const owners = Array.from({ length: 20 }, (_, i) => 100 + i);
+        const ownerLines = owners.map(id => `#${id}=IFCWALL('w${id}',$,'Wall${id}',$,$,$,$,$,$);`).join('\n');
+        const ownerRefs = owners.map(id => `#${id}`).join(',');
+        const base = await parse(`${ownerLines}
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(${ownerRefs}),#11);
+#36=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(${ownerRefs}),#32);
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#100),#999);
+#76=IFCRELDEFINESBYPROPERTIES('ry',$,$,$,(#101),#32);`, '#3,#4', 'IFC4X3');
+
+        let reads75 = 0;
+        let reads76 = 0;
+        const cachedStore: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [75, 76],
+            },
+            getEntity: id => {
+                if (id === 75) reads75++;
+                if (id === 76) reads76++;
+                return base.getEntity(id);
+            },
+        };
+
+        const emptyView = new MutablePropertyView(null, 'm');
+        for (const view of [undefined, emptyView]) {
+            for (const ownerId of owners) {
+                expect(hasDanglingDefinedTarget(cachedStore, ownerId, view)).toBe(ownerId === 100);
+            }
+        }
+        expect(reads75).toBe(1);
+        expect(reads76).toBe(1);
+
+        emptyView.deleteEntity(999);
+        expect(hasDanglingDefinedTarget(cachedStore, 100, emptyView)).toBe(false);
+
+        let nullReads = 0;
+        const nullStore: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [75],
+            },
+            getEntity: id => {
+                if (id === 75) {
+                    nullReads++;
+                    return null;
+                }
+                return base.getEntity(id);
+            },
+        };
+        for (const ownerId of owners) {
+            expect(hasDanglingDefinedTarget(nullStore, ownerId)).toBe(true);
+        }
+        expect(nullReads).toBe(1);
+
+        let sourceSwapReads = 0;
+        const sourceSwapStore: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [76],
+            },
+            getEntity: id => {
+                if (id === 76) sourceSwapReads++;
+                return base.getEntity(id);
+            },
+        };
+        expect(hasDanglingDefinedTarget(sourceSwapStore, 102)).toBe(false);
+        expect(sourceSwapReads).toBe(1);
+        const bytes = sourceSwapStore.source.slice(0, sourceSwapStore.source.length).slice();
+        sourceSwapStore.source = contiguousSourceBytes(bytes);
+        expect(hasDanglingDefinedTarget(sourceSwapStore, 102)).toBe(false);
+        expect(sourceSwapReads).toBe(2);
+
+        let transientReads = 0;
+        const transientStore: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [76],
+            },
+            getEntity: id => {
+                if (id === 76) {
+                    transientReads++;
+                    if (transientReads === 1) throw new TypeError('transient retry row failure');
+                }
+                return base.getEntity(id);
+            },
+        };
+        expect(hasDanglingDefinedTarget(transientStore, 102)).toBe(true);
+        expect(hasDanglingDefinedTarget(transientStore, 102)).toBe(false);
+        expect(transientReads).toBe(2);
     });
 });
 

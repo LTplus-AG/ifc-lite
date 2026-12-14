@@ -1,0 +1,6 @@
+{
+  "IfcExtrudedAreaSolid": {
+    "minAccepted": 1,
+    "minCoveragePercent": 100
+  }
+}

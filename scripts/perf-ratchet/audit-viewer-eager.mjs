@@ -147,6 +147,11 @@ if (args.includes('--expect-lazy')) {
     '/packages/drawing-2d/src/level-markers.ts',
     '/packages/drawing-2d/src/grid-symbols.ts',
     '/packages/drawing-2d/src/drawing-pen.ts',
+    '/components/viewer/lca/LcaPanel.tsx',
+    // Shared by the panel and lca operations; only its layer id lives in the eager store.
+    '/lib/lca/impact-colours.ts',
+    '/packages/lca/datasets/kbob-2009-1-2022-v9.0.json',
+    '/packages/lca/dist/calculate.js',
   ]) {
     if (![...chunks].some(chunk => chunk.modules.some(module => module.id.endsWith(suffix)))) {
       throw new Error(`Expected lazy feature missing from output: ${suffix}`);

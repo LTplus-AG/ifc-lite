@@ -72,8 +72,10 @@ export function boundedResponse(response: Response, maxBytes: number, controller
     transform(chunk, output) {
       received += chunk.byteLength;
       if (received > maxBytes) {
-        controller.abort();
-        throw new ServiceError(413, 'artifact-limit', 'The model exceeds this deployment’s configured download limit.');
+        // The reason lets stream owners report the limit rather than a generic abort.
+        const error = new ServiceError(413, 'artifact-limit', 'The model exceeds this deployment’s configured download limit.');
+        controller.abort(error);
+        throw error;
       }
       output.enqueue(chunk);
     },

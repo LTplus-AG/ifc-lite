@@ -82,6 +82,7 @@ const CHUNK_LABEL_KEYS = {
   'Render panel': 'ribbon.view.render',
   'Presentation panel': 'viewerShell.chunkLabel.presentationPanel',
   'InfluxDB 2': 'influx.title',
+  'LCA panel': 'lcaPanel.title',
   'Layers panel': 'viewerShell.chunkLabel.layersPanel',
   'MCP page': 'viewerShell.chunkLabel.mcpPage',
   'MCP playground': 'viewerShell.chunkLabel.mcpPlayground',

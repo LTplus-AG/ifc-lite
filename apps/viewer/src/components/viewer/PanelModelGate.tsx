@@ -61,6 +61,7 @@ const TAKEOVER_LINES: Partial<Record<WorkspacePanelId, TranslationKey>> = {
   cost: 'panelNoModel.line.cost',
   placement: 'panelNoModel.line.placement',
   loadReport: 'panelNoModel.line.loadReport',
+  lca: 'panelNoModel.line.lca',
 };
 
 /** What already works without a model, and what waits for one. */

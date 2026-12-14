@@ -154,8 +154,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
     ...(staging ? await listQueueRefs(client, api, staging) : []),
   ];
+  const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
-  const switches = await readSwitches(client, api, policy);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
   const compare = workflowComparisonBudget(client, api);

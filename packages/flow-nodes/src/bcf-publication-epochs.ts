@@ -18,14 +18,15 @@ export function epochOf(checkId: string): number {
 function marker(value: unknown, attempt: StoredBcfAttempt, epoch: number): BcfCheckEpoch {
   if (!record(value) || value.version !== 1 || value.id !== attempt.id || value.digest !== attempt.digest || value.epoch !== epoch
     || Object.keys(value).some(k => !['version', 'id', 'digest', 'epoch', 'previous'].includes(k))) refuse('invalid recovery epoch');
+  let previous: StoredBcfCheck | undefined;
   if (epoch === 1) {
     if (value.previous !== undefined) refuse('first epoch cannot have preceding proof');
   } else {
     const checkId = String((epoch - 1) * MAX_CHECKS);
-    const previous = decodeCheck(value.previous, attempt, `${attempt.id}.checked-${checkId}.json`);
+    previous = decodeCheck(value.previous, attempt, `${attempt.id}.checked-${checkId}.json`);
     if (previous.checkId !== checkId || previous.settlement) refuse('invalid preceding epoch proof');
   }
-  return value as unknown as BcfCheckEpoch;
+  return { version: 1, id: attempt.id, digest: attempt.digest, epoch, ...(previous !== undefined ? { previous } : {}) };
 }
 
 /** Contiguous immutable markers permit bounded lookup; archived epoch bodies are never walked. */

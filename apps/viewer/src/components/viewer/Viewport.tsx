@@ -609,6 +609,12 @@ export function Viewport({
   });
   const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
 
+  const retirePrewarm = useEffectEvent(() => {
+    if (!prewarming || !onRendererHealthChange) return false;
+    onRendererHealthChange('prewarm-failed');
+    return true;
+  });
+
   // ===== Renderer initialization =====
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1094,16 +1100,13 @@ export function Viewport({
         applyViewpoint,
       });
 
-      // Device loss (#2229) and persistent render degradation (#2417). The
-      // renderer contains both on its own — every later frame and pick becomes
-      // a quiet no-op — so without a subscriber they reach the user as a viewer
-      // that silently stopped, and reach us not at all. This is the subscriber:
-      // one toast, one tagged capture, per failure.
+      // Without this subscriber, device loss (#2229) and render degradation
+      // (#2417) leave a viewer that silently stopped drawing.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (aborted) return;
         reportRendererReady();
         setGpuRecoveryEpoch((epoch) => epoch + 1);
-      }, () => aborted ? undefined : captureRendererFailure());
+      }, () => aborted ? undefined : captureRendererFailure(), () => !aborted && retirePrewarm());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {

@@ -235,31 +235,22 @@ export function* stepDeclarations(
     let hasArgs = false;
     if (match) {
       const rawType = match[3];
-      if (rawType.length > 0) {
-        if (scanStepKeywordEnd(rawType, 0) < 0) {
-          match = null;
-        } else {
-          typeUpper = rawType.toUpperCase();
-          hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
-          if (!hasArgs) {
-            const extended = extendRawRecordHead(text, rawType, attrStart, trivia);
-            if (extended) {
-              ({ typeUpper, attrStart } = extended);
-              i = attrStart;
-              hasArgs = true;
-            }
-          }
-        }
-      } else if (text.charCodeAt(attrStart) === 0x28 /* ( */) {
-        hasArgs = true;
-      } else if (text.charCodeAt(attrStart) === 0x21 /* ! */ && scanStepKeywordEnd(text, attrStart) < 0) {
+      // A head whose keyword is not a valid STEP keyword (digit or underscore lead, bare `!`) is unmatched.
+      const badKeyword = rawType.length > 0
+        ? scanStepKeywordEnd(rawType, 0) < 0
+        : text.charCodeAt(attrStart) === 0x21 /* ! */ && scanStepKeywordEnd(text, attrStart) < 0;
+      if (badKeyword) {
         match = null;
       } else {
-        const extended = extendRawRecordHead(text, '', attrStart, trivia);
-        if (extended) {
-          ({ typeUpper, attrStart } = extended);
-          i = attrStart;
-          hasArgs = true;
+        typeUpper = rawType.toUpperCase();
+        hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
+        if (!hasArgs) {
+          const extended = extendRawRecordHead(text, rawType, attrStart, trivia);
+          if (extended) {
+            ({ typeUpper, attrStart } = extended);
+            i = attrStart;
+            hasArgs = true;
+          }
         }
       }
     }

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/mesh/subdivision.rs b/rust/geometry/src/mesh/subdivision.rs
+--- a/rust/geometry/src/mesh/subdivision.rs
++++ b/rust/geometry/src/mesh/subdivision.rs
+@@ -41,5 +41,5 @@
+         let mut mid_of: rustc_hash::FxHashMap<(u32, u32), u32> = rustc_hash::FxHashMap::default();
+         let mut midpoint = |a: u32, b: u32, positions: &mut Vec<f32>, normals: &mut Vec<f32>| -> u32 {
+-            let key = (a, b);
++            let key = if a < b { (a, b) } else { (b, a) };
+             if let Some(&m) = mid_of.get(&key) {
+                 return m;

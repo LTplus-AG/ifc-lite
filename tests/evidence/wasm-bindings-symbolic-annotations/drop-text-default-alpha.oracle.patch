@@ -1,0 +1,11 @@
+--- a/rust/wasm-bindings/src/zero_copy/symbolic_annotations.rs
++++ b/rust/wasm-bindings/src/zero_copy/symbolic_annotations.rs
+@@ -108,7 +108,7 @@ impl SymbolicText {
+         Self::new_styled(
+             express_id, ifc_type, x, y, dir_x, dir_y,
+             height, content, alignment, world_y,
+-            [0.05, 0.05, 0.05, 0.0], // default near-black text color
++            [0.05, 0.05, 0.05, 1.0], // default near-black text color
+             0.0,                       // 0 → renderer global default target_px
+             rep_identifier,
+         )

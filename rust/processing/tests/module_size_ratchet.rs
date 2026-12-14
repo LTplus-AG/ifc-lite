@@ -59,7 +59,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
     ("rust/export", 10001806295860525734),
     ("rust/geometry", 5513856762598818892),
-    ("rust/wasm-bindings", 2938203718511825757),
+    ("rust/wasm-bindings", 17920864653037956004),
 ];
 
 /// Lower bound on how many non-exempt `.rs` files the walk must reach before

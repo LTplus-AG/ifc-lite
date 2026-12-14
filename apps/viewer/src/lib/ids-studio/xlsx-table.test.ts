@@ -283,10 +283,21 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const asDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [unzipSync(odd)['xl/worksheets/sheet1.xml'], { attrs: 0x10 }] });
     assert.equal((await xlsxTable(asDir.slice().buffer, 'dir')).headers[0], 'x');
     assert.equal(await first(asDir), 'x');
+    const slashDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak/': new Uint8Array(0), 'xl/./': new Uint8Array(0) });
+    assert.equal((await xlsxTable(slashDir.slice().buffer, 'slash')).headers[0], 'x');
+    // A Unix directory mode on a file: JSZip fails to load it, and so is it refused.
+    const unixDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [new Uint8Array(1), { os: 3, attrs: 0x41ed0000 }] });
+    await assert.rejects(xlsxTable(unixDir.slice().buffer, 'unix'), /not a zip it can read/);
+    await assert.rejects(first(unixDir));
+    // A BOM before a name is part of it, for JSZip as for the table: that copy of the relationships is not read.
+    const bom = zipSync({ ...unzipSync(odd), '\ufeffxl/_rels/workbook.xml.rels': unzipSync(held)['xl/_rels/workbook.xml.rels'] });
+    assert.equal((await xlsxTable(bom.slice().buffer, 'bom')).headers[0], await first(bom));
     const renames: Zippable[] = [
       { 'xl/worksheets/./sheet9.xml': new Uint8Array(1) },
       { 'xl//y.xml': new Uint8Array(1) },
       { 'xl/x.xml': [new Uint8Array(1), { extra: { 0x7075: new Uint8Array(5) } }] },
+      // Two names for one part: JSZip reads them as one, the later winning.
+      { 'xl/./workbook.xml': unzipSync(odd)['xl/workbook.xml'] },
     ];
     for (const renamed of renames) {
       const bytes = zipSync({ ...unzipSync(odd), ...renamed });

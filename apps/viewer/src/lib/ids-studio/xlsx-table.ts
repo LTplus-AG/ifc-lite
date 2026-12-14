@@ -82,7 +82,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const raw = new Map<string, Uint8Array>();
   const names = new Set<string>();
-  const decoder = new TextDecoder();
+  // Names read as JSZip reads valid UTF-8, a leading BOM kept; one that is not valid UTF-8 is refused.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let total = 0;
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
@@ -95,12 +96,21 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const next = at + 46 + nameLength + u16(bytes, at + 30) + u16(bytes, at + 32);
     // A record runs past the directory.
     if (next > dirEnd) throw broken();
-    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
-    // exceljs reads no directory (JSZip's test: the DOS directory bit, or a trailing `/`).
-    const dir = u32(bytes, at + 38) & 0x10 || name.endsWith('/');
-    // JSZip renames a part whose name has a `.`, `..` or empty segment, or that carries a Unicode path (0x7075);
-    // the table would read it by another name than exceljs does, so it is refused.
-    if (/\/\/|(^|\/)\.\.?(\/|$)/.test(name) || unicodePath(bytes, at + 46 + nameLength, u16(bytes, at + 30))) {
+    let name: string;
+    try {
+      name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    } catch (cause) {
+      throw broken(cause);
+    }
+    // exceljs reads no directory (JSZip's test: the DOS directory bit, or a trailing `/`). JSZip also makes a
+    // directory of an entry with a Unix directory mode, and then fails to load unless the name ends in `/`.
+    const attrs = u32(bytes, at + 38);
+    const dir = attrs & 0x10 || name.endsWith('/');
+    if (!dir && bytes[at + 5] === 3 && (attrs >>> 16) & 0x4000) throw broken();
+    // JSZip renames a part whose name has a `.`, `..` or empty segment, and may take a Unicode path field (0x7075)
+    // for its name; the table would read it by another name than exceljs does, so it is refused (any 0x7075 field,
+    // whether JSZip would take it or not).
+    if (!dir && (/\/\/|(^|\/)\.\.?(\/|$)/.test(name) || unicodePath(bytes, at + 46 + nameLength, u16(bytes, at + 30)))) {
       throw new Error(`the xlsx file names a part "${name.slice(0, 40)}" in a way it does not read`);
     }
     at = next;

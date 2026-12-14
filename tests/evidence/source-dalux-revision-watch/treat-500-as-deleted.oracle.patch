@@ -1,0 +1,11 @@
+--- a/packages/source-dalux/src/revision-watch.ts
++++ b/packages/source-dalux/src/revision-watch.ts
+@@ -63,7 +63,7 @@
+       // not-found says that: a 500, a timeout, an aborted relay or a
+       // pagination error say nothing at all about whether the files still
+       // exist, so those refs are simply skipped this poll.
+-      const gone = err instanceof DaluxHttpError;
++      const gone = err instanceof DaluxHttpError && err.status === 404;
+       ctx.log.warn(
+         gone
+           ? 'Dalux: file area not found during watchRevisions, reporting its refs as deleted'

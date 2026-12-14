@@ -55,7 +55,8 @@ export function createCloudHandler(config: CloudConfig): { ready: Promise<void>;
       }
       if (action === 'cancel-signin') {
         if (session) sessions.cancel(session); else if (pending) sessions.cancelPending(pending);
-        return json({ ok: true }, 200, !session ? { 'Set-Cookie': sessions.cookie(vendor) } : undefined);
+        // An anonymous viewer keeps its CSRF token, so it can start sign-in again without refetching /session.
+        return json({ ok: true }, 200, !session ? { 'Set-Cookie': sessions.bootstrapCookie(vendor, expectedCsrf) } : undefined);
       }
       if (action === 'signout') { if (session) sessions.discard(session); else if (pending) sessions.cancelPending(pending); return json({ ok: true }, 200, { 'Set-Cookie': sessions.cookie(vendor) }); }
       if (!['request', 'prepare-download', 'download-status', 'cancel-download', 'download'].includes(action ?? '')) throw new CloudError(405, 'method-not-allowed', 'Method not allowed.');

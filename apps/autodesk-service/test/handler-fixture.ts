@@ -51,7 +51,10 @@ export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
 }
 /** A handler whose Autodesk token exchanges wait until the test calls `release()`. */
 export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'> = {}) {
-  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  // `release()` lets held and later exchanges through; `hold()` makes exchanges started after it wait again.
+  let open!: () => void; let gate!: Promise<void>;
+  const hold = () => { gate = new Promise<void>(resolve => { open = resolve; }); }; hold();
+  const release = () => open();
   const counts = { token: 0, userinfo: 0 }; const waiters: { n: number; resolve: () => void }[] = [];
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async input => {
     if (String(input).endsWith('/token')) {
@@ -64,7 +67,7 @@ export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'>
   const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
   /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
   const beforeExchange = (n: number, callback: Request) => Promise.race([handler(callback).then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
-  return { handler, counts, release, exchanges, beforeExchange, pendingSignIn: () => pendingSignIn(handler) };
+  return { handler, counts, hold, release, exchanges, beforeExchange, pendingSignIn: () => pendingSignIn(handler) };
 }
 /** The redirect's query parameters and whether it set a live session cookie. */
 export function redirect(response: Response) {

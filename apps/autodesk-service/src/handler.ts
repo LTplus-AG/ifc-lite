@@ -83,7 +83,8 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/cancel-signin') {
         if (session) sessions.cancelSignIn(session); else if (pending) sessions.cancelPending(pending);
-        const response = json({ cancelled: true }); if (!session) response.headers.set('Set-Cookie', sessions.cookie()); return response;
+        // An anonymous viewer keeps its CSRF token, so it can start sign-in again without refetching /session.
+        const response = json({ cancelled: true }); if (!session) response.headers.set('Set-Cookie', sessions.bootstrapCookie(bootstrap ?? pending!.csrf)); return response;
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/signout') {
         if (session) sessions.discard(session); else if (pending) sessions.cancelPending(pending);

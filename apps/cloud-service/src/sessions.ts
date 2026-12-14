@@ -220,7 +220,8 @@ export class CloudSessions {
     // Refuse before consuming, so a busy or full service leaves the sign-in usable for a retry. Nothing
     // awaits between this check and grant()'s tryAcquire, so the slot cannot be taken in between.
     if (!this.operations.canAcquire(unsignedPrincipal)) throw new RetryableSignIn(503, 'busy', 'Cloud service is busy. Try again.');
-    if (this.entries.size >= (this.config.maxSessions ?? 1000)) throw new RetryableSignIn(503, 'capacity', 'Cloud connections are at capacity.');
+    // Each exchange in flight will need a stored session, so both count against maxSessions.
+    if (this.entries.size + this.exchanging.size >= (this.config.maxSessions ?? 1000)) throw new RetryableSignIn(503, 'capacity', 'Cloud connections are at capacity.');
     if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
     const session = this.makeSession(transaction.vendor);
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expires: transaction.expires };

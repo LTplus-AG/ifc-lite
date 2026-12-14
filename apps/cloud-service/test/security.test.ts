@@ -11,12 +11,15 @@ const origin = 'https://viewer.example';
 const config: CloudConfig = { origin, apps: { dropbox: { clientId: 'dropbox-app', clientSecret: 'private-secret' }, msgraph: { clientId: 'microsoft-app', clientSecret: 'private-secret' } } };
 /** A Dropbox handler whose token exchanges wait until the test calls `release()` or the exchange is aborted. */
 function gatedCloud(extra: Partial<CloudConfig> = {}) {
-  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  // `release()` lets held and later exchanges through; `hold()` makes exchanges started after it wait again.
+  let open!: () => void; let gate!: Promise<void>;
+  const hold = () => { gate = new Promise<void>(resolve => { open = resolve; }); }; hold();
+  const release = () => open();
   const counts = { token: 0, identity: 0 }; const signals: (AbortSignal | undefined)[] = []; const waiters: { n: number; resolve: () => void }[] = [];
   const app = createCloudHandler({ ...config, ...extra, fetch: async (input, init) => {
     if (!String(input).endsWith('/oauth2/token')) { counts.identity++; return Response.json({ account_id: 'fixture-user' }); }
     counts.token++; signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
-    await new Promise<void>((resolve, reject) => { void gate.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
+    await new Promise<void>((resolve, reject) => { const held = gate; void held.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
     return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
   } });
   const handle = (path: string, init?: RequestInit) => app.handle(new Request(`${origin}/api/cloud/dropbox/${path}`, init));
@@ -35,7 +38,7 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
   };
   /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
   const beforeExchange = (n: number, callback: Promise<Response>) => Promise.race([callback.then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
-  return { app, handle, counts, signals, release, exchanges, beforeExchange, authorize, pendingSignIn };
+  return { app, handle, counts, signals, hold, release, exchanges, beforeExchange, authorize, pendingSignIn };
 }
 /** The redirect's query parameters and whether it set a live session cookie. */
 function redirect(response: Response) {
@@ -165,6 +168,29 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(refused).toMatchObject({ connected: null, error: 'access_denied', session: false });
       expect(typeof refused === 'string' ? '' : refused.cookie).toContain('=oauth.');
       expect(h.counts.token).toBe(1);
+    } finally { await h.app.close(); }
+  });
+  it('counts exchanges in flight and stored sessions together against maxSessions (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 2 }); h.release();
+    try {
+      expect(redirect(await (await h.pendingSignIn()).callback()).connected).toBe('1');
+      h.hold(); const [held, refused] = [await h.pendingSignIn(), await h.pendingSignIn()];
+      const heldCallback = held.callback(); await h.exchanges(2);
+      const outcome = await h.beforeExchange(3, refused.callback());
+      expect(outcome).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      expect(typeof outcome === 'string' ? '' : outcome.cookie).toContain('=oauth.');
+      h.release(); expect(redirect(await heldCallback).connected).toBe('1');
+    } finally { h.release(); await h.app.close(); }
+  });
+  it('lets an anonymous viewer start sign-in again after cancelling, with the same CSRF token (#13665)', async () => {
+    const h = gatedCloud(); h.release();
+    try {
+      const signIn = await h.pendingSignIn();
+      const cancel = await h.handle('cancel-signin', { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } });
+      expect(cancel.status).toBe(200);
+      const cookie = cancel.headers.get('set-cookie')?.split(';')[0] ?? '';
+      expect((await h.handle('authorize', { method: 'POST', headers: { cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
+      expect(redirect(await signIn.callback())).toMatchObject({ connected: null, error: 'access_denied' });
     } finally { await h.app.close(); }
   });
   it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins (#13665)', async () => {

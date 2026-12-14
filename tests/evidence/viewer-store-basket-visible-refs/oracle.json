@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip collecting aggregated descendants in collectSpatialSubtreeElementsWithIfcSpace (basketVisibleSet.refs.ts) so decomposing assembly parts vanish from the storey subtree and fail 'pulls aggregated assembly parts into a storey when relationships are supplied (issue #1133)' in basketVisibleSet.test.ts.",
+  "key": "apps/viewer/src/store/basketVisibleSet.refs.ts",
+  "mutation": "tests/evidence/viewer-store-basket-visible-refs/skip-aggregated-descendants.oracle.patch",
+  "test": "apps/viewer/src/store/basketVisibleSet.test.ts"
+}

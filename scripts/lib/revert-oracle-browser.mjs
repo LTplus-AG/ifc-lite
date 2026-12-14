@@ -21,8 +21,7 @@
  * load-failure-is-not-a-RED rule the oracle applies to every runner.
  */
 
-// revert-oracle.mjs first: it is the entry of the all-skipped import cycle.
-import { hasLoadError } from './revert-oracle.mjs';
+import { hasLoadError } from './revert-oracle-runner-output.mjs';
 import { classifyExecuted } from './revert-oracle-all-skipped.mjs';
 import { processResultGap } from './revert-oracle-process-result.mjs';
 

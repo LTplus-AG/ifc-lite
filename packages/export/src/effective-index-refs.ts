@@ -1,0 +1,121 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Authored and source-backed reference resolution helpers for {@link EffectiveEntityIndex}.
+ */
+
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
+import type { CompleteEntityIndex } from './entity-iteration.js';
+
+/** Shared by `sourceOnly` and `OverlayIndex.hasSourceMutation` —
+ *  see `EffectiveEntityIndex.hasSourceMutation` for why this needs to stay
+ *  a cheap map-lookup-only check with no decode or parse. */
+export function hasQueuedSourceMutation(view: MutablePropertyView, id: number): boolean {
+  const positional = typeof view.getPositionalMutationsForEntity === 'function'
+    ? view.getPositionalMutationsForEntity(id)
+    : null;
+  if (positional && positional.size > 0) return true;
+  const attributeMutations = typeof view.getAttributeMutationsForEntity === 'function'
+    ? view.getAttributeMutationsForEntity(id)
+    : [];
+  return attributeMutations.length > 0;
+}
+
+/**
+ * Every express id an AUTHORED attribute value references, recursing into lists.
+ *
+ * `'#42'` is the documented `StoreEditor.addEntity` form for a reference; a
+ * value that merely contains one ('detail #999') is text, and a bare number is a
+ * measure, not an id. That is the same distinction the byte scanner makes for
+ * source records, and the reason this cannot be shared with the source path:
+ * there a reference IS a number, because the parser already resolved it.
+ */
+export function authoredEntityRefs(value: IfcAttributeValue | string | undefined): number[] {
+  if (Array.isArray(value)) return value.flatMap((item) => authoredEntityRefs(item));
+  if (typeof value !== 'string') return [];
+  const trimmed = value.trim();
+  if (trimmed.length < 2 || trimmed[0] !== '#') return [];
+  const digits = trimmed.slice(1);
+  const id = Number.parseInt(digits, 10);
+  return Number.isInteger(id) && id > 0 && String(id) === digits ? [id] : [];
+}
+
+/** One authored attribute's contribution to `refGroupsOf`'s grouped shape: a
+ *  bare id for a single-valued attribute, an array (even an empty one, once
+ *  it's known to be list-valued) for a SET/LIST, or `undefined` when the
+ *  value carries no reference at all — matching `relationshipRefsSurviveExclusion`'s
+ *  own "no group == does not participate" reading. */
+function groupFromAttributeValue(value: IfcAttributeValue | string | undefined): number | readonly number[] | undefined {
+  const ids = authoredEntityRefs(value);
+  if (ids.length === 0) return undefined;
+  return Array.isArray(value) || ids.length > 1 ? ids : ids[0];
+}
+
+/** {@link groupFromAttributeValue}, applied over a whole authored attribute
+ *  list — the shared tail of `refGroupsOf`'s overlay-created branch. */
+export function groupsFromAttributeValues(
+  values: ReadonlyArray<IfcAttributeValue | string | undefined>,
+): Array<number | readonly number[]> {
+  const groups: Array<number | readonly number[]> = [];
+  for (const value of values) {
+    const group = groupFromAttributeValue(value);
+    if (group !== undefined) groups.push(group);
+  }
+  return groups;
+}
+
+/**
+ * `refGroupsOf` for a SOURCE-backed id (one with no `NewEntity` creation
+ * payload) — shared by `OverlayIndex.refGroupsOf`'s source-backed branch and
+ * `sourceOnly`'s wiring, since neither has a parsed attribute list of its
+ * own to start from: `sourceGroups`, already parsed from the raw STEP line
+ * by the caller (`reference-collector.ts`), is the only starting point
+ * either has. Splices in a queued positional or named-attribute mutation at
+ * the position it names, same precedence as the overlay-created branch: a
+ * `getAttributeMutationsForEntity` override (resolved to a slot via
+ * {@link getAttributeNamesAcrossSchemas}, cross-schema for the identical
+ * reason `applyAttributeMutations` in `step-attribute-mutations.ts` is) wins, else a
+ * `getPositionalMutationsForEntity` override at that index, else the raw
+ * text's own group stands.
+ *
+ * Returns undefined — not `sourceGroups` verbatim — when `id` has no
+ * mutation at all (the overwhelmingly common case for an `IFCREL*` entity),
+ * so a caller with no override to apply keeps using its own
+ * already-computed answer instead of paying for a copy that changes nothing.
+ */
+export function sourceBackedRefGroups(
+  view: MutablePropertyView,
+  base: CompleteEntityIndex,
+  retypes: ReadonlyMap<number, { newType: string }>,
+  id: number,
+  sourceGroups: ReadonlyArray<number | readonly number[] | undefined> | undefined,
+): ReadonlyArray<number | readonly number[]> | undefined {
+  if (!sourceGroups) return undefined;
+  const positional = typeof view.getPositionalMutationsForEntity === 'function'
+    ? view.getPositionalMutationsForEntity(id)
+    : null;
+  const attributeMutations = typeof view.getAttributeMutationsForEntity === 'function'
+    ? view.getAttributeMutationsForEntity(id)
+    : [];
+  if ((!positional || positional.size === 0) && attributeMutations.length === 0) return undefined;
+
+  const record = base.get(id);
+  const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
+  if (positional) {
+    for (const [index, value] of positional) effective[index] = groupFromAttributeValue(value);
+  }
+  if (attributeMutations.length > 0 && record) {
+    const effectiveType = retypes.get(id)?.newType ?? record.type;
+    const names = getAttributeNamesAcrossSchemas(effectiveType);
+    for (const { name, value } of attributeMutations) {
+      const index = names.indexOf(name);
+      if (index >= 0) effective[index] = groupFromAttributeValue(value);
+    }
+  }
+  const out: Array<number | readonly number[]> = [];
+  for (const group of effective) if (group !== undefined) out.push(group);
+  return out;
+}

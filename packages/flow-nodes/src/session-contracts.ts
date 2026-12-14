@@ -63,31 +63,52 @@ export interface SessionAutomationHost {
 export const AUTOMATION_FEATURES = ['sessionModels', 'modelTags', 'validationChecks',
   'comparisonChecks', 'comparisonReports', 'reportDocuments', 'pdfArtifacts'] as const;
 
+const isTagOperator = (v: unknown): v is FilenameTagRule['operator'] =>
+  v === 'equals' || v === 'contains' || v === 'startsWith' || v === 'endsWith' || v === 'glob';
+const isStringRecord = (v: unknown): v is Readonly<Record<string, string>> =>
+  isRecord(v) && Object.values(v).every(nonempty);
+
 export function parseTagRules(value: unknown): readonly FilenameTagRule[] {
   if (!Array.isArray(value) || value.length > 100) throw new Error('Tag rules must be an array of at most 100 entries');
-  return value.map((r: unknown) => {
-    if (!isRecord(r) || typeof r.operator !== 'string' || !['equals', 'contains', 'startsWith', 'endsWith', 'glob'].includes(r.operator)
+  return value.map((r: unknown): FilenameTagRule => {
+    if (!isRecord(r) || !isTagOperator(r.operator)
       || !nonempty(r.pattern) || r.pattern.length > 1000 || !Array.isArray(r.tags)
       || r.tags.length === 0 || !r.tags.every(nonempty)
       || (r.caseSensitive !== undefined && typeof r.caseSensitive !== 'boolean')) throw new Error('Invalid filename tag rule');
-    return r as unknown as FilenameTagRule;
+    return {
+      operator: r.operator,
+      pattern: r.pattern,
+      ...(r.caseSensitive !== undefined ? { caseSensitive: r.caseSensitive } : {}),
+      tags: r.tags,
+    };
   });
 }
 
 export function parseCheckJobs(value: unknown): readonly CheckJob[] {
   if (!Array.isArray(value) || value.length > 100) throw new Error('Checks must be an array of at most 100 jobs');
   const ids = new Set<string>();
-  return value.map((j: unknown) => {
+  return value.map((j: unknown): CheckJob => {
     if (!isRecord(j) || !nonempty(j.id) || ids.has(j.id) || typeof j.enabled !== 'boolean'
       || !isRecord(j.source)) throw new Error('Each check needs a unique ID, enabled flag and source');
     const s = j.source;
-    if (!(s.kind === 'embedded' && 'value' in s) && !(s.kind === 'slot' && nonempty(s.slotId))) throw new Error(`Invalid source for ${j.id}`);
-    if (s.kind === 'embedded' && s.name !== undefined && !nonempty(s.name)) throw new Error(`Invalid name for ${j.id}`);
+    const isEmbedded = s.kind === 'embedded' && 'value' in s;
+    const isSlot = s.kind === 'slot' && nonempty(s.slotId);
+    if (!isEmbedded && !isSlot) throw new Error(`Invalid source for ${j.id}`);
+    if (isEmbedded && s.name !== undefined && !nonempty(s.name)) throw new Error(`Invalid name for ${j.id}`);
     if (s.filename !== undefined && !nonempty(s.filename)) throw new Error(`Invalid filename for ${j.id}`);
     if (j.targets !== undefined && (!Array.isArray(j.targets) || !j.targets.every(isModelSelector))) throw new Error(`Invalid targets for ${j.id}`);
-    if (j.tagBindings !== undefined && (!isRecord(j.tagBindings) || !Object.values(j.tagBindings).every(nonempty))) throw new Error(`Invalid tag bindings for ${j.id}`);
+    if (j.tagBindings !== undefined && !isStringRecord(j.tagBindings)) throw new Error(`Invalid tag bindings for ${j.id}`);
     ids.add(j.id);
-    return j as unknown as CheckJob;
+    const source: ResourceSource = isSlot
+      ? { kind: 'slot', slotId: s.slotId as string, ...(nonempty(s.filename) ? { filename: s.filename } : {}) }
+      : { kind: 'embedded', value: s.value, ...(nonempty(s.name) ? { name: s.name } : {}) };
+    return {
+      id: j.id,
+      enabled: j.enabled,
+      source,
+      ...(j.targets !== undefined ? { targets: j.targets } : {}),
+      ...(j.tagBindings !== undefined ? { tagBindings: j.tagBindings } : {}),
+    };
   });
 }
 

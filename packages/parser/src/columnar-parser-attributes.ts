@@ -13,6 +13,7 @@ import type { EntityRef } from './types.js';
 import { decodeIfcString } from '@ifc-lite/encoding';
 import { isIndexableExpressId } from './express-id.js';
 import { opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
+import { findArgumentListOpen } from './step-record-boundary.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
 
@@ -42,12 +43,9 @@ export function findQuotedAttrRange(
     attrIndex: number,
 ): [number, number] | null {
     const end = entityStart + entityLen;
-    let pos = entityStart;
-
-    // Skip to opening paren '(' after TYPE name
-    while (pos < end && buffer[pos] !== 0x28 /* ( */) pos++;
-    if (pos >= end) return null;
-    pos++; // skip '('
+    const open = findArgumentListOpen(buffer, entityStart, end);
+    if (open < 0) return null;
+    let pos = open + 1;
 
     // Skip commas to reach the target attribute. A string literal is skipped
     // whole by step-lexing's `skipStringLiteral`, the one rule for where a
@@ -121,11 +119,9 @@ export function hasAttrValueAt(
     attrIndex: number,
 ): boolean {
     const end = entityStart + entityLen;
-    let pos = entityStart;
-    while (pos < end && buffer[pos] !== 0x28 /* ( */) pos++;
-    if (pos >= end) return false;
-    pos++; // skip '('
-    pos = skipCommas(buffer, pos, end, attrIndex);
+    const open = findArgumentListOpen(buffer, entityStart, end);
+    if (open < 0) return false;
+    let pos = skipCommas(buffer, open + 1, end, attrIndex);
     const trivia = skipTrivia(buffer, pos, end);
     pos = trivia.next;
     if (trivia.stop || pos >= end) return false;
@@ -288,9 +284,10 @@ export async function batchExtractGlobalIdAndName(
     // `null` ($) vs `[start, start]` ('') both concatenate to zero bytes
     // below, so capture the distinction here before it's lost (#4930).
     const nameFound: boolean[] = [];
-    // `findQuotedAttrRange` has no `/* … */` trivia skip (pre-existing, both
-    // attrs), so a comment before GlobalId/Name is a false miss here — flag
-    // it for the slow-path re-parse below rather than trusting `null`.
+    // `findQuotedAttrRange` skips a `/* … */` comment in the record head but
+    // not one between attributes, so a comment before GlobalId/Name is a false
+    // miss here — flag it for the slow-path re-parse below rather than
+    // trusting `null`.
     const commentSuspect: boolean[] = [];
     const validIndices: number[] = []; // indices into refs for entities with valid ranges
 

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return false from shouldSkipEntity in schema-converter-record.ts so IFC4X3 alignment types stop converting to IFCPROXY and fail schema-converter.test.ts (#13382).",
+  "key": "packages/export/src/schema-converter-record.ts",
+  "mutation": "tests/evidence/export-schema-converter-record/skip-alignment-proxy.oracle.patch",
+  "test": "packages/export/src/schema-converter.test.ts"
+}

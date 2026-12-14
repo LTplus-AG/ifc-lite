@@ -32,7 +32,7 @@ import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { DESTRUCTIVE, READ_ONLY } from './annotations.js';
 
-export const modelInfo: Tool = {
+const modelInfo: Tool = {
   name: 'model_info', title: 'Model info', annotations: READ_ONLY,
   description: 'Return schema, entity counts, file metadata, georeferencing, and units for the active (or named) model.',
   scope: 'read',
@@ -83,7 +83,7 @@ export const modelInfo: Tool = {
   },
 };
 
-export const modelList: Tool = {
+const modelList: Tool = {
   name: 'model_list', title: 'List loaded models', annotations: READ_ONLY,
   description: 'List all currently loaded models with metadata.',
   scope: 'read',
@@ -238,7 +238,7 @@ function assertMayDiscard(id: string, ctx: ToolContext, scope: AuthScope): void 
   }
 }
 
-export const modelUnload: Tool = {
+const modelUnload: Tool = {
   name: 'model_unload', title: 'Unload model', annotations: DESTRUCTIVE,
   description: 'Drop a model from session memory. Unsaved edits to it are lost.',
   // `read` for the same reason as `model_load`: it frees session memory and
@@ -303,7 +303,7 @@ function inheritanceChainRootToLeaf(type: string): string[] {
   return chain[0].toUpperCase() === type.toUpperCase() ? [...chain].reverse() : chain;
 }
 
-export const schemaDescribe: Tool = {
+const schemaDescribe: Tool = {
   name: 'schema_describe', title: 'Describe IFC entity type', annotations: READ_ONLY,
   description: 'Describe an IFC entity type: attributes, parents, inheritance chain. Useful for an agent to know the legal shape before mutating. '
     + 'Classes outside the IFC4_ADD2_TC1 codegen pin (IFC2X3-only and IFC4X3-only ones) are answered from the bundled schema union, '

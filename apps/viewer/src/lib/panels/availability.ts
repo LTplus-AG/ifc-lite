@@ -42,6 +42,7 @@ export const PANEL_FEATURE: Readonly<Record<Exclude<WorkspacePanelId, 'hierarchy
   charts: 'data.charts',
   gantt: 'data.schedule',
   cost: 'data.cost',
+  lca: 'data.lca',
   zones: 'data.zones',
   document: 'data.documents',
   semantic: 'data.linked-records',

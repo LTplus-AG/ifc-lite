@@ -46,7 +46,7 @@
  * the test body runs, and vitest prints an ordinary `Failed Tests` banner
  * carrying `TypeError: <name> is not a function`. Structurally it is
  * indistinguishable from a real RED, so that text is read as a load failure
- * too — see `LOAD_ERROR_PATTERNS` in `lib/revert-oracle.mjs`.
+ * too — see `LOAD_ERROR_PATTERNS` in `lib/revert-oracle-runner-output.mjs`.
  *
  * CI runs it only in a throwaway, read-only checkout with a hard timeout. An
  * capability gaps, UNOBSERVED, and broken baselines all block, through

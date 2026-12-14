@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Vite binds a removed named export to undefined, so the test body runs and fails with `TypeError: x is not a function`, which looks like an honest assertion failure. The load-error patterns must catch that text, or a revert that only deleted an export scores OBSERVED when nothing was tested.",
+  "key": "scripts/lib/revert-oracle-runner-output.mjs",
+  "mutation": "tests/evidence/cleanup-p04-revert-oracle-runner-output/vite-dead-binding-is-load-failure.oracle.patch",
+  "test": "scripts/lib/revert-oracle.test.mjs"
+}

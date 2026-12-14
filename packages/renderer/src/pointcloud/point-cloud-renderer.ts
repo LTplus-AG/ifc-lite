@@ -35,100 +35,28 @@ import { removeKeyedChunks } from './point-cloud-keyed-chunks.js';
 import { buildPickNodeSources, resolvePickedAsset } from './point-cloud-pick-sources.js';
 import { buildRayQuerySources } from './point-cloud-ray-transform.js';
 import {
-  normalizeClassMask,
   resolveSectionPlaneUniform,
   writePointCloudUniforms,
-  type PointColorMode,
-  type PointSizeMode,
 } from './point-cloud-uniforms.js';
-import type { RelativeToEyeFrame } from '../relative-to-eye.js';
-import type { ClipBox, ExtraClipPlane } from '../types.js';
+import {
+  applyPointCloudRenderOptions,
+  clonePointCloudRenderOptions,
+  createDefaultPointCloudRenderOptions,
+  type PointCloudAssetHandle,
+  type PointCloudDrawState,
+  type PointCloudRenderOptions,
+  type ResolvedPointCloudRenderOptions,
+} from './point-cloud-options.js';
 
-export interface ResolvedSectionPlane {
-  normal: [number, number, number];
-  distance: number;
-  enabled: boolean;
-  flipped?: boolean;
-}
-
-export type { PointColorMode, PointSizeMode };
-
-/**
- * How to size a splat on screen.
- *   - `fixed-px`        every splat is `pointSize` pixels wide
- *   - `adaptive-world`  splat covers `worldRadius` metres in source space,
- *                       projected each frame (closer → bigger)
- *   - `attenuated`      adaptive but clamped between 1 px and `pointSize`
- *                       so splats stay visible at the far plane and don't
- *                       blow up to half the screen when you nose into the
- *                       cloud — usually the best default for nav.
- */
-
-export interface PointCloudDrawState extends PointCloudEntityFilter {
-  /** column-major view-projection matrix (16 floats) */
-  viewProj: Float32Array;
-  /** Shared RTE camera frame; point paths may not derive another rebase. */
-  relativeToEyeFrame: RelativeToEyeFrame;
-  /** Section plane resolved by the main render path. */
-  sectionPlane?: ResolvedSectionPlane | null;
-  /** Main mesh crop box, packed in the same RTE camera frame. */
-  clipBox?: ClipBox | null;
-  extraPlanes?: readonly ExtraClipPlane[] | null; // beyond sectionPlane (#7545), world-space
-  /** Viewport pixels for splat shader clip-space offsets. */
-  viewport?: { width: number; height: number };
-}
-
-export interface PointCloudRenderOptions {
-  /** How to color points each frame. Defaults to 'rgb'. */
-  colorMode?: PointColorMode;
-  /** RGBA in 0..1, used when colorMode === 'fixed'. */
-  fixedColor?: [number, number, number, number];
-  /** Splat size in pixels (mode='fixed-px'/'attenuated') or maximum size cap. */
-  pointSize?: number;
-  /** Splat sizing strategy. Defaults to `attenuated`. */
-  sizeMode?: PointSizeMode;
-  /** World-space splat radius in metres for adaptive / attenuated modes.
-   *  Defaults to 0.02 m which works well for typical 5–20 mm scan spacing. */
-  worldRadius?: number;
-  /** Render splats as discs instead of squares. Defaults to true. */
-  roundShape?: boolean;
-  /**
-   * Per-LAS-class visibility bitmask covering the full 0..255 code
-   * range (#1783). Bit `i % 32` of word `i / 32` set → class `i` is
-   * visible. Pass up to 8 u32 words LSB-first (missing words default
-   * to all-visible), or a plain `number` for the legacy 32-bit form
-   * (classes 32..255 stay visible). Defaults to everything visible.
-   * Only affects points carrying classifications; meshes ignore it.
-   */
-  classMask?: number | ArrayLike<number>;
-  /**
-   * Stride-cull factor for the splat shader: 1 = render every point,
-   * 2 = every other, 4 = every fourth, etc. Used by the section-plane
-   * preview path so dragging a slider over a 100M-point scan stays
-   * responsive — UI flips this to e.g. 4 on drag start and back to 1
-   * on drag end. Default 1.
-   */
-  previewStride?: number;
-  /**
-   * BIM↔scan deviation heatmap range. `centerOffset` shifts the
-   * "white" point off zero (handy when a scan has a global offset
-   * from the model); `halfRange` is the metres mapped to ±1 on the
-   * blue→white→red ramp. Defaults to (0, 0.05) → ±5cm.
-   * Only consulted when `colorMode === 'deviation'`.
-   */
-  deviationRange?: { centerOffset: number; halfRange: number };
-}
-
-export interface PointCloudAssetHandle {
-  readonly id: number;
-}
-
-/**
- * `PointCloudRenderOptions` with every field present and `classMask`
- * normalized to the 8-word uniform layout.
- */
-export type ResolvedPointCloudRenderOptions =
-  Omit<Required<PointCloudRenderOptions>, 'classMask'> & { classMask: Uint32Array };
+export type {
+  ResolvedSectionPlane,
+  PointColorMode,
+  PointSizeMode,
+  PointCloudDrawState,
+  PointCloudRenderOptions,
+  PointCloudAssetHandle,
+  ResolvedPointCloudRenderOptions,
+} from './point-cloud-options.js';
 
 /**
  * Owner of a point cloud node — drives whether `setAssets` clears it.
@@ -152,17 +80,7 @@ export class PointCloudRenderer {
   readonly handleIds: PointCloudHandleIds;
   private uniformScratch = new Float32Array(POINT_UNIFORM_SIZE / 4);
   private uniformScratchU32 = new Uint32Array(this.uniformScratch.buffer);
-  private options: ResolvedPointCloudRenderOptions = {
-    colorMode: 'rgb',
-    fixedColor: [1, 1, 1, 1],
-    pointSize: 4,
-    sizeMode: 'attenuated',
-    worldRadius: 0.02,
-    roundShape: true,
-    classMask: normalizeClassMask(undefined),
-    previewStride: 1,
-    deviationRange: { centerOffset: 0, halfRange: 0.05 },
-  };
+  private options: ResolvedPointCloudRenderOptions = createDefaultPointCloudRenderOptions();
 
   constructor(
     device: GPUDevice,
@@ -177,34 +95,11 @@ export class PointCloudRenderer {
   }
 
   setOptions(opts: PointCloudRenderOptions): void {
-    if (opts.colorMode !== undefined) this.options.colorMode = opts.colorMode;
-    if (opts.fixedColor !== undefined) this.options.fixedColor = opts.fixedColor;
-    if (opts.pointSize !== undefined) this.options.pointSize = opts.pointSize;
-    if (opts.sizeMode !== undefined) this.options.sizeMode = opts.sizeMode;
-    if (opts.worldRadius !== undefined) this.options.worldRadius = opts.worldRadius;
-    if (opts.roundShape !== undefined) this.options.roundShape = opts.roundShape;
-    if (opts.classMask !== undefined) this.options.classMask = normalizeClassMask(opts.classMask);
-    if (opts.previewStride !== undefined) {
-      // Clamp to a sane positive integer — stride 0 would divide by
-      // zero in the shader's modulo. >256 is silly but harmless.
-      const s = Math.max(1, Math.min(256, Math.floor(opts.previewStride) || 1));
-      this.options.previewStride = s;
-    }
-    if (opts.deviationRange !== undefined) {
-      const r = opts.deviationRange;
-      this.options.deviationRange = {
-        centerOffset: Number.isFinite(r.centerOffset) ? r.centerOffset : 0,
-        // halfRange = 0 would divide by zero in the shader; clamp to
-        // a tiny positive value so dragging the slider to the floor
-        // doesn't NaN the colour.
-        halfRange: Number.isFinite(r.halfRange) && r.halfRange > 0 ? r.halfRange : 1e-6,
-      };
-    }
+    applyPointCloudRenderOptions(this.options, opts);
   }
 
   getOptions(): Readonly<ResolvedPointCloudRenderOptions> {
-    // Snapshot the mask so callers cannot mutate visibility outside setOptions.
-    return { ...this.options, classMask: this.options.classMask.slice() };
+    return clonePointCloudRenderOptions(this.options);
   }
 
   // ─── one-shot API (IFCx) ──────────────────────────────────────────────────

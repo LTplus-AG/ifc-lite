@@ -102,6 +102,13 @@ describe('markers and commands', () => {
     expect(toPrState(pr).grokCommits).toHaveLength(1);
   });
 
+  it('skips a null commit node or a node without a commit instead of failing the tick (#13681)', () => {
+    const grok = { commit: { oid: 'a'.repeat(40), message: 'fix: x\n\nGrok-Bot-Run: r-1', committedDate: '2026-12-01T09:00:00Z' } };
+    const pr = rawPr(3, { commits: { nodes: [null, { commit: null }, grok] } });
+    expect(grokCommits(pr).map((c) => c.sha)).toEqual(['a'.repeat(40)]);
+    expect(toPrState(pr).grokCommits).toHaveLength(1);
+  });
+
   it('recognises /queue only at the start of a line', () => {
     expect(isQueueCommand('/queue hold')).toBe(true);
     expect(isQueueCommand('thanks\n  /queue release')).toBe(true);

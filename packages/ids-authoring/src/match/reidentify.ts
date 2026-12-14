@@ -24,8 +24,6 @@ import type { FacetNodes, SpecNodes, StudioDocument } from '../document/types.js
 import { uuidv7, type Uuid } from '../uuid.js';
 import { DEFAULT_MATCH_THRESHOLD, matchFacetList, matchSpecs, type MatchStep } from './cascade.js';
 
-export type { MatchStep };
-
 export interface ReidentifyReport {
   specs: { matched: { index: number; id: Uuid; by: MatchStep }[]; added: number[]; removed: Uuid[] };
   facets: { matched: number; added: number; removed: number };

@@ -18,7 +18,7 @@ import type { Uuid } from '../uuid.js';
 import type { MergeDiagnostic } from './types.js';
 
 /** Common elements of `side`, in `side` order, differ from `base` order. */
-export function reordered(base: readonly Uuid[], side: readonly Uuid[]): boolean {
+function reordered(base: readonly Uuid[], side: readonly Uuid[]): boolean {
   const inSide = new Set(side);
   const inBase = new Set(base);
   const b = base.filter((x) => inSide.has(x));
@@ -27,7 +27,7 @@ export function reordered(base: readonly Uuid[], side: readonly Uuid[]): boolean
 }
 
 /** `primary` filtered to `members`, plus members only `secondary` holds, placed after their predecessor there. */
-export function mergeList(primary: readonly Uuid[], secondary: readonly Uuid[], members: ReadonlySet<Uuid>): Uuid[] {
+function mergeList(primary: readonly Uuid[], secondary: readonly Uuid[], members: ReadonlySet<Uuid>): Uuid[] {
   const out = primary.filter((x) => members.has(x));
   const placed = new Set(out);
   secondary.forEach((id, i) => {

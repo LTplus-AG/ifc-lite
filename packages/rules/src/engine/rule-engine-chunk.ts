@@ -14,7 +14,7 @@
 
 import { throwAbort, yieldToEventLoop } from '../filter/filter-evaluate-yield.js';
 
-export const ENTITY_CHUNK_SIZE = 2_000;
+const ENTITY_CHUNK_SIZE = 2_000;
 
 export interface RuleEngineProgress {
   ruleIndex: number;

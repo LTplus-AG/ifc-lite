@@ -83,7 +83,8 @@ export const TEARDOWN_EXEMPTIONS: Readonly<Record<string, string>> = {
     'each model keeps a fixed `idOffset` for its lifetime, so a removed model\'s ids never ' +
     'collide with a survivor\'s. `clearOverlayLayers()` is called directly by ' +
     '`modelSlice.clearAllModels`, covering the one scope (all models gone) where every layer ' +
-    'is guaranteed stale.',
+    'is guaranteed stale. `lcaSlice` owns the key in its teardown only to drop its own ' +
+    '`lca-impact` layer with the LCA state, keeping every other layer.',
 
   collabSlice:
     '`collabRoomModels` is a documented, deliberate KNOWN GAP (see the field\'s own doc ' +

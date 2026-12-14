@@ -9,36 +9,19 @@
  * on the section plane in the WebGPU viewport. This provides an integrated view
  * where the architectural drawing appears directly on the section cut surface.
  *
- * SIZE (issue #2456): this module is deliberately over the ~400-line house rule.
- * Everything that could leave without dragging a GPU resource across a module
- * boundary has left — the WGSL to `shaders/section-2d-overlay.wgsl.ts`, the
- * 2D→3D lift and cap triangulation to `section-2d-lift.ts`, the per-family
- * vertex buffer to `section-2d-line-buffer.ts`, the cap pipeline descriptors
- * to `section-cap-pipelines.ts`. What is left is one nullable,
- * `init()`-created / `dispose()`-destroyed GPU object (pipelines, one
- * bind-group layout, one bind group, one uniform buffer holding a 160-byte
- * record per draw site) plus the published API over it: one
- * `setLineOverlay`/`hasLineOverlay`/`drawLineOverlay` trio covering every
- * standalone line channel and the section cut's own upload/draw. Splitting further gives
- * shared resources a second owner, which #2456 explicitly refuses.
+ * SIZE (issue #2456): `Section2DOverlayRenderer` stays the single owner of the
+ * lazy `init()`-created / `dispose()`-destroyed GPU resource epoch. Stateless
+ * WGSL lives in `shaders/section-2d-overlay.wgsl.ts`, 2D→3D lift and cap
+ * triangulation in `section-2d-lift.ts`, per-family vertex buffers in
+ * `section-2d-line-buffer.ts`, cap pipeline descriptors in
+ * `section-cap-pipelines.ts`, and pipeline/uniform resource initialization in
+ * `section-2d-overlay-resources.ts`.
  */
 
-import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
-import { PIPELINE_CONSTANTS } from './constants.js';
-import { createSectionCapPipelines } from './section-cap-pipelines.js';
-import { SectionCapSet, type CapDrawResources, type ExtraCapDraw } from './section-cap-set.js';
-import { CAP_CLIP_BYTES, CAP_CLIP_FLOATS, MAX_CAP_CLIP_PLANES, packExtraClip } from './extra-clip-planes.js';
+import { SectionCapSet, type ExtraCapDraw } from './section-cap-set.js';
+import { CAP_CLIP_FLOATS } from './extra-clip-planes.js';
 import type { ExtraClipPlane } from './clip-types.js';
-import {
-  SECTION_2D_CAP_FILL_WGSL,
-  SECTION_2D_CAP_LINE_WGSL,
-  SECTION_2D_MAX_EXTRA_CAPS,
-  SECTION_2D_OVERLAY_LINE_WGSL,
-  SECTION_2D_UNIFORM_BYTES,
-  SECTION_2D_UNIFORM_SLOT_COUNT,
-  SECTION_2D_UNIFORM_SLOT_INDEX,
-  sectionUniformSlotStride,
-} from './shaders/section-2d-overlay.wgsl.js';
+import { SECTION_2D_UNIFORM_SLOT_INDEX } from './shaders/section-2d-overlay.wgsl.js';
 import {
   type CapHighlight,
   type CutPolygon2D,
@@ -48,7 +31,6 @@ import {
 } from './section-2d-lift.js';
 import {
   WorldLineBuffer,
-  type SectionLinePipelineResources,
   type LineVertices,
 } from './section-2d-line-buffer.js';
 import {
@@ -56,10 +38,14 @@ import {
   type LineOverlayChannel,
   type Section2DOverlayOptions,
 } from './section-2d-types.js';
-
-/** The clip slots after the caps' (#8767): the section-clipped line channels' planes, world and eye-relative. */
-const OVERLAY_CLIP_SLOT_WORLD = 1 + SECTION_2D_MAX_EXTRA_CAPS;
-const OVERLAY_CLIP_SLOT_EYE = OVERLAY_CLIP_SLOT_WORLD + 1;
+import {
+  buildCapDrawResources,
+  buildClippedLineDrawResources,
+  buildLineDrawResources,
+  createCentrelineOverlayPipeline,
+  createSection2DOverlayGpuResources,
+  type Section2DOverlayGpuResources,
+} from './section-2d-overlay-resources.js';
 
 export { capHighlightKey } from './section-2d-lift.js';
 export type { CapHighlight, CutPolygon2D, DrawingLine2D, SectionCustomPlane } from './section-2d-lift.js';
@@ -68,27 +54,14 @@ export type { LineOverlayChannel, LineOverlayOptions, Section2DOverlayCapStyle, 
 
 export class Section2DOverlayRenderer {
   private device: GPUDevice;
-  private fillPipeline: GPURenderPipeline | null = null;
-  private fillDepthPipeline: GPURenderPipeline | null = null;
-  private linePipeline: GPURenderPipeline | null = null;
+  /** Single-owned GPU pipelines, bind groups, and uniform buffers for the active init epoch. */
+  private gpu: Section2DOverlayGpuResources | null = null;
+  /** Lazy depth-always line pipeline created only when drawing the selected centreline. */
   private centrelinePipeline: GPURenderPipeline | null = null;
-  private linePipelineDescriptor: GPURenderPipelineDescriptor | null = null;
-  private bindGroupLayout: GPUBindGroupLayout | null = null;
-  private uniformBuffer: GPUBuffer | null = null;
-  private bindGroup: GPUBindGroup | null = null;
-  /** The cap's outline pipeline: the line pipeline plus the clip against the other cutting planes (#7545). */
-  private capLinePipeline: GPURenderPipeline | null = null;
-  /** Group 1 of the cap pipelines: the planes that clip each cap, one block per cap. */
-  private clipBindGroup: GPUBindGroup | null = null;
-  private clipBuffer: GPUBuffer | null = null;
-  private clipStride = 0;
   /** One packed overlay clip block, reused every frame (#8767). */
   private readonly overlayClipScratch = new Float32Array(CAP_CLIP_FLOATS);
-  /** Byte stride between the uniform slots in {@link uniformBuffer}. Set by `init()`. */
-  private uniformStride = 0;
   private format: GPUTextureFormat;
   private sampleCount: number;
-  private initialized = false;
 
   // Colour for the standalone 3D overlay lines (annotation / alignment / grid)
   // and the section-cut outline, which share the line pipeline. Defaults to
@@ -135,175 +108,11 @@ export class Section2DOverlayRenderer {
     this.sampleCount = sampleCount;
   }
 
-  private init(): void {
-    if (this.initialized) return;
-
-    // Create bind group layout
-    // `hasDynamicOffset`: one bind group serves every draw site, each reading
-    // its own 160-byte slot at a per-draw offset. See
-    // SECTION_2D_UNIFORM_SLOT_INDEX for why the slots exist at all.
-    this.bindGroupLayout = this.device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: SECTION_2D_UNIFORM_BYTES,
-          },
-        },
-      ],
-    });
-
-    const pipelineLayout = this.device.createPipelineLayout({
-      bindGroupLayouts: [this.bindGroupLayout],
-    });
-    // The cap pipelines add group 1: the planes that clip this cap, one block per cap
-    // addressed by a dynamic offset (the primary cap and up to seven more, #7545).
-    const clipLayout = this.device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.FRAGMENT,
-        buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: CAP_CLIP_BYTES },
-      }],
-    });
-    const capPipelineLayout = this.device.createPipelineLayout({
-      bindGroupLayouts: [this.bindGroupLayout, clipLayout],
-    });
-
-    const fillShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_CAP_FILL_WGSL, this.format) });
-    const lineShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_OVERLAY_LINE_WGSL, this.format) });
-
-    // Pipelines for filled polygons: the cap colour, and its depth (#5384).
-    const cap = createSectionCapPipelines(this.device, capPipelineLayout, fillShader, this.format, this.sampleCount);
-    this.fillPipeline = cap.fill;
-    this.fillDepthPipeline = cap.depth;
-
-    // The descriptor is retained so the selected-centreline depth variant can
-    // be created only when used; normal model loads pay for one line pipeline.
-    this.linePipelineDescriptor = {
-      layout: pipelineLayout,
-      vertex: {
-        module: lineShader,
-        entryPoint: 'vs_main',
-        buffers: [
-          {
-            arrayStride: 12, // 3 position floats
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' as const },
-            ],
-          },
-        ],
-      },
-      fragment: {
-        module: lineShader,
-        entryPoint: 'fs_main',
-        targets: [
-          { format: this.format },
-          { format: 'rgba8unorm' as const, writeMask: 0 },
-        ],
-      },
-      primitive: {
-        topology: 'line-list' as const,
-        cullMode: 'none' as const,
-      },
-      depthStencil: {
-        format: PIPELINE_CONSTANTS.DEPTH_FORMAT,
-        depthWriteEnabled: false,
-        // Section and authored surface lines respect depth. The shader carries
-        // the #812 decal nudge; WebGPU forbids depthBias on line topologies.
-        depthCompare: 'greater-equal',
-      },
-      multisample: {
-        count: this.sampleCount,
-      },
-    };
-    this.linePipeline = this.device.createRenderPipeline(this.linePipelineDescriptor);
-    const capLineShader = this.device.createShaderModule({ code: rasterSceneShader(SECTION_2D_CAP_LINE_WGSL, this.format) });
-    this.capLinePipeline = this.device.createRenderPipeline({
-      ...this.linePipelineDescriptor,
-      layout: capPipelineLayout,
-      vertex: { ...this.linePipelineDescriptor.vertex, module: capLineShader },
-      fragment: { ...this.linePipelineDescriptor.fragment!, module: capLineShader },
-    });
-
-    // One 160-byte uniform buffer shared by BOTH pipelines: the fill fragment
-    // shader reads up to params2 (144 B), the line shader reads
-    // viewProj/planeOffset plus the appended lineColor at byte offset 144, so
-    // they do not alias. Field offsets live in SECTION_2D_UNIFORM_SLOTS next to
-    // the WGSL that defines them.
-    // …once per draw site (SECTION_2D_UNIFORM_SLOT_COUNT of them), spaced by
-    // the device's dynamic-offset alignment. Still one buffer under one owner;
-    // what changed is that the draw sites no longer overwrite each other.
-    this.uniformStride = sectionUniformSlotStride(this.device);
-    this.uniformBuffer = this.device.createBuffer({
-      size: this.uniformStride * SECTION_2D_UNIFORM_SLOT_COUNT,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-
-    // Create bind group. `size` pins the binding to ONE record — without it
-    // the binding would span the whole buffer and the dynamic offset would be
-    // rejected for every slot but the first.
-    this.bindGroup = this.device.createBindGroup({
-      layout: this.bindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: { buffer: this.uniformBuffer, offset: 0, size: SECTION_2D_UNIFORM_BYTES },
-        },
-      ],
-    });
-
-    // One clip block per cap (the primary plane's and each extra plane's), then the two blocks the
-    // section-clipped line channels share (#8767): the frame's planes in world space for a legacy
-    // partition and eye-relative for an RTE one. Every clipped channel reads the same planes, so two
-    // slots serve them all.
-    const align = this.device.limits?.minUniformBufferOffsetAlignment ?? 256;
-    this.clipStride = Math.ceil(CAP_CLIP_BYTES / (Number.isFinite(align) && align > 0 ? align : 256))
-      * (Number.isFinite(align) && align > 0 ? align : 256);
-    this.clipBuffer = this.device.createBuffer({
-      size: this.clipStride * (OVERLAY_CLIP_SLOT_EYE + 1),
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.clipBindGroup = this.device.createBindGroup({
-      layout: clipLayout,
-      entries: [{ binding: 0, resource: { buffer: this.clipBuffer, offset: 0, size: CAP_CLIP_BYTES } }],
-    });
-
-    this.initialized = true;
-  }
-
-  /** Everything a cap draw borrows, or null before `init()` produced it (or after `dispose()`). */
-  private capResources(): CapDrawResources | null {
-    if (!this.fillPipeline || !this.fillDepthPipeline || !this.capLinePipeline || !this.uniformBuffer
-      || !this.bindGroup || !this.clipBindGroup || !this.clipBuffer) return null;
-    return {
-      device: this.device,
-      fillPipeline: this.fillPipeline,
-      fillDepthPipeline: this.fillDepthPipeline,
-      outlinePipeline: this.capLinePipeline,
-      bindGroup: this.bindGroup,
-      uniformBuffer: this.uniformBuffer,
-      uniformStride: this.uniformStride,
-      clipBindGroup: this.clipBindGroup,
-      clipBuffer: this.clipBuffer,
-      clipStride: this.clipStride,
-      lineColor: this.overlayLineColor,
-    };
-  }
-
-  /**
-   * The shared line-pipeline resources a WorldLineBuffer borrows for a draw.
-   * Returns null before `init()` has produced them (or after `dispose()`), so
-   * every line draw bails on the same condition it always did.
-   */
-  private lineResources(pipeline: GPURenderPipeline | null = this.linePipeline): SectionLinePipelineResources | null {
-    if (!pipeline || !this.uniformBuffer || !this.bindGroup || !this.bindGroupLayout) return null;
-    return {
-      device: this.device, pipeline, bindGroupLayout: this.bindGroupLayout,
-      bindGroup: this.bindGroup, uniformBuffer: this.uniformBuffer, uniformStride: this.uniformStride,
-    };
+  private init(): Section2DOverlayGpuResources {
+    if (!this.gpu) {
+      this.gpu = createSection2DOverlayGpuResources(this.device, this.format, this.sampleCount);
+    }
+    return this.gpu;
   }
 
   /**
@@ -419,45 +228,19 @@ export class Section2DOverlayRenderer {
     channel: LineOverlayChannel, rteViewProj?: Float32Array, camera?: readonly [number, number, number],
     clippedBy: readonly ExtraClipPlane[] = [],
   ): void {
-    this.init();
-    if (channel === 'centreline' && this.lineOverlays.centreline.has()
-      && !this.centrelinePipeline && this.linePipelineDescriptor) {
+    const gpu = this.init();
+    if (channel === 'centreline' && this.lineOverlays.centreline.has() && !this.centrelinePipeline) {
       // A directrix lies inside its opaque swept disk. Draw it through the
       // solid, without changing the occlusion policy of any other channel.
-      this.centrelinePipeline = this.device.createRenderPipeline({
-        ...this.linePipelineDescriptor,
-        depthStencil: { ...this.linePipelineDescriptor.depthStencil!, depthCompare: 'always' },
-      });
+      this.centrelinePipeline = createCentrelineOverlayPipeline(this.device, gpu.linePipelineDescriptor);
     }
     if (!this.lineOverlays[channel].has()) return;
     const clipped = clippedBy.length > 0 && channel !== 'centreline';
     const resources = clipped
-      ? this.clippedLineResources(clippedBy, camera)
-      : this.lineResources(channel === 'centreline' ? this.centrelinePipeline : this.linePipeline);
+      ? buildClippedLineDrawResources(this.device, gpu, this.overlayClipScratch, clippedBy, camera)
+      : buildLineDrawResources(this.device, gpu, channel === 'centreline' ? this.centrelinePipeline : gpu.linePipeline);
     if (!resources) return;
     this.lineOverlays[channel].draw(pass, resources, viewProj, this.overlayLineColor, rteViewProj, camera);
-  }
-
-  /**
-   * The clipped line pipeline (the cap outline's: same depth policy, plus group 1) with this frame's
-   * planes packed into the two overlay clip slots, in both frames a partition can shade in. Planes
-   * past {@link MAX_CAP_CLIP_PLANES} are dropped by `packExtraClip`, as for a cap.
-   */
-  private clippedLineResources(
-    clippedBy: readonly ExtraClipPlane[],
-    camera: readonly [number, number, number] | undefined,
-  ): SectionLinePipelineResources | null {
-    const base = this.lineResources(this.capLinePipeline);
-    if (!base || !this.clipBuffer || !this.clipBindGroup) return null;
-    const worldOffset = OVERLAY_CLIP_SLOT_WORLD * this.clipStride;
-    const eyeOffset = OVERLAY_CLIP_SLOT_EYE * this.clipStride;
-    packExtraClip(clippedBy, null, this.overlayClipScratch, 0, MAX_CAP_CLIP_PLANES);
-    this.device.queue.writeBuffer(this.clipBuffer, worldOffset, this.overlayClipScratch);
-    if (camera) {
-      packExtraClip(clippedBy, camera, this.overlayClipScratch, 0, MAX_CAP_CLIP_PLANES);
-      this.device.queue.writeBuffer(this.clipBuffer, eyeOffset, this.overlayClipScratch);
-    }
-    return { ...base, clip: { bindGroup: this.clipBindGroup, worldOffset, eyeOffset } };
   }
 
   /** Colour for the clash-overlap box (its own, not the shared overlay colour). */
@@ -490,8 +273,8 @@ export class Section2DOverlayRenderer {
     rteViewProj?: Float32Array,
     camera?: readonly [number, number, number],
   ): void {
-    this.init();
-    const resources = this.lineResources();
+    const gpu = this.init();
+    const resources = buildLineDrawResources(this.device, gpu, gpu.linePipeline);
     if (!resources) return;
     this.clashBoxLines.draw(pass, resources, viewProj, this.clashBoxLineColor, rteViewProj, camera);
   }
@@ -529,8 +312,8 @@ export class Section2DOverlayRenderer {
     options: Section2DOverlayOptions,
     clippedBy: readonly ExtraClipPlane[] = [],
   ): void {
-    this.init();
-    const resources = this.capResources();
+    const gpu = this.init();
+    const resources = buildCapDrawResources(this.device, gpu, this.overlayLineColor);
     if (!resources || !this.caps.has()) return;
     this.caps.draw(pass, resources, options, clippedBy);
   }
@@ -541,8 +324,8 @@ export class Section2DOverlayRenderer {
     options: Section2DOverlayOptions,
     caps: readonly ExtraCapDraw[],
   ): void {
-    this.init();
-    const resources = this.capResources();
+    const gpu = this.init();
+    const resources = buildCapDrawResources(this.device, gpu, this.overlayLineColor);
     if (!resources || !this.caps.hasExtras()) return;
     this.caps.drawExtras(pass, resources, options, caps);
   }
@@ -562,26 +345,13 @@ export class Section2DOverlayRenderer {
     this.caps.dispose();
     for (const channel of LINE_OVERLAY_CHANNELS) this.lineOverlays[channel].clear();
     this.clearClashBoxLines3D();
-    if (this.uniformBuffer) {
-      this.uniformBuffer.destroy();
-      this.uniformBuffer = null;
+    if (this.gpu) {
+      // Pipeline and bind-group objects belong to this initialization epoch.
+      // A later upload on the same instance must rebuild all of them together.
+      this.gpu.uniformBuffer?.destroy();
+      this.gpu.clipBuffer?.destroy();
+      this.gpu = null;
     }
-    // Pipeline and bind-group objects belong to this initialization epoch.
-    // A later upload on the same instance must rebuild all of them together.
-    if (this.clipBuffer) {
-      this.clipBuffer.destroy();
-      this.clipBuffer = null;
-    }
-    this.clipBindGroup = null;
-    this.capLinePipeline = null;
-    this.fillPipeline = null;
-    this.fillDepthPipeline = null;
-    this.linePipeline = null;
     this.centrelinePipeline = null;
-    this.linePipelineDescriptor = null;
-    this.bindGroupLayout = null;
-    this.bindGroup = null;
-    this.uniformStride = 0;
-    this.initialized = false;
   }
 }

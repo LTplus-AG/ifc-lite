@@ -15,7 +15,7 @@
  */
 
 /** Longest clipped text, in characters, before the "(+N more)" suffix. */
-export const CLIP_LENGTH = 200;
+const CLIP_LENGTH = 200;
 
 // C0/C1 controls, DEL, and the line/paragraph separators some log viewers honour.
 // Matching control characters is this helper's purpose, not an accident.

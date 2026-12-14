@@ -20,19 +20,14 @@ import {
   cameraToOrthogonal,
   perspectiveToCamera,
   orthogonalToCamera,
-  viewerToBcfCoords,
-  bcfToViewerCoords,
   type ViewerCameraState,
   type ViewerSectionPlane,
   type ViewerBounds,
-  type Point3D,
 } from './viewpoint-camera.js';
 
 // Coordinate, camera, and one-plane conversions live beside this file; the public path stays `viewpoint.js`.
-export type { ViewerCameraState, ViewerSectionPlane, ViewerBounds, Point3D };
+export type { ViewerCameraState, ViewerSectionPlane, ViewerBounds };
 export {
-  viewerToBcfCoords,
-  bcfToViewerCoords,
   cameraToPerspective,
   cameraToOrthogonal,
   perspectiveToCamera,

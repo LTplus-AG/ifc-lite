@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { readStartupFlowId, saveStartupFlowId } from '@/lib/flow/startup-preference';
@@ -16,8 +17,8 @@ export function FlowStartupPreference() {
   if (!activeFlowId || !savedFlows.some((flow) => flow.doc.id === activeFlowId)) return null;
   return <div>
     <label className="flex items-center gap-1">
-      <input type="checkbox" checked={startupId === activeFlowId} onChange={(event) => {
-        const next = event.target.checked ? activeFlowId : null;
+      <Checkbox checked={startupId === activeFlowId} onCheckedChange={(checked) => {
+        const next = checked ? activeFlowId : null;
         try { saveStartupFlowId(next); setStartupId(next); setError(null); }
         catch (cause) { setError(t('flowStartup.storageError', { reason: cause instanceof Error ? cause.message : String(cause) })); }
       }} />

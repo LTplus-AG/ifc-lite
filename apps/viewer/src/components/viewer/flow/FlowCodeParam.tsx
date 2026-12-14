@@ -23,7 +23,9 @@ import { Suspense, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Maximize2 } from 'lucide-react';
 import type { ParamDef } from '@ifc-lite/flow';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n/useTranslation';
 
 // CodeMirror and its language/autocomplete extensions are ~200 kB that a
@@ -49,28 +51,29 @@ export function FlowCodeParam({ def, value, nodeTitle, inputNames, outputName, o
   return (
     <div>
       <div className="relative">
-        <textarea
-          className="w-full min-w-0 resize-y rounded border border-border bg-transparent px-1.5 py-1 pr-6 font-mono text-2xs leading-snug"
+        <Textarea
+          className="min-h-0 min-w-0 resize-y rounded border-border px-1.5 py-1 pr-6 font-mono text-2xs leading-snug shadow-none"
           rows={5}
           spellCheck={false}
           value={code}
           aria-label={t('flowPanel.inspector.codeAriaLabel', { param: def.name })}
           onChange={(e) => onChange(e.target.value)}
         />
-        <button
+        <Button
+          variant="ghost"
           type="button"
-          className="absolute right-1 top-1 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="absolute right-1 top-1 h-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-3"
           title={t('flowPanel.inspector.codeExpand')}
           aria-label={t('flowPanel.inspector.codeExpand')}
           onClick={() => setOpen(true)}
         >
           <Maximize2 className="h-3 w-3" />
-        </button>
+        </Button>
       </div>
       <div className="mt-0.5 text-2xs text-muted-foreground">{hint}</div>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex h-[80vh] max-w-4xl flex-col gap-2">
+        <DialogContent className="flex max-w-4xl flex-col gap-2" style={{ height: '80vh' }}>
           <DialogHeader>
             <DialogTitle>{t('flowPanel.inspector.codeDialogTitle', { node: nodeTitle })}</DialogTitle>
           </DialogHeader>

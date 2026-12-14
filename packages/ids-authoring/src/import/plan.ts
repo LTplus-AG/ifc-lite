@@ -159,7 +159,7 @@ export interface ImportPlan {
   notes: ImportNote[];
 }
 
-export type ImportFormat = Extract<HistorySource, { by: 'import' }>['format'];
+type ImportFormat = Extract<HistorySource, { by: 'import' }>['format'];
 
 export interface BuildImportOptions {
   format: ImportFormat;

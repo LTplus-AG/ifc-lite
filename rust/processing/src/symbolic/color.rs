@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::style::fill::extract_color_from_fill_area_style;
-use ifc_lite_core::{keyword_eq, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use std::collections::HashMap;
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
     let mut wrappers: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in assignments {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
-        if let Some(inner_refs) = entity.get_refs(0) {
+        if let Some(inner_refs) = entity.get_refs(slot::IfcPresentationStyleAssignment::STYLES.index()) {
             wrappers.insert(id, inner_refs);
         }
     }
@@ -38,8 +38,12 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
     let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in styled_items {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
-        let Some(item_ref) = entity.get_ref(0) else { continue };
-        let Some(styles) = entity.get_refs(1) else { continue };
+        // Untyped reads on purpose: the scanner keyword is not proof of the
+        // record's type. A malformed file that authors one id twice gets the
+        // decoder's cached first record back here, and a wrong-type record must
+        // be skipped, not trip the debug-build slot owner assertion (#13659).
+        let Some(item_ref) = entity.get_ref(slot::IfcStyledItem::ITEM.index()) else { continue };
+        let Some(styles) = entity.get_refs(slot::IfcStyledItem::STYLES.index()) else { continue };
         let mut final_refs: Vec<u32> = Vec::new();
         for raw_ref in styles {
             if let Some(inner) = wrappers.get(&raw_ref) {
@@ -82,17 +86,17 @@ fn extract_color_from_text_style(
     style: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<[f32; 4]> {
-    let appearance = decoder.decode_by_id(style.get_ref(1)?).ok()?;
+    let appearance = decoder.decode_by_id(style.ref_at(slot::IfcTextStyle::TEXT_CHARACTER_APPEARANCE)?).ok()?;
     if appearance.ifc_type != IfcType::IfcTextStyleForDefinedFont {
         return None;
     }
-    let colour = decoder.decode_by_id(appearance.get_ref(0)?).ok()?;
+    let colour = decoder.decode_by_id(appearance.ref_at(slot::IfcTextStyleForDefinedFont::COLOUR)?).ok()?;
     if colour.ifc_type != IfcType::IfcColourRgb {
         return None;
     }
-    let r = colour.get(1)?.as_float()? as f32;
-    let g = colour.get(2)?.as_float()? as f32;
-    let b = colour.get(3)?.as_float()? as f32;
+    let r = colour.real_at(slot::IfcColourRgb::RED)? as f32;
+    let g = colour.real_at(slot::IfcColourRgb::GREEN)? as f32;
+    let b = colour.real_at(slot::IfcColourRgb::BLUE)? as f32;
     Some([r, g, b, 1.0])
 }
 

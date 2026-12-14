@@ -20,7 +20,7 @@ import { ringSvg } from '@/lib/validation/manual/ring';
 import { blockScale, type DocumentBlock } from '@/lib/document/types';
 import type { DocumentLabelFormatter } from '@/lib/document/document-labels';
 import type { PreviewImageSize } from './useDocumentLayout';
-import { previewTextPaint } from './preview-theme';
+import { DOCUMENT_PREVIEW_MUTED_TEXT_CLASS, previewTextPaint } from './preview-theme';
 
 interface Box { x: number; y: number; w: number; h: number }
 interface BlockItems { id: string; items: DrawnItem[]; boxes: Box[] }
@@ -90,8 +90,8 @@ function Item({ item, block, origin, props, lineBreak, children }: { item: Drawn
       end = mark.end;
       const content = item.text.slice(mark.start, mark.end);
       return <span key={index}>{prefix}{mark.unresolved
-        ? <mark data-unresolved title={mark.tooltip} className="bg-amber-200/70 text-amber-950">{content}</mark>
-        : <span title={mark.tooltip} className="bg-sky-100/70">{content}</span>}</span>;
+        ? <mark data-unresolved title={mark.tooltip} className="bg-warn-surface text-warn underline decoration-dashed decoration-warn-border">{content}</mark>
+        : <span title={mark.tooltip} className="bg-info-surface">{content}</span>}</span>;
     });
     return <>{nodes}{item.text.slice(end)}</>;
   };
@@ -113,14 +113,14 @@ function Item({ item, block, origin, props, lineBreak, children }: { item: Drawn
           const { naturalWidth: w, naturalHeight: h } = event.currentTarget;
           if (w > 0 && h > 0) props.onImageSize(dataUrl, { w, h });
           else props.onImageError(dataUrl);
-        }} /> : <span style={style} className="flex items-center justify-center border border-dashed border-neutral-300 text-xs text-neutral-500">{dataUrl ? t('document.print.imageError') : t('document.preview.imageEmpty')}</span>;
+        }} /> : <span style={style} className={`flex items-center justify-center border border-dashed border-line-strong text-xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{dataUrl ? t('document.print.imageError') : t('document.preview.imageEmpty')}</span>;
     }
     case 'chart': return <ComposedChart aggregation={props.aggregations.get(item.blockId)} item={item}
       fontSize={block.kind === 'chart' ? block.fontSize : undefined}
       message={props.chartMessages.get(item.blockId) ?? t('document.preview.chartEmpty')}
       savedComparison={block.kind === 'chart' && isRecordedChart(block.chart)}
       style={style} scale={scale} measure={measure} />;
-    case 'snapshot': return <span style={style} className="flex items-center justify-center border border-dashed border-neutral-300 text-xs text-neutral-500">{t('document.print.snapshot')}</span>;
+    case 'snapshot': return <span style={style} className={`flex items-center justify-center border border-dashed border-line-strong text-xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{t('document.print.snapshot')}</span>;
     case 'quality-gate-ring':
       return <img style={style} src={`data:image/svg+xml,${encodeURIComponent(qualityGateRingSvg(item))}`} alt={item.display} />;
     case 'ring': {
@@ -137,13 +137,13 @@ function Item({ item, block, origin, props, lineBreak, children }: { item: Drawn
       const palette = item.headerStyle ?? tableHeaderStyle();
       const tableScale = scale * (item.scale ?? 1);
       const cell: CSSProperties = { height: TABLE_ROW_HEIGHT * tableScale, padding: 2 * tableScale, boxSizing: 'border-box',
-        overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', border: '1px solid #e5e5e5' };
+        overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', borderWidth: 1, borderStyle: 'solid', borderColor: 'var(--color-border)' };
       return <table style={{ ...style, borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 8 * tableScale, lineHeight: 1 }} data-table-rows={item.rows.length}>
         <colgroup>{item.columns.map((column, i) => <col key={i} style={{ width: column.width * scale }} />)}</colgroup>
         <thead><tr>{item.columns.map((column, i) => <th key={i} style={{ ...cell, textAlign: column.align,
           backgroundColor: palette.backgroundColor, color: palette.textColor }}>{column.label}</th>)}</tr></thead>
         <tbody>{item.rows.map((row, i) => <tr key={i} data-role={row.role} style={{
-          backgroundColor: row.role === 'group' || row.role === 'total' ? '#f1f5f9' : undefined,
+          backgroundColor: row.role === 'group' || row.role === 'total' ? 'var(--color-muted)' : undefined,
           fontWeight: row.role === 'group' || row.role === 'total' ? 700 : 400, fontStyle: row.role === 'more' ? 'italic' : undefined,
         }}>{row.cells.map((text, c) => <td key={c} title={text} style={{ ...cell, textAlign: item.columns[c]?.align }}>{text}</td>)}</tr>)}</tbody>
       </table>;
@@ -196,7 +196,7 @@ export function ComposedPageItems(props: ComposedPageItemsProps) {
       <div key={value.id} role="button" tabIndex={0} data-preview-block={value.id} data-unresolved={block.kind === 'topic' && !props.topics.has(block.guid) ? '' : undefined} title={'title' in block ? block.title : undefined}
         aria-label={block.kind === 'spacer' ? props.labels('document.addBlock.spacer') : block.kind === 'image' && !block.caption ? props.labels('document.addBlock.image') : undefined}
         aria-pressed={props.selectedBlockIds?.has(value.id) ?? false}
-        className={`cursor-pointer rounded ring-offset-1 hover:ring-1 hover:ring-sky-300 ${props.selectedBlockIds?.has(value.id) ? 'ring-1 ring-sky-500' : ''}`}
+        className={`cursor-pointer rounded ring-offset-1 hover:ring-1 hover:ring-primary/50 ${props.selectedBlockIds?.has(value.id) ? 'ring-1 ring-primary' : ''}`}
         style={position(box, { x: 0, y: 0, w: 0, h: 0 }, props.scale)}
         onClick={() => props.onSelectBlock(value.id)} onKeyDown={event => {
           if (event.currentTarget === event.target && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); props.onSelectBlock(value.id); }
@@ -210,7 +210,7 @@ export function ComposedPageItems(props: ComposedPageItemsProps) {
             lineBreak={index < lastText}>{backgrounds.get(item)?.map(child => <Item key={child.index}
               item={child.item} block={block} origin={itemBox(item, props.measure)} props={props}
               lineBreak={child.index < lastText} />)}</Item>)}
-          {block.kind === 'text' && !block.text.trim() && <span className="text-neutral-500">{props.labels('document.preview.textEmpty')}</span>}
+          {block.kind === 'text' && !block.text.trim() && <span className={DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}>{props.labels('document.preview.textEmpty')}</span>}
           {block.kind === 'spacer' && <span data-block-spacer style={{ display: 'block', height: box.h * props.scale }} />}
         </div>
       </div>

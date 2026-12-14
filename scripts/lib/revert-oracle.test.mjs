@@ -26,9 +26,15 @@ import {
   cargoRunner,
   rootScriptsRunner,
   aggregate,
+  verdict,
+  OBSERVED,
+  UNOBSERVED,
+  INCONCLUSIVE,
+  BASELINE_BROKEN,
+} from './revert-oracle.mjs';
+import {
   parseRunnerOutput,
   hasLoadError,
-  verdict,
   PASS,
   ASSERTION_FAILURE,
   LOAD_FAILURE,
@@ -36,11 +42,7 @@ import {
   RUNNER_MISSING,
   UNPARSEABLE,
   ALL_SKIPPED,
-  OBSERVED,
-  UNOBSERVED,
-  INCONCLUSIVE,
-  BASELINE_BROKEN,
-} from './revert-oracle.mjs';
+} from './revert-oracle-runner-output.mjs';
 import { ciExitCode } from './revert-oracle-ci.mjs';
 import viewerPackage from '../../apps/viewer/package.json' with { type: 'json' };
 

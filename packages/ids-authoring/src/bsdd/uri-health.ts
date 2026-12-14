@@ -42,7 +42,7 @@ export function createBsddUriIndex(initial: readonly BsddUriRecord[] = []): Bsdd
 }
 
 /** Whether a URI has the bSDD identifier shape (`…/uri/<org>/<dictionary>/<version>/class|prop/…`). */
-export function isBsddUri(uri: string): boolean {
+function isBsddUri(uri: string): boolean {
   return dictionaryUriOf(uri) !== undefined;
 }
 

@@ -20,13 +20,9 @@ import { createSceneBatchShell } from './scene-batch-upload.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { retainedStreamingFragments } from './scene-streaming-recovery.js';
 import type { ModelTranslations } from './model-translation.js';
+import type { PrecisionBucket } from './scene-bucket-routing.js';
 
-export interface RecoveryBucket {
-  key: string;
-  meshData: MeshData[];
-  batchedMesh: BatchedMesh | null;
-  vertexBytes: number;
-}
+export type RecoveryBucket = PrecisionBucket;
 
 interface WorldBox {
   minX: number; minY: number; minZ: number;
@@ -76,7 +72,7 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   subsetResidency: { clear(): void };
   meshDataMap: Map<number, MeshData[]>;
   colorOverrides: ReadonlyMap<number, readonly [number, number, number, number]> | null;
-  appearanceAccessState?: unknown;
+  readonly appearanceAccessState?: unknown;
   modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'placeInstances'>;
   dropAllPartialCaches(): void;
   releaseColorOverrideGpu(): void;

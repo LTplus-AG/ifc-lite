@@ -38,7 +38,7 @@ export interface AsciiPointsLayout {
   fields: AsciiPointsField[];
 }
 
-export type AsciiPointsField = 'x' | 'y' | 'z' | 'i' | 'r' | 'g' | 'b' | 'skip';
+type AsciiPointsField = 'x' | 'y' | 'z' | 'i' | 'r' | 'g' | 'b' | 'skip';
 
 const TEXT_DECODER = new TextDecoder();
 

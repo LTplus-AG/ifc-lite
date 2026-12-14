@@ -14,7 +14,6 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowUp, ArrowDown, ChevronDown } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { groupingColumnIds, type ListResult, type ListRow, type ColumnDefinition, type ListGrouping } from '@ifc-lite/lists';
 import type { ProjectUnits } from '@ifc-lite/parser';
@@ -25,7 +24,8 @@ import { cn } from '@/lib/utils';
 import { listRunDefinition } from '@/lib/lists/run-provenance';
 import { columnToAutoColor } from '@/lib/lists/columnToAutoColor';
 import { AUTO_COLOR_FROM_LIST_ID } from '@/store/slices/lensSlice';
-import { useTranslation } from '@/i18n/useTranslation'; import { ColumnHeaderMenu } from './ColumnHeaderMenu'; import { formatLocaleCount } from './formatLocaleCount';
+import { useTranslation } from '@/i18n/useTranslation';
+import { formatLocaleCount } from './formatLocaleCount';
 import { ListResultChrome, ListResultEmptyState } from './ListResultChrome';
 import { ListResultsFilters, ListResultsExports } from './ListResultsControls';
 import { ListGroupingBar } from './ListGroupingBar';
@@ -34,7 +34,7 @@ import { ListGroupHeaderRow } from './ListGroupHeaderRow';
 import { useListRowSelection } from './useListRowSelection';
 import { useListVisibilityActions } from './useListVisibilityActions';
 import { useVisibleListRows } from './useVisibleListRows';
-import { ColumnResizeHandle } from './ColumnResizeHandle';
+import { ListResultsHeaderRow } from './ListResultsHeaderRow';
 import { formatCellValue, compareCells, detectNumericColumns, autoColumnWidth,
   buildGroupedView, flatTotals, buildScheduleRows, rebuildGrouping,
   type DisplayItem, type Totals, type ScheduleRow } from './list-table-utils';
@@ -302,58 +302,24 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
       ) : (
         <div style={{ minWidth: totalWidth }}>
           {/* Header */}
-          <div className="flex sticky top-0 z-10 bg-muted/80 backdrop-blur-sm border-b">
-            {columns.map((col, colIdx) => {
-              const colored = activeLensId === AUTO_COLOR_FROM_LIST_ID && colorByColIdx === colIdx;
-              const groupLevel = groupColumnIds.indexOf(col.id);
-              const groupedBy = groupLevel >= 0;
-              const summed = sumColumnIds.includes(col.id);
-              const unit = unitResolver.unitSymbol(colIdx);
-              return (
-                <div
-                  key={col.id}
-                  className={cn(
-                    'group/col relative flex items-center gap-0.5 border-r border-border/50 px-2 py-1.5 text-xs font-medium text-muted-foreground shrink-0',
-                    colored && 'bg-primary/10',
-                    (groupedBy || summed) && 'text-foreground',
-                  )}
-                  style={{ width: columnWidths[colIdx] }}
-                >
-                  <button className="flex min-w-0 flex-1 items-center gap-1 hover:text-foreground" onClick={() => handleHeaderClick(colIdx)}>
-                    {groupedBy && <ChevronDown className="h-3 w-3 shrink-0 text-primary" aria-label={t('lists.resultsTable.groupedAriaLabel')} />}
-                    {groupedBy && groupColumnIds.length > 1 && (
-                      <span className="shrink-0 text-2xs font-semibold tabular-nums text-primary" aria-label={t('lists.resultsTable.groupingLevelAriaLabel', { level: groupLevel + 1 })}>
-                        {groupLevel + 1}
-                      </span>
-                    )}
-                    <span className="truncate">{col.label ?? col.propertyName}{unit ? ` (${unit})` : ''}</span>
-                    {summed && <span className="text-primary">{t('lists.resultsTable.sumIcon')}</span>}
-                    {sortCol === colIdx && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
-                  </button>
-                  {onGroupingChange && (
-                    <ColumnHeaderMenu
-                      isNumeric={numericCols[colIdx]}
-                      isGroupedBy={groupedBy}
-                      groupedElsewhere={isGrouped && !groupedBy}
-                      isSummed={summed}
-                      active={groupedBy || summed || colored}
-                      onSort={(dir) => { setSortCol(colIdx); setSortDir(dir); }}
-                      onToggleGroup={() => toggleGroupBy(col.id)}
-                      onToggleSum={() => toggleSum(col.id)}
-                      onColorBy={col.source === 'material' && listRunDefinition(result)?.materialLayers
-                        ? undefined : () => handleColorByColumn(col, colIdx)}
-                    />
-                  )}
-                  <ColumnResizeHandle
-                    columnId={col.id}
-                    width={columnWidths[colIdx]}
-                    title={`${col.label ?? col.propertyName}: ${t('lists.resultsTable.dragToResizeTitle')}`}
-                    setWidthOverrides={setWidthOverrides}
-                  />
-                </div>
-              );
-            })}
-          </div>
+          <ListResultsHeaderRow
+            columns={columns}
+            columnWidths={columnWidths}
+            numericCols={numericCols}
+            groupColumnIds={groupColumnIds}
+            sumColumnIds={sumColumnIds}
+            sortCol={sortCol}
+            sortDir={sortDir}
+            coloredColIdx={activeLensId === AUTO_COLOR_FROM_LIST_ID ? colorByColIdx : null}
+            materialLayers={!!listRunDefinition(result)?.materialLayers}
+            unitSymbol={unitResolver.unitSymbol}
+            onHeaderClick={handleHeaderClick}
+            onSort={(colIdx, dir) => { setSortCol(colIdx); setSortDir(dir); }}
+            onToggleGroup={onGroupingChange ? toggleGroupBy : undefined}
+            onToggleSum={toggleSum}
+            onColorBy={handleColorByColumn}
+            setWidthOverrides={setWidthOverrides}
+          />
           {/* Virtualized rows / group headers */}
           <div style={{ height: `${virtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
             {virtualizer.getVirtualItems().map((vRow) => {

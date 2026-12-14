@@ -11,38 +11,17 @@
  * --check` run inside the `node-tests` CI job BEFORE `pnpm test`, so a stale
  * generated file fails the job immediately and the whole test suite never
  * runs. The PR looks fine locally, then fails in CI minutes later with zero
- * test signal (this has happened on real PRs — see the PR description for
- * this change). Running the same gates before pushing catches it for free.
+ * test signal. Running the same gates before pushing catches it for free.
  *
- * Coverage was originally claimed as "the five freshness gates in
- * .github/workflows/test.yml" — that claim was wrong. PR #2632 (a brand-new
- * package, @ifc-lite/oauth-pkce) hit two more generated/baseline gates this
- * script didn't run — `generate-docs-sections.mjs --check` (node-tests) and
- * `check-unused-locals.mjs` (Lint) — and both fast-failed CI with zero test
- * signal, exactly the failure mode this script exists to catch locally. The
- * fix at the time re-derived the list from every step in the `build` / `lint`
- * / `node-tests` jobs — but that scope was itself the bug: it named three
- * jobs instead of the whole workflow, so `rust-tests`' own `cargo metadata
- * --locked` gate (same shape, same "fails before any test signal" cost) sat
- * unaudited and uncovered until a #2631 review caught it (issue #2631).
- *
- * That correction was still not complete. It missed `pnpm install
- * --frozen-lockfile` — the JS twin of the cargo gate, comparing
- * pnpm-lock.yaml against every workspace package.json — which is the FIRST
- * real step of seven of the eleven jobs (test.yml lines 206, 312, 342, 375,
- * 512, 687, 730) and fails in under a second with zero test signal from any
- * of them. It was neither run nor listed as a deliberate exclusion (#2664
- * review). It is gate 1 below, and it runs first here because it runs first
- * there.
- *
- * The list below is re-derived from every STEP of all ELEVEN jobs in
- * .github/workflows/test.yml (`changes`, `build`, `typecheck`, `lint`,
+ * The list below was derived from every STEP of the eleven jobs
+ * .github/workflows/test.yml had then (`changes`, `build`, `typecheck`, `lint`,
  * `node-tests`, `viewer-e2e`, `rust-tests`, `geometry-census`, `plato-check`,
- * `docs-checks`, `test`) — not a chosen subset of jobs, which is how each of
- * the previous two versions of this list went wrong. `changes` contributes
- * nothing: its three steps are a checkout, a paths-filter and a shell probe
- * that writes a job output, none of which compare a committed artifact
- * against its source.
+ * `docs-checks`, `test`), not a chosen subset of jobs; narrower versions
+ * missed gates (#2632, #2631, #2664). Gates 10 and 11 came later; the other
+ * jobs test.yml has gained since have not been audited. `changes` contributes
+ * nothing: its steps are a checkout, a paths-filter and a shell probe that
+ * writes a job output, none of which compare a committed artifact against
+ * its source.
  * (numbered in the order this script runs them, which is how the inline
  * comments below refer to them)
  *   1. pnpm install --frozen-lockfile (build/typecheck/lint/node-tests/
@@ -70,7 +49,7 @@
  *     structural/policy checks (a script ran, a file exists, a changeset
  *     names a real package) — nothing generated, nothing to regenerate.
  *   - `check-source-text-assertions.mjs` and `check-wasm-disposal.mjs`
- *     (node-tests): ratchets against an allowlist, but the allowlist is
+ *     (node-guards): ratchets against an allowlist, but the allowlist is
  *     hand-maintained (no `--update` / generator) — a violation means "don't
  *     add that pattern", not "stale file, regenerate it". No fix command to
  *     offer, so out of scope for this script.
@@ -126,11 +105,9 @@
  * unconditionally here — (7) is SKIPPED rather than run when `cargo` isn't on PATH, since a
  * frontend-only contributor's machine may not have the Rust toolchain installed at all, and an
  * absent binary is not evidence of a stale lockfile. (2)-(4) are likewise SKIPPED on a tree with
- * no node_modules: they shell out through `pnpm run`, and without an install they fail with
- * `Command "turbo" not found`, which this script used to report under the headline "Stale
- * generated file(s) — regenerate and commit". That named the wrong cause and offered a fix that
- * could not possibly work (#2664 review). (1) deliberately has no such precondition — it is
- * exactly the gate that still works, and still matters, on an uninstalled tree.
+ * no node_modules (see `nodeModulesInstalled` in lib/generated-gate-runner.mjs). (1) deliberately
+ * has no such precondition — it is exactly the gate that still works, and still matters, on an
+ * uninstalled tree.
  *
  * (8) and (9) are deliberately NOT run by default:
  *   - Plato clones `plato` + `ara3d-sdk` at pinned SHAs and does a `dotnet
@@ -167,100 +144,16 @@
  * to add coverage: in CI it would re-run them and report nothing new.
  */
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { allDistBuilt, createGateRunner, hr, nodeModulesInstalled, printSummary, which } from './lib/generated-gate-runner.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD_FIRST = process.argv.includes('--build');
 const FULL = process.argv.includes('--full');
 const ONLY_GATE = process.env.IFC_LITE_GENERATED_GATE;
 
-const results = [];
-
-function hr() {
-  console.log('─'.repeat(72));
-}
-
-function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { cwd: ROOT, stdio: 'pipe', encoding: 'utf8', ...opts });
-}
-
-function which(bin) {
-  try {
-    execFileSync(process.platform === 'win32' ? 'where' : 'which', [bin], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * True when EVERY published (non-private) packages/* has a dist/ directory.
- * A partial build (e.g. just @ifc-lite/sandbox, from check:bim-globals above)
- * still leaves check:api-surface unable to resolve most packages' entry
- * points — that's "not built yet", not "stale", and check-api-surface.mjs's
- * own "declaration entry is missing" branch is the authority on which
- * packages it needs; this is only a cheap pre-check to avoid printing that
- * whole wall of missing-entry names on an unbuilt tree.
- */
-function allDistBuilt() {
-  const pkgDir = join(ROOT, 'packages');
-  if (!existsSync(pkgDir)) return false;
-  return readdirSync(pkgDir).every((d) => {
-    const pkgJson = join(pkgDir, d, 'package.json');
-    if (!existsSync(pkgJson)) return true; // not a package dir
-    let pkg;
-    try {
-      pkg = JSON.parse(readFileSync(pkgJson, 'utf8'));
-    } catch {
-      return true;
-    }
-    if (pkg.private === true) return true;
-    // @ifc-lite/wasm ships from a committed pkg/ dir, not a built dist/ —
-    // its declarations are always "built" (see check-api-surface.mjs).
-    return existsSync(join(pkgDir, d, 'dist')) || existsSync(join(pkgDir, d, 'pkg'));
-  });
-}
-
-/**
- * True when the workspace has been installed at all.
- *
- * The gates that shell out through `pnpm run` reach `turbo` (and every other
- * dev dependency) via the root node_modules. On a fresh clone that has never
- * been installed they fail with `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command
- * "turbo" not found` — which this script reported under the headline "Stale
- * generated file(s) — regenerate and commit before pushing", naming a cause
- * that isn't the cause and offering a `pnpm generate:*` fix that fails the
- * same way (#2664 review). An uninstalled tree isn't stale, it's uninstalled;
- * gates 5 and 6 already had exactly this kind of precondition and this gives
- * the earlier ones theirs.
- */
-function nodeModulesInstalled() {
-  return existsSync(join(ROOT, 'node_modules'));
-}
-
-function record(name, status, detail, fix) {
-  results.push({ name, status, detail, fix });
-  const icon = { pass: '✅', fail: '❌', skip: '⏭️ ', info: 'ℹ️ ' }[status];
-  console.log(`${icon} ${name}: ${status.toUpperCase()}`);
-  if (detail) console.log(detail.trim().replace(/^/gm, '   '));
-  if (fix) console.log(`   fix: ${fix}`);
-}
-
-function runGate(name, cmd, args, fix, opts = {}) {
-  if (ONLY_GATE && name !== ONLY_GATE) return;
-  hr();
-  console.log(`Running ${name}: ${[cmd, ...args].join(' ')}`);
-  try {
-    run(cmd, args, opts);
-    record(name, 'pass', null, null);
-  } catch (e) {
-    const output = [e.stdout, e.stderr].filter(Boolean).join('\n');
-    record(name, 'fail', output || e.message, fix);
-  }
-}
+const { results, run, record, runGate } = createGateRunner(ROOT, ONLY_GATE);
 
 hr();
 console.log('ifc-lite: checking every generated-file freshness gate');
@@ -277,22 +170,17 @@ if (BUILD_FIRST) {
   }
 }
 
-// 1. pnpm-lock.yaml is in sync with every workspace package.json. This is
-// the JS twin of gate 7's `cargo metadata --locked`, and the one with the
-// widest blast radius in CI: `pnpm install --frozen-lockfile` is the FIRST
-// real step of seven of the eleven jobs in test.yml (build, typecheck, lint,
-// node-tests, viewer-e2e, plato-check, docs-checks), so a package.json edited
-// without regenerating the lockfile turns all seven red before a single test
-// runs. It costs ~0.2s to catch here.
+// 1. pnpm-lock.yaml is in sync with every workspace package.json: the JS
+// twin of gate 7, and the first real step of every job the header lists for
+// it and of many jobs added since, so a package.json edited without
+// regenerating the lockfile turns them all red before a single test runs.
+// It costs ~0.2s to catch here.
 //
 // `--lockfile-only` makes this a pure verification: pnpm resolves and
 // compares, and never touches node_modules. Combined with `--frozen-lockfile`
 // it also cannot rewrite pnpm-lock.yaml — frozen-lockfile errors out before
 // any write on drift, and on a clean tree there is nothing to write. Verified
 // both ways against a `git status` that stayed empty.
-//
-// Unlike gates 2-4 below this needs NO node_modules, so it is the one gate
-// that still gives a real answer on a fresh clone.
 runGate(
   'pnpm-lock.yaml freshness',
   'pnpm',
@@ -302,7 +190,7 @@ runGate(
 
 // 2-4 shell out through `pnpm run`, so they need the workspace installed —
 // without it they report a missing `turbo` as a stale generated file.
-if (!nodeModulesInstalled()) {
+if (!nodeModulesInstalled(ROOT)) {
   record(
     'check:bim-globals / docs:check-generated',
     'skip',
@@ -337,8 +225,8 @@ if (!nodeModulesInstalled()) {
 // package added but never `pnpm lint:baseline`-d silently has no ratchet at
 // all (this is the OTHER gate PR #2632 hit). Like api-surface, this
 // type-checks every package against its siblings' BUILT dist/ types, so it
-// shares the same "needs dist/" precondition — reuse allDistBuilt() below.
-if (!BUILD_FIRST && !allDistBuilt()) {
+// shares the same "needs dist/" precondition.
+if (!BUILD_FIRST && !allDistBuilt(ROOT)) {
   record(
     'check-unused-locals',
     'skip',
@@ -363,7 +251,7 @@ if (!BUILD_FIRST && !allDistBuilt()) {
 
 // 6. API surface — needs the FULL workspace dist/, which this script does
 // not build by default (see header comment).
-if (!BUILD_FIRST && !allDistBuilt()) {
+if (!BUILD_FIRST && !allDistBuilt(ROOT)) {
   record(
     'check:api-surface',
     'skip',
@@ -388,14 +276,9 @@ if (!BUILD_FIRST && !allDistBuilt()) {
 }
 
 // 7. Cargo.lock is in sync with the manifests (rust-tests job). Cheap
-// (resolve only, no compile), and it fails BEFORE Clippy or `cargo test` run
-// — the same "zero test signal" shape as gates 1-5, just missed at first
-// because the original version of this script only audited the build/lint/
-// node-tests jobs (#2631 review). Skipped, not failed, when `cargo` is not
-// on PATH: this repo's frontend-only contributors don't necessarily have
-// the Rust toolchain installed, and CI's own rust-tests job only runs when
-// the `rust` path filter fires, so an absent binary here proves nothing
-// about staleness.
+// (resolve only, no compile), and it fails BEFORE Clippy or `cargo test` run.
+// Skipped, not failed, when `cargo` is not on PATH (see the header); CI's
+// rust-tests job only runs when the `rust` path filter fires anyway.
 if (which('cargo')) {
   runGate(
     'cargo metadata --locked',
@@ -510,26 +393,4 @@ runGate('check:structural-coverage-ledger', 'node', ['scripts/generate-structura
     'to re-score: node tests/structural-coverage/score.mjs; to re-baseline after reviewing every changed cell: cp tests/structural-coverage/.out/summary.json tests/structural-coverage/baseline/r<N>.json, ' +
     'point the ratchet step in .github/workflows/test.yml at r<N>.json, ' +
     'then node scripts/generate-structural-coverage-ledger.mjs and commit the new baseline, workflow and ledger');
-hr();
-const failed = results.filter((r) => r.status === 'fail');
-const skipped = results.filter((r) => r.status === 'skip');
-const info = results.filter((r) => r.status === 'info');
-const passed = results.filter((r) => r.status === 'pass');
-
-console.log(
-  `Summary: ${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped, ${info.length} informational.`,
-);
-
-if (failed.length > 0) {
-  console.log('\n❌ Stale generated file(s) — regenerate and commit before pushing:\n');
-  for (const r of failed) {
-    console.log(`  - ${r.name}`);
-    if (r.fix) console.log(`      ${r.fix}`);
-  }
-  process.exit(1);
-}
-
-console.log('\n✅ Every gate that ran is clean.');
-if (skipped.length > 0 || (info.length > 0 && !FULL)) {
-  console.log('   (some gates were skipped/informational only — see notes above)');
-}
+if (printSummary(results, FULL)) process.exit(1);

@@ -40,7 +40,7 @@ function constraintKey(c: IDSConstraint | undefined): string {
 }
 
 /** What a facet is "about": stable across value edits. */
-export function facetKey(f: IDSFacet): string {
+function facetKey(f: IDSFacet): string {
   switch (f.type) {
     case 'entity':
       return `entity:${constraintKey(f.name)}`;
@@ -99,7 +99,7 @@ export interface Pairing<S extends string> {
  * each returns a score (> 0 means a candidate pair) for unmatched pairs.
  * `seed` pre-assigns pairs (e.g. matched by node id elsewhere).
  */
-export function cascade<A, B, S extends string>(
+function cascade<A, B, S extends string>(
   prev: readonly A[],
   next: readonly B[],
   steps: [S, (a: A, b: B) => number][],

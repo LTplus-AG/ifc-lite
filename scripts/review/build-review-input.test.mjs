@@ -25,7 +25,7 @@ import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
 import { buildPack, MAX_PROMPT_BYTES } from './build-context-pack.mjs';
 import { buildPrompt } from './run-reviewer.mjs';
 import { excludedSection, EXCLUDED_SECTION_MAX_BYTES } from './prompt-paths.mjs';
-import { pageAll as pageFiles } from '../check-review-posted.mjs';
+import { pageAll as pageFiles } from '../lib/review-posted-github.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'build-review-input.mjs');

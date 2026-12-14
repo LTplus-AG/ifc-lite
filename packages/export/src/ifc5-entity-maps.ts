@@ -1,0 +1,217 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Spatial path mapping and visibility filtering helpers for IFC5 (IFCX) export.
+ */
+
+import type { Ifc5ExportOptions } from './ifc5-types.js';
+import type { Ifc5TreeScope } from './ifc5-tree-scope.js';
+import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { generateUuid, stepTypeToClassName, stripNodePathPrefix } from './ifc5-export-helpers.js';
+
+/** Derived path, hierarchy, and unique child-name lookups for one IFC5 export pass. */
+export interface Ifc5EntityMaps {
+  /** UUID path for each entity expressId */
+  entityUuids: Map<number, string>;
+  /** Real names from SpatialNode tree (reliable for spatial containers) */
+  spatialNodeNames: Map<number, string>;
+  /** Effective parent→children map, keyed by parent expressId (`undefined` for document-root bucket). */
+  childrenOf: Map<number | undefined, number[]>;
+  /** Surviving entities whose ancestors were all omitted by a filter and must be rooted under document root. */
+  rootedByFiltering: Set<number>;
+  /** Unique child name per entity (with _<id> suffix when siblings collide) */
+  childNames: Map<number, string>;
+}
+
+/**
+ * Build UUID paths and child-name maps for all entities.
+ *
+ * IFCX uses flat UUID paths (not hierarchical). Hierarchy is expressed
+ * solely via the `children` dict on each node. This helper:
+ * 1. Assigns a UUID to every emitted entity (using GlobalId when available)
+ * 2. Builds the parent→children map (containment, then decomposition)
+ * 3. Computes unique child names for the children dict keys
+ *
+ * @param isOmitted `export`'s single emission gate — true for an entity that
+ *   will NOT be emitted as a node (deleted, hidden, or outside the exported
+ *   tree). Every step below is driven by it rather than by the deletion
+ *   check alone, so the maps can never describe a node `export` never wrote.
+ * @param stripPathPrefix see {@link Ifc5ExportOptions.stripPathPrefix}.
+ */
+export function buildIfc5EntityMaps(
+  rows: readonly Ifc5EntityRow[],
+  isOmitted: (id: number) => boolean,
+  treeScope: Ifc5TreeScope,
+  stripPathPrefix?: string,
+): Ifc5EntityMaps {
+  // --- 1. Assign UUID paths ---
+  // An omitted entity gets no UUID entry. `getIfc5ChildrenForEntity`'s `addChild`
+  // looks up `entityUuids.get(childId)` and skips silently when absent, so
+  // this is also what keeps an omitted entity from surviving as a *child
+  // reference* of a still-exported parent even though `spatialHierarchy`
+  // (computed once from the parsed source, not re-derived per export) may
+  // still list it as contained (#2046, #2047).
+  const entityUuids = new Map<number, string>();
+  for (const row of rows) {
+    const id = row.expressId;
+    if (isOmitted(id)) continue;
+    // Use IFC GlobalId if available, otherwise generate a deterministic UUID
+    const globalId = row.globalId;
+    entityUuids.set(id, globalId ? stripNodePathPrefix(globalId, stripPathPrefix) : generateUuid(id));
+  }
+
+  // --- 2. Build parent→children and spatial maps ---
+  // Containment first, decomposition second — see ifc5-tree-scope.ts. The
+  // same scope answers tree membership, so what the filter KEEPS and what
+  // the hierarchy can PLACE cannot drift apart (#4841).
+  const { parentOf, spatialNodeNames } = treeScope;
+
+  // --- 3. Compute unique child names ---
+  // Build entity name lookup
+  const entityNameById = new Map<number, string>();
+  for (const row of rows) {
+    const id = row.expressId;
+    if (isOmitted(id)) continue;
+    let name = row.name;
+    if (!name) name = spatialNodeNames.get(id) || '';
+    if (!name) {
+      if (row.type !== 'IFCUNCLASSIFIED') name = stepTypeToClassName(row.type);
+    }
+    entityNameById.set(id, name);
+  }
+
+  // Resolve the nearest EMITTED ancestor for an emitted child, walking
+  // `parentOf` up past any omitted parent (#2047: filtering out a container
+  // — by deleting it, or by hiding it — must not strand its still-exported
+  // contents; they move up to the nearest emitted ancestor). Returning
+  // `undefined` means no ancestor was emitted; the caller records that in
+  // `rootedByFiltering` and `export` lists the child directly under the
+  // document-root node, so it stays reachable. Bounded by a visited-set so
+  // a cycle in `parentOf` (malformed or adversarial hierarchy) roots the
+  // child the same way instead of spinning.
+  //
+  // The cycle check MUST run before the omitted check. `childId` itself is
+  // seeded into `visited` and is never omitted (the caller only resolves
+  // emitted children), so a cycle that loops back through `childId` — e.g.
+  // parentOf: childId -> omittedA -> childId, a malformed/adversarial
+  // hierarchy — would otherwise pass `!isOmitted(current)` the instant
+  // `current` becomes `childId` again and hand back `childId` as its own
+  // parent. Checking `visited` first catches that revisit and roots the
+  // walk instead.
+  const resolveEmittedParent = (childId: number): number | undefined => {
+    const visited = new Set<number>([childId]);
+    let current = parentOf.get(childId);
+    while (current !== undefined) {
+      if (visited.has(current)) return undefined; // cycle: give up, root it
+      if (!isOmitted(current)) return current;
+      visited.add(current);
+      current = parentOf.get(current);
+    }
+    return undefined;
+  };
+
+  // Group children by their nearest emitted ancestor. `spatialHierarchy` is
+  // computed once from the parsed source and is not re-derived per export,
+  // so it can still list a now-omitted id as contained (or as a container)
+  // — omitted children are skipped outright, and an omitted parent no
+  // longer strands its children in an unread bucket: they're re-parented to
+  // whatever emitted ancestor `resolveEmittedParent` finds.
+  const childrenOf = new Map<number | undefined, number[]>();
+  const rootedByFiltering = new Set<number>();
+  for (const [childId] of parentOf) {
+    if (isOmitted(childId)) continue;
+    const effectiveParent = resolveEmittedParent(childId);
+    // No emitted ancestor at all: the child had a place in the tree and a
+    // filter took it away. Remember it so `export` can list it under the
+    // document root — the `undefined` bucket itself is read only by the
+    // collision-naming loop below, so bucket membership alone would leave
+    // the child emitted but unreachable (#2047).
+    if (effectiveParent === undefined) rootedByFiltering.add(childId);
+    if (!childrenOf.has(effectiveParent)) childrenOf.set(effectiveParent, []);
+    childrenOf.get(effectiveParent)!.push(childId);
+  }
+  for (const row of rows) {
+    const id = row.expressId;
+    if (isOmitted(id)) continue;
+    if (!parentOf.has(id)) {
+      if (!childrenOf.has(undefined)) childrenOf.set(undefined, []);
+      childrenOf.get(undefined)!.push(id);
+    }
+  }
+
+  // Compute unique child names: append _<expressId> on collision
+  const childNames = new Map<number, string>();
+  for (const [, siblings] of childrenOf) {
+    const nameCount = new Map<string, number>();
+    for (const id of siblings) {
+      const raw = entityNameById.get(id) || `e${id}`;
+      const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
+      nameCount.set(safe, (nameCount.get(safe) || 0) + 1);
+    }
+    for (const id of siblings) {
+      const raw = entityNameById.get(id) || `e${id}`;
+      const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
+      childNames.set(id, nameCount.get(safe)! > 1 ? `${safe}_${id}` : safe);
+    }
+  }
+
+  return { entityUuids, spatialNodeNames, childrenOf, rootedByFiltering, childNames };
+}
+
+/**
+ * Get children for a spatial entity.
+ * IFCX children format: { childName: childUuid }
+ */
+export function getIfc5ChildrenForEntity(
+  maps: Pick<Ifc5EntityMaps, 'entityUuids' | 'childrenOf' | 'childNames'>,
+  entityId: number,
+): Record<string, string | null> {
+  const children: Record<string, string | null> = {};
+
+  const addChild = (childId: number) => {
+    const childUuid = maps.entityUuids.get(childId);
+    if (!childUuid) return;
+    const childName = maps.childNames.get(childId) || `e${childId}`;
+    children[childName] = childUuid;
+  };
+
+  // Both spatial nesting (Project→Site→Building→Storey) and element
+  // containment (Storey→Wall, etc.) were folded into `maps.childrenOf` by
+  // `buildIfc5EntityMaps`, already re-parented past any omitted ancestor
+  // (#2047) and already excluding omitted children (#2046). This is the
+  // single source of truth for the emitted tree — do not re-derive it from
+  // `spatialHierarchy` here, or an omitted node's children go unreachable
+  // again.
+  const childIds = maps.childrenOf.get(entityId);
+  if (childIds) {
+    for (const childId of childIds) {
+      addChild(childId);
+    }
+  }
+
+  return children;
+}
+
+/**
+ * Build visible entity set if visibility filtering is requested.
+ */
+export function buildIfc5VisibleSet(
+  options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
+  rows: readonly Ifc5EntityRow[],
+): Set<number> | null {
+  if (!options.visibleOnly) return null;
+
+  const hidden = options.hiddenEntityIds ?? new Set<number>();
+  const isolated = options.isolatedEntityIds ?? null;
+  const visible = new Set<number>();
+
+  // Hidden wins inside an isolation too, as in the STEP export (#10695).
+  for (const row of rows) {
+    const id = row.expressId;
+    if (!hidden.has(id) && (!isolated || isolated.has(id))) visible.add(id);
+  }
+
+  return visible;
+}

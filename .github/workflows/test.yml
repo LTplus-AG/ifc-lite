@@ -1393,19 +1393,6 @@ jobs:
           toolchain: stable
           components: rustfmt
       - run: pnpm install --frozen-lockfile
-      # #8567: the finisher oracle runs real encodes and probes their timestamps.
-      # An encoder-less runner skips every baseline test, so no mutation verdict
-      # is possible. Playwright's private ffmpeg binary does not provide ffprobe.
-      - name: Install showcase oracle video tools
-        run: |
-          if git diff --name-only --diff-filter=d origin/main...HEAD -- examples/gaussian-splat-spike | grep -q .; then
-            if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends ffmpeg
-            fi
-            ffmpeg -version
-            ffprobe -version
-          fi
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1416,20 +1403,6 @@ jobs:
         with:
           name: example-build-output
           path: examples
-      # #4079 taught scripts/lib/revert-oracle-python.mjs to route a changed
-      # `test_*.py` / `*_test.py` ANYWHERE in the repo (routing is
-      # marker-based — `pythonTestOwner` walks up to the nearest project
-      # marker, not scoped to any one directory) through `python3 -m
-      # pytest`, but this runner's base image ships python3 with
-      # NO pytest module — an oracle run over such a diff exits BASELINE-BROKEN
-      # (`No module named pytest`), not a real verdict. Installed only when
-      # the `changes` job's `python` filter says this diff could reach that
-      # lane, mirroring ifcopenshell-parity.yml's own `full` job: the full
-      # requirements.lock, not bare pytest, because test_validate_export.py's
-      # SchemaConformanceHasTeeth cases (#4043) import ifcopenshell and are
-      # `unittest.skipUnless(HAVE_IFCOPENSHELL, ...)` — bare pytest would run
-      # them as silent skips instead of the real assertions the oracle needs
-      # to revert against.
       # #6267: a changed Playwright spec can be the witness, measured in a real
       # browser. Manifest fixtures are provisioned for every oracle runner;
       # the optional browser encoder is installed only for these specs. The
@@ -1447,6 +1420,20 @@ jobs:
           else
             echo "frames=false" >> "$GITHUB_OUTPUT"
           fi
+      # #4079 taught scripts/lib/revert-oracle-python.mjs to route a changed
+      # `test_*.py` / `*_test.py` ANYWHERE in the repo (routing is
+      # marker-based — `pythonTestOwner` walks up to the nearest project
+      # marker, not scoped to any one directory) through `python3 -m
+      # pytest`, but this runner's base image ships python3 with
+      # NO pytest module — an oracle run over such a diff exits BASELINE-BROKEN
+      # (`No module named pytest`), not a real verdict. Installed only when
+      # the `changes` job's `python` filter says this diff could reach that
+      # lane, mirroring ifcopenshell-parity.yml's own `full` job: the full
+      # requirements.lock, not bare pytest, because test_validate_export.py's
+      # SchemaConformanceHasTeeth cases (#4043) import ifcopenshell and are
+      # `unittest.skipUnless(HAVE_IFCOPENSHELL, ...)` — bare pytest would run
+      # them as silent skips instead of the real assertions the oracle needs
+      # to revert against.
       - name: Provision optional revert-oracle runner toolchains
         uses: ./.github/actions/setup-revert-oracle
         with:
@@ -1712,10 +1699,9 @@ jobs:
   # job cap. To change the shard count (back to fourteen, or to sixteen),
   # change these together, or scripts-tests fails: the viewer matrix, both
   # TEST_SHARDS settings, the manifest count, `SHARDS` in
-  # scripts/viewer-test-shards.test.mjs, and the shard-lane lists in
-  # scripts/lib/pr-review-signal.mjs and its tests
-  # (scripts/lib/pr-review-signal.test.mjs, scripts/check-pr-review-signal.test.mjs).
-  # PR review signal and the dirty-PR scanner derive check names from literal lists.
+  # scripts/viewer-test-shards.test.mjs, and the shard counts that
+  # scripts/lib/pr-review-signal.test.mjs and
+  # scripts/check-pr-review-signal.test.mjs pin against this file's matrix.
   #
   # The selector packs measured files from apps/viewer/test-durations.json
   # longest first onto the least-loaded shard. Adding or removing a file
@@ -2981,6 +2967,10 @@ jobs:
       - name: WASM contract tests (real processGeometryBatch boundary)
         if: matrix.shard == 4
         run: pnpm test:wasm-contract
+      - name: GPU tessellation corpus contract (WASM and IFGP)
+        if: matrix.shard == 4
+        timeout-minutes: 2
+        run: node --test tests/benchmark/gpu-tessellation/corpus-contracts.test.mjs
       - name: Rust diff real IFC parity (#8042)
         if: matrix.shard == 4
         timeout-minutes: 5

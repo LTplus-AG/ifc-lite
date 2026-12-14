@@ -29,6 +29,7 @@ import { loadPlayerValues, savePlayerValues } from '@/lib/flow/player-values';
 import { FlowPlayerField } from './FlowPlayerField';
 import { FlowValuePreview } from './FlowValuePreview';
 import { useFlowRunner } from './useFlowRunner';
+import { Button } from '@/components/ui/button';
 import { FLOW_BUTTON, FLOW_PRIMARY_BUTTON } from './flow-button';
 
 const button = FLOW_BUTTON;
@@ -120,21 +121,22 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
       )}
 
       </fieldset>
-      <button
+      <Button
+        variant="ghost"
         type="button"
-        className={`${FLOW_PRIMARY_BUTTON} inline-flex w-fit items-center gap-1`}
+        className={`${FLOW_PRIMARY_BUTTON} w-fit gap-1`}
         disabled={!canRun || !validated.ok}
         onClick={onRun}
       >
         <Play className="h-3 w-3" aria-hidden="true" />{t('common.run')}
-      </button>
+      </Button>
 
-      {running && <button type="button" className={button} onClick={cancel}>{t('automationEditor.cancel')}</button>}
+      {running && <Button variant="ghost" type="button" className={button} onClick={cancel}>{t('automationEditor.cancel')}</Button>}
       {progress && <output aria-live="polite">{progress}</output>}
       {storageError && <output className="text-warn">{t('automationEditor.storageError', { reason: storageError })}</output>}
       {warnings.length > 0 && <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
-      {artifacts.map((artifact) => <button key={artifact.id} type="button" className={button}
-        onClick={() => downloadBlob(artifact.blob, artifact.name)}>{t('automationEditor.download', { name: artifact.name })}</button>)}
+      {artifacts.map((artifact) => <Button key={artifact.id} variant="ghost" type="button" className={`${button} whitespace-normal`}
+        onClick={() => downloadBlob(artifact.blob, artifact.name)}>{t('automationEditor.download', { name: artifact.name })}</Button>)}
       {lastError && <div className="text-danger">{t('flowPanel.run.failed')}: {lastError}</div>}
 
       {doc.outputs.length > 0 && (

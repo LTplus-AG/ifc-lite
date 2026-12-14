@@ -11,6 +11,7 @@
  */
 
 import type { ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -109,11 +110,11 @@ export function CompareResultView({ result, filter = ALL_COMPARE_RESULTS, onFilt
                 <option value="container">{t('comparePanel.filters.container')}</option>
               </select>
             </label>
-            <button type="button" onClick={() => onFilter(ALL_COMPARE_RESULTS)}
+            <Button variant="ghost" type="button" onClick={() => onFilter(ALL_COMPARE_RESULTS)}
               disabled={!filter.category && !filter.kind}
-              className="text-xs rounded px-2 py-1 hover:bg-muted disabled:opacity-50">
+              className="h-auto rounded px-2 py-1 text-xs font-normal hover:bg-muted hover:text-foreground disabled:opacity-50">
               {t('comparePanel.filters.reset')}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

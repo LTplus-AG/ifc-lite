@@ -51,7 +51,7 @@ export function facetSites(doc: StudioDocument, specIndex: number, section: Sect
   return facets.map((facet, index) => ({ specIndex, specId: spec.id, section, index, facet, nodes: ids[index] }));
 }
 
-export function allFacetSites(doc: StudioDocument): FacetSite[] {
+function allFacetSites(doc: StudioDocument): FacetSite[] {
   return doc.ids.specifications.flatMap((_, i) => SECTIONS.flatMap((s) => facetSites(doc, i, s)));
 }
 

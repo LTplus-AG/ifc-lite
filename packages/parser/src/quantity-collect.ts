@@ -156,7 +156,7 @@ const SIMPLE_QUANTITY_VALUE_SLOT = 3;
  * the entity is retained at all, so a subtype missing THERE never reaches this
  * map and the quantity does not exist rather than being mislabelled.
  */
-export function collectQuantitiesFromRefs(
+function collectQuantitiesFromRefs(
     store: QuantityLookupStore,
     extractor: EntityExtractor,
     refs: unknown,

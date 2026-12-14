@@ -23,14 +23,46 @@
  * (a batch member or a queue entry) its label is kept but marked
  * `queueLabelUnverified`, which readiness holds as pending: nothing is ejected
  * for a deferral. Any other unresolved queue label is dropped.
+ *
+ * Release PRs are the one exception: see `isVersionPr`.
  */
 
+import { TRAIN_HEAD_PREFIX } from '../core/order.js';
 import type { DoMemory, PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, RateLimitError } from './errors.js';
 import { linkRel } from './http-util.js';
 import { admissionLabels, type RawLabelEvent, type RawPr } from './read-world-query.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
+
+/**
+ * The changesets version PR is admitted on any applied queue label, without
+ * reading its label history, which is too long for REST (README, "Queue
+ * admission"). The login is hardcoded, not a policy key: the strict policy
+ * parser would reject a key merged before the Worker reading it is deployed.
+ * The world query reads the last 50 commits, so a PR with more never
+ * qualifies and falls back to label provenance; the version PR is one commit.
+ */
+const RELEASE_PR_AUTHOR = 'ifc-lite-release-bot';
+
+const isReleaseAccount = (login: string | undefined): boolean => login?.toLowerCase() === RELEASE_PR_AUTHOR;
+const isId = (oid: unknown): oid is string => typeof oid === 'string' && oid.length > 0;
+
+function isVersionPr(raw: RawPr, base: string): boolean {
+  const { nodes, totalCount } = raw.commits;
+  return raw.isCrossRepository === false && raw.headRefName === `${TRAIN_HEAD_PREFIX}${base}` && raw.baseRefName === base &&
+    isReleaseAccount(raw.author?.login) && totalCount === nodes.length &&
+    // The commits checked must be the PR's: the head is among them (by id, not list position). Every id is
+    // a non-empty string (below), so a missing or empty head id matches nothing.
+    nodes.some((n) => n?.commit?.oid === raw.headRefOid) &&
+    // GitHub resolves the author from its email, which anyone can set; only GitHub's own signature
+    // (the release action commits through the API) shows the commit was not made locally. A null
+    // node cannot be verified, so it fails the rule.
+    nodes.every((n) => {
+      const commit = n?.commit;
+      return isId(commit?.oid) && isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true;
+    });
+}
 
 /** REST event pages read per PR, newest first (100 events each). */
 export const MAX_LABEL_EVENT_PAGES = 10;
@@ -88,6 +120,7 @@ export class LabelProvenance {
   /** Sets `state.labels` from GraphQL or the cache, or provisionally and queues the PR for `resolve`. */
   admit(raw: RawPr, state: PrState): void {
     const { policy } = this.o;
+    if (isVersionPr(raw, policy.base)) return; // every applied label stands, as `toPrState` mapped it
     const applied = appliedQueueLabels(raw, policy.labels.queue);
     if (applied.length === 0 || graphqlHistoryComplete(raw, applied)) {
       state.labels = admissionLabels(raw, policy.labels.queue, policy.maintainers);

@@ -18,104 +18,33 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
-import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { convertEntityType, type IfcSchemaVersion } from './schema-converter.js';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { Ifc5AppearanceWriter } from './ifc5-appearance.js';
-import { IFCX_APPEARANCE_SCHEMAS, type IfcxEncodedImage } from '@ifc-lite/ifcx';
+import { IFCX_APPEARANCE_SCHEMAS } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
-import { collectRequiredImports, generateUuid, stepTypeToClassName, stripNodePathPrefix, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
-import { readPsetsForIfc5, writePsetProperties, type PropertyCollision, type PsetPropertySinks } from './ifc5-pset-properties.js';
+import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc5-export-helpers.js';
+import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
-import { buildIfc5TreeScope, type Ifc5TreeScope } from './ifc5-tree-scope.js';
-import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
+import { ifc5EntityRows } from './ifc5-effective-rows.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
+import type {
+  Ifc5ExportOptions,
+  Ifc5ExportResult,
+  IfcxFileOutput,
+  IfcxNodeOutput,
+} from './ifc5-types.js';
+import {
+  buildIfc5EntityMaps,
+  buildIfc5VisibleSet,
+  getIfc5ChildrenForEntity,
+} from './ifc5-entity-maps.js';
+import { convertIfc5MeshesToUsd } from './ifc5-mesh-geometry.js';
 export { exportIfcxToStep } from './ifcx-to-step.js';
-// Types
-
-/** Options for IFC5 export */
-export interface Ifc5ExportOptions {
-  /** Original image bytes keyed by exact MeshTextureRef.url; retained in IFCX without recompression. */
-  textureSources?: ReadonlyMap<string, IfcxEncodedImage>;
-  /** Author name */
-  author?: string;
-  /** Data version identifier */
-  dataVersion?: string;
-  /** Include geometry as USD meshes (default: true) */
-  includeGeometry?: boolean;
-  /** Include properties (default: true) */
-  includeProperties?: boolean;
-  /** Apply mutations (default: true if mutation view provided) */
-  applyMutations?: boolean;
-  /** Pretty print JSON (default: true) */
-  prettyPrint?: boolean;
-  /** Only export visible entities */
-  visibleOnly?: boolean;
-  /** Hidden entity IDs (local expressIds) */
-  hiddenEntityIds?: Set<number>;
-  /** Isolated entity IDs (local expressIds, null = no isolation) */
-  isolatedEntityIds?: Set<number> | null;
-  /** Only export properties with known IFC5 schemas (default: true).
-   *  When false, all IFC4 properties are exported even if they lack
-   *  an official IFC5 schema definition (viewer may show warnings). */
-  onlyKnownProperties?: boolean;
-  /** Only export entities reachable from the spatial tree (default: true).
-   *  When true, relationship entities (IfcRel*), type objects, materials,
-   *  and other non-spatial entities are excluded from the output. */
-  onlyTreeEntities?: boolean;
-  /**
-   * A namespace prefix to remove from GlobalId-derived node paths (#4444). A
-   * store reconstructed from a shared room keys its entities by room path,
-   * `/<slotId>/<GlobalId>`; the slot is the room's namespace, not the
-   * model's, so the exported file carries `/<GlobalId>` — the same paths a
-   * single-model room exports. GlobalIds outside the prefix are untouched.
-   */
-  stripPathPrefix?: string;
-  /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
-  preserveStep?: boolean;
-}
-
-/** Result of IFC5 export */
-export interface Ifc5ExportResult {
-  /** IFCX JSON content */
-  content: string;
-  /** Statistics */
-  stats: {
-    nodeCount: number;
-    propertyCount: number;
-    meshCount: number;
-    fileSize: number;
-    /** Psets the exporter could not represent (see {@link recordIfEmptyPset}, #5201); check this is 0 before treating the export as complete. `unrepresentedPropertySets` names each one. */
-    skippedCount: number;
-    unrepresentedPropertySets: UnrepresentedPropertySet[];
-    /** Official-schema flat keys two psets on one entity disagreed on (#5376). With `onlyKnownProperties: false` every value also went out pset-qualified (`valueLost: false`). */
-    propertyCollisions: PropertyCollision[];
-  };
-}
-
-/** IFCX file structure */
-interface IfcxFileOutput {
-  header: {
-    id: string;
-    ifcxVersion: string;
-    dataVersion: string;
-    author: string;
-    timestamp: string;
-  };
-  imports: { uri: string }[];
-  schemas: Record<string, unknown>;
-  data: IfcxNodeOutput[];
-}
-
-/** IFCX node in output */
-interface IfcxNodeOutput {
-  path: string;
-  children?: Record<string, string | null>;
-  inherits?: Record<string, string | null>;
-  attributes?: Record<string, unknown>;
-}
+export type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-types.js';
 
 // ============================================================================
 // Exporter
@@ -129,35 +58,8 @@ export class Ifc5Exporter {
   private mutationView: MutablePropertyView | null;
   private geometryResult: GeometryResult | null;
   private idOffset: number;
-  /** Unique child name per entity (with _<id> suffix when siblings collide) */
-  private childNames = new Map<number, string>();
-  /** Real names from SpatialNode tree (reliable for spatial containers) */
-  private spatialNodeNames = new Map<number, string>();
-  /** UUID path for each entity expressId */
+  /** UUID path for each entity expressId (inspected by tests after `export()`). */
   private entityUuids = new Map<number, string>();
-  /**
-   * Effective parent→children map, keyed by parent expressId (`undefined` for
-   * the document-root bucket). The single source of truth for
-   * {@link getChildrenForEntity} — built once per export in
-   * {@link buildEntityMaps}, already re-parented past any omitted ancestor
-   * (#2047) and already excludes omitted children (#2046).
-   */
-  private childrenOf = new Map<number | undefined, number[]>();
-  /**
-   * The subset of the `undefined` bucket that got there because a FILTER
-   * severed it from the tree: an emitted child whose every ancestor is
-   * omitted (deleted, hidden, or outside the exported tree), or whose only
-   * route up runs through a cycle. These are merged into the document-root
-   * node's children by {@link export} so filtering can never silently drop
-   * an exported element out of the exported hierarchy (#2047).
-   *
-   * Deliberately not the whole bucket: the bucket also collects entities that
-   * never had a parent at all (every non-spatial entity, once
-   * `onlyTreeEntities: false` stops filtering them out). Those were never in
-   * the tree and no filter removed them, so hoisting them under the root
-   * would invent hierarchy rather than restore it.
-   */
-  private rootedByFiltering = new Set<number>();
 
   constructor(
     dataStore: IfcDataStore,
@@ -190,7 +92,7 @@ export class Ifc5Exporter {
     );
 
     const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false);
-    const visibleIds = this.buildVisibleSet(options, rows);
+    const visibleIds = buildIfc5VisibleSet(options, rows);
 
     // One effective graph drives membership and parent selection, including overlay endpoint edits.
     const treeScope = buildIfc5TreeScope(this.dataStore, effective, options.applyMutations !== false ? this.mutationView : null);
@@ -200,7 +102,7 @@ export class Ifc5Exporter {
     // mechanisms can keep an entity out of the export — an overlay tombstone
     // (#2046), the UI-level visibility filter, and the spatial-tree filter —
     // but the *tree* the export emits must be consistent with whichever of
-    // them fired. `buildEntityMaps` is fed this same predicate, so UUID
+    // them fired. `buildIfc5EntityMaps` is fed this same predicate, so UUID
     // assignment, the parent→children grouping and the re-parenting walk
     // cannot disagree with the node loop below about what exists: a hidden
     // child used to keep its UUID and dangle off its still-visible parent,
@@ -213,7 +115,8 @@ export class Ifc5Exporter {
       || (treeIds !== null && !treeIds.has(id));
 
     // Build UUID paths and child-name maps from spatial hierarchy
-    this.buildEntityMaps(rows, isOmitted, treeScope, options.stripPathPrefix);
+    const maps = buildIfc5EntityMaps(rows, isOmitted, treeScope, options.stripPathPrefix);
+    this.entityUuids = maps.entityUuids;
 
     // Build mesh lookup by expressId
     const meshByEntity = this.buildMeshLookup(options);
@@ -265,7 +168,7 @@ export class Ifc5Exporter {
       };
 
       // Name → bsi::ifc::prop::Name (IFC5 uses prop namespace, not bsi::ifc::name)
-      const name = row.name || this.spatialNodeNames.get(expressId);
+      const name = row.name || maps.spatialNodeNames.get(expressId);
       if (name) {
         attributes['bsi::ifc::prop::Name'] = name;
       }
@@ -295,7 +198,7 @@ export class Ifc5Exporter {
       const node: IfcxNodeOutput = { path };
 
       // Children from spatial hierarchy
-      const children = this.getChildrenForEntity(expressId);
+      const children = getIfc5ChildrenForEntity(maps, expressId);
       if (Object.keys(children).length > 0) node.children = children;
 
       // Geometry as USD mesh
@@ -303,10 +206,10 @@ export class Ifc5Exporter {
         const meshes = meshByEntity.get(expressId);
         if (meshes && meshes.length > 0) {
           if (meshes.some((mesh) => mesh.texture || mesh.textureRef)) {
-            nodes.push(...appearance.fragments(node, meshes, (mesh) => this.convertToUsdMesh([mesh])));
+            nodes.push(...appearance.fragments(node, meshes, (mesh) => convertIfc5MeshesToUsd([mesh], this.geometryResult?.coordinateInfo)));
             meshCount += meshes.length;
           } else {
-            const usdMesh = this.convertToUsdMesh(meshes);
+            const usdMesh = convertIfc5MeshesToUsd(meshes, this.geometryResult?.coordinateInfo);
             attributes['usd::usdgeom::mesh'] = usdMesh;
 
             // Color/presentation
@@ -329,9 +232,9 @@ export class Ifc5Exporter {
     // Add a document root node that contains the project (IFCX convention).
     const rootChildren: Record<string, string> = {};
     if (projectExpressId !== null) {
-      const projectUuid = this.entityUuids.get(projectExpressId);
+      const projectUuid = maps.entityUuids.get(projectExpressId);
       if (projectUuid) {
-        const projectName = this.childNames.get(projectExpressId) || 'Project';
+        const projectName = maps.childNames.get(projectExpressId) || 'Project';
         rootChildren[projectName] = projectUuid;
       }
     }
@@ -345,12 +248,12 @@ export class Ifc5Exporter {
     // Names come from the same `childNames` pass that named the project, and
     // that pass groups the whole root bucket together, so these keys cannot
     // collide with each other or with it.
-    for (const id of this.rootedByFiltering) {
+    for (const id of maps.rootedByFiltering) {
       if (id === projectExpressId) continue;
       if (!emittedNodes.has(id)) continue;
-      const uuid = this.entityUuids.get(id);
+      const uuid = maps.entityUuids.get(id);
       if (!uuid) continue;
-      rootChildren[this.childNames.get(id) || `e${id}`] = uuid;
+      rootChildren[maps.childNames.get(id) || `e${id}`] = uuid;
     }
     if (Object.keys(rootChildren).length > 0) {
       nodes.unshift({
@@ -400,141 +303,7 @@ export class Ifc5Exporter {
   }
 
   // --------------------------------------------------------------------------
-  // Path building
-  // --------------------------------------------------------------------------
-
-  /**
-   * Build UUID paths and child-name maps for all entities.
-   *
-   * IFCX uses flat UUID paths (not hierarchical). Hierarchy is expressed
-   * solely via the `children` dict on each node. This method:
-   * 1. Assigns a UUID to every emitted entity (using GlobalId when available)
-   * 2. Builds the parent→children map (containment, then decomposition)
-   * 3. Computes unique child names for the children dict keys
-   *
-   * @param isOmitted `export`'s single emission gate — true for an entity that
-   *   will NOT be emitted as a node (deleted, hidden, or outside the exported
-   *   tree). Every step below is driven by it rather than by the deletion
-   *   check alone, so the maps can never describe a node `export` never wrote.
-   * @param stripPathPrefix see {@link Ifc5ExportOptions.stripPathPrefix}.
-   */
-  private buildEntityMaps(rows: readonly Ifc5EntityRow[], isOmitted: (id: number) => boolean, treeScope: Ifc5TreeScope, stripPathPrefix?: string): void {
-
-    // --- 1. Assign UUID paths ---
-    // An omitted entity gets no UUID entry. `getChildrenForEntity`'s `addChild`
-    // looks up `entityUuids.get(childId)` and skips silently when absent, so
-    // this is also what keeps an omitted entity from surviving as a *child
-    // reference* of a still-exported parent even though `spatialHierarchy`
-    // (computed once from the parsed source, not re-derived per export) may
-    // still list it as contained (#2046, #2047).
-    this.entityUuids.clear();
-    for (const row of rows) {
-      const id = row.expressId;
-      if (isOmitted(id)) continue;
-      // Use IFC GlobalId if available, otherwise generate a deterministic UUID
-      const globalId = row.globalId;
-      this.entityUuids.set(id, globalId ? stripNodePathPrefix(globalId, stripPathPrefix) : generateUuid(id));
-    }
-
-    // --- 2. Build parent→children and spatial maps ---
-    // Containment first, decomposition second — see ifc5-tree-scope.ts. The
-    // same scope answers tree membership, so what the filter KEEPS and what
-    // the hierarchy can PLACE cannot drift apart (#4841).
-    const { parentOf, spatialNodeNames } = treeScope;
-    this.spatialNodeNames = spatialNodeNames;
-
-    // --- 3. Compute unique child names ---
-    // Build entity name lookup
-    const entityNameById = new Map<number, string>();
-    for (const row of rows) {
-      const id = row.expressId;
-      if (isOmitted(id)) continue;
-      let name = row.name;
-      if (!name) name = this.spatialNodeNames.get(id) || '';
-      if (!name) {
-        if (row.type !== 'IFCUNCLASSIFIED') name = stepTypeToClassName(row.type);
-      }
-      entityNameById.set(id, name);
-    }
-
-    // Resolve the nearest EMITTED ancestor for an emitted child, walking
-    // `parentOf` up past any omitted parent (#2047: filtering out a container
-    // — by deleting it, or by hiding it — must not strand its still-exported
-    // contents; they move up to the nearest emitted ancestor). Returning
-    // `undefined` means no ancestor was emitted; the caller records that in
-    // `rootedByFiltering` and `export` lists the child directly under the
-    // document-root node, so it stays reachable. Bounded by a visited-set so
-    // a cycle in `parentOf` (malformed or adversarial hierarchy) roots the
-    // child the same way instead of spinning.
-    //
-    // The cycle check MUST run before the omitted check. `childId` itself is
-    // seeded into `visited` and is never omitted (the caller only resolves
-    // emitted children), so a cycle that loops back through `childId` — e.g.
-    // parentOf: childId -> omittedA -> childId, a malformed/adversarial
-    // hierarchy — would otherwise pass `!isOmitted(current)` the instant
-    // `current` becomes `childId` again and hand back `childId` as its own
-    // parent. Checking `visited` first catches that revisit and roots the
-    // walk instead.
-    const resolveEmittedParent = (childId: number): number | undefined => {
-      const visited = new Set<number>([childId]);
-      let current = parentOf.get(childId);
-      while (current !== undefined) {
-        if (visited.has(current)) return undefined; // cycle: give up, root it
-        if (!isOmitted(current)) return current;
-        visited.add(current);
-        current = parentOf.get(current);
-      }
-      return undefined;
-    };
-
-    // Group children by their nearest emitted ancestor. `spatialHierarchy` is
-    // computed once from the parsed source and is not re-derived per export,
-    // so it can still list a now-omitted id as contained (or as a container)
-    // — omitted children are skipped outright, and an omitted parent no
-    // longer strands its children in an unread bucket: they're re-parented to
-    // whatever emitted ancestor `resolveEmittedParent` finds.
-    this.childrenOf.clear();
-    this.rootedByFiltering.clear();
-    for (const [childId] of parentOf) {
-      if (isOmitted(childId)) continue;
-      const effectiveParent = resolveEmittedParent(childId);
-      // No emitted ancestor at all: the child had a place in the tree and a
-      // filter took it away. Remember it so `export` can list it under the
-      // document root — the `undefined` bucket itself is read only by the
-      // collision-naming loop below, so bucket membership alone would leave
-      // the child emitted but unreachable (#2047).
-      if (effectiveParent === undefined) this.rootedByFiltering.add(childId);
-      if (!this.childrenOf.has(effectiveParent)) this.childrenOf.set(effectiveParent, []);
-      this.childrenOf.get(effectiveParent)!.push(childId);
-    }
-    for (const row of rows) {
-      const id = row.expressId;
-      if (isOmitted(id)) continue;
-      if (!parentOf.has(id)) {
-        if (!this.childrenOf.has(undefined)) this.childrenOf.set(undefined, []);
-        this.childrenOf.get(undefined)!.push(id);
-      }
-    }
-
-    // Compute unique child names: append _<expressId> on collision
-    this.childNames.clear();
-    for (const [, siblings] of this.childrenOf) {
-      const nameCount = new Map<string, number>();
-      for (const id of siblings) {
-        const raw = entityNameById.get(id) || `e${id}`;
-        const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
-        nameCount.set(safe, (nameCount.get(safe) || 0) + 1);
-      }
-      for (const id of siblings) {
-        const raw = entityNameById.get(id) || `e${id}`;
-        const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
-        this.childNames.set(id, nameCount.get(safe)! > 1 ? `${safe}_${id}` : safe);
-      }
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Properties
+  // Properties & geometry lookup
   // --------------------------------------------------------------------------
 
   /** Write an entity's psets as IFCX attributes (see `ifc5-pset-properties.ts`, #5201, #5376). */
@@ -544,47 +313,6 @@ export class Ifc5Exporter {
     const psets = readPsetsForIfc5(this.dataStore, this.mutationView, entityId, options.applyMutations !== false);
     return writePsetProperties(attributes, entityId, psets, options.onlyKnownProperties !== false, sinks);
   }
-
-  // --------------------------------------------------------------------------
-  // Children
-  // --------------------------------------------------------------------------
-
-  /**
-   * Get children for a spatial entity.
-   * IFCX children format: { childName: childUuid }
-   */
-  private getChildrenForEntity(
-    entityId: number,
-  ): Record<string, string | null> {
-    const children: Record<string, string | null> = {};
-
-    const addChild = (childId: number) => {
-      const childUuid = this.entityUuids.get(childId);
-      if (!childUuid) return;
-      const childName = this.childNames.get(childId) || `e${childId}`;
-      children[childName] = childUuid;
-    };
-
-    // Both spatial nesting (Project→Site→Building→Storey) and element
-    // containment (Storey→Wall, etc.) were folded into `this.childrenOf` by
-    // `buildEntityMaps`, already re-parented past any omitted ancestor
-    // (#2047) and already excluding omitted children (#2046). This is the
-    // single source of truth for the emitted tree — do not re-derive it from
-    // `spatialHierarchy` here, or an omitted node's children go unreachable
-    // again.
-    const childIds = this.childrenOf.get(entityId);
-    if (childIds) {
-      for (const childId of childIds) {
-        addChild(childId);
-      }
-    }
-
-    return children;
-  }
-
-  // --------------------------------------------------------------------------
-  // Geometry conversion
-  // --------------------------------------------------------------------------
 
   /**
    * Build mesh lookup from GeometryResult, keyed by original expressId.
@@ -605,74 +333,5 @@ export class Ifc5Exporter {
     }
 
     return lookup;
-  }
-
-  /**
-   * Convert tessellated MeshData (Y-up) to USD mesh format (Z-up).
-   * Merges multiple mesh fragments for the same entity.
-   */
-  private convertToUsdMesh(meshes: MeshData[]): {
-    points: number[][];
-    faceVertexIndices: number[];
-  } {
-    const allPoints: number[][] = [];
-    const allIndices: number[] = [];
-    let indexOffset = 0;
-    // The viewer's meshes are in its shifted render frame; points are absolute (#7734).
-    const world = renderFrameWorldOffset(this.geometryResult?.coordinateInfo);
-    for (const mesh of meshes) {
-      // Positions are in the element's local frame (world = origin + position);
-      // fold the per-mesh origin to world BEFORE the Y-up→Z-up swap. The IFCX
-      // consumer treats points as absolute, so bake into the points (no per-node
-      // xformop). No-op when origin is absent/[0,0,0].
-      const o = mesh.origin;
-      const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
-      // Y-up (X right, Y up, Z back) -> Z-up (X right, Y forward, Z up)
-      for (let i = 0; i < mesh.positions.length; i += 3) {
-        const x = mesh.positions[i] + ox;
-        const y = mesh.positions[i + 1] + oy;   // Y-up Y = Z-up Z
-        const z = mesh.positions[i + 2] + oz;   // Y-up Z = -Z-up Y
-        allPoints.push([x + world.x, -z + world.y, y + world.z]);
-      }
-
-      // Offset indices for merged mesh
-      for (let i = 0; i < mesh.indices.length; i += 3) {
-        allIndices.push(
-          mesh.indices[i] + indexOffset,
-          mesh.indices[i + 1] + indexOffset,
-          mesh.indices[i + 2] + indexOffset,
-        );
-      }
-
-      indexOffset += mesh.positions.length / 3;
-    }
-
-    return {
-      points: allPoints,
-      faceVertexIndices: allIndices,
-    };
-  }
-
-  // --------------------------------------------------------------------------
-  // Visibility
-  // --------------------------------------------------------------------------
-
-  /**
-   * Build visible entity set if visibility filtering is requested.
-   */
-  private buildVisibleSet(options: Ifc5ExportOptions, rows: readonly Ifc5EntityRow[]): Set<number> | null {
-    if (!options.visibleOnly) return null;
-
-    const hidden = options.hiddenEntityIds ?? new Set<number>();
-    const isolated = options.isolatedEntityIds ?? null;
-    const visible = new Set<number>();
-
-    // Hidden wins inside an isolation too, as in the STEP export (#10695).
-    for (const row of rows) {
-      const id = row.expressId;
-      if (!hidden.has(id) && (!isolated || isolated.has(id))) visible.add(id);
-    }
-
-    return visible;
   }
 }

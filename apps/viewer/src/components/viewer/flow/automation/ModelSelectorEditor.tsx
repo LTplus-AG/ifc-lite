@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput } from './editor-styles';
 import type { ModelSelector } from '@ifc-lite/flow-nodes';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 
 export function ModelSelectorEditor({ value, onChange, slots, label }: {
@@ -22,6 +23,6 @@ export function ModelSelectorEditor({ value, onChange, slots, label }: {
     {value.kind === 'slot' ? <select className={automationInput} aria-label={label} value={text} onChange={(event) => update(value.kind, event.target.value)}>
       <option value="">{t('automationEditor.chooseSlot')}</option>
       {slots.map((slot) => <option key={slot} value={slot}>{slot}</option>)}
-    </select> : <input className={automationInput} aria-label={label} value={text} onChange={(event) => update(value.kind, event.target.value)} />}
+    </select> : <Input className={automationInput} aria-label={label} value={text} onChange={(event) => update(value.kind, event.target.value)} />}
   </div>;
 }

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return the unmodified STEP line instead of null when a mandatory single-valued ref is excluded so reference-collector.test.ts fails (#13382).",
+  "key": "packages/export/src/reference-line-filter.ts",
+  "mutation": "tests/evidence/export-ref-line-filter/skip-bare-ref-withhold.oracle.patch",
+  "test": "packages/export/src/reference-collector.test.ts"
+}

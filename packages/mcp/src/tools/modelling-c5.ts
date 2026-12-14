@@ -26,8 +26,16 @@ export const modellingC5Tools: Tool[] = [
     description: 'Create or reuse an IfcClassification system and reference. Optionally associate objects with the reference, retaining their other classifications.',
     inputSchema: { type: 'object', properties: { model_id: modelId, System: { type: 'string', minLength: 1 }, Identification: { type: 'string', minLength: 1 }, Name: { type: 'string' }, Source: { type: 'string' }, Edition: { type: 'string' }, Location: { type: 'string' }, objects: ids }, required: ['System', 'Identification'], additionalProperties: false },
     handler: (input, ctx) => invoke(input, ctx, model => {
-      const { model_id: _model, ...params } = input;
-      return model.bim.store.addClassification(model.id, params as unknown as ClassificationInStoreParams);
+      const params: ClassificationInStoreParams = {
+        System: input.System as string,
+        Identification: input.Identification as string,
+        Name: input.Name as string | undefined,
+        Source: input.Source as string | undefined,
+        Edition: input.Edition as string | undefined,
+        Location: input.Location as string | undefined,
+        objects: input.objects as number[] | undefined,
+      };
+      return model.bim.store.addClassification(model.id, params);
     }),
   },
   {

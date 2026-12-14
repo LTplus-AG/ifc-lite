@@ -1,0 +1,11 @@
+--- a/scripts/lib/review-posted-github.mjs
++++ b/scripts/lib/review-posted-github.mjs
+@@ -163,7 +163,7 @@
+   // state, so a PR drafted after its lane ran still stands down (a stated residual).
+   if (data?.draft === true && !isGeneratedReleasePr({ headRef: data?.head?.ref, title: data?.title })) return { exempt: true, why: 'DRAFT' };
+   return {
+-    exempt: headRepo !== repo,
++    exempt: headRepo.toLowerCase() !== repo.toLowerCase(),
+     why: 'FORK',
+   };
+ }

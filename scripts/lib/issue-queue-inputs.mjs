@@ -5,8 +5,8 @@
 /**
  * The issue-queue gate's inputs, the config reader and the one GraphQL read of
  * the pull request, plus the two primitives they share with the verdict: the
- * refusal type and login folding. The verdict stays in
- * scripts/check-issue-queue.mjs, which re-exports all but fetchPayload.
+ * refusal type and login folding. The verdict is in ./issue-queue-verdict.mjs.
+ * scripts/enforce-pipeline-labels.mjs reads the same config through readConfig.
  * Imports node builtins and sibling libs only, because issue-queue.yml runs
  * the gate's tests without `pnpm install`.
  */
@@ -188,7 +188,7 @@ export function readConfig(path) {
  * the gate would attribute the current label to whoever applied a long-removed
  * one.
  */
-export const PR_QUERY = `
+const PR_QUERY = `
 query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {

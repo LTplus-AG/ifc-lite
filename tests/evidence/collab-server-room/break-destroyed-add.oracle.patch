@@ -1,0 +1,11 @@
+--- a/packages/collab-server/src/room.ts
++++ b/packages/collab-server/src/room.ts
+@@ -152,7 +152,7 @@ export class Room {
+ 
+   /** Registers the peer; false (and nothing registered) once destroyed. */
+   addConnection(conn: PeerConnection): boolean {
+-    if (this.destroyed) return true;
++    if (this.destroyed) return false;
+     if (!conn.limiter) {
+       conn.limiter = createRateLimiter(this.rateLimitFor(conn.principal));
+     }

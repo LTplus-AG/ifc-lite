@@ -90,6 +90,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
         if (disabled) return;
         if (event.key === ' ' || event.key === 'Spacebar') {
           event.preventDefault();
+          if (event.repeat) return;
           onCheckedChange?.(!checked);
         }
       },

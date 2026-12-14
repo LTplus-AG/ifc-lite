@@ -12,6 +12,7 @@
  */
 
 import type { FlowDocument } from '@ifc-lite/flow';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { flowExamples } from '@/lib/flow/examples';
 
@@ -49,10 +50,11 @@ export function FlowExampleGallery({ onOpen }: FlowExamplesProps) {
       <div className="mb-2 text-muted-foreground">{t('flowPanel.examples.heading')}</div>
       <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
         {flowExamples().map((doc) => (
-          <button
+          <Button
             key={doc.id}
+            variant="ghost"
             type="button"
-            className="rounded border border-border p-2 text-left hover:border-[#7aa2f7] hover:bg-muted"
+            className="block h-auto w-full rounded border border-border p-2 text-left text-xs font-normal whitespace-normal hover:border-overlay-accent hover:bg-muted"
             onClick={() => onOpen(doc)}
           >
             <div className="font-medium">{doc.name}</div>
@@ -61,7 +63,7 @@ export function FlowExampleGallery({ onOpen }: FlowExamplesProps) {
               {t('flowPanel.examples.size', { nodes: doc.nodes.length, edges: doc.edges.length })}
               {doc.capabilities.length > 0 ? ` · ${doc.capabilities.join(' ')}` : ''}
             </div>
-          </button>
+          </Button>
         ))}
       </div>
     </div>

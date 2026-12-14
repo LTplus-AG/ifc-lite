@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Existing radius tests fail when sagitta returns 0 instead of maxSagitta in radius-plane.ts",
+  "key": "apps/viewer/src/components/viewer/tools/measure-modes/radius-plane.ts",
+  "mutation": "tests/evidence/measure-radius-plane/zero-sagitta.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/tools/measure-modes/radius.test.ts"
+}

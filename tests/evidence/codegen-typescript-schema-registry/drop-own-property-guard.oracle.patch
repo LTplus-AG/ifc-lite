@@ -1,0 +1,10 @@
+--- a/packages/codegen/src/typescript-schema-registry.ts
++++ b/packages/codegen/src/typescript-schema-registry.ts
+@@ -109,6 +109,7 @@ export function getEntityMetadata(typeName: string): EntityMetadata | undefined
+   // Normalize to IfcXxx format
+   const normalized = normalizeTypeName(typeName);
+   const entities = getSchemaRegistry().entities;
++  if (!Object.prototype.hasOwnProperty.call(entities, normalized)) return undefined;
+   return entities[normalized];
+ }
+ 

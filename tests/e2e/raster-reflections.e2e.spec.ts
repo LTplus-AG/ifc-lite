@@ -21,6 +21,7 @@ async function checkReflectionRay(page: import('@playwright/test').Page, size: {
     if (!adapter) throw new Error('Reflection reference requires WebGPU');
     const device = await adapter.requestDevice();
     try {
+      device.pushErrorScope('validation');
       const x = Math.floor(size.width / 2);
       const y = Math.floor(size.height / 2);
       const wall = x + 12;
@@ -42,11 +43,14 @@ async function checkReflectionRay(page: import('@playwright/test').Page, size: {
           fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba8unorm' }] },
         });
         const depth = device.createTexture({ size, format: 'depth32float', sampleCount: samples, usage });
+        const surface = device.createTexture({ size, format: 'rgba8unorm', sampleCount: samples, usage });
         const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
           { binding: 0, resource: scene.createView() }, { binding: 1, resource: depth.createView() },
-          { binding: 2, resource: { buffer: camera } },
+          { binding: 2, resource: { buffer: camera } }, { binding: 3, resource: surface.createView() },
         ] });
-        for (const scenario of ['visible', 'hidden', 'occluded', 'later', 'self'] as const) {
+        for (const scenario of ['visible', 'hidden', 'occluded', 'later', 'self', 'satin', 'matte'] as const) {
+          // The HDR object ID attachment stores opaque roughness in alpha.
+          const roughness = scenario === 'matte' ? 0.9 : scenario === 'satin' ? 0.4 : 0.1;
           // Compress depth for the self-hit control. The first sample is just
           // behind a surface within the thickness tolerance. The opposite
           // neighbour still supplies the original mirror tangent in both cases.
@@ -74,13 +78,15 @@ async function checkReflectionRay(page: import('@playwright/test').Page, size: {
             }` });
           const setup = await device.createRenderPipelineAsync({
             layout: 'auto', vertex: { module: fixture, entryPoint: 'vs' },
-            fragment: { module: fixture, entryPoint: 'fs', targets: [] },
+            fragment: { module: fixture, entryPoint: 'fs', targets: [{ format: 'rgba8unorm', writeMask: 0 }] },
             depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
             multisample: { count: samples },
           });
           const out = device.createTexture({ size, format: 'rgba8unorm', usage: usage | GPUTextureUsage.COPY_SRC });
           const encoder = device.createCommandEncoder();
-          const fill = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: {
+          const fill = encoder.beginRenderPass({ colorAttachments: [{
+            view: surface.createView(), loadOp: 'clear', clearValue: [0, 0, 0, roughness], storeOp: 'store',
+          }], depthStencilAttachment: {
             view: depth.createView(), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store',
           } });
           fill.setPipeline(setup);
@@ -105,15 +111,19 @@ async function checkReflectionRay(page: import('@playwright/test').Page, size: {
           out.destroy();
         }
       }
+      const error = await device.popErrorScope();
+      if (error) throw new Error(error.message);
       return result;
     } finally {
       device.destroy();
     }
   }, { size, shaders: [1, 4].map(samples => ({ samples, code: reflectionShader(samples) })) });
-  expect(frames).toHaveLength(10);
+  expect(frames).toHaveLength(14);
   for (const frame of frames) {
     // Schlick at cos(theta)=0.5 gives 7% of 4.0, or 71/255.
-    const expected = frame.scenario === 'visible' || frame.scenario === 'self' ? 71 : 0;
+    // At roughness 0.4 the smoothstep fade retains 28% of the reflection.
+    const expected = frame.scenario === 'visible' || frame.scenario === 'self' ? 71
+      : frame.scenario === 'satin' ? 20 : 0;
     expect.soft(frame.centre[0], `${frame.samples}× ${frame.scenario}`).toBe(expected);
     expect(frame.centre.slice(1)).toEqual([0, 0, 255]);
     expect(frame.sky).toEqual([0, 0, 0, 255]);

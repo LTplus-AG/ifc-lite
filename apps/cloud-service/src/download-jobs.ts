@@ -21,7 +21,7 @@ interface Job {
 /** Preparation replies immediately; private artifacts are session-owned and claimable once. */
 export class DownloadJobs {
   private readonly jobs = new Map<string, Job>();
-  // Each account prepares one download at a time, so one account cannot hold both slots.
+  // One download per account from prepare through retention to the end of streaming, so one account cannot hold both slots.
   private readonly active = new PrincipalSlots<string>(MAX_ACTIVE_DOWNLOADS, 1);
   constructor(private readonly sessions: CloudSessions) {}
   start(owner: CloudSession, body: Body): string {

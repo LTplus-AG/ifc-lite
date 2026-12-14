@@ -38,6 +38,23 @@ it('returns a job before a download exceeds the 120-second edge limit, then clai
     expect(await response.text()).toBe(model); expect(await readdir(f.root)).toEqual([]);
   } finally { await f.sessions.close(); }
 });
+it('counts an account\'s unpolled failed downloads against its retained cap, not other accounts (#13608)', async () => {
+  let fetches = 0;
+  const f = await fixture(async () => { fetches++; return new Response('', { status: 500 }); });
+  try {
+    const failed: string[] = [];
+    // Each failure frees the active slot, so the next start succeeds once the previous job has failed.
+    for (let n = 0; n < 4; n++) await vi.waitFor(() => { failed.push(f.jobs.start(f.owner, { path: `rev:${n}` })); });
+    await vi.waitFor(() => expect(fetches).toBe(4));
+    // Let the fourth failure release its active slot, so only the retained cap can refuse the fifth start.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(() => f.jobs.start(f.owner, { path: 'rev:fifth' })).toThrow('busy');
+    f.jobs.start(signedOwner(f.sessions, 'other-user'), { path: 'rev:other' });
+    // Polling a failed job removes it and returns the account's retained capacity.
+    expect(() => f.jobs.status(f.owner, failed[0])).toThrow(expect.not.objectContaining({ code: 'download-expired' }));
+    await vi.waitFor(() => f.jobs.start(f.owner, { path: 'rev:after-poll' }));
+  } finally { await f.sessions.close(); }
+});
 it('reserves one global slot when the same cloud account signs in through another session (#13608)', async () => {
   const f = await fixture(async () => new Response(model));
   try {

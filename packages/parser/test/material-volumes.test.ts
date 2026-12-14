@@ -5226,7 +5226,7 @@ ${filler}`);
         expect(extractMaterialVolumes(overLimitLegacy, 10)).toEqual(overLimitEmpty);
     });
 
-    it('caches unexpected source relationship read failures per store and warns once (#13363)', async () => {
+    it('retries unexpected source relationship read failures to match the view path (#13363)', async () => {
         const retryBase = await parse(`#13=IFCWALL('w2',$,'Wall2',$,$,$,$,$,$);
 #30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
@@ -5234,8 +5234,127 @@ ${filler}`);
 #34=IFCRELDEFINESBYTYPE('rt1',$,$,$,(#10,#13),#30);
 #35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13),#11);
 #75=IFCRELDEFINESBYTYPE('rt2',$,$,$,(#99),#30);`);
-        let badRowReads = 0;
-        const retryStore: IfcDataStore = {
+        const makeRetryStore = () => {
+            let reads = 0;
+            const store: IfcDataStore = {
+                ...retryBase,
+                selectionRelationshipIndex: {
+                    ...retryBase.selectionRelationshipIndex!,
+                    retryTypeRows: [75],
+                },
+                getEntity: id => {
+                    if (id === 75) {
+                        reads++;
+                        if (reads === 1) throw new Error('unexpected source read failure');
+                    }
+                    return retryBase.getEntity(id);
+                },
+            };
+            return { store, getReads: () => reads };
+        };
+        const viewRetry = makeRetryStore();
+        expect(() => extractMaterialVolumes(viewRetry.store, 10, new MutablePropertyView(null, 'm')))
+            .toThrow('unexpected source read failure');
+        const retryViewExpected = extractMaterialVolumes(viewRetry.store, 10, new MutablePropertyView(null, 'm'));
+        expect(retryViewExpected).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        expect(viewRetry.getReads()).toBe(3);
+
+        const sourceRetry = makeRetryStore();
+        expect(() => extractMaterialVolumes(sourceRetry.store, 10)).toThrow('unexpected source read failure');
+        expect(extractMaterialVolumes(sourceRetry.store, 10)).toEqual(retryViewExpected);
+        expect(sourceRetry.getReads()).toBe(2);
+
+        const lookupBase = await parse(`#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#76=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#32);`);
+        const makeLookupStore = () => {
+            let reads = 0;
+            const store: IfcDataStore = {
+                ...lookupBase,
+                selectionRelationshipIndex: {
+                    ...lookupBase.selectionRelationshipIndex!,
+                    exceptionalSubjects: new Map([[10, [76]]]),
+                    retryTypeRows: [],
+                },
+                getEntity: id => {
+                    if (id === 76) {
+                        reads++;
+                        if (reads === 1) throw new Error('unexpected lookup failure');
+                    }
+                    return lookupBase.getEntity(id);
+                },
+            };
+            return { store, getReads: () => reads };
+        };
+        const viewLookup = makeLookupStore();
+        expect(() => extractMaterialVolumes(viewLookup.store, 10, new MutablePropertyView(null, 'm')))
+            .toThrow('unexpected lookup failure');
+        const lookupViewExpected = extractMaterialVolumes(viewLookup.store, 10, new MutablePropertyView(null, 'm'));
+        expect(lookupViewExpected).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        expect(viewLookup.getReads()).toBe(2);
+
+        const sourceLookup = makeLookupStore();
+        expect(() => extractMaterialVolumes(sourceLookup.store, 10)).toThrow('unexpected lookup failure');
+        expect(extractMaterialVolumes(sourceLookup.store, 10)).toEqual(lookupViewExpected);
+        expect(sourceLookup.getReads()).toBe(2);
+
+        const typeLookupBase = await parse(`#13=IFCWALL('w2',$,'Wall2',$,$,$,$,$,$);
+#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10,#13),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13),#11);
+#76=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#30),#32);`);
+        const makeTypeLookupStore = (failCount: number) => {
+            let reads = 0;
+            const store: IfcDataStore = {
+                ...typeLookupBase,
+                selectionRelationshipIndex: {
+                    ...typeLookupBase.selectionRelationshipIndex!,
+                    exceptionalSubjects: new Map([[30, [76]]]),
+                    retryTypeRows: [],
+                },
+                getEntity: id => {
+                    if (id === 76) {
+                        reads++;
+                        if (reads <= failCount) throw new Error('unexpected type lookup failure');
+                    }
+                    return typeLookupBase.getEntity(id);
+                },
+            };
+            return { store, getReads: () => reads };
+        };
+        const viewTypeLookup = makeTypeLookupStore(2);
+        const viewWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let typeViewRecovered: ReturnType<typeof extractMaterialVolumes>;
+        try {
+            expect(extractMaterialVolumes(viewTypeLookup.store, 10, new MutablePropertyView(null, 'm')))
+                .toMatchObject({ elementVolume: null, complete: false });
+            expect(extractMaterialVolumes(viewTypeLookup.store, 10, new MutablePropertyView(null, 'm')))
+                .toMatchObject({ elementVolume: null, complete: false });
+            typeViewRecovered = extractMaterialVolumes(viewTypeLookup.store, 10, new MutablePropertyView(null, 'm'));
+            expect(typeViewRecovered).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(viewTypeLookup.getReads()).toBe(3);
+        } finally {
+            viewWarnSpy.mockRestore();
+        }
+
+        const sourceTypeLookup = makeTypeLookupStore(2);
+        const sourceWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(extractMaterialVolumes(sourceTypeLookup.store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(extractMaterialVolumes(sourceTypeLookup.store, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(sourceWarnSpy).toHaveBeenCalledTimes(1);
+            expect(extractMaterialVolumes(sourceTypeLookup.store, 10)).toEqual(typeViewRecovered);
+            expect(sourceTypeLookup.getReads()).toBe(3);
+        } finally {
+            sourceWarnSpy.mockRestore();
+        }
+
+        // Permanent CurrentQuantityRefusal outcomes remain cached per store.
+        let refusalReads = 0;
+        const refusalStore: IfcDataStore = {
             ...retryBase,
             selectionRelationshipIndex: {
                 ...retryBase.selectionRelationshipIndex!,
@@ -5243,51 +5362,18 @@ ${filler}`);
             },
             getEntity: id => {
                 if (id === 75) {
-                    badRowReads++;
-                    throw new Error('unexpected source read failure');
+                    refusalReads++;
+                    return null;
                 }
                 return retryBase.getEntity(id);
             },
         };
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        try {
-            expect(extractMaterialVolumes(retryStore, 10)).toMatchObject({ elementVolume: null, complete: false });
-            expect(extractMaterialVolumes(retryStore, 13)).toMatchObject({ elementVolume: null, complete: false });
-            expect(badRowReads).toBe(1);
-            expect(warnSpy).toHaveBeenCalledTimes(1);
-        } finally {
-            warnSpy.mockRestore();
-        }
-
-        const lookupBase = await parse(`#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
-#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
-#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
-#76=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#32);`);
-        let lookupReads = 0;
-        const exceptionalStore: IfcDataStore = {
-            ...lookupBase,
-            selectionRelationshipIndex: {
-                ...lookupBase.selectionRelationshipIndex!,
-                exceptionalSubjects: new Map([[10, [76]]]),
-                retryTypeRows: [],
-            },
-            getEntity: id => {
-                if (id === 76) {
-                    lookupReads++;
-                    throw new Error('unexpected lookup failure');
-                }
-                return lookupBase.getEntity(id);
-            },
-        };
-        const lookupWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        try {
-            expect(extractMaterialVolumes(exceptionalStore, 10)).toMatchObject({ complete: false });
-            expect(extractMaterialVolumes(exceptionalStore, 10)).toMatchObject({ complete: false });
-            expect(lookupReads).toBe(1);
-            expect(lookupWarnSpy).toHaveBeenCalledTimes(1);
-        } finally {
-            lookupWarnSpy.mockRestore();
-        }
+        const refusal10 = extractMaterialVolumes(refusalStore, 10);
+        const refusal13 = extractMaterialVolumes(refusalStore, 13);
+        expect(refusalReads).toBe(1);
+        expect(refusal10).toMatchObject({ elementVolume: null, complete: false });
+        expect(refusal10).toEqual(extractMaterialVolumes(refusalStore, 10, new MutablePropertyView(null, 'm')));
+        expect(refusal13).toEqual(extractMaterialVolumes(refusalStore, 13, new MutablePropertyView(null, 'm')));
     });
 
     it('resolves multi-type elements in source byte order regardless of graph order or retry rows (#13363)', async () => {

@@ -259,42 +259,19 @@ const sourceRelationshipCaches = new WeakMap<IfcDataStore, {
   relationships: CurrentTypeRelationships | null;
 }>();
 
-const SOURCE_LOOKUP_FAILURE = 'Source relationship lookup failed';
-
-function wrapSourceLookup(
-  raw: (id: number) => readonly number[],
-  failed: Set<number>,
-): (id: number) => readonly number[] {
-  return (id: number) => {
-    if (failed.has(id)) throw new CurrentQuantityRefusal(SOURCE_LOOKUP_FAILURE);
-    try {
-      return raw(id);
-    } catch (error) {
-      if (error instanceof CurrentQuantityRefusal) throw error;
-      failed.add(id);
-      console.warn('[material-volumes] Source relationship lookup failed', error);
-      throw new CurrentQuantityRefusal(SOURCE_LOOKUP_FAILURE);
-    }
-  };
-}
-
 export function resolveSourceTypeRelationships(store: IfcDataStore): CurrentTypeRelationships | null {
   const cached = sourceRelationshipCaches.get(store);
   if (cached && cached.source === store.source) return cached.relationships;
   try {
-    const raw = resolveCurrentTypeRelationships(store, SOURCE_ONLY_VIEW);
-    const relationships: CurrentTypeRelationships = {
-      typesOf: wrapSourceLookup(raw.typesOf, new Set()),
-      definitionsOf: wrapSourceLookup(raw.definitionsOf, new Set()),
-    };
+    const relationships = resolveCurrentTypeRelationships(store, SOURCE_ONLY_VIEW);
     sourceRelationshipCaches.set(store, { source: store.source, relationships });
     return relationships;
   } catch (error) {
-    sourceRelationshipCaches.set(store, { source: store.source, relationships: null });
-    if (!(error instanceof CurrentQuantityRefusal)) {
-      console.warn('[material-volumes] Source relationship read failed', error);
+    if (error instanceof CurrentQuantityRefusal) {
+      sourceRelationshipCaches.set(store, { source: store.source, relationships: null });
+      return null;
     }
-    return null;
+    throw error;
   }
 }
 

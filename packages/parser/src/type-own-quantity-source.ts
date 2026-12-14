@@ -74,6 +74,14 @@ export type SourceTypeQuantityCache = Map<number, {
     visited?: { quantities: TypeQuantityInfo | null; groups: Parameters<ComplexVisitor>[]; refused: boolean };
 }>;
 
+const warnedSourceTypeStores = new WeakMap<IfcDataStore, IfcDataStore['source']>();
+
+function warnSourceTypeReadOnce(store: IfcDataStore, error: unknown): void {
+    if (warnedSourceTypeStores.has(store) && warnedSourceTypeStores.get(store) === store.source) return;
+    warnedSourceTypeStores.set(store, store.source);
+    console.warn('[type quantities] Source type quantity read failed', error);
+}
+
 /** Also visit type-owned complex quantities, including sets with no flat measurements.
  * `refused` reports a current read that could not establish the type's quantities. */
 export function readTypeQuantitiesForElement(
@@ -85,45 +93,54 @@ export function readTypeQuantitiesForElement(
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
-    let typeId: number | undefined;
-    if (admitComplex) {
-        const lookup = sourceTypeIdForElement(store, entityId);
-        if (lookup.refused) return { quantities: null, refused: true };
-        typeId = lookup.typeId;
-    } else {
-        typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
-    }
-    if (typeId === undefined) return { quantities: null, refused: false };
-    let entry = cache?.get(typeId);
-    if (!entry) { entry = {}; cache?.set(typeId, entry); }
-    if (!onComplex) {
-        if (!entry.flat) {
+    const readSource = (): { quantities: TypeQuantityInfo | null; refused: boolean } => {
+        let typeId: number | undefined;
+        if (admitComplex) {
+            const lookup = sourceTypeIdForElement(store, entityId);
+            if (lookup.refused) return { quantities: null, refused: true };
+            typeId = lookup.typeId;
+        } else {
+            typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+        }
+        if (typeId === undefined) return { quantities: null, refused: false };
+        let entry = cache?.get(typeId);
+        if (!entry) { entry = {}; cache?.set(typeId, entry); }
+        if (!onComplex) {
+            if (!entry.flat) {
+                try {
+                    let refused = false;
+                    const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
+                    entry.flat = { quantities, refused };
+                } catch (error) {
+                    if (!(error instanceof MissingQuantityChild)) throw error;
+                    entry.flat = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), refused: true };
+                }
+            }
+            return entry.flat;
+        }
+        if (!entry.visited) {
+            const groups: Parameters<ComplexVisitor>[] = [];
             try {
                 let refused = false;
-                const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
-                entry.flat = { quantities, refused };
+                const quantities = sourceTypeQuantities(store, typeId, (...args) => groups.push(args),
+                    () => { refused = true; }, admitComplex);
+                entry.visited = { quantities, groups, refused };
             } catch (error) {
                 if (!(error instanceof MissingQuantityChild)) throw error;
-                entry.flat = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), refused: true };
+                entry.visited = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), groups: [], refused: true };
             }
         }
-        return entry.flat;
+        // A type can span projects. Replay raw children so each occurrence applies its own units.
+        for (const group of entry.visited.groups) onComplex(...group);
+        return { quantities: entry.visited.quantities, refused: entry.visited.refused };
+    };
+    if (!admitComplex) return readSource();
+    try {
+        return readSource();
+    } catch (error) {
+        warnSourceTypeReadOnce(store, error);
+        return { quantities: null, refused: true };
     }
-    if (!entry.visited) {
-        const groups: Parameters<ComplexVisitor>[] = [];
-        try {
-            let refused = false;
-            const quantities = sourceTypeQuantities(store, typeId, (...args) => groups.push(args),
-                () => { refused = true; }, admitComplex);
-            entry.visited = { quantities, groups, refused };
-        } catch (error) {
-            if (!(error instanceof MissingQuantityChild)) throw error;
-            entry.visited = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), groups: [], refused: true };
-        }
-    }
-    // A type can span projects. Replay raw children so each occurrence applies its own units.
-    for (const group of entry.visited.groups) onComplex(...group);
-    return { quantities: entry.visited.quantities, refused: entry.visited.refused };
 }
 
 /** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */

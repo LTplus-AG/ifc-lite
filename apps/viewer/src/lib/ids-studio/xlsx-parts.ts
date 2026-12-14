@@ -22,8 +22,8 @@ const MAX_XLSX_MERGES = 2000;
 export const MAX_XLSX_FORMATS = 65_490;
 /**
  * Elements the parts may hold in all: exceljs keeps an object for each, and all the limits below at once do not fit
- * (a 512 MB heap holds about 4,000,000). A cell with a value is at least two elements and a shared string two
- * more, so this binds before the cell and string limits do.
+ * (a 512 MB heap holds about 4,000,000). A cell with a value, or a shared string with text, is at least two
+ * elements, so for those this binds before the cell and string limits do.
  */
 const MAX_XLSX_ELEMENTS = 3_000_000;
 /** Rows a workbook may hold: Excel's rows per sheet. */

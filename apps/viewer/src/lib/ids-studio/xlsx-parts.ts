@@ -25,6 +25,8 @@ export const MAX_XLSX_FORMATS = 65_490;
  * row, cell or merged cell it reads, so the limits above must not stack.
  */
 const MAX_XLSX_ELEMENTS = 400_000;
+/** The limit of an element bounded only by `MAX_XLSX_ELEMENTS`, which its own count never passes first. */
+const BY_TOTAL = MAX_XLSX_ELEMENTS;
 /** Attributes one element may give, counted as they are parsed: the root keeps all its namespace declarations. */
 const MAX_XLSX_ATTRIBUTES = 100;
 /** Excel's rows per sheet. */
@@ -60,13 +62,13 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
   worksheet: {
     worksheet: { kids: ['sheetData', 'mergeCells'] },
     sheetData: { kids: ['row'] },
-    row: { kids: ['c'], attrs: ['r'], max: MAX_XLSX_ELEMENTS },
+    row: { kids: ['c'], attrs: ['r'], max: BY_TOTAL },
     c: { kids: ['f', 'v', 'is'], attrs: ['r', 's', 't'], max: MAX_XLSX_CELLS },
-    f: { attrs: ['t', 'ref', 'si'], text: true, max: MAX_XLSX_ELEMENTS },
-    v: { text: true, max: MAX_XLSX_ELEMENTS },
-    is: { kids: ['t', 'r'], max: MAX_XLSX_ELEMENTS },
-    r: { kids: ['t'], max: MAX_XLSX_ELEMENTS },
-    t: { attrs: ['xml:space'], text: true, max: MAX_XLSX_ELEMENTS },
+    f: { attrs: ['t', 'ref', 'si'], text: true, max: BY_TOTAL },
+    v: { text: true, max: BY_TOTAL },
+    is: { kids: ['t', 'r'], max: BY_TOTAL },
+    r: { kids: ['t'], max: BY_TOTAL },
+    t: { attrs: ['xml:space'], text: true, max: BY_TOTAL },
     mergeCells: { kids: ['mergeCell'] },
     mergeCell: { attrs: ['ref'], max: MAX_XLSX_MERGES, what: 'merged ranges' },
   },
@@ -87,9 +89,9 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
   },
   sst: {
     sst: { kids: ['si'] },
-    si: { kids: ['t', 'r'], max: MAX_XLSX_ELEMENTS },
-    r: { kids: ['t'], max: MAX_XLSX_ELEMENTS },
-    t: { attrs: ['xml:space'], text: true, max: MAX_XLSX_ELEMENTS },
+    si: { kids: ['t', 'r'], max: BY_TOTAL },
+    r: { kids: ['t'], max: BY_TOTAL },
+    t: { attrs: ['xml:space'], text: true, max: BY_TOTAL },
   },
   // More relationships than the zip may hold parts would name parts it does not hold.
   Relationships: {
@@ -100,7 +102,15 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
 type PartKind = keyof typeof TREES;
 
 const WORKSHEET = /^xl\/worksheets\/sheet\d+\.xml$/;
-const NEEDED = new Set(['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/workbook.xml', 'xl/styles.xml', 'xl/sharedStrings.xml']);
+/** The parts other than the worksheet the table needs, and the tree each is rebuilt from. */
+const PARTS = {
+  'xl/workbook.xml': 'workbook',
+  'xl/_rels/workbook.xml.rels': 'Relationships',
+  '_rels/.rels': 'Relationships',
+  'xl/styles.xml': 'styleSheet',
+  'xl/sharedStrings.xml': 'sst',
+} as const satisfies Record<string, PartKind>;
+const NEEDED = new Set<string>(Object.keys(PARTS));
 /**
  * Whether the table may need a part exceljs reads: no drawing, table, comment, theme or document property, and of
  * the worksheets (`xl/worksheets/sheetN.xml`) only the first sheet's is kept (`rebuiltParts`).
@@ -109,35 +119,40 @@ export const neededPart = (name: string): boolean => NEEDED.has(name) || WORKSHE
 
 /** What the workbook's parts have used so far: elements in all and by tree entry, merged cells, bytes. */
 interface Budget { elements: number; seen: Map<Kept, number>; mergedCells: number; bytes: number }
+/** Told of each element kept, with the attributes it is written with. */
+type OnKept = (name: string, attributes: Record<string, string>) => void;
 
 /**
  * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated): the workbook with its
  * first sheet only, the relationships, styles and strings, and the one worksheet that sheet names, found as exceljs
- * finds it (`xl/` and the target, less any leading space or `/xl/`). No other worksheet is read.
+ * finds it (`xl/` and the target, less any leading space or `/xl/`). No other worksheet is read. `raw` is emptied
+ * as it is read, so no inflated part outlives its rebuild.
  */
 export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Map<string, Uint8Array>): Record<string, Uint8Array> {
   const budget: Budget = { elements: 0, seen: new Map(), mergedCells: 0, bytes: 0 };
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
-  const rebuild = (name: string, kind: PartKind, onKept?: (name: string, attributes: Record<string, string>) => void): void => {
+  const rebuild = (name: string, kind: PartKind, onKept?: OnKept): void => {
     const bytes = raw.get(name);
+    raw.delete(name);
     if (bytes) parts[name] = rebuiltPart(Parser, decoder.decode(bytes), kind, budget, onKept);
   };
+  // The workbook names its first sheet's relationship; exceljs looks relationships up by id, the last of an id winning.
   let id: string | undefined;
-  rebuild('xl/workbook.xml', 'workbook', (name, a) => {
-    if (name === 'sheet') id = a['r:id'];
-  });
-  // exceljs looks relationships up by id, the last of an id winning.
   const targets = new Map<string, string>();
-  rebuild('xl/_rels/workbook.xml.rels', 'Relationships', (name, a) => {
-    if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) targets.set(a.Id, a.Target);
-  });
-  rebuild('_rels/.rels', 'Relationships');
-  rebuild('xl/styles.xml', 'styleSheet');
-  rebuild('xl/sharedStrings.xml', 'sst');
+  const told: Partial<Record<keyof typeof PARTS, OnKept>> = {
+    'xl/workbook.xml': (name, a) => {
+      if (name === 'sheet') id = a['r:id'];
+    },
+    'xl/_rels/workbook.xml.rels': (name, a) => {
+      if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) targets.set(a.Id, a.Target);
+    },
+  };
+  for (const [name, kind] of Object.entries(PARTS) as [keyof typeof PARTS, PartKind][]) rebuild(name, kind, told[name]);
   const target = id === undefined ? undefined : targets.get(id);
   const sheet = target === undefined ? undefined : `xl/${target.replace(/^(\s|\/xl\/)+/, '')}`;
   if (sheet !== undefined && WORKSHEET.test(sheet)) rebuild(sheet, 'worksheet');
+  raw.clear();
   return parts;
 }
 
@@ -159,7 +174,7 @@ function rebuiltPart(
   xml: string,
   kind: PartKind,
   budget: Budget,
-  onKept?: (name: string, attributes: Record<string, string>) => void,
+  onKept?: OnKept,
 ): Uint8Array {
   const tree = TREES[kind];
   // Written as bytes a 64 KB piece at a time: millions of small appends to one string hold millions of rope nodes.
@@ -197,18 +212,20 @@ function rebuiltPart(
   parser.on('error', (cause) => {
     throw unreadable(cause);
   });
+  // Reset once each element's attributes are all read (`opentag`).
   let attributeCount = 0;
-  parser.on('opentagstart', () => {
-    attributeCount = 0;
-  });
   parser.on('attribute', () => {
     if (++attributeCount > MAX_XLSX_ATTRIBUTES) throw new Error(`the xlsx file gives one element more than ${MAX_XLSX_ATTRIBUTES} attributes`);
   });
+  const charge = (n: number): void => {
+    if ((budget.elements += n) > MAX_XLSX_ELEMENTS) throw new Error(`the workbook holds more than ${MAX_XLSX_ELEMENTS.toLocaleString('en')} elements the table reads`);
+  };
   parser.on('opentag', (node) => {
+    attributeCount = 0;
     const parent = open.at(-1);
     const name = local(node.name);
     if (parent === undefined && name !== kind) throw unreadable();
-    const spec = parent === undefined || (!!parent && !!tree[parent].kids?.includes(name)) ? tree[name] : undefined;
+    const spec = parent !== null && (parent === undefined || tree[parent].kids?.includes(name)) ? tree[name] : undefined;
     const keep = !!spec && !(spec.first && budget.seen.get(spec));
     open.push(keep ? name : null);
     if (!keep) return;
@@ -217,7 +234,7 @@ function rebuiltPart(
     const count = (budget.seen.get(spec) ?? 0) + 1;
     budget.seen.set(spec, count);
     if (count > max) throw new Error(`the workbook holds more than ${max.toLocaleString('en')} ${spec.what ?? `<${name}> elements`}`);
-    if (++budget.elements > MAX_XLSX_ELEMENTS) throw new Error(`the workbook holds more than ${MAX_XLSX_ELEMENTS.toLocaleString('en')} elements the table reads`);
+    charge(1);
     // exceljs keeps rows, cells and sheets in arrays indexed by number: a number past the grid makes them vast.
     if (name === 'row' && attributes.r !== undefined && !isRow(attributes.r)) throw notCell(`row ${attributes.r}`);
     if (name === 'c' && attributes.r !== undefined && !cellAt(attributes.r)) throw notCell(attributes.r);
@@ -226,7 +243,7 @@ function rebuiltPart(
     if (name === 'mergeCell') {
       const covered = mergedCells(attributes.ref ?? '');
       if ((budget.mergedCells += covered) > MAX_XLSX_MERGED_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGED_CELLS.toLocaleString('en')} cells`);
-      if ((budget.elements += covered) > MAX_XLSX_ELEMENTS) throw new Error(`the workbook holds more than ${MAX_XLSX_ELEMENTS.toLocaleString('en')} elements the table reads`);
+      charge(covered);
     }
     onKept?.(name, attributes);
     write(`<${node.name}`);

@@ -106,7 +106,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const kind = partKind(kept);
     if (!kind) continue;
     // A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) would be counted twice and read once.
-    if (parts[kept]) throw new Error(`the xlsx file holds ${kept.slice(0, 40)} twice`);
+    if (parts[kept]) throw new Error(`the xlsx file holds "${kept.slice(0, 40)}" twice`);
     parts[kept] = rebuiltPart(SaxesParser, decoder.decode(out), kind, budget);
   }
   // The directory holds more records than the end record counts.

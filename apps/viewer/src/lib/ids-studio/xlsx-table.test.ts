@@ -263,14 +263,14 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     ] as const;
     for (const [book, refusal] of over) await assert.rejects(boundedXlsx(book), refusal);
     // Long text and attributes are written back whole, even with a surrogate pair across the 64 KB pieces they are
-    // escaped in. (That pieces keep memory down is shown by a heap-limited run, not here.)
+    // escaped in. That pieces keep memory down is not tested here (a heap-limited run, see ad1f21a417).
     const long = `${'a'.repeat(65_535)}\u{1F600}${'&'.repeat(70_000)}`;
     const whole = text(unzipSync(await boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `<si><t>${long.replace(/&/g, '&amp;')}</t></si><si>`))))['xl/sharedStrings.xml']);
     assert.ok(whole.includes(`<t>${long.replace(/&/g, '&amp;')}</t>`));
     const code = text(unzipSync(await boundedXlsx(edited('xl/styles.xml', (x) => x.replace('<cellXfs', `<numFmts><numFmt numFmtId="164" formatCode="${long.replace(/&/g, '&amp;')}"/></numFmts><cellXfs`))))['xl/styles.xml']);
     assert.ok(code.includes(`formatCode="${long.replace(/&/g, '&amp;')}"/>`));
     // A part named twice is refused: both copies would be counted and one read.
-    await assert.rejects(boundedXlsx(zipSync({ ...base, '/xl/workbook.xml': base['xl/workbook.xml'] })), /^Error: the xlsx file holds xl\/workbook\.xml twice$/);
+    await assert.rejects(boundedXlsx(zipSync({ ...base, '/xl/workbook.xml': base['xl/workbook.xml'] })), /^Error: the xlsx file holds "xl\/workbook\.xml" twice$/);
     // An empty element is written empty: `<row/>`, not `<row></row>`.
     assert.ok(text(unzipSync(await boundedXlsx(edited(sheet, rows(3))))[sheet]).includes('<sheetData><row/><row/><row/>'));
     // exceljs decides what to make of a kept part left empty or without its closing root tag: it reads some and

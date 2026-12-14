@@ -35,15 +35,6 @@ async function readDatasetFile(path: string): Promise<LcaDataset> {
   return parseDataset(JSON.parse(await readFile(path, 'utf-8')));
 }
 
-/** The message with its cause: fetch reports a refused redirect or a reset only as `fetch failed`. */
-function describe(err: unknown): string {
-  if (!(err instanceof Error)) return String(err);
-  const { message, cause } = err;
-  // A refused connection can come as an AggregateError with no message, only a code.
-  const why = cause instanceof Error ? cause.message || (cause as NodeJS.ErrnoException).code : undefined;
-  return why && !message.includes(why) ? `${message}: ${why}` : message;
-}
-
 export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDataset> {
   if (options.file !== undefined) {
     try {
@@ -102,7 +93,7 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
       throw new Error(`${what}: ${err.message}. Pick another edition or pass --dataset <file>.`);
     }
     throw new Error(
-      `could not load KBOB ${requested} from ${host} (${describe(err)}). ` +
+      `could not load KBOB ${requested} from ${host} (${err instanceof Error ? err.message : String(err)}). ` +
         `Pass --dataset <file>, or retry when ${host} is reachable; a fetched edition is cached in ${dir}.`,
     );
   }

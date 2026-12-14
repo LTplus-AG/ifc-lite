@@ -70,12 +70,25 @@ describe('lcadataSource', () => {
     }
   });
 
-  it('keeps user, password and query out of error messages', async () => {
-    const baseUrl = 'https://user:pw-secret@mirror.example/base?token=q-secret';
+  it('rejects an aborted load with the caller\'s own reason (#13621)', async () => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled by the user');
+    controller.abort(reason);
+    const fetch: typeof globalThis.fetch = (_url, init) => Promise.reject(init?.signal?.reason);
+    await expect(lcadataSource({ fetch }).load(controller.signal)).rejects.toBe(reason);
+  });
+
+  it('keeps user, password and query out of error messages (#13621)', async () => {
+    const baseUrl = 'https://mirror.example/base?token=q-secret';
     const error = await lcadataSource({ baseUrl, fetch: fakeFetch(404, {}).fetch }).load().catch((err: Error) => err);
     expect((error as Error).message).toContain('https://mirror.example/base');
     expect((error as Error).message).not.toMatch(/secret/);
     expect(() => lcadataSource({ baseUrl: 'https://' })).toThrow(DatasetError);
+    // A user or password is refused outright, in every spelling URL parsing accepts, and never echoed.
+    for (const base of ['https://u:pw-secret@mirror.example', 'https://u:p@ss-secret@mirror.example', 'http:u:pw-secret@127.0.0.1:9', 'https:/\\u:pw-secret@mirror.example']) {
+      expect(() => lcadataSource({ baseUrl: base }), base).toThrow(/must not carry a user or password/);
+      expect(() => lcadataSource({ baseUrl: base }), base).not.toThrow(/secret/);
+    }
   });
 
   it('says an edition is missing on 404, with the status, apart from other HTTP errors', async () => {

@@ -12,7 +12,8 @@ The package ships no KBOB data. Load an edition from
 import { calculate, lcadataSource, matchMaterials, applyOverrides, type MaterialQuantity } from '@ifc-lite/lca';
 
 declare const shares: MaterialQuantity[]; // one row per element and material layer
-const dataset = await lcadataSource({ version: '2009-1-2022-v9.0' }).load(); // or a label such as '9.0' (any v9.0), or 'current'
+// `version` defaults to 'current', which moves when KBOB publishes; the CLI pins '2009-1-2022-v9.0'.
+const dataset = await lcadataSource({ version: '2009-1-2022-v9.0' }).load(); // or a label such as '9.0' (any v9.0)
 const { matches, assignments } = await matchMaterials(shares, dataset);
 const base = calculate(shares, dataset, assignments);
 const whatIf = calculate(shares, dataset, applyOverrides(assignments, [

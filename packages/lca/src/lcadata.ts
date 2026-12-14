@@ -101,21 +101,43 @@ async function readCapped(response: Response, url: string): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
-/** A URL fit for an error message: no user, password, query or fragment, which may hold a key. */
+const SCHEME = '[a-z][a-z\\d+.-]*:';
+const ABSOLUTE = new RegExp(`^${SCHEME}`, 'i');
+const URL_IN_TEXT = new RegExp(`${SCHEME}//[^\\s'"()<>]+`, 'gi');
+
+/** A URL or path fit for an error message: no user, password, query or fragment, which may hold a key. */
 export function withoutSecrets(href: string): string {
-  return href.split(/[?#]/)[0].replace(/^([a-z][a-z\d+.-]*:\/\/)[^/@]*@/i, '$1');
+  return href.split(/[?#]/)[0].replace(new RegExp(`^(${SCHEME}//)[^/@]*@`, 'i'), '$1');
+}
+
+/**
+ * Fetch's own errors quote the URL they were given, key and all: name it only as
+ * `shown`, and scrub any other URL in the text. An abort passes through as is.
+ */
+function fetchError(err: unknown, url: string, shown: string, signal?: AbortSignal): unknown {
+  // An abort rejects with the caller's own reason, whatever its name.
+  if (signal?.aborted || !(err instanceof Error) || err.name === 'AbortError' || err.name === 'TimeoutError') return err;
+  // A refused redirect or connection says why only in its cause; an AggregateError may carry only a code.
+  const { cause } = err;
+  const why = cause instanceof Error ? cause.message || (cause as { code?: string }).code : undefined;
+  const text = why && !err.message.includes(why) ? `${err.message}: ${why}` : err.message;
+  return new DatasetError(`could not reach ${shown}: ${text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets)}`);
 }
 
 /** An absolute base must be https (http only on this machine); a path stays same-origin. */
 function checkBaseUrl(baseUrl: string): void {
   // `//host`, and `/\host` or `\\host` that WHATWG URL parsing reads the same way.
-  if (/^[/\\]{2}/.test(baseUrl)) throw new DatasetError(`lcadata base URL must be https:// or a path, got ${baseUrl}`);
-  if (!/^[a-z][a-z\d+.-]*:/i.test(baseUrl)) return;
+  if (/^[/\\]{2}/.test(baseUrl)) throw new DatasetError('lcadata base URL must be https:// or a path, not scheme-relative (//host)');
+  if (!ABSOLUTE.test(baseUrl)) return;
   let url: URL;
   try {
     url = new URL(baseUrl);
   } catch {
-    throw new DatasetError(`lcadata base URL is not a URL: ${withoutSecrets(baseUrl)}`);
+    throw new DatasetError('lcadata base URL is not a URL');
+  }
+  // fetch refuses them anyway, and quotes the whole URL when it does. Not echoed here either.
+  if (url.username || url.password) {
+    throw new DatasetError('lcadata base URL must not carry a user or password; pass apiKey instead');
   }
   if (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname))) return;
   throw new DatasetError(`lcadata base URL must be https (http only for localhost), got ${url.protocol}//${url.host}`);
@@ -123,7 +145,8 @@ function checkBaseUrl(baseUrl: string): void {
 
 /**
  * A source for one KBOB edition on lcadata.ch (or a mirror at `baseUrl`). Throws
- * {@link DatasetError} at once for a bad `baseUrl` or `version`; `load()` rejects only for the fetch.
+ * {@link DatasetError} at once for a bad `baseUrl` or `version`. `load()` rejects with DatasetError for a
+ * failed request, an HTTP error or a bad document, naming the URL without secrets; an abort keeps its own error.
  */
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   const { version = 'current', apiKey, baseUrl = LCADATA_BASE_URL } = options;
@@ -139,7 +162,12 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       // Resolved per load, so a fetch installed after construction is used.
       // No redirect is followed, so no request (or key) ever reaches a host other than the one asked.
-      const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal, redirect: 'error' });
+      let response: Response;
+      try {
+        response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal, redirect: 'error' });
+      } catch (err) {
+        throw fetchError(err, url, shown, signal);
+      }
       if (!response.ok) {
         // Release the connection; an unread body holds it in Node until GC.
         cancelQuietly(response);
@@ -149,8 +177,13 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
           { status },
         );
       }
-      // Read, then parse: an abort or a dropped connection keeps its own error.
-      const text = await readCapped(response, shown);
+      // Read, then parse: an abort keeps its own error, a dropped connection is reported with its cause.
+      let text: string;
+      try {
+        text = await readCapped(response, shown);
+      } catch (err) {
+        throw err instanceof DatasetError ? err : fetchError(err, url, shown, signal);
+      }
       let body: unknown;
       try {
         body = JSON.parse(text);

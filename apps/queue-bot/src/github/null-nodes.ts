@@ -15,8 +15,8 @@ export function labelNames(pr: RawPr): string[] {
 
 /**
  * True when a connection read for the PR returned a null node (or a node with a null commit).
- * Readiness then holds the PR pending for the tick: on a partial read nothing is admitted,
- * batched, merged, ejected or cleaned up (#13700). The label timeline is not counted here:
+ * Readiness then holds the PR pending for the tick: it is not admitted, batched, merged or cleaned
+ * up, and only a hold label or requested changes it did read still act (#13700). The label timeline is not counted here:
  * label provenance already sends a timeline with an unreadable event to REST (#13196).
  */
 export function readIncomplete(pr: RawPr): boolean {

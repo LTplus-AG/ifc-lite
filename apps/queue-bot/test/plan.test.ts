@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
 import { LANDING_TIMEOUT_MS } from '../src/core/plan-batches.js';
 import { plan, step } from '../src/core/plan.js';
-import type { Action, World } from '../src/core/world.js';
+import type { Action, PrState, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
 import { failFastPolicy } from './fixtures/fail-fast-jobs.js';
 import { MAIN, POLICY, REQUIRED, T0, admitted, batch, greenRun, job, memory, outcomes, policy, pr, run, sha, world } from './helpers.js';
@@ -1003,6 +1003,27 @@ describe('a partial read holds instead of acting (#13700)', () => {
       expect(out.memory.entries['1']).toBeDefined();
       expect(out.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
     }
+  });
+
+  it('still ejects a batch member read in part on requested changes, and leaves it on a hold label (#13704 review)', () => {
+    const cases: [Partial<PrState>, boolean][] = [[{ changesRequested: true }, true], [{ labels: ['queue', 'queue:hold'] }, false]];
+    for (const [extra, ejects] of cases) {
+      const member = pr(1, { readIncomplete: true, ...extra });
+      const b = batch('b-0001', pr(1));
+      const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) }));
+      expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+      expect(ofKind(out.actions, 'eject')).toHaveLength(ejects ? 1 : 0);
+      expect(out.memory.batches.map((x) => x.id)).toEqual([]);
+    }
+  });
+
+  it('holds a batch member read in part without a visible queue label, even with requested changes', () => {
+    const member = pr(1, { readIncomplete: true, labels: [], changesRequested: true });
+    const b = batch('b-0001', member);
+    const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, member); m.batches = [b]; }), ...at(b) }));
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    expect(out.memory.entries['1']).toBeDefined();
   });
 
   it('keeps a waiting entry whose null label node may have been its queue label, with no closing check', () => {

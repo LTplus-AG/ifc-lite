@@ -45,8 +45,11 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
-  // A partial read hides signals (a hold label, a hold comment, a red check), so it masks every rule, real blocks included (#13700).
-  if (pr.readIncomplete) return blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
+  // A partial read may hide a block (a hold comment, a red check), so it holds the PR pending (#13700). A block
+  // it did read, a hold label or requested changes, still shows and still ejects.
+  if (pr.readIncomplete) {
+    return knownBlock(pr, policy) ?? blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
+  }
   const r = signalReadiness(pr, policy);
   // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
   // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
@@ -54,6 +57,12 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
     return blocked('label-provenance', 'queue label provenance not verified yet', true);
   }
   return r;
+}
+
+function knownBlock(pr: PrState, policy: QueuePolicy): Readiness | null {
+  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+  if (pr.changesRequested) return blocked('changes-requested', 'changes requested by a reviewer with write access');
+  return null;
 }
 
 /** Readiness from the PR's own signals, without the queue-label provenance hold. */
@@ -70,11 +79,8 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
-  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
-
-  if (pr.changesRequested) {
-    return blocked('changes-requested', 'changes requested by a reviewer with write access');
-  }
+  const known = knownBlock(pr, policy);
+  if (known) return known;
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);

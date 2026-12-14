@@ -263,7 +263,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       const isConflictPr = b.conflict !== null && i === conflictIdx;
       const inPrefix = b.conflict !== null && (conflictIdx < 0 || i <= conflictIdx);
       const pr = ctx.prs.get(e.pr);
-      if (pr?.readIncomplete || (!pr && world.prsIncomplete)) { // read in part, or unread: held, neither merged nor ejected (#13700)
+      if (pr ? pr.readIncomplete && !isQueueLabelled(pr, policy) : world.prsIncomplete) { // unread, or its queue label may be the null: held (#13700)
         notYet.set(e.pr, 'GitHub returned part of this PR unread');
         continue;
       }

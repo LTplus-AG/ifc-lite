@@ -54,7 +54,7 @@ export interface PrState {
   reviewPostedAtHead: boolean;
   changesFiles: string[]; // Changed paths, for singleton (ceilings), workflow-change and release rules.
   workflowApproval: WorkflowApproval | null; // Latest unmarked maintainer `/queue approve-workflows` and any verified successor head.
-  readIncomplete?: boolean; // A connection read as null: readiness holds the PR pending, and nothing acts on it this tick (#13700).
+  readIncomplete?: boolean; // A connection read as null: readiness holds the PR pending unless a hold label or requested changes were read (#13700).
   /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
 }

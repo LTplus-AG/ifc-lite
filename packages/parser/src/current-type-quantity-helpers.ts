@@ -3,9 +3,38 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import {
+    effectiveMetadataRecord, entityTypeMutation, retypedSourceType, viewNewEntity,
+    type MetadataReadView,
+} from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
+
+export type ViewTypeMutationMap = ReadonlyMap<number, { readonly newType: string }>;
+
+/** Check indexed entity type without decoding source bytes unless the view edits,
+ * creates or retypes `id`, or no indexed type is available. */
+export function isQuantityOrUnreadable(
+    store: IfcDataStore,
+    id: number,
+    view: MetadataReadView,
+    retypes?: ViewTypeMutationMap,
+): boolean {
+    if (view.isDeleted(id)) return false;
+    const edited = entityTypeMutation(view, id, retypes) !== undefined
+        || Boolean(viewNewEntity(view, id))
+        || view.getPositionalMutationsForEntity(id) !== null
+        || view.getAttributeMutationsForEntity(id).length > 0;
+    if (!edited) {
+        const type = getEntityRefFromStore(store, id)?.type;
+        if (type) return type.toUpperCase() === 'IFCELEMENTQUANTITY';
+    }
+    const record = effectiveMetadataRecord(store, id, view);
+    if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+    const type = retypedSourceType(store, id, view);
+    return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
+}
 
 /** Call-scoped record memo shared within a single readCurrent invocation, so
  * unmemoized SOURCE_ONLY_VIEW reads decode each entity once without retaining

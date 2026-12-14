@@ -7,9 +7,9 @@ import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
-import { createScopedMetadataReader, nativeChildRefs } from './current-type-quantity-helpers.js';
+import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs } from './current-type-quantity-helpers.js';
 export { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
@@ -114,15 +114,9 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
         const current = [...new Set(ids.flatMap(id => relationships.definitionsOf(id)))];
         const saved = new Set(listed);
         const attached = new Set(current);
-        const isQuantityOrUnreadable = (id: number) => {
-            if (view.isDeleted(id)) return false;
-            const record = effectiveMetadataRecord(store, id, view);
-            if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-            const type = retypedSourceType(store, id, view);
-            return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
-        };
-        return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
-            || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
+        const retypes = !view.getEntityTypeMutation ? view.getTypeMutations?.() : undefined;
+        return current.some(id => !saved.has(id) && isQuantityOrUnreadable(store, id, view, retypes))
+            || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(store, id, view, retypes));
     } catch {
         // swallow-ok: refusal or unexpected decode error (uncached in inventories) makes live inventory unknowable; retry next call.
         return true;

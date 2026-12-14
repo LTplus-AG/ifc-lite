@@ -5822,6 +5822,55 @@ ${extraSets}
             getEntitySpy.mockRestore();
         }
     });
+
+    it('avoids decoding unedited attached IfcPropertySets in quantitySetInventoryDiffers (#13363)', async () => {
+        const store = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELDEFINESBYPROPERTIES('ro1',$,$,$,(#10),#32);
+#40=IFCPROPERTYSET('p1',$,'Pset_A',$,(#42));
+#41=IFCPROPERTYSET('p2',$,'Pset_B',$,(#42));
+#42=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#36=IFCRELDEFINESBYPROPERTIES('ro2',$,$,$,(#10),#40);
+#37=IFCRELDEFINESBYPROPERTIES('ro3',$,$,$,(#10),#41);`);
+
+        const getEntitySpy = vi.spyOn(store, 'getEntity');
+        const extractSpy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+            expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+            expect(quantitySetInventoryDiffers(store, [10], SOURCE_ONLY_VIEW, [32])).toBe(false);
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 40 || id === 41)).toHaveLength(0);
+            expect(extractSpy.mock.calls.filter(([ref]) => ref.expressId === 40 || ref.expressId === 41)).toHaveLength(0);
+        } finally {
+            getEntitySpy.mockRestore();
+            extractSpy.mockRestore();
+        }
+
+        const retypedView = new MutablePropertyView(null, 'm');
+        retypedView.setEntityType(40, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(quantitySetInventoryDiffers(store, [10], retypedView, [32])).toBe(true);
+
+        const createdView = new MutablePropertyView(null, 'm');
+        createdView.setExpressIdWatermark(100);
+        const qset = createdView.createEntity('IFCELEMENTQUANTITY', ['qnew', null, 'Qto_Added', null, null, []]);
+        createdView.createEntity('IFCRELDEFINESBYPROPERTIES', ['rnew', null, null, null, [10], qset.expressId]);
+        expect(quantitySetInventoryDiffers(store, [10], createdView, [32])).toBe(true);
+
+        const attrEditedView = new MutablePropertyView(null, 'm');
+        attrEditedView.setAttribute(40, 'Name', 'Pset_Renamed');
+        expect(quantitySetInventoryDiffers(store, [10], attrEditedView, [32])).toBe(false);
+
+        expect(quantitySetInventoryDiffers(store, [10], SOURCE_ONLY_VIEW, [32, 999])).toBe(true);
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

@@ -122,7 +122,7 @@ import type { StallPhaseHandle } from './stall-phase.js';
 import type { ByteStreamingPrePassResult, UnitRefusedEvent } from './byte-streaming-prepass-result.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
-import { extractCollectionGpuParametric } from './worker-gpu-parametric.js';
+import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 
 /**
  * Default quantization grid (metres) for per-entity geometry hashing,
@@ -250,7 +250,7 @@ export class GeometryProcessor {
   private skipSmallCuts: boolean;
   private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
-  globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean;
+  globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean | number;
 
   constructor(options: GeometryProcessorOptions = {}) {
     this.bufferBuilder = new BufferBuilder();
@@ -261,7 +261,7 @@ export class GeometryProcessor {
     this.tessellationQuality = options.tessellationQuality ?? null;
     this.skipSmallCuts = options.skipSmallCuts === true;
     this.skipVoids = options.skipVoids === true;
-    this.gpuParametric = options.gpuParametric === true;
+    this.gpuParametric = options.gpuParametric ?? false;
     this.deferMainThreadInit = options.deferMainThreadInit === true;
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
@@ -531,14 +531,14 @@ export class GeometryProcessor {
       const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
       let totalMeshes = 0;
 
-      const gpApi = api as { setGpuParametricEnabled?: (enabled: boolean) => void };
+      const gpuParametric = this.gpuParametric;
       for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
         const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
         const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
         let collection: ReturnType<typeof api.processGeometryBatch>;
         // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
         // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
-        if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(true);
+        if (gpuParametric) configureGpuParametric(api, gpuParametric);
         try {
           collection = api.processGeometryBatch(
             buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
@@ -546,7 +546,7 @@ export class GeometryProcessor {
             prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
           );
         } finally {
-          if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(false);
+          if (gpuParametric) configureGpuParametric(api, false);
         }
         const gp = extractCollectionGpuParametric(collection);
         const batch = convertMeshCollectionToBatch(collection);
@@ -886,7 +886,7 @@ export class GeometryProcessor {
       skipSmallCuts: this.skipSmallCuts,
       skipVoids: this.skipVoids,
       geometryHashTolerance: this.bridge?.getComputeGeometryHashes() ?? null,
-      gpuParametric: this.gpuParametric === true,
+      gpuParametric: this.gpuParametric,
     };
   }
 

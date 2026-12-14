@@ -26,6 +26,6 @@ export interface GeometryMeshingSettings {
   skipVoids: boolean;
   /** Issue #924: the geometry-hash tolerance the host enabled via `enableGeometryHashes()`, so workers fingerprint too. */
   geometryHashTolerance: number | null;
-  /** Opt-in GPU compute parametric descriptor emission (`IFGP` v1). */
-  gpuParametric?: boolean;
+  /** Opt-in IFGP descriptor emission for all classes or a mask of IFGP kind bits. */
+  gpuParametric?: boolean | number;
 }

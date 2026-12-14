@@ -50,9 +50,11 @@ impl IfcAPI {
         let style_maps = std::sync::Arc::clone(&setup.style_maps);
         let installed_finishes = self.style_finishes_for(style_ids);
         let mut batch_finishes = BatchFinishes::new(installed_finishes.as_deref(), &style_maps.0);
+        let class_mask = if allow_gpu_parametric { self.gpu_parametric.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
         let mut state = super::batch_element::BatchState {
             outputs: Vec::with_capacity(jobs_flat.len() / 3),
-            allow_gpu_parametric,
+            allow_gpu_parametric: class_mask != 0,
+            gpu_parametric: ifc_lite_geometry::GpuParametricWriter::with_class_mask(class_mask),
             ..Default::default()
         };
         self.collect_pipeline_refusals(&setup.decoder);

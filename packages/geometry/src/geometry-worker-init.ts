@@ -61,7 +61,7 @@ export function postGeometryWorkerInit(
   // Always send `set-gpu-parametric` so a reused worker resets to `false` on default-off loads.
   worker.postMessage({
     type: 'set-gpu-parametric',
-    enabled: options?.gpuParametric === true,
+    enabled: options?.gpuParametric ?? false,
   });
   // Compact GPU records (compact-geometry.ts): a fresh worker has the encoder off, so only a host that asks says so.
   if (options && isCompactCellSize(options.compactCellSize) && compactRecordsFor(options)) worker.postMessage({ type: 'set-compact-geometry', cellSize: options.compactCellSize });

@@ -11,10 +11,13 @@ import { ownedWasmBuffer } from './wasm-owned-buffer.js';
 
 export interface GeometryWorkerSetGpuParametricMessage {
   type: 'set-gpu-parametric';
-  enabled: boolean;
+  enabled: boolean | number;
 }
 
-type GpuParametricApi = { setGpuParametricEnabled?: (enabled: boolean) => void };
+type GpuParametricApi = {
+  setGpuParametricEnabled?: (enabled: boolean) => void;
+  setGpuParametricClassMask?: (mask: number) => void;
+};
 
 interface SessionState {
   blobs: ArrayBuffer[];
@@ -22,29 +25,29 @@ interface SessionState {
 }
 
 const sessionState = new WeakMap<object, SessionState>();
-let enabledFlag = false;
+let setting: boolean | number = false;
 
-export function setWorkerGpuParametricFlag(enabled: boolean, api: object | null): void {
-  enabledFlag = enabled === true;
-  if (api && 'setGpuParametricEnabled' in api) {
-    const fn = (api as GpuParametricApi).setGpuParametricEnabled;
-    if (typeof fn === 'function') fn.call(api, enabledFlag);
+export function configureGpuParametric(api: GpuParametricApi | null, enabled: boolean | number): void {
+  if (typeof enabled === 'number' && api?.setGpuParametricClassMask) {
+    api.setGpuParametricClassMask(enabled);
+  } else {
+    // Older binaries can still enable all classes. A restricted rollout stays on CPU there.
+    api?.setGpuParametricEnabled?.(enabled === true);
   }
 }
 
+export function setWorkerGpuParametricFlag(enabled: boolean | number, api: object | null): void {
+  setting = enabled;
+  applyWorkerGpuParametric(api);
+}
+
 export function applyWorkerGpuParametric(api: object | null): void {
-  if (api && 'setGpuParametricEnabled' in api) {
-    const fn = (api as GpuParametricApi).setGpuParametricEnabled;
-    if (typeof fn === 'function') fn.call(api, enabledFlag);
-  }
+  configureGpuParametric(api as GpuParametricApi | null, setting);
 }
 
 /** Temporarily disable IFGP emission on `api` without mutating the worker's configured flag (used by prefix scout). */
 export function suppressWorkerGpuParametric(api: object | null): void {
-  if (api && 'setGpuParametricEnabled' in api) {
-    const fn = (api as GpuParametricApi).setGpuParametricEnabled;
-    if (typeof fn === 'function') fn.call(api, false);
-  }
+  configureGpuParametric(api as GpuParametricApi | null, false);
 }
 
 export function collectSessionGpuParametric(session: object, source: object): void {

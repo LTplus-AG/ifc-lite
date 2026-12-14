@@ -58,6 +58,10 @@ export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob
       const baseline = flat();
       assert.equal(baseline.blob.length, 0);
       assert.deepEqual(baseline.meshes.map(mesh => mesh.expressId), [27]);
+      api.setGpuParametricClassMask(1 << 3); // Only revolved solids; this extrusion stays in the CPU load batch.
+      assert.deepEqual(flat(), baseline);
+      api.setGpuParametricClassMask(1); // Analytic extrusions only.
+      assert.equal(flat().meshes.length, 0);
       api.setGpuParametricEnabled(true);
       const enabled = flat();
       assert.equal(enabled.meshes.length, 0);

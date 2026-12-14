@@ -15,8 +15,14 @@ impl IfcAPI {
     /// Default is `false` (CPU meshing byte-identical to prior releases).
     #[wasm_bindgen(js_name = setGpuParametricEnabled)]
     pub fn set_gpu_parametric_enabled(&self, enabled: bool) {
-        self.gpu_parametric
-            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        self.set_gpu_parametric_class_mask(if enabled { ifc_lite_geometry::GpuParametricWriter::ALL_CLASSES } else { 0 });
+    }
+
+    /// Select GPU tessellation classes by IFGP v1 kind bit. An element with any
+    /// excluded solid stays on the normal CPU load path in its entirety.
+    #[wasm_bindgen(js_name = setGpuParametricClassMask)]
+    pub fn set_gpu_parametric_class_mask(&self, mask: u32) {
+        self.gpu_parametric.store(mask & ifc_lite_geometry::GpuParametricWriter::ALL_CLASSES, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Process geometry for a subset of pre-scanned entities → flat

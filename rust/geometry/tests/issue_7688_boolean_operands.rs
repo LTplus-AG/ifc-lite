@@ -297,3 +297,36 @@ fn issue_7688_proc_s18_a_self_touching_polyline_boundary_stays_bounded() {
     meshed.assert_volume(7.25, "self-touching polyline boundary");
     assert!(meshed.failures.is_empty(), "{:?}", meshed.failures);
 }
+
+/// #13373. The CSG wrapper dispatches its root before the operator decides
+/// whether the second operand should even be resolved.
+#[test]
+fn wrapped_boolean_distinguishes_clipping_default_from_missing_operator_13373() {
+    let run = |expression: &str| {
+        let data = format!(
+            "{HOST}{QUARTER_INDEXED}\
+             #13=IFCPOLYGONALBOUNDEDHALFSPACE(#12,.F.,#4,#34);\n\
+             #20={expression};\n\
+             #21=IFCCSGSOLID(#20);\n"
+        );
+        mesh_item(&data, 21)
+    };
+
+    let clipped = run("IFCBOOLEANCLIPPINGRESULT($,#6,#13)");
+    clipped.assert_volume(7., "clipping always subtracts the bounded quarter");
+    assert!(clipped.failures.is_empty(), "{:?}", clipped.failures);
+
+    let unknown = run("IFCBOOLEANRESULT($,#6,#99)");
+    unknown.assert_volume(8., "missing operator keeps the host");
+    assert!(matches!(
+        unknown.failures.as_slice(),
+        [BoolFailureReason::UnknownBooleanOperator(keyword)] if keyword == "<unreadable>"
+    ));
+
+    let dangling = run("IFCBOOLEANRESULT(.DIFFERENCE.,#6,#99)");
+    dangling.assert_volume(8., "missing cutter keeps the host");
+    assert!(matches!(
+        dangling.failures.as_slice(),
+        [BoolFailureReason::EmptyOperand]
+    ));
+}

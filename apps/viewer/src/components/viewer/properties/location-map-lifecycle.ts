@@ -15,6 +15,7 @@
 
 // See `loadMaplibre` below for why the worker URL is threaded in by hand.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
 
 // Lazy-load maplibre-gl to avoid bloating the initial bundle
 let maplibrePromise: Promise<typeof import('maplibre-gl')> | null = null;
@@ -83,6 +84,57 @@ export function disposeMap(map: InstanceType<typeof import('maplibre-gl').Map>) 
     map.remove();
   } catch (err) {
     console.warn('[location-map] map teardown failed; continuing:', err);
+  }
+}
+
+const MAP_CANVAS = 'canvas.maplibregl-canvas';
+
+/**
+ * Record every MapLibre canvas built into `container` while a `Map` is
+ * constructed. When `_setupPainter` throws, MapLibre takes its canvas back out
+ * before the error reaches us, so the DOM alone cannot reach it or the context
+ * it may hold; the observer's queued records still can (`takeRecords` is
+ * synchronous, so the callback never runs). Call `stop()` on every path.
+ */
+export function trackMapCanvases(container: HTMLElement): { stop(): HTMLCanvasElement[] } {
+  const observer = new MutationObserver(() => {});
+  observer.observe(container, { childList: true, subtree: true });
+  return {
+    stop() {
+      const canvases = new Set<HTMLCanvasElement>();
+      for (const record of observer.takeRecords()) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLCanvasElement && node.matches(MAP_CANVAS)) canvases.add(node);
+          if (node instanceof Element) for (const canvas of node.querySelectorAll<HTMLCanvasElement>(MAP_CANVAS)) canvases.add(canvas);
+        }
+      }
+      observer.disconnect();
+      return [...canvases];
+    },
+  };
+}
+
+/**
+ * Hand back the WebGL context a failed `Map` construction holds on each of its
+ * canvases. Only needed where the failure does NOT latch the session gate
+ * (#13645): the next mount retries, and each try would otherwise hold another
+ * context until GC. The release waits out an in-flight model load, like every
+ * other `loseContext()` in the viewer.
+ *
+ * Losing the context fires MapLibre's own `webglcontextlost` teardown, which
+ * frees the painter and style of the half-built map. (A throw inside
+ * `_setupContainer`, before any painter, would make that teardown throw; that
+ * step is plain DOM setup.)
+ */
+export function releaseMapCanvasContexts(canvases: Iterable<HTMLCanvasElement>) {
+  for (const canvas of canvases) {
+    runOrDeferWebglRelease(() => {
+      try {
+        canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch (err) {
+        console.warn('[location-map] could not release the failed map canvas context:', err);
+      }
+    });
   }
 }
 

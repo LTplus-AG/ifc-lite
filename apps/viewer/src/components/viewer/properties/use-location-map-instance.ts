@@ -15,9 +15,11 @@ import { posthog } from '@/lib/analytics';
 import {
   describeMapInitFailure,
   getMapWebglVerdict,
+  isWebglContextCreationError,
   markMapWebglUnsupported,
   probeMapWebglSupport,
   reconstructMapInitFailure,
+  takeMapLoadFailureReportSlot,
   takeMapWebglReportSlot,
   watchContextCreationStatus,
   type MapWebglFailureReason,
@@ -25,7 +27,7 @@ import {
 import { computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
-import { disposeMap, loadMaplibre, purgeMapContainer, updateOriginMarker } from './location-map-lifecycle';
+import { disposeMap, loadMaplibre, purgeMapContainer, releaseMapCanvasContexts, trackMapCanvases, updateOriginMarker } from './location-map-lifecycle';
 import { useLocationMapReady } from './use-location-map-ready.js';
 
 /**
@@ -35,8 +37,9 @@ import { useLocationMapReady } from './use-location-map-ready.js';
  * failure and re-trigger the very construction that failed.
  *
  * `map_load_failed` is the one non-device reason — the maplibre chunk itself
- * failed to download — and it deliberately does NOT latch, because a chunk
- * fetch is transient in a way a missing GPU capability is not.
+ * failed to download, or the constructor threw anything but MapLibre's own
+ * context refusal (#13645) — and it deliberately does NOT latch, because
+ * neither is a property of the device the way a missing GPU capability is.
  */
 type MapUnavailableReason = MapWebglFailureReason | 'map_load_failed';
 
@@ -82,7 +85,8 @@ export function useLocationMapInstance({
   });
 
   /**
-   * Degrade to the no-map fallback and report once per session.
+   * Degrade to the no-map fallback and report it, at most once per session for
+   * device failures and once for `map_load_failed`.
    *
    * `posthog.captureException` (rather than letting the throw escape) is the
    * point: an explicit capture is recorded as HANDLED, so an unsupported GPU
@@ -97,14 +101,18 @@ export function useLocationMapInstance({
    * this minted a new issue per deploy — #2354) and `error` rewritten to
    * `warning`. Nothing here needs to opt in; do not add a second reporting path
    * for it. `map_load_failed` is deliberately outside that family — a chunk
-   * that would not download is ours to fix and stays loud.
+   * that would not download, or a constructor bug, is ours to fix and stays
+   * loud.
    */
   const degradeMap = useCallback((reason: MapUnavailableReason, err: unknown) => {
     // A missing GPU capability is a property of the device, so latch it for the
-    // session. A failed chunk download is not — leave that one retryable.
-    if (reason !== 'map_load_failed') markMapWebglUnsupported(reason);
+    // session. A failed chunk download or a constructor bug is not — leave those
+    // retryable, and report them on their own slot so they cannot use up the one
+    // a later device failure needs (#13645).
+    const device = reason !== 'map_load_failed';
+    if (device) markMapWebglUnsupported(reason);
     setMapUnavailable(reason);
-    if (!takeMapWebglReportSlot()) return;
+    if (!(device ? takeMapWebglReportSlot() : takeMapLoadFailureReportSlot())) return;
     const detail = describeMapInitFailure(err);
     posthog.captureException(err, {
       context: 'location_map_webgl',
@@ -187,6 +195,7 @@ export function useLocationMapInstance({
       // context is created inside that call, and the driver's explanation
       // arrives as a DOM event on it. See `watchContextCreationStatus`.
       const contextStatus = watchContextCreationStatus(container);
+      const mapCanvases = trackMapCanvases(container);
       let map: InstanceType<typeof maplibregl.Map>;
       appliedDarkRef.current = darkBasemapRef.current;
       try {
@@ -199,15 +208,30 @@ export function useLocationMapInstance({
           interactive: true,
         });
       } catch (err) {
-        // `_setupContainer` already added its class, canvas and control
-        // containers to our div. `mapRef` was never assigned, so the unmount
-        // cleanup cannot reach them — purge them here, before the fallback
-        // renders, so no frame shows a dead canvas.
+        // Unless `_setupPainter` threw (MapLibre cleans up after that itself),
+        // `_setupContainer` has left its class, canvas and control containers
+        // in our div. `mapRef` was never assigned, so the unmount cleanup cannot
+        // reach them — purge here, before the fallback renders, so no frame
+        // shows a dead canvas.
         contextStatus.stop();
+        const canvases = mapCanvases.stop();
+        // Only MapLibre's own context refusal is a device verdict. Anything else,
+        // even from inside its GPU setup, is a bug: it degrades this mount
+        // without latching and keeps its own identity in error tracking (#13645).
+        if (isWebglContextCreationError(err)) {
+          purgeMapContainer(container);
+          degradeMap('map_construction_failed', err);
+          return;
+        }
+        // The next mount retries, so hand back the context this one took, even
+        // from a canvas MapLibre already took back out of our container.
+        releaseMapCanvasContexts(canvases);
         purgeMapContainer(container);
-        degradeMap('map_construction_failed', err);
+        console.warn('[location-map] map initialisation failed:', err);
+        degradeMap('map_load_failed', err);
         return;
       }
+      mapCanvases.stop();
 
       // v6 stopped THROWING this failure, so the try/catch above no longer
       // sees it. `_setupPainter` now asks for `webgl2`, and on refusal fires an

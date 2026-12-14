@@ -39,6 +39,7 @@ mod report_sink;
 pub use report_sink::scan_report_events;
 mod scanner;
 mod slots;
+mod tokenizer_budget;
 mod tokenizer;
 
 pub use keyword::{find_keyword, keyword_ends_with, keyword_eq, keyword_starts_with};

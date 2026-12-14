@@ -54,31 +54,45 @@ impl AttributeValue {
     /// token is a [`Token::UnrepresentableReal`], so the decoder can apply the
     /// input-admission rule without a second walk (#7678).
     pub(crate) fn from_token_noting(token: &Token, unrepresentable: &mut bool) -> Self {
+        Self::try_from_token_noting(token, unrepresentable)
+            .expect("infallible token conversion allocation")
+    }
+
+    /// Fallible form used at the untrusted record boundary. Every vector whose
+    /// size comes from STEP input is reserved before recursive conversion, so
+    /// allocator pressure becomes a parse refusal instead of an abort.
+    pub(crate) fn try_from_token_noting(
+        token: &Token,
+        unrepresentable: &mut bool,
+    ) -> std::result::Result<Self, std::collections::TryReserveError> {
         match token {
-            Token::EntityRef(id) => AttributeValue::EntityRef(*id),
+            Token::EntityRef(id) => Ok(AttributeValue::EntityRef(*id)),
             // The one literal funnel: un-double `''`, THEN decode the
             // backslash escapes (see `decode_step_literal`). The tokenizer
             // hands over the raw inner bytes, and `quick_metadata.rs`-style
             // raw-byte readers never build a Token, so nothing double-collapses
             // (#2323, CORE-16).
-            Token::String(s) => AttributeValue::String(
+            Token::String(s) => Ok(AttributeValue::String(
                 crate::step_encoding::decode_step_literal_inner(s).into_owned(),
-            ),
+            )),
             Token::Binary(hex) => {
-                AttributeValue::Binary(String::from_utf8_lossy(hex).into_owned())
+                Ok(AttributeValue::Binary(String::from_utf8_lossy(hex).into_owned()))
             }
-            Token::Integer(i) => AttributeValue::Integer(*i),
-            Token::Float(f) => AttributeValue::Float(*f),
+            Token::Integer(i) => Ok(AttributeValue::Integer(*i)),
+            Token::Float(f) => Ok(AttributeValue::Float(*f)),
             Token::UnrepresentableReal(raw) => {
                 *unrepresentable = true;
                 let negative = raw.first() == Some(&b'-');
-                AttributeValue::Float(if negative { f64::NEG_INFINITY } else { f64::INFINITY })
+                Ok(AttributeValue::Float(if negative { f64::NEG_INFINITY } else { f64::INFINITY }))
             }
-            Token::Enum(e) => AttributeValue::Enum(String::from_utf8_lossy(e).into_owned()),
+            Token::Enum(e) => Ok(AttributeValue::Enum(String::from_utf8_lossy(e).into_owned())),
             Token::List(items) => {
-                AttributeValue::List(
-                    items.iter().map(|t| Self::from_token_noting(t, unrepresentable)).collect(),
-                )
+                let mut values = Vec::new();
+                values.try_reserve_exact(items.len())?;
+                for item in items {
+                    values.push(Self::try_from_token_noting(item, unrepresentable)?);
+                }
+                Ok(AttributeValue::List(values))
             }
             Token::TypedValue(type_name, args) => {
                 // The name is a STEP keyword, so its case is not significant
@@ -87,20 +101,25 @@ impl AttributeValue {
                 // emits the canonical name (#4707). Still one allocation: an
                 // uppercase name is borrowed until `into_owned`.
                 let name = String::from_utf8_lossy(type_name);
-                let mut values: Vec<_> =
-                    args.iter().map(|t| Self::from_token_noting(t, unrepresentable)).collect();
-                let value = match values.len() {
+                let value = match args.len() {
                     0 => AttributeValue::Null,
-                    1 => values.remove(0),
-                    _ => AttributeValue::List(values),
+                    1 => Self::try_from_token_noting(&args[0], unrepresentable)?,
+                    _ => {
+                        let mut values = Vec::new();
+                        values.try_reserve_exact(args.len())?;
+                        for arg in args {
+                            values.push(Self::try_from_token_noting(arg, unrepresentable)?);
+                        }
+                        AttributeValue::List(values)
+                    }
                 };
-                AttributeValue::Typed {
+                Ok(AttributeValue::Typed {
                     name: crate::schema_helpers::normalise_uppercase(&name).into_owned().into_boxed_str(),
                     value: Box::new(value),
-                }
+                })
             }
-            Token::Null => AttributeValue::Null,
-            Token::Derived => AttributeValue::Derived,
+            Token::Null => Ok(AttributeValue::Null),
+            Token::Derived => Ok(AttributeValue::Derived),
         }
     }
 

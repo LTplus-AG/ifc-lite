@@ -14,6 +14,33 @@
 //! there rather than here, because whoever needs it is adding a NEW walk
 //! somewhere else and will not open this file.
 
+/// Maximum bytes in one STEP entity record accepted by the full tokenizers.
+///
+/// Scanners may still walk a larger record without allocating per token, but
+/// Rust/native, Rust/WASM and the TypeScript on-demand decoder all refuse it
+/// before copying or decoding the record. Large tessellated geometry has
+/// dedicated bounded byte readers; ordinary schema records are far smaller.
+pub(crate) const MAX_STEP_RECORD_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum positional attributes in one STEP entity record.
+///
+/// IFC schema arities are far below this value. Keeping this separate from
+/// aggregate width rejects a comma-only product record before its attacker-
+/// controlled attributes are materialized.
+pub(crate) const MAX_STEP_TOP_LEVEL_TOKENS: usize = 256;
+
+/// Maximum members in any one STEP aggregate or typed-value argument list.
+pub(crate) const MAX_STEP_LIST_ITEMS: usize = 262_144;
+
+/// Maximum total tokens, including aggregate and typed-value wrappers, in one
+/// record. This bounds many individually-valid lists in the same record.
+pub(crate) const MAX_STEP_RECORD_TOKENS: usize = 1_048_576;
+
+/// Maximum retained token-vector or decoded-attribute allocation for one STEP
+/// record. The two representations are checked independently while the record
+/// byte and token caps bound their combined peak.
+pub(crate) const MAX_STEP_RETAINED_BYTES: usize = 64 * 1024 * 1024;
+
 /// Maximum `IfcMappedItem` → `IfcRepresentationMap` → `MappedRepresentation.Items`
 /// nesting any walk in this workspace will follow.
 ///

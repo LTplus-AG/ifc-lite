@@ -7,11 +7,9 @@
 //! Zero-copy tokenization: string-like tokens borrow their original bytes.
 
 use nom::{
-    branch::alt,
     bytes::complete::take_while1,
     character::complete::{char, digit1},
     combinator::{map, map_res},
-    multi::separated_list0,
     sequence::{delimited, pair, preceded, tuple},
     IResult,
 };
@@ -20,7 +18,12 @@ use crate::error::{Error, Result};
 use crate::generated::IfcType;
 use crate::step_encoding::step_string_literal_end;
 use super::numeric_literal::{read_step_number, StepNumber};
+use super::tokenizer_budget::{too_large, TokenBudget};
 use crate::express_id::parse_express_id;
+use crate::limits::{MAX_STEP_LIST_ITEMS, MAX_STEP_RECORD_BYTES};
+
+#[path = "tokenizer_collections.rs"]
+mod collections;
 
 /// STEP/IFC token.
 ///
@@ -189,29 +192,24 @@ pub(crate) const MAX_NESTING_DEPTH: u32 = 256;
 /// never would be.
 ///
 /// An EMPTY argument list also needs `ws` on both sides of the parens
-/// (`IFCLABEL(\r\n)`), not just before `(`: `separated_list0` matches zero
-/// items without consuming anything, so with a bare `char(')')` any
-/// whitespace or comment before the `)` left it unconsumed and the whole
-/// typed value failed to parse (#3789).
+/// (`IFCLABEL(\r\n)`), not just before `(`: an empty item collection consumes
+/// nothing, so with a bare `char(')')` any whitespace or comment before the
+/// `)` left it unconsumed and the whole typed value failed to parse (#3789).
+fn typed_value_with_budget<'a>(
+    input: &'a [u8], depth: u32, budget: &mut TokenBudget,
+) -> IResult<&'a [u8], Token<'a>> {
+    let (input, type_name) = take_while1(|c: u8| c.is_ascii_alphanumeric() || c == b'_')(input)?;
+    let (input, _) = pair(ws, char('('))(input)?;
+    let (input, args) = collections::token_list_at_depth(input, depth, MAX_STEP_LIST_ITEMS, budget)?;
+    let (input, _) = pair(ws, char(')'))(input)?;
+    Ok((input, Token::TypedValue(type_name, args)))
+}
+
+#[cfg(test)]
 fn typed_value_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
-    map(
-        pair(
-            // Type name (all caps with optional numbers/underscores)
-            take_while1(|c: u8| c.is_ascii_alphanumeric() || c == b'_'),
-            // Arguments
-            delimited(
-                pair(ws, char('(')),
-                preceded(
-                    ws,
-                    separated_list0(delimited(ws, char(','), ws), move |i| {
-                        token_at_depth(i, depth)
-                    }),
-                ),
-                pair(ws, char(')')),
-            ),
-        ),
-        |(type_name, args)| Token::TypedValue(type_name, args),
-    )(input)
+    let mut budget = TokenBudget::default();
+    budget.charge_token(input)?;
+    typed_value_with_budget(input, depth, &mut budget)
 }
 
 /// Skip whitespace AND `/* ... */` comments -- 10303-21 allows a comment
@@ -230,37 +228,35 @@ fn ws(input: &[u8]) -> IResult<&[u8], ()> {
     Ok((&input[end..], ()))
 }
 
-/// Parse a token with optional surrounding whitespace
-/// Optimized ordering: test cheapest patterns first (single-char markers)
-fn token(input: &[u8]) -> IResult<&[u8], Token<'_>> {
-    token_at_depth(input, 0)
-}
-
-fn token_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
+fn token_at_depth<'a>(
+    input: &'a [u8], depth: u32, budget: &mut TokenBudget,
+) -> IResult<&'a [u8], Token<'a>> {
     if depth > MAX_NESTING_DEPTH {
-        return Err(nom::Err::Failure(nom::error::Error::new(
-            input,
-            nom::error::ErrorKind::TooLarge,
-        )));
+        return Err(too_large(input));
     }
-    delimited(
-        ws,
-        alt((
-            // Single-char markers first (O(1) check)
-            null,       // $
-            derived,    // *
-            entity_ref, // # + digits
-            // Then by complexity
-            enum_value,     // .XXX.
-            string_literal, // 'xxx'
-            binary_literal, // "0FF"
-            move |i| list_at_depth(i, depth + 1), // (...)
-            number,
-            // IFCPARAMETERVALUE(0.) - most expensive, last
-            move |i| typed_value_at_depth(i, depth + 1),
-        )),
-        ws,
-    )(input)
+    let (input, _) = ws(input)?;
+    let parsed = match input.first() {
+        Some(b'$') => null(input),
+        Some(b'*') => derived(input),
+        Some(b'#') => entity_ref(input),
+        Some(b'\'') => string_literal(input),
+        Some(b'"') => binary_literal(input),
+        Some(b'(') => list_with_budget(input, depth + 1, budget),
+        Some(b'.') => match enum_value(input) {
+            ok @ Ok(_) => ok,
+            Err(nom::Err::Error(_)) => number(input),
+            Err(error) => Err(error),
+        },
+        Some(b'+') | Some(b'-') | Some(b'0'..=b'9') => number(input),
+        Some(_) => typed_value_with_budget(input, depth + 1, budget),
+        None => Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Eof,
+        ))),
+    }?;
+    let (rest, token) = parsed;
+    let (rest, _) = ws(rest)?;
+    Ok((rest, token))
 }
 
 /// Parse list: (1, 2, 3) or nested lists
@@ -271,21 +267,23 @@ fn list(input: &[u8]) -> IResult<&[u8], Token<'_>> {
 }
 
 /// An EMPTY list (`( )`, `(\r\n)`, `(/* empty */)`) needs `ws` explicitly
-/// around the empty `separated_list0`: it matches zero items without
-/// consuming anything, so a bare `char(')')` failed to parse past any
-/// whitespace or comment left between the parens (#3789, same shape as
-/// `typed_value_at_depth`'s empty-args fix).
+/// around the empty item collection: it consumes nothing, so a bare
+/// `char(')')` failed to parse past any whitespace or comment left between the
+/// parens (#3789, same shape as `typed_value_at_depth`'s empty-args fix).
+#[cfg(test)]
 fn list_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
-    map(
-        delimited(
-            pair(char('('), ws),
-            separated_list0(delimited(ws, char(','), ws), move |i| {
-                token_at_depth(i, depth)
-            }),
-            pair(ws, char(')')),
-        ),
-        Token::List,
-    )(input)
+    let mut budget = TokenBudget::default();
+    budget.charge_token(input)?;
+    list_with_budget(input, depth, &mut budget)
+}
+
+fn list_with_budget<'a>(
+    input: &'a [u8], depth: u32, budget: &mut TokenBudget,
+) -> IResult<&'a [u8], Token<'a>> {
+    let (input, _) = pair(char('('), ws)(input)?;
+    let (input, items) = collections::token_list_at_depth(input, depth, MAX_STEP_LIST_ITEMS, budget)?;
+    let (input, _) = pair(ws, char(')'))(input)?;
+    Ok((input, Token::List(items)))
 }
 
 /// Parse a complete entity line from raw IFC bytes.
@@ -298,6 +296,16 @@ where
     T: AsRef<[u8]> + ?Sized,
 {
     let input = input.as_ref();
+    if input.len() > MAX_STEP_RECORD_BYTES {
+        return Err(Error::parse(
+            0,
+            format!(
+                "STEP record is {} bytes; maximum is {MAX_STEP_RECORD_BYTES}",
+                input.len()
+            ),
+        ));
+    }
+    let mut budget = TokenBudget::default();
     let result: IResult<&[u8], (u32, &[u8], Vec<Token>)> = tuple((
         // Entity ID: #123
         delimited(
@@ -315,17 +323,11 @@ where
                 ws,
             ),
         ),
-        // Arguments: ('guid', 'owner', ...). `ws` around the empty
-        // `separated_list0` handles an EMPTY argument list separated from
-        // its `)` by whitespace or a comment (`#1=IFCX(\r\n);`), the same
-        // shape as `list_at_depth`'s and `typed_value_at_depth`'s fix
-        // (#3789): with zero items `separated_list0` consumes nothing, so
-        // a bare `char(')')` failed to parse past it.
-        delimited(
-            pair(char('('), ws),
-            separated_list0(delimited(ws, char(','), ws), token),
-            tuple((ws, char(')'), ws, char(';'))),
-        ),
+        // Arguments: ('guid', 'owner', ...). The bounded collector handles an
+        // EMPTY argument list separated from its `)` by whitespace or a
+        // comment (`#1=IFCX(\r\n);`), the same shape as `list_at_depth`'s and
+        // `typed_value_at_depth`'s fix (#3789).
+        |i| collections::entity_arguments(i, &mut budget),
     ))(input);
 
     match result {

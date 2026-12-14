@@ -27,9 +27,14 @@
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { isCI } from './lib/host-preconditions.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 export const SHARD_COUNT = 2;
+const DIST_WRITERS = Object.freeze([
+  'scripts/docs/build-api-reference.test.mjs',
+  'scripts/check-codegen-sync.test.mjs',
+]);
 
 /** Shard 1's files. Re-measure and re-pin when shard 1 stops being the heavier half. */
 export const PINNED = Object.freeze([
@@ -105,7 +110,12 @@ function main() {
   }
   console.error(`ci-scripts-test-shards: shard ${plan.shard}/${plan.total} runs ${plan.files.length} of ${plan.of} test files`);
   const started = Date.now();
-  const run = spawnSync(process.execPath, ['--test', ...plan.flags, ...plan.files], { stdio: 'inherit' });
+  const hasDistWriter = plan.files.some((f) => DIST_WRITERS.includes(f));
+  const usePrebuilt = hasDistWriter && plan.files.length > 1 && isCI() && process.env.IFCLITE_USE_PREBUILT_DIST !== '0';
+  const serialize = hasDistWriter && plan.files.length > 1 && !usePrebuilt;
+  const nodeArgs = ['--test', ...(serialize ? ['--test-concurrency=1'] : []), ...plan.flags, ...plan.files];
+  const childEnv = usePrebuilt ? { ...process.env, IFCLITE_USE_PREBUILT_DIST: '1' } : process.env;
+  const run = spawnSync(process.execPath, nodeArgs, { stdio: 'inherit', env: childEnv });
   if (run.error) {
     console.error(`::error title=scripts-tests shard::could not start node --test: ${run.error.message}`);
     process.exit(2);

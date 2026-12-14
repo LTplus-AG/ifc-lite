@@ -55,7 +55,7 @@ const prepareHeadlessRoomGeometry: RoomGeometryProvider = async (model, storeyId
 };
 
 /** Preserve intentional refusals; infrastructure failures are not caller input. */
-const provideHeadlessRoomGeometry: RoomGeometryProvider = async (model, storeyId) => {
+export const provideHeadlessRoomGeometry: RoomGeometryProvider = async (model, storeyId) => {
   try { return await prepareHeadlessRoomGeometry(model, storeyId); }
   catch (error) {
     if (error instanceof ToolExecutionError || (error instanceof Error && error.name === 'AbortError')) throw error;

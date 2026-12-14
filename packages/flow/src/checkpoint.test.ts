@@ -629,7 +629,7 @@ it('#9540 orphan cleanup reaps only old retired local candidates, including an e
   } finally { warn.mockRestore(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
-// filesystem-authorization.safe-path-toctou: a checkpoint path an MCP host
+// #13605 filesystem-authorization.safe-path-toctou: a checkpoint path an MCP host
 // approved must not be redirected by links planted beside it.
 describe.skipIf(process.platform === 'win32')('checkpoint files never follow planted links', () => {
   async function linkFixture() {

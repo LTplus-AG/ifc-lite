@@ -129,10 +129,14 @@ function createExclusive(config, payload) {
 function replaceFile(config, payload) {
   if (config.exclusive) return createExclusive(config, payload);
   const previous = verifyExpected(config);
+  // The swap below needs only the parent to be writable; keep honouring a
+  // destination its owner made read-only, as an in-place write would.
+  if (previous) fs.accessSync(config.leaf, fs.constants.W_OK);
   const mode = config.mode == null
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
-  const temp = '.' + config.leaf + '.' + process.pid + '.' + crypto.randomUUID() + '.tmp';
+  // Fixed-length name: embedding the leaf would push long legal names past NAME_MAX.
+  const temp = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.tmp';
   writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
   try {
     try {

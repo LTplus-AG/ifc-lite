@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * filesystem-authorization.safe-path-toctou: a parent swapped after the
+ * #13605 filesystem-authorization.safe-path-toctou: a parent swapped after the
  * write plan was built must be refused by the helper's anchored walk, not
  * only by path re-validation.
  */

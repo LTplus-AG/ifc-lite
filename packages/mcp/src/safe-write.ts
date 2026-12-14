@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import type { CheckpointStore, FlowCheckpoint, StoredCheckpoint } from '@ifc-lite/flow/checkpoint';
 import type { ToolContext } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
-import { prepareSafeWritePath, type PathContext } from './safe-path.js';
+import { prepareSafeWritePath, type PathContext, type PathMode } from './safe-path.js';
 import { SAFE_WRITE_CHILD_SOURCE } from './safe-write-child.js';
 import type { SafeWritePlan } from './safe-write-plan.js';
 
@@ -82,7 +82,7 @@ export class SafeCheckpointStore implements CheckpointStore {
   }
 
   private async call<T>(method: CheckpointMethod, args: readonly unknown[]): Promise<T> {
-    const plan = await unchangedPlan(this.path, this.ctx);
+    const plan = await unchangedPlan(this.path, this.ctx, method === 'write' ? 'write' : 'read');
     return runChild<T>({
       ...plan,
       operation: 'checkpoint',
@@ -101,8 +101,12 @@ function checkpointModule(): string {
   ).href;
 }
 
-async function unchangedPlan(path: string, ctx: PathContext): Promise<SafeWritePlan> {
-  const plan = await prepareSafeWritePath(path, ctx);
+async function unchangedPlan(
+  path: string,
+  ctx: PathContext,
+  purpose: PathMode = 'write',
+): Promise<SafeWritePlan> {
+  const plan = await prepareSafeWritePath(path, ctx, purpose);
   if (plan.path !== path) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
@@ -122,7 +126,9 @@ async function runChild<T>(
   length.writeUInt32BE(header.length);
   // Host preloads (NODE_OPTIONS --require/--import) must not run in, or write
   // to the stdout of, the helper whose stdout is the structured response.
-  const env = { ...process.env };
+  // ELECTRON_RUN_AS_NODE: an Electron host's execPath must run the helper as
+  // plain Node, not launch the app. It has no effect under Node itself.
+  const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.NODE_OPTIONS;
   const child = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], {
     cwd: config.anchor,

@@ -104,8 +104,11 @@ export async function resolveSafePath(
 export async function prepareSafeWritePath(
   raw: unknown,
   ctx: PathContext,
+  purpose: PathMode = 'write',
 ): Promise<SafeWritePlan> {
-  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write');
+  // A read through the anchored helper (checkpoint load) never overwrites, so
+  // only writes run the loaded-model guard.
+  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write');
   const candidates = roots
     .filter((root) => isWithinRoot(canonical, root))
     .sort((a, b) => b.length - a.length);
@@ -180,6 +183,7 @@ async function resolveSafePathWithRoots(
   raw: unknown,
   ctx: PathContext,
   mode: PathMode,
+  guardLoaded = mode === 'write',
 ): Promise<{ canonical: string; roots: string[] }> {
   if (typeof raw !== 'string' || raw.length === 0) {
     throw new ToolExecutionError({
@@ -195,7 +199,7 @@ async function resolveSafePathWithRoots(
     const canonical = await canonicalise(requested, mode);
     rejectIfSensitiveHome(canonical);
     ensureWithinRoots(canonical, roots);
-    if (mode === 'write') await rejectLoadedModel(canonical, ctx);
+    if (guardLoaded) await rejectLoadedModel(canonical, ctx);
     return { canonical, roots };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

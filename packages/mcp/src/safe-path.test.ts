@@ -168,7 +168,7 @@ describe('resolveSafePath', () => {
       expect(out).toBe(resolve(real));
     });
 
-    it('refuses a parent swapped outside the root before the write plan is built (filesystem-authorization.safe-path-toctou)', async () => {
+    it('refuses a parent swapped outside the root before the write plan is built (#13605 filesystem-authorization.safe-path-toctou)', async () => {
       const approved = join(scratch, 'approved');
       const retained = join(scratch, 'retained');
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-race-outside-')));
@@ -194,7 +194,7 @@ describe('resolveSafePath', () => {
       }
     });
 
-    it('replaces an in-root hard link without changing its outside alias (filesystem-authorization.safe-path-toctou)', async () => {
+    it('replaces an in-root hard link without changing its outside alias (#13605 filesystem-authorization.safe-path-toctou)', async () => {
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-hardlink-outside-')));
       const victim = join(outside, 'victim.ifc');
       const alias = join(scratch, 'output.ifc');
@@ -211,7 +211,7 @@ describe('resolveSafePath', () => {
       }
     });
 
-    it.skipIf(process.platform === 'win32')('keeps a replaced file\'s exact mode and creates parents with the default mode', async () => {
+    it.skipIf(process.platform === 'win32')('keeps a replaced file\'s exact mode and creates parents with the default mode (#13605)', async () => {
       const existing = join(scratch, 'shared.ifc');
       await writeFile(existing, 'old');
       await chmod(existing, 0o666);
@@ -223,7 +223,24 @@ describe('resolveSafePath', () => {
       expect((await stat(join(scratch, 'made'))).mode & 0o777).toBe(0o777 & ~process.umask());
     });
 
-    it('refuses a dangling leaf link that points outside the root (filesystem-authorization.safe-path-toctou)', async () => {
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps refusing a read-only destination (#13605)', async () => {
+      const locked = join(scratch, 'locked.ifc');
+      await writeFile(locked, 'protected');
+      await chmod(locked, 0o444);
+      const ctx = toolCtx(scratch);
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(locked, ctx, 'write'), bytes('new')))
+        .rejects.toThrow();
+      expect(await readFile(locked, 'utf-8')).toBe('protected');
+    });
+
+    it('writes a long but legal filename (#13605)', async () => {
+      const long = join(scratch, `${'m'.repeat(240)}.ifc`);
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(long, ctx, 'write'), bytes('long'));
+      expect(await readFile(long, 'utf-8')).toBe('long');
+    });
+
+    it('refuses a dangling leaf link that points outside the root (#13605 filesystem-authorization.safe-path-toctou)', async () => {
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-dangling-outside-')));
       const escaped = join(outside, 'escaped.ifc');
       const dangling = join(scratch, 'dangling.ifc');

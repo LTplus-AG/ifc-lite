@@ -234,6 +234,22 @@ test('#12921: a testMatch name that selects no spec file is refused, naming it',
   });
 });
 
+test('#12921: a deleted spec\'s leftover snapshot directory neither keeps its name alive nor joins the plan', () => {
+  // Review thread on #13532: the testMatch regex is unanchored, so it matches
+  // `foo.e2e.spec.ts-snapshots/snap.png`. Playwright skips that file (not a test
+  // extension); the plan and the stale-name check must skip it too.
+  withConfigTree(String.raw`(alpha|gone)\.e2e\.spec\.ts`, (root) => {
+    mkdirSync(join(root, 'tests/e2e/gone.e2e.spec.ts-snapshots'));
+    writeFileSync(join(root, 'tests/e2e/gone.e2e.spec.ts-snapshots/snap.png'), '');
+    assert.throws(() => selectedFiles(root), /name\(s\) `gone`\./);
+  });
+  withConfigTree(String.raw`(alpha|beta)\.e2e\.spec\.ts`, (root) => {
+    mkdirSync(join(root, 'tests/e2e/beta.e2e.spec.ts-snapshots'));
+    writeFileSync(join(root, 'tests/e2e/beta.e2e.spec.ts-snapshots/snap.png'), '');
+    assert.deepEqual(selectedFiles(root), ['tests/e2e/alpha.e2e.spec.ts', 'tests/e2e/beta.e2e.spec.ts']);
+  });
+});
+
 test('#12921: the real playwright.config.ts testMatch has the shape the name check reads', () => {
   // Without this, reshaping the real testMatch would switch the check off silently.
   const all = selectedFiles(REPO_ROOT);

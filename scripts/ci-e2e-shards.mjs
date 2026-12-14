@@ -51,7 +51,7 @@
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, posix, relative } from 'node:path';
+import { dirname, extname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
@@ -236,14 +236,17 @@ function staleTestMatchNames(re, files) {
   return m[2].split('|').filter((name) => !files.some((f) => f.includes(`${prefix}${name}${suffix}`)));
 }
 
+const TEST_FILE_EXTENSION = /^\.[cm]?[jt]sx?$/;
+
 /**
- * Repo-relative paths of the files the project selects, sorted. Playwright
- * matches the regex against the absolute path of every file under testDir.
- * Refuses when the testMatch names a spec that selects no file.
+ * Repo-relative paths of the files the project selects, sorted. It applies
+ * Playwright 1.65's `collectFilesForProject` extension filter (no JS/TS
+ * extension, as in `foo.e2e.spec.ts-snapshots/snap.png`, is no test), then the
+ * regex to each absolute path. Refuses when a testMatch name selects no file.
  */
 export function selectedFiles(root = REPO_ROOT) {
   const re = projectTestMatch(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
-  const selected = walk(join(root, E2E_DIR), []).filter((p) => re.test(p));
+  const selected = walk(join(root, E2E_DIR), []).filter((p) => TEST_FILE_EXTENSION.test(extname(p)) && re.test(p));
   const stale = staleTestMatchNames(re, selected);
   if (stale.length > 0) {
     fail(

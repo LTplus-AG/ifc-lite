@@ -22,7 +22,7 @@ import {
   CI_GATE,
   alreadyPublished,
   isNightlyOf,
-  latestVerdict,
+  mainGateVerdict,
   pickGreenCommit,
   run,
   vetPlan,
@@ -39,15 +39,30 @@ const OTHER = 'abcdef0123456789abcdef0123456789abcdef01';
 const nightly = (v, sha = SHA) => `${v}-nightly-20261214135630.g${sha.slice(0, 7)}`;
 const entry = (name, version, extra = {}) => ({ kind: 'publish', name, version, access: 'public', tag: 'latest', ...extra });
 
-test('latestVerdict: the newest run decides, and no run is absent', () => {
-  assert.equal(latestVerdict([]), 'absent');
-  assert.equal(latestVerdict([
-    { started_at: '2026-12-14T10:00:00Z', conclusion: 'success' },
-    { started_at: '2026-12-14T11:00:00Z', conclusion: 'failure' },
-  ]), 'failure');
-  assert.equal(latestVerdict([{ started_at: '2026-12-14T10:00:00Z', conclusion: null, status: 'in_progress' }]), 'in_progress');
-  // A queued re-run (not started yet) outranks the earlier success.
-  assert.equal(latestVerdict([{ started_at: null, conclusion: null, status: 'queued' }, { started_at: '2026-12-14T10:00:00Z', conclusion: 'success' }]), 'queued');
+// One test.yml run, as the Actions API lists it; main's push run by default.
+const ciRun = (id, conclusion, extra = {}) => ({ id, event: 'push', head_branch: 'main', head_sha: SHA, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
+const gateJobs = (byRun) => (id) => (id in byRun ? { status: 'completed', conclusion: byRun[id] } : null);
+
+test('mainGateVerdict: only main\'s own push run counts, not a newer PR or queue run of the same commit', () => {
+  const runs = [
+    ciRun(1, 'failure'),
+    ciRun(2, 'success', { event: 'push', head_branch: 'gh-readonly-queue/main/pr-1-abc' }),
+    ciRun(3, 'success', { event: 'pull_request', head_branch: 'feature' }),
+    ciRun(4, 'success', { head_sha: OTHER }),
+  ];
+  assert.equal(mainGateVerdict(SHA, runs, gateJobs({ 1: 'failure', 2: 'success', 3: 'success', 4: 'success' })), 'failure');
+  assert.equal(mainGateVerdict(SHA, [ciRun(3, 'success', { event: 'pull_request', head_branch: 'feature' })], gateJobs({ 3: 'success' })), 'absent');
+});
+
+test('mainGateVerdict: the latest main run decides, by its gate job; a run in progress is not green', () => {
+  assert.equal(mainGateVerdict(SHA, [], gateJobs({})), 'absent');
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'failure'), ciRun(2, 'success')], gateJobs({ 1: 'failure', 2: 'success' })), 'success');
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success'), ciRun(2, 'failure')], gateJobs({ 1: 'success', 2: 'failure' })), 'failure');
+  // A re-run of a green run is in progress again.
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' })), 'in_progress');
+  // The run decides only through its gate job: a green run whose gate was skipped is not green.
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success')], gateJobs({ 1: 'skipped' })), 'skipped');
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'failure')], gateJobs({})), 'absent');
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -276,7 +291,7 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   assert.deepEqual(release.on.push.branches, ['main']);
   // npm trusted publishing matches on this file and this environment.
   assert.equal(nightlyJob.environment, 'release-publish');
-  assert.deepEqual(nightlyJob.permissions, { contents: 'read', checks: 'read', 'id-token': 'write' });
+  assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "github.event_name != 'push' && github.ref == 'refs/heads/main'");
   // The stable job and its verifiers stay on push.
   assert.equal(release.jobs.release.if, "github.event_name == 'push'");
@@ -296,7 +311,7 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
   assert.equal(publish.run, 'pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag');
   assert.equal(publish.env.NPM_CONFIG_PROVENANCE, 'true');
-  assert.equal(publish.if, "steps.vet.outputs.publish == 'true' && inputs.dry_run != true");
+  assert.equal(publish.if, "steps.vet.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha");
   assert.doesNotMatch(runs, /git push|git tag|--tag latest|npm dist-tag/);
   // No credential that can push: no PAT, and the checkout keeps none.
   assert.doesNotMatch(JSON.stringify(nightlyJob), /RELEASE_PAT/);
@@ -307,6 +322,20 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   // Nothing is installed before the pending count says there is work.
   assert.ok(names.indexOf('Count pending changesets') < names.indexOf('Install Dependencies'));
   assert.equal(step('Build Packages').if, "steps.vet.outputs.publish == 'true'");
+});
+
+test('WIRING: main\'s tip is checked again after the build, right before publishing', () => {
+  const names = nightlyJob.steps.map((s) => s.name);
+  const recheck = step('Is this commit still main\'s green tip');
+  assert.equal(recheck.id, 'recheck');
+  assert.equal(recheck.run, step('Is this commit main\'s green tip').run);
+  assert.deepEqual(recheck.env, step('Is this commit main\'s green tip').env);
+  // After everything slow, and the last step before the publish.
+  assert.ok(names.indexOf('Build Packages') < names.indexOf(recheck.name));
+  assert.ok(names.indexOf('Pack') < names.indexOf(recheck.name));
+  assert.equal(names.indexOf(recheck.name) + 1, names.indexOf('Publish to the nightly dist-tag'));
+  // An empty recheck sha (main moved, or its tip is not green) never equals the target's.
+  assert.match(step('Publish to the nightly dist-tag').if, /steps\.recheck\.outputs\.sha == steps\.target\.outputs\.sha/);
 });
 
 test('WIRING: the nightly does not share the stable concurrency group', () => {

@@ -18,13 +18,16 @@
  * The workflow orders the steps; this script makes the three decisions:
  *
  *   target   Whether this run's commit ships: it must be main's tip, and the
- *            tip's latest `Build + WASM + Rust + Node` run must have
- *            succeeded (a queued re-run counts as the newest run). npm
- *            provenance names the run's GITHUB_SHA, so any other commit
- *            skips and a later run tonight retries. The walk down main's
- *            first parents, modelled on deploy-nightly.yml's (40 commits, one
- *            named check per commit, so no page to fall off), only finds
- *            whether anything is green: none green fails the run.
+ *            `Build + WASM + Rust + Node` job of the tip's latest test.yml
+ *            push run on main must have succeeded (PR and queue runs of the
+ *            same commit do not count; a re-run in progress is not green).
+ *            npm provenance names the run's GITHUB_SHA, so any other commit
+ *            skips and a later run tonight retries. The job runs it twice:
+ *            before the build, and again right before publishing, so a
+ *            merge during the ~30 minute build skips the publish. The walk
+ *            down main's first parents, modelled on deploy-nightly.yml's (40
+ *            commits), only finds whether anything is green: none green
+ *            fails the run.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
@@ -57,17 +60,29 @@ export const CI_GATE = 'Build + WASM + Rust + Node';
 export const MAX_WALK = 40;
 export const NIGHTLY_TAG = 'nightly';
 
+/** The workflow whose push run on main carries the gate. */
+export const CI_WORKFLOW = 'test.yml';
+
 /**
- * The verdict of the LATEST run of the gate on one commit: a re-run that
- * failed after a success is not green. `absent` when the gate never ran.
- * @param {{started_at?: string, conclusion?: string|null, status?: string}[]} runs
+ * The gate's verdict for one commit, read from main's own CI only: the
+ * LATEST `push` run of test.yml on `main` for that commit. The aggregate also
+ * runs on PRs and queue branches with the same commit and name, so a green
+ * queue run must not hide a red main run. `absent` when main has no run yet
+ * or its gate job has not been created; the run's own status while a run or
+ * a re-run of it is still going, so a re-run of a green run is not green.
+ * @param {string} sha
+ * @param {{id: number, event: string, head_branch: string, head_sha: string, status: string, conclusion: string|null, created_at: string}[]} runs
+ * @param {(runId: number) => {status: string, conclusion: string|null}|null} gateJobOf
  */
-export function latestVerdict(runs) {
-  // A queued re-run has no `started_at` yet and is the newest run.
-  const at = (r) => r.started_at ?? '\uffff';
-  const last = [...runs].sort((a, b) => at(a).localeCompare(at(b))).at(-1);
+export function mainGateVerdict(sha, runs, gateJobOf) {
+  const last = runs
+    .filter((r) => r.event === 'push' && r.head_branch === 'main' && r.head_sha === sha)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
+    .at(-1);
   if (!last) return 'absent';
-  return last.conclusion || last.status || 'pending';
+  if (last.status !== 'completed') return last.status;
+  const job = gateJobOf(last.id);
+  return job ? job.conclusion || job.status : 'absent';
 }
 
 /**
@@ -194,10 +209,15 @@ function readTarget(env) {
   const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
-    const page = ghJson([`repos/${repo}/commits/${sha}/check-runs`, '--method', 'GET', '-f', `check_name=${CI_GATE}`, '-F', 'per_page=100', '--jq', '{total: .total_count, runs: [.check_runs[] | {started_at, conclusion, status}]}']);
+    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, event, head_branch, head_sha, status, conclusion, created_at}]}']);
     // A partial read cannot prove "green", and it must not read as "absent" either.
-    if (page.total > page.runs.length) throw new Error(`more '${CI_GATE}' runs on ${sha.slice(0, 9)} than one page returned`);
-    return latestVerdict(page.runs);
+    if (page.total > page.runs.length) throw new Error(`more ${CI_WORKFLOW} push runs on ${sha.slice(0, 9)} than one page returned`);
+    return mainGateVerdict(sha, page.runs, gateJobOf);
+  };
+  // test.yml has more than 100 jobs, so every page is read.
+  const gateJobOf = (id) => {
+    const lines = ghApiWithRetry(['--paginate', `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`, '--jq', `.jobs[] | select(.name == ${JSON.stringify(CI_GATE)}) | {status, conclusion}`]);
+    return lines.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).at(-1) ?? null;
   };
   return pickGreenCommit({ tip, parentOf, verdictOf });
 }

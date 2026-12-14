@@ -64,7 +64,12 @@ on:
 # `changesets-read` steps).
 #
 # The nightly has a group of its own: it runs ~30 minutes once a day and must
-# not hold up the stable runs queued behind it.
+# not hold up the stable runs queued behind it. Overlapping a stable publish
+# is safe: the nightly publishes only `X.Y.Z-nightly-…` versions to the
+# `nightly` dist-tag, which the stable path never writes or reads (it
+# publishes plain versions to `latest`, and npm accepts each version once).
+# A release commit that lands mid-build moves main's tip, so the nightly's
+# check right before publishing skips rather than ship the older commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}
   queue: max
@@ -958,8 +963,8 @@ jobs:
     environment: release-publish
     permissions:
       contents: read
-      # The green-commit walk reads each commit's gate check run.
-      checks: read
+      # The green-commit walk reads main's test.yml push runs and their jobs.
+      actions: read
       # npm trusted publishing (OIDC) and provenance.
       id-token: write
     env:
@@ -1069,8 +1074,18 @@ jobs:
           pnpm changeset pack --from-publish-plan "${RUNNER_TEMP}/nightly/vetted.json" --out-dir "${RUNNER_TEMP}/nightly/packs"
           if [ "${DRY_RUN}" = "true" ]; then echo "Dry run: packed, not published." | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
-      - name: Publish to the nightly dist-tag
+      # Main may have moved during the build. Ask again, right before
+      # publishing, so only main's green tip ships.
+      - name: Is this commit still main's green tip
+        id: recheck
         if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/release-nightly.mjs target
+
+      - name: Publish to the nightly dist-tag
+        if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha
         env:
           NPM_CONFIG_PROVENANCE: 'true'
         run: pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag

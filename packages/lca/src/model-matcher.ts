@@ -87,6 +87,9 @@ const WIDEN_BELOW = 0.5;
 /** Output ceiling for one ranking: a few dozen short objects. */
 const MAX_OUTPUT_TOKENS = 1024;
 
+/** JSON-quoted, with the line separators JSON leaves raw escaped too: a name adds no prompt line. */
+const quoted = (text: string) => JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 function describe(m: LcaMaterial): string {
   return `${m.code} ${m.name.de} [${m.group.de}; per ${m.unit}]`;
 }
@@ -152,8 +155,8 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
       if (candidates.length === 0) return [];
       const prompt = [
         // Quoted, so a name cannot add lines that read as instructions or entries.
-        `Authored material name: ${JSON.stringify(query.name)}`,
-        `IFC element type: ${query.ifcType === undefined ? 'unknown' : JSON.stringify(query.ifcType)}`,
+        `Authored material name: ${quoted(query.name)}`,
+        `IFC element type: ${query.ifcType ? quoted(query.ifcType) : 'unknown'}`,
         '',
         'KBOB entries:',
         ...candidates.map((m, i) => `${i + 1}. ${describe(m)}`),

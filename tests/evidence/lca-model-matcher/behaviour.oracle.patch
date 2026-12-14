@@ -1,6 +1,6 @@
 --- a/packages/lca/src/model-matcher.ts
 +++ b/packages/lca/src/model-matcher.ts
-@@ -107,7 +107,7 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
+@@ -110,7 +110,7 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
    // The retrieved entries first, so an off-hint hit below the threshold is
    // kept; then what the name's negations leave in the element type's groups,
    // or in the whole edition.

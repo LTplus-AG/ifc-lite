@@ -246,7 +246,7 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     // A key's own words are tokens, so a candidate can name `beton mit bewehrung` (`mit` is no token).
     expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
-    for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand']) expect(await assigned(name), name).toBeUndefined();
+    for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand', 'Stahlbeton Holz']) expect(await assigned(name), name).toBeUndefined();
     // Nor does part of a term through the synonyms: `Dichtungsbahn` is no bitumen (/code-review on 794f237d67).
     for (const name of ['Bitumen EPDM', 'EPDM Bitumen']) expect(await assigned(name), name).toBeUndefined();
     // Both keys named still assigns.
@@ -280,7 +280,7 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     for (const name of ['Bitumenbahn', 'Bitumen']) expect(await assigned(name), name).toBe('09.003');
   });
 
-  it('covers a key on part of a term alone, of several keys only where the candidate names it (/code-review on 219834e56a)', () => {
+  it('covers a key on part of a term alone, of several keys only where the candidate names it (#13368)', () => {
     // One key: half a term still ranks (`EPDM` lists the bituminous Dichtungsbahn low).
     expect(conceptCoverage(expandSynonyms('EPDM').concepts, indexedTokens('09.003'))).toBeGreaterThan(0);
     // Two keys: part of the bitumen term covers the key but does not count it (0.75 / 2).

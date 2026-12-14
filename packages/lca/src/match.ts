@@ -164,6 +164,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // word itself still counts, as a fallback below them. With several keys,
     // the words count only as far as the candidate names the keys: `Beton
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
+    // By the key's own words too, which conceptCoverage does not credit: `Betonfertigteil` names `beton`.
     const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     // Guarded for ties too: the words of keys a candidate does not name rank nothing.
     const directScore = coverage(direct, e.nameTokens) * share;

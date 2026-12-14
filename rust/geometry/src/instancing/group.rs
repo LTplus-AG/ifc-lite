@@ -2,20 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The rep-identity grouping pass, split out of `collate.rs` so that file stays
-//! within its module-size budget: `collate.rs` owns the collation TYPES and the
-//! small frame helpers, this file owns the pass that walks the groups, verifies
-//! each candidate pairing (#3666) and decides what falls back to the flat path.
-//!
-//! The same-shape guard below reads the position count and the index buffer and
-//! no per-vertex values; `super`'s correctness contract says why normals are not
-//! among them and where a normals-only difference is kept apart instead (#8287).
+//! Group meshes by representation identity in first-seen order. The
+//! occurrence verifier checks each candidate against its template (#3666).
+//! This pass decides which rejected members still need the template.
+
+mod occurrences;
 
 use super::collate::{
-    compose_world, mat4_to_row_major_f32, to_post_rtc, Collated, InstanceMeshRef,
-    InstanceOccurrence, InstanceTemplate,
+    mat4_to_row_major_f32, Collated, InstanceMeshRef, InstanceOccurrence, InstanceTemplate,
 };
-use super::verify::verify_pairing;
+use occurrences::Frame;
 use nalgebra::Matrix4;
 use rustc_hash::FxHashMap;
 
@@ -87,34 +83,19 @@ fn collate_refs_impl(
     baked_basis: Option<&Matrix4<f64>>,
     emit_in_basis: bool,
 ) -> Collated {
-    // A `baked_basis` that cannot be inverted has no conjugation `B · rel · B⁻¹`.
-    // This once degraded to `None` — "no basis given" — which compares an
-    // UNCONJUGATED `rel` against baked vertices the caller has just said are in a
-    // DIFFERENT frame: the one comparison known to be wrong, reported as verified.
-    // A singular basis is a caller bug, so reject outright: nothing is instanced
-    // and every drawable mesh still draws, flat. That costs sharing (loud, and
-    // visible in the export's size) rather than shipping a mis-grouped occurrence
-    // (silent, and wrong on screen).
-    let basis_conjugate = match baked_basis {
-        None => None,
-        Some(s) => match s.try_inverse() {
-            Some(s_inv) => Some((*s, s_inv)),
-            None => {
-                crate::diag::diag_warn!(
-                    { "instancing: baked_basis is singular; refusing the whole collation (nothing instanced, every drawable mesh still drawn flat)" }
-                    else {
-                        #[cfg(any(debug_assertions, test))]
-                        eprintln!(
-                            "[instancing] baked_basis is singular; refusing the whole \
-                             collation (nothing instanced, every drawable mesh drawn flat)"
-                        );
-                    }
+    let Some(frame) = Frame::new(rtc, baked_basis, emit_in_basis) else {
+        crate::diag::diag_warn!(
+            { "instancing: baked_basis is singular; refusing the whole collation (nothing instanced, every drawable mesh still drawn flat)" }
+            else {
+                #[cfg(any(debug_assertions, test))]
+                eprintln!(
+                    "[instancing] baked_basis is singular; refusing the whole \
+                     collation (nothing instanced, every drawable mesh drawn flat)"
                 );
-                return all_drawable_flat(meshes);
             }
-        },
+        );
+        return all_drawable_flat(meshes);
     };
-    let emitted_basis = emit_in_basis.then_some(basis_conjugate.as_ref()).flatten();
     // First-seen order keeps output deterministic regardless of hash iteration.
     let mut order: Vec<u128> = Vec::new();
     let mut groups: FxHashMap<u128, Vec<usize>> = FxHashMap::default();
@@ -169,7 +150,7 @@ fn collate_refs_impl(
         let template = &meshes[t_idx];
         // Compose in the post-RTC frame so the georeferenced offset cancels
         // exactly regardless of each occurrence's rotation (see fn docs).
-        let m_ref = to_post_rtc(compose_world(template.instance_meta.unwrap()), rtc);
+        let m_ref = frame.placement(template);
         // Computed BEFORE the threshold check: every refusal below needs it to
         // place the group's pose-only placeholders (see `fall_back`).
         let m_ref_inv = m_ref.try_inverse();
@@ -196,108 +177,24 @@ fn collate_refs_impl(
             {
                 out.verification_rejections += 1;
             }
-            fall_back(&mut out, meshes, rep, members, t_idx, None, rtc, emitted_basis);
+            fall_back(&mut out, meshes, rep, members, t_idx, None, &frame);
             continue;
         }
         if members.len() < min_group.max(1) {
-            fall_back(&mut out, meshes, rep, members, t_idx, m_ref_inv.as_ref(), rtc, emitted_basis);
+            fall_back(&mut out, meshes, rep, members, t_idx, m_ref_inv.as_ref(), &frame);
             continue;
         }
         let Some(m_ref_inv) = m_ref_inv else {
             // A singular template placement is the one refusal that genuinely
             // cannot place a placeholder: there is no `rel` to compute for
             // anyone. `fall_back` counts what it has to drop.
-            fall_back(&mut out, meshes, rep, members, t_idx, None, rtc, emitted_basis);
+            fall_back(&mut out, meshes, rep, members, t_idx, None, &frame);
             continue;
         };
 
-        // Rigidity is a PER-MEMBER property, not a group-level one: a
-        // rep_identity group can legitimately mix a rigid-tier member
-        // (rotation-normalized, congruent but NOT bit-identical — the
-        // renderer substitutes the template's geometry at its pose, so
-        // rel_k is pose-only) alongside exact-tier members that ARE
-        // bit-identical to the template. Gating the count check / pairing
-        // verification on whether ANY member of the group is rigid would
-        // skip both for every non-rigid member too, just because one
-        // sibling happens to be rigid — check each member's own
-        // `canonical_transform` instead.
-        let vlen = template.positions.len();
-        let mut occurrences = Vec::with_capacity(members.len());
-        let mut shapes_match = true;
-        for &i in members {
-            let mesh = &meshes[i];
-            if i == t_idx {
-                // The template against itself: the shape check compares it with
-                // its own buffers and `rel` is the identity, so both checks are
-                // tautologies. Emit the identity occurrence without walking the
-                // template's vertices a second time.
-                occurrences.push(InstanceOccurrence {
-                    mesh_index: i,
-                    transform: mat4_to_row_major_f32(&(m_ref * m_ref_inv)),
-                });
-                continue;
-            }
-            let member_is_rigid = mesh
-                .instance_meta
-                .and_then(|m| m.canonical_transform)
-                .is_some();
-            // A #1623 Phase 3 don't-bake placeholder (empty geometry) is pose-only:
-            // its geometry IS the template, so skip the same-shape guard (like the
-            // rigid tier). Exact-tier materialized occurrences share the SAME local
-            // geometry, differing only by placement — their BAKED positions
-            // legitimately differ (verified below against `rel` instead), but their
-            // TOPOLOGY does not: baking transforms positions and never rewrites the
-            // index buffer, so a genuine group's indices are byte-identical. Compare
-            // them outright, not just their length — identical positions under a
-            // different connectivity would be handed the template's topology.
-            let pose_only = mesh.positions.is_empty();
-            if !pose_only
-                && !member_is_rigid
-                && (mesh.positions.len() != vlen || mesh.indices != template.indices)
-            {
-                shapes_match = false;
-                break;
-            }
-            let m_k = to_post_rtc(compose_world(mesh.instance_meta.unwrap()), rtc);
-            // `rel` in the frame the BAKED vertices are in. The check below and
-            // the occurrence emitted at the bottom are handed the SAME matrix,
-            // so "verified" and "shipped" cannot describe different frames.
-            let rel_native = m_k * m_ref_inv;
-            let rel_baked = basis_conjugate
-                .as_ref()
-                .map_or(rel_native, |(s, s_inv)| s * rel_native * s_inv);
-            // #3666: a shared `rep_identity` is not proof of shared geometry —
-            // a 128-bit direct-geometry hash collision has been measured on a
-            // real merged model. The count check above still lets a same-
-            // shaped colliding pair through, so reconstruct this occurrence
-            // from (template, rel) and verify it against its OWN baked
-            // vertices before trusting the pairing. Scoped to the exact tier
-            // (rigid-tier members can legitimately carry a different raw
-            // vertex count than the template by design — see module docs).
-            if !pose_only
-                && !member_is_rigid
-                && !verify_pairing(
-                    template.origin,
-                    template.positions,
-                    mesh.origin,
-                    mesh.positions,
-                    &rel_baked,
-                )
-            {
-                shapes_match = false;
-                break;
-            }
-            occurrences.push(InstanceOccurrence {
-                mesh_index: i,
-                transform: mat4_to_row_major_f32(if emit_in_basis {
-                    &rel_baked
-                } else {
-                    &rel_native
-                }),
-            });
-        }
-
-        if shapes_match {
+        if let Some(occurrences) =
+            frame.verified_occurrences(meshes, members, t_idx, m_ref, m_ref_inv)
+        {
             out.templates.push(InstanceTemplate {
                 rep_identity: rep,
                 template_index: t_idx,
@@ -307,7 +204,7 @@ fn collate_refs_impl(
         }
 
         out.verification_rejections += 1;
-        fall_back(&mut out, meshes, rep, members, t_idx, Some(&m_ref_inv), rtc, emitted_basis);
+        fall_back(&mut out, meshes, rep, members, t_idx, Some(&m_ref_inv), &frame);
     }
     out
 }
@@ -334,12 +231,7 @@ fn fall_back(
     members: &[usize],
     t_idx: usize,
     place_with: Option<&Matrix4<f64>>,
-    rtc: [f64; 3],
-    // The same `(B, B⁻¹)` the success path conjugates by. A refused group still
-    // EMITS occurrences (the template and its pose-only placeholders), so
-    // leaving them native here would ship a native `rel` against baked vertices
-    // on exactly the path nothing verifies.
-    basis_conjugate: Option<&(Matrix4<f64>, Matrix4<f64>)>,
+    frame: &Frame,
 ) {
     let pose_only: Vec<usize> = members
         .iter()
@@ -358,8 +250,8 @@ fn fall_back(
     let kept: Vec<InstanceOccurrence> = std::iter::once(t_idx)
         .chain(pose_only)
         .map(|i| {
-            let rel = to_post_rtc(compose_world(meshes[i].instance_meta.unwrap()), rtc) * m_ref_inv;
-            let rel = basis_conjugate.map_or(rel, |(s, s_inv)| s * rel * s_inv);
+            let rel = frame.placement(&meshes[i]) * m_ref_inv;
+            let rel = frame.emit(rel);
             InstanceOccurrence {
                 mesh_index: i,
                 transform: mat4_to_row_major_f32(&rel),

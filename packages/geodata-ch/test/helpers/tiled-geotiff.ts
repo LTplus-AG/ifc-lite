@@ -10,7 +10,7 @@
  * `writeArrayBuffer` only writes stripped single-image files.
  */
 
-export interface GeoTiffLevel {
+interface GeoTiffLevel {
   width: number;
   height: number;
   /** Row-major values. */

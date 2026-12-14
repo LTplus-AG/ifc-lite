@@ -8,7 +8,7 @@ import type { BBox } from './contracts.js';
 import type { HttpClient } from './http.js';
 import { paddedWgs84BBox } from './lv95.js';
 
-export const STAC_BASE = 'https://data.geo.admin.ch/api/stac/v1';
+const STAC_BASE = 'https://data.geo.admin.ch/api/stac/v1';
 
 export interface StacAsset {
   href: string;

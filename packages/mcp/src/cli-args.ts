@@ -218,7 +218,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
       const parsed = parseCapability(capability);
       const external = parsed.ok && isExactExternalCapability(parsed.value);
       if (separator < 0 || !/^[0-9a-f]{64}$/.test(digest) || !external) {
-        opts.errors.push('--flow-grant must be <64-character-lowercase-graph-digest>=<exact secret.read:<NAME> or network.fetch:<host> capability, no wildcards>.');
+        opts.errors.push('--flow-grant must be DIGEST=CAPABILITY: DIGEST is 64 lowercase hex characters (from `ifc-lite flow digest`), CAPABILITY an exact secret.read:NAME or network.fetch:HOST with no wildcards.');
       } else {
         (opts.flowGrants[digest] ??= []).push(capability);
       }

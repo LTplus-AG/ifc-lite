@@ -309,6 +309,29 @@ describe('run_flow — table.joinByKey over MCP (#5167)', () => {
 
 
 describe('run_flow — secrets (#5167 phase 3.5)', () => {
+  it('runs a graph that binds no grant as authored, key order included, like the CLI', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'plain', name: 'plain', capabilities: [], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [{ b: 2, a: 1 }] } }], edges: [] };
+    const summary = structured(await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)) as { outputs: Array<{ key: string; data: unknown }> };
+    expect(Object.keys((summary.outputs[0].data as Array<Record<string, unknown>>)[0])).toEqual(['b', 'a']);
+  });
+
+  it('refuses a programmatic --flow-grant entry that is not exact, and points the operator at flow digest', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'w', name: 'w', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    const digest = authorizeFlow(ctx, doc);
+    ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    ctx.config = { ...ctx.config, flowGrants: {} };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED', hint: expect.stringContaining('ifc-lite flow digest') });
+  });
+
   it('a grant for one graph does not authorize the same graph with a smuggled "__proto__" param', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();

@@ -7,7 +7,7 @@
 import { graphDigest } from '@ifc-lite/flow/checkpoint';
 import { canonicalJson, type FlowDocument, type NodeRegistry } from '@ifc-lite/flow';
 import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
-import { isExternalCapability, missingExternalGrants, type FlowHost } from '@ifc-lite/flow-nodes';
+import { isExactExternalCapability, isExternalCapability, missingExternalGrants, type FlowHost } from '@ifc-lite/flow-nodes';
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
@@ -29,10 +29,11 @@ export function configuredFlowGrants(
 ): { readonly digest: string; readonly grants: readonly Capability[] } {
   const digest = graphDigest(doc, inputs, registry);
   const parsed = parseCapabilities(ctx.config.flowGrants?.[digest] ?? []);
-  if (!parsed.ok) {
+  // A programmatic ServerConfig skips the --flow-grant parser's exactness check.
+  if (!parsed.ok || !parsed.value.every(isExactExternalCapability)) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INTERNAL_ERROR,
-      message: `the host has malformed Flow grants for authorization digest ${digest}`,
+      message: `the host has malformed or non-exact Flow grants for authorization digest ${digest}`,
     });
   }
   return { digest, grants: parsed.value };
@@ -54,7 +55,8 @@ export function authorizedExternalCapabilities(
       code: ToolErrorCode.PERMISSION_DENIED,
       message: `the graph requests external capabilities the host did not grant for authorization digest ${authorizationDigest}: ${missing.map((capability) => capability.raw).join(', ')}`,
       details: { authorization_digest: authorizationDigest, missing_capabilities: missing.map((capability) => capability.raw) },
-      hint: `Review the exact graph and inputs, then configure one --flow-grant ${authorizationDigest}=<capability> for each approved request.`,
+      hint: 'Review the graph file and inputs yourself and compute their digest with `ifc-lite flow digest <graph.flow.json> [--input k=v]...`; '
+        + 'configure --flow-grant <that digest>=<capability> for each approved request. Do not copy the digest reported here: the client chose what it sent.',
     });
   }
   return grants;

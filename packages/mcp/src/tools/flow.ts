@@ -70,6 +70,7 @@ import {
   buildRedactionMap,
   createStandardRegistry,
   interpolateSecrets,
+  isExternalCapability,
   redactDeep,
   resolveSecretValues,
   validateSecretReferences,
@@ -239,8 +240,11 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       });
     }
     const registry = createStandardRegistry().registerAll(aiNodes);
-    // Run exactly what the grant digest names (see `canonicalFlowValue`).
-    const doc = canonicalFlowValue(parsed.doc);
+    // A graph bound to a digest grant runs exactly what the digest names (see
+    // `canonicalFlowValue`); any other graph runs as authored, like the CLI.
+    const declared = parseCapabilities(parsed.doc.capabilities);
+    const bindsGrant = declared.ok && declared.value.some(isExternalCapability);
+    const doc = bindsGrant ? canonicalFlowValue(parsed.doc) : parsed.doc;
     const wiring = validateFlowWiring(doc, registry);
     if (wiring.length > 0) {
       throw new ToolExecutionError({
@@ -258,7 +262,8 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       })) throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'propose_flow accepts only native read/AI nodes with model.read and network.ai; use authorized run_flow for effects' });
     }
 
-    const rawInputs = canonicalFlowValue((input.inputs as Record<string, unknown> | undefined) ?? {});
+    const suppliedInputs = (input.inputs as Record<string, unknown> | undefined) ?? {};
+    const rawInputs = bindsGrant ? canonicalFlowValue(suppliedInputs) : suppliedInputs;
     // The CLI bug this guards against: an `--input` key naming no declared
     // parameter (e.g. missing the node id) used to be dropped silently, so
     // the graph ran on its defaults and reported success anyway (#5167).

@@ -255,6 +255,7 @@ export const pack05It = {
   "assistantSources.boundaryEnvironment": "Impostazioni di visualizzazione di cielo, illuminazione e ora solare. Non viene registrata alcuna analisi solare e le impostazioni di visualizzazione non misurano le prestazioni di illuminazione naturale.",
   "assistantSources.boundaryRender": "Le impostazioni di rendering regolano l’aspetto dell’immagine. Non forniscono risultati di analisi all’Assistente.",
   "assistantSources.boundaryIdsStudio": "Creazione IDS. Modificare un documento di requisiti non produce risultati di analisi; eseguilo in Validazione per discuterne i rilievi.",
+  "assistantSources.boundaryLca": "Ecobilancio. I suoi impatti non sono ancora condivisi con l'assistente.",
   "assistantSources.boundaryInflux": "Telemetria sperimentale InfluxDB. Le letture vengono recuperate con un token valido solo per la sessione e non sono condivise con l'assistente.",
   'assistantUsage.receiptTokens': '{input} → {output} token · {seconds} s',
   'assistantUsage.receiptUnreported': 'Utilizzo non comunicato · {seconds} s',

@@ -10,7 +10,9 @@
  * neutral grey, so its own colour does not read as a bin (#13657).
  */
 
+import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
+import { meshedIdsOf } from '@/lib/object-count';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
 import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
@@ -37,6 +39,21 @@ export const UNQUANTIFIED_COLOUR: RGBA = [0.93, 0.42, 0.1, 1];
 /** Outside the assessment: light grey, so it never matches a ramp bin. */
 export const NOT_ASSESSED_COLOUR: RGBA = [0.86, 0.86, 0.86, 1];
 
+const translucentByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
+
+/** Elements with a see-through mesh (glass, spaces): solid grey would hide what is behind them. */
+function translucentIds(result: GeometryResult): ReadonlySet<number> {
+  let ids = translucentByResult.get(result);
+  if (!ids) translucentByResult.set(result, (ids = new Set(result.meshes.filter((m) => m.color[3] < 1).map((m) => m.expressId))));
+  return ids;
+}
+
+/** The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one. */
+export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
+  const translucent = results.flatMap((r) => (r ? [translucentIds(r)] : []));
+  for (const id of meshedIdsOf(results)) if (!translucent.some((t) => t.has(id))) yield id;
+}
+
 export interface ImpactColours {
   colours: Map<number, RGBA>;
   /** Upper bound of each ramp bin, in the indicator's unit. Empty with no positive totals. */
@@ -49,7 +66,7 @@ export function impactColours(result: LcaResult, indicator: IndicatorKey, render
   for (const row of result.rows) {
     const value = row.impacts?.[indicator].total;
     const prev = totals.get(row.elementId);
-    // One uncalculated share makes the element's sum partial: grey, not a low bin.
+    // One uncalculated share makes the element's sum partial: its own colour, not a low bin.
     if (prev === null) continue;
     const sum = value === undefined ? null : (prev ?? 0) + value;
     // An overflowing sum has no bin either.

@@ -152,10 +152,10 @@ export function sharedMeshedIds(result: Parameters<typeof collectMeshedIds>[0] &
 type MeshedResult = Parameters<typeof collectMeshedIds>[0];
 
 /** The geometry the viewer draws: each model's result, or the single legacy one with no models. */
-export function drawnGeometry(
-  models: ReadonlyMap<string, { geometryResult?: MeshedResult }>,
-  legacyGeometry: MeshedResult,
-): MeshedResult[] {
+export function drawnGeometry<R extends MeshedResult>(
+  models: ReadonlyMap<string, { geometryResult?: R }>,
+  legacyGeometry: R,
+): (R | undefined)[] {
   return models.size > 0 ? [...models.values()].map((m) => m.geometryResult) : [legacyGeometry];
 }
 

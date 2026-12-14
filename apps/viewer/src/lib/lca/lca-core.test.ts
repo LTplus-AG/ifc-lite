@@ -9,7 +9,8 @@ import { commit, EMPTY_HISTORY, findOverride, redo, undo, withOverride, withoutO
 import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import { factorText } from './labels';
-import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } from './impact-colours';
+import type { GeometryResult } from '@ifc-lite/geometry';
+import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, opaqueDrawnIds, UNQUANTIFIED_COLOUR } from './impact-colours';
 
 const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
 const impacts = (gwp: number) => ({ gwp: factors(gwp), ubp21: factors(0), pe: factors(0), peRenewable: factors(0), peNonRenewable: factors(0) }) as Record<IndicatorKey, Factors>;
@@ -97,6 +98,14 @@ describe('impact colours (#13356)', () => {
     assert.deepEqual(thresholds, [10, 10, 10, 10, 10]);
     const legend = [...IMPACT_RAMP, CREDIT_COLOUR, UNQUANTIFIED_COLOUR, NOT_ASSESSED_COLOUR].map((c) => c.join());
     assert.equal(new Set(legend).size, legend.length);
+  });
+
+  it('leaves see-through elements (glass, spaces) as drawn, in every model (/code-review on f43c371e42)', () => {
+    const mesh = (expressId: number, alpha: number) => ({ expressId, color: [1, 1, 1, alpha] });
+    const model = (...meshes: ReturnType<typeof mesh>[]) => ({ meshes }) as unknown as GeometryResult;
+    // 2 is a window: an opaque frame and a glass pane.
+    const ids = [...opaqueDrawnIds([model(mesh(1, 1), mesh(2, 1), mesh(2, 0.3)), null, model(mesh(10, 0.5), mesh(11, 1))])];
+    assert.deepEqual(ids.sort((a, b) => a - b), [1, 11]);
   });
 });
 

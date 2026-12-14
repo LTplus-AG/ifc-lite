@@ -32,7 +32,7 @@ const rowOf = (c: HTMLElement, material: string) => [...c.querySelectorAll('tbod
 const impactOf = (tr: Element) => parseLocaleNumber('en', tr.querySelectorAll('td')[2].firstChild?.textContent ?? '');
 
 // 12 is drawn but no element LCA assesses, like terrain.
-const geometryResult = { meshes: [10, 11, 12].map((expressId) => ({ expressId })) };
+const geometryResult = { meshes: [10, 11, 12].map((expressId) => ({ expressId, color: [1, 1, 1, 1] })) };
 
 function mount(entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'IfcSlab' }]) {
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('a', { idOffset: 0, entities }), geometryResult } as never), mutationViews: new Map() });
@@ -121,6 +121,19 @@ describe('LcaPanel with volumes (#13356)', () => {
     const layer = useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID);
     assert.equal(layer?.colorOverrides?.size, 3);
     assert.deepEqual(layer?.colorOverrides?.get(12), NOT_ASSESSED_COLOUR);
+  });
+
+  it('greys nothing while a model streams, then greys once it is drawn (/code-review on f43c371e42)', async () => {
+    const c = mount();
+    act(() => useViewerStore.setState({ geometryStreamingActive: true }));
+    await waitFor(() => !!rowOf(c, 'Beton'), 'a concrete row');
+    click(c.querySelector('[data-panel-action="lca-colour"]')!);
+    const grey = () => useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID)?.colorOverrides?.get(12);
+    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the colour layer');
+    assert.equal(grey(), undefined);
+    act(() => useViewerStore.setState({ geometryStreamingActive: false }));
+    await waitFor(() => grey() !== undefined, 'the grey after streaming');
+    assert.deepEqual(grey(), NOT_ASSESSED_COLOUR);
   });
 
   it('says so when the models have no physical elements', async () => {

@@ -181,7 +181,7 @@ export async function writeTransformOutput(
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);
-        await writeOutputFile(sidecar.path, sidecar.data, ctx, { encoding: 'utf-8', mode: sidecar.mode });
+        await writeOutputFile(sidecar.path, sidecar.data, ctx, { encoding: 'utf-8', mode: sidecar.mode, exclusive: true });
       } catch (error) {
         throw new ToolExecutionError({
           code: error instanceof ToolExecutionError ? error.code : ToolErrorCode.INTERNAL_ERROR,

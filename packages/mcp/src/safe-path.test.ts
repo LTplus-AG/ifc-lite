@@ -2,12 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, rename, symlink, writeFile, rm } from 'node:fs/promises';
+import { renameSync, symlinkSync } from 'node:fs';
+import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafePath } from './safe-path.js';
-import { writeOutputFile } from './safe-write.js';
+import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from './context.js';
+import { fullScope } from './auth/scope.js';
+import { writeTransformOutput } from './tools/transform-schema.js';
 import { ToolExecutionError } from './errors.js';
 
 interface Stub {
@@ -21,6 +24,20 @@ function makeCtx(allowedPaths?: string[], modelFiles: string[] = []): Stub {
     registry: { list: () => modelFiles.map((f) => ({ filePath: f })) },
   };
 }
+
+/** A real tool context for the shared output writer, rooted at `root`. */
+function toolCtx(root: string): ToolContext {
+  return {
+    registry: new InMemoryModelRegistry(),
+    scope: fullScope(),
+    progress: NOOP_PROGRESS,
+    log: SILENT_LOGGER,
+    signal: new AbortController().signal,
+    config: { ...DEFAULT_CONFIG, allowedPaths: [root] },
+  };
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe('resolveSafePath', () => {
   let scratch: string;
@@ -156,12 +173,20 @@ describe('resolveSafePath', () => {
       const retained = join(scratch, 'retained');
       const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-race-outside-')));
       await mkdir(approved);
-      const ctx = makeCtx([scratch]);
+      const ctx = toolCtx(scratch);
       const output = await resolveSafePath(join(approved, 'out.ifc'), ctx, 'write');
+      let swapped = false;
+      // Runs after the writer validated the destination: swap its parent for a link out of the root.
+      const swapParent = () => {
+        if (swapped) return;
+        swapped = true;
+        renameSync(approved, retained);
+        symlinkSync(outside, approved);
+      };
       try {
-        await rename(approved, retained);
-        await symlink(outside, approved);
-        await expect(writeOutputFile(output, 'blocked', ctx)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        await expect(writeTransformOutput(ctx, [], output, bytes('blocked'), undefined, swapParent))
+          .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        expect(swapped).toBe(true);
         await expect(readFile(join(outside, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
         await expect(readFile(join(retained, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
       } finally {
@@ -175,12 +200,29 @@ describe('resolveSafePath', () => {
       const alias = join(scratch, 'output.ifc');
       await writeFile(victim, 'outside content');
       await link(victim, alias);
-      const ctx = makeCtx([scratch]);
+      const ctx = toolCtx(scratch);
       const output = await resolveSafePath(alias, ctx, 'write');
       try {
-        await writeOutputFile(output, 'new export', ctx);
+        await writeTransformOutput(ctx, [], output, bytes('new export'));
         expect(await readFile(alias, 'utf-8')).toBe('new export');
         expect(await readFile(victim, 'utf-8')).toBe('outside content');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('refuses a dangling leaf link that points outside the root (filesystem-authorization.safe-path-toctou)', async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-dangling-outside-')));
+      const escaped = join(outside, 'escaped.ifc');
+      const dangling = join(scratch, 'dangling.ifc');
+      await symlink(escaped, dangling);
+      const ctx = toolCtx(scratch);
+      try {
+        // Validation canonicalises a dangling link to its in-root name, so only the write can refuse it.
+        const output = await resolveSafePath(dangling, ctx, 'write');
+        await expect(writeTransformOutput(ctx, [], output, bytes('escaped')))
+          .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        await expect(readFile(escaped)).rejects.toMatchObject({ code: 'ENOENT' });
       } finally {
         await rm(outside, { recursive: true, force: true });
       }

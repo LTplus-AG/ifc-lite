@@ -15,7 +15,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { lockOwnerName, parseLockOwner, readLockIdentity, retiredLockOwner } from './checkpoint-lock-owner.js';
 import { parseCheckpoint, type CheckpointStore, type FlowCheckpoint, type StoredCheckpoint } from './checkpoint.js';
@@ -109,7 +109,11 @@ export class FileCheckpointStore implements CheckpointStore {
 
   private async reclaim(lock: string): Promise<boolean> {
     let owners: string[];
-    try { owners = await readdir(lock); }
+    try {
+      // Never reclaim through a link: release() would unlink inside its target.
+      if ((await lstat(lock)).isSymbolicLink()) throw new Error(`Refusing symbolic-link checkpoint lock ${lock}`);
+      owners = await readdir(lock);
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
       if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') {
@@ -131,7 +135,7 @@ export class FileCheckpointStore implements CheckpointStore {
     return true;
   }
   private async oldEnough(path: string): Promise<boolean> {
-    try { return Date.now() - (await stat(path)).mtimeMs >= 60_000; }
+    try { return Date.now() - (await lstat(path)).mtimeMs >= 60_000; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
@@ -174,6 +178,10 @@ export class FileCheckpointStore implements CheckpointStore {
 
 /** Never follow a leaf link while reading a checkpoint chosen by a host. */
 async function readTextNoFollow(path: string): Promise<string> {
+  // Windows has no O_NOFOLLOW; refuse a link there before opening.
+  if (!constants.O_NOFOLLOW && (await lstat(path)).isSymbolicLink()) {
+    throw Object.assign(new Error(`Refusing symbolic-link checkpoint ${path}`), { code: 'ELOOP' });
+  }
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     return await file.readFile({ encoding: 'utf-8' });

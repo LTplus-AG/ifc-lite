@@ -50,18 +50,36 @@ function verifyExpected(config) {
   return current;
 }
 
-function enterParent(config) {
+function invalidName(name) {
+  return !name || name === '.' || name === '..' ||
+    name.includes('/') || name.includes('\\') || name.includes('\0');
+}
+
+/**
+ * Walk to the output parent relative to the retained anchor. Returns false
+ * when a parent is missing and createMissing is off (remove, checkpoint),
+ * so those operations never create directories.
+ */
+function enterParent(config, createMissing) {
   const anchor = fs.statSync('.', { bigint: true });
   if (String(anchor.dev) !== config.anchorDev || String(anchor.ino) !== config.anchorIno) {
     failure('SAFE_PATH_CHANGED', 'The allowed-root directory changed before the write.');
   }
+  if (invalidName(config.leaf)) failure('SAFE_PATH_CHANGED', 'The output filename is invalid.');
   for (const segment of config.parentSegments) {
-    if (!segment || segment === '.' || segment === '..' || segment.includes('/') || segment.includes('\\')) {
+    if (invalidName(segment)) {
       failure('SAFE_PATH_CHANGED', 'The output path contains an invalid relative segment.');
     }
     let before = lstatIfPresent(segment);
     if (!before) {
-      fs.mkdirSync(segment, { mode: 0o700 });
+      if (!createMissing) return false;
+      try {
+        fs.mkdirSync(segment, { mode: 0o700 });
+      } catch (error) {
+        // A concurrent legitimate writer may have created it; the identity
+        // checks below still refuse anything that is not a real directory.
+        if (!error || error.code !== 'EEXIST') throw error;
+      }
       before = fs.lstatSync(segment, { bigint: true });
     }
     if (before.isSymbolicLink() || !before.isDirectory()) {
@@ -73,42 +91,59 @@ function enterParent(config) {
       failure('SAFE_PATH_CHANGED', 'An output parent changed while it was opened.');
     }
   }
-  if (!config.leaf || config.leaf === '.' || config.leaf === '..' ||
-      config.leaf.includes('/') || config.leaf.includes('\\')) {
-    failure('SAFE_PATH_CHANGED', 'The output filename is invalid.');
+  return true;
+}
+
+const CREATE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
+  (fs.constants.O_NOFOLLOW || 0);
+
+/** Create a new file (never following or reusing an entry) and fill it. */
+function writeNew(name, payload, mode) {
+  const fd = fs.openSync(name, CREATE_FLAGS, mode);
+  let written = false;
+  try {
+    fs.writeFileSync(fd, payload);
+    written = true;
+  } finally {
+    fs.closeSync(fd);
+    if (!written) {
+      try { fs.unlinkSync(name); } catch (error) { if (!missing(error)) throw error; }
+    }
   }
 }
 
+/** flag 'wx': refuse any existing entry, including a dangling link. */
+function createExclusive(config, payload) {
+  const current = lstatIfPresent(config.leaf);
+  if (current && current.isSymbolicLink()) {
+    failure('SAFE_PATH_CHANGED', 'The output destination became a symbolic link.');
+  }
+  if (current) failure('EEXIST', 'The output destination already exists.');
+  writeNew(config.leaf, payload, config.mode == null ? 0o666 : config.mode);
+}
+
 function replaceFile(config, payload) {
+  if (config.exclusive) return createExclusive(config, payload);
   const previous = verifyExpected(config);
   const mode = config.mode == null
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
   const temp = '.' + config.leaf + '.' + process.pid + '.' + crypto.randomUUID() + '.tmp';
-  let created = false;
+  writeNew(temp, payload, mode);
   try {
-    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
-      (fs.constants.O_NOFOLLOW || 0);
-    const fd = fs.openSync(temp, flags, mode);
-    created = true;
-    try {
-      fs.writeFileSync(fd, payload);
-    } finally {
-      fs.closeSync(fd);
-    }
     try {
       fs.renameSync(temp, config.leaf);
     } catch (error) {
-      if (!['EEXIST', 'EPERM', 'EACCES'].includes(error && error.code)) throw error;
-      verifyExpected(config);
+      // Windows can refuse to rename over an existing file. POSIX rename
+      // replaces atomically, so EACCES/EPERM there are real refusals.
+      if (process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES'].includes(error && error.code)) throw error;
+      if (!verifyExpected(config)) throw error;
       fs.unlinkSync(config.leaf);
       fs.renameSync(temp, config.leaf);
     }
-    created = false;
-  } finally {
-    if (created) {
-      try { fs.unlinkSync(temp); } catch (error) { if (!missing(error)) throw error; }
-    }
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
+    throw error;
   }
 }
 
@@ -133,16 +168,29 @@ async function checkpoint(config) {
   failure('SAFE_PATH_CHANGED', 'Unknown checkpoint operation.');
 }
 
+/** A parent of the target is missing and the operation must not create it. */
+function missingParent(config) {
+  if (config.expectedTarget.exists) {
+    failure('SAFE_PATH_CHANGED', 'An output parent disappeared after validation.');
+  }
+  if (config.operation === 'remove') return null;
+  if (config.operation === 'checkpoint' && config.checkpointMethod === 'read') return null;
+  failure('ENOENT', 'The output parent directory does not exist.');
+}
+
 async function main() {
-  const input = fs.readFileSync(0);
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const input = Buffer.concat(chunks);
   if (input.length < 4) failure('EINVAL', 'Missing safe-write request header.');
   const headerLength = input.readUInt32BE(0);
   if (headerLength > input.length - 4) failure('EINVAL', 'Invalid safe-write request header.');
   const config = JSON.parse(input.subarray(4, 4 + headerLength).toString('utf8'));
   const payload = input.subarray(4 + headerLength);
-  enterParent(config);
+  const createMissing = config.operation === 'prepare' || config.operation === 'write';
   let result = null;
-  if (config.operation === 'prepare') result = null;
+  if (!enterParent(config, createMissing)) result = missingParent(config);
+  else if (config.operation === 'prepare') result = null;
   else if (config.operation === 'write') replaceFile(config, payload);
   else if (config.operation === 'remove') removeFile(config);
   else if (config.operation === 'checkpoint') result = await checkpoint(config);
@@ -153,7 +201,7 @@ async function main() {
 main().catch((error) => {
   process.stdout.write(JSON.stringify({
     ok: false,
-    code: typeof error.code === 'string' ? error.code : 'UNKNOWN',
+    code: error && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'UNKNOWN',
     message: error instanceof Error ? error.message : String(error),
   }));
   process.exitCode = 1;

@@ -4,7 +4,7 @@
 
 /** #7070: a durable native checkpoint is the only authority for one MCP continuation. */
 import { randomUUID, createHash } from 'node:crypto';
-import { stat, access } from 'node:fs/promises';
+import { lstat, access } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createRootBudget, restoreRootBudget, type RootBudget } from '@ifc-lite/ai';
 import { flowAiConfig } from '@ifc-lite/ai/chat-completions';
@@ -40,7 +40,8 @@ async function unusedDestination(value: unknown, ctx: ToolContext): Promise<stri
   if (typeof value !== 'string' || !value.trim()) throw refusal('A new checkpoint_path is required before a review-capable run');
   const path = await resolveSafePath(value, ctx, 'write');
   await access(dirname(path));
-  const existing = await stat(path).catch((error: unknown) => {
+  // lstat: a dangling link at the destination is an existing entry too.
+  const existing = await lstat(path).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   });

@@ -9,7 +9,7 @@
  * committed `hello-wall.ifc` sample.
  */
 
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { link, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -461,21 +461,13 @@ describe('model_anonymize', () => {
     const map = join(tmp, 'revoked-map.json');
     await writeFile(out, 'old IFC');
     await writeFile(map, 'old map');
-    let revoked = false;
-    ctx.currentScope = () => revoked ? { ...fullScope(), scopes: [] } : fullScope();
-    const { writeFile: originalWrite } = await vi.importActual<typeof fs>('node:fs/promises');
-    const writeSpy = vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
-      await originalWrite(...args);
-      if (args[0] === out) revoked = true;
-    });
-    try {
-      await expect(call('model_anonymize', { express_ids: [72], file_path: out, guid_map_path: map }))
-        .rejects.toMatchObject({ code: 'PERMISSION_DENIED', message: expect.stringMatching(/writing .* failed/) });
-      expect(await readFile(out, 'utf-8')).toContain('IFCWALL(');
-      await expect(readFile(map)).rejects.toMatchObject({ code: 'ENOENT' });
-    } finally {
-      writeSpy.mockRestore();
-    }
+    // Withdraw access once the primary is on disk. Observed through the file
+    // itself, so it holds wherever the write happens (in-process or helper).
+    ctx.currentScope = () => readFileSync(out, 'utf-8').includes('IFCWALL(') ? { ...fullScope(), scopes: [] } : fullScope();
+    await expect(call('model_anonymize', { express_ids: [72], file_path: out, guid_map_path: map }))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED', message: expect.stringMatching(/writing .* failed/) });
+    expect(await readFile(out, 'utf-8')).toContain('IFCWALL(');
+    await expect(readFile(map)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('excludes spatial IfcRelAggregates ancestors while keeping containment (#11583)', async () => {

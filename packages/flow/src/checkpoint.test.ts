@@ -629,6 +629,58 @@ it('#9540 orphan cleanup reaps only old retired local candidates, including an e
   } finally { warn.mockRestore(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
+// filesystem-authorization.safe-path-toctou: a checkpoint path an MCP host
+// approved must not be redirected by links planted beside it.
+describe.skipIf(process.platform === 'win32')('checkpoint files never follow planted links', () => {
+  async function linkFixture() {
+    const fs = await import('node:fs/promises');
+    const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+    const { FileCheckpointStore } = await import('./checkpoint-file.js');
+    const root = await fs.mkdtemp(join(tmpdir(), 'checkpoint-links-'));
+    const outside = await fs.mkdtemp(join(tmpdir(), 'checkpoint-outside-'));
+    return { fs, join, FileCheckpointStore, root, outside, path: join(root, 'review.json'),
+      cleanup: () => Promise.all([fs.rm(root, { recursive: true, force: true }), fs.rm(outside, { recursive: true, force: true })]) };
+  }
+
+  it('refuses to read a checkpoint through a leaf link', async () => {
+    const f = await linkFixture();
+    try {
+      const checkpoint = await paused();
+      const elsewhere = f.join(f.outside, 'other.json');
+      expect(await new f.FileCheckpointStore(elsewhere).write(checkpoint, null)).toBe(true);
+      await f.fs.symlink(elsewhere, f.path);
+      const store = new f.FileCheckpointStore(f.path);
+      await expect(store.read(checkpoint.id)).rejects.toMatchObject({ code: 'ELOOP' });
+      await expect(store.load()).rejects.toMatchObject({ code: 'ELOOP' });
+    } finally { await f.cleanup(); }
+  });
+
+  it('does not write through a link planted at the temporary name', async () => {
+    const f = await linkFixture();
+    try {
+      const victim = f.join(f.outside, 'victim.txt');
+      await f.fs.writeFile(victim, 'outside content');
+      await f.fs.symlink(victim, `${f.path}.${process.pid}.tmp`);
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+      expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
+      expect((await f.fs.lstat(f.path)).isSymbolicLink()).toBe(false);
+    } finally { await f.cleanup(); }
+  });
+
+  it('refuses to reclaim a lock that is a link to another directory', async () => {
+    const f = await linkFixture();
+    const { spawnSync } = await import('node:child_process');
+    try {
+      const owner = f.join(f.outside, await checkpointOwner(spawnSync(process.execPath, ['-e', '']).pid));
+      await f.fs.writeFile(owner, '');
+      const old = new Date(Date.now() - 120_000); await f.fs.utimes(owner, old, old);
+      await f.fs.symlink(f.outside, `${f.path}.lock`);
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toThrow();
+      expect(await f.fs.readdir(f.outside)).toContain(owner.slice(f.outside.length + 1));
+    } finally { await f.cleanup(); }
+  });
+});
+
 async function checkpointOwner(pid: number): Promise<string> {
   return testOwnerName(await testLockIdentity(pid));
 }

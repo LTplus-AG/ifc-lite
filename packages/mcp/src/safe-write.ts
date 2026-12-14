@@ -26,6 +26,8 @@ interface ChildSuccess<T> {
 interface WriteOptions {
   readonly encoding?: BufferEncoding;
   readonly mode?: number;
+  /** Refuse an existing destination instead of replacing it (`flag: 'wx'`). */
+  readonly exclusive?: boolean;
 }
 
 type CheckpointMethod = 'load' | 'read' | 'write';
@@ -42,10 +44,10 @@ export async function writeOutputFile(
   options: WriteOptions = {},
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
-  const payload = typeof data === 'string'
+  const payload: Uint8Array = typeof data === 'string'
     ? Buffer.from(data, options.encoding ?? 'utf-8')
-    : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  await runChild<null>({ ...plan, operation: 'write', mode: options.mode }, payload);
+    : data;
+  await runChild<null>({ ...plan, operation: 'write', mode: options.mode, exclusive: options.exclusive === true }, payload);
 }
 
 /** Create and anchor-check missing output parents without touching the leaf. */
@@ -81,7 +83,7 @@ export class SafeCheckpointStore implements CheckpointStore {
 
   private async call<T>(method: CheckpointMethod, args: readonly unknown[]): Promise<T> {
     const plan = await unchangedPlan(this.path, this.ctx);
-    return await runChild<T>({
+    return runChild<T>({
       ...plan,
       operation: 'checkpoint',
       checkpointMethod: method,
@@ -111,13 +113,18 @@ async function unchangedPlan(path: string, ctx: PathContext): Promise<SafeWriteP
 
 async function runChild<T>(
   config: SafeWritePlan & Record<string, unknown>,
-  payload = Buffer.alloc(0),
+  payload: Uint8Array = new Uint8Array(0),
 ): Promise<T> {
   const header = Buffer.from(JSON.stringify(config), 'utf-8');
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(header.length);
+  // Host preloads (NODE_OPTIONS --require/--import) must not run in, or write
+  // to the stdout of, the helper whose stdout is the structured response.
+  const env = { ...process.env };
+  delete env.NODE_OPTIONS;
   const child = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], {
     cwd: config.anchor,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -159,6 +166,6 @@ async function runChild<T>(
     });
   }
   const error = new Error(response.message) as NodeJS.ErrnoException;
-  error.code = response.code;
+  if (response.code && response.code !== 'UNKNOWN') error.code = response.code;
   throw error;
 }

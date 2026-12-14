@@ -101,7 +101,10 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
-  if (CPU_THROTTLE > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
+  if (CPU_THROTTLE > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
+  }
   await page.goto(server.url);
   if (model.filePath) await page.locator('#file-input-open').setInputFiles(model.filePath);
   else if (model.syntheticIfc) {
@@ -420,10 +423,10 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
   // The smoother advances one step per animation frame (~7 to drain a notch), then the
   // zoom event fires 150 ms after it settles. Post-load work (the fast-path spare
   // workers' prewarm) starved frames to 1-2 s apart on loaded runners, so a wall-clock
-  // per-notch wait timed out while zoom was fine (#13673). Wait for the scene to settle
-  // and frames to run steadily before the first notch, then bound each notch in frames.
+  // per-notch wait timed out while zoom was fine (#13673). With the scene settled
+  // (loadModel), wait for frames to run steadily before the first notch, then bound each
+  // notch in frames.
   await page.evaluate(async () => {
-    const settled = (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__;
     const deadline = performance.now() + 60_000;
     let streak = 0, last = performance.now();
     while (streak < 10) {
@@ -432,8 +435,8 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
         new Promise<number>((r) => requestAnimationFrame(r)),
         new Promise<number>((r) => setTimeout(() => r(performance.now()), 1000)),
       ]);
-      if (now > deadline) throw new Error('Viewer did not reach 10 consecutive frames under 100 ms with the scene settled within 60 s');
-      streak = now - last <= 100 && (!settled || settled()) ? streak + 1 : 0;
+      if (now > deadline) throw new Error('Viewer did not draw 10 consecutive frames under 100 ms apart within 60 s');
+      streak = now - last <= 100 ? streak + 1 : 0;
       last = now;
     }
   });

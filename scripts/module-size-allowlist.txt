@@ -148,7 +148,6 @@
   1032 packages/provenance/src/merge-model.ts
    662 packages/renderer/src/camera.ts
    951 packages/renderer/src/pipeline.ts
-   465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts

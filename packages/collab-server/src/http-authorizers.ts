@@ -10,12 +10,6 @@ import type { BlobAuthorizeFn } from './blob-route.js';
 import type { RegistryAuthorizeFn } from './layer-registry-route.js';
 
 /**
- * Derive a blob authorizer from the websocket `authenticate` hook so the
- * blob route shares the same token scheme. A null principal (bad/missing
- * token) is rejected; PUT/DELETE additionally require write capability,
- * GET/HEAD/list accept any authenticated principal.
- */
-/**
  * Derive a registry authorizer from the websocket `authenticate` hook —
  * same scheme as blobs: reads accept any authenticated principal, writes
  * (POST/PUT) require write capability. The principal flows through so the
@@ -38,6 +32,12 @@ export function makeRegistryAuthorizer(authenticate: AuthenticateFn): RegistryAu
   };
 }
 
+/**
+ * Derive a blob authorizer from the websocket `authenticate` hook so the
+ * blob route shares the same token scheme. A null principal (bad/missing
+ * token) is rejected; PUT/DELETE additionally require write capability,
+ * GET/HEAD/list accept any authenticated principal.
+ */
 export function makeBlobAuthorizer(authenticate: AuthenticateFn): BlobAuthorizeFn {
   return async (token, method, _hash) => {
     let principal: Principal | null;

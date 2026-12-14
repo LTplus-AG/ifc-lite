@@ -102,6 +102,10 @@ backed by a separate trusted project-membership credential;
 relaxing a room token's room binding would expose every registry object to
 anyone who can claim a fresh room.
 
+Room tokens are never minted or accepted for the `__layer_registry__` and
+`__blobs__` pseudo-rooms. An existing room with either name can no longer be
+joined after upgrading.
+
 ```sh
 COLLAB_TOKEN_SECRET="$(openssl rand -hex 32)" \
 COLLAB_DATA_DIR=/var/lib/ifc-collab \
@@ -160,6 +164,9 @@ const handle = await startCollabServer({
   },
   revokeEndpoint: { secret, recordRevocation: (jti) => { revoked.add(jti); } },
   kickEndpoint: { secret },
+  // Room tokens never authorize the blob route's default authorizer, so
+  // supply authorizeBlob (as createAccessControl does) if clients upload blobs.
+  // authorizeBlob: (token, method) => ...,
   // blobStorage: new S3BlobStorage(...),   // durable geometry blobs
   // cors: { origin: ['https://app.example.com'] },
 });

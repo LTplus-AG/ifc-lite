@@ -44,7 +44,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/extensions` | 0.13.0 | minor | 330 | 16 | 3 | 26 | 1 | 88 | 19 | 5 |
 | `@ifc-lite/mcp` | 0.38.0 | minor | 173 | 2 | 6 | 29 | 4 | 59 | 14 | 6 |
 | `@ifc-lite/create` | 6.3.0 | major | 680 | 3 | 6 | 30 | 0 | 154 | 28 | 4 |
-| `@ifc-lite/collab-server` | 0.9.3 | minor | 134 | 5 | 0 | 29 | 2 | 67 | 15 | 0 |
+| `@ifc-lite/collab-server` | 0.9.3 | minor | 133 | 5 | 0 | 28 | 2 | 67 | 15 | 0 |
 | `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 22 | 3 | 139 | 59 | 9 |
 | `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 0 | 40 | 2 | 1 |
 | `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 3 | 17 | 79 | 12 | 54 |
@@ -99,7 +99,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
+| **All listed packages** | | | 7796 | 110 | 37 | 442 | 59 | 1603 | 1059 | 152 |
 
 Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
 

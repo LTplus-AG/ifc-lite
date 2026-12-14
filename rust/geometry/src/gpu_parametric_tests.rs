@@ -134,6 +134,61 @@ END-ISO-10303-21;
 }
 
 #[test]
+fn arbitrary_extrusion_writes_only_the_validated_contours_13176() {
+    use crate::gpu_parametric_wire::GPU_MAX_POLY_VERTS;
+    use std::fmt::Write;
+
+    // Alternating radii keep all 192 corners through curve simplification.
+    // The closing point makes 193 raw vertices. The empty inner polyline
+    // must not leave a hole count or a length word in the IFGP payload.
+    let mut points = String::new();
+    let mut refs = String::new();
+    for i in 0..192 {
+        let id = 100 + i;
+        let angle = std::f64::consts::TAU * f64::from(i) / 192.0;
+        let radius = 10.0 + f64::from(i % 2);
+        let (x, y) = (radius * angle.cos(), radius * angle.sin());
+        writeln!(points, "#{id}=IFCCARTESIANPOINT(({x:.10},{y:.10}));").unwrap();
+        write!(refs, "#{id},").unwrap();
+    }
+    let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCLOCALPLACEMENT($,#4);
+{points}
+#19=IFCPOLYLINE(({refs}#100));
+#20=IFCPOLYLINE(());
+#21=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#19,(#20));
+#25=IFCEXTRUDEDAREASOLID(#21,#4,#2,5.);
+#26=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#25));
+#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+#28=IFCSLAB('0011',$,'Slab',$,$,#5,#27,$);
+ENDSEC;
+END-ISO-10303-21;");
+    let mut decoder = EntityDecoder::new(&ifc);
+    let slab = decoder.decode_by_id(28).unwrap();
+    let mut writer = GpuParametricWriter::new();
+    assert!(GeometryRouter::new().try_extract_gpu_parametric_element(
+        &slab, &mut decoder, &|_| [1.0; 4], &|_| false, &mut writer,
+    ));
+    let records = parse_header_and_records(&writer.into_bytes());
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].0, IFGP_KIND_ARBITRARY_EXTRUSION);
+    let payload = &records[0].4;
+    let outer = u32::from_le_bytes(payload[8..12].try_into().unwrap()) as usize;
+    let holes = u32::from_le_bytes(payload[12..16].try_into().unwrap());
+    assert_eq!(outer, 192);
+    assert!(outer <= GPU_MAX_POLY_VERTS);
+    assert_eq!(holes, 0);
+    assert_eq!(payload.len(), 16 + outer * 16);
+}
+
+#[test]
 fn extracts_swept_disk_revolved_and_surface_sweep() {
     let ifc = "\
 ISO-10303-21;

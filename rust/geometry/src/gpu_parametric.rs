@@ -104,7 +104,7 @@ fn emit_extrusion(
         return false;
     }
     for region in &regions {
-        let Some((_, ob, _)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
+        let Some((_, ob, sanitized)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
@@ -133,7 +133,7 @@ fn emit_extrusion(
         );
         let skip_caps = profile_has_extreme_aspect_ratio(&region.outer);
         let flags = u32::from(smooth_radial) | (u32::from(skip_caps) << 1);
-        writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, flags, region);
+        writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, flags, &sanitized);
     }
     true
 }

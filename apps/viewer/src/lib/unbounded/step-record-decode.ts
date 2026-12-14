@@ -19,7 +19,7 @@ import {
   IfcTypeEnumFromString,
   IfcTypeEnumToString,
 } from '@ifc-lite/data';
-import { decodeIfcString } from '@ifc-lite/encoding';
+import { decodeIfcString, isStepPageQuoteOperand } from '@ifc-lite/encoding';
 
 export interface DecodedStepRecord {
   expressId: number;
@@ -55,6 +55,22 @@ function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
   return i;
 }
 
+// Copy at most three bytes so continuation state never pins a read window.
+function pageTail(bytes: Uint8Array, prior?: Uint8Array): Uint8Array {
+  if (!prior || bytes.length >= 3) return Uint8Array.from(bytes.subarray(-3));
+  return Uint8Array.of(...prior.subarray(bytes.length - 3), ...bytes);
+}
+
+// Byte equivalent of isStepPageQuoteOperand. PAGE consumes its operand before
+// doubled-quote handling, so the last apostrophe in '5\S\'' closes the string.
+function isPageOperand(bytes: Uint8Array, pos: number, prior?: Uint8Array): boolean {
+  if (pos < 3 && prior) {
+    bytes = pageTail(bytes.subarray(0, pos), prior);
+    pos = bytes.length;
+  }
+  return pos >= 3 && bytes[pos - 3] === 92 && bytes[pos - 2] === 83 && bytes[pos - 1] === 92;
+}
+
 function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
   let inQuote = false;
   let inComment = false;
@@ -66,7 +82,7 @@ function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isPageOperand(bytes, i)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i++; continue; }
         inQuote = false;
       }
@@ -77,6 +93,22 @@ function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
     if (ch === 59 /* ; */) return i;
   }
   return -1;
+}
+
+/** Preserve the original bytes through the first DATA statement, ignoring header literals and comments. */
+export function readStepPreamble(head: Uint8Array): Uint8Array {
+  let pos = 0;
+  while (pos < head.length) {
+    const start = skipStepTriviaBytes(head, pos);
+    const end = findRecordTerminatorBytes(head, start);
+    if (end < 0) break;
+    if (UTF8_DECODER.decode(head.subarray(start, start + 4)).toUpperCase() === 'DATA') {
+      const next = skipStepTriviaBytes(head, start + 4);
+      if (next === end || head[next] === 40) return head.slice(0, end + 1);
+    }
+    pos = end + 1;
+  }
+  throw new Error('No complete STEP DATA statement in the scout window');
 }
 
 /** Decode a STEP string literal (`'...'`), un-doubling `''` before running `decodeIfcString`. */
@@ -92,6 +124,8 @@ export interface StepScanOptions {
   targetTypes?: ReadonlySet<string>;
   captureHeaderSchema?: boolean;
   initialInQuote?: boolean;
+  /** Last three bytes preceding this slice when resuming a literal. */
+  initialPagePrefix?: Uint8Array;
   initialInComment?: boolean;
   initialAtRecordBoundary?: boolean;
   onRecord: (rec: DecodedStepRecord) => boolean | void;
@@ -100,7 +134,10 @@ export interface StepScanOptions {
 export interface StepScanStateResult {
   schema: string | null;
   endedInQuote: boolean;
+  endedPagePrefix?: Uint8Array;
   endedInComment: boolean;
+  /** A PAGE operand cannot open a literal. The scan may have started inside one. */
+  unquotedPageOperand: boolean;
 }
 
 /**
@@ -113,6 +150,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
   const len = bytes.length;
   let i = 0;
   let inQuote = Boolean(opts.initialInQuote);
+  let unquotedPageOperand = false;
+  const prior = inQuote ? opts.initialPagePrefix : undefined;
   let inComment = Boolean(opts.initialInComment);
   let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
 
@@ -124,7 +163,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isPageOperand(bytes, i, prior)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i += 2; continue; }
         inQuote = false;
       }
@@ -132,7 +171,13 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       continue;
     }
     if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i += 2; continue; }
-    if (ch === 39) { inQuote = true; atRecordBoundary = false; i++; continue; }
+    if (ch === 39) {
+      if (isPageOperand(bytes, i, opts.initialPagePrefix)) unquotedPageOperand = true;
+      inQuote = true;
+      atRecordBoundary = false;
+      i++;
+      continue;
+    }
     if (ch === 59 /* ; */) { atRecordBoundary = true; i++; continue; }
     if (isStepSpaceCode(ch)) { i++; continue; }
 
@@ -181,7 +226,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
               if (endSemi !== -1) {
                 const body = UTF8_DECODER.decode(bytes.subarray(p, endSemi));
                 const stop = opts.onRecord({ expressId: idVal, upperType, body, localOffset: start });
-                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment };
+                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand };
                 i = endSemi + 1;
                 atRecordBoundary = true;
                 continue;
@@ -194,7 +239,10 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     atRecordBoundary = false;
     i++;
   }
-  return { schema, endedInQuote: inQuote, endedInComment: inComment };
+  return {
+    schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand,
+    endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
+  };
 }
 
 export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {
@@ -243,7 +291,7 @@ export function stripStepComments(raw: string): string {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isStepPageQuoteOperand(s, i)) {
         if (s.charCodeAt(i + 1) === 39) { i++; continue; }
         inQuote = false;
       }
@@ -277,7 +325,10 @@ export function splitStepArgs(body: string): string[] {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) { if (body.charCodeAt(i + 1) === 39) { i++; continue; } inQuote = false; }
+      if (ch === 39 && !isStepPageQuoteOperand(body, i)) {
+        if (body.charCodeAt(i + 1) === 39) { i++; continue; }
+        inQuote = false;
+      }
       continue;
     }
     if (ch === 47 && body.charCodeAt(i + 1) === 42) { inComment = true; i++; continue; }

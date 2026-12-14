@@ -22,6 +22,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { formatLocaleNumber, localeCount, useTranslation } from '@/i18n';
@@ -120,12 +121,12 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
             role="group"
             aria-label={t('hierarchy.modelTagEditor.applyToAriaLabel')}
           >
-            <button type="button" onClick={() => setBulk(false)} className={cn('px-2 py-0.5', !bulk && 'bg-muted font-medium')}>
+            <Button variant="ghost" type="button" onClick={() => setBulk(false)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted', !bulk && 'bg-muted font-medium')}>
               {modelName ?? t('hierarchy.modelTagEditor.selected')}
-            </button>
-            <button type="button" onClick={() => setBulk(true)} className={cn('px-2 py-0.5', bulk && 'bg-muted font-medium')}>
+            </Button>
+            <Button variant="ghost" type="button" onClick={() => setBulk(true)} className={cn('h-auto rounded-none px-2 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted', bulk && 'bg-muted font-medium')}>
               {t('hierarchy.modelTagEditor.allModels', { countDisplay: formatLocaleNumber(locale, models.size) })}
-            </button>
+            </Button>
           </div>
         )}
 
@@ -149,9 +150,9 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
           {suggestions.length > 0 && (
             <div className="flex flex-wrap gap-1" aria-label={t('hierarchy.modelTagEditor.matchingTagsAriaLabel')}>
               {suggestions.map((suggestion) => (
-                <button key={suggestion.id} type="button" onClick={() => addDraft(suggestion.name)} className="rounded border border-border px-1.5 py-0.5 text-2xs hover:bg-muted">
+                <Button key={suggestion.id} variant="ghost" type="button" onClick={() => addDraft(suggestion.name)} className="h-auto rounded border border-border px-1.5 py-0.5 text-2xs font-normal whitespace-normal hover:bg-muted">
                   {suggestion.name}
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -166,26 +167,17 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
             const isRenaming = renaming?.id === tag.id;
             return (
               <li key={tag.id} className="flex items-center gap-2 rounded px-1 py-1 hover:bg-muted/60" data-tag-row={tag.id}>
-                <button
-                  type="button"
-                  // This button exposes the mixed membership state and supports native button keys.
-                  // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-                  role="checkbox"
-                  aria-checked={membership === 'all' ? 'true' : membership === 'some' ? 'mixed' : 'false'}
+                <Checkbox
+                  checked={membership === 'all'}
+                  indeterminate={membership === 'some'}
                   aria-label={t(
                     membership === 'all'
                       ? 'hierarchy.modelTagEditor.removeTagAriaLabel'
                       : 'hierarchy.modelTagEditor.assignTagAriaLabel', {
                     name: tag.name,
                   })}
-                  onClick={() => toggle(tag)}
-                  className={cn(
-                    'flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border text-2xs',
-                    membership !== 'none' && 'bg-primary text-primary-foreground',
-                  )}
-                >
-                  {membership === 'all' ? <Check className="h-3 w-3" /> : membership === 'some' ? '–' : ''}
-                </button>
+                  onCheckedChange={() => toggle(tag)}
+                />
                 {isRenaming ? (
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <Input
@@ -206,7 +198,8 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
                 ) : (
                   <span className="min-w-0 flex-1"><ModelTagChip tag={tag} /></span>
                 )}
-                <button
+                <Button
+                  variant="ghost"
                   type="button"
                   aria-label={
                     isRenaming
@@ -214,19 +207,20 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
                       : t('hierarchy.modelTagEditor.renameAriaLabel', { name: tag.name })
                   }
                   onClick={() => (isRenaming ? commitRename() : setRenaming({ id: tag.id, name: tag.name }))}
-                  className="p-0.5 text-zinc-400 hover:text-foreground"
+                  className="h-auto rounded-none p-0.5 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3.5"
                 >
                   {isRenaming ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="ghost"
                   type="button"
                   aria-label={t('hierarchy.modelTagEditor.deleteAriaLabel', { name: tag.name })}
                   title={t('hierarchy.modelTagEditor.deleteTooltip')}
                   onClick={() => deleteModelTag(tag.id)}
-                  className="p-0.5 text-zinc-400 hover:text-foreground"
+                  className="h-auto rounded-none p-0.5 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3.5"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </Button>
               </li>
             );
           })}

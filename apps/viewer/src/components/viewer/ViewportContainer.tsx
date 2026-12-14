@@ -54,7 +54,6 @@ import { useVisibilityIsolation } from '@/hooks/useVisibilityIsolation';
 import { EmptyVisibilityNotice } from './EmptyVisibilityNotice';
 import { useIfc } from '@/hooks/useIfc';
 import { useWebGpuOpenGuard } from '@/hooks/useWebGpuOpenGuard';
-import { getRecentFiles, type RecentFileEntry } from '@/lib/recent-files';
 import {
   supportsFileSystemAccess,
   openIfcFilesWithHandles,
@@ -143,7 +142,6 @@ function ViewportContainerLive() {
     if (status === 'prewarm-failed') setPrewarmFailed(true);
     setActiveRendererFailed(status === 'active-failed');
   }, []);
-  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(getRecentFiles); // seeded: a fresh visit lists past opens
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   // `webGpuBannerBlurb` is a plain function, not a component — pass this
   // component's own `t` so the banner headline re-renders on a live locale
@@ -268,6 +266,8 @@ function ViewportContainerLive() {
     }
 
     return null;
+    // Georeference edits can change the underlying data without replacing its store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     storeModels,
     ifcDataStore,
@@ -360,7 +360,7 @@ function ViewportContainerLive() {
     }
   }, [loadFile, loadFilesSequentially, resetViewerState, clearAllModels, viewerStoreApi, t]);
 
-  const prepareAndRoute = usePreparedModelFileRoute(routeLoad, setRecentFiles);
+  const prepareAndRoute = usePreparedModelFileRoute(routeLoad);
   // The welcome card's recent files and demo load straight through loadFile.
   const loadWelcomeFile = useCallback(async (file: File) => {
     if (!refuseWhileWorkflowBusy(t)) await loadFile(file);
@@ -602,6 +602,8 @@ function ViewportContainerLive() {
     isolatedIds: computedIsolatedIds,
     hasUnenumeratedInstances: [...storeModels].some(([id, model]) => model.visible
       && hasInstancedShards(id) && !model.geometryResult?.instancedGeometryHashes?.size),
+    // Recheck the store snapshot on in-place geometry edits and structural view changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [storeModels, geometryResult, sceneGeometry, geometryVersion, mergedPointClouds,
     computedIsolatedIds, hiddenEntities, typeHidden, structuralViewMode, mutationVersion]);
 
@@ -776,7 +778,6 @@ function ViewportContainerLive() {
             webgpu={webgpu}
             onOpenClick={() => { void handleOpenClick(); }}
             onStartBlank={() => { void handleStartBlank(); }}
-            recentFiles={recentFiles}
             loadFile={loadWelcomeFile}
           />
 

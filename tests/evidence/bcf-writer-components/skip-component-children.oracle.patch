@@ -1,0 +1,11 @@
+--- a/packages/bcf/src/writer-components.ts
++++ b/packages/bcf/src/writer-components.ts
+@@ -121,7 +121,7 @@
+  * - AuthoringToolId is a child ELEMENT (optional)
+  */
+ function writeComponent(component: BCFComponent, indent = '      '): string {
+-  const hasChildren = false;
++  const hasChildren = component.originatingSystem || component.authoringToolId;
+ 
+   let content = `\n${indent}<Component`;
+ 

@@ -69,6 +69,8 @@ export const pack30Fr = {
   'ribbon.view.cameraGroup': 'Caméra',
   'ribbon.view.viewGroup': 'Vue',
   'ribbon.view.contextGroup': 'Contexte',
+  'ribbon.view.ifcrender': 'IFCRender',
+  'ribbon.view.ifcrenderTooltip': 'Créer une image architecturale avec Google Gemini',
   'ribbon.view.render': 'Rendu',
   'ribbon.view.renderTooltip': 'Rendu en lancer de chemins de la vue actuelle : éclairage global, ombres solaires douces et reflets, selon le soleil de l’éclairage. Se met à jour en direct pendant la navigation. Appuyez à nouveau pour arrêter.',
   'ribbon.view.renderFailed': 'Échec du mode rendu : {reason}',

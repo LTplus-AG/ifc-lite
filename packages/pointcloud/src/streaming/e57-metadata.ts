@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { parseE57FileHeader, physicalToLogical } from '../formats/e57-page.js';
+import { parseE57FileHeader, physicalToLogical, readU64LE } from '../formats/e57-page.js';
+import type { Data3DEntry } from '../formats/e57-xml.js';
 import { extractWktCrsIdentifiers } from '@ifc-lite/geo/wkt';
 import { BlobByteSource } from './blob-source.js';
 import { readE57LogicalRange, throwIfAborted } from './e57-logical-range.js';
 import type { PointSourceSpatialMetadata } from './types.js';
 
 /** XML is control-plane metadata; a larger section is rejected before allocation. */
-export const MAX_E57_XML_METADATA_BYTES = 16 << 20;
+const MAX_E57_XML_METADATA_BYTES = 16 << 20;
 
 export function spatialMetadataFromE57Xml(xml: string): PointSourceSpatialMetadata | undefined {
   const text = /<\s*(?:\w+:)?coordinateMetadata\b[^>]*>([\s\S]*?)<\/\s*(?:\w+:)?coordinateMetadata\s*>/i.exec(xml)?.[1];
@@ -47,4 +48,34 @@ export async function inspectE57SpatialMetadata(blob: Blob, signal?: AbortSignal
 
 export function assertE57XmlMetadataBounds(xmlLength: number, logicalSize: number): void {
   assertBoundedXml(xmlLength, logicalSize);
+}
+
+/**
+ * Resolve a scan's binary data offset by reading its 32-byte
+ * CompressedVector section header (E57 §6.4.2). The XML's `fileOffset`
+ * points at this section header, not the first DataPacket.
+ */
+export async function resolveE57ScanDataOffset(
+  bytes: BlobByteSource,
+  entry: Data3DEntry,
+  pageSize: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const sectionLogical = physicalToLogical(entry.binaryFileOffset, pageSize);
+  const headerBytes = await readE57LogicalRange(bytes, sectionLogical, 32, pageSize);
+  throwIfAborted(signal);
+  if (headerBytes.length < 32) {
+    throw new Error(
+      `E57: CompressedVector section header at logical ${sectionLogical} runs past end of file`,
+    );
+  }
+  const view = new DataView(headerBytes.buffer, headerBytes.byteOffset, headerBytes.byteLength);
+  const sectionId = view.getUint8(0);
+  if (sectionId !== 1) {
+    throw new Error(
+      `E57: expected CompressedVector section (id=1) at physical ${entry.binaryFileOffset}, got id=${sectionId}`,
+    );
+  }
+  const dataPhysicalOffset = readU64LE(view, 16);
+  return physicalToLogical(dataPhysicalOffset, pageSize);
 }

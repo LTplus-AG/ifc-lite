@@ -8,11 +8,13 @@
  *   pnpm --filter @ifc-lite/geodata-ch build
  *   pnpm --filter @ifc-lite/geodata-ch smoke:live
  *
- * About 60 requests at the client's default 5 requests/second per host.
+ * About 70 requests at the client's default 5 requests/second per host, plus
+ * the WMS and WMTS capabilities documents, fetched directly (not counted).
  * Exits non-zero on the first failed expectation.
  */
 
 import { createSwissGeodata, VECTOR_LAYERS } from '../dist/index.js';
+import { capabilitiesLayers, serviceProblems } from './capabilities.mjs';
 
 const geo = createSwissGeodata();
 const results = [];
@@ -73,16 +75,46 @@ await step('terrain 400 m box at 2 m (2 m product)', async () => {
 });
 
 await step('terrain across a tile seam at 0.5 m vs 1 m', async () => {
-  const seam = { minX: 2_600_980, minY: 1_199_490, maxX: 2_601_020, maxY: 1_199_510 };
+  // Nodes on 0.5 m source-pixel centres: each 1 m node then lands on a 1 m overview sample (the upper-left
+  // source pixel of its block) and each 0.5 m node on a source pixel, so shared nodes must match exactly.
+  // A misregistered level or tile shows at full size: the half-pixel overview shift was 1.6 m here (#13371).
+  const seam = { minX: 2_600_980.25, minY: 1_199_489.75, maxX: 2_601_020.25, maxY: 1_199_509.75 };
   const fine = await geo.elevationGrid(seam, { resolution: 0.5 });
   const coarse = await geo.elevationGrid(seam, { resolution: 1 });
   expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
-  expect(fine.sources.length === 2, `expected 2 tiles, got ${fine.sources.length}`);
+  expect(
+    fine.sources.length === 2 &&
+      coarse.sources.length === 2 &&
+      fine.sources.every((s) => s.gsd === 0.5) &&
+      coarse.sources.every((s) => s.gsd === 1),
+    `expected 2 tiles at 0.5 m / 1 m, got ${JSON.stringify(fine.sources.map((s) => s.gsd))} / ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`,
+  );
   let maxDiff = 0;
   for (let r = 0; r < coarse.height; r++)
     for (let c = 0; c < coarse.width; c++)
       maxDiff = Math.max(maxDiff, Math.abs(coarse.values[r * coarse.width + c] - fine.values[2 * r * fine.width + 2 * c]));
-  expect(maxDiff < 0.5, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
+  expect(maxDiff < 0.001, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
+  return `levels ${fine.sources[0].gsd} m / ${coarse.sources[0].gsd} m, max |Δ| at shared nodes ${maxDiff.toFixed(3)} m`;
+});
+
+await step('terrain across a tile seam at 2 m vs 4 m (2 m product and its overview)', async () => {
+  // As above for the 2 m product: nodes on 2 m pixel centres, so each 4 m node lands on an overview sample.
+  const seam = { minX: 2_600_961, minY: 1_199_467, maxX: 2_601_041, maxY: 1_199_507 };
+  const fine = await geo.elevationGrid(seam, { resolution: 2 });
+  const coarse = await geo.elevationGrid(seam, { resolution: 4 });
+  expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
+  expect(
+    fine.sources.length === 2 &&
+      coarse.sources.length === 2 &&
+      fine.sources.every((s) => s.gsd === 2) &&
+      coarse.sources.every((s) => s.gsd === 4),
+    `expected 2 tiles at 2 m / 4 m, got ${JSON.stringify(fine.sources.map((s) => s.gsd))} / ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`,
+  );
+  let maxDiff = 0;
+  for (let r = 0; r < coarse.height; r++)
+    for (let c = 0; c < coarse.width; c++)
+      maxDiff = Math.max(maxDiff, Math.abs(coarse.values[r * coarse.width + c] - fine.values[2 * r * fine.width + 2 * c]));
+  expect(maxDiff < 0.001, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
   return `levels ${fine.sources[0].gsd} m / ${coarse.sources[0].gsd} m, max |Δ| at shared nodes ${maxDiff.toFixed(3)} m`;
 });
 
@@ -115,6 +147,32 @@ await step('building register points in a polygon', async () => {
   const r = await geo.features(VECTOR_LAYERS.buildingRegister, tri);
   expect(r.features.length > 0 && !r.truncated, `${r.features.length} GWR entries, truncated ${r.truncated}`);
   return `${r.features.length} GWR entries in ${r.requests} queries`;
+});
+
+await step('map layer descriptors match the live capabilities', async () => {
+  const layers = geo.mapLayers();
+  const docTypes = new Map(layers.flatMap((l) => l.services.map((s) => [s.capabilitiesUrl, s.type])));
+  const docs = new Map(
+    await Promise.all(
+      [...docTypes].map(async ([u, type]) => {
+        const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
+        expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
+        // A cut-off document throws even when every layer was found: no XML client could read it.
+        return [u, capabilitiesLayers(await res.text(), type)];
+      }),
+    ),
+  );
+  const problems = layers.flatMap((l) => l.services.flatMap((s) => serviceProblems(l.id, s, docs.get(s.capabilitiesUrl).get(l.id))));
+  expect(problems.length === 0, problems.join('; '));
+  return `${layers.length} layers match (${docs.size} capabilities documents fetched outside the client)`;
+});
+
+await step('Zurich ÖREB WFS zone at a W4 point', async () => {
+  const r = await geo.zurichZoningAtPoint(2_681_000, 1_253_000);
+  const z = r.zones.find((x) => x.code === 'W4');
+  expect(z && z.limits.maxFullStoreys === 4, `unexpected ${JSON.stringify(r.zones.map((x) => [x.code, x.limits]))}`);
+  expect(r.noiseSensitivity.length > 0, 'no noise sensitivity level');
+  return `${z.code} ${z.name} (${z.municipality}), ${JSON.stringify(z.limits)}, ${r.noiseSensitivity[0].level}`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

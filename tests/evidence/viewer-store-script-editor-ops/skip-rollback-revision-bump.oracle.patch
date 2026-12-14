@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/store/slices/scriptSlice.editor-ops.ts
++++ b/apps/viewer/src/store/slices/scriptSlice.editor-ops.ts
+@@ -125,7 +125,7 @@
+         scriptEditorSelection: snapshot.selection,
+         // Restore content, never the revision number: a client may hold a revision
+         // issued during the turn, and reusing it would let that edit hit this source.
+-        scriptEditorRevision: state.scriptEditorRevision,
++        scriptEditorRevision: state.scriptEditorRevision + 1,
+         scriptEditorDirty: true,
+         scriptAppliedOpIds: new Set(),
+         scriptAssistantTurnSnapshot: null,

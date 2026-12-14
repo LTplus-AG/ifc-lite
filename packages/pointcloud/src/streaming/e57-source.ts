@@ -25,28 +25,33 @@
 
 import type { DecodedPointChunk } from '../types.js';
 import {
-  computeBBox,
   decodeE57Packet,
   peekPacketHeader,
   resolveScanFields,
-  type DecodedPacket,
   type ScanFieldSet,
 } from '../formats/e57-decode.js';
-import { applyPoseInPlace } from '../formats/e57.js';
 import {
   parseE57FileHeader,
   physicalToLogical,
-  readU64LE,
 } from '../formats/e57-page.js';
 import {
   parseE57Xml,
-  type Data3DEntry,
   type E57Pose,
   type PrototypeField,
 } from '../formats/e57-xml.js';
 import { BlobByteSource } from './blob-source.js';
-import { assertE57XmlMetadataBounds, spatialMetadataFromE57Xml } from './e57-metadata.js';
-import { readE57LogicalRange } from './e57-logical-range.js';
+import {
+  assertE57XmlMetadataBounds,
+  resolveE57ScanDataOffset,
+  spatialMetadataFromE57Xml,
+} from './e57-metadata.js';
+import { readE57LogicalRange, throwIfAborted } from './e57-logical-range.js';
+import {
+  concatParts,
+  estimateBytesPerRecord,
+  selectStride,
+  type SelectedPart,
+} from './e57-chunk-assembly.js';
 import type {
   DownsampleHint,
   PointSourceInfo,
@@ -72,15 +77,6 @@ interface ScanPlan {
   pose?: E57Pose;
   /** Estimated logical bytes per record — used only for window sizing. */
   bytesPerRecord: number;
-}
-
-/** A stride-selected, pose-applied slice of one decoded packet. */
-interface SelectedPart {
-  count: number;
-  positions: Float32Array;
-  colors?: Float32Array;
-  intensities?: Uint16Array;
-  classifications?: Uint8Array;
 }
 
 export class E57StreamingSource implements StreamingPointSource {
@@ -136,10 +132,10 @@ export class E57StreamingSource implements StreamingPointSource {
 
   async open(signal?: AbortSignal): Promise<PointSourceInfo> {
     if (this.opened) return this.toInfo();
-    abortIfAborted(signal);
+    throwIfAborted(signal);
 
     const headerBytes = await this.bytes.read(0, 64);
-    abortIfAborted(signal);
+    throwIfAborted(signal);
     const header = parseE57FileHeader(headerBytes);
     if (header.pageSize <= 4) {
       throw new Error(`E57: invalid pageSize ${header.pageSize}`);
@@ -161,7 +157,7 @@ export class E57StreamingSource implements StreamingPointSource {
       this.bytes, header.xmlLogicalOffset, header.xmlLogicalLength, header.pageSize,
       signal, { strict: true },
     );
-    abortIfAborted(signal);
+    throwIfAborted(signal);
     const xmlText = new TextDecoder().decode(xmlLogical);
     this.spatialMetadata = spatialMetadataFromE57Xml(xmlText);
     const entries = parseE57Xml(xmlText);
@@ -172,7 +168,7 @@ export class E57StreamingSource implements StreamingPointSource {
     const scans: ScanPlan[] = [];
     let total = 0;
     for (const entry of entries) {
-      const dataLogicalOffset = await this.resolveDataOffset(entry, header.pageSize, signal);
+      const dataLogicalOffset = await resolveE57ScanDataOffset(this.bytes, entry, header.pageSize, signal);
       const fields = resolveScanFields(entry.prototype);
       scans.push({
         recordCount: entry.recordCount,
@@ -199,7 +195,7 @@ export class E57StreamingSource implements StreamingPointSource {
   }
 
   async next(maxPoints: number, signal?: AbortSignal): Promise<DecodedPointChunk | null> {
-    abortIfAborted(signal);
+    throwIfAborted(signal);
     if (!this.opened) {
       throw new Error('E57StreamingSource: open() must be awaited before next()');
     }
@@ -217,7 +213,7 @@ export class E57StreamingSource implements StreamingPointSource {
     let anyClassification = false;
 
     while (produced < maxPoints) {
-      abortIfAborted(signal);
+      throwIfAborted(signal);
 
       // Skip past any fully-consumed scans, re-seating the cursor on the
       // next scan's data region.
@@ -245,7 +241,7 @@ export class E57StreamingSource implements StreamingPointSource {
         continue;
       }
       let window = await readE57LogicalRange(this.bytes, this.logCursor, windowLen, this.pageSize);
-      abortIfAborted(signal);
+      throwIfAborted(signal);
       if (window.length === 0) {
         this.recordsWritten = scan.recordCount;
         continue;
@@ -261,7 +257,7 @@ export class E57StreamingSource implements StreamingPointSource {
         const atEof = this.logCursor + window.length >= this.fileLogicalSize;
         if (peek0.packetLength > window.length && !atEof) {
           window = await readE57LogicalRange(this.bytes, this.logCursor, peek0.packetLength, this.pageSize);
-          abortIfAborted(signal);
+          throwIfAborted(signal);
           view = new DataView(window.buffer, window.byteOffset, window.byteLength);
         }
       }
@@ -334,35 +330,6 @@ export class E57StreamingSource implements StreamingPointSource {
     this.scanRecordBase = 0;
   }
 
-  /**
-   * Resolve a scan's binary data offset by reading its 32-byte
-   * CompressedVector section header (E57 §6.4.2). The XML's `fileOffset`
-   * points at this section header, not the first DataPacket.
-   */
-  private async resolveDataOffset(
-    entry: Data3DEntry,
-    pageSize: number,
-    signal?: AbortSignal,
-  ): Promise<number> {
-    const sectionLogical = physicalToLogical(entry.binaryFileOffset, pageSize);
-    const headerBytes = await readE57LogicalRange(this.bytes, sectionLogical, 32, pageSize);
-    abortIfAborted(signal);
-    if (headerBytes.length < 32) {
-      throw new Error(
-        `E57: CompressedVector section header at logical ${sectionLogical} runs past end of file`,
-      );
-    }
-    const view = new DataView(headerBytes.buffer, headerBytes.byteOffset, headerBytes.byteLength);
-    const sectionId = view.getUint8(0);
-    if (sectionId !== 1) {
-      throw new Error(
-        `E57: expected CompressedVector section (id=1) at physical ${entry.binaryFileOffset}, got id=${sectionId}`,
-      );
-    }
-    const dataPhysicalOffset = readU64LE(view, 16);
-    return physicalToLogical(dataPhysicalOffset, pageSize);
-  }
-
   /** Logical bytes to pull on the next read — bounded and EOF-clamped. */
   private computeWindowLen(scan: ScanPlan, remainingPoints: number, stride: number): number {
     const remainingFile = this.fileLogicalSize - this.logCursor;
@@ -394,124 +361,5 @@ export class E57StreamingSource implements StreamingPointSource {
       label: this.label,
       ...(this.spatialMetadata ? { spatialMetadata: this.spatialMetadata } : {}),
     };
-  }
-}
-
-/**
- * Read only the E57 file header and CRC-paged XML section to discover declared
- * CRS metadata before a caller chooses a decode origin. This deliberately
- * shares `readLogicalRange` with the streaming source: metadata inspection is
- * not a second decoder and never reads point packets.
- */
-
-/**
- * Take every `stride`-th record from a decoded packet (phased by the
- * file-global record index `base` — the record's position in the merged
- * multi-scan cloud, so the kept set is {i : (base+j) ≡ 0 mod stride})
- * and apply the scan's pose. Returns a fresh, tightly-sized slice — the
- * packet's own buffers are reused verbatim when `stride === 1`.
- */
-function selectStride(
-  packet: DecodedPacket,
-  base: number,
-  stride: number,
-  pose?: E57Pose,
-  originOffset?: readonly [number, number, number],
-): SelectedPart {
-  const take = packet.take;
-  const pos = packet.positions!;
-  if (stride === 1) {
-    if (pose) applyPoseInPlace(pos, take, pose, originOffset);
-    return {
-      count: take,
-      positions: pos,
-      colors: packet.colors,
-      intensities: packet.intensities,
-      classifications: packet.classifications,
-    };
-  }
-  // First in-packet index j whose global index (base+j) is stride-aligned.
-  const firstKept = (stride - (base % stride)) % stride;
-  let count = 0;
-  for (let j = firstKept; j < take; j += stride) count++;
-
-  const positions = new Float32Array(count * 3);
-  const colors = packet.colors ? new Float32Array(count * 3) : undefined;
-  const intensities = packet.intensities ? new Uint16Array(count) : undefined;
-  const classifications = packet.classifications ? new Uint8Array(count) : undefined;
-  let dst = 0;
-  for (let j = firstKept; j < take; j += stride) {
-    positions[dst * 3] = pos[j * 3];
-    positions[dst * 3 + 1] = pos[j * 3 + 1];
-    positions[dst * 3 + 2] = pos[j * 3 + 2];
-    if (colors && packet.colors) {
-      colors[dst * 3] = packet.colors[j * 3];
-      colors[dst * 3 + 1] = packet.colors[j * 3 + 1];
-      colors[dst * 3 + 2] = packet.colors[j * 3 + 2];
-    }
-    if (intensities && packet.intensities) intensities[dst] = packet.intensities[j];
-    if (classifications && packet.classifications) classifications[dst] = packet.classifications[j];
-    dst++;
-  }
-  if (pose) applyPoseInPlace(positions, count, pose, originOffset);
-  return { count, positions, colors, intensities, classifications };
-}
-
-/**
- * Concatenate per-packet selected parts into one chunk. Channels are
- * unioned across parts (a multi-scan chunk where one scan lacks colour
- * leaves that scan's slice at zeros), mirroring `decodeE57`'s merge.
- */
-function concatParts(
-  parts: SelectedPart[],
-  total: number,
-  anyColor: boolean,
-  anyIntensity: boolean,
-  anyClassification: boolean,
-): DecodedPointChunk {
-  const positions = new Float32Array(total * 3);
-  const colors = anyColor ? new Float32Array(total * 3) : undefined;
-  const intensities = anyIntensity ? new Uint16Array(total) : undefined;
-  const classifications = anyClassification ? new Uint8Array(total) : undefined;
-  let off = 0;
-  for (const p of parts) {
-    positions.set(p.positions, off * 3);
-    if (colors && p.colors) colors.set(p.colors, off * 3);
-    if (intensities && p.intensities) intensities.set(p.intensities, off);
-    if (classifications && p.classifications) classifications.set(p.classifications, off);
-    off += p.count;
-  }
-  return {
-    positions, normalState: 'absent',
-    colors,
-    intensities,
-    classifications,
-    pointCount: total,
-    bbox: computeBBox(positions),
-  };
-}
-
-/** Rough logical bytes per record — window-sizing heuristic only. */
-function estimateBytesPerRecord(prototype: PrototypeField[]): number {
-  let bytes = 0;
-  for (const f of prototype) {
-    if (f.kind === 'Float') {
-      bytes += f.precision === 'single' ? 4 : 8;
-    } else if (f.kind === 'Integer') {
-      const widest = Math.max(Math.abs(f.minimum ?? 0), Math.abs(f.maximum ?? 255));
-      bytes += widest > 255 ? 2 : 1;
-    } else {
-      // ScaledInteger: ceil(log2(span+1)) bits per record.
-      const span = Math.max(0, (f.maximum ?? 0) - (f.minimum ?? 0));
-      const bits = span <= 0 ? 1 : Math.ceil(Math.log2(span + 1));
-      bytes += bits / 8;
-    }
-  }
-  return Math.max(1, bytes);
-}
-
-function abortIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
   }
 }

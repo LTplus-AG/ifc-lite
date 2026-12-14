@@ -1,0 +1,11 @@
+--- a/packages/ids/src/facets/property-facet-helpers.ts
++++ b/packages/ids/src/facets/property-facet-helpers.ts
+@@ -120,7 +120,7 @@
+   // "No value" fails any check, including existence-only ones (#6117).
+   if (isAbsentPropertyValue(prop.value, prop.dataType)) return false;
+ 
+-  if (false) return false;
++  if (facet.dataType && !dataTypePasses(facet.dataType, prop)) return false;
+ 
+   if (facet.value) {
+     if (facet.value.type === 'simpleValue') {

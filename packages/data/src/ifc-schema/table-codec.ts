@@ -60,7 +60,7 @@ export function decodeSchemaTable(text: string): unknown {
 }
 
 /** Same keys in the same order, same values, `undefined`-valued keys kept. */
-export function schemaTableFingerprint(value: unknown): string {
+function schemaTableFingerprint(value: unknown): string {
   return JSON.stringify(value, (_k, v: unknown) => (v === undefined ? { __undefined__: true } : v));
 }
 

@@ -22,9 +22,35 @@ export interface MetadataReadView extends EffectiveEntityOverlay {
   getAttributeOverrideEntityIds?(): number[];
   getEffectiveChanges?(): ReadonlyArray<{ entityId: number; kind: string }>;
   resolveBaseEntityId?(expressId: number): number;
+  getEntityTypeMutation?(expressId: number): { readonly newType: string } | null | undefined;
 }
 
-const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source']; rows: Map<number, EffectiveEntityRecord | null>; names: SchemaEntityNameSnapshot }>>();
+const EMPTY_TOMBSTONES: ReadonlySet<number> = new Set();
+
+export const SOURCE_ONLY_VIEW: MetadataReadView = {
+  isDeleted: () => false,
+  getNewEntities: () => [],
+  getNewEntity: () => null,
+  getPositionalMutationsForEntity: () => null,
+  getAttributeMutationsForEntity: () => [],
+  getMutationRevision: () => 0,
+  getAttributeOverrideEntityIds: () => [],
+  getTombstones: () => EMPTY_TOMBSTONES,
+};
+
+/** SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime, so long-lived per-view caches must skip it. */
+export function cacheableReadView<V>(view: V | null | undefined): V | undefined {
+  return view && (view as unknown) !== SOURCE_ONLY_VIEW ? view : undefined;
+}
+
+interface EffectiveMetadataMemo {
+  revision: number;
+  source: IfcDataStore['source'];
+  rows: Map<number, EffectiveEntityRecord | null>;
+  names: SchemaEntityNameSnapshot;
+}
+
+const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, EffectiveMetadataMemo>>();
 
 /** One schema-name snapshot per memo: the memo already pins its answers to one
  * overlay revision, so a registry key change is seen by the next revision. */
@@ -40,24 +66,78 @@ function sourceFreeMetadataType(store: IfcDataStore, expressId: number): string 
     : getEntityRefFromStore(store, expressId)?.type ?? tableType;
 }
 
+export function entityTypeMutation(
+  view: MetadataReadView,
+  expressId: number,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
+): string | undefined {
+  return view.getEntityTypeMutation
+    ? view.getEntityTypeMutation(expressId)?.newType
+    : (retypes ?? view.getTypeMutations?.())?.get(expressId)?.newType;
+}
+
+/** Read-only borrow of an entity created in the view, if any. */
+export function viewNewEntity(view: MetadataReadView, expressId: number) {
+  return view.readNewEntity ? view.readNewEntity(expressId) : view.getNewEntity(expressId);
+}
+
+/** True when `slot` / `attrName` on `expressId` comes from a view edit or created row rather than source bytes. */
+export function hasViewAttributeValue(
+  view: MetadataReadView,
+  expressId: number,
+  slot: number,
+  attrName: string,
+): boolean {
+  if (viewNewEntity(view, expressId)) return true;
+  if (view.getPositionalMutationsForEntity(expressId)?.has(slot)) return true;
+  return view.getAttributeMutationsForEntity(expressId).some(edit => edit.name === attrName);
+}
+
+/** True when an edit replaces the `RelatingPropertyDefinition` of a defines-by-properties relationship. */
+export function hasDefinitionTargetEdit(
+  store: IfcDataStore,
+  relId: number,
+  view: MetadataReadView,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
+): boolean {
+  if (viewNewEntity(view, relId) || !getEntityRefFromStore(store, relId)) return true;
+  if (entityTypeMutation(view, relId, retypes) !== undefined) return true;
+  if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
+  return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
+}
+
+/** Current IFC type of a source entity: a pending retype wins over the indexed type. */
+export function retypedSourceType(store: IfcDataStore, expressId: number, view: MetadataReadView): string | undefined {
+  const ref = getEntityRefFromStore(store, expressId);
+  if (!ref) return undefined;
+  return entityTypeMutation(view, expressId) ?? ref.type;
+}
+
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
-  let modelRecords = records.get(store);
-  if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
-  const revision = view?.getMutationRevision();
-  let memo = view ? modelRecords.get(view) : undefined;
-  if (view && (!memo || memo.revision !== revision || memo.source !== store.source)) { memo = { revision: revision!, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) }; modelRecords.set(view, memo); }
-  if (memo?.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
-  const created = view?.readNewEntity ? view.readNewEntity(expressId) : view?.getNewEntity(expressId);
+  const cacheableView = cacheableReadView(view);
+  let memo: EffectiveMetadataMemo | undefined;
+  if (cacheableView) {
+    let modelRecords = records.get(store);
+    if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
+    const revision = cacheableView.getMutationRevision();
+    memo = modelRecords.get(cacheableView);
+    if (!memo || memo.revision !== revision || memo.source !== store.source) {
+      memo = { revision, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) };
+      modelRecords.set(cacheableView, memo);
+    }
+    if (memo.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
+  }
+  const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
   // Named/positional edits may still supply a known field on an otherwise unreadable row.
   const base = created ? { ...created, attributes: created.attributes.map(positionalMetadataValue) } : (sourceRecord ?? (store.source?.length ? store.getEntity(expressId) : {
     type: sourceFreeMetadataType(store, expressId), attributes: [],
   }));
   if (!base) return null;
-  const retype = view?.getTypeMutations?.().get(expressId)?.newType;
+  const retype = view ? entityTypeMutation(view, expressId) : undefined;
   const result = resolveEffectiveEntityRecord(base, {
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],

@@ -170,7 +170,7 @@ export function storeyFrameAboveBy(
  * [s,c]]`. The inverse applies `p ↦ Rᵀ·(p − origin)`, and `Rᵀ` is the rotation
  * whose `axisX` is `(c, −s)`, which is why only the Y component flips.
  */
-export function invertFrame(frame: PlacementFrame): PlacementFrame {
+function invertFrame(frame: PlacementFrame): PlacementFrame {
   const c = frame.axisX[0];
   const s = frame.axisX[1];
   const [ox, oy] = frame.origin;
@@ -181,7 +181,7 @@ export function invertFrame(frame: PlacementFrame): PlacementFrame {
  * Compose `inner` (expressed in `outer`'s frame) with `outer`, giving the
  * frame of `inner` expressed in whatever frame `outer` is expressed in.
  */
-export function composeFrames(outer: PlacementFrame, inner: PlacementFrame): PlacementFrame {
+function composeFrames(outer: PlacementFrame, inner: PlacementFrame): PlacementFrame {
   const ax = outer.axisX[0];
   const ay = outer.axisX[1];
   // Perpendicular = rotate axisX 90° CCW around +Z — same convention as

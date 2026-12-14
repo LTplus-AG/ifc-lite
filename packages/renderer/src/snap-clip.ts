@@ -125,7 +125,7 @@ function crossSection(mesh: MeshData, plane: ClipHalfSpace, ox: number, oy: numb
 }
 
 /** Trim `base` to what `planes` keep and add each plane's cut contour. */
-export function buildClippedGeometryCache(
+function buildClippedGeometryCache(
   mesh: MeshData, base: MeshGeometryCache, planes: readonly ClipHalfSpace[],
 ): ClippedGeometryCache {
   const tolerance = snapToleranceFor(mesh.positions);

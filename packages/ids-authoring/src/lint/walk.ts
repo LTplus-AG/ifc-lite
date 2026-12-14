@@ -6,7 +6,7 @@
 
 import type { IDSSpecification } from '@ifc-lite/ids';
 import type { FacetFieldName } from '../document/fields.js';
-import type { SpecNodes, StudioDocument } from '../document/types.js';
+import type { SpecNodes } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
 import type { FacetView, SpecView } from './types.js';
 
@@ -35,17 +35,13 @@ export function specView(spec: IDSSpecification, nodes: SpecNodes, index: number
   };
 }
 
-export function specViews(doc: StudioDocument): SpecView[] {
-  return doc.ids.specifications.map((spec, i) => specView(spec, doc.nodes.specs[i], i));
-}
-
 /** Every facet of a spec, applicability first. */
 export function allFacets(spec: SpecView): FacetView[] {
   return [...spec.applicability, ...spec.requirements];
 }
 
 /** The node a field-level finding should point at (constraint node, else the facet). */
-export function fieldNode(view: FacetView, field: FacetFieldName): Uuid {
+function fieldNode(view: FacetView, field: FacetFieldName): Uuid {
   return view.constraintIds[field] ?? view.facetId;
 }
 

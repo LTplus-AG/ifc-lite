@@ -110,7 +110,7 @@ function fallbackPanDepth(state: CameraInternalState, forward: Vec3, dist: numbe
  * 2. Validated explicit `depth` (`>= nearClip`),
  * 3. Bounded `fallbackPanDepth(state, forward, dist)`.
  */
-export function resolvePerspectivePanDepth(
+function resolvePerspectivePanDepth(
   state: CameraInternalState,
   forward: Vec3,
   dist: number,

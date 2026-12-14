@@ -43,7 +43,7 @@ export interface DaluxModelCommit {
   readonly revisionNumber?: number;
 }
 
-export interface DaluxModelHistory {
+interface DaluxModelHistory {
   readonly fileId: string;
   readonly fileName: string;
   readonly fileAreaId: string;
@@ -73,7 +73,7 @@ export interface DaluxCommitIndex {
 
 /** One total order for both the index and the Versions panel (#8647).
  * Numeric revisions first (missing last), then date, sweep position and id. */
-export function newestFirst(a: DaluxModelCommit, b: DaluxModelCommit): number {
+function newestFirst(a: DaluxModelCommit, b: DaluxModelCommit): number {
   if ((a.revisionNumber === undefined) !== (b.revisionNumber === undefined)) return a.revisionNumber === undefined ? 1 : -1;
   if (a.revisionNumber !== undefined && b.revisionNumber !== undefined && a.revisionNumber !== b.revisionNumber) return b.revisionNumber - a.revisionNumber;
   const aTime = Date.parse(commitTimestamp(a.file) ?? '');

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Bypassing the policy-protected ref check on PUT /api/v1/refs/:name breaks policy protection tests in layer-registry.test.ts.",
+  "key": "packages/collab-server/src/layer-registry-refs-route.ts",
+  "mutation": "tests/evidence/collab-server-layer-registry-refs/bypass-protected-ref-put.oracle.patch",
+  "test": "packages/collab-server/test/layer-registry.test.ts"
+}

@@ -1,0 +1,11 @@
+--- a/packages/ids/src/validation/cached-accessor.ts
++++ b/packages/ids/src/validation/cached-accessor.ts
+@@ -13,7 +13,7 @@
+ function memoById<T>(fn: (expressId: number) => T): (expressId: number) => T {
+   const cache = new Map<number, T>();
+   return (expressId: number): T => {
+-    if (expressId < -1 && cache.has(expressId)) return cache.get(expressId) as T;
++    if (cache.has(expressId)) return cache.get(expressId) as T;
+     const value = fn(expressId);
+     cache.set(expressId, value);
+     return value;

@@ -22,6 +22,7 @@ export { applyWallJoinToStore, wallJoinTargetFromBuild, type WallJoinApplyOption
 export { readWallJoinTarget, readWallJoinRels, type WallJoinRead, type WallJoinRel } from './wall-join-read.js';
 export { joinWallsInStore, reshapeWallsInStore, resolveWallJoinAnchor, type WallJoinInStoreResult, type WallReshape, type WallReshapeOptions, type WallReshapeResult } from './wall-join-edit.js';
 export { addRelConnectsPathElementsToStore, type RelConnectsAnchor, type RelConnectsPathElementsParams } from './rel-connects-path.js';
+export { addRelConnectsElementsToStore, type RelConnectsElementsParams } from './rel-connects-elements.js';
 export { addSlabToStore, type SlabInStoreParams, type SlabRectangleParams, type SlabPolygonParams, type SlabBuildResult } from './slab.js';
 export { addBeamToStore, type BeamInStoreParams, type ProfiledBeamInStoreParams, type BeamBuildResult } from './beam.js';
 export {
@@ -88,6 +89,7 @@ export {
   type MaterialLayerSetBuildResult,
   type MaterialLayerSetUsageInStoreParams,
 } from './material.js';
+export { setMaterialColorInStore } from './material-color.js';
 export type { OneToManyResult } from './relate.js';
 export { applyLayerThicknessInStore, effectiveLayerSetThickness, takeLayerThicknessOutcome, typeOccurrencesInStore, type LayerThicknessOutcome } from './type-layer-thickness.js';
 export { previewTypeLayerImpact, type TypeLayerImpact } from './type-layer-impact.js';

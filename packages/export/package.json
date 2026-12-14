@@ -15,6 +15,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./step-records": {
+      "types": "./dist/step-records.d.ts",
+      "import": "./dist/step-records.js",
+      "default": "./dist/step-records.js"
+    },
     "./merged-exporter": {
       "types": "./dist/merged-exporter.d.ts",
       "import": "./dist/merged-exporter.js",

@@ -28,6 +28,8 @@
     "tsconfig.packages.json",
     "tsconfig.tests.base.json",
     "scripts/typecheck-tests.mjs",
+    "scripts/lib/typecheck-test-program.mjs",
+    "scripts/lib/typecheck-tests-audit.mjs",
     "scripts/tsc7.mjs",
     "scripts/lib/is-main-entry.mjs",
     "scripts/*worker-urls.*",

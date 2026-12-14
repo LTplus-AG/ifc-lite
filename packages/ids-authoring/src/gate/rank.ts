@@ -37,14 +37,18 @@ export function osaDistance(a: string, b: string): number {
   return prev[b.length];
 }
 
-export function tokens(s: string): Set<string> {
-  const parts = s
+/** Lowercase words of a camel-case or separated name, in order. */
+export function words(s: string): string[] {
+  return s
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .split(/[^A-Za-z0-9]+/)
     .map((t) => t.toLowerCase())
     .filter(Boolean);
-  return new Set(parts);
+}
+
+function tokens(s: string): Set<string> {
+  return new Set(words(s));
 }
 
 function jaccard(a: Set<string>, b: Set<string>): number {

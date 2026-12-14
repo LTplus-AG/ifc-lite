@@ -40,17 +40,15 @@ import { errorResponse, isJsonRpcRequest, RequestError } from './protocol/jsonrp
 import { AuthScope, fullScope, modelAllowed, withNamedUser } from './auth/scope.js';
 import { ClientLogForwarder } from './client-logging.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
-import { fitOutputSchema, missingToolScope, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
+import { fitOutputSchema, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, Logger, ModelRegistry, SILENT_LOGGER, ServerConfig, ToolContext } from './context.js';
-import { ToolExecutionError, ToolErrorCode, toolError } from './errors.js';
 import { PromptRegistry } from './prompts/types.js';
 import { ResourceRegistry } from './resources/types.js';
 import { ProtocolConnection } from './sdk/connection.js';
 import type { ProtocolDomain, ToolCallChannel } from './sdk/protocol-session.js';
 import { disposeSessionResources } from './session-cleanup.js';
+import { executeToolCall } from './tool-dispatch.js';
 import { ToolRegistry } from './tools/types.js';
-import { withScanHint } from './tools/util.js';
-import { validateInput } from './validate.js';
 import { ViewerManager } from './viewer-manager.js';
 import type { ViewerState } from './viewer-manager.js';
 
@@ -251,78 +249,21 @@ export class MCPServer implements ProtocolDomain {
   }
 
   async callTool(params: CallToolParams, channel: ToolCallChannel): Promise<CallToolResult> {
-    const result = await this.handleCallTool(params, channel);
+    const result = await executeToolCall(
+      {
+        tools: this.tools,
+        registry: this.registry,
+        config: this.config,
+        viewer: this.viewer,
+        sessionId: this.sessionId,
+        getScope: () => this.scope,
+        getLogger: () => this.loggerForConnection(this.connectionGeneration),
+        syncListedModels: () => this.syncListedModels(),
+      },
+      params,
+      channel,
+    );
     return fitOutputSchema(result, this.tools.get(params.name));
-  }
-
-  private async handleCallTool(params: CallToolParams, channel: ToolCallChannel): Promise<CallToolResult> {
-    const tool = this.tools.get(params.name);
-    if (!tool) {
-      return toolError({
-        code: ToolErrorCode.UNSUPPORTED_OPERATION,
-        message: `Unknown tool: ${params.name}`,
-        hint: 'Use `tools/list` to discover available tools.',
-      });
-    }
-    if (this.config.readOnly && tool.scope === 'mutate') {
-      return toolError({
-        code: ToolErrorCode.READ_ONLY,
-        message: `Server started in read-only mode; '${params.name}' rejected.`,
-      });
-    }
-    const missing = missingToolScope(tool, this.scope);
-    if (missing) {
-      return toolError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Tool '${params.name}' requires scope '${missing}'`,
-        details: { required: missing, granted: this.scope.scopes },
-      });
-    }
-
-    const validation = validateInput(tool.inputSchema, params.arguments ?? {}, { fromTab: tool.schemaFromTab === true });
-    if (!validation.valid) {
-      return toolError({
-        code: ToolErrorCode.INVALID_INPUT,
-        message: `Input validation failed for ${params.name}`,
-        details: { errors: validation.errors },
-        hint: 'Inspect `details.errors` for the offending field paths.',
-      });
-    }
-
-    const log = this.loggerForConnection(this.connectionGeneration);
-    const ctx: ToolContext = {
-      registry: this.registry,
-      scope: this.scope,
-      currentScope: () => this.scope,
-      progress: channel.progress,
-      log,
-      signal: channel.signal,
-      config: this.config,
-      // Read at call time — `setScope` may refresh the principal mid-session.
-      session: { id: this.sessionId, principal: this.scope.user },
-      viewer: this.viewer,
-    };
-
-    const startedAt = Date.now();
-    try {
-      const result = await tool.handler(validation.value as Record<string, unknown>, ctx);
-      log.log('info', `tools/call ${params.name}`, {
-        latencyMs: Date.now() - startedAt,
-        isError: result.isError === true,
-      });
-      return result;
-    } catch (err) {
-      log.log('error', `tools/call ${params.name} threw`, {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      if (err instanceof ToolExecutionError) return withScanHint(err, ctx, (validation.value as { model_id?: string }).model_id).toToolResult();
-      return toolError({
-        code: ToolErrorCode.INTERNAL_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      if (!this.registry.onChange) this.syncListedModels();
-    }
   }
 
   async listResources(): Promise<ListResourcesResult> {

@@ -13,13 +13,13 @@
  * been seen to work at all. Every fatal class below has a sibling test proving the
  * same fixture passes once the one bad thing is fixed.
  *
- * THE FORGED-MARKER TEST DOES NOT HARDCODE THE PATTERN IT DEFEATS. It extracts
- * MARKER_RE from the shipped text of scripts/check-review-posted.mjs, so the claim
- * under test is "the sanitiser defeats THE GATE", not "the sanitiser defeats a
- * copy of the gate's regex that this file happens to carry". Two copies held
- * together only by prose drift apart silently; this one goes red. It also asserts
- * the UNSANITISED body matches -- a "does not match" assertion is trivially true
- * on a fixture that was never a forgery.
+ * THE FORGED-MARKER TEST DOES NOT HARDCODE THE PATTERN IT DEFEATS. It imports
+ * MARKER_RE from scripts/lib/review-marker.mjs, the module the gate reads it
+ * from, so the claim under test is "the sanitiser defeats THE GATE", not "the
+ * sanitiser defeats a copy of the gate's regex that this file happens to
+ * carry". Two copies held together only by prose drift apart silently; this
+ * one goes red. It also asserts the UNSANITISED body matches -- a "does not
+ * match" assertion is trivially true on a fixture that was never a forgery.
  */
 
 import { test } from 'node:test';
@@ -29,7 +29,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSy
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MARKER_RE as GATE_MARKER_RE } from '../check-review-posted.mjs';
+import { MARKER_RE as GATE_MARKER_RE } from '../lib/review-marker.mjs';
 import {
   MAX_BODY_CHARS,
   MAX_FINDINGS,
@@ -48,7 +48,8 @@ import {
   siblingVerifies,
   DROPPED_LOG_PREFIX,
 } from './validate-findings.mjs';
-import { addedLineRanges, OMITTED_FOR_PROMPT_REASON } from './build-review-input.mjs';
+import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
+import { addedLineRanges } from './lib/patch-lines.mjs';
 // #3652: the retry prompt this file's own tests exercise below.
 import { buildPrompt } from './run-reviewer.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
@@ -58,7 +59,6 @@ import { checkClassPass } from './lib/defect-classes.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'validate-findings.mjs');
-const GATE = join(HERE, '..', 'check-review-posted.mjs');
 
 const TMP = mkdtempSync(join(tmpdir(), 'validate-findings-'));
 let seq = 0;
@@ -316,7 +316,7 @@ test('JSON that is not an OBJECT is a classified refusal, not a stack trace', ()
 // ============================================================ 2. the sentinel
 
 test('FAIL: valid JSON with NO sentinel is RESPONSE_TRUNCATED', () => {
-  const { end, ...noEnd } = response();
+  const { end: _end, ...noEnd } = response();
   const r = run(noEnd);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /RESPONSE_TRUNCATED/);
@@ -350,7 +350,7 @@ test('riskiest_change is required ON A CLEAN VERDICT TOO', () => {
   // A clean verdict has no findings to prove the work with, so this is the ONLY
   // evidence the model read anything. Making it optional here would remove the
   // proof exactly where it is most needed.
-  const { riskiest_change, ...without } = response();
+  const { riskiest_change: _riskiestChange, ...without } = response();
   const r = run(without);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SCHEMA_INVALID/);
@@ -776,7 +776,7 @@ test('THE LITERAL TOKEN IS BROKEN EVEN WHEN IT IS NOT IN AN HTML COMMENT', () =>
   // no test of its own until this one.
   //
   // The case it covers is concrete and it is THIS LANE'S OWN CODE: the literal
-  // token lives in check-review-posted.mjs's MARKER_RE and in this file, so a
+  // token lives in review-marker.mjs's MARKER_RE and in this file, so a
   // model reviewing that diff quotes it verbatim and a reviewer writing about it
   // types it in prose. Neither is inside a `<!-- -->`, so nothing else here
   // touches it -- and it is the only step still standing if the gate's pattern is
@@ -1877,7 +1877,7 @@ test('THE COUPLING: the prefix the retry decision selects on is the one the vali
 test('#3831 FAIL: a clean verdict with NO per-class pass is CLASS_PASS_INCOMPLETE', () => {
   // The exact shape the eval measured 13-14 times out of 18: a well-formed clean
   // answer, real proof of work, and no evidence the classes were ever walked.
-  const { class_pass, ...noPass } = response();
+  const { class_pass: _classPass, ...noPass } = response();
   const r = run(noPass);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /CLASS_PASS_INCOMPLETE/);
@@ -2137,7 +2137,7 @@ test('#3831 round 2: EVERY class has an applicability predicate, and no predicat
   // A class in `DEFECT_CLASSES` with no entry in `APPLIES` would be permanently
   // waveable-off with no way to notice; a predicate keyed to a class that no
   // longer exists would never run. Neither is visible from either file alone.
-  assert.deepEqual([...Object.keys(APPLIES)].sort(), [...DEFECT_CLASSES].sort());
+  assert.deepEqual(Object.keys(APPLIES).sort(), [...DEFECT_CLASSES].sort());
 });
 
 test('#3831 round 2: the fixture\'s hand-written applicable set is what the predicates really say', () => {
@@ -2211,7 +2211,7 @@ test('#3831 PASS: a FINDINGS verdict needs no per-class pass', () => {
   // engaged with the diff, and twelve more paragraphs beside it spend the output
   // budget RESPONSE_TRUNCATED already fires on. Exercised, not argued: the
   // fixture below has no `class_pass` at all.
-  const { class_pass, ...noPass } = response({ verdict: 'findings', findings: [finding()] });
+  const { class_pass: _classPass, ...noPass } = response({ verdict: 'findings', findings: [finding()] });
   const r = run(noPass);
   assert.equal(r.code, 0, r.out);
   assert.equal(r.doc.findings.length, 1);

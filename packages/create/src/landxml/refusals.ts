@@ -147,7 +147,7 @@ export function alignmentRefusalMessage(refused: readonly RefusedAlignment[]): s
 }
 
 /** Name each refused profile and why (§12.6), as alignments are. */
-export function profileRefusalMessage(refused: readonly RefusedProfile[]): string {
+function profileRefusalMessage(refused: readonly RefusedProfile[]): string {
   const count = refused.length;
   const named = refused.map((entry) => `'${entry.name}': ${entry.reason}`);
   return `${count} profile record${count === 1 ? '' : 's'} will not be included (${named.join('; ')}). `

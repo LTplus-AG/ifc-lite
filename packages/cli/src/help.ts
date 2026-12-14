@@ -86,7 +86,7 @@ export function buildHelp(version: string): string {
               check [--json] [--fail-on L] [--allow-network]  Diagnose: finding codes, fixes, LoGeoRef; exit 1 on errors
               fix --out F [--apply ID] [--value PATH=V] [--dry-run]  Apply the safe fixes, write F, check it again
     site-context <file.ifc> --out F             Swiss terrain, parcel + neighbouring buildings around a georeferenced model as one GLB ("site-context --help")
-              [--centre E,N | --egrid CH...] [--radius M] [--layers terrain,parcel,buildings] [--resolution auto|M] [--json] [--offline] [--cache-dir D]
+              [--centre E,N | --egrid CH...] [--radius M] [--layers terrain,parcel,buildings,vegetation] [--resolution auto|M] [--json] [--offline] [--cache-dir D]
     ask       <file.ifc> "<question>"            Natural language BIM queries
     view      <file.ifc> [--port N]              Interactive 3D viewer in browser
     analyze   <file.ifc> --viewer <port>        Query + visualize analysis results
@@ -275,11 +275,6 @@ function parseCommandBlock(help: string): Map<string, string[]> {
     }
   }
   return commands;
-}
-
-/** Every command name the help text documents. */
-export function helpCommandNames(version = '0.0.0'): string[] {
-  return [...parseCommandBlock(buildHelp(version)).keys()];
 }
 
 /**

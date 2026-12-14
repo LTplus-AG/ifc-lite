@@ -515,30 +515,10 @@ jobs:
             gh pr edit "$PR" --repo "$REPO" --body-file "$scratch/annotated.md"
           fi
 
-      # THE RELEASE PR LEAN LANE needs the PR queueable (scripts/ci-release-lane.mjs):
-      # the `release` queue's entry rule requires `mergify-trial`. Applied only
-      # while CI_RELEASE_LANE is `on` (any case, as Actions compares), because
-      # the queue then also MERGES the release PR once its full-lane draft is
-      # green, and merging it publishes: `on` is the switch for both. `shadow`
-      # and `off` never label, and never remove a label someone applied by
-      # hand. So turning `on` off does not dequeue an open release PR: remove
-      # the label (or comment `@Mergifyio dequeue`) for that. The Test run of a
-      # just-opened release PR reads its labels before this step runs, so that
-      # one run is full; the PR is rewritten in place afterwards and keeps the
-      # label. Not a protected label (label-authority.yml guards only the
-      # ready and `unqueued` labels), so the bot may apply it. A failure here
-      # must not fail the release run: it only delays queueing.
-      #
-      # THE CADENCE (CI_RELEASE_CADENCE=on, scripts/ci-release-cadence.mjs):
-      # every label is a queue entry, and the `release` queue interrupts the
-      # checks running for everything queued, so labelling on every
-      # regeneration interrupted the queue five times on 2026-11-29. With the
-      # cadence on, a regeneration neither adds nor removes the label:
-      # release-pr-cadence.yml adds it once per 09:00 / 17:00 UTC window, and it
-      # then stays on through every regeneration until that release lands (a
-      # stripped label could never land: main moves faster than the queue).
-      # Unset or any other value: this labelling step, exactly as before.
-      # ROLLBACK: set CI_RELEASE_CADENCE to `off` or delete it.
+      # Request the production queue only when the release lane is on.
+      # With cadence on, release-pr-cadence.yml owns the 09:00 and 17:00 UTC
+      # windows instead. Regeneration never removes the label. Queue-bot
+      # checks the labelling actor and readiness before admitting the PR.
       - name: Queue the release PR (CI_RELEASE_LANE=on)
         if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
         continue-on-error: true
@@ -546,7 +526,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.changesets.outputs.pr-number }}
           REPO: ${{ github.repository }}
-        run: gh pr edit "$PR" --repo "$REPO" --add-label mergify-trial
+        run: gh pr edit "$PR" --repo "$REPO" --add-label queue
 
       # Whether to create this version's release artifacts.
       #

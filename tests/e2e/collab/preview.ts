@@ -4,12 +4,12 @@
 
 /**
  * A private `vite preview` of THIS checkout's viewer build on an ephemeral
- * port, for the relay acceptance (#4446).
+ * port, for the collab relay e2e specs.
  *
  * The config's top-level webServer serves the viewer on :3000 with
  * `reuseExistingServer: true` — which happily reuses a preview started by
  * another checkout (a sibling worktree running its own E2E) and then tests
- * someone else's build. This spec pins what it tests: it serves
+ * someone else's build. This helper pins what a spec tests: it serves
  * `apps/viewer/dist` itself, on a port nobody else holds, and stops it.
  */
 

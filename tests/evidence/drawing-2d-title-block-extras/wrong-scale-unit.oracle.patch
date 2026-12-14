@@ -1,0 +1,11 @@
+--- a/packages/drawing-2d/src/sheet/title-block-extras-renderer.ts
++++ b/packages/drawing-2d/src/sheet/title-block-extras-renderer.ts
+@@ -41,7 +41,7 @@
+   // the exporter always takes was the wrong one, and every exported bar was
+   // labelled wrong at every scale: a 5 m bar read 0.5 m at 1:100, and 0.1 m at
+   // 1:500 where 25 m is right. Normalise to one unit so there is one formula.
+-  const mmPerMetre = 1000 / (effectiveScaleFactor ?? scale.factor);
++  const mmPerMetre = effectiveScaleFactor ?? 1000 / scale.factor;
+ 
+   // Position: bottom left with small margin
+   const barX = x + 3;

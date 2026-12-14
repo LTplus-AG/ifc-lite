@@ -151,7 +151,7 @@ export function packHoverUniforms(source: SelectionOutlineSource, mesh: Pick<Mes
  * frame fields, the batch's origin, quantization and lane anchor, and the one
  * entity the fragment keeps (`MESH_FLAG_ONE_ENTITY`, id in `flags.w`).
  */
-export function packBatchHoverUniforms(source: SelectionOutlineSource, batch: BatchedMesh, hoveredId: number): Float32Array | null {
+function packBatchHoverUniforms(source: SelectionOutlineSource, batch: BatchedMesh, hoveredId: number): Float32Array | null {
   const scratch = packMaskFrameUniforms(source);
   const origin: [number, number, number] = batch.origin ? [batch.origin[0], batch.origin[1], batch.origin[2]] : [0, 0, 0];
   scratch[MESH_UNIFORM_OFFSET.model + 12] = origin[0];

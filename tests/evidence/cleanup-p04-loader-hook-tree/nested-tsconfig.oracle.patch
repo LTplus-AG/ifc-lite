@@ -1,0 +1,11 @@
+--- a/scripts/lib/loader-hook-tree.mjs
++++ b/scripts/lib/loader-hook-tree.mjs
+@@ -69,7 +69,7 @@
+       } else if (entry.isFile() && SOURCE_EXT.has(extname(entry.name))) {
+         files.push(child);
+       } else if (entry.isFile() && TSCONFIG_NAME.test(entry.name)) {
+-        void child;
++        tsconfigFiles.push(child);
+       }
+     }
+   };

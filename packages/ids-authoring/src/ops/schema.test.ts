@@ -75,6 +75,8 @@ const EXAMPLES: Record<OpKind, StudioOp['payload']> = {
   'meta.test.setExpectation': { testId: F, expect: 'pass', expectFailureOn: null },
   'meta.suppress': { nodeId: S, suppression: { rule: 'IDSL-SPEC-008', reason: 'Reviewed', by: 'a@example.com', at: '2026-10-11T00:00:00Z' }, index: 0 },
   'meta.unsuppress': { nodeId: S, rule: 'IDSL-SPEC-008' },
+  'meta.provenance.add': { nodeId: S, entry: { by: 'import', format: 'yaml', ref: 'doors.yaml', at: '2026-12-13T00:00:00Z', opId: S }, index: 0 },
+  'meta.provenance.remove': { nodeId: S, index: 0 },
   'bulk.renameProperty': { fromPset: 'Pset_WallCommon', fromName: 'Fire', toPset: 'Pset_WallCommon', toName: 'FireRating' },
   'bulk.retargetEntity': { from: 'IfcWallStandardCase', to: 'IfcWall', scope: [S] },
   'bulk.applyTemplate': {

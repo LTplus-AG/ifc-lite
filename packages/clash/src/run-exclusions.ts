@@ -64,7 +64,7 @@ export function exclusionIndexCovers(
 export type ClashRunExclusionTypes = Record<string, Record<string, string>>;
 
 /** Whether a rule needs element types to be judged. */
-export const isTypeRule = (rule: ClashRunExclusionRule): boolean => rule.kind !== 'elementKeyPair';
+const isTypeRule = (rule: ClashRunExclusionRule): boolean => rule.kind !== 'elementKeyPair';
 
 /**
  * Whether any of `rules` covers a finding (whose endpoints have stable keys).

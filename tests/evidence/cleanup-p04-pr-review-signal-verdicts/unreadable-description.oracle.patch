@@ -1,0 +1,11 @@
+--- a/scripts/lib/pr-review-signal-verdicts.mjs
++++ b/scripts/lib/pr-review-signal-verdicts.mjs
+@@ -37,7 +37,7 @@
+     if (String(check.state).toLowerCase() !== 'success') continue;
+ 
+     const desc = typeof check.description === 'string' ? check.description.trim() : '';
+-    if (desc === 'unreachable') {
++    if (desc === '') {
+       findings.push({
+         name: check.name,
+         description: null,

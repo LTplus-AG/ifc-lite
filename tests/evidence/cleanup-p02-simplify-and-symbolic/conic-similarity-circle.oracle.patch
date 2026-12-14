@@ -1,0 +1,12 @@
+diff --git a/rust/processing/src/symbolic/items_curves.rs b/rust/processing/src/symbolic/items_curves.rs
+--- a/rust/processing/src/symbolic/items_curves.rs
++++ b/rust/processing/src/symbolic/items_curves.rs
+@@ -127,7 +127,7 @@
+     let basis = super::transform::compose_transforms(ctx.transform, &conic.basis);
+     // Only a similarity maps a circle to a circle. A tilted frame can
+     // project to an ellipse or even a nontrivial line (#7779 P2).
+-    if item.ifc_type == IfcType::IfcCircle && !basis.is_similarity() {
++    if item.ifc_type == IfcType::IfcCircle && basis.is_similarity() {
+         let radius = conic.semi_a * basis.scale();
+         if !(radius.is_finite() && radius > 0.0) {
+             return;

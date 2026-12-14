@@ -37,7 +37,7 @@ export async function folders(api: Api, project: Address, parent?: Address, opti
   };
 }
 const FORMAT = /\.(ifc|ifcx|ifc5|glb)$/i;
-export function fileFromVersion(item: Record<string, unknown>, version: Record<string, unknown> | undefined, containerId: string, imports: boolean): SourceFile {
+function fileFromVersion(item: Record<string, unknown>, version: Record<string, unknown> | undefined, containerId: string, imports: boolean): SourceFile {
   const itemAttrs = attributes(item);
   const attrs = version ? attributes(version) : itemAttrs;
   const extension = attrs.extension ? record(attrs.extension) : itemAttrs.extension ? record(itemAttrs.extension) : {};

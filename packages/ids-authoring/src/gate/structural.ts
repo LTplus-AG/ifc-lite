@@ -8,7 +8,7 @@
  * facet fields whose grounding it may have changed.
  */
 
-import type { IDSFacet, IDSRequirement } from '@ifc-lite/ids';
+import { isValidXsdDateTimeLiteral, type IDSFacet, type IDSRequirement } from '@ifc-lite/ids';
 import { presentFields, type FacetFieldName } from '../document/fields.js';
 import { facetAt, locateFacet, locateNode, locateSpec } from '../document/node-index.js';
 import type { StudioDocument } from '../document/types.js';
@@ -25,8 +25,7 @@ export interface StructuralProblem {
 }
 
 // IDS 1.0 XSD: author is `[^@]+@[^\.]+\..+`, date is xs:date.
-const AUTHOR = /^[^@]+@[^.]+\..+$/;
-const XS_DATE = /^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(Z|[+-]\d{2}:\d{2})?$/;
+export const AUTHOR = /^[^@]+@[^.]+\..+$/;
 
 function versionsProblem(versions: readonly string[]): StructuralProblem[] {
   return new Set(versions).size === versions.length
@@ -39,7 +38,7 @@ function versionsProblem(versions: readonly string[]): StructuralProblem[] {
  * (`IDSL-SPEC-008`), an area wildcard (`IDSL-SPEC-*`) or every rule
  * (`IDSL-*`), matching `suppressionMatches` in the linter.
  */
-export const SUPPRESSION_RULE = /^IDSL-(?:\*|[A-Z]+-(?:\d{3}|\*))$/;
+const SUPPRESSION_RULE = /^IDSL-(?:\*|[A-Z]+-(?:\d{3}|\*))$/;
 
 /**
  * `meta.suppress` checks that need the document. They live in the gate, not
@@ -71,7 +70,7 @@ export function checkOpPayload(op: PrimitiveOp): StructuralProblem[] {
       if (value === null) return [];
       if (field === 'title' && value.trim() === '') return [{ code: 'GATE-STR-007', message: 'title cannot be empty', at: '.payload.value' }];
       if (field === 'author' && !AUTHOR.test(value)) return [{ code: 'GATE-VAL-007', message: `author "${value}" is not an e-mail address`, at: '.payload.value' }];
-      if (field === 'date' && !XS_DATE.test(value)) return [{ code: 'GATE-VAL-007', message: `date "${value}" is not an xs:date (YYYY-MM-DD)`, at: '.payload.value' }];
+      if (field === 'date' && !isValidXsdDateTimeLiteral(value, 'xs:date')) return [{ code: 'GATE-VAL-007', message: `date "${value}" is not an xs:date (a real day, YYYY-MM-DD)`, at: '.payload.value' }];
       return [];
     }
     case 'spec.add':

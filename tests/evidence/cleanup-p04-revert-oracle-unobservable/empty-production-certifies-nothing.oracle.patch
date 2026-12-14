@@ -1,0 +1,10 @@
+--- a/scripts/lib/revert-oracle-unobservable.mjs
++++ b/scripts/lib/revert-oracle-unobservable.mjs
+@@ -24,6 +24,7 @@
+  *   is owed. An empty production list is `null`: there is nothing to certify.
+  */
+ export function unobservableDiffReason(production, diffOf, contentsOf) {
++  if (production.length === 0) return null;
+   if (production.every((e) => isVersionOnlyManifestDiff(e.path, diffOf(e.path), e.path === RUST_MAJOR_OFFSET_PATH ? contentsOf(e.path) : undefined))) {
+     return 'every production file is a package.json/Cargo.toml/rust-major-offset.json version-only bump ' +
+       '(release PR shape); nothing a test could observe.';

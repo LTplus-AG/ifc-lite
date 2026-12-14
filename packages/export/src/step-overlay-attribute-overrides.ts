@@ -48,7 +48,10 @@ export function applyOverlayEntityOverrides(
 ): string {
   const parsed = splitTopLevelStepArguments(argsText);
   if (parsed === null) {
-    throw new Error('Cannot apply an overlay override to an invalid STEP argument list.');
+    throw Object.assign(
+      new Error('Cannot apply an overlay override to an invalid STEP argument list.'),
+      { code: 'STEP_OVERLAY_INVALID_ARGS' as const },
+    );
   }
   const args = parsed;
   const attrNames = getAttributeNamesAcrossSchemas(entityType);

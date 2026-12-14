@@ -12,7 +12,6 @@
  */
 
 import type { AABB } from '@ifc-lite/spatial';
-import { center } from './math/aabb.js';
 import { clusterBucketPoints } from './grouping-cluster.js';
 import { CLASH_RULE_PRESETS, DISCIPLINES } from './disciplines.js';
 import { qualifiedKey } from './exclude.js';
@@ -341,6 +340,3 @@ export function groupClashes(result: ClashResult, opts: GroupOptions): ClashGrou
 export function isClusterGroupingIneffective(clashes: readonly Clash[], groups: readonly ClashGroup[]): boolean {
   return clashes.length > 1 && groups.length === clashes.length;
 }
-
-/** Re-exported for callers that want the cluster centre of a group's bounds. */
-export { center as groupCenter };

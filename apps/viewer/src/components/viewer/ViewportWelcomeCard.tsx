@@ -3,21 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The action column of the no-model start screen: heading, the three ways to
- * start (open a file, open from cloud, start blank), recent files, the
- * "no model handy?" samples and the privacy footnote. `ViewportWelcome` lays
- * it out next to the layered 3D mark, with the quiet learn/agent/shortcuts
- * line (`WelcomeFooterChips`) under both.
- *
- * One filled action, then everything else in the theme's plain ink and muted
- * ink (#8802 R6): the format list (`WelcomeFormats`) is ordinary text at those
- * two tokens, not a dimmed monospace run, and the agent link left the sample
- * list, where it read as a third sample model.
- *
- * Opening your own model is the primary action. The demo project, which was
- * the first button from #5840 to the redesign, now sits with the other
- * samples: a visitor who arrives with a file should not have to read past a
- * sample to reach it, and one without a file still finds it one line down.
+ * Keep opening a local file first. On a fresh start, put the building sample
+ * beside it. After a successful load, keep samples in the secondary section.
  *
  * Extracted from `ViewportContainer.tsx` (#5119): that file sits on the
  * module-size allowlist at a frozen budget.
@@ -26,15 +13,17 @@
 import { isFeatureEnabled } from '@/lib/features';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { isSurfaceCommandAvailable } from './surface-command-features';
-import { surfaceCommand } from './surface-command-registry';
+import { openFederationSetup, surfaceCommand } from './surface-command-registry';
 import { useEffect, useState } from 'react';
-import { Upload, Cloud, PackagePlus, Building2, GitMerge, ShieldCheck } from 'lucide-react';
+import { Upload, Cloud, PackagePlus, Building2, FolderOpen, GitMerge, ShieldCheck } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { loadDemoProjectVia } from '@/lib/tours/demo-kit';
 import { useViewerStore } from '@/store';
 import type { WebGPUStatus } from '@/hooks/useWebGPU';
+import { useHasLoadedModel } from '@/lib/model-load-history';
 import { getCachedFile, type RecentFileEntry } from '@/lib/recent-files';
 import { WelcomeFormats } from './welcome/WelcomeFormats';
 import { WelcomeRecentFiles } from './welcome/WelcomeRecentFiles';
@@ -52,7 +41,7 @@ const PRIMARY = `${ACTION} bg-primary text-primary-foreground hover:bg-primary/9
 // `ifl-btn--text`), so the row never wraps into a stack of boxes.
 const SECONDARY = `inline-flex h-10 items-center gap-2 px-2 text-sm font-medium whitespace-nowrap text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-foreground ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const MUTED = 'text-muted-foreground';
-const SAMPLE = `group flex min-w-0 items-baseline gap-2 rounded-md py-1.5 text-left ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
+const SAMPLE = `group flex min-w-0 items-baseline gap-2 rounded-md py-1.5 text-left whitespace-normal ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const SAMPLE_TITLE = 'flex items-center gap-1.5 text-sm font-semibold text-foreground group-enabled:group-hover:underline';
 
 export interface ViewportWelcomeCardProps {
@@ -127,34 +116,56 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
   const local = isFeatureEnabled('files.local');
   const samples = isFeatureEnabled('files.samples');
   const sources = isPanelAvailable('sources');
+  const setup = isSurfaceCommandAvailable(surfaceCommand('file:open-federation-setup', 'palette'));
   const blank = isSurfaceCommandAvailable(surfaceCommand('file:new-blank', 'palette'));
+  const returning = useHasLoadedModel(recentFiles.length > 0);
   const hasRecent = local && recentFiles.length > 0;
   const hostOpens = hostOpensModel();
+  const layersDemo = samples && isPanelAvailable('layers');
+  const sampleButton = samples && (
+    <Button
+      variant={returning ? 'ghost' : 'outline'}
+      type="button"
+      onClick={() => { void loadDemo(); }}
+      disabled={actionsDisabled || demoLoading}
+      aria-busy={demoLoading}
+      className={`${returning ? `${SAMPLE} h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto` : `${ACTION} border-border hover:bg-muted disabled:pointer-events-auto`}${demoLoading ? ' [&_svg]:size-3.5' : ''}`}
+    >
+      <span className={SAMPLE_TITLE}>
+        {demoLoading ? <Spinner size="sm" /> : <Building2 className="h-4 w-4" aria-hidden="true" />}
+        <span>{returning
+          ? t('viewportLighting.container.emptyState.loadDemo.button')
+          : t('viewportLighting.container.emptyState.loadDemo.explore')}</span>
+      </span>
+      {returning && <span className={`text-xs ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.demoHint')}</span>}
+    </Button>
+  );
 
   return (
-    <div {...tourAnchor(TOUR_ANCHORS.emptyStateCard)} className="flex w-full max-w-[500px] flex-col">
+    <div {...tourAnchor(TOUR_ANCHORS.emptyStateCard)} className="flex w-full max-w-125 flex-col">
       {/* The start screen's heading is the viewer's one page title: the
           brand's wide lettering, in capitals. */}
-      <h2 className="text-3xl uppercase leading-[1.05] text-foreground [overflow-wrap:anywhere] hyphens-auto font-wide md:text-4xl">
+      <h2 className="text-3xl uppercase text-foreground [overflow-wrap:anywhere] hyphens-auto font-wide md:text-4xl" style={{ lineHeight: 1.05 }}>
         {hostOpens ? t('viewportLighting.container.emptyState.hostOpens.heading') : t('viewportLighting.container.emptyState.heading')}
       </h2>
-      {(local || hostOpens) && <p className={`mt-4 text-base leading-relaxed ${MUTED}`}>
+      {((returning ? hasRecent : samples) || hostOpens) && <p className={`mt-4 text-base leading-relaxed ${MUTED}`}>
         {hostOpens
           ? t('viewportLighting.container.emptyState.hostOpens.lead')
-          : hasRecent
+          : returning
             ? t('viewportLighting.container.emptyState.lead.returning')
             : t('viewportLighting.container.emptyState.lead.firstVisit')}
       </p>}
 
       <div className="mt-7 flex flex-wrap items-center gap-1">
-        {local && <button
+        {local && <Button
+          variant="default"
           type="button"
           onClick={() => {
             trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'open_file' });
             onOpenClick();
           }}
           disabled={actionsDisabled}
-          className={`${PRIMARY} mr-1`}
+          className={`${PRIMARY} mr-1 disabled:pointer-events-auto`}
         >
           <Upload className="h-4 w-4" aria-hidden="true" />
           <span>
@@ -164,22 +175,39 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
                 ? t('viewportLighting.container.emptyState.openButton.open')
                 : t('viewportLighting.container.emptyState.openButton.required')}
           </span>
-        </button>}
-        {sources && <button
+        </Button>}
+        {!returning && sampleButton}
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1 empty:hidden">
+        {sources && <Button
+          variant="link"
           type="button"
           onClick={() => useViewerStore.getState().openPanelInHome('sources')}
           disabled={actionsDisabled}
-          className={SECONDARY}
+          className={`${SECONDARY} disabled:pointer-events-auto`}
         >
           <Cloud className="h-4 w-4" aria-hidden="true" />
           {/* Provider-neutral: this opens the Cloud Sources panel, which
               lists every registered provider. */}
           <span>{t('viewportLighting.container.emptyState.openFromCloud')}</span>
-        </button>}
-        {blank && <button type="button" onClick={onStartBlank} disabled={actionsDisabled} className={SECONDARY}>
+        </Button>}
+        {setup && <Button variant="link"
+          type="button"
+          disabled={actionsDisabled}
+          className={SECONDARY}
+          onClick={() => {
+            trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'open_setup' });
+            openFederationSetup();
+          }}
+        >
+          <FolderOpen className="h-4 w-4" aria-hidden="true" />
+          {t('federationSetupControls.reopenTitle')}
+        </Button>}
+        {blank && <Button variant="link" type="button" onClick={onStartBlank} disabled={actionsDisabled} className={`${SECONDARY} disabled:pointer-events-auto`}>
           <PackagePlus className="h-4 w-4" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.startBlank')}</span>
-        </button>}
+        </Button>}
       </div>
 
       {!webgpu.checking && (local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
@@ -189,25 +217,19 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
 
       {local && <WelcomeRecentFiles files={recentFiles} disabled={actionsDisabled} onOpen={(file) => { void openRecent(file); }} />}
 
-      {samples && <section className="mt-8">
-        <h3 className={`mb-1 text-xs font-medium ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.heading')}</h3>
+      {samples && (returning || layersDemo) && <section className={returning ? 'mt-8' : 'mt-4 hidden md:block'}>
+        {returning && <h3 className={`mb-1 text-xs font-medium ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.heading')}</h3>}
         <div className="flex flex-col">
-          <button type="button" onClick={() => { void loadDemo(); }} disabled={actionsDisabled || demoLoading} className={SAMPLE}>
-            <span className={SAMPLE_TITLE}>
-              {demoLoading ? <Spinner size="sm" /> : <Building2 className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>{t('viewportLighting.container.emptyState.loadDemo.button')}</span>
-            </span>
-            <span className={`text-xs ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.demoHint')}</span>
-          </button>
+          {returning && sampleButton}
           {/* The Layers demo stack (#1717). Desktop only: multi-file .ifcx
               layering is not a phone workflow. */}
-          {isPanelAvailable('layers') && <button type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden md:flex`}>
+          {layersDemo && <Button variant="ghost" type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto md:flex [&_svg]:size-3.5`}>
             <span className={SAMPLE_TITLE}>
               <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('viewportLighting.container.emptyState.layersDemo')}</span>
             </span>
             <span className={`text-xs ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.layersHint')}</span>
-          </button>}
+          </Button>}
         </div>
       </section>}
 
@@ -216,15 +238,16 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
           ViewportWelcomeCard.privacy.test.tsx. Clicking deep-links to the
           About tab, where the WASM / F12-verification detail lives. It is a
           claim about local files, so it goes when a host switched those off. */}
-      {local && <button
+      {local && <Button
+        variant="ghost"
         type="button"
         onClick={() => window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'about' } }))}
         title={t('viewportLighting.container.emptyState.privacyDetailsHint')}
-        className={`group mt-8 flex min-h-6 items-center gap-1.5 self-start text-xs transition-colors hover:text-foreground ${MUTED} ${FOCUS}`}
+        className={`group mt-8 flex h-auto min-h-6 items-center gap-1.5 self-start p-0 text-left text-xs font-normal whitespace-normal transition-colors hover:bg-transparent hover:text-foreground ${MUTED} ${FOCUS} [&_svg]:size-3.5`}
       >
         <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{t('keyboardShortcuts.privacy.banner')}</span>
-      </button>}
+      </Button>}
     </div>
   );
 }

@@ -42,7 +42,7 @@ import type { GeorefContext, GeorefLookupContext } from './step-georeferencing.j
  * cannot express as an `IfcNamedUnit`. `MapUnit` is optional, so it is left
  * absent rather than filled with a unit that is not the one asked for (#3274).
  */
-export function mapUnitUnsupportedWarning(unitName: string): string {
+function mapUnitUnsupportedWarning(unitName: string): string {
   return `Cannot express map unit ${JSON.stringify(unitName)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`;
 }
 

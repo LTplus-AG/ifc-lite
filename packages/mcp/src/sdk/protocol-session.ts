@@ -163,7 +163,7 @@ class IfcProtocolServer extends Server {
           throw err instanceof ProtocolError ? err : new ProtocolError(ProtocolErrorCode.InternalError, message);
         }
         this.onerror?.(new Error(`${method} produced a result the protocol refused: ${message}`));
-        if (method === 'tools/call') return toolError({ code: ToolErrorCode.INTERNAL_ERROR, message }) as unknown as Result;
+        if (method === 'tools/call') return { ...toolError({ code: ToolErrorCode.INTERNAL_ERROR, message }) };
         throw new ProtocolError(ProtocolErrorCode.InternalError, message);
       } finally { if (signal.aborted) abandon(); }
       if (method === 'initialize' && !signal.aborted) {

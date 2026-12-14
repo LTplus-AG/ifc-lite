@@ -42,6 +42,16 @@ export interface LazPerfModule {
   _free(ptr: number): void;
 }
 
+type LazPerfFactory = (moduleOverrides?: Record<string, unknown>) => Promise<LazPerfModule>;
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null;
+}
+
+function isLazPerfFactory(value: unknown): value is LazPerfFactory {
+  return typeof value === 'function';
+}
+
 async function importLazPerf(): Promise<LazPerfModule> {
   // The shipped `laz-perf.js` shim resolves the wasm via emscripten's
   // `locateFile` and tries `fetch("laz-perf.wasm")` relative to the
@@ -63,19 +73,19 @@ async function importLazPerf(): Promise<LazPerfModule> {
   //   • { default: { createLazPerf } }        — Vite default-wrapper
   //   • { default: createLazPerf }            — esModuleInterop on a fn
   //   • module-as-function (legacy UMD)        — `lazPerf` IS the factory
-  const ns = (await import('laz-perf')) as unknown as Record<string, unknown>;
-  type Factory = (moduleOverrides?: Record<string, unknown>) => Promise<LazPerfModule>;
-  const dflt = ns.default as Record<string, unknown> | (() => unknown) | undefined;
+  const ns: unknown = await import('laz-perf');
+  const nsRecord = isObjectLike(ns) ? ns : undefined;
+  const dflt = nsRecord?.default;
   const candidates: Array<unknown> = [
-    ns.createLazPerf,
-    typeof dflt === 'object' && dflt !== null ? (dflt as Record<string, unknown>).createLazPerf : undefined,
+    nsRecord?.createLazPerf,
+    isObjectLike(dflt) ? dflt.createLazPerf : undefined,
     dflt,
     // Some bundlers expose the CJS module as the namespace object itself.
     ns,
   ];
-  const factory = candidates.find((c) => typeof c === 'function') as Factory | undefined;
+  const factory = candidates.find(isLazPerfFactory);
   if (!factory) {
-    const keys = Object.keys(ns as Record<string, unknown>).join(', ');
+    const keys = Object.keys(nsRecord ?? {}).join(', ');
     throw new Error(
       `laz-perf: could not find createLazPerf factory (saw keys: ${keys || '<empty>'})`,
     );

@@ -124,7 +124,7 @@ export class CopcReader {
  * Decompress a node's chunk (`pointCount` records), keeping every
  * `stride`-th record. Wasm allocations are freed on every path.
  */
-export function decompressCopcChunk(
+function decompressCopcChunk(
   mod: LazPerfModule,
   compressed: Uint8Array,
   header: LasHeader,

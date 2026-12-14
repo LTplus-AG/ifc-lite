@@ -21,7 +21,7 @@ import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export'
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 
-export type EffectiveAttributes = { attributes: unknown[] } | { unknown: string };
+type EffectiveAttributes = { attributes: unknown[] } | { unknown: string };
 
 export interface EffectiveEntities {
   /** Ids whose effective class is `type` (UPPERCASE STEP name). */

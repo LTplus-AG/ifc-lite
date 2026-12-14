@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping Math.max(2, parsed.spacingPx) in loadCapStyle lets sub-2px persisted spacing bypass the minimum floor, failing sectionCapPersistence.test.ts (#13379).",
+  "key": "apps/viewer/src/store/slices/sectionCapPersistence.ts",
+  "mutation": "tests/evidence/viewer-store-section-cap-persistence/drop-spacing-clamp.oracle.patch",
+  "test": "apps/viewer/src/store/slices/sectionCapPersistence.test.ts"
+}

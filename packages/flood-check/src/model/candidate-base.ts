@@ -74,7 +74,7 @@ export function groundDoubt(ctx: CandidateContext): string | null {
 export const NO_PLACEMENT = 'no readable IfcLocalPlacement chain';
 
 /** `IsExternal` and the set it was read from (the nearest Common set of the class chain that states a boolean). */
-export function externalOf(reader: ModelReader, entity: DecodedEntity): { value: boolean | null; pset: string | null } {
+function externalOf(reader: ModelReader, entity: DecodedEntity): { value: boolean | null; pset: string | null } {
   for (const pset of commonPsets(entity)) {
     // Several same-named sets may disagree: any `true` keeps the element in the façade (an exclusion needs every set to say false).
     const values = reader.propertyValues(entity.expressId, pset, 'IsExternal').filter((v): v is boolean => typeof v === 'boolean');
@@ -123,7 +123,7 @@ export function base(
   };
 }
 
-export function inScope(ctx: CandidateContext, level: number): boolean {
+function inScope(ctx: CandidateContext, level: number): boolean {
   return level <= ctx.groundLevel + ctx.aboveGroundScope;
 }
 

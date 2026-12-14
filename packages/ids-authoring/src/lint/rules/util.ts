@@ -5,7 +5,7 @@
 /** Shared helpers for catalogue rules: schema lookups and gated fixes. */
 
 import type { IfcEntityInfo } from '@ifc-lite/data';
-import type { IDSConstraint, IDSEntityFacet, IFCVersion } from '@ifc-lite/ids';
+import type { IDSConstraint, IDSPartOfFacet, IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import type { StudioDocument } from '../../document/types.js';
 import { checkOps } from '../../gate/check.js';
 import { inheritanceChain, type VersionTables } from '../../gate/context.js';
@@ -43,7 +43,7 @@ function childrenIndex(t: VersionTables): Map<string, IfcEntityInfo[]> {
 }
 
 /** Every descendant of `name` (not itself), breadth first. Iterative: no recursion over table data. */
-export function descendants(t: VersionTables, name: string): IfcEntityInfo[] {
+function descendants(t: VersionTables, name: string): IfcEntityInfo[] {
   const index = childrenIndex(t);
   const out: IfcEntityInfo[] = [];
   const seen = new Set<string>([name.toUpperCase()]);
@@ -93,13 +93,6 @@ export function applicabilityEntityNames(spec: SpecView): string[] {
   return spec.applicability.flatMap((f) => (f.facet.type === 'entity' ? literals(f.facet.name).map((n) => n.toUpperCase()) : []));
 }
 
-/** The single applicability entity facet, when there is exactly one. */
-export function soleEntityFacet(spec: SpecView): IDSEntityFacet | undefined {
-  const facets = spec.applicability.filter((f) => f.facet.type === 'entity');
-  const only = facets.length === 1 ? facets[0].facet : undefined;
-  return only?.type === 'entity' ? only : undefined;
-}
-
 /** Facets carrying an entity name: entity facets and partOf related entities. */
 export function entityNameSites(spec: SpecView): { view: FacetView; field: 'entity.name' | 'partOf.entity.name'; constraint: IDSConstraint; pdt?: IDSConstraint }[] {
   const out: ReturnType<typeof entityNameSites> = [];
@@ -120,11 +113,12 @@ export function replaceLiteral(c: IDSConstraint, value: string, replacement: rea
   return out;
 }
 
-export function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 /** Up to `n` items, then "…and k more". */
 export function listSome(items: readonly string[], n = 5): string {
   return items.length <= n ? items.join(', ') : `${items.slice(0, n).join(', ')} and ${items.length - n} more`;
+}
+
+/** The relation a partOf names; none for an any-relation facet, whose `relation` is only the parser's default. */
+export function namedRelation(f: IDSPartOfFacet): PartOfRelation | undefined {
+  return f.anyRelation ? undefined : f.relation;
 }

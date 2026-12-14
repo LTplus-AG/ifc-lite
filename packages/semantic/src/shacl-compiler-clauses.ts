@@ -18,7 +18,7 @@ import {
 } from './shacl-compiler-ir.js';
 import type { CompiledShaclCheck } from './shacl-compiler.js';
 
-export const VALUE_RANGE_OPS: ReadonlyArray<[string, string, string]> = [
+const VALUE_RANGE_OPS: ReadonlyArray<[string, string, string]> = [
   ['minExclusive', '>', 'MinExclusiveConstraintComponent'],
   ['minInclusive', '>=', 'MinInclusiveConstraintComponent'],
   ['maxExclusive', '<', 'MaxExclusiveConstraintComponent'],
@@ -103,7 +103,7 @@ function sameTermMembershipExpr(v: string, items: string[], negated: boolean): s
   return negated ? `!${disj}` : disj;
 }
 
-export function negatedNodeKindExpr(v: string, kindIri: string): string {
+function negatedNodeKindExpr(v: string, kindIri: string): string {
   switch (kindIri) {
     case SH + 'IRI': return `!isIRI(${v})`;
     case SH + 'Literal': return `!isLiteral(${v})`;

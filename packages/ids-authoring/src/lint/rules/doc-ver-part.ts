@@ -5,17 +5,14 @@
 /** Document, version and partOf rules: IDSL-DOC-001, IDSL-VER-001, IDSL-PART-001. */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { IFC2X3_MAPPED_ALIASES } from '@ifc-lite/ids';
+import { IFC2X3_MAPPED_ALIASES, isValidXsdDateTimeLiteral } from '@ifc-lite/ids';
 import { inheritanceChain, type VersionTables } from '../../gate/context.js';
 import { isReservedPsetName } from '../../gate/grounding-pset.js';
+import { AUTHOR } from '../../gate/structural.js';
 import { quickFix, type OpBody } from '../fix.js';
 import type { DocumentRule, Finding, SpecRule, SpecView } from '../types.js';
 import { allFacets, at, where } from '../walk.js';
-import { applicabilityEntityNames, entityNameSites, gated, isSubtypeOf, literals, single, tables } from './util.js';
-
-// IDS 1.0 XSD: author is `[^@]+@[^\.]+\..+`, date is xs:date.
-const AUTHOR = /^[^@]+@[^.]+\..+$/;
-const XS_DATE = /^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(Z|[+-]\d{2}:\d{2})?$/;
+import { applicabilityEntityNames, entityNameSites, gated, isSubtypeOf, literals, namedRelation, single, tables } from './util.js';
 
 /** An unambiguous date in another notation, as xs:date. */
 export function toXsDate(raw: string): string | undefined {
@@ -48,10 +45,10 @@ export const DOC_001: DocumentRule = {
       const fix = quickFix('Remove the author', this.code, node, 'author', [{ kind: 'doc.setInfo', payload: { field: 'author', value: null } }]);
       out.push({ nodeId: node, message: `author "${info.author}" is not an e-mail address`, fixes: gated(doc, ctx, [fix]) });
     }
-    if (info.date !== undefined && !XS_DATE.test(info.date)) {
+    if (info.date !== undefined && !isValidXsdDateTimeLiteral(info.date, 'xs:date')) {
       const fixed = toXsDate(info.date);
       const fix = fixed ? quickFix(`Use ${fixed}`, this.code, node, 'date', [{ kind: 'doc.setInfo', payload: { field: 'date', value: fixed } }]) : undefined;
-      out.push({ nodeId: node, message: `date "${info.date}" is not an xs:date (YYYY-MM-DD)`, fixes: gated(doc, ctx, [fix]) });
+      out.push({ nodeId: node, message: `date "${info.date}" is not an xs:date (a real day, YYYY-MM-DD)`, fixes: gated(doc, ctx, [fix]) });
     }
     return out;
   },
@@ -141,15 +138,17 @@ export const PART_001: SpecRule = {
     for (const view of allFacets(spec)) {
       const f = view.facet;
       if (f.type !== 'partOf' || !f.entity) continue;
+      const relation = namedRelation(f);
+      if (!relation) continue;
       const whole = single(f.entity.name);
       if (!whole) continue;
       const wholeSpatial = spec.versions.every((v) => isSubtypeOf(tables(ctx, v), whole, SPATIAL));
       let suggestion: PartOfRelation | undefined;
-      if ((f.relation === 'IfcRelAggregates' || f.relation === 'IfcRelNests') && wholeSpatial && allAre(spec, ctx, 'IfcElement')) suggestion = 'IfcRelContainedInSpatialStructure';
-      if (f.relation === 'IfcRelContainedInSpatialStructure' && allAre(spec, ctx, SPATIAL)) suggestion = 'IfcRelAggregates';
+      if ((relation === 'IfcRelAggregates' || relation === 'IfcRelNests') && wholeSpatial && allAre(spec, ctx, 'IfcElement')) suggestion = 'IfcRelContainedInSpatialStructure';
+      if (relation === 'IfcRelContainedInSpatialStructure' && allAre(spec, ctx, SPATIAL)) suggestion = 'IfcRelAggregates';
       if (!suggestion) continue;
       const body: OpBody = { kind: 'facet.setRelation', payload: { facetId: view.facetId, relation: suggestion } };
-      out.push({ nodeId: view.facetId, message: `${where(view)}: ${f.relation} is unusual here; ${suggestion} is the usual relation`, fixes: gated(doc, ctx, [quickFix(`Use ${suggestion}`, this.code, view.facetId, suggestion, [body])]) });
+      out.push({ nodeId: view.facetId, message: `${where(view)}: ${relation} is unusual here; ${suggestion} is the usual relation`, fixes: gated(doc, ctx, [quickFix(`Use ${suggestion}`, this.code, view.facetId, suggestion, [body])]) });
     }
     return out;
   },

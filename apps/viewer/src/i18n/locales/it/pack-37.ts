@@ -69,6 +69,8 @@ export const pack37It = {
   'ribbon.view.cameraGroup': 'Telecamera',
   'ribbon.view.viewGroup': 'Vista',
   'ribbon.view.contextGroup': 'Contesto',
+  'ribbon.view.ifcrender': 'IFCRender',
+  'ribbon.view.ifcrenderTooltip': 'Crea una vista architettonica con Google Gemini',
   'ribbon.view.render': 'Render',
   'ribbon.view.renderTooltip': 'Render path tracing della vista corrente: illuminazione globale, ombre solari morbide e riflessi, con il sole dell’illuminazione. Si aggiorna dal vivo durante la navigazione. Premi di nuovo per fermarlo.',
   'ribbon.view.renderFailed': 'Modalità render non riuscita: {reason}',

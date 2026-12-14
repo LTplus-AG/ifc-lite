@@ -99,6 +99,7 @@ export { parseIDS, IDSParseError, type ParseIDSOptions } from './parser/xml-pars
 // The one IDS 1.0 writer (ADR-005): `@ifc-lite/rules`' `ruleSetToIds` and the
 // viewer's reviewed IDS drafts serialise through it.
 export { writeIdsXml, type IdsXmlFormat, type IdsXmlWriteOptions } from './writer/index.js';
+export { notXmlChar } from './writer/xml-lines.js';
 
 // ============================================================================
 // IDS 1.1 PREVIEW (IDS-124, ADR-011) — unstable, opt-in, follows upstream
@@ -182,6 +183,9 @@ export {
 // The one XSD-regex -> JS-regex translator, shared with `@ifc-lite/rules`'
 // IDS import (#5225) so an imported pattern means what the checker reads.
 export { translateXsdRegex, type TranslateResult } from './constraints/xsd-regex.js';
+export { isValidXsdDateTimeLiteral } from './constraints/xsd-datetime.js';
+export { isValidLexicalForXsType } from './constraints/xsd-lexical.js';
+export { ifcMeasureToXsdTypes } from './constraints/xsd-cast.js';
 
 // Matching and non-matching example strings for an XSD pattern, verified
 // against `matchConstraint` (pattern explanations, synthetic test fixtures).
@@ -201,6 +205,7 @@ export { IFC2X3_MAPPED_ALIASES } from './facets/ifc2x3-type-mapping.js';
 // ============================================================================
 
 export { auditIDSDocument, auditIDSStructure } from './audit/index.js';
+export { auditRequirementCardinality } from './audit/coherence/cardinality.js';
 export type {
   IDSAuditCode,
   IDSAuditIssue,

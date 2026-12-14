@@ -69,13 +69,13 @@ export async function runPhasesSliced(length: number, phases: readonly Phase[], 
     }
 }
 
-export function checkMask(values: Float32Array, valid: ArrayLike<number> | undefined): void {
+function checkMask(values: Float32Array, valid: ArrayLike<number> | undefined): void {
     if (valid && valid.length !== values.length) {
         throw new RangeError(`deviation statistics: mask length ${valid.length} != values length ${values.length}`);
     }
 }
 
-export function checkTolerance(tolerance: number): void {
+function checkTolerance(tolerance: number): void {
     if (!(tolerance >= 0) || !Number.isFinite(tolerance)) {
         throw new RangeError(`deviation statistics: tolerance must be a finite value ≥ 0, got ${tolerance}`);
     }
@@ -173,12 +173,12 @@ class CompensatedSum {
 }
 
 /** Nearest-rank index (0-based) of the `percent`-th percentile of n values. */
-export function nearestRank(percent: number, n: number): number {
+function nearestRank(percent: number, n: number): number {
     return Math.min(n - 1, Math.max(0, Math.ceil((percent * n) / 100) - 1));
 }
 
 /** Percentiles of |d| reported, in percent. */
-export const PERCENTILES = [50, 95, 99] as const;
+const PERCENTILES = [50, 95, 99] as const;
 
 export interface MomentOptions {
     valid?: ArrayLike<number>;

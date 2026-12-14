@@ -48,7 +48,7 @@ export function isTileUploadComplete(
   return true;
 }
 
-export function ensureTileUniformBuffer(
+function ensureTileUniformBuffer(
   device: GPUDevice,
   state: UniformRingState,
   count: number,
@@ -73,7 +73,7 @@ export function ensureTileUniformBuffer(
   return state.buf;
 }
 
-export function getOrCreateTileFlatBg(
+function getOrCreateTileFlatBg(
   device: GPUDevice,
   tile: ResidentUnboundedTile,
   uBuf: GPUBuffer,
@@ -146,7 +146,7 @@ export function hasTransparentTileInRange(
   return false;
 }
 
-export function recordUnboundedPassDraws(
+function recordUnboundedPassDraws(
   pass: GPURenderPassEncoder,
   pipes: UnboundedPipelines,
   drawableTiles: readonly Array<{ tile: ResidentUnboundedTile; slot: number }>[number][],

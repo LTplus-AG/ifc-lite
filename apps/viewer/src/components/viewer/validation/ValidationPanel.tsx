@@ -217,7 +217,6 @@ export function ValidationPanel({ onClose }: ValidationPanelProps) {
               </div>
             </>}
             results={results}
-            runValidation={async () => null}
             onEntityClick={(modelId, expressId) => results.focusEntity(modelId, expressId)}
           />
         </div>

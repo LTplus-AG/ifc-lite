@@ -97,7 +97,7 @@ function decode(chunks: Uint8Array[]): string {
  * KiB). A body that is not a JSON error document has no codes; `detail`
  * then says why, so the caller's message still explains what came back.
  */
-export async function readRegistryErrors(response: Response): Promise<{ codes: string[]; detail?: string }> {
+async function readRegistryErrors(response: Response): Promise<{ codes: string[]; detail?: string }> {
   const { text, truncated } = await readPrefix(response, MAX_ERROR_BODY_BYTES);
   if (text.trim() === '') return { codes: [] };
   if (truncated) return { codes: [], detail: 'error body larger than 64 KiB, not parsed' };

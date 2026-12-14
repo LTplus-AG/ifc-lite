@@ -7,6 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
+
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
@@ -214,12 +216,13 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 /// `getTypeOwnedHasPropertySetIds`: the numeric members of slot 5, or a
 /// created type object's authored (and positionally overridden) slot 5.
 pub(crate) fn type_owned_ids(pass: &Pass<'_, '_>, entity: u32) -> Vec<u32> {
+    let has_psets = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
     if let Some(created) = pass.overlay.created(entity) {
-        let authored = created.attributes.get(5).cloned().unwrap_or(serde_json::Value::Null);
-        return authored_refs(&pass.overlay_slot(entity, 5, authored));
+        let authored = created.attributes.get(has_psets).cloned().unwrap_or(serde_json::Value::Null);
+        return authored_refs(&pass.overlay_slot(entity, has_psets, authored));
     }
     let Some((_, attrs)) = pass.src.entity(entity) else { return Vec::new() };
-    match attrs.get(5) {
+    match attrs.get(has_psets) {
         Some(JsVal::Arr(items)) => items.iter().filter_map(|v| v.as_num().map(|n| n as u32)).collect(),
         _ => Vec::new(),
     }

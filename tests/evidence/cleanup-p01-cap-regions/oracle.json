@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Keeping only depth-zero outer rings leaves both tubes inside the larger bore uncapped (#13373, #13391).",
+  "key": "rust/geometry/src/processors/boolean/halfspace_cap/regions.rs",
+  "mutation": "tests/evidence/cleanup-p01-cap-regions/nested-region.oracle.patch",
+  "test": "rust/geometry/src/processors/boolean/halfspace_cap_tests.rs"
+}

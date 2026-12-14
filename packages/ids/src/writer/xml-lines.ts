@@ -4,18 +4,22 @@
 
 /** XML escaping and the indented line buffer behind `writeIdsXml`. */
 
-/** Characters XML 1.0 cannot carry, even as character references. */
+/** Characters XML 1.0 cannot carry, even as character references; a lone surrogate has no UTF-8 form. */
+// With `u`, a surrogate pair is one code point, so the surrogate range matches only a lone half.
 // Matching control characters is the point: they are refused, not allowed through.
 // eslint-disable-next-line no-control-regex
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
+const NOT_XML_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u;
+
+/** The first character of `text` XML 1.0 cannot carry, as `U+0000`. */
+export function notXmlChar(text: string): string | undefined {
+  const bad = NOT_XML_CHAR.exec(text);
+  return bad ? `U+${bad[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : undefined;
+}
 
 /** `field` names the element or attribute, so a refusal says what to fix. */
 export function escapeXml(text: string, field: string): string {
-  const bad = NOT_XML.exec(text);
-  if (bad) {
-    const code = bad[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-    throw new Error(`writeIdsXml: ${field} contains control character U+${code}, which XML 1.0 cannot carry`);
-  }
+  const bad = notXmlChar(text);
+  if (bad) throw new Error(`writeIdsXml: ${field} contains control character ${bad}, which XML 1.0 cannot carry`);
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

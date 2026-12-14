@@ -13,7 +13,7 @@
  */
 
 import type { IDSBoundsConstraint, IDSConstraint, IDSEnumerationConstraint } from '@ifc-lite/ids';
-import { translateXsdRegex } from '@ifc-lite/ids';
+import { isValidLexicalForXsType, isValidXsdDateTimeLiteral, translateXsdRegex } from '@ifc-lite/ids';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 import type { GateCode } from './types.js';
 
@@ -22,13 +22,16 @@ export interface ValueProblem {
   message: string;
 }
 
-const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
+export const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
 const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
-const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]?INF|NaN)$/;
+// Infinity as the IDS audit reads xs:double (upstream XmlRegex): `+INF` or `-INF`, not a bare `INF`.
+export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
 const XSD_INTEGER = /^[+-]?\d+$/;
 
+/** The audit's check, then the gate's own regex: under xs:decimal it also refuses an exponent (`1e5`) and `+INF`, `-INF` and `NaN`. */
 function numericLiteralOk(base: string, value: string): boolean {
   const v = value.trim();
+  if (!isValidLexicalForXsType(v, base)) return false;
   if (base === 'xs:integer') return XSD_INTEGER.test(v);
   if (base === 'xs:decimal') return XSD_DECIMAL.test(v);
   return XSD_DOUBLE.test(v);
@@ -39,20 +42,22 @@ function literalOk(base: string | undefined, value: string): boolean {
   if (!base) return true;
   if (NUMERIC_BASES.has(base)) return numericLiteralOk(base, value);
   if (base === 'xs:boolean') return ['true', 'false', '1', '0'].includes(value.trim());
+  // A temporal literal must be on the calendar (`0000-01-01` is not), as the ids audit and libxml2 require.
+  if (base === 'xs:date' || base === 'xs:dateTime' || base === 'xs:time') return isValidXsdDateTimeLiteral(value.trim(), base);
   return true;
 }
 
 /**
  * Bases a restriction may be moved onto: the numeric ones, which `literalOk`
- * checks, and `xs:string`, under which every literal holds. Under temporal
- * and URI bases `literalOk` accepts anything, so it cannot vouch for the
- * move, and XSD allows no enumeration on `xs:boolean`.
+ * checks, and `xs:string`, under which every literal holds. A temporal move
+ * would rewrite literals into another calendar form, URI bases `literalOk`
+ * does not check, and XSD allows no enumeration on `xs:boolean`.
  */
 const REBASE_TARGETS = new Set([...NUMERIC_BASES, 'xs:string']);
 /** XSD allows totalDigits and fractionDigits on these only (decimal and its derivations). */
 const DIGITS_BASES = new Set(['xs:decimal', 'xs:integer']);
 
-export function checkPattern(pattern: string): ValueProblem[] {
+function checkPattern(pattern: string): ValueProblem[] {
   if (pattern === '') return [{ code: 'GATE-VAL-003', message: 'pattern is empty' }];
   try {
     assertGuardedRegexPattern(pattern);

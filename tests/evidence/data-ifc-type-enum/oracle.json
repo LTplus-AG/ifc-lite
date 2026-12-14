@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip .toUpperCase() in ifc-type-enum.ts IfcTypeEnumFromString so PascalCase class lookups return Unknown and fail type-enum-ancestry.test.ts (#13382).",
+  "key": "packages/data/src/ifc-type-enum.ts",
+  "mutation": "tests/evidence/data-ifc-type-enum/case-sensitive-type-lookup.oracle.patch",
+  "test": "packages/data/src/type-enum-ancestry.test.ts"
+}

@@ -37,6 +37,9 @@ fn row_bytes(layer: &ResolvedLayer) -> usize {
     std::mem::size_of::<MaterialAssociation>()
         + layer.kind.len()
         + layer.material_name.len()
+        + layer.profile_position.map_or(0, str::len)
+        + text(&layer.profile_name)
+        + text(&layer.profile_type)
         + text(&layer.set_name)
         + text(&layer.member_name)
         + text(&layer.material_category)
@@ -111,6 +114,10 @@ fn association_rows(
             kind: layer.kind.to_string(),
             set_name: layer.set_name.clone(),
             layer_index: layer.layer_index,
+            profile_position: layer.profile_position.map(str::to_owned),
+            profile_id: layer.profile_id,
+            profile_name: layer.profile_name.clone(),
+            profile_type: layer.profile_type.clone(),
             material_name: layer.material_name.clone(),
             material_name_present: layer.material_name_present,
             material_id: layer.material_id,

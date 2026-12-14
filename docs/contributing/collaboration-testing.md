@@ -67,17 +67,8 @@ pnpm test --filter=@ifc-lite/collab --filter=@ifc-lite/collab-server
 
 ## 2. Run the perf benchmarks
 
-Asserts the §15 budget on your machine.
-
-```sh
-pnpm test --filter=@ifc-lite/collab -- test/perf-benchmark.test.ts
-```
-
-For the heavy 100k-entity state-vector benchmark:
-
-```sh
-COLLAB_BENCH_HEAVY=1 pnpm test --filter=@ifc-lite/collab --env-mode=loose -- test/perf-benchmark.test.ts
-```
+The test that asserted the §15 budget, `packages/collab/test/perf-benchmark.test.ts`,
+was removed in #12921. Nothing runs the benchmark now.
 
 ---
 
@@ -237,8 +228,7 @@ file's unqualified path and dangles on a recipient. STEP seeds are unaffected.
 
 The same journey is automated, in real Chrome against a disposable signed
 relay and a private `vite preview` of this checkout's build, both started by
-the spec (`tests/e2e/collab/relay.ts`, `preview.ts` — the harness shared with
-the #4446 relay acceptance):
+the spec (`tests/e2e/collab/relay.ts`, `preview.ts`):
 
 ```sh
 pnpm fixtures                                        # AC20-FZK-Haus.ifc
@@ -266,42 +256,22 @@ to a directory. The project is opt-in (CI's
 required lanes select `viewer-e2e-ci` by name).
 
 Headless equivalents, all in `apps/viewer/src/lib/collab/` (run them with
-`TEST_PATTERN='room-reconstruct|room-two-copies|owner-seed' pnpm test --filter=@ifc-lite/viewer --env-mode=loose`):
-`room-reconstruct.test.ts` runs the owner → recipient → rejoin sequence on a synthetic two-entity model,
-`room-two-copies.ac20.test.ts` beside it on the real fixture (skipped until
-`pnpm fixtures` has run), and `owner-seed.frames.test.ts` pins the seed to a
+`TEST_PATTERN='room-reconstruct|owner-seed' pnpm test --filter=@ifc-lite/viewer --env-mode=loose`):
+`room-reconstruct.test.ts` runs the owner → recipient → rejoin sequence on a
+synthetic two-entity model, and `owner-seed.frames.test.ts` pins the seed to a
 handful of doc updates — the relay's per-connection write budget dropped a
 per-entity burst and lost the second copy's geometry before that.
 
-### Relay acceptance for the share invite (#4446)
+### The share invite waits for the relay (#4446)
 
 The invite must not appear before the room — on the relay — holds the model.
-`pnpm test:e2e:collab` runs `tests/e2e/collab-share-seed.e2e.spec.ts`
-(Playwright project `viewer-collab-e2e`, opt-in, not in CI's default lanes):
 
-```sh
-pnpm fixtures                                  # AC20-FZK-Haus.ifc
-pnpm turbo build --filter=@ifc-lite/viewer     # the ordinary viewer build — no VITE_COLLAB_* needed
-pnpm --filter @ifc-lite/collab-server build
-pnpm test:e2e:collab
-```
-
-The spec spawns its own signed relay (random `COLLAB_TOKEN_SECRET`, temp data
-dir) and its own `vite preview` of `apps/viewer/dist`, both on ephemeral
-ports (the config's shared `:3000` webServer is not started when this is the
-only project selected — it would test whichever checkout holds that port), and
-enables collab per browser context through the `localStorage`
-overrides (`ifc-lite:collab:enabled`, `ifc-lite:collab:server-url`). It
-builds a textured AC20 IFCZIP on the fly (`tests/e2e/collab/textured-ac20.ts`,
-one wall re-bodied as a textured `IfcTriangulatedFaceSet`), shares it, closes
-the owner the instant Copy is enabled, and checks a fresh guest, a rejoin and
-the guest's export against the owner's room counts and the textured wall's
-byte-exact pixels/UVs. Two controls show the gate at work: slowed blob uploads
-(Copy withheld, "Leave (abandons upload)", an abandoned room has no geometry)
-and the owner's websocket frames held back (Copy withheld in `confirming`
-until the relay's state vector covers the owner's). The spec skips, with a
-pointer, when the fixture, the wasm runtime, the viewer build or the relay
-build is missing.
+The gate, `confirmRelayHoldsState`, is tested headlessly in
+`apps/viewer/src/lib/collab/relay-confirm.test.ts`: it probes until the
+relay's state vector covers the owner's, backs off between probes, caps the
+wait and stops when the join is abandoned. The browser spec that drove the
+whole journey, `tests/e2e/collab-share-seed.e2e.spec.ts`, was removed in
+#12921; nothing replaces it.
 
 ### The 3D variant
 

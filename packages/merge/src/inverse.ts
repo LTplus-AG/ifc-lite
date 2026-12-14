@@ -19,7 +19,7 @@ import {
   extractStackState,
   snapshotOf,
 } from './component-state.js';
-import { opsForComponentChange } from './three-way.js';
+import { opsForComponentChange } from './component-ops.js';
 import { opsToNodes } from './merge-layer.js';
 
 /** Ops that transform `after` back into `before` (state-based, per component). */

@@ -79,6 +79,7 @@ export function FederationSetupControls({
   const modelFilesInputRef = useRef<HTMLInputElement>(null);
   const [pendingSetup, setPendingSetup] = useState<FederationSetupFile | null>(null);
   const [matches, setMatches] = useState<FederationSetupSlotMatch[] | null>(null);
+  const [matching, setMatching] = useState(false);
   const [applying, setApplying] = useState(false);
   // Each read answers for the pick that started it. A newer setup pick
   // supersedes a setup read still in flight. Once the new setup is accepted, a
@@ -126,12 +127,13 @@ export function FederationSetupControls({
         return;
       }
       matchPick.current++;
+      setMatching(false);
       setMatches(null);
       setPendingSetup(result.setup);
-      toast.info(
-        t('federationSetupControls.pickSources', { count: result.setup.slots.length }),
-      );
-      modelFilesInputRef.current?.click();
+      // A file read can outlive user activation. Keep the requested sources
+      // visible and let a fresh click open the picker, including after Cancel.
+    }).catch(() => {
+      if (pick === setupPick.current) toast.error(t('federationSetupControls.readFailed'));
     });
   }, [t]);
 
@@ -155,12 +157,20 @@ export function FederationSetupControls({
     e.target.value = '';
     if (!pendingSetup || files.length === 0) return;
     const pick = ++matchPick.current;
+    setMatching(true);
+    setMatches(null);
     void matchFederationSetup(pendingSetup, files).then((found) => {
       if (pick === matchPick.current) setMatches(found);
+    }).catch(() => {
+      if (pick === matchPick.current) toast.error(t('federationSetupControls.readFailed'));
+    }).finally(() => {
+      if (pick === matchPick.current) setMatching(false);
     });
-  }, [pendingSetup, matchFederationSetup]);
+  }, [pendingSetup, matchFederationSetup, t]);
 
   const closeReview = useCallback(() => {
+    matchPick.current++;
+    setMatching(false);
     setMatches(null);
     setPendingSetup(null);
   }, []);
@@ -170,9 +180,6 @@ export function FederationSetupControls({
     setApplying(true);
     const pick = matchPick.current;
     void applyFederationSetup(pendingSetup, matches).then((result) => {
-      setApplying(false);
-      // A setup accepted while this one was restoring is not this review's to close.
-      if (pick === matchPick.current) closeReview();
       // #8566: a found file can be refused by the canonical loader. Preserve
       // its reason even when no slot succeeds; missing sources are separate.
       const parts: string[] = [t('federationSetupControls.result.restored', {
@@ -188,6 +195,13 @@ export function FederationSetupControls({
       const message = parts.join(' — ');
       if (result.outcome === 'restored' && !result.anchorMissing) toast.success(message);
       else toast.error(message);
+    }).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      toast.error(t('federationSetupControls.restoreFailed', { reason }));
+    }).finally(() => {
+      setApplying(false);
+      // A setup accepted while this one was restoring is not this review's to close.
+      if (pick === matchPick.current) closeReview();
     });
   }, [matches, pendingSetup, applyFederationSetup, closeReview, t]);
 
@@ -208,15 +222,19 @@ export function FederationSetupControls({
         className="hidden"
         onChange={handleModelFilesSelected}
       /></>}
-      <Dialog open={matches !== null} onOpenChange={(open) => { if (!open) closeReview(); }}>
+      <Dialog open={pendingSetup !== null} onOpenChange={(open) => { if (!open && !applying) closeReview(); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('federationSetupControls.reopenTitle')}</DialogTitle>
             <DialogDescription>
-              {t('federationSetupControls.reopenDescription')}
+              {matches ? t('federationSetupControls.reopenDescription')
+                : t('federationSetupControls.pickSources', { count: pendingSetup?.slots.length ?? 0 })}
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-80 overflow-y-auto space-y-1">
+            {!matches && pendingSetup?.slots.map((slot, index) => (
+              <div key={index} className="break-all rounded border border-border px-2 py-1.5 text-sm">{slot.name}</div>
+            ))}
             {matches?.map((match) => {
               const badge = confidenceBadge(match);
               const Icon = badge.icon;
@@ -238,11 +256,18 @@ export function FederationSetupControls({
           <DialogFooter>
             <Button variant="outline" onClick={closeReview} disabled={applying}>{t('common.cancel')}</Button>
             <Button
+              variant={matches ? 'outline' : 'default'}
+              disabled={applying || matching}
+              onClick={() => modelFilesInputRef.current?.click()}
+            >
+              {matching ? t('common.loading') : t('federationSetupControls.chooseSources')}
+            </Button>
+            {matches && <Button
               onClick={handleApply}
               disabled={applying || !matches?.some((m) => m.file !== null)}
             >
               {applying ? t('federationSetupControls.restoringButton') : t('federationSetupControls.restoreButton')}
-            </Button>
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

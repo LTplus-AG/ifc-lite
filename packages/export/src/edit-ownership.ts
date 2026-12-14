@@ -2,11 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
+import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
+import { retypeArgTokens } from './retype.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
 /** The parsed source/index are immutable. Build their reverse references once
  * per loaded model; slot edits and indexed created-reference candidates are read per edit. */
@@ -43,8 +47,8 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
  * Build one lookup per synchronous planning request. A null view reads the source inverse only.
  */
 export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView | null): (id: number) => readonly number[] {
-  const baseline = sourceInverse(store);
-  if (!view) return (id) => [...(baseline.get(id) ?? [])];
+  if (!view) return (id) => [...(sourceInverse(store).get(id) ?? [])];
+  let baseline: Map<number, number[]> | undefined;
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;
@@ -52,9 +56,13 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
   return (id) => {
     const found = cached.get(id);
     if (found) return found;
-    const parents: number[] = [], original = new Set(baseline.get(id));
+    // Newly allocated ids can only be referenced by creations or slot edits.
+    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store)).get(id);
+    const parents: number[] = [], original = new Set(sourceParents);
+    const overrideCandidates = view.getAttributeOverrideReferenceCandidates?.(id);
+    const overrideSet = overrideCandidates ? new Set(overrideCandidates) : undefined;
     const candidates = new Set([
-      ...original, ...(view.getAttributeOverrideReferenceCandidates?.(id)
+      ...original, ...(overrideCandidates
         ?? (legacyEdited ??= view.getEffectiveChanges().map(change => change.entityId))),
       ...Array.from(view.getNewEntitiesReferencing?.(id)
         ?? (legacyCreated ??= view.readNewEntities?.() ?? view.getNewEntities()), entity => entity.expressId),
@@ -64,7 +72,16 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     // rejection, quoted SELECT/string values and deferred source atoms).
     for (const expressId of candidates) {
       if (expressId === id || view.isDeleted(expressId)) continue;
-      const created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
+      let created: ReturnType<typeof effectiveCreatedRecord>;
+      try {
+        created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
+      } catch {
+        // swallow-ok: an unwritable created record cannot be scanned; inspect authored attributes and overrides directly
+        if (fallbackCreatedReferences(view, expressId, id, store.schemaVersion, overrideSet?.has(expressId) ?? false, encoder)) {
+          parents.push(expressId);
+        }
+        continue;
+      }
       let text: string;
       if (created) text = created.text;
       else {
@@ -83,6 +100,117 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     cached.set(id, parents);
     return parents;
   };
+}
+
+function fallbackCreatedReferences(
+  view: MutablePropertyView,
+  expressId: number,
+  id: number,
+  schemaVersion: string | undefined,
+  fromOverrideIndex: boolean,
+  encoder: TextEncoder,
+): boolean {
+  const row = view.readNewEntity?.(expressId) ?? view.getNewEntity(expressId);
+  if (!row) return fromOverrideIndex;
+  const hasPositional = typeof view.getPositionalMutationsForEntity === 'function';
+  const hasNamed = typeof view.getAttributeMutationsForEntity === 'function';
+  const positional = hasPositional ? view.getPositionalMutationsForEntity(expressId) : null;
+  const named = hasNamed ? view.getAttributeMutationsForEntity(expressId) : null;
+  const undecided = !hasPositional || !hasNamed;
+  const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
+  const retype = view.getEntityTypeMutation?.(expressId) ?? null;
+  const effectiveType = retype?.newType ?? row.type;
+  const realSlots = getRealTypedSlots(effectiveType, schema);
+  const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
+  const coveredSlots = new Set<number>();
+  let failedTokens: Map<string, unknown> | undefined;
+  const rawTokens = row.attributes.map((value, i) => {
+    try {
+      return serializeAttributeSlot(row.type, i, value, schema);
+    } catch {
+      // swallow-ok: an unwritable authored slot carries no usable current token; keep its raw value for ref fallback
+      const marker = `\0failed:${i}`;
+      (failedTokens ??= new Map()).set(marker, value);
+      return marker;
+    }
+  });
+  const tokens = retype
+    ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
+    : rawTokens;
+  const needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length))
+    || (positional ? [...positional.keys()].some(index => index >= tokens.length && index < attrNames.length) : false);
+  const effectiveLength = needsPad ? Math.max(tokens.length, attrNames.length) : tokens.length;
+  const authoredToken = (targetIndex: number): string => {
+    const token = tokens[targetIndex];
+    return token === undefined || failedTokens?.has(token) ? '$' : token;
+  };
+  const tokenMentionsId = (token: string): boolean => {
+    const bytes = encoder.encode(token);
+    return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
+  };
+  // An override that cannot serialize conservatively counts as referencing id when its raw value mentions id.
+  const mentionsId = (
+    index: number,
+    serialize: () => string | null,
+    value: unknown,
+  ): boolean => {
+    try {
+      const token = serialize();
+      if (token === null) return false;
+      coveredSlots.add(index);
+      return tokenMentionsId(token);
+    } catch {
+      // swallow-ok: an unwritable override conservatively counts as referencing id when its raw value mentions id
+      return rawValueMentionsId(value, id);
+    }
+  };
+  if (positional) {
+    for (const [index, value] of positional) {
+      if (index < 0 || index >= effectiveLength) continue;
+      if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
+    }
+  }
+  if (named && attrNames.length > 0) {
+    for (const { name, value } of named) {
+      const index = attrNames.indexOf(name);
+      if (index < 0 || coveredSlots.has(index)) continue;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
+    }
+  }
+  // Scan the exporter-ordered authored tokens for slots no override decided.
+  for (let i = 0; i < tokens.length; i++) {
+    if (coveredSlots.has(i)) continue;
+    const token = tokens[i];
+    const failed = failedTokens?.get(token);
+    if (failed !== undefined) {
+      if (rawValueMentionsId(failed, id)) return true;
+      continue;
+    }
+    if (tokenMentionsId(token)) return true;
+  }
+  return undecided && fromOverrideIndex;
+}
+
+/** Looser than authoredEntityRefs: also finds `#id` in raw token strings, arrays and object values. */
+function rawValueMentionsId(value: unknown, id: number): boolean {
+  const visited = new Set<object>();
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (typeof current === 'string') {
+      for (const match of current.matchAll(/#([0-9]+)/g)) {
+        if (Number(match[1]) === id) return true;
+      }
+    } else if (current && typeof current === 'object' && !visited.has(current)) {
+      visited.add(current);
+      if (Array.isArray(current)) {
+        for (const child of current) pending.push(child);
+      } else {
+        for (const child of Object.values(current)) pending.push(child);
+      }
+    }
+  }
+  return false;
 }
 
 /** In-place writes may only affect the requested products. A shared geometry

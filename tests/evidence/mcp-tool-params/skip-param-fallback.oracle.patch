@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/mcp/tool-params.ts
++++ b/apps/viewer/src/components/mcp/tool-params.ts
+@@ -228,7 +228,7 @@
+ export function paramsFor(tool: CatalogTool): ParamRow[] {
+   const schema = tool.inputSchema as { properties?: Record<string, { type?: string; description?: string; enum?: string[] }>; required?: string[] };
+   const required = new Set(schema?.required ?? []);
+-  const fallback: Array<Omit<ParamRow, 'required'>> = [];
++  const fallback = PARAM_FALLBACKS[tool.name] ?? [];
+   const fallbackByName = new Map(fallback.map((row) => [row.name, row]));
+ 
+   const seen = new Set<string>();

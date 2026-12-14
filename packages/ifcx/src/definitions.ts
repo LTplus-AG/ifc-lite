@@ -73,7 +73,7 @@ export function materialDefinitions(composed: ReadonlyMap<string, ComposedNode>)
  * else the classed nodes above it (the `Frame` part of a window type belongs to
  * the type). Parts of a part are followed up through every parent.
  */
-export function owningEntityPaths(
+function owningEntityPaths(
   path: string,
   composed: ReadonlyMap<string, ComposedNode>,
   parentsOf: ReadonlyMap<string, readonly string[]>,
@@ -92,7 +92,7 @@ export function owningEntityPaths(
 }
 
 /** Every node's parents, by path. */
-export function parentPaths(composed: ReadonlyMap<string, ComposedNode>): Map<string, string[]> {
+function parentPaths(composed: ReadonlyMap<string, ComposedNode>): Map<string, string[]> {
   const parents = new Map<string, string[]>();
   for (const node of composed.values()) {
     for (const child of node.children.values()) {
@@ -151,8 +151,7 @@ export function typeAssociations(composed: ReadonlyMap<string, ComposedNode>): {
  */
 export function inheritsField(
   refs: Readonly<Record<string, string | null>> | undefined,
-  resolve: (path: string) => string | null | undefined,
 ): { inherits?: Record<string, string> } {
   const entries = Object.entries(refs ?? {}).filter((entry): entry is [string, string] => !!entry[1]);
-  return entries.length === 0 ? {} : { inherits: Object.fromEntries(entries.map(([edge, path]) => [edge, resolve(path) ?? path])) };
+  return entries.length === 0 ? {} : { inherits: Object.fromEntries(entries) };
 }

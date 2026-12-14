@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/ray-primitives.ts
++++ b/packages/renderer/src/ray-primitives.ts
+@@ -29,7 +29,7 @@ export function clipIsActive(clip?: PickClipState | null): boolean {
+ export function pointClipped(clip: PickClipState | null | undefined, x: number, y: number, z: number): boolean {
+   const sp = clip?.sectionPlane;
+   if (sp) {
+-    const side = sp.flipped ? 1 : -1;
++    const side = sp.flipped ? -1 : 1;
+     if ((x * sp.normal[0] + y * sp.normal[1] + z * sp.normal[2] - sp.distance) * side > 0) return true;
+   }
+   if (extraPlanesClip(clip?.extraPlanes, x, y, z)) return true;

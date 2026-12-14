@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Sibling-extracted from source-text-assertion-detect.mjs to keep that file
- * under its module-size budget; imported there and nowhere else.
+ * Sibling-extracted from source-text-assertion-detect.mjs when that file was
+ * over its module-size budget; imported only by the detector's taint half,
+ * source-text-assertion-taint.mjs.
  *
  * TRUE when `callee` calls an imported `assert` or `path` binding: `assert`, `assert.ok`,
  * `assert.strict.equal`, `path.posix.join`. That function is defined in Node,

@@ -149,7 +149,7 @@ export function mintUniqueGuid(
  * Returns the 22-char id for a rooted entity, or `null` for any entity whose
  * first attribute is not a GlobalId (geometry, lists, property atoms, …).
  */
-export function extractGlobalIdFast(
+function extractGlobalIdFast(
   ref: ExportEntityRef,
   source: Uint8Array | IfcSourceBytes,
 ): string | null {

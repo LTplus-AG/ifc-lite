@@ -139,6 +139,9 @@ export class StoreEditor {
     if (typeof type !== 'string') {
       throw new TypeError(`StoreEditor.addEntity: type must be a string, got ${typeof type}`);
     }
+    if (!Array.isArray(attributes)) {
+      throw new TypeError(`StoreEditor.addEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
+    }
     const trimmed = type.trim();
     if (trimmed.length === 0) {
       throw new Error('StoreEditor.addEntity: type cannot be empty');
@@ -305,6 +308,10 @@ export class StoreEditor {
   /** One source record's bytes and rebased span for read-only integrity checks. */
   getSourceEntityData(expressId: number): { source: Uint8Array; ref: EntityRef } | null {
     return sourceEntityData(this.store, expressId);
+  }
+
+  isForStore(store: IfcDataStore): boolean {
+    return this.store === store;
   }
 
   /** The schema declared by the loaded model, if the store exposes it. */

@@ -17,6 +17,11 @@ pub(super) struct BatchState {
     pub refused: u64,
     /// Each don't-bake occurrence with the source of its colour (#10698).
     pub occurrences: Vec<(ifc_lite_processing::RawInstanceOccurrence, StyleSource)>,
+    /// Opt-in compact `IFGP` binary GPU parametric descriptors emitted this batch.
+    pub gpu_parametric: ifc_lite_geometry::GpuParametricWriter,
+    /// Only carriers that surface `takeGpuParametric()` (`MeshCollection`, `PartitionedBatch`)
+    /// may divert elements to GPU parametric descriptors.
+    pub allow_gpu_parametric: bool,
 }
 impl IfcAPI {
     pub(super) fn produce_batch_element(
@@ -91,6 +96,18 @@ impl IfcAPI {
             }
             ElementJobKind::TypeProduct { rep_maps }
         } else {
+            if self.try_emit_gpu_parametric(
+                id,
+                &ifc_type,
+                &entity,
+                element_color,
+                element_source,
+                setup,
+                batch_finishes,
+                state,
+            ) {
+                return;
+            }
             ElementJobKind::Product
         };
 
@@ -142,5 +159,80 @@ impl IfcAPI {
             geometry_closure_bits: produced.geometry_closure.map_or(0, |c| c.bits()),
         });
         self.record_input_refusals(&setup.decoder, setup.router.length_unit_refused());
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn try_emit_gpu_parametric(
+        &self,
+        id: u32,
+        ifc_type: &ifc_lite_core::IfcType,
+        entity: &ifc_lite_core::DecodedEntity,
+        element_color: Option<[f32; 4]>,
+        element_source: StyleSource,
+        setup: &mut BatchSetup<'_>,
+        batch_finishes: &BatchFinishes<'_>,
+        state: &mut BatchState,
+    ) -> bool {
+        use ifc_lite_core::IfcType;
+        if !state.allow_gpu_parametric
+            || !self.gpu_parametric.load(std::sync::atomic::Ordering::Relaxed)
+            || setup.opts.geometry_hash.is_some()
+            || ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+            || super::batch_partition::is_class_toggled(ifc_type.name())
+            || matches!(
+                ifc_type,
+                IfcType::IfcAlignment | IfcType::IfcWindow | IfcType::IfcDoor
+            )
+            || setup.router.is_material_layer_sliceable(id)
+            || setup.element_material_colors.contains_key(&id)
+        {
+            return false;
+        }
+        let has_openings = setup.void_index.get(&id).is_some_and(|openings| {
+            openings
+                .iter()
+                .any(|&oid| setup.router.opening_requires_subtraction(oid, &mut setup.decoder))
+        });
+        if has_openings {
+            return false;
+        }
+        let fallback_color = element_color
+            .unwrap_or_else(|| ifc_lite_processing::style::default_color_for_type(ifc_type.clone()).to_array());
+        let style_info = &setup.style_maps.1;
+        let has_finishes = batch_finishes.has_finishes();
+        let textures = &setup.texture_index;
+        let indexed_colors = &setup.indexed_colour_full;
+        let emitted = setup.router.try_extract_gpu_parametric_element(
+            entity,
+            &mut setup.decoder,
+            &|item_id| {
+                let mut idx = 0usize;
+                let direct = style_info.get(&item_id).map(|info| info.color);
+                ifc_lite_processing::style::resolve_submesh_color(direct, None, &mut idx, fallback_color)
+            },
+            &|item_id| {
+                if textures.contains_key(&item_id) || indexed_colors.contains_key(&item_id) {
+                    return true;
+                }
+                if has_finishes {
+                    let src = if style_info.contains_key(&item_id) {
+                        StyleSource::Style(item_id)
+                    } else {
+                        element_source
+                    };
+                    if batch_finishes.for_source(src).is_some() {
+                        return true;
+                    }
+                }
+                false
+            },
+            &mut state.gpu_parametric,
+        );
+        if emitted {
+            state.elements += 1;
+            self.record_input_refusals(&setup.decoder, setup.router.length_unit_refused());
+        }
+        emitted
     }
 }

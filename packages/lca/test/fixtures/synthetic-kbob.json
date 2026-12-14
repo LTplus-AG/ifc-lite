@@ -1,0 +1,726 @@
+{
+ "schema": "lcadata/dataset@1",
+ "source": "kbob",
+ "version": "synthetic-test-1",
+ "attribution": "Synthetic test data shaped like KBOB entries. Factors are invented; do not use for assessments.",
+ "note": "extra fields are ignored by parseDataset",
+ "materials": [
+  {
+   "code": "01.002",
+   "uuid": "00000000-0000-4000-8000-010020000000",
+   "group": {
+    "de": "Beton",
+    "fr": "Beton"
+   },
+   "name": {
+    "de": "Hochbaubeton (ohne Bewehrung)",
+    "fr": "Béton de bâtiment (sans armature)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 105.0,
+     "disposal": 45.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.36,
+     "disposal": 0.04
+    },
+    "peRenewable": {
+     "total": 0.04000000000000001,
+     "production": 0.036,
+     "disposal": 0.004
+    },
+    "peNonRenewable": {
+     "total": 0.36000000000000004,
+     "production": 0.324,
+     "disposal": 0.036
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 2300
+   }
+  },
+  {
+   "code": "01.041",
+   "uuid": "00000000-0000-4000-8000-010410000000",
+   "group": {
+    "de": "Beton",
+    "fr": "Beton"
+   },
+   "name": {
+    "de": "Betonfertigteil, Normalbeton, ab Werk",
+    "fr": "Élément préfabriqué en béton, béton normal"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.15,
+     "production": 0.12,
+     "disposal": 0.03
+    },
+    "ubp21": {
+     "total": 225.0,
+     "production": 157.5,
+     "disposal": 67.5
+    },
+    "pe": {
+     "total": 0.6,
+     "production": 0.54,
+     "disposal": 0.06
+    },
+    "peRenewable": {
+     "total": 0.06,
+     "production": 0.054,
+     "disposal": 0.006
+    },
+    "peNonRenewable": {
+     "total": 0.54,
+     "production": 0.486,
+     "disposal": 0.054
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 2400
+   }
+  },
+  {
+   "code": "01.050",
+   "uuid": "00000000-0000-4000-8000-010500000000",
+   "group": {
+    "de": "Beton",
+    "fr": "Beton"
+   },
+   "name": {
+    "de": "Armierungsstahl",
+    "fr": "Acier d'armature"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.7,
+     "production": 0.56,
+     "disposal": 0.14
+    },
+    "ubp21": {
+     "total": 1050.0,
+     "production": 735.0,
+     "disposal": 315.0
+    },
+    "pe": {
+     "total": 2.8,
+     "production": 2.52,
+     "disposal": 0.28
+    },
+    "peRenewable": {
+     "total": 0.27999999999999997,
+     "production": 0.252,
+     "disposal": 0.028
+    },
+    "peNonRenewable": {
+     "total": 2.52,
+     "production": 2.268,
+     "disposal": 0.252
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 7850
+   }
+  },
+  {
+   "code": "02.001",
+   "uuid": "00000000-0000-4000-8000-020010000000",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Mauersteine"
+   },
+   "name": {
+    "de": "Backstein",
+    "fr": "Brique en terre cuite"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.25,
+     "production": 0.2,
+     "disposal": 0.05
+    },
+    "ubp21": {
+     "total": 375.0,
+     "production": 262.5,
+     "disposal": 112.5
+    },
+    "pe": {
+     "total": 1.0,
+     "production": 0.9,
+     "disposal": 0.1
+    },
+    "peRenewable": {
+     "total": 0.1,
+     "production": 0.09,
+     "disposal": 0.01
+    },
+    "peNonRenewable": {
+     "total": 0.9,
+     "production": 0.81,
+     "disposal": 0.09
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "min": 1100,
+    "max": 1400
+   }
+  },
+  {
+   "code": "02.002",
+   "uuid": "00000000-0000-4000-8000-020020000000",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Mauersteine"
+   },
+   "name": {
+    "de": "Kalksandstein",
+    "fr": "Brique silico-calcaire"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.12,
+     "production": 0.096,
+     "disposal": 0.024
+    },
+    "ubp21": {
+     "total": 180.0,
+     "production": 126.0,
+     "disposal": 54.0
+    },
+    "pe": {
+     "total": 0.48,
+     "production": 0.432,
+     "disposal": 0.048
+    },
+    "peRenewable": {
+     "total": 0.048,
+     "production": 0.0432,
+     "disposal": 0.0048
+    },
+    "peNonRenewable": {
+     "total": 0.432,
+     "production": 0.3888,
+     "disposal": 0.0432
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1800
+   }
+  },
+  {
+   "code": "03.006",
+   "uuid": "00000000-0000-4000-8000-030060000000",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Andere Massivbaustoffe"
+   },
+   "name": {
+    "de": "Gipskartonplatte",
+    "fr": "Plaque de plâtre cartonnée"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.3,
+     "production": 0.24,
+     "disposal": 0.06
+    },
+    "ubp21": {
+     "total": 450.0,
+     "production": 315.0,
+     "disposal": 135.0
+    },
+    "pe": {
+     "total": 1.2,
+     "production": 1.08,
+     "disposal": 0.12
+    },
+    "peRenewable": {
+     "total": 0.12,
+     "production": 0.108,
+     "disposal": 0.012
+    },
+    "peNonRenewable": {
+     "total": 1.08,
+     "production": 0.972,
+     "disposal": 0.108
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 850
+   }
+  },
+  {
+   "code": "05.001",
+   "uuid": "00000000-0000-4000-8000-050010000000",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenbekleidungen",
+    "fr": "Fenster, Sonnenschutz, Fassadenbekleidungen"
+   },
+   "name": {
+    "de": "Isolierverglasung 2-fach",
+    "fr": "Vitrage isolant double"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 35,
+     "production": 28.0,
+     "disposal": 7.0
+    },
+    "ubp21": {
+     "total": 52500,
+     "production": 36750.0,
+     "disposal": 15750.0
+    },
+    "pe": {
+     "total": 140,
+     "production": 126.0,
+     "disposal": 14.0
+    },
+    "peRenewable": {
+     "total": 14.0,
+     "production": 12.6,
+     "disposal": 1.4
+    },
+    "peNonRenewable": {
+     "total": 126.0,
+     "production": 113.4,
+     "disposal": 12.6
+    }
+   },
+   "biogenicCarbon": 0
+  },
+  {
+   "code": "06.004",
+   "uuid": "00000000-0000-4000-8000-060040000000",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Metallbaustoffe"
+   },
+   "name": {
+    "de": "Stahlprofil, blank",
+    "fr": "Profilé en acier, nu"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.75,
+     "production": 0.6,
+     "disposal": 0.15
+    },
+    "ubp21": {
+     "total": 1125.0,
+     "production": 787.5,
+     "disposal": 337.5
+    },
+    "pe": {
+     "total": 3.0,
+     "production": 2.7,
+     "disposal": 0.3
+    },
+    "peRenewable": {
+     "total": 0.30000000000000004,
+     "production": 0.27,
+     "disposal": 0.03
+    },
+    "peNonRenewable": {
+     "total": 2.7,
+     "production": 2.43,
+     "disposal": 0.27
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 7850
+   }
+  },
+  {
+   "code": "06.010",
+   "uuid": "00000000-0000-4000-8000-060100000000",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Metallbaustoffe"
+   },
+   "name": {
+    "de": "Titanzinkblech",
+    "fr": "Tôle de zinc-titane"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 3.5,
+     "production": 2.8,
+     "disposal": 0.7
+    },
+    "ubp21": {
+     "total": 5250.0,
+     "production": 3675.0,
+     "disposal": 1575.0
+    },
+    "pe": {
+     "total": 14.0,
+     "production": 12.6,
+     "disposal": 1.4
+    },
+    "peRenewable": {
+     "total": 1.4000000000000001,
+     "production": 1.26,
+     "disposal": 0.14
+    },
+    "peNonRenewable": {
+     "total": 12.6,
+     "production": 11.34,
+     "disposal": 1.26
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 7200
+   }
+  },
+  {
+   "code": "07.003",
+   "uuid": "00000000-0000-4000-8000-070030000000",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Holz und Holzwerkstoffe"
+   },
+   "name": {
+    "de": "Brettschichtholz, Fichte",
+    "fr": "Bois lamellé-collé, épicéa"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.3,
+     "production": 0.24,
+     "disposal": 0.06
+    },
+    "ubp21": {
+     "total": 450.0,
+     "production": 315.0,
+     "disposal": 135.0
+    },
+    "pe": {
+     "total": 1.2,
+     "production": 1.08,
+     "disposal": 0.12
+    },
+    "peRenewable": {
+     "total": 0.12,
+     "production": 0.108,
+     "disposal": 0.012
+    },
+    "peNonRenewable": {
+     "total": 1.08,
+     "production": 0.972,
+     "disposal": 0.108
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 470
+   }
+  },
+  {
+   "code": "07.012",
+   "uuid": "00000000-0000-4000-8000-070120000000",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Holz und Holzwerkstoffe"
+   },
+   "name": {
+    "de": "Sperrholzplatte",
+    "fr": "Contreplaqué"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.8,
+     "production": 0.64,
+     "disposal": 0.16
+    },
+    "ubp21": {
+     "total": 1200.0,
+     "production": 840.0,
+     "disposal": 360.0
+    },
+    "pe": {
+     "total": 3.2,
+     "production": 2.88,
+     "disposal": 0.32
+    },
+    "peRenewable": {
+     "total": 0.32000000000000006,
+     "production": 0.288,
+     "disposal": 0.032
+    },
+    "peNonRenewable": {
+     "total": 2.8800000000000003,
+     "production": 2.592,
+     "disposal": 0.288
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 600
+   }
+  },
+  {
+   "code": "09.003",
+   "uuid": "00000000-0000-4000-8000-090030000000",
+   "group": {
+    "de": "Dichtungsbahnen und Schutzfolien",
+    "fr": "Dichtungsbahnen und Schutzfolien"
+   },
+   "name": {
+    "de": "Dichtungsbahn bituminös",
+    "fr": "Lé d'étanchéité bitumineux"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 2.5,
+     "production": 2.0,
+     "disposal": 0.5
+    },
+    "ubp21": {
+     "total": 3750.0,
+     "production": 2625.0,
+     "disposal": 1125.0
+    },
+    "pe": {
+     "total": 10.0,
+     "production": 9.0,
+     "disposal": 1.0
+    },
+    "peRenewable": {
+     "total": 1.0,
+     "production": 0.9,
+     "disposal": 0.1
+    },
+    "peNonRenewable": {
+     "total": 9.0,
+     "production": 8.1,
+     "disposal": 0.9
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 4.2
+   }
+  },
+  {
+   "code": "10.001",
+   "uuid": "00000000-0000-4000-8000-100010000000",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Wärmedämmstoffe"
+   },
+   "name": {
+    "de": "Glaswolle",
+    "fr": "Laine de verre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 1.2,
+     "production": 0.96,
+     "disposal": 0.24
+    },
+    "ubp21": {
+     "total": 1800.0,
+     "production": 1260.0,
+     "disposal": 540.0
+    },
+    "pe": {
+     "total": 4.8,
+     "production": 4.32,
+     "disposal": 0.48
+    },
+    "peRenewable": {
+     "total": 0.48,
+     "production": 0.432,
+     "disposal": 0.048
+    },
+    "peNonRenewable": {
+     "total": 4.32,
+     "production": 3.888,
+     "disposal": 0.432
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 20
+   }
+  },
+  {
+   "code": "10.004",
+   "uuid": "00000000-0000-4000-8000-100040000000",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Wärmedämmstoffe"
+   },
+   "name": {
+    "de": "Polystyrol extrudiert (XPS)",
+    "fr": "Polystyrène extrudé (XPS)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 4.5,
+     "production": 3.6,
+     "disposal": 0.9
+    },
+    "ubp21": {
+     "total": 6750.0,
+     "production": 4725.0,
+     "disposal": 2025.0
+    },
+    "pe": {
+     "total": 18.0,
+     "production": 16.2,
+     "disposal": 1.8
+    },
+    "peRenewable": {
+     "total": 1.8,
+     "production": 1.62,
+     "disposal": 0.18
+    },
+    "peNonRenewable": {
+     "total": 16.2,
+     "production": 14.58,
+     "disposal": 1.62
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 30
+   }
+  },
+  {
+   "code": "10.005",
+   "uuid": "00000000-0000-4000-8000-100050000000",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Wärmedämmstoffe"
+   },
+   "name": {
+    "de": "Polystyrol expandiert (EPS)",
+    "fr": "Polystyrène expansé (EPS)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 4.0,
+     "production": 3.2,
+     "disposal": 0.8
+    },
+    "ubp21": {
+     "total": 6000.0,
+     "production": 4200.0,
+     "disposal": 1800.0
+    },
+    "pe": {
+     "total": 16.0,
+     "production": 14.4,
+     "disposal": 1.6
+    },
+    "peRenewable": {
+     "total": 1.6,
+     "production": 1.44,
+     "disposal": 0.16
+    },
+    "peNonRenewable": {
+     "total": 14.4,
+     "production": 12.96,
+     "disposal": 1.44
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 20
+   }
+  },
+  {
+   "code": "10.008",
+   "uuid": "00000000-0000-4000-8000-100080000000",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Wärmedämmstoffe"
+   },
+   "name": {
+    "de": "Steinwolle",
+    "fr": "Laine de pierre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 1.1,
+     "production": 0.88,
+     "disposal": 0.22
+    },
+    "ubp21": {
+     "total": 1650.0000000000002,
+     "production": 1155.0,
+     "disposal": 495.0
+    },
+    "pe": {
+     "total": 4.4,
+     "production": 3.96,
+     "disposal": 0.44
+    },
+    "peRenewable": {
+     "total": 0.44000000000000006,
+     "production": 0.396,
+     "disposal": 0.044
+    },
+    "peNonRenewable": {
+     "total": 3.9600000000000004,
+     "production": 3.564,
+     "disposal": 0.396
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 60
+   }
+  }
+ ]
+}

@@ -258,7 +258,7 @@ function typePropertySetsFromTable(
   const typeId = serverTypeId(store, expressId);
   if (typeId === undefined) return [];
   const psets = store.properties?.getForEntity?.(typeId);
-  return (psets ?? []) as unknown as Array<{ name: string; properties: RawProp[] }>;
+  return psets ?? [];
 }
 
 /** Type-inherited quantity sets for server-parsed stores (#7542): the prebuilt

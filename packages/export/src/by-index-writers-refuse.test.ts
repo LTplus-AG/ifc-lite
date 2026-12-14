@@ -17,8 +17,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ENTITIES_IFC4 } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
+import { effectiveSourceRecord, type EffectiveSourceRecord } from './effective-source-record.js';
 import { retypeStepLine } from './retype.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 
@@ -165,5 +166,48 @@ describe('retypeStepLine refuses a record whose slots do not scan', () => {
     expect(result.text).toBe(PHANTOM);
     expect(result.retyped).toBe(false);
     expect(result.unreadable).toBe(true);
+  });
+});
+
+describe('effectiveSourceRecord reports structured unreadable flag (#13360 code review round 10 finding 2)', () => {
+  it('sets unreadable to true when pending edits on an unreadable source record are dropped', () => {
+    const view = new MutablePropertyView(null, 'test-model');
+    view.setAttribute(1, 'Description', 'NEWDESC');
+    const out = effectiveSourceRecord(view, 1, PHANTOM, 'IFCWALL', 'IFC4');
+    expect(out.unreadable).toBe(true);
+    expect(out.text).toBe(PHANTOM);
+    expect(out.notWritten).toHaveLength(1);
+  });
+
+  it('sets unreadable to false for an unedited unreadable source record', () => {
+    const view = new MutablePropertyView(null, 'test-model');
+    const out = effectiveSourceRecord(view, 1, PHANTOM, 'IFCWALL', 'IFC4');
+    expect(out.unreadable).toBe(false);
+    expect(out.text).toBe(PHANTOM);
+    expect(out.notWritten).toEqual([]);
+  });
+
+  it('sets unreadable to false for an edited readable source record', () => {
+    const view = new MutablePropertyView(null, 'test-model');
+    view.setAttribute(1, 'Description', 'NEWDESC');
+    const out = effectiveSourceRecord(view, 1, CONTROL, 'IFCWALL', 'IFC4');
+    expect(out.unreadable).toBe(false);
+    expect(out.text).toContain('NEWDESC');
+    expect(out.notWritten).toEqual([]);
+  });
+
+  it('sets unreadable to false when a rejected REAL edit on a readable record contains the unreadable phrase', () => {
+    const view = new MutablePropertyView(null, 'test-model');
+    const line = '#29=IFCSURFACESTYLESHADING(#30,0.);';
+    view.setAttribute(29, 'Transparency', "the record's argument list does not scan");
+    const out = effectiveSourceRecord(view, 29, line, 'IFCSURFACESTYLESHADING', 'IFC4');
+    expect(out.unreadable).toBe(false);
+    expect(out.text).toBe(line);
+    expect(out.notWritten).toHaveLength(1);
+  });
+
+  it('allows callers to omit optional unreadable on EffectiveSourceRecord and treat undefined as false', () => {
+    const legacyRecord: EffectiveSourceRecord = { text: CONTROL, notWritten: [] };
+    expect(legacyRecord.unreadable ?? false).toBe(false);
   });
 });

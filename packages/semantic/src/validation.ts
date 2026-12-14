@@ -14,7 +14,6 @@ import { LIMITS } from './types.js';
 import { assertShapeParameters } from './shacl-parameters.js';
 import { assertBoundedSubclasses, assertBoundedPropertyShapes, countShapeTargets } from './shacl-targets.js';
 
-export { isUri } from './profiles.js';
 function compiler() { const ajv = new Ajv({ allErrors: true }); ajv.addFormat('uri', isUri); return ajv; }
 export function parseProfileDocument(value: unknown, profile = DEFAULT_PROFILE): SemanticDocument {
   const ajv = compiler(); const validate = ajv.compile<SemanticDocument>(exchangeSchema(profile, true));
@@ -71,10 +70,6 @@ export function validateLinks(document: SemanticDocument, profile = DEFAULT_PROF
     }
   }
   return findings;
-}
-export function validateProfileDocument(document: SemanticDocument, profile = DEFAULT_PROFILE): ValidationFinding[] {
-  parseProfileDocument(document, profile);
-  return [...validateJson(document, profile), ...validateLinks(document, profile)];
 }
 export function asJsonLd(document: SemanticDocument, profile = DEFAULT_PROFILE) {
   parseProfileDocument(document, profile);

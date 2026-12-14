@@ -32,34 +32,9 @@
  * wins, because AGENTS.md is what #3175 cited when it derived each of the
  * twelve corrections. This gate encodes AGENTS.md and nothing else.
  *
- * WHAT IT COMPARES, AND WHY NOT THE OBVIOUS THING
- *
- * The obvious reading of "compare the current surface against the recorded
- * baseline in scripts/api-surface.json" produces a gate that CANNOT FAIL.
- * `scripts/check-api-surface.mjs` extracts the live surface from the built
- * d.ts files and exits 1 unless it deep-equals the committed snapshot (see its
- * final `if (dirty)`), and CI runs it in the node-tests job. So on any tree
- * green enough to reach this gate, "current surface" and "the snapshot" are
- * THE SAME OBJECT, and diffing them is a measurement with a fixed point at
- * zero. Reusing that script's `extractSurface` would also drag in a full
- * `pnpm build`, since it reads each package's built `dist` declarations.
- *
- * So the two sides here are both snapshots, separated in TIME:
- *
- *   baseline = scripts/api-surface.json at the last `chore: version packages`
- *              commit — the release commit that DRAINED .changeset/ (the
- *              message is pinned in .github/workflows/release.yml:267).
- *   current  = scripts/api-surface.json in the working tree.
- *
- * That anchor is chosen because it makes the two populations line up exactly:
- * every changeset now sitting in .changeset/ was written after it, and every
- * byte of surface drift since it is unreleased. Anchoring on the merge base
- * with main instead would only ever see the CURRENT PR's own removal, which is
- * the wrong window for the #3175 failure — that was a BATCH of 90 pending
- * changesets accumulated from dozens of merged PRs, and the release was the
- * first moment anything looked at them together. Anchored at the release, this
- * gate is equally useful on a PR (your removal is in the accumulated drift) and
- * at release time (so is everyone else's).
+ * WHAT IT COMPARES: two snapshots separated in time, the one at the last
+ * release commit and the working tree's. lib/changeset-bump-baseline.mjs
+ * explains why, with the code that reads them.
  *
  * THE TEETH — three failure classes, three DIFFERENT remedies. They are spelled
  * out separately on purpose: this repo has a recorded lesson that a gate whose
@@ -96,29 +71,8 @@
  * proof of nothing to check. Drift is computed FIRST; the changeset count only
  * decides which of the two failure messages a shrink gets.
  *
- * WHAT COUNTS AS "THE SURFACE SHRANK"
- *
- * A snapshot entry is `"Name: kind"` (e.g. `"writeBCF: function"`,
- * `"BCFBitmap: interface"`). Two things gate:
- *
- *   REMOVED     a NAME in the baseline that is absent from the current
- *               snapshot, including every name of a surface key that
- *               disappeared whole. A rename lands here too, as the old name's
- *               removal — which is why this gate does not try to pair a removal
- *               with an addition by string similarity. It does not need to: the
- *               removal alone is the breaking half, and a similarity heuristic
- *               would only add a way to be wrong.
- *   DEMOTED     a name whose kind gained the `(type-only)` marker. That marker
- *               is `check-api-surface.mjs`'s own encoding for a value export
- *               turned `export type` — its docblock calls it "a runtime API
- *               removal that TS erases". The name survives; the runtime binding
- *               does not, so it is a shrink.
- *
- * A kind change that is NOT a type-only demotion (`Foo: class` -> `Foo: type`)
- * is REPORTED but does not gate. Whether it breaks a consumer depends on which
- * capability was lost, and this gate has no measured basis for that lattice —
- * inventing one would mean gating on a rule nobody wrote down. The report keeps
- * it visible for a human; the silence is deliberate, not an oversight.
+ * What counts as "the surface shrank" is defined in
+ * lib/changeset-bump-surface.mjs, with the code that computes it.
  *
  * WHAT THIS GATE CANNOT SEE — and it is most of #3175
  *
@@ -177,22 +131,19 @@
  *                           derived release anchor
  */
 
-import { readFileSync, readdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import parseChangeset from '@changesets/parse';
-import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
-import { existsOrThrow } from './lib/exists-or-throw.mjs';
+import { surfaceShrink } from './lib/changeset-bump-surface.mjs';
+import {
+  readSnapshotAtRef,
+  readSnapshotFile,
+  releaseAnchor,
+  RELEASE_SUBJECT,
+} from './lib/changeset-bump-baseline.mjs';
+import { packageVersions, pendingBumps, RANK, requiredBump } from './lib/changeset-bump-pending.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
-
-/** Commit subject the changesets action writes (.github/workflows/release.yml:267). */
-const RELEASE_SUBJECT = '^chore: version packages';
-
-/** AGENTS.md:68 admits exactly these three; `none` is a Changesets level too. */
-const RANK = { none: 0, patch: 1, minor: 2, major: 3 };
 
 function flag(name, fallback = null) {
   const i = process.argv.indexOf(name);
@@ -206,11 +157,12 @@ const CHANGESET_DIR = join(ROOT, '.changeset');
  * The named-refusal path: a class, a message, a remedy, exit 1.
  *
  * SCOPE, stated because the previous wording claimed more than the code does:
- * this is not the ONLY non-zero exit. `packageVersions()` throws a raw Error
- * through its injected callback, and the unreadable-changesets block prints and
- * exits 1 directly. Both still fail closed, so nothing is unsound -- but they
- * exit without a refusal CLASS, so do not read a green run as proof that every
- * exit path is routed through here.
+ * this is not the ONLY non-zero exit. `packageVersions()` (in
+ * lib/changeset-bump-pending.mjs) throws a raw Error through its callback,
+ * and the unreadable-changesets block prints and exits 1 directly. Both still
+ * fail closed, so nothing is unsound -- but they exit without a refusal CLASS,
+ * so do not read a green run as proof that every exit path is routed through
+ * here.
  */
 function refuse(what, why, remedy) {
   console.error(`❌ changeset-bump gate refused to run: ${what}\n`);
@@ -221,250 +173,6 @@ function refuse(what, why, remedy) {
       '   and stays quiet is indistinguishable from one that found nothing wrong.',
   );
   process.exit(1);
-}
-
-/**
- * The last release commit reachable from HEAD.
- *
- * Matched on BOTH the pinned subject and a touch of `.changeset/`, because
- * neither alone is safe: `git log --grep` is line-oriented over the whole
- * message, so a PR body quoting the release title matches it, and plenty of
- * ordinary commits delete a changeset (dc1c71632 removed one to unbreak the
- * Release workflow). The conjunction is what makes this an anchor.
- */
-function releaseAnchor() {
-  const res = spawnSync(
-    'git',
-    [
-      '-C',
-      ROOT,
-      'log',
-      '-1',
-      '--extended-regexp',
-      `--grep=${RELEASE_SUBJECT}`,
-      '--format=%H',
-      'HEAD',
-      '--',
-      '.changeset',
-    ],
-    { encoding: 'utf8' },
-  );
-  if (res.status !== 0) return { error: (res.stderr || '').trim() || `git exited ${res.status}` };
-  const sha = res.stdout.trim();
-  if (sha) return { sha };
-  // Empty output with a ZERO exit is the dangerous one, and it is the case CI
-  // hits by default: `actions/checkout` clones at fetch-depth 1, so HEAD has no
-  // ancestors, `git log --grep` succeeds and matches nothing, and "no anchor"
-  // is indistinguishable from "no drift" unless something asks. Ask.
-  const shallow = spawnSync('git', ['-C', ROOT, 'rev-parse', '--is-shallow-repository'], {
-    encoding: 'utf8',
-  });
-  return {
-    error: 'no commit in HEAD history matches the release anchor',
-    shallow: shallow.status === 0 && shallow.stdout.trim() === 'true',
-  };
-}
-
-function readSnapshotAtRef(ref) {
-  const res = spawnSync('git', ['-C', ROOT, 'show', `${ref}:scripts/api-surface.json`], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (res.status !== 0) {
-    return { error: (res.stderr || '').trim() || `git show exited ${res.status}` };
-  }
-  try {
-    return { snapshot: JSON.parse(res.stdout) };
-  } catch (err) {
-    return { error: `${ref}:scripts/api-surface.json is not valid JSON: ${err.message}` };
-  }
-}
-
-function readSnapshotFile(path) {
-  try {
-    return { snapshot: JSON.parse(readFileSync(path, 'utf8')) };
-  } catch (err) {
-    return { error: `${path}: ${err.message}` };
-  }
-}
-
-/** `"writeBCF: function"` -> `{ name, kind }`. A name may not contain ": ". */
-function splitEntry(entry) {
-  const at = entry.indexOf(': ');
-  return at === -1
-    ? { name: entry, kind: '' }
-    : { name: entry.slice(0, at), kind: entry.slice(at + 2) };
-}
-
-/**
- * Surface key -> package name. Keys are either `@scope/pkg` or a published
- * subpath of one (`@ifc-lite/clash/bcf`), and a shrink in a subpath is a shrink
- * in the package that publishes it — the changeset names the package, never the
- * subpath.
- */
-function packageOf(surfaceKey) {
-  const parts = surfaceKey.split('/');
-  return surfaceKey.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-}
-
-/**
- * Per package: which exported names went away, and which were demoted to
- * type-only. Both are shrinks. Kind changes that are neither are collected
- * separately and only reported.
- */
-function surfaceShrink(baseline, current) {
-  const byPackage = new Map();
-  const record = (key, field, value) => {
-    const pkg = packageOf(key);
-    if (!byPackage.has(pkg)) {
-      byPackage.set(pkg, { removed: [], demoted: [], kindChanged: [] });
-    }
-    byPackage.get(pkg)[field].push(value);
-  };
-
-  for (const [key, beforeList] of Object.entries(baseline)) {
-    const before = new Map(
-      (beforeList ?? []).map((e) => {
-        const { name, kind } = splitEntry(e);
-        return [name, kind];
-      }),
-    );
-    // A surface key absent from `current` is the whole entry point gone — every
-    // name in it is removed. Not a refusal: `check-api-surface.mjs` reports the
-    // same shape as "export surface no longer published", and it is a shrink.
-    const after = new Map(
-      (current[key] ?? []).map((e) => {
-        const { name, kind } = splitEntry(e);
-        return [name, kind];
-      }),
-    );
-    for (const [name, beforeKind] of before) {
-      if (!after.has(name)) {
-        record(key, 'removed', { key, entry: `${name}: ${beforeKind}` });
-        continue;
-      }
-      const afterKind = after.get(name);
-      if (afterKind === beforeKind) continue;
-      const wasTypeOnly = beforeKind.includes('(type-only)');
-      const isTypeOnly = afterKind.includes('(type-only)');
-      if (!wasTypeOnly && isTypeOnly) {
-        record(key, 'demoted', { key, name, beforeKind, afterKind });
-      } else {
-        record(key, 'kindChanged', { key, name, beforeKind, afterKind });
-      }
-    }
-  }
-  return byPackage;
-}
-
-/**
- * Versions, via the shared workspace walk the other fail-closed gates use
- * (`scripts/lib/list-workspace-packages.mjs`). `packages` only: that is the
- * whole population `scripts/api-surface.json` covers, so scanning `apps` would
- * build a map with nothing to look up in it.
- */
-function packageVersions() {
-  const { packages } = listWorkspacePackages(ROOT, (m) => {
-    throw new Error(m);
-  }, ['packages']);
-  const versions = new Map();
-  for (const { pkgJson } of packages) {
-    if (pkgJson?.name) versions.set(pkgJson.name, pkgJson.version);
-  }
-  return versions;
-}
-
-/**
- * AGENTS.md:68, and only that. `>=1.0` reads the MAJOR of the version currently
- * in package.json — the last RELEASED version, since Changesets bumps at
- * release time — which is the version a consumer's range is pinned against and
- * therefore the one the rule is about.
- */
-function requiredBump(version) {
-  const major = Number.parseInt(String(version).split('.')[0], 10);
-  if (!Number.isFinite(major)) return null;
-  return major >= 1 ? 'major' : 'minor';
-}
-
-/** name -> { max, declarations: [{ file, type }] } over every pending changeset. */
-function pendingBumps() {
-  // TWO guards, because they catch different things and the first one alone is
-  // INERT against the case that matters. existsOrThrow separates "absent" from
-  // "unreadable" at STAT level, which catches ENOTDIR (a file where the
-  // directory belongs) and EIO. It does NOT catch a locked directory: statSync
-  // SUCCEEDS on a chmod-000 directory -- stat needs execute on the parent, not
-  // read on the directory -- so EACCES arrives at readdirSync instead, and an
-  // unguarded readdirSync there crashes with a stack trace rather than a named
-  // reason. Verified by chmod 000 on `.changeset/`: with only the stat guard the
-  // gate died in node:fs, never reaching its own refusal.
-  //
-  // SCOPE, narrowed to what this actually guarantees: these guards cover an
-  // UNREADABLE .changeset/, not an ABSENT one. A directory that is simply not
-  // there still returns an empty list and this gate can still exit 0 -- but only
-  // when nothing shrank, because the surface half runs regardless of how many
-  // changesets are pending, and a shrink with zero changesets is a FAILURE here
-  // (pinned by test). So the silent case is "no directory AND no surface change",
-  // which is benign. Absence of the directory itself is check-changesets.mjs's
-  // question, not this gate's.
-  const dirRemedy =
-    'Fix the permissions or the path and re-run. Do NOT work around this by ' +
-    'deleting the directory: an ABSENT .changeset/ is a different state from an ' +
-    'unreadable one, and this gate treats them differently on purpose.';
-  if (
-    !existsOrThrow(CHANGESET_DIR, 'the changeset directory', (m) =>
-      refuse('CHANGESET_DIR_UNREADABLE', m, dirRemedy),
-    )
-  ) {
-    return { files: [], byPackage: new Map(), unreadable: [] };
-  }
-  let entries;
-  try {
-    entries = readdirSync(CHANGESET_DIR);
-  } catch (err) {
-    refuse(
-      'CHANGESET_DIR_UNREADABLE',
-      `cannot list the changeset directory ${CHANGESET_DIR}: ${err.code || err.message}. ` +
-        'Refusing to report "no pending changesets" for a directory this gate could not read.',
-      dirRemedy,
-    );
-  }
-  const files = entries
-    // The README exclusion is a REGEX rather than a string, and that is
-    // load-bearing rather than style. check-ci-path-coverage.mjs derives a
-    // gate's inputs LEXICALLY from path-shaped string literals anywhere in the
-    // source, comments included. A quoted lowercase spelling of the README file
-    // name was therefore derived as an input this gate supposedly reads. It does
-    // not read that file, it EXCLUDES it, so the entry needed an exemption -- and
-    // the exemption then behaved differently per platform. On a case-insensitive
-    // macOS filesystem the lowercase spelling resolves to the real file and the
-    // exemption is used; on Linux it resolves to nothing, the derived input
-    // disappears, and the row becomes a STALE exemption, which that allowlist
-    // treats as a failure. Local runs passed and CI failed on exactly that.
-    // A regex is not a path literal, so nothing is derived and no row is needed.
-    .filter((f) => f.endsWith('.md') && !/^readme\.md$/i.test(f))
-    .sort();
-  const byPackage = new Map();
-  const unreadable = [];
-  for (const file of files) {
-    let releases;
-    try {
-      // Parsed with the library Changesets itself uses, for the reason
-      // check-changesets.mjs records: a regex over the frontmatter silently
-      // returns nothing for the unquoted `pkg: patch` spelling that Changesets
-      // accepts, so the guard would pass the exact input it exists to catch.
-      releases = parseChangeset(readFileSync(join(CHANGESET_DIR, file), 'utf8')).releases;
-    } catch (err) {
-      unreadable.push({ file, error: err.message });
-      continue;
-    }
-    for (const { name, type } of releases) {
-      if (!byPackage.has(name)) byPackage.set(name, { max: 'none', declarations: [] });
-      const slot = byPackage.get(name);
-      slot.declarations.push({ file, type });
-      if ((RANK[type] ?? 0) > (RANK[slot.max] ?? 0)) slot.max = type;
-    }
-  }
-  return { files, byPackage, unreadable };
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +202,7 @@ if (baselineFile) {
 } else {
   let ref = baselineRef;
   if (!ref) {
-    const anchor = releaseAnchor();
+    const anchor = releaseAnchor(ROOT);
     if (anchor.error) {
       refuse(
         'no release anchor found in history',
@@ -513,7 +221,7 @@ if (baselineFile) {
     ref = anchor.sha;
     baselineIsDerivedAnchor = true;
   }
-  baselineRead = readSnapshotAtRef(ref);
+  baselineRead = readSnapshotAtRef(ROOT, ref);
   baselineLabel = `${ref.slice(0, 9)}:scripts/api-surface.json`;
 }
 if (baselineRead.error) {
@@ -525,7 +233,7 @@ if (baselineRead.error) {
 }
 
 const shrinkByPackage = surfaceShrink(baselineRead.snapshot, currentRead.snapshot);
-const { files, byPackage: declared, unreadable } = pendingBumps();
+const { files, byPackage: declared, unreadable } = pendingBumps(CHANGESET_DIR, refuse);
 
 if (unreadable.length > 0) {
   console.error('❌ These changesets could not be read as changesets:\n');
@@ -556,7 +264,10 @@ if (shrunk.length === 0) {
   process.exit(0);
 }
 
-const versions = packageVersions();
+// `['packages']` is a literal here, not in the lib, because it is what puts
+// packages/ into this gate's CI-path-coverage census (deriveInputs reads only
+// this file).
+const versions = packageVersions(ROOT, ['packages']);
 const missingVersion = shrunk.map(([pkg]) => pkg).filter((pkg) => !versions.has(pkg));
 if (missingVersion.length > 0) {
   refuse(

@@ -54,8 +54,8 @@ import { readModelFact } from './filter-model-fact.js';
 
 /** What `readSubject` needs about the element it reads. Validation passes no
  *  `mutationView` and reads the model as loaded; search and applicability
- *  pass the model's live view, which `property` / `quantity` subjects read
- *  edits through (`read-measure-subject.ts`). Other subjects read the file. */
+ *  pass the live view for properties, quantities, classifications and
+ *  material assignments. */
 export interface ReadSubjectContext {
   store: IfcDataStore;
   expressId: number;
@@ -156,7 +156,7 @@ export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectV
     }
     case 'material': {
       const names = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, expressId)) {
+      for (const info of extractAllMaterialsOnDemand(store, expressId, ctx.mutationView)) {
         for (const n of materialNamesOf(info)) names.add(n);
       }
       return fromStrings([...names]);

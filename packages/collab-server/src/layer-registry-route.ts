@@ -32,21 +32,23 @@
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import { extractToken, json, readBody, parseJson } from './layer-registry-http.js';
-import * as http from 'node:http';
-import * as crypto from 'node:crypto';
+import {
+  REGISTRY_API_BASE,
+  extractToken,
+  handlePushError,
+  json,
+  parseJson,
+  readBody,
+  type LayerRegistryRouteContext,
+} from './layer-registry-http.js';
+import { handleLayerRegistryRefsRequest } from './layer-registry-refs-route.js';
+import { handleLayerRegistryReviewsRequest } from './layer-registry-reviews-route.js';
+import type * as http from 'node:http';
 import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { mergeIntoRef } from '@ifc-lite/merge';
-import type { MergeInit, RefEntry, RefPolicy, Waiver } from '@ifc-lite/merge';
 import { ANONYMOUS_USER_ID, type Principal } from './auth.js';
-import {
-  LayerPushError,
-  type LayerRegistryStore,
-  type RegistryReview,
-  type RegistryReviewTopic,
-  type RegistryReviewDecision,
-} from './layer-registry.js';
+import type { LayerRegistryStore } from './layer-registry.js';
 import { emitRegistryEvent, type RegistryWebhook } from './registry-webhooks.js';
 
 /** Resolve the acting principal, or null to reject with 401. */
@@ -66,52 +68,6 @@ export interface LayerRegistryRouteOptions {
 }
 
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
-const BASE = '/api/v1/';
-
-/**
- * The author a policy gate can attribute a layer to. `readProvenance` keeps a
- * stored principal as written; at the gate a blank or whitespace one names
- * nobody, exactly like an absent one.
- */
-function attributedAuthor(file: IfcxFile): string | undefined {
-  const principal = readProvenance(file)?.author.principal;
-  return principal?.trim() ? principal : undefined;
-}
-
-/**
- * Map a store-thrown `LayerPushError` onto the HTTP surface: capacity
- * exhaustion is 507, integrity/conflict gates are 409. Every route that
- * writes through the store (push, ref PUT, merge, reviews) must route
- * through this — an unwrapped throw becomes a bare 500.
- */
-function handlePushError(res: http.ServerResponse, err: unknown): true | undefined {
-  if (err instanceof LayerPushError) {
-    return json(res, err.code === 'registry-full' ? 507 : 409, { error: err.message, code: err.code });
-  }
-  return undefined;
-}
-
-/** Runtime shape validation for ref policies; undefined = invalid. */
-function parseRefPolicy(value: unknown): RefPolicy | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-  const raw = value as Record<string, unknown>;
-  const policy: RefPolicy = {};
-  if (raw.requireHumanApproval !== undefined) {
-    if (typeof raw.requireHumanApproval !== 'boolean') return undefined;
-    policy.requireHumanApproval = raw.requireHumanApproval;
-  }
-  if (raw.requiredChecks !== undefined) {
-    if (!Array.isArray(raw.requiredChecks) || !raw.requiredChecks.every((c) => typeof c === 'string')) {
-      return undefined;
-    }
-    policy.requiredChecks = raw.requiredChecks;
-  }
-  if (raw.autoMerge !== undefined) {
-    if (typeof raw.autoMerge !== 'boolean') return undefined;
-    policy.autoMerge = raw.autoMerge;
-  }
-  return policy;
-}
 
 /**
  * Auto-merge (10-registry.md §10.4): after a push, conflict-free +
@@ -191,25 +147,6 @@ function runAutoMerges(
   }
 }
 
-/** Runtime shape validation for review decisions; undefined = invalid. */
-function parseReviewDecision(value: unknown): RegistryReviewDecision | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.entity !== 'string' || (raw.decision !== 'accept' && raw.decision !== 'reject')) {
-    return undefined;
-  }
-  const decision: RegistryReviewDecision = { entity: raw.entity, decision: raw.decision };
-  if (raw.componentKey !== undefined) {
-    if (typeof raw.componentKey !== 'string') return undefined;
-    decision.componentKey = raw.componentKey;
-  }
-  if (raw.comment !== undefined) {
-    if (typeof raw.comment !== 'string') return undefined;
-    decision.comment = raw.comment;
-  }
-  return decision;
-}
-
 /**
  * Handle a registry request. Returns false (untouched response) when the
  * path is not a registry path, true when a response was written.
@@ -220,8 +157,8 @@ export async function handleLayerRegistryRequest(
   opts: LayerRegistryRouteOptions
 ): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://localhost');
-  if (!url.pathname.startsWith(BASE)) return false;
-  const rawSegments = url.pathname.slice(BASE.length).split('/').filter(Boolean);
+  if (!url.pathname.startsWith(REGISTRY_API_BASE)) return false;
+  const rawSegments = url.pathname.slice(REGISTRY_API_BASE.length).split('/').filter(Boolean);
   const [head] = rawSegments;
   if (head !== 'layers' && head !== 'refs' && head !== 'reviews' && head !== 'reports') return false;
   let segments: string[];
@@ -345,431 +282,16 @@ export async function handleLayerRegistryRequest(
     return json(res, 405, { error: `unsupported ${method} on reports` });
   }
 
-  // ----- refs --------------------------------------------------------------
-  if (head === 'refs') {
-    if (method === 'GET' && segments.length === 1) {
-      return json(res, 200, { refs: registry.listRefs() });
-    }
-    if (method === 'PUT' && segments.length === 2) {
-      const text = await readBody(req, maxBytes);
-      if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-      const parsed = parseJson(text);
-      if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
-      const body = parsed.value as { layers?: unknown; policy?: unknown } | undefined;
-      if (
-        !body ||
-        (body.layers !== undefined &&
-          !(Array.isArray(body.layers) && body.layers.every((id) => typeof id === 'string')))
-      ) {
-        return json(res, 400, { error: 'body must be { layers?: string[], policy?: RefPolicy }' });
-      }
-      const policy = body.policy === undefined ? undefined : parseRefPolicy(body.policy);
-      if (body.policy !== undefined && policy === undefined) {
-        return json(res, 400, {
-          error: 'policy must be { requireHumanApproval?: boolean, requiredChecks?: string[] }',
-        });
-      }
-      const name = segments[1];
-      const existing = registry.getRef(name);
-      const layers = (body.layers as string[] | undefined) ?? existing?.layers ?? [];
-      const missing = layers.filter((id) => !registry.hasLayer(id));
-      if (missing.length > 0) return json(res, 422, { error: `unknown layer(s): ${missing.join(', ')}` });
-      // Policy-protected refs only move through the merge endpoint — that
-      // is where required checks and approval rules are enforced.
-      const layersChanged =
-        existing !== undefined && JSON.stringify(existing.layers) !== JSON.stringify(layers);
-      if (existing?.policy && layersChanged) {
-        return json(res, 409, {
-          error: `ref ${name} is policy-protected; move it via POST ${BASE}refs/${name}/merge`,
-        });
-      }
-      // A protected ref's policy is immutable through this API in v1:
-      // letting any write principal PUT `{ "policy": {} }` would strip
-      // requireHumanApproval/requiredChecks and neuter the merge gate.
-      // (Idempotent re-PUT of the identical policy is allowed.)
-      if (
-        existing?.policy &&
-        policy !== undefined &&
-        JSON.stringify(existing.policy) !== JSON.stringify(policy)
-      ) {
-        return json(res, 409, {
-          error: `ref ${name} is policy-protected; its policy cannot be changed via PUT`,
-        });
-      }
-      const entry: RefEntry = {
-        layers,
-        ...(policy ? { policy } : existing?.policy ? { policy: existing.policy } : {}),
-      };
-      try {
-        registry.setRef(name, entry);
-      } catch (err) {
-        const handled = handlePushError(res, err);
-        if (handled) return handled;
-        throw err;
-      }
-      if (body?.layers !== undefined) {
-        emitRegistryEvent(webhooks, 'ref.moved', { ref: name, layers: entry.layers });
-      }
-      return json(res, existing ? 200 : 201, { ref: name, ...entry });
-    }
-    if (method === 'GET' && segments.length === 2) {
-      const entry = registry.getRef(segments[1]);
-      if (!entry) return json(res, 404, { error: `no ref ${segments[1]}` });
-      return json(res, 200, { ref: segments[1], ...entry });
-    }
-    if (method === 'POST' && segments.length === 3 && segments[2] === 'merge') {
-      const text = await readBody(req, maxBytes);
-      if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-      const parsed = parseJson(text);
-      if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
-      const body = parsed.value as
-        | {
-            candidate?: string;
-            preview?: boolean;
-            resolve?: 'ours' | 'theirs';
-            resolutions?: unknown[];
-            waivers?: Waiver[];
-            allow_unrelated?: boolean;
-          }
-        | undefined;
-      if (!body?.candidate) return json(res, 400, { error: 'body must include { candidate: <layer id> }' });
-      if (!registry.getRef(segments[1])) return json(res, 404, { error: `no ref ${segments[1]}` });
-      if (!registry.hasLayer(body.candidate)) return json(res, 404, { error: `no layer ${body.candidate}` });
-
-      const init: MergeInit = { candidateId: body.candidate, into: segments[1] };
-      if (body.preview) init.preview = true;
-      if (body.resolve === 'ours' || body.resolve === 'theirs') init.resolve = body.resolve;
-      // Per-conflict resolutions from the review UI: strictly-shaped
-      // ours/theirs decisions, or edit-in-place with the replacement
-      // attributes (08-review.md §8.3). The engine re-validates edited
-      // targets (componentKey-scoped, non-relation) when applying.
-      if (body.resolutions !== undefined) {
-        if (!Array.isArray(body.resolutions)) {
-          return json(res, 400, { error: 'resolutions must be an array of { path, component_key?, choice }' });
-        }
-        const parsedResolutions: NonNullable<MergeInit['resolutions']> = [];
-        for (const item of body.resolutions) {
-          if (typeof item !== 'object' || item === null) {
-            return json(res, 400, { error: 'each resolution must be { path, component_key?, choice: "ours" | "theirs" | "edited" }' });
-          }
-          const raw = item as Record<string, unknown>;
-          const choice = raw.choice;
-          if (typeof raw.path !== 'string' || (choice !== 'ours' && choice !== 'theirs' && choice !== 'edited')) {
-            return json(res, 400, { error: 'each resolution must be { path, component_key?, choice: "ours" | "theirs" | "edited" }' });
-          }
-          if (raw.component_key !== undefined && typeof raw.component_key !== 'string') {
-            return json(res, 400, { error: 'component_key must be a string when present' });
-          }
-          if (choice === 'edited') {
-            if (
-              typeof raw.component_key !== 'string' ||
-              typeof raw.attributes !== 'object' ||
-              raw.attributes === null ||
-              Array.isArray(raw.attributes)
-            ) {
-              return json(res, 400, {
-                error: 'an edited resolution must be { path, component_key, choice: "edited", attributes: { ... } }',
-              });
-            }
-          }
-          parsedResolutions.push({
-            path: raw.path,
-            choice,
-            ...(raw.component_key !== undefined ? { componentKey: raw.component_key as string } : {}),
-            ...(choice === 'edited'
-              ? { attributes: raw.attributes as Record<string, unknown> }
-              : {}),
-          });
-        }
-        init.resolutions = parsedResolutions;
-      }
-      if (Array.isArray(body.waivers)) init.waivers = body.waivers;
-      if (body.allow_unrelated) init.allowUnrelated = true;
-      if (principal) init.principal = principal.userId;
-      // `requireHumanApproval` derives from server-verified state — an
-      // approved review object for this (candidate, ref), recorded by the
-      // feedback endpoint with the approver's authenticated identity. A
-      // caller-asserted approved_by body field would let any write-capable
-      // agent bypass the branch protection (unlike the CLI, where the
-      // local store's operator IS the approver). Only the LATEST review
-      // for the pair is authoritative: a stale approval must not outlive
-      // a newer review that was reopened or marked changes-requested.
-      const latestReview = registry
-        .listReviews()
-        .filter((r) => r.layerId === body.candidate && r.into === segments[1])
-        .reduce<RegistryReview | undefined>(
-          (acc, r) => (acc === undefined || r.openedAt >= acc.openedAt ? r : acc),
-          undefined
-        );
-      if (latestReview?.status === 'approved' && latestReview.approvedBy !== undefined) {
-        init.approvedBy = latestReview.approvedBy;
-      }
-      // The shared flow's requireHumanApproval only fires for
-      // `author.kind === 'agent'`, but the kind is self-asserted — an
-      // agent that claims to be human would skip the gate. The registry
-      // cannot attest species, so for protected refs it requires an
-      // approval for EVERY candidate, from a principal other than the
-      // (push-credential-bound) author. Previews stay read-only.
-      const targetRef = registry.getRef(segments[1]);
-      if (targetRef?.policy?.requireHumanApproval && !body.preview) {
-        if (init.approvedBy === undefined) {
-          return json(res, 403, {
-            status: 'policy-failure',
-            reason: `ref ${segments[1]} requires an approved review for every merge candidate`,
-          });
-        }
-        const candidateAuthor = attributedAuthor(registry.loadLayer(body.candidate));
-        if (candidateAuthor === undefined) {
-          // Unknown authorship means approver-vs-author separation cannot
-          // be verified — fail closed rather than let a de-facto author
-          // approve their own manifest-stripped layer.
-          return json(res, 403, {
-            status: 'policy-failure',
-            reason: `candidate ${body.candidate} carries no provenance author (none stated, or a blank principal); requireHumanApproval refs need attributable candidates`,
-          });
-        }
-        if (init.approvedBy === candidateAuthor) {
-          return json(res, 403, {
-            status: 'policy-failure',
-            reason: `approval by the layer author ${candidateAuthor} does not satisfy requireHumanApproval`,
-          });
-        }
-      }
-
-      let outcome: ReturnType<typeof mergeIntoRef>;
-      try {
-        outcome = mergeIntoRef(registry, init);
-      } catch (err) {
-        const handled = handlePushError(res, err);
-        if (handled) return handled;
-        // The engine refuses malformed edited resolutions (entity-level
-        // conflict, relation pseudo-component): a client error, not 500.
-        if (err instanceof Error && err.message.includes('edited resolution')) {
-          return json(res, 400, { error: err.message });
-        }
-        throw err;
-      }
-      switch (outcome.status) {
-        case 'fast-forward':
-          emitRegistryEvent(webhooks, 'ref.merged', {
-            ref: segments[1],
-            candidate: body.candidate,
-            status: outcome.status,
-            auto: false,
-          });
-          return json(res, 200, { status: outcome.status, layers: outcome.refLayers });
-        case 'merged':
-          emitRegistryEvent(webhooks, 'ref.merged', {
-            ref: segments[1],
-            candidate: body.candidate,
-            status: outcome.status,
-            auto: false,
-            merge_layer: outcome.mergeLayerId,
-          });
-          return json(res, 200, {
-            status: outcome.status,
-            merge_layer: outcome.mergeLayerId,
-            layers: outcome.refLayers,
-            ancestor_matched: outcome.ancestorMatched,
-          });
-        case 'preview':
-          return json(res, 200, {
-            status: outcome.status,
-            plan: outcome.plan,
-            ancestor_matched: outcome.ancestorMatched,
-          });
-        case 'conflicts':
-          return json(res, 409, { status: outcome.status, conflicts: outcome.conflicts });
-        case 'policy-failure':
-          return json(res, 403, { status: outcome.status, reason: outcome.reason });
-        case 'unrelated-base':
-          return json(res, 422, { status: outcome.status, declared_base: outcome.declaredBase });
-      }
-    }
-    return json(res, 405, { error: `unsupported ${method} on refs` });
-  }
-
-  // ----- reviews -----------------------------------------------------------
-  if (method === 'GET' && segments.length === 1) {
-    return json(res, 200, { reviews: registry.listReviews() });
-  }
-  if (method === 'GET' && segments.length === 2) {
-    const review = registry.getReview(segments[1]);
-    if (!review) return json(res, 404, { error: `no review ${segments[1]}` });
-    return json(res, 200, review);
-  }
-  if (method === 'POST' && segments.length === 1) {
-    const text = await readBody(req, maxBytes);
-    if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-    const parsed = parseJson(text);
-    if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
-    const body = parsed.value as
-      | { layer_id?: string; into?: string; reviewers?: string[] }
-      | undefined;
-    if (!body?.layer_id || !body.into) {
-      return json(res, 400, { error: 'body must include { layer_id, into }' });
-    }
-    if (!registry.hasLayer(body.layer_id)) return json(res, 404, { error: `no layer ${body.layer_id}` });
-    if (!registry.getRef(body.into)) return json(res, 404, { error: `no ref ${body.into}` });
-    const review: RegistryReview = {
-      id: crypto.randomUUID(),
-      layerId: body.layer_id,
-      into: body.into,
-      reviewers: Array.isArray(body.reviewers) ? body.reviewers : [],
-      status: 'open',
-      feedback: [],
-      ...(principal ? { openedBy: principal.userId } : {}),
-      openedAt: new Date().toISOString(),
-    };
-    try {
-      registry.putReview(review);
-    } catch (err) {
-      const handled = handlePushError(res, err);
-      if (handled) return handled;
-      throw err;
-    }
-    emitRegistryEvent(webhooks, 'review.opened', { id: review.id, layer_id: review.layerId, into: review.into });
-    return json(res, 201, { id: review.id });
-  }
-  // Review comments as BCF topics bound to (review, entity, componentKey?)
-  // per 08-review.md §8.6. Reads are open to any authenticated principal
-  // (agents consume them via get_review_feedback); writes follow the same
-  // named-reviewers gate as decisions.
-  if (segments.length === 3 && segments[2] === 'topics') {
-    const review = registry.getReview(segments[1]);
-    if (!review) return json(res, 404, { error: `no review ${segments[1]}` });
-    if (method === 'GET') {
-      return json(res, 200, { topics: review.topics ?? [] });
-    }
-    if (method === 'POST') {
-      const actor = principal?.userId ?? 'anonymous';
-      if (review.reviewers.length > 0 && !review.reviewers.includes(actor)) {
-        return json(res, 403, { error: `only the named reviewers may act on review ${review.id}` });
-      }
-      const text = await readBody(req, maxBytes);
-      if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-      const parsed = parseJson(text);
-      if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
-      const body = parsed.value as
-        | { title?: unknown; description?: unknown; entity?: unknown; component_key?: unknown; viewpoint?: unknown }
-        | undefined;
-      if (!body || typeof body.title !== 'string' || body.title.trim().length === 0 || typeof body.entity !== 'string') {
-        return json(res, 400, { error: 'body must include { title: string, entity: string }' });
-      }
-      if (body.description !== undefined && typeof body.description !== 'string') {
-        return json(res, 400, { error: 'description must be a string when present' });
-      }
-      if (body.component_key !== undefined && typeof body.component_key !== 'string') {
-        return json(res, 400, { error: 'component_key must be a string when present' });
-      }
-      if (
-        body.viewpoint !== undefined &&
-        (typeof body.viewpoint !== 'object' || body.viewpoint === null || Array.isArray(body.viewpoint))
-      ) {
-        return json(res, 400, { error: 'viewpoint must be an object when present' });
-      }
-      const topic: RegistryReviewTopic = {
-        guid: crypto.randomUUID(),
-        title: body.title.trim(),
-        entity: body.entity,
-        ...(body.description !== undefined ? { description: body.description } : {}),
-        ...(body.component_key !== undefined ? { componentKey: body.component_key } : {}),
-        ...(principal ? { author: principal.userId } : {}),
-        createdAt: new Date().toISOString(),
-        ...(body.viewpoint !== undefined ? { viewpoint: body.viewpoint as Record<string, unknown> } : {}),
-      };
-      review.topics = [...(review.topics ?? []), topic];
-      try {
-        registry.putReview(review);
-      } catch (err) {
-        const handled = handlePushError(res, err);
-        if (handled) return handled;
-        throw err;
-      }
-      emitRegistryEvent(webhooks, 'review.commented', { id: review.id, guid: topic.guid, entity: topic.entity });
-      return json(res, 201, { guid: topic.guid, topic_count: review.topics.length });
-    }
-    return json(res, 405, { error: `unsupported ${method} on review topics` });
-  }
-  if (method === 'POST' && segments.length === 3 && segments[2] === 'feedback') {
-    const review = registry.getReview(segments[1]);
-    if (!review) return json(res, 404, { error: `no review ${segments[1]}` });
-    // When the review names reviewers, only they may act on it.
-    const actor = principal?.userId ?? 'anonymous';
-    if (review.reviewers.length > 0 && !review.reviewers.includes(actor)) {
-      return json(res, 403, { error: `only the named reviewers may act on review ${review.id}` });
-    }
-    const text = await readBody(req, maxBytes);
-    if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-    const parsed = parseJson(text);
-    if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
-    const body = parsed.value as { decisions?: unknown[]; status?: unknown } | undefined;
-    if (!body || !Array.isArray(body.decisions)) {
-      return json(res, 400, { error: 'body must include { decisions: [...] }' });
-    }
-    // Stored reviews are a contract for downstream tooling: reject unknown
-    // decision shapes and status values instead of persisting them verbatim.
-    const decisions: RegistryReviewDecision[] = [];
-    for (const item of body.decisions) {
-      const decision = parseReviewDecision(item);
-      if (!decision) {
-        return json(res, 400, {
-          error:
-            'each decision must be { entity: string, decision: "accept" | "reject", componentKey?: string, comment?: string }',
-        });
-      }
-      decisions.push(decision);
-    }
-    if (body.status !== undefined && body.status !== 'approved' && body.status !== 'changes-requested') {
-      return json(res, 400, { error: 'status must be "approved" or "changes-requested"' });
-    }
-    if (body.status === 'approved') {
-      // For a ref that requires human approval, an EMPTY reviewer set means
-      // there is no allowlist to attest the approver against — any principal
-      // (including a second token an attacker mints for a distinct identity)
-      // could self-approve past the merge gate, since the only other check is
-      // approver != layer author. Require an explicit reviewer allowlist before
-      // an approval can satisfy a protected ref.
-      //
-      // DESIGN GAP (partially addressed): this closes the "no reviewers named
-      // -> anyone approves" hole, but does NOT fully close self-approval. A
-      // reviewer named in the allowlist could still be a second identity the
-      // same operator controls; the registry cannot attest that two principals
-      // are genuinely different humans. Closing that needs an identity provider
-      // that binds principals to verified, distinct humans (out of scope here).
-      const protectedRef = registry.getRef(review.into)?.policy?.requireHumanApproval === true;
-      if (protectedRef && review.reviewers.length === 0) {
-        return json(res, 403, {
-          error: `review ${review.id} targets a ref that requires human approval but names no reviewers; add an explicit reviewer allowlist before approving`,
-        });
-      }
-      // No self-approval: the layer's manifest author cannot satisfy the
-      // approval its own merge needs. (Human-vs-agent identity of the
-      // approver is the auth provider's responsibility — the registry
-      // enforces attributability and separation, not species.) An
-      // unattributed layer (no author, or a blank principal) cannot be
-      // checked here; the protected-ref merge gate refuses it instead.
-      const layer = registry.hasLayer(review.layerId) ? registry.loadLayer(review.layerId) : undefined;
-      const author = layer ? attributedAuthor(layer) : undefined;
-      if (author !== undefined && author === actor) {
-        return json(res, 403, { error: `layer author ${author} cannot approve their own review` });
-      }
-    }
-    review.feedback.push(...decisions);
-    if (body.status === 'approved' || body.status === 'changes-requested') {
-      review.status = body.status;
-      // Approval identity is server-recorded, never caller-asserted: the
-      // merge endpoint reads it back for requireHumanApproval policies.
-      if (body.status === 'approved') review.approvedBy = actor;
-      else delete review.approvedBy;
-    }
-    registry.putReview(review);
-    emitRegistryEvent(webhooks, 'review.updated', {
-      id: review.id,
-      status: review.status,
-      decision_count: review.feedback.length,
-    });
-    return json(res, 200, { id: review.id, status: review.status, decision_count: review.feedback.length });
-  }
-  return json(res, 405, { error: `unsupported ${method} on reviews` });
+  const ctx: LayerRegistryRouteContext = {
+    req,
+    res,
+    method,
+    segments,
+    principal,
+    registry,
+    maxBytes,
+    webhooks,
+  };
+  if (head === 'refs') return handleLayerRegistryRefsRequest(ctx);
+  return handleLayerRegistryReviewsRequest(ctx);
 }

@@ -16,16 +16,16 @@ import { readStepSlots } from './step-argument-parser.js';
 const BOOLEAN_RESULTS = ['IFCBOOLEANRESULT', 'IFCBOOLEANCLIPPINGRESULT'];
 
 /** Why such an operand is refused. */
-export const OPERAND = "a Boolean result names it as an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
+const OPERAND = "a Boolean result names it as an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
 
 /** Why a surface model is refused when a Boolean result cannot be parsed (#12742). */
-export const UNREADABLE_BOOLEAN = "an unreadable Boolean result prevents verifying it is not an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
+const UNREADABLE_BOOLEAN = "an unreadable Boolean result prevents verifying it is not an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
 
 /**
  * The records a Boolean result names as an operand, or null when any Boolean
  * result cannot be parsed, so callers refuse surface models conservatively.
  */
-export function booleanOperands(source: SourceRecords): Set<number> | null {
+function booleanOperands(source: SourceRecords): Set<number> | null {
   const operands = new Set<number>();
   for (const type of BOOLEAN_RESULTS) {
     for (const id of source.ids(type)) {

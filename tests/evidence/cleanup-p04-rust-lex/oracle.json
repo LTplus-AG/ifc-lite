@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Rust block comments nest. The lexer must count each inner `/*`, or a comment ends at the first `*/` and the rest of it is read as code, so a read call quoted inside the comment is flagged as if it ran.",
+  "key": "scripts/lib/rust-lex.mjs",
+  "mutation": "tests/evidence/cleanup-p04-rust-lex/nested-block-comment-depth.oracle.patch",
+  "test": "scripts/check-rust-source-text-assertions.test.mjs"
+}

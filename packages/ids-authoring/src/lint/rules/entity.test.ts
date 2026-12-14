@@ -47,7 +47,12 @@ const FIXTURES: RuleFixtures[] = [
       one(entity('IFCDOORTYPE'), partOf('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCBUILDINGSTOREY')),
       one(entity('IFCWINDOWTYPE') + partOf('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCBUILDINGSTOREY')),
     ],
-    negative: [one(entity('IFCDOOR'), partOf('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCBUILDINGSTOREY')), one(entity('IFCDOORTYPE'), attribute('Name'))],
+    negative: [
+      one(entity('IFCDOOR'), partOf('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCBUILDINGSTOREY')),
+      one(entity('IFCDOORTYPE'), attribute('Name')),
+      // No relation named: any part-of relation counts.
+      one(entity('IFCDOORTYPE'), `<partOf>${entity('IFCBUILDINGSTOREY')}</partOf>`),
+    ],
     fixes: 1,
   },
   {

@@ -119,13 +119,15 @@ test('prebuilt dist: STRUCTURAL_COVERAGE_PREBUILT=1 scores dist/ on disk without
 test('#9668 gate remedy: each generator failure class has an actionable remedy', () => {
   const dir = mkdtempSync(join(tmpdir(), 'structural-remedy-'));
   try {
-    mkdirSync(join(dir, 'scripts'));
+    mkdirSync(join(dir, 'scripts/lib'), { recursive: true });
     cpSync(join(root, 'scripts/check-generated.mjs'), join(dir, 'scripts/check-generated.mjs'));
+    cpSync(join(root, 'scripts/lib/generated-gate-runner.mjs'), join(dir, 'scripts/lib/generated-gate-runner.mjs'));
     const gate = spawnSync(process.execPath, [join(dir, 'scripts/check-generated.mjs')], {
       encoding: 'utf8', env: { ...process.env, IFC_LITE_GENERATED_GATE: 'check:structural-coverage-ledger' },
     });
     assert.equal(gate.status, 1);
     const remedy = gate.stdout + gate.stderr;
+    assert.doesNotMatch(remedy, /ERR_MODULE_NOT_FOUND/, 'the temp tree is missing a module the gate imports; copy it above');
     // Break the generator's input each way it refuses, and require the remedy to quote what it printed.
     const r1 = JSON.parse(readFileSync(join(root, 'tests/structural-coverage/baseline/r1.json'), 'utf8'));
     const write = (name, content) => { const p = join(dir, name); writeFileSync(p, typeof content === 'string' ? content : JSON.stringify(content)); return p; };

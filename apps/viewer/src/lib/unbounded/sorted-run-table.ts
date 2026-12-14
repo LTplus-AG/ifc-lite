@@ -315,7 +315,7 @@ export class SortedU32PairTable {
   }
 
   /** Merge-join lookup for ascending sorted `keys` — reads each touched 64 KiB page at most once! */
-  lookupSortedKeys(sortedKeys: Uint32Array): { keys: Uint32Array; vals: Uint32Array } {
+  lookupSortedKeys(sortedKeys: Uint32Array, maxPairs = Infinity): { keys: Uint32Array; vals: Uint32Array } {
     if (this.totalRecords === 0 || sortedKeys.length === 0 || this.fences.length === 0) {
       return { keys: new Uint32Array(0), vals: new Uint32Array(0) };
     }
@@ -337,6 +337,7 @@ export class SortedU32PairTable {
           else hi = mid;
         }
         while (lo < loadedCount && this.pageScratch[lo * 2]! === uk) {
+          if (outKeys.length >= maxPairs) throw new RangeError('IFC tile side-data budget exceeded');
           outKeys.push(uk);
           outVals.push(this.pageScratch[lo * 2 + 1]! >>> 0);
           lo++;

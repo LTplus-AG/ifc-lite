@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Bypass firstNonBlank in ask-helpers.ts findExtremeElement so blank entity names render empty quotes and fail ask.test.ts (#13382).",
+  "key": "packages/cli/src/commands/ask-helpers.ts",
+  "mutation": "tests/evidence/cli-ask-helpers/blank-extreme-name.oracle.patch",
+  "test": "packages/cli/src/commands/ask.test.ts"
+}

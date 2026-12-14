@@ -5,7 +5,7 @@ import { reviewSHA256 } from './capture-budget.js';
 import { targetState, type NativeReviewTarget } from './capture-ownership.js';
 import type { NativeReviewModel } from './capture-types.js';
 
-export type PortableOwnerRefusal = 'work-bound' | 'source-unavailable' | 'target-changed' | 'scope'
+type PortableOwnerRefusal = 'work-bound' | 'source-unavailable' | 'target-changed' | 'scope'
   | 'model-edited' | 'identity-unavailable' | 'identity-ambiguous' | 'source-ambiguous' | 'aborted';
 export interface PortableOwner {
   model: NativeReviewModel;

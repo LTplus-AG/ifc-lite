@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { QUEUE_LABELS } from './lib/base-stale.mjs';
 
 import {
   KEEP_LABEL,
@@ -29,7 +30,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
-const MERGIFY = parse(readFileSync(join(REPO_ROOT, '.mergify.yml'), 'utf8'));
+const POLICY = parse(readFileSync(join(REPO_ROOT, '.github/queue-bot.yml'), 'utf8'));
 /** A GitHub Actions expression as the YAML spells it, without a template-looking string literal. */
 const expr = (s) => '$' + '{{ ' + s + ' }}';
 
@@ -99,7 +100,7 @@ test('scheduled: a ready PR is queued; the label is added only if missing', () =
   const regen = decideScheduled({ ...ON, pr: { ...PR, draft: true, labels: [QUEUE_LABEL] }, served: 'x' });
   assert.deepEqual([regen.action, regen.addLabel, regen.warn], ['queue', false, undefined]);
   assert.match(regen.reason, /keeps the label until it lands/);
-  // Pending checks do not block: Mergify waits for its own conditions.
+  // The production queue checks readiness separately.
   assert.equal(decideScheduled({ ...ON, pr: PR, checkRuns: [{ name: 'x', status: 'queued', conclusion: null }], statuses: [] }).action, 'queue');
 });
 
@@ -150,11 +151,11 @@ function logsOf(fn) {
   }
 }
 
-test('CLI --scheduled: labels mergify-trial (the only write, no comment), writes the summary line', () => {
+test('CLI --scheduled: labels queue (the only write, no comment), writes the summary line', () => {
   const summary = join(TMP, 'summary-queue.md');
   const { api, calls } = fakeApi(scheduledRoutes());
   const { line } = run(['--scheduled'], { ...ENV, GITHUB_STEP_SUMMARY: summary }, api, AT_0915);
-  assert.match(line, /scheduled\): queued: #42: labelled mergify-trial/);
+  assert.match(line, /scheduled\): queued: #42: labelled queue/);
   assert.equal(readFileSync(summary, 'utf8'), `${line}\n`);
   const writes = calls.filter((a) => a.includes('-f') || a.includes('-X'));
   assert.deepEqual(writes, [['repos/o/r/issues/42/labels', '-f', `labels[]=${QUEUE_LABEL}`]]);
@@ -232,7 +233,7 @@ test('WINDOW (#12205): a dropped run is made up by the next one; the window is s
   // A human took the label off at 10:30: later runs in the same window do not put it back.
   const again = runAt('2026-12-02T11:07:00Z', { labelledAt: ['2026-12-02T09:52:04Z'] });
   assert.equal(again.labelled, false);
-  assert.match(again.line, /skipped: #42: window served: #42 was labelled mergify-trial at 2026-12-02T09:52:04Z, in the window that opened 2026-12-02 09:00 UTC/);
+  assert.match(again.line, /skipped: #42: window served: #42 was labelled queue at 2026-12-02T09:52:04Z, in the window that opened 2026-12-02 09:00 UTC/);
   // The 17:00 window is a new one, whatever happened at 09:52.
   assert.equal(runAt('2026-12-02T17:07:00Z', { labelledAt: ['2026-12-02T09:52:04Z'] }).labelled, true);
 });
@@ -248,7 +249,7 @@ test('WINDOW: a release labelled in this window that already landed serves it; i
   const merged = { mergedAt: '2026-12-02T12:40:11Z', labelledAt: ['2026-12-02T09:07:30Z'] };
   const r = runAt('2026-12-02T13:22:00Z', { merged });
   assert.equal(r.labelled, false);
-  assert.match(r.line, /window served: #41 was labelled mergify-trial at 2026-12-02T09:07:30Z/);
+  assert.match(r.line, /window served: #41 was labelled queue at 2026-12-02T09:07:30Z/);
   assert.ok(!r.calls.some((a) => a.some((x) => x.includes('check-runs'))), 'a served window reads no checks');
   assert.equal(runAt('2026-12-02T17:22:00Z', { merged }).labelled, true);
 });
@@ -268,7 +269,7 @@ test('WINDOW (review): a label added in an EARLIER window and taken off by hand 
   const history = { labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-02T09:10:00Z'] };
   const r = runAt('2026-12-02T09:22:00Z', history);
   assert.equal(r.labelled, false, r.line);
-  assert.match(r.line, /window served: #42 had mergify-trial removed at 2026-12-02T09:10:00Z, in the window that opened 2026-12-02 09:00 UTC/);
+  assert.match(r.line, /window served: #42 had queue removed at 2026-12-02T09:10:00Z, in the window that opened 2026-12-02 09:00 UTC/);
   // The next window queues again; a run by hand queues at once.
   assert.equal(runAt('2026-12-02T17:07:00Z', history).labelled, true);
   assert.equal(runAt('2026-12-02T09:22:00Z', history, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' }).labelled, true);
@@ -307,9 +308,19 @@ test('CLI: needs REPO and a mode', () => {
 
 // ------------------------------------------------------------ wiring
 
-test('WIRING: QUEUE_LABEL is the label the release queue\'s entry rule requires', () => {
-  const rule = MERGIFY.queue_rules.find((r) => r.name === 'release');
-  assert.ok(rule.queue_conditions.includes(`label=${QUEUE_LABEL}`));
+test('queue admission, release cadence and base checks use one label', () => {
+  assert.deepEqual(POLICY.labels.queue, ['queue']);
+  assert.deepEqual([QUEUE_LABEL], POLICY.labels.queue);
+  assert.deepEqual(QUEUE_LABELS, POLICY.labels.queue);
+  const stale = workflow('base-stale.yml');
+  const trigger = `github.event.label.name == '${QUEUE_LABEL}'`;
+  assert.equal(stale.jobs.judge.if, `github.event_name != 'pull_request_target' || ${trigger}`);
+  for (const key of ['group', 'cancel-in-progress']) {
+    assert.ok(stale.concurrency[key].includes(trigger), key);
+  }
+  const sweep = workflow('oracle-file-sweep.yml').jobs.sweep.steps.find(s => s.name === 'Open or update the sweep PR');
+  const labels = [...sweep.run.matchAll(/--label (\S+)/g)].map(match => match[1]);
+  assert.deepEqual(labels, ['unqueued', 'revert-oracle-exempt', QUEUE_LABEL]);
 });
 
 test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and calls --scheduled with both switches', () => {
@@ -333,10 +344,11 @@ test('WIRING: release.yml labels on regeneration only with the cadence off', () 
   const steps = workflow('release.yml').jobs.release.steps;
   const label = steps.find((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
   assert.ok(label);
+  assert.deepEqual([...label.run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
   assert.equal(label.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
 });
 
-test('WIRING (#12205): no regeneration path runs the cadence script, so none takes mergify-trial off', () => {
+test('WIRING (#12205): no regeneration path runs the cadence script, so none takes queue off', () => {
   // The script itself no longer has a mode that removes the label (see `CLI: needs REPO and a mode`).
   for (const [name, job] of [['release.yml', 'release'], ['release-pr-freshness.yml', 'freshness']]) {
     const runs = workflow(name).jobs[job].steps.map((step) => step.run);

@@ -9,24 +9,24 @@
 // `mapping.ts`) instead of corrupting a listing with guessed data.
 // ============================================================================
 
-export interface GraphFolderFacet {
+interface GraphFolderFacet {
   readonly childCount?: number;
 }
 
-export interface GraphFileFacet {
+interface GraphFileFacet {
   readonly mimeType?: string;
 }
 
-export interface GraphDeletedFacet {
+interface GraphDeletedFacet {
   readonly state?: string;
 }
 
-export interface GraphIdentity {
+interface GraphIdentity {
   readonly id?: string;
   readonly displayName?: string;
 }
 
-export interface GraphIdentitySet {
+interface GraphIdentitySet {
   readonly user?: GraphIdentity;
   readonly application?: GraphIdentity;
 }
@@ -58,14 +58,6 @@ export interface GraphDrive {
   readonly name?: string;
   readonly driveType?: string;
   readonly owner?: GraphIdentitySet;
-}
-
-/** `{ value: T[], '@odata.nextLink'?: string }` — every Graph collection response. */
-export interface GraphCollectionPage<T> {
-  readonly value: readonly T[];
-  readonly ['@odata.nextLink']?: string;
-  /** Present on `/delta` responses once the feed has caught up. */
-  readonly ['@odata.deltaLink']?: string;
 }
 
 export type GraphDecoder<T> = (raw: unknown) => T;

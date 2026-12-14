@@ -4,6 +4,7 @@
 
     use super::*;
     use super::arrangement::Arrangement;
+    use super::geom2d::{point_in_polygon, representative_point};
 
     /// Build a closed loop of `corners` (CCW), each edge tagged with one
     /// source element id (so we can assert provenance).

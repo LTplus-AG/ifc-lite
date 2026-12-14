@@ -1,0 +1,11 @@
+--- a/scripts/lib/review-signal-github.mjs
++++ b/scripts/lib/review-signal-github.mjs
+@@ -67,6 +67,8 @@
+       opts.pr,
+       '--json',
+       'headRefOid,isCrossRepository,statusCheckRollup,baseRefName',
++      '--repo',
++      opts.repo,
+     ],
+     `PR #${opts.pr}`,
+   );

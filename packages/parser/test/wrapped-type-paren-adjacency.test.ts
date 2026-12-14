@@ -195,3 +195,17 @@ describe('extractEntity / parseAttributeValue: a comment between the type name a
         }
     });
 });
+
+// #13357 adversarial review: a STEP comment beside `=` must not hide the record.
+describe('extractEntity: STEP comments around the entity `=`', () => {
+    it.each([
+        '#5=/* c */IFCWALL($,$,$,$,$,$,$,$,$);',
+        '#5 /* c */=IFCWALL($,$,$,$,$,$,$,$,$);',
+        '#5 /* a */ = /* b */ IFCWALL($,$,$,$,$,$,$,$,$);',
+    ])('reads %s', (line) => {
+        const { source, entityRefs } = scan(`DATA;\n${line}\nENDSEC;\n`);
+        const ref = entityRefs.find(r => r.expressId === 5);
+        expect(ref).toBeDefined();
+        expect(new EntityExtractor(source).extractEntity(ref!)?.type.toUpperCase()).toBe('IFCWALL');
+    });
+});

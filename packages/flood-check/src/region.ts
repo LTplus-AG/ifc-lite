@@ -28,8 +28,8 @@
 import { closestBoundaryPoint, insideRing, ringArea } from './geom.js';
 import type { MapPoint } from './types.js';
 
-export const OUTLINE_PROBE = 0.55;
-export const OUTLINE_CLEARANCE = 0.38;
+const OUTLINE_PROBE = 0.55;
+const OUTLINE_CLEARANCE = 0.38;
 
 type Rings = readonly (readonly MapPoint[])[];
 
@@ -76,7 +76,7 @@ export function prepareFootprint(footprint: { rings: Rings; source: string; cour
   return { rings: footprint.rings, courtyards, closedSmallRings };
 }
 
-export function hasRings(fp: PreparedFootprint): boolean {
+function hasRings(fp: PreparedFootprint): boolean {
   return fp.rings.length > 0;
 }
 

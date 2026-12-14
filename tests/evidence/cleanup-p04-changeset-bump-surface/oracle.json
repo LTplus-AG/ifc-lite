@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-changeset-bump's surface diff into scripts/lib/changeset-bump-surface.mjs must keep classifying a value export turned type-only as a demotion; filing it as a mere kind change would let a runtime API removal through ungated.",
+  "key": "scripts/lib/changeset-bump-surface.mjs",
+  "mutation": "tests/evidence/cleanup-p04-changeset-bump-surface/type-only-demotion.oracle.patch",
+  "test": "scripts/check-changeset-bump.test.mjs"
+}

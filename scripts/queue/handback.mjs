@@ -17,7 +17,7 @@
  * Options:
  *   --apply              act; without it the run is a dry run (snapshot + plan only)
  *   --ruleset-id N       the main ruleset (default: the one active repository ruleset on the default branch)
- *   --queue-labels a,b   labels that put a PR in the queue (default queue,mergify-trial)
+ *   --queue-labels a,b   labels to inventory for handback (default queue,mergify-trial)
  *   --out-dir DIR        where snapshots and reports go (default ./handback-out)
  *   --tick-timeout S     how long to wait for a Worker tick that read the switch, 30-3600 (default 180)
  *   --deny-app ID[,ID]   App ids that may never be written as bypass actors
@@ -79,7 +79,7 @@ const command = positionals[0];
 if (!['status', 'cutover', 'rollback'].includes(command) || positionals.length !== 1) usage('one command: status, cutover or rollback');
 if (!/^[\w.-]+\/[\w.-]+$/.test(o.repo ?? '')) usage('--repo OWNER/NAME');
 if (!/^\d+$/.test(o['queue-app-id'] ?? '')) usage('--queue-app-id <GitHub App id of the queue bot>');
-if (!/^https:\/\//.test(o['worker-url'] ?? '')) usage('--worker-url https://...');
+if (!(o['worker-url'] ?? '').startsWith('https://')) usage('--worker-url https://...');
 if (o.mergify && !process.env.MERGIFY_TOKEN) usage('--mergify needs MERGIFY_TOKEN in the environment');
 const tickTimeoutS = Number(o['tick-timeout']);
 if (!/^\d+$/.test(o['tick-timeout']) || tickTimeoutS < TICK_TIMEOUT_BOUNDS_S.min || tickTimeoutS > TICK_TIMEOUT_BOUNDS_S.max) {

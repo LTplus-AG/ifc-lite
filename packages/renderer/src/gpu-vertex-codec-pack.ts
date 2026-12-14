@@ -58,7 +58,7 @@ function octEncode(nx: number, ny: number, nz: number): [number, number] {
 const TRANS_POS_TOL = 5e-5; // 50 µm shape-match candidate gate
 
 /** Planned expansion mode: 0 = dict exact, 1 = raw, 2 = dict+u16 i5x3 ULP, 3 = dict+u32 i10x3 ULP. */
-export type VertexExpandMode = 0 | 1 | 2 | 3;
+type VertexExpandMode = 0 | 1 | 2 | 3;
 
 export interface PlannedVertexMesh {
   readonly mesh: MeshData;
@@ -85,19 +85,19 @@ const f32Scratch = new Float32Array(1);
 const u32Scratch = new Uint32Array(f32Scratch.buffer);
 
 /** Map an f32 value to a monotonic u32 ordering (adjacent floats differ by 1). */
-export function floatToOrd(f: number): number {
+function floatToOrd(f: number): number {
   f32Scratch[0] = f;
   const u = u32Scratch[0]!;
   return ((u & 0x80000000) !== 0 ? ~u : (u | 0x80000000)) >>> 0;
 }
 
 /** Raw IEEE-754 u32 bit pattern of an f32 value. */
-export function floatToBits(f: number): number {
+function floatToBits(f: number): number {
   f32Scratch[0] = f;
   return u32Scratch[0]!;
 }
 
-export const quantAxis = (v: number): number => Math.min(65535, Math.max(0, Math.round(v / QUANT_STEP)));
+const quantAxis = (v: number): number => Math.min(65535, Math.max(0, Math.round(v / QUANT_STEP)));
 
 /**
  * Compute the lattice-aligned quantization frame (`quantMin`, `step`) without
@@ -136,7 +136,7 @@ export function computeQuantizedFrame(
   }
   return { quantMin: [qminX, qminY, qminZ], step: QUANT_STEP };
 }
-export const gpuQuantAxis = (tVal: number, fOff: number): number =>
+const gpuQuantAxis = (tVal: number, fOff: number): number =>
   Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(tVal + fOff) * 1024) + 0.5))));
 
 /** Fast translation-invariant hash for candidate dictionary lookup. */

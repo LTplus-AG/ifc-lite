@@ -29,7 +29,7 @@ import type { KeyValueStore, Logger, PluginContext } from '@ifc-lite/plugin-api'
 
 export const DALUX_MOCK_BASE_URL = 'https://node1.field.dalux.com/service/api';
 
-export interface DaluxMockFolder {
+interface DaluxMockFolder {
   readonly folderId: string;
   readonly folderName: string;
   readonly parentFolderId?: string;
@@ -41,7 +41,7 @@ export interface DaluxMockFolder {
   readonly requiredProperties?: readonly string[];
 }
 
-export interface DaluxMockFile {
+interface DaluxMockFile {
   readonly fileId: string;
   readonly fileName: string;
   /** Omitted for a file sitting directly in the file area root. */
@@ -63,7 +63,7 @@ export interface DaluxMockFile {
 }
 
 /** One historical revision of a file, as a version set pins it. */
-export interface DaluxMockRevision {
+interface DaluxMockRevision {
   readonly fileRevisionId: string;
   readonly content: string | Uint8Array;
   readonly contentHash?: string;
@@ -80,7 +80,7 @@ export interface DaluxMockRevision {
  * A named snapshot pinning one revision of each listed file — the shape
  * `GET /3.0/projects/{p}/version_sets/{vs}/files` returns.
  */
-export interface DaluxMockVersionSet {
+interface DaluxMockVersionSet {
   readonly versionSetId: string;
   readonly name: string;
   readonly description?: string;
@@ -90,7 +90,7 @@ export interface DaluxMockVersionSet {
   readonly files: Readonly<Record<string, string>>;
 }
 
-export interface DaluxMockFileArea {
+interface DaluxMockFileArea {
   readonly fileAreaId: string;
   readonly fileAreaName: string;
   readonly fileAreaType: string;
@@ -98,7 +98,7 @@ export interface DaluxMockFileArea {
   readonly files: readonly DaluxMockFile[];
 }
 
-export interface DaluxMockProject {
+interface DaluxMockProject {
   readonly projectId: string;
   readonly projectName: string;
   readonly fileAreas: readonly DaluxMockFileArea[];
@@ -306,7 +306,7 @@ function downloadLinkFor(projectId: string, fileAreaId: string, fileId: string):
 }
 
 /** Largest part the real API accepts (spec: 104857600 bytes). */
-export const DALUX_MOCK_MAX_PART_BYTES = 104_857_600;
+const DALUX_MOCK_MAX_PART_BYTES = 104_857_600;
 
 interface UploadSlot {
   readonly fileAreaId: string;

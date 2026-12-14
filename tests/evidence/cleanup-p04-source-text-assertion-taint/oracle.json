@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "readFile (the fs/promises spelling, usually awaited) is a disk read as much as readFileSync. Without it in READ_NAMES, `await fsp.readFile(...)` starts no taint and every predicate on its result passes unflagged.",
+  "key": "scripts/source-text-assertion-taint.mjs",
+  "mutation": "tests/evidence/cleanup-p04-source-text-assertion-taint/awaited-read-file-starts-taint.oracle.patch",
+  "test": "scripts/check-source-text-assertions.test.mjs"
+}

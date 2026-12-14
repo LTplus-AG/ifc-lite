@@ -72,7 +72,9 @@ export function createStreamWatchdogState(): StreamWatchdogState {
 /**
  * Resolve with `next`, or reject with the stall error once the pool has been
  * silent for `watchdogMs` of running time. The timer is always cleared when
- * `next` settles first, including on rejection.
+ * `next` settles first, including on rejection. While the pull waits we may
+ * also publish buffered geometry once. This leaves the same iterator pull
+ * and stall deadline in force. Publishing errors fail the pull normally.
  */
 export function pullWithStallWatchdog<T>(
   next: Promise<T>,
@@ -80,10 +82,17 @@ export function pullWithStallWatchdog<T>(
   lastTotalMeshes: number,
   state: StreamWatchdogState,
   clock: WatchdogClock = BROWSER_CLOCK,
+  pending?: { afterMs: number; publish: () => void },
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let timer: unknown;
+    let publishTimer: unknown;
+    const finish = () => {
+      settled = true;
+      clock.clearTimeout(timer);
+      if (pending) clock.clearTimeout(publishTimer);
+    };
     const arm = () => {
       const armedAt = clock.now();
       timer = clock.setTimeout(() => {
@@ -95,7 +104,7 @@ export function pullWithStallWatchdog<T>(
           arm();
           return;
         }
-        settled = true;
+        finish();
         state.stall = { lateMs: Math.max(0, Math.round(lateMs)), hidden: clock.isHidden() };
         // Do NOT embed `file.name` here: this Error is captured by error
         // tracking (and auto-filed as a public GitHub issue), so a confidential
@@ -104,17 +113,26 @@ export function pullWithStallWatchdog<T>(
       }, watchdogMs);
     };
     arm();
+    if (pending) {
+      publishTimer = clock.setTimeout(() => {
+        if (settled) return;
+        try {
+          pending.publish();
+        } catch (error) {
+          finish();
+          reject(error);
+        }
+      }, pending.afterMs);
+    }
     next.then(
       (value) => {
         if (settled) return;
-        settled = true;
-        clock.clearTimeout(timer);
+        finish();
         resolve(value);
       },
       (error: unknown) => {
         if (settled) return;
-        settled = true;
-        clock.clearTimeout(timer);
+        finish();
         reject(error);
       },
     );

@@ -21,11 +21,13 @@ import { createCollabSession, createEntity, setAttribute, type CollabSession } f
 import { useViewerStore } from '@/store';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { bindLoadRecovery } from '@/hooks/loadRecoveryActions';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { installProductLayers, productRecovery } from '../product/install.js';
 import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
 
@@ -142,8 +144,8 @@ it('#12335 a viewer draft whose recomposition fails keeps its pending edits', as
 });
 
 const LATE_FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
-/** #12340: composes a base whose wall can take a native edit, and seeds one pending edit on it. */
-async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: number }> {
+/** #12340: composes a base whose wall can take a native edit, and optionally seeds one pending edit on it. */
+async function composeWall(seed = true): Promise<{ modelId: string; wall: number }> {
   const base = { header: { id: 'base-layer', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '' }, imports: [], schemas: {},
     data: [{ path: 'wall-guid-1', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, [LATE_FIRE]: { type: 'IfcLabel', value: 'REI60' } } }] };
   await act(async () => hookApi!.loadFederatedIfcx([new File([JSON.stringify(base)], 'base.ifcx', { type: 'application/json' })]));
@@ -151,7 +153,7 @@ async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: n
   const wall = layerStackPathToId?.get('wall-guid-1');
   assert.ok(modelId && wall !== undefined, 'precondition: the base composed with its wall');
   getOrCreateMutationView(useViewerStore, modelId); // as the property editor does before its first edit
-  assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI90'), 'precondition: the wall takes a native edit');
+  if (seed) assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI90'), 'precondition: the wall takes a native edit');
   return { modelId, wall };
 }
 
@@ -159,7 +161,7 @@ let denial: MutationDenialReason | null | undefined;
 function DenialProbe(): null { denial = useMutationDenialReason(); return null; }
 
 it('#12340 a viewer draft refuses an edit made while its recomposition runs, instead of dropping it', async (t: TestContext) => {
-  const { modelId, wall } = await composedWallWithPendingEdit();
+  const { modelId, wall } = await composeWall();
   const seen = editAtPreflightRead(t, modelId, wall);
 
   const outcome = await act(async () => publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }));
@@ -178,7 +180,7 @@ it('#12340 a viewer draft refuses an edit made while its recomposition runs, ins
 });
 
 it('#12340 a session draft refuses an edit made while its recomposition runs', async (t: TestContext) => {
-  const { modelId, wall } = await composedWallWithPendingEdit();
+  const { modelId, wall } = await composeWall();
   session = await createCollabSession({ roomId: 'draft-room-late', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
   createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
   const baseline = session.captureDocState();
@@ -196,7 +198,7 @@ it('#12340 a session draft refuses an edit made while its recomposition runs', a
 });
 
 it('#12340 a draft whose recomposition fails releases the edit gate and keeps its edits', async (t: TestContext) => {
-  const { modelId } = await composedWallWithPendingEdit();
+  const { modelId } = await composeWall();
   useViewerStore.setState({ editEnabled: true });
   await act(async () => root!.render(<><Probe /><DenialProbe /></>));
   failPreflightRead(t);
@@ -204,4 +206,234 @@ it('#12340 a draft whose recomposition fails releases the edit gate and keeps it
   assert.ok(dataMutationPermission(useViewerStore.getState(), modelId).allowed, 'a failed publish does not leave edits locked');
   assert.notEqual(denial, 'layer-publishing', 'a mounted edit control is told the publish ended');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives');
+});
+
+// #13347: the displayed model still owns the selection during another load's admission.
+it('guarded Apply and Undo cannot supersede a primary load during the layer read', async () => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const owner = useViewerStore.getState().ifcDataStore;
+  assert.ok(owner);
+  for (const overlay of [true, false]) {
+    const file = ifcxFile('edit.ifcx');
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      const bytes = await read();
+      useViewerStore.getState().setLoading(true);
+      useViewerStore.getState().setLastLoadRetry(() => assert.fail('stale Retry'));
+      return bytes;
+    };
+    const guard = () => assert.equal(useViewerStore.getState().ifcDataStore, owner);
+    await act(async () => {
+      try {
+        await assert.rejects(overlay
+          ? hookApi!.addIfcxOverlays([file], { beforePrimaryReset: guard, requireIdle: true, offerRetry: false })
+          : hookApi!.loadFederatedIfcx([file], guard, undefined, false, { requireIdle: true }), /load in progress/);
+        assert.equal(useViewerStore.getState().ifcDataStore, owner);
+        assert.equal(useViewerStore.getState().loading, true);
+        assert.equal(useViewerStore.getState().lastLoadRetry, null);
+      } finally {
+        useViewerStore.getState().setLoading(false);
+      }
+    });
+  }
+});
+
+it('#13347 guarded coordination loads retain primary replacement unless they request idle admission', async () => {
+  const file = ifcxFile('coordination.ifcx');
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    const bytes = await read();
+    useViewerStore.getState().setLoading(true);
+    return bytes;
+  };
+  let guarded = false;
+  const outcome = await act(async () => hookApi!.loadFederatedIfcx([file], () => { guarded = true; }));
+  assert.equal(outcome, 'loaded');
+  assert.ok(guarded);
+});
+
+// #13347 Retry must still wait for idle admission and report the actual reset.
+for (const source of ['preflight', 'workflow', 'missing base']) for (const busy of [true, false]) {
+  it(`#13347 ${source} Retry preserves replacement options when ${busy ? 'busy' : 'idle'}`, async (t) => {
+    const file = ifcxFile('replacement.ifcx');
+    let resets = 0;
+    const replacement = { requireIdle: true, onPrimaryReset: () => { resets++; } };
+    const load = () => hookApi!.loadFederatedIfcx([file], undefined, undefined, true, replacement);
+    if (source === 'missing base') {
+      assert.equal(await act(async () => hookApi!.addIfcxOverlays([file], replacement)), 'failed');
+    } else {
+      await composeWall(false);
+      if (source === 'workflow') {
+        const run = startWorkflowRun();
+        try { await act(async () => assert.rejects(load(), /workflow is running/)); }
+        finally { run.release(); }
+      } else {
+        failPreflightRead(t);
+        assert.equal(await act(load), 'failed');
+      }
+    }
+    assert.equal(resets, 0);
+    const retry = useViewerStore.getState().lastLoadRetry;
+    assert.ok(retry);
+    if (source === 'missing base') await composeWall(false);
+    const owner = useViewerStore.getState().ifcDataStore;
+    assert.ok(owner);
+    const read = file.arrayBuffer.bind(file);
+    let retried = false;
+    file.arrayBuffer = async () => {
+      const bytes = await read();
+      retried = true;
+      if (busy) useViewerStore.getState().setLoading(true);
+      return bytes;
+    };
+    try {
+      // Loading a missing base retires its original card, so exercise the
+      // captured operation there and the actual Retry button in both other cases.
+      const action = source === 'missing base' ? retry : bindLoadRecovery().retry;
+      await act(async () => { action(); });
+      assert.ok(retried);
+      assert.equal(useViewerStore.getState().ifcDataStore === owner, busy);
+      assert.equal(resets, busy ? 0 : 1);
+      if (busy) {
+        assert.equal(useViewerStore.getState().lastLoadRetry, null);
+        assert.equal(useViewerStore.getState().error, null);
+      }
+    } finally {
+      useViewerStore.getState().setLoading(false);
+    }
+  });
+}
+
+it('#13347 an unexpected Retry read error still gets a card even with the same message', async (t) => {
+  const file = ifcxFile('unreadable.ifcx');
+  failPreflightRead(t);
+  assert.equal(await act(async () => hookApi!.loadFederatedIfcx([file])), 'failed');
+  const card = bindLoadRecovery();
+  assert.equal(card.unavailable('retry'), null);
+  file.arrayBuffer = async () => { throw new Error('Another load in progress'); };
+  await act(async () => { card.retry(); });
+  assert.equal(useViewerStore.getState().error, 'Another load in progress');
+  assert.equal(bindLoadRecovery().unavailable('retry'), null);
+});
+
+it('#13347 workflow refusal respects offerRetry even without a guard', async () => {
+  const run = startWorkflowRun();
+  cleanups.push(() => run.release());
+  for (const retry of [true, false]) {
+    await act(async () => assert.rejects(
+      hookApi!.loadFederatedIfcx([ifcxFile('valid.ifcx')], undefined, undefined, retry),
+      /workflow is running/,
+    ));
+    assert.equal(Boolean(useViewerStore.getState().lastLoadRetry), retry);
+  }
+});
+
+for (const revert of [false, true]) {
+  for (const late of [false, true]) {
+    it(`#13347 product ${revert ? 'Undo' : 'Apply'} preserves a native edit ${late ? 'during preflight' : 'before loading'}`, async (t) => {
+      const { modelId, wall } = await composeWall(!late);
+      const owner = useViewerStore.getState().ifcDataStore;
+      const target = [await ifcxFile('replacement.ifcx').text()];
+      const seen = late ? editAtPreflightRead(t, modelId, wall) : undefined;
+      let entered = false;
+      await act(async () => assert.rejects(
+        installProductLayers(hookApi!, target, revert, () => { entered = true; }),
+        /pending viewer edits/,
+      ));
+      if (late) assert.ok(seen?.late, 'a native property edit landed during the read');
+      else assert.equal(entered, false, 'refused before starting the replacement');
+      assert.equal(useViewerStore.getState().ifcDataStore, owner);
+      assert.deepEqual(pendingCompositionMutations().map(m => m.newValue), [late ? 'REI120' : 'REI90']);
+      assert.equal(useViewerStore.getState().lastLoadRetry, null);
+    });
+  }
+}
+
+for (const revert of [false, true]) {
+  it(`#13347 ${revert ? 'Undo' : 'Apply'} refuses an unpublished collaboration-only edit`, async () => {
+    await composeWall(false);
+    const owner = useViewerStore.getState().ifcDataStore;
+    session = await createCollabSession({ roomId: 'product-edit', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+    createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+    const baseline = session.captureDocState();
+    setAttribute(session.doc, 'wall-guid-1', LATE_FIRE, 'REI90');
+    const edited = session.captureDocState();
+    assert.notDeepEqual(edited, baseline);
+    useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline });
+    assert.deepEqual(pendingCompositionMutations(), []);
+    const target = [await ifcxFile('replacement.ifcx').text()];
+    await act(async () => assert.rejects(
+      installProductLayers(hookApi!, target, revert, () => assert.fail('unpublished edit reached reset')),
+      /collaboration/,
+    ));
+    assert.equal(useViewerStore.getState().ifcDataStore, owner);
+    assert.deepEqual(session.captureDocState(), edited);
+  });
+}
+
+it('#13347 Undo preflight does not claim a user close as its own reset', async () => {
+  await composeWall(false);
+  const target = [await ifcxFile('replacement.ifcx').text()];
+  let reset = false;
+  let checked = 0;
+  await act(async () => assert.rejects(
+    installProductLayers(hookApi!, target, true, () => {
+      if (++checked === 1) {
+        useViewerStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
+        return;
+      }
+      throw new Error('Selection or model changed');
+    }, () => { reset = true; }),
+    /Selection or model changed/,
+  ));
+  assert.equal(checked, 2);
+  assert.equal(reset, false);
+  assert.equal(productRecovery(reset, false), 'retain');
+});
+
+it('#13347 product Apply and Undo can replace a clean composition', async () => {
+  await composeWall(false);
+  const target = [await ifcxFile('replacement.ifcx').text()];
+  for (const revert of [false, true]) {
+    const previous = useViewerStore.getState().ifcDataStore;
+    let checked = false;
+    let resets = 0;
+    const outcome = await act(async () => installProductLayers(hookApi!, target, revert, () => { checked = true; }, () => {
+      assert.equal(useViewerStore.getState().models.size, 0);
+      resets++;
+    }));
+    assert.equal(resets, 1);
+    assert.equal(outcome, 'loaded');
+    assert.ok(checked);
+    assert.notEqual(useViewerStore.getState().ifcDataStore, previous);
+  }
+});
+
+it('#13347 rejects an over-limit Apply before replacing a readable model', async () => {
+  await composeWall(false);
+  const owner = useViewerStore.getState().ifcDataStore;
+  const layer = await ifcxFile('delta.ifcx').text();
+  const guard = () => assert.fail('over-limit replacement reached the loader');
+  await act(async () => assert.rejects(
+    installProductLayers(hookApi!, Array(33).fill(layer), false, guard), /stack full/,
+  ));
+  assert.equal(useViewerStore.getState().ifcDataStore, owner);
+  assert.equal(await act(async () => installProductLayers(hookApi!, Array(32).fill(layer), false, () => {})), 'loaded');
+});
+
+it('#13347 interrupted Undo retains a snapshot while a competing load still exposes the old store', async () => {
+  await composeWall(false);
+  const owner = useViewerStore.getState().ifcDataStore;
+  const unchanged = () => useViewerStore.getState().ifcDataStore === owner;
+  assert.equal(productRecovery(true, unchanged()), 'none');
+  await act(async () => {
+    useViewerStore.getState().setLoading(true);
+    try {
+      assert.ok(unchanged());
+      assert.equal(productRecovery(true, unchanged()), 'retain');
+      assert.equal(productRecovery(false, unchanged()), 'retain');
+    } finally {
+      useViewerStore.getState().setLoading(false);
+    }
+  });
 });

@@ -109,6 +109,11 @@ export function setRelationOp(facetId: Uuid, relation: PartOfRelation): StudioOp
   return { kind: 'facet.setRelation', opId: uuidv7(), payload: { facetId, relation } };
 }
 
+/** No relation named: any part-of relation counts. The relation holds the containment default, as the parser reads it. */
+export function anyRelationOp(facetId: Uuid): StudioOp {
+  return { kind: 'facet.patch', opId: uuidv7(), payload: { facetId, set: { relation: 'IfcRelContainedInSpatialStructure', rawRelation: null, anyRelation: true } } };
+}
+
 export function setOptionalityOp(facetId: Uuid, optionality: RequirementOptionality): StudioOp {
   return { kind: 'requirement.setOptionality', opId: uuidv7(), payload: { facetId, optionality } };
 }

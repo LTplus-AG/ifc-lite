@@ -123,6 +123,9 @@ describe('unbounded external storage primitives', () => {
     boundary.finalize();
     assert.equal(boundary.lookupOne(50).length, 8202, 'lookupOne must return matches straddling page 0 -> page 1 -> page 2');
     assert.equal(boundary.lookupSortedKeys(Uint32Array.from([50])).vals.length, 8202);
+    // #13165: an inverse fan-out spanning pages must stop before building an unbounded worker reply.
+    assert.throws(() => boundary.lookupSortedKeys(Uint32Array.of(50), 8201), /budget/);
+    assert.equal(boundary.lookupSortedKeys(Uint32Array.of(50), 8202).vals.length, 8202);
 
     // Corrupt truncated SST must throw on loadExisting instead of reading zeroed garbage.
     const shortSst = new MemSyncHandle();

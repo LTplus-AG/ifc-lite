@@ -68,10 +68,10 @@ describe('PR mapping', () => {
     expect(toPrState(pr).reviewPostedAtHead).toBe(false);
   });
 
-  it('counts a truncated, all-resolved thread page as one unresolved thread (fail closed)', () => {
-    const pr = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [{ isResolved: true }] } });
-    expect(toPrState(pr).unresolvedThreads).toBe(1);
-    const open = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: false }, { isResolved: false }] } });
+  it('marks a truncated all-resolved page pending without inventing an open thread', () => {
+    const pr = rawPr(1, { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: true, endCursor: 'a' }, nodes: [{ id: 'a', isResolved: true }] } });
+    expect(toPrState(pr)).toMatchObject({ unresolvedThreads: 0, reviewThreadsIncomplete: true });
+    const open = rawPr(1, { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: 'b' }, nodes: [{ id: 'a', isResolved: false }, { id: 'b', isResolved: false }] } });
     expect(toPrState(open).unresolvedThreads).toBe(2);
   });
 
@@ -154,9 +154,9 @@ describe('workflow approval and comment heads', () => {
 
 describe('buildWorldQuery', () => {
   it('fetches batch PRs and the control issue on the first page only', () => {
-    const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    const first = buildWorldQuery({ labels: ['queue', 'alternate'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
     expect(first).toContain('baseRefName');
-    expect(first).toContain('labels: ["queue", "mergify-trial"]');
+    expect(first).toContain('labels: ["queue", "alternate"]');
     expect(first).toContain('pr12: pullRequest(number: 12)');
     expect(first).toContain('control: issue(number: 9)');
     const next = buildWorldQuery({ labels: ['queue'], extraPrs: [12], controlIssue: 9, firstPage: false, pageSize: 25 });

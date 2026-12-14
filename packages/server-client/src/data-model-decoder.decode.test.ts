@@ -522,6 +522,22 @@ describe('decodeDataModel — nullable numeric columns (RED: null decodes as 0 -
     expect(model.spatialHierarchy.nodes[1].elevation).toBeUndefined();
   });
 
+  it('decodes optional taper fields without assigning the next profile to a null row', async () => {
+    const text = (values: (string | null)[]) => arrow.vectorFromArray(values, new arrow.Utf8());
+    const ids = (values: (number | null)[]) => arrow.vectorFromArray(values, new arrow.Uint32());
+    const materialsBytes = toParquetBytes(nullableTable({
+      element_id: ids([7, 8, 8]), layer_index: ids([0, 0, 0]), material_name: text(['Board', 'Steel', 'Board']),
+      profile_id: ids([null, 12, 13]), profile_position: text([null, 'Start', 'End']),
+      profile_name: text([null, 'Small', 'Large']),
+      profile_type: text([null, 'IfcRectangleProfileDef', 'IfcCircleProfileDef']),
+    }));
+    const { materials } = await decodeDataModel(buildDataModelBuffer({ materialsBytes }));
+    expect(materials[0].profile_id).toBeUndefined();
+    expect(materials[0].profile_position).toBeUndefined();
+    expect(materials[1]).toMatchObject({ profile_id: 12, profile_position: 'Start', profile_name: 'Small' });
+    expect(materials[2]).toMatchObject({ profile_id: 13, profile_position: 'End', profile_type: 'IfcCircleProfileDef' });
+  });
+
   it('decodes a real layer thickness and a null (non-layer) thickness from the SAME materials table', async () => {
     // `materials-nullable-thickness.parquet` (DuckDB-authored) mirrors what
     // every non-layer material association (single material, list,

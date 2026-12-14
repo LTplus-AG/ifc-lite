@@ -91,15 +91,15 @@
  *     shape (a positional constructor breaks on reorder), so those are left
  *     unsorted — see `parseTupleFields`'s own comment.
  *
- * Reuses `lex()` from `./rust-source-text-detect.mjs` (already masks Rust
- * comments and string/char literals to spaces, keeping every offset and
- * brace/paren/bracket/angle-bracket structural character in place) so this
- * file does not carry a second Rust lexer.
+ * Reuses `lex()` from `./rust-lex.mjs` (already masks Rust comments and
+ * string/char literals to spaces, keeping every offset and brace/paren/
+ * bracket/angle-bracket structural character in place) so this file does not
+ * carry a second Rust lexer.
  */
 
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { lex } from './rust-source-text-detect.mjs';
+import { lex } from './rust-lex.mjs';
 import { collectDefinitions, describeDefinition, splitTopLevel } from './rust-item-shape.mjs';
 
 /** `mod NAME;` / `pub(...) mod NAME { ... }` declarations anywhere in `masked`. */

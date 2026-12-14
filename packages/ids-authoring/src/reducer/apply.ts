@@ -29,7 +29,7 @@ import {
   applyCommentRestoreThread,
 } from './comment-ops.js';
 import { OpApplyError } from './edit.js';
-import { applySuppress, applyUnsuppress } from './meta-ops.js';
+import { applyProvenanceAdd, applyProvenanceRemove, applySuppress, applyUnsuppress } from './meta-ops.js';
 import { applyTestAdd, applyTestRemove, applyTestRestore, applyTestSetExpectation } from './test-ops.js';
 import {
   applyFacetAdd,
@@ -153,6 +153,10 @@ export function applyPrimitive(doc: StudioDocument, op: PrimitiveOp): StepResult
       return applySuppress(doc, op);
     case 'meta.unsuppress':
       return applyUnsuppress(doc, op);
+    case 'meta.provenance.add':
+      return applyProvenanceAdd(doc, op);
+    case 'meta.provenance.remove':
+      return applyProvenanceRemove(doc, op);
   }
 }
 

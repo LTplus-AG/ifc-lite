@@ -6,7 +6,7 @@
 
 use crate::math::tol;
 use crate::{Point3, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 use super::conics::{sample_circle_edge_curve, sample_ellipse_edge_curve};
 use super::curves::{
@@ -43,11 +43,13 @@ fn sample_edge_curve_points_or_refuse(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+    // EdgeElement can also be a plain IfcEdge. Read the shared endpoints
+    // and optional curve fields without asserting an unchecked target type.
     let start_vertex = edge_curve
-        .get(0)
+        .get(slot::IfcEdge::EDGE_START.index())
         .and_then(|attr| decoder.resolve_ref(attr).ok().flatten());
     let end_vertex = edge_curve
-        .get(1)
+        .get(slot::IfcEdge::EDGE_END.index())
         .and_then(|attr| decoder.resolve_ref(attr).ok().flatten());
     let edge_start = start_vertex
         .as_ref()
@@ -63,11 +65,14 @@ fn sample_edge_curve_points_or_refuse(
     let (Some(start), Some(end)) = (walk_start, walk_end) else {
         return Ok(None);
     };
-    let same_sense = edge_curve.get_bool(3).unwrap_or(true);
+    let same_sense = edge_curve.get_bool(slot::IfcEdgeCurve::SAME_SENSE.index()).unwrap_or(true);
     let curve_forward = orientation == same_sense;
     // An absent EdgeGeometry is a straight edge (the chord); a dangling one
     // is refused (#7687).
-    let geometry = resolve_present(edge_curve.get(2), decoder)?;
+    let geometry = resolve_present(
+        edge_curve.get(slot::IfcEdgeCurve::EDGE_GEOMETRY.index()),
+        decoder,
+    )?;
     let sampled = match geometry.as_ref() {
         Some(geometry) => sample_edge_geometry(
             geometry,
@@ -98,7 +103,11 @@ pub(super) fn extract_edge_loop_points(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Vec<Point3<f64>>, Refused> {
-    let edges = loop_entity.get(0).and_then(|a| a.as_list()).ok_or(Refused)?;
+    // A non-reference in a list must refuse the loop, never vanish in get_refs.
+    let edges = loop_entity
+        .attr(slot::IfcEdgeLoop::EDGE_LIST)
+        .and_then(|a| a.as_list())
+        .ok_or(Refused)?;
     edge_loop_points(edges, decoder, quality)
 }
 
@@ -113,12 +122,11 @@ fn edge_loop_points(
         let edge_id = edge_ref.as_entity_ref().ok_or(Refused)?;
         let oriented_edge = decoder.decode_by_id(edge_id).map_err(|_| Refused)?;
 
-        // IfcOrientedEdge: EdgeStart(0), EdgeEnd(1), EdgeElement(2), Orientation(3)
-        let orientation = oriented_edge.get_bool(3).unwrap_or(true);
-
-        // Get the EdgeElement (IfcEdgeCurve)
+        let orientation = oriented_edge
+            .get_bool(slot::IfcOrientedEdge::ORIENTATION.index())
+            .unwrap_or(true);
         let edge_curve = oriented_edge
-            .get(2)
+            .get(slot::IfcOrientedEdge::EDGE_ELEMENT.index())
             .and_then(|attr| decoder.resolve_ref(attr).ok().flatten())
             .ok_or(Refused)?;
 
@@ -171,17 +179,16 @@ fn sample_edge_geometry(
             .zip(*walk_end)
             .map(|(s, e)| sample_ellipse_edge_curve(geom, &s, &e, curve_forward, decoder, quality))
             .transpose()?,
-        // IfcTrimmedCurve: 0=BasisCurve, 1=Trim1, 2=Trim2, 3=SenseAgreement.
         // The edge's vertices anchor the endpoints, so the trim parameters are
         // not needed; only the basis curve's shape and the combined walk sense
         // matter. SenseAgreement relates the trim direction to the basis
         // parameterization, so the effective basis direction flips when it is
         // FALSE.
         "IFCTRIMMEDCURVE" => {
-            let Some(basis) = resolve_present(geom.get(0), decoder)? else {
+            let Some(basis) = resolve_present(geom.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)? else {
                 return Ok(None);
             };
-            let sense = geom.get_bool(3).unwrap_or(true);
+            let sense = geom.logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT).unwrap_or(true);
             let basis_forward = curve_forward == sense;
             let basis_type = basis.ifc_type.as_str().to_uppercase();
             match basis_type.as_str() {
@@ -233,8 +240,7 @@ fn sample_composite_curve_edge(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Option<Vec<Point3<f64>>>, Refused> {
-    // IfcCompositeCurve: 0=Segments (list of IfcCompositeCurveSegment)
-    let Some(segments) = geom.get(0).and_then(|a| a.as_list()) else {
+    let Some(segments) = geom.attr(slot::IfcCompositeCurve::SEGMENTS).and_then(|a| a.as_list()) else {
         return Ok(None);
     };
 
@@ -242,10 +248,11 @@ fn sample_composite_curve_edge(
     for seg_ref in segments {
         let seg_id = seg_ref.as_entity_ref().ok_or(Refused)?;
         let segment = decoder.decode_by_id(seg_id).map_err(|_| Refused)?;
-        // IfcCompositeCurveSegment: 0=Transition, 1=SameSense, 2=ParentCurve
-        let same_sense = segment.get_bool(1).unwrap_or(true);
+        let same_sense = segment
+            .get_bool(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
+            .unwrap_or(true);
         let parent = segment
-            .get(2)
+            .get(slot::IfcCompositeCurveSegment::PARENT_CURVE.index())
             .and_then(|a| decoder.resolve_ref(a).ok().flatten())
             .ok_or(Refused)?;
         let mut seg_pts = try_sample_curve_polyline(&parent, decoder, quality)?;
@@ -275,8 +282,7 @@ fn sample_polyline_edge(
     curve_forward: bool,
     decoder: &mut EntityDecoder,
 ) -> Result<Option<Vec<Point3<f64>>>, Refused> {
-    // IfcPolyline: 0=Points (list of IfcCartesianPoint)
-    let Some(refs) = geom.get(0).and_then(|a| a.as_list()) else {
+    let Some(refs) = geom.attr(slot::IfcPolyline::POINTS).and_then(|a| a.as_list()) else {
         return Ok(None);
     };
     let pts = polyline_points(refs, decoder)?;
@@ -325,7 +331,7 @@ pub(super) fn extract_edge_loop_points_for_bounds(
     quality: TessellationQuality,
 ) -> crate::Result<Vec<Point3<f64>>> {
     let mut all = Vec::new();
-    let Some(bounds) = face.get(0).and_then(|a| a.as_list()) else {
+    let Some(bounds) = face.get_list(slot::IfcFace::BOUNDS.index()) else {
         return Ok(all);
     };
     for bound in bounds {

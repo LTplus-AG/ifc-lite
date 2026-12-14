@@ -26,8 +26,8 @@ import {
   TITLE_ANNOTATION,
 } from './oci-push-input.js';
 
-export const IFC_ARTIFACT_TYPE = 'application/vnd.ifc-lite.ifc.v1';
-export const IFC_LAYER_MEDIA_TYPE = 'application/x-step';
+const IFC_ARTIFACT_TYPE = 'application/vnd.ifc-lite.ifc.v1';
+const IFC_LAYER_MEDIA_TYPE = 'application/x-step';
 
 function pushFailure(reference: string, tag: string, error: OciError): never {
   if (error.code === 'TAG_EXISTS') fatal(`tag ${tag} already exists; pass --overwrite to replace it`);

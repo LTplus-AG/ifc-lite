@@ -20,7 +20,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { extractClassificationsOnDemand } from '@ifc-lite/parser';
 import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
 
-export interface Ifc5ClassificationRef {
+interface Ifc5ClassificationRef {
   system: string;
   code: string;
   uri?: string;
@@ -34,7 +34,7 @@ export interface Ifc5ClassificationRef {
  * resolves to an empty list there rather than throwing — that input never
  * carried a classification to lose in the first place.
  */
-export function getClassificationsForEntity(
+function getClassificationsForEntity(
   dataStore: IfcDataStore,
   entityId: number,
 ): Ifc5ClassificationRef[] {

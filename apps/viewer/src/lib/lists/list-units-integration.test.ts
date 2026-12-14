@@ -114,3 +114,16 @@ describe('list-export unit wiring end-to-end (#1573)', () => {
     assert.strictEqual(model.rows[0][0], 2.5);
   });
 });
+
+it('exports SI layer lengths in the selected display unit even when the row has no model units', () => {
+  for (const units of [new Map<string, ProjectUnits>(), new Map([['other', ProjectUnits.empty()]])]) {
+    const model = buildExportModel({
+      title: 'Layers', columns: [{ id: 't', source: 'material', propertyName: 'LayerThickness' }],
+      rows: [{ modelId: 'missing', entityId: 1, values: [0.025] }],
+      numericCols: [true], columnWidths: [120], generatedAt: 'now',
+      modelUnits: units, unitDisplayOverrides: { LENGTHUNIT: 'mm' },
+    });
+    assert.equal(model.columns[0].unit, 'mm');
+    assert.equal(model.rows[0][0], 25);
+  }
+});

@@ -31,6 +31,38 @@ fn unit_box() -> Mesh {
     m
 }
 
+#[test]
+fn cap_pairs_by_direction_presence_even_with_repeated_faces_13373() {
+    // Two copies with the same winding still have one boundary. Adding a
+    // single reverse face pairs all three edges, even at unequal counts.
+    let mut sheet = Mesh::new();
+    sheet.positions = vec![0., 0., 0., 2., 0., 0., 0., 2., 0.];
+    sheet.normals = [0., 0., 1.].repeat(3);
+    sheet.indices = vec![0, 1, 2, 0, 1, 2];
+    let mut repeated = sheet.clone();
+    assert!(cap_half_space_clip(&mut repeated, Point3::origin(), Vector3::z()));
+    assert!(repeated.indices.len() > sheet.indices.len());
+
+    sheet.indices.extend_from_slice(&[2, 1, 0]);
+    let before = sheet.clone();
+    assert!(!cap_half_space_clip(&mut sheet, Point3::origin(), Vector3::z()));
+    assert_eq!(sheet.indices, before.indices);
+    assert_eq!(sheet.positions, before.positions);
+}
+
+#[test]
+fn cap_refuses_an_invalid_index_before_writing_a_section_13373() {
+    let mut mesh = ClippingProcessor::new()
+        .clip_mesh(&unit_box(), &Plane::new(Point3::new(0., 0., 0.5), Vector3::z()))
+        .unwrap();
+    mesh.indices.extend_from_slice(&[0, 1, u32::MAX]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, Point3::new(0., 0., 0.5), Vector3::z()));
+    assert_eq!(mesh.positions, before.positions);
+    assert_eq!(mesh.normals, before.normals);
+    assert_eq!(mesh.indices, before.indices);
+}
+
 /// Open boundary edges, vertices welded on a 10 µm grid.
 fn open_edges(m: &Mesh) -> usize {
     use std::collections::HashMap;
@@ -277,6 +309,53 @@ fn cap_winding_faces_away_from_kept_material_on_both_complementary_pieces() {
             assert!(
                 n.dot(&expected_outward) > 0.0,
                 "cap triangle wound inward for clip_normal={clip_normal:?}: geo_n={n:?}"
+            );
+        }
+    }
+}
+
+/// #13373: two smaller tubes run through the opening of a larger tube.
+/// The section has material at depths 0 and 2, and holes at depths 1 and 3.
+/// Each inner tube owns only its own bore, even though both bores have depth 3.
+#[test]
+fn cap_preserves_nested_tubes_and_their_individual_bores() {
+    use crate::extrusion::extrude_profile_watertight;
+    use crate::mesh_check::{is_watertight, signed_volume, surface_area};
+    use crate::profile::{rectangle_ring, Profile2D};
+
+    let tube = |x: f64, width: f64, bore: f64| {
+        let mut profile = Profile2D::new(rectangle_ring(width, width));
+        let mut hole = rectangle_ring(bore, bore);
+        hole.reverse();
+        profile.add_hole(hole);
+        let placement = nalgebra::Translation3::new(x, 0.0, 0.0).to_homogeneous();
+        extrude_profile_watertight(&profile, 4.0, Some(placement)).unwrap()
+    };
+    let outer = tube(0.0, 16.0, 12.0);
+    let left = tube(-3.0, 4.0, 2.0);
+    let right = tube(3.0, 4.0, 2.0);
+    let section_area = (16.0 * 16.0 - 12.0 * 12.0) + 2.0 * (4.0 * 4.0 - 2.0 * 2.0);
+    let point = Point3::new(0.0, 0.0, 1.0);
+
+    // The first loop encountered need not be the outermost one.
+    for tubes in [[&outer, &left, &right], [&right, &left, &outer]] {
+        let mut host = Mesh::new();
+        for part in tubes {
+            host.merge(part);
+        }
+        for (normal, height) in [(Vector3::z(), 3.0), (-Vector3::z(), 1.0)] {
+            let mut cut = ClippingProcessor::new()
+                .clip_mesh(&host, &Plane::new(point, normal))
+                .unwrap();
+            let before = surface_area(&cut).unwrap();
+            assert!(cap_half_space_clip(&mut cut, point, normal));
+            assert!(is_watertight(&cut), "unpaired tube wall for {normal:?}");
+            let added = surface_area(&cut).unwrap() - before;
+            assert!((added - section_area).abs() < 1.0e-6, "cap area {added}");
+            let volume = signed_volume(&cut);
+            assert!(
+                (volume - section_area * height).abs() < 1.0e-6,
+                "volume {volume}"
             );
         }
     }

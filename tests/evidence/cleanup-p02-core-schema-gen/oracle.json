@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "AttributeValue::parse_index_list must map out-of-range, zero, and negative indices to INVALID_INDEX rather than 0.",
+  "key": "rust/core/src/schema_gen/attribute_value.rs",
+  "mutation": "tests/evidence/cleanup-p02-core-schema-gen/index-list-sentinel.oracle.patch",
+  "test": "rust/core/src/schema_gen_tests.rs"
+}

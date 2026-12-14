@@ -58,7 +58,7 @@ function slotValue(token: string): string {
 const metadataDiffers = (args: readonly string[], lead: readonly string[]): boolean => [1, 2, 3].some((slot) => slotValue(args[slot]) !== slotValue(lead[slot]));
 
 /** The upgrade targets this covers: IFC4 and IFC4X3 share the typing. */
-export const portNestingApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
+const portNestingApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
 
 export class PortNesting {
   /** Lead connection id -> the nesting body it is written as. */

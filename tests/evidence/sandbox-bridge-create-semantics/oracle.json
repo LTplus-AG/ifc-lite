@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Flip addIfcWall placement semantics in bridge-create-semantics.ts so storey-relative placement contract fails bridge-schema.test.ts (#13375).",
+  "key": "packages/sandbox/src/bridge-create-semantics.ts",
+  "mutation": "tests/evidence/sandbox-bridge-create-semantics/wrong-wall-placement.oracle.patch",
+  "test": "packages/sandbox/src/bridge-schema.test.ts"
+}

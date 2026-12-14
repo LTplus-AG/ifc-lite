@@ -1,0 +1,11 @@
+--- a/scripts/lib/review-signal-state-file.mjs
++++ b/scripts/lib/review-signal-state-file.mjs
+@@ -88,7 +88,7 @@
+     // viewer-shard name would pass for the wrong reason if its rollup carried
+     // the real template at `skipped`. Overriding one without the other is
+     // therefore possible but never silent -- `aliases` follows `required`.
+-    aliases: derived.aliases,
++    aliases: state.required === undefined ? derived.aliases : fixtureAliases(state.aliases),
+     evidence: {
+       lanes: state.lanes,
+       reviewChecks: state.reviewChecks ?? [],

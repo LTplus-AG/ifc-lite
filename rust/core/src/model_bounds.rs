@@ -258,7 +258,8 @@ fn extract_first_reference<T>(bytes: &T) -> Option<u32>
 where
     T: AsRef<[u8]> + ?Sized,
 {
-    crate::parser::StepRecord::parse(bytes.as_ref())?.ref_at(0)
+    crate::parser::StepRecord::parse(bytes.as_ref())?
+        .ref_at(crate::slot::IfcAxis2Placement3D::LOCATION.index())
 }
 
 #[cfg(test)]

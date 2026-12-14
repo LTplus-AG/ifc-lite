@@ -68,33 +68,10 @@ function resolveTarget(modelId: string): Target | AssociationResult {
   return { storeModelId, store, view, editor, ifc2x3: store.schemaVersion === 'IFC2X3' };
 }
 
-/** Source and overlay records, including positional edits from this session. */
-function effectiveAttributes(target: Pick<Target, 'store' | 'view'>, id: number): IfcAttributeValue[] | null {
-  if (target.view.isDeleted(id)) return null;
-  const entity = target.view.getNewEntity(id) ?? target.store.getEntity(id);
-  if (!entity) return null;
-  const attrs = [...entity.attributes];
-  for (const [index, value] of target.view.getPositionalMutationsForEntity(id) ?? []) attrs[index] = value;
-  return attrs;
-}
-
 function entityNamed(target: Pick<Target, 'store' | 'view'>, type: string, name: string, nameSlot: number): number | null {
-  if (type === 'IFCCLASSIFICATION') {
-    for (const { expressId } of iterateEffectiveEntityIds(target.store, target.view, ['IfcClassification'])) {
-      const record = effectiveMetadataRecord(target.store, expressId, target.view);
-      if (record?.attributes[nameSlot] === name) return expressId;
-    }
-    return null;
-  }
-  const matches = (id: number) => effectiveAttributes(target, id)?.[nameSlot] === name;
-  // The source is immutable, so this index walk happens only when the user
-  // presses Add; no per-element attribute reparsing on the render path.
-  // @raw-entity-enumeration-ok source Name candidates are paired with overlay entities; effectiveAttributes applies tombstones and edits before matching.
-  for (const id of target.store.entityIndex.byType.get(type) ?? []) {
-    if (matches(id)) return id;
-  }
-  for (const entity of target.view.getNewEntitiesOfType(type)) {
-    if (matches(entity.expressId)) return entity.expressId;
+  for (const { expressId } of iterateEffectiveEntityIds(target.store, target.view, [type])) {
+    const record = effectiveMetadataRecord(target.store, expressId, target.view);
+    if (record?.attributes[nameSlot] === name) return expressId;
   }
   return null;
 }

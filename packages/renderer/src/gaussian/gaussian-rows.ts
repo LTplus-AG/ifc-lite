@@ -66,7 +66,7 @@ export function gaussianRowsFromAttributes(attributes: NormalizedGaussianAttribu
  * Highest band holding a non-zero coefficient. Packing at this degree is exact:
  * dropped bands contribute exactly zero radiance in upstream's evaluation.
  */
-export function effectiveShDegree(attributes: NormalizedGaussianAttributes): GaussianShDegree {
+function effectiveShDegree(attributes: NormalizedGaussianAttributes): GaussianShDegree {
   const basis = (attributes.sphericalHarmonicsDegree + 1) ** 2 - 1;
   let highest = 0;
   for (let row = 0; row < attributes.count && highest < attributes.sphericalHarmonicsDegree; row++) {
@@ -80,7 +80,7 @@ export function effectiveShDegree(attributes: NormalizedGaussianAttributes): Gau
 }
 
 /** Shape check at the ownership boundary; values were validated by normalizeGaussianAttributes. */
-export function validateGaussianAttributes(attributes: NormalizedGaussianAttributes): void {
+function validateGaussianAttributes(attributes: NormalizedGaussianAttributes): void {
   const { count, sphericalHarmonicsDegree: degree } = attributes;
   const rows = (array: Float32Array, stride: number) => array instanceof Float32Array && array.length === count * stride;
   const valid = Number.isSafeInteger(count) && count > 0 && [0, 1, 2, 3].includes(degree)
@@ -91,7 +91,7 @@ export function validateGaussianAttributes(attributes: NormalizedGaussianAttribu
 }
 
 /** Shape check of a caller's row source; its chunks are checked again while they are read. */
-export function validateGaussianRows(rows: GaussianRowSource): void {
+function validateGaussianRows(rows: GaussianRowSource): void {
   const degree = (value: unknown) => value === 0 || value === 1 || value === 2 || value === 3;
   const valid = Number.isSafeInteger(rows.count) && rows.count > 0 && degree(rows.sphericalHarmonicsDegree) && degree(rows.effectiveShDegree)
     && rows.effectiveShDegree <= rows.sphericalHarmonicsDegree && Number.isFinite(rows.maxAbsShCoefficient) && rows.maxAbsShCoefficient >= 0

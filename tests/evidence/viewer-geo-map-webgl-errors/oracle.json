@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Removing the start-of-string anchor from MAP_WEBGL2_REQUIRED_REPORT causes isWebglContextCreationError to misclassify unrelated errors quoting the phrase, failing map-webgl-errors.test.ts (#13379).",
+  "key": "apps/viewer/src/lib/geo/map-webgl-errors.ts",
+  "mutation": "tests/evidence/viewer-geo-map-webgl-errors/unanchored-webgl2-report.oracle.patch",
+  "test": "apps/viewer/src/lib/geo/map-webgl-errors.test.ts"
+}

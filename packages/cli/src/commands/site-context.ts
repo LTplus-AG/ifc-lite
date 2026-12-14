@@ -47,7 +47,7 @@ export const SITE_CONTEXT_HELP = `
 
   Options:
     --radius M          Half the side of the square site in metres (default 150, max 5000)
-    --layers L,...      Any of terrain,parcel,buildings (default terrain,parcel)
+    --layers L,...      Any of terrain,parcel,buildings,vegetation (default terrain,parcel)
     --subject-egid N    The model's own building in the buildings layer, by its EGID
     --tile-requests N   Request budget of the buildings tile read (default 64; cache hits are free)
     --resolution R|auto Terrain node spacing in metres (default auto: max(0.5, 2·radius/500))
@@ -62,7 +62,10 @@ export const SITE_CONTEXT_HELP = `
   --subject-egid, else by overlap with the plan rectangle spanned by the model's element placements);
   it is kept, not removed.
 
-  Data: swissALTI3D and swissBUILDINGS3D (© swisstopo) and the cantonal cadastral web map
+  Vegetation: VECTOR25 hedges and tree rows as 1 m ribbons draped on the terrain. VECTOR25 records
+  lines without width or species, and its data status is 1998-2006.
+
+  Data: swissALTI3D, swissBUILDINGS3D and VECTOR25 (© swisstopo) and the cantonal cadastral web map
   (© Cadastral surveying and the cantons; terms unverified: check the canton's terms before
   redistributing). Show the attribution printed for each layer wherever the context is shown.
 `;
@@ -104,7 +107,9 @@ function number(flag: string, raw: string | undefined, fallback: number): number
 function parseLayers(raw: string | undefined): SiteContextLayerKind[] {
   const layers = (raw ?? 'terrain,parcel').split(',').map((s) => s.trim()).filter(Boolean);
   for (const l of layers) {
-    if (l !== 'terrain' && l !== 'parcel' && l !== 'buildings') throw new SiteContextUsageError(`unknown layer "${l}"; expected terrain, parcel or buildings`);
+    if (l !== 'terrain' && l !== 'parcel' && l !== 'buildings' && l !== 'vegetation') {
+      throw new SiteContextUsageError(`unknown layer "${l}"; expected terrain, parcel, buildings or vegetation`);
+    }
   }
   return layers as SiteContextLayerKind[];
 }

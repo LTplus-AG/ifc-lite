@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Project footprint along axis instead of perpendicular normal in extract-walls-footprint.ts computeWallBodyThickness so wall-thickness-axis.test.ts fails (#13382).",
+  "key": "packages/create/src/in-store/extract-walls-footprint.ts",
+  "mutation": "tests/evidence/create-extract-walls-footprint/project-along-axis-not-normal.oracle.patch",
+  "test": "packages/create/src/in-store/wall-thickness-axis.test.ts"
+}

@@ -19,7 +19,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pageAll, evaluate, shouldKeepPolling, normaliseComments } from './check-review-posted.mjs';
+import { shouldKeepPolling } from './lib/review-dropped-verdict.mjs';
+import { pageAll } from './lib/review-posted-github.mjs';
+import { evaluate, normaliseComments } from './lib/review-posted-verdict.mjs';
 import { issueCommentsLastPage } from './lib/review-poll-page.mjs';
 import {
   REVIEW_LANE_TIMEOUT_SECONDS,
@@ -478,7 +480,7 @@ test('a config that is null or an array is BAD_CONFIG, not a TypeError', () => {
 
 test('a MISSING mode is refused, not defaulted to the lenient one', () => {
   const path = join(TMP, 'cfg-no-mode.json');
-  const { mode, ...withoutMode } = SHIPPED;
+  const { mode: _mode, ...withoutMode } = SHIPPED;
   writeFileSync(path, JSON.stringify(withoutMode));
   const r = run(comments([REVIEWER, marker(SHA)]), ['--config', path]);
   assert.equal(r.code, 1, r.out);

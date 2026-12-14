@@ -27,7 +27,7 @@ import type {
 import type { FacetFieldName } from '../document/fields.js';
 import type { CustomPsetDecl, FacetNodes, Section, SpecNodes, UserDefinedTypeDecl } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
-import type { MetaSuppressOp, MetaUnsuppressOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
+import type { MetaSuppressOp, MetaUnsuppressOp, MetaProvenanceAddOp, MetaProvenanceRemoveOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
 
 export type * from './sidecar-ops.js';
 
@@ -93,7 +93,8 @@ export type FacetDraft =
   | { type: 'property'; propertySet: ValueInput; baseName: ValueInput; dataType?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'classification'; system?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'material'; value?: ValueInput; uri?: string }
-  | { type: 'partOf'; relation: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
+  /** No `relation`: any part-of relation counts (IDS 1.0, #7401). */
+  | { type: 'partOf'; relation?: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
 
 export type ConstraintIds = Partial<Record<FacetFieldName, Uuid>>;
 
@@ -132,14 +133,14 @@ export type SpecAddOp = Op<
     cardinality?: SpecCardinality;
   }
 >;
-export type SpecRemoveOp = Op<'spec.remove', { specId: Uuid }>;
+type SpecRemoveOp = Op<'spec.remove', { specId: Uuid }>;
 export type SpecDuplicateOp = Op<'spec.duplicate', { specId: Uuid; newSpecId: Uuid; nameSuffix?: string }>;
 export type SpecMoveOp = Op<'spec.move', { specId: Uuid; toIndex: number }>;
-export type SpecSetOp = Op<'spec.set', { specId: Uuid; field: SpecTextField; value: string | null }>;
-export type SpecSetCardinalityOp = Op<'spec.setCardinality', { specId: Uuid; cardinality: SpecCardinality }>;
-export type SpecSetIfcVersionsOp = Op<'spec.setIfcVersions', { specId: Uuid; versions: IFCVersion[] }>;
+type SpecSetOp = Op<'spec.set', { specId: Uuid; field: SpecTextField; value: string | null }>;
+type SpecSetCardinalityOp = Op<'spec.setCardinality', { specId: Uuid; cardinality: SpecCardinality }>;
+type SpecSetIfcVersionsOp = Op<'spec.setIfcVersions', { specId: Uuid; versions: IFCVersion[] }>;
 export type SpecRestoreOp = Op<'spec.restore', { index: number; spec: IDSSpecification; nodes: SpecNodes }>;
-export type SpecPatchOp = Op<'spec.patch', { specId: Uuid; set: SpecPatch }>;
+type SpecPatchOp = Op<'spec.patch', { specId: Uuid; set: SpecPatch }>;
 
 // ---------------------------------------------------------------------------
 // Facet, requirement and value ops
@@ -153,6 +154,8 @@ export interface FacetPatch {
   instructions?: string | null;
   relation?: PartOfRelation;
   rawRelation?: string | null;
+  /** Any part-of relation counts. Setting `relation` clears it unless this says otherwise. */
+  anyRelation?: boolean;
   /** `@uri` of a property, classification or material requirement. */
   uri?: string | null;
 }
@@ -179,16 +182,16 @@ export type FacetAddOp = Op<
     constraintIds?: ConstraintIds;
   }
 >;
-export type FacetRemoveOp = Op<'facet.remove', { facetId: Uuid }>;
+type FacetRemoveOp = Op<'facet.remove', { facetId: Uuid }>;
 export type FacetMoveOp = Op<'facet.move', { facetId: Uuid; toSpecId?: Uuid; toSection?: Section; toIndex: number }>;
 export type FacetReplaceOp = Op<'facet.replace', { facetId: Uuid; facet: FacetDraft; constraintIds?: ConstraintIds }>;
-export type FacetSetFieldOp = Op<
+type FacetSetFieldOp = Op<
   'facet.setField',
   { facetId: Uuid; field: FacetFieldName; value: ValueInput | null; constraintId?: Uuid }
 >;
-export type FacetSetRelationOp = Op<'facet.setRelation', { facetId: Uuid; relation: PartOfRelation }>;
+type FacetSetRelationOp = Op<'facet.setRelation', { facetId: Uuid; relation: PartOfRelation }>;
 /** Set (or with `null` remove) the `@uri` of a property, classification or material requirement. */
-export type FacetSetUriOp = Op<'facet.setUri', { facetId: Uuid; uri: string | null }>;
+type FacetSetUriOp = Op<'facet.setUri', { facetId: Uuid; uri: string | null }>;
 export type FacetRestoreOp = Op<
   'facet.restore',
   {
@@ -200,16 +203,16 @@ export type FacetRestoreOp = Op<
     nodes: FacetNodes;
   }
 >;
-export type FacetPatchOp = Op<'facet.patch', { facetId: Uuid; set: FacetPatch }>;
-export type RequirementSetOptionalityOp = Op<
+type FacetPatchOp = Op<'facet.patch', { facetId: Uuid; set: FacetPatch }>;
+type RequirementSetOptionalityOp = Op<
   'requirement.setOptionality',
   { facetId: Uuid; optionality: RequirementOptionality }
 >;
-export type RequirementSetOp = Op<
+type RequirementSetOp = Op<
   'requirement.set',
   { facetId: Uuid; field: 'description' | 'instructions'; value: string | null }
 >;
-export type ValueSetOp = Op<
+type ValueSetOp = Op<
   'value.set',
   { facetId: Uuid; field: FacetFieldName; value: ValueInput; constraintId?: Uuid }
 >;
@@ -382,7 +385,9 @@ export type PrimitiveOp =
   | MetaTestRestoreOp
   | MetaTestSetExpectationOp
   | MetaSuppressOp
-  | MetaUnsuppressOp;
+  | MetaUnsuppressOp
+  | MetaProvenanceAddOp
+  | MetaProvenanceRemoveOp;
 
 export type CompoundOp = BulkRenamePropertyOp | BulkRetargetEntityOp | BulkApplyTemplateOp | BulkFromBsddClassOp;
 

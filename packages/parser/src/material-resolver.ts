@@ -2,15 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Material resolution — extracts and resolves IFC material assignments
- * including layers, profiles, constituents, lists, and *Usage indirection.
- * Includes cycle detection for recursive material references.
- */
+/** Resolves material assignments and aggregates their weighted usage. */
 
 import { EntityExtractor } from './entity-extractor.js';
-import { getReference, getReferences } from './attribute-helpers.js';
+import { readMaterialDefinition, weightMaterialMembers } from './material-members.js';
 import { materialRecordReader, materialAssignmentState, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
+import { attachConstituentWidths } from './material-constituent-widths.js';
 import { resolveMaterial } from './material-definitions.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -32,13 +29,15 @@ export interface MaterialInfo {
      * Name plus optional Category — IDS material checks match against
      * either, so callers must propagate both.
      */
-    materials?: Array<{ name: string; category?: string }>;
-    /** The graph proves a material association, but this store has no source
-     *  bytes to read it (server-parsed, #5227). Every other field is unset. */
+    materials?: Array<{ name: string; category?: string; sourceIndex?: number }>;
+    /** The association or some of its members could not be read. Any
+     *  readable members are retained even when the assignment is partial. */
     unresolved?: boolean;
 }
 
 export interface MaterialLayerInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
     materialName?: string;
     thickness?: number;
     isVentilated?: boolean;
@@ -51,6 +50,16 @@ export interface MaterialLayerInfo {
 }
 
 export interface MaterialProfileInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
+    /** Express id of the referenced IfcProfileDef. */
+    profileId?: number;
+    /** Referenced IfcProfileDef, independent of the IfcMaterialProfile label. */
+    profileName?: string;
+    profileType?: string;
+    /** Tapering assignments have two distinct sets, even when they share materials. */
+    position?: 'Start' | 'End';
+    setName?: string;
     materialName?: string;
     name?: string;
     /** IfcMaterialProfile.Category. */
@@ -60,6 +69,10 @@ export interface MaterialProfileInfo {
 }
 
 export interface MaterialConstituentInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
+    /** Explicit matching complex layer width in metres, never inferred from Fraction. */
+    thickness?: number;
     materialName?: string;
     name?: string;
     fraction?: number;
@@ -83,7 +96,7 @@ export function extractAllMaterialsOnDemand(
 ): MaterialInfo[] {
     const { ownerId, defIds, complete } = materialAssignmentState(store, entityId, view);
     const read = materialRecordReader(store, view);
-    return defIds.map((id): MaterialInfo => {
+    const materials = defIds.map((id): MaterialInfo => {
         const record = read(id);
         if (!store.source?.length) {
             const edits = view?.getEffectiveChanges?.().some(edit => {
@@ -98,6 +111,10 @@ export function extractAllMaterialsOnDemand(
         }
         return resolveMaterial(store, read, id, new Set(), view?.resolveBaseEntityId?.(entityId) ?? entityId) ?? { type: 'Material', unresolved: true };
     });
+    if (store.source?.length && materials.some(info => info.constituents?.length)) {
+        attachConstituentWidths(store, view?.resolveBaseEntityId?.(entityId) ?? entityId, materials, read);
+    }
+    return materials;
 }
 
 /**
@@ -155,19 +172,6 @@ function getRef(store: IfcDataStore, id: number) {
     return store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
 }
 
-/** Read an IfcMaterial's Name (attr 0) and Category (attr 2). */
-function readMaterialNameCategory(
-    read: MaterialRecordReader,
-    materialId: number,
-): { name?: string; category?: string } {
-    const entity = read(materialId);
-    const attrs = entity?.attributes ?? [];
-    return {
-        name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-        category: typeof attrs[2] === 'string' ? attrs[2] : undefined,
-    };
-}
-
 /**
  * Resolve the material *definition* directly associated with an element
  * (IfcMaterial / IfcMaterial*Set / *Usage). Mirrors the lookup at the top of
@@ -188,7 +192,7 @@ const leavesCache = new WeakMap<IfcDataStore, Map<number, MaterialLeaf[]>>();
  * layer set is resolved once for the whole model.
  */
 export function collectMaterialLeaves(store: IfcDataStore, defId: number, view?: MaterialReadView | null): MaterialLeaf[] {
-    if (view) return resolveLeaves(materialRecordReader(store, view), defId, new Set());
+    if (view) return resolveLeaves(materialRecordReader(store, view), defId);
     let cache = leavesCache.get(store);
     if (!cache) { cache = new Map(); leavesCache.set(store, cache); }
     const cached = cache.get(defId);
@@ -196,7 +200,7 @@ export function collectMaterialLeaves(store: IfcDataStore, defId: number, view?:
 
     let result: MaterialLeaf[];
     if (store.source?.length) {
-        result = resolveLeaves(materialRecordReader(store), defId, new Set());
+        result = resolveLeaves(materialRecordReader(store), defId);
     } else {
         // Source-less store (server-loaded models keep `source` as an EMPTY
         // Uint8Array): a definition's internal structure (layers/profiles/
@@ -228,152 +232,15 @@ function mergeLeaves(into: Map<number, MaterialLeaf>, leaf: MaterialLeaf): void 
     }
 }
 
-/** Recursively resolve a material definition into weighted base-material leaves
- *  (cycle-guarded via `visited`). See {@link collectMaterialLeaves}. */
-function resolveLeaves(
-    read: MaterialRecordReader,
-    defId: number,
-    visited: Set<number>,
-): MaterialLeaf[] {
-    while (true) {
-    if (visited.has(defId)) return [];
-    visited.add(defId);
-
-    const entity = read(defId);
-    if (!entity) return [];
-
-    const typeUpper = entity.type.toUpperCase();
-    const attrs = entity.attributes || [];
-    if (typeUpper === 'IFCMATERIALLAYERSETUSAGE' || typeUpper === 'IFCMATERIALPROFILESETUSAGE') {
-        const next = getReference(attrs[0]);
-        if (next === undefined) return [];
-        defId = next; continue;
-    }
+function resolveLeaves(read: MaterialRecordReader, defId: number): MaterialLeaf[] {
     const merged = new Map<number, MaterialLeaf>();
-
-    const addMaterialLeaf = (matId: number | undefined, weight: number) => {
-        if (matId === undefined) return;
-        const { name, category } = readMaterialNameCategory(read, matId);
-        mergeLeaves(merged, { id: matId, name, category, weight });
-    };
-
-    switch (typeUpper) {
-        case 'IFCMATERIAL':
-            return [{
-                id: defId,
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                category: typeof attrs[2] === 'string' ? attrs[2] : undefined,
-                weight: 1,
-            }];
-
-        case 'IFCMATERIALLAYERSET': {
-            // IfcMaterialLayerSet: [MaterialLayers, LayerSetName, Description]
-            const layerIds = getReferences(attrs[0]) ?? [];
-            const layers: Array<{ matId?: number; thickness: number }> = [];
-            for (const layerId of layerIds) {
-                const layerRef = read(layerId);
-                if (!layerRef) continue;
-                const la = layerRef.attributes ?? [];
-                // IfcMaterialLayer: [Material, LayerThickness, IsVentilated, Name, Description, Category, Priority]
-                layers.push({
-                    matId: getReference(la[0]),
-                    // Non-finite thickness would turn every weight into NaN
-                    // (Infinity/Infinity) - treat it as absent like <= 0.
-                    thickness: typeof la[1] === 'number' && Number.isFinite(la[1]) && la[1] > 0 ? la[1] : 0,
-                });
-            }
-            const totalThickness = layers.reduce((s, l) => s + l.thickness, 0);
-            for (const layer of layers) {
-                const weight = totalThickness > 0
-                    ? layer.thickness / totalThickness
-                    : (layers.length > 0 ? 1 / layers.length : 0);
-                addMaterialLeaf(layer.matId, weight);
-            }
-            return [...merged.values()];
-        }
-
-        case 'IFCMATERIALPROFILESET': {
-            // IfcMaterialProfileSet: [Name, Description, MaterialProfiles, CompositeProfile]
-            const profileIds = getReferences(attrs[2]) ?? [];
-            const n = profileIds.length;
-            for (const profId of profileIds) {
-                const profRef = read(profId);
-                if (!profRef) continue;
-                const pa = profRef.attributes ?? [];
-                // IfcMaterialProfile: [Name, Description, Material, Profile, Priority, Category]
-                addMaterialLeaf(getReference(pa[2]), n > 0 ? 1 / n : 0);
-            }
-            return [...merged.values()];
-        }
-
-        case 'IFCMATERIALCONSTITUENTSET': {
-            // IfcMaterialConstituentSet: [Name, Description, MaterialConstituents]
-            const constIds = getReferences(attrs[2]) ?? [];
-            const constituents: Array<{ matId?: number; fraction?: number }> = [];
-            for (const constId of constIds) {
-                const constRef = read(constId);
-                if (!constRef) continue;
-                const ca = constRef.attributes ?? [];
-                // IfcMaterialConstituent: [Name, Description, Material, Fraction, Category]
-                // An authored Fraction of 0 is preserved as 0 (an explicit
-                // "contributes nothing"), distinct from an ABSENT fraction.
-                constituents.push({
-                    matId: getReference(ca[2]),
-                    // Non-finite (NaN/Infinity) and negative fractions are
-                    // malformed for an IfcNormalisedRatioMeasure — treat them
-                    // as unset so they can't poison the weight arithmetic
-                    // below. An authored 0.0 is legal and PRESERVED: it is an
-                    // explicit "contributes nothing", distinct from absent.
-                    fraction: typeof ca[3] === 'number' && Number.isFinite(ca[3]) && ca[3] >= 0 ? ca[3] : undefined,
-                });
-            }
-            // Constituent Fraction is optional per-constituent. Constituents
-            // WITHOUT an explicit fraction share whatever remains of the whole
-            // (1 - sum of explicit) evenly, so they must not collapse to
-            // weight 0 and vanish from the totals. When the explicit fractions
-            // already fill (or overflow) the whole, each implicit sibling gets
-            // an even 1/n share instead so it still registers. The set is then
-            // renormalised to sum to exactly 1 (e.g. {1.0, unset} would
-            // otherwise weigh 1.5x the element), so the totals panel can never
-            // over-report an element's quantities. Explicit zeros survive all
-            // branches: an all-explicit-zero set keeps every weight at 0
-            // rather than inventing equal shares.
-            const explicitTotal = constituents.reduce((s, c) => s + (c.fraction ?? 0), 0);
-            const implicitCount = constituents.reduce((n, c) => n + (c.fraction === undefined ? 1 : 0), 0);
-            const remaining = 1 - explicitTotal;
-            const perImplicit = implicitCount > 0
-                ? (remaining > 0 ? remaining / implicitCount : 1 / constituents.length)
-                : 0;
-            const provisional = constituents.map((c) => c.fraction ?? perImplicit);
-            const totalWeight = provisional.reduce((s, w) => s + w, 0);
-            for (let i = 0; i < constituents.length; i++) {
-                // totalWeight can only be 0 when EVERY fraction is an authored
-                // 0.0 (absent fractions receive a positive share) — keep those
-                // explicit zeros instead of inventing equal weights.
-                const weight = totalWeight > 0 ? provisional[i] / totalWeight : 0;
-                addMaterialLeaf(constituents[i].matId, weight);
-            }
-            return [...merged.values()];
-        }
-
-        case 'IFCMATERIALLIST': {
-            // IfcMaterialList: [Materials]
-            const matIds = getReferences(attrs[0]) ?? [];
-            const n = matIds.length;
-            for (const matId of matIds) addMaterialLeaf(matId, n > 0 ? 1 / n : 0);
-            return [...merged.values()];
-        }
-
-        default:
-            // Unknown definition — treat as a single opaque material so it still
-            // appears in the tab and carries the element's full volume.
-            return [{
-                id: defId,
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                weight: 1,
-            }];
+    const definition = readMaterialDefinition(read, defId, 'usage');
+    for (const [i, member] of weightMaterialMembers(definition).members.entries()) {
+        const { materialId, materialName, fraction } = member;
+        if (materialId === null) continue;
+        mergeLeaves(merged, { id: materialId, name: materialName, category: definition.members[i].category, weight: fraction });
     }
-    }
+    return [...merged.values()];
 }
 
 const usageIndexCache = new WeakMap<IfcDataStore, Map<number, MaterialUsage>>();

@@ -17,7 +17,7 @@ import { lineIsAdded, addedLinesMatching } from '../quote-line-coupling.mjs';
 import { sanitizeBody, sanitizeLabel, sanitizePath } from './finding-sanitizers.mjs';
 import { checkProofOfWork, siblingVerifies } from './finding-proof-of-work.mjs';
 import { checkClassPass } from './defect-classes.mjs';
-import { isUnread } from '../build-review-input.mjs';
+import { isUnread } from './unreviewable-rows.mjs';
 // One spelling of the drop warning, shared with the sink that prefixes it and the
 // CLI that reads it back out of the log.
 import { DROPPED_LABEL, REANCHORED_LABEL } from './dropped-warning.mjs';
@@ -370,7 +370,7 @@ export function validate({ response, input, onWarn = null }) {
  * byte-identical to a full review's, and CodeRabbit stood down on it -- the
  * absence-reads-as-success shape one layer below where #3679 put the
  * disclosure. Both call sites now share `isUnread`, exported from
- * build-review-input.mjs next to the `kind` field it reads, so the log line
+ * lib/unreviewable-rows.mjs next to the `kind` values it reads, so the log line
  * and the posted marker cannot drift apart the way two independently spelled
  * copies did.
  *

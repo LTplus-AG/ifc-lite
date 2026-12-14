@@ -22,7 +22,7 @@
  * (imported reference drawings) belong to the workspace, not to the loaded
  * file. They are absent from `owns` and from the body, which is the whole
  * point of naming fields one by one: this slice is confirmed bug #2 in
- * `scripts/check-whole-state-reset.mjs`'s header (issue #2802) — `clearDrawing2D`
+ * issue #2802 — `clearDrawing2D`
  * once did `set(getDefaultState())` and destroyed custom override rules,
  * `overridesEnabled`, text annotations and DXF underlays. A `...defaults`
  * spread here would reintroduce exactly that, silently.

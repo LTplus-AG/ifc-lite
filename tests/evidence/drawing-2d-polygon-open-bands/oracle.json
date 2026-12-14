@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Bypass closeAlongInterfaces in polygon-open-bands.ts so opening-split interior bands stitch across voids and fail polygon-builder-opening.test.ts (#13375).",
+  "key": "packages/drawing-2d/src/polygon-open-bands.ts",
+  "mutation": "tests/evidence/drawing-2d-polygon-open-bands/skip-interface-closure.oracle.patch",
+  "test": "packages/drawing-2d/src/polygon-builder-opening.test.ts"
+}

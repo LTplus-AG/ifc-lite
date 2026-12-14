@@ -6,11 +6,15 @@
 //! The element-keyed table built from them is `material_rows`.
 
 use super::material_usages::UsageTerminals;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// One resolved material layer (intermediate, before element fan-out).
 pub(super) struct ResolvedLayer {
     pub(super) kind: &'static str,
+    pub(super) profile_position: Option<&'static str>,
+    pub(super) profile_id: Option<u32>,
+    pub(super) profile_name: Option<String>,
+    pub(super) profile_type: Option<String>,
     pub(super) member_count: u32,
     pub(super) set_name: Option<String>,
     pub(super) layer_index: u32,
@@ -38,7 +42,7 @@ fn material_details_of(decoder: &mut EntityDecoder, material_id: u32) -> Option<
 /// Resolve a `RelatingMaterial` into a flat list of layers. Handles
 /// `IfcMaterial`, `IfcMaterialLayerSet`, `IfcMaterialLayerSetUsage` (→ set),
 /// `IfcMaterialProfileSet`, `IfcMaterialProfileSetUsage` (→ set),
-/// `IfcMaterialList`, and `IfcMaterialConstituentSet`. `unit_scale` converts
+/// lists, constituent sets, direct members and both taper endpoints. `unit_scale` converts
 /// layer thickness to metres.
 ///
 /// Usages are followed iteratively, never by recursion (SERVER-5, #7673), and
@@ -175,16 +179,22 @@ fn resolve_set(
     unit_scale: f64,
 ) -> Vec<ResolvedLayer> {
     let set_name = spec.name.and_then(|i| set.get_string(i)).map(str::to_string);
-    let member_count = set.get_list(spec.members).map_or(0, |l| l.len() as u32);
-    let member_ids: Vec<u32> = set
-        .get_list(spec.members)
-        .map(|l| l.iter().filter_map(|v| v.as_entity_ref()).collect())
-        .unwrap_or_default();
-    member_ids
-        .iter()
-        .copied()
-        .enumerate()
-        .filter_map(|(i, member_id)| {
+    let Some(slots) = set.get_list(spec.members) else { return Vec::new() };
+    resolve_members(decoder, spec, unit_scale, set_name, slots.len() as u32,
+        slots.iter().map(|v| v.as_entity_ref()))
+}
+
+fn resolve_members(
+    decoder: &mut EntityDecoder,
+    spec: &SetSpec,
+    unit_scale: f64,
+    set_name: Option<String>,
+    member_count: u32,
+    ids: impl Iterator<Item = Option<u32>>,
+) -> Vec<ResolvedLayer> {
+    ids.enumerate()
+        .filter_map(|(i, slot)| {
+            let member_id = slot?;
             let layer_index = i as u32;
             match &spec.member {
                 MemberSpec::Material => {
@@ -197,6 +207,10 @@ fn resolve_set(
                         layer_index,
                         material_name,
                         material_name_present,
+                        profile_position: None,
+                        profile_id: None,
+                        profile_name: None,
+                        profile_type: None,
                         material_id: Some(member_id),
                         member_name: None,
                         material_category,
@@ -216,6 +230,12 @@ fn resolve_set(
                             Some(mid) => material_details_of(decoder, mid)?,
                             None => (String::new(), None, false),
                         };
+                    let profile = if *ty == IfcType::IfcMaterialProfile {
+                        member.ref_at(slot::IfcMaterialProfile::PROFILE).and_then(|id| {
+                            let shape = decoder.decode_by_id(id).ok()?;
+                            shape.ifc_type.is_subtype_of(IfcType::IfcProfileDef).then_some((id, shape))
+                        })
+                    } else { None };
                     Some(ResolvedLayer {
                         kind: spec.kind,
                         member_count,
@@ -223,10 +243,14 @@ fn resolve_set(
                         layer_index,
                         material_name,
                         material_name_present,
+                        profile_position: None,
+                        profile_id: profile.as_ref().map(|(id, _)| *id),
+                        profile_name: profile.as_ref().and_then(|(_, shape)| shape.string_at(slot::IfcProfileDef::PROFILE_NAME)).map(str::to_string),
+                        profile_type: profile.as_ref().map(|(_, shape)| shape.ifc_type.name().to_owned()),
                         material_id: member.get_ref(*material),
                         member_name: member.get_string(*name).map(str::to_string),
                         material_category,
-                        fraction: (*fraction).and_then(|f| member.get_float(f)),
+                        fraction: (*fraction).and_then(|f| member.get_float(f)).filter(|v| (0.0..=1.0).contains(v)),
                         thickness: (*layer)
                             .and_then(|(t, _)| member.get_float(t))
                             .map(|t| t * unit_scale),
@@ -239,6 +263,27 @@ fn resolve_set(
         .collect()
 }
 
+/// Each endpoint is a set, never another usage. Keep its own indices and name.
+/// A missing endpoint still consumes a slot so the surviving end is incomplete.
+fn resolve_taper(decoder: &mut EntityDecoder, usage: &DecodedEntity, scale: f64) -> Vec<ResolvedLayer> {
+    let mut rows = Vec::new();
+    let mut count = 0u32;
+    for (slot, position) in [(0, "Start"), (3, "End")] {
+        let set = usage.get_ref(slot).and_then(|id| decoder.decode_by_id(id).ok())
+            .filter(|s| s.ifc_type == IfcType::IfcMaterialProfileSet);
+        let mut end = set.map(|s| resolve_set(decoder, &s, &PROFILE_SET, scale)).unwrap_or_default();
+        count = count.saturating_add(end.first().map_or(1, |row| row.member_count));
+        for row in &mut end {
+            row.profile_position = Some(position);
+        }
+        rows.extend(end);
+    }
+    for row in &mut rows {
+        row.member_count = count;
+    }
+    rows
+}
+
 /// Resolve one material definition that is not a usage. `ty` is `entity`'s
 /// upper-cased type name and `id` its express id. Never follows a usage, so it
 /// cannot recurse.
@@ -249,7 +294,16 @@ fn resolve_definition(
     id: u32,
     unit_scale: f64,
 ) -> Vec<ResolvedLayer> {
+    let direct = |decoder: &mut EntityDecoder, spec: &SetSpec| {
+        resolve_members(decoder, spec, unit_scale, None, 1, std::iter::once(Some(id)))
+    };
     match ty {
+        "IFCMATERIALLAYER" => direct(decoder, &LAYER_SET),
+        "IFCMATERIALLAYERWITHOFFSETS" => direct(decoder, &LAYER_SET),
+        "IFCMATERIALPROFILE" => direct(decoder, &PROFILE_SET),
+        "IFCMATERIALPROFILEWITHOFFSETS" => direct(decoder, &PROFILE_SET),
+        "IFCMATERIALCONSTITUENT" => direct(decoder, &CONSTITUENT_SET),
+        "IFCMATERIALPROFILESETUSAGETAPERING" => resolve_taper(decoder, entity, unit_scale),
         "IFCMATERIAL" => {
             vec![ResolvedLayer {
                 kind: "IfcMaterial",
@@ -258,6 +312,10 @@ fn resolve_definition(
                 layer_index: 0,
                 material_name: entity.get_string(0).unwrap_or("").to_string(),
                 material_name_present: entity.get_string(0).is_some(),
+                profile_position: None,
+                profile_id: None,
+                profile_name: None,
+                profile_type: None,
                 material_id: Some(id),
                 member_name: None,
                 material_category: entity.get_string(2).map(str::to_string),

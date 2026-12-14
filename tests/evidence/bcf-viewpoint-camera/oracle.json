@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop sign inversion on Y in viewerToBcfCoords so Y-up to Z-up conversion misorients cameras and fails viewpoint.test.ts (#13375).",
+  "key": "packages/bcf/src/viewpoint-camera.ts",
+  "mutation": "tests/evidence/bcf-viewpoint-camera/flip-y-sign.oracle.patch",
+  "test": "packages/bcf/src/viewpoint.test.ts"
+}

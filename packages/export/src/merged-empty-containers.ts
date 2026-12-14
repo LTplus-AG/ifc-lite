@@ -97,7 +97,7 @@ export interface EmptyContainerModelView {
 }
 
 /** Aggregation edges the one-parent pass keeps out of the output (#5725). */
-export interface WithheldParents {
+interface WithheldParents {
   /** Rels skipped outright: every member already had a parent. */
   skipEntityIds: ReadonlySet<number>;
   /** Rel → members stripped from its RelatedObjects list. */

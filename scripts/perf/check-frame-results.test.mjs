@@ -158,3 +158,62 @@ test('#6975 workflow CLI fails missing and partial evidence and admits full redu
     const run = check(); assert.equal(run.status, 0, run.stderr);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+// #13350: a delayed calibration reply can shift every presentation into a
+// skipped slot. Drive the real collector with a deterministic CDP clock.
+async function clockRig(t, replyDelays, present, timestampShift = 0) {
+  const { BeginFrameDriver } = await tsImport('../../tests/benchmark/frames/begin-frame-driver.ts', import.meta.url);
+  let now = 1000;
+  t.mock.method(process.hrtime, 'bigint', () => BigInt(now * 1e6));
+  const records = [];
+  let issued = 0;
+  const cdp = {
+    async send(method, params) {
+      if (method === 'Performance.getMetrics') return { metrics: [] };
+      if (method === 'HeadlessExperimental.beginFrame') {
+        records.push({ ts: params.frameTimeTicks - 900 + timestampShift, presents: Number(present(issued++)) });
+        now += 25; // Three slots between issued frames.
+      }
+    },
+  };
+  const driver = await BeginFrameDriver.attach({ newCDPSession: async () => cdp }, {
+    async evaluate(fn) {
+      if (!String(fn).includes('performance.now')) return records.splice(0);
+      const sample = now - 900;
+      now += replyDelays.shift() ?? 0;
+      return sample;
+    },
+  });
+  return driver;
+}
+
+test('#13350 a delayed clock reply cannot hide a real presentation between skipped slots', async (t) => {
+  const driver = await clockRig(t, [12, 1], (i) => i === 0);
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, maxFrames: 50 });
+  assert.equal(frames.length, 40);
+  assert.equal(frames[0].page?.presents, 1);
+  assert.ok(frames.every(frame => frame.page !== null));
+});
+
+test('#13350 an uncertain clock fails before recording misaligned frames', async (t) => {
+  const driver = await clockRig(t, Array(5).fill(15), () => true);
+  await assert.rejects(driver.calibrate(), /calibration.*120 Hz/);
+});
+
+test('#13350 missing and continuous presentation still refuse the sample with evidence', async (t) => {
+  for (const rendering of [false, true]) {
+    const driver = await clockRig(t, [1], () => rendering);
+    await driver.calibrate();
+    await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 40 }),
+      new RegExp(`within 40 frames.*joined=40.*presented=${rendering ? 40 : 0}`));
+    t.mock.restoreAll();
+  }
+});
+
+test('#13350 the timeout distinguishes unjoined presentations from a silent viewer', async (t) => {
+  const driver = await clockRig(t, [1], () => true, FRAME_BUDGET_MS);
+  await driver.calibrate();
+  await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 40 }),
+    /settled=true, collectedSlots=40, collectedPresented=40, joined=0, presented=0/);
+});

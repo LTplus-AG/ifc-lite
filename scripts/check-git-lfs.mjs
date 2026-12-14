@@ -34,9 +34,10 @@
  *
  * THIS SCRIPT NEVER WRITES
  *
- *   From `node:fs` it imports `readFileSync` and `statSync` and nothing else:
- *   no `unlink`, no `writeFile`, no `rmSync`. It spawns `git` from exactly one
- *   place, and that is the complete list of subcommands it can run, all reads:
+ *   With lib/git-lfs-usage.mjs, it imports `readFileSync` and `statSync` from
+ *   `node:fs` and nothing else: no `unlink`, no `writeFile`, no `rmSync`. It
+ *   spawns `git` from exactly one place, that lib's `runGit`, and this is the
+ *   complete list of subcommands it can run, all reads:
  *
  *       git rev-parse --is-inside-work-tree
  *       git rev-parse --git-path hooks
@@ -111,10 +112,11 @@
  *   Silence needs a `filter=lfs` rule that APPLIES to a path that exists
  *   here, not merely a rule somewhere. `git check-attr filter --stdin -z` is
  *   asked, over the paths `git ls-files --cached --others --exclude-standard`
- *   lists, capped at CHECK_ATTR_PATH_LIMIT. On this repo that listing is
- *   ~4.2k paths and the pipe takes ~20ms, so the cap only bites on a checkout
- *   several times this size; and the scan runs at most once, only after a
- *   rule was already found, so the usual run never pays for it.
+ *   lists, capped at CHECK_ATTR_PATH_LIMIT (lib/git-lfs-usage.mjs). On this
+ *   repo that listing is ~4.2k paths and the pipe takes ~20ms, so the cap
+ *   only bites on a checkout several times this size; and the scan runs at
+ *   most once, only after a rule was already found, so the usual run never
+ *   pays for it.
  *
  *   If the answer cannot be established, because git refused or because the
  *   listing was longer than the cap, it REPORTS the hooks and says which of
@@ -136,10 +138,9 @@
  * would be green on every commit regardless of the state it detects.
  */
 
-import { readFileSync, statSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { lfsUsage, runGit } from './lib/git-lfs-usage.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -148,21 +149,7 @@ const ROOT = resolve(import.meta.dirname, '..');
 const LFS_HOOKS = ['pre-push', 'post-checkout', 'post-commit', 'post-merge'];
 
 /** Read-only git call, always against this script's own repo. */
-function git(args, opts = {}) {
-  // 64 MiB by default, not node's 1 MiB: `ls-files` over a big checkout can
-  // exceed that, and spawnSync truncates silently rather than erroring, which
-  // would make a repo look like it has fewer paths than it does. Callers can
-  // still override.
-  const r = spawnSync('git', args, {
-    cwd: ROOT,
-    encoding: 'utf-8',
-    maxBuffer: 64 * 1024 * 1024,
-    ...opts,
-  });
-  // `raw` is for NUL-separated output, where trimming could eat a leading
-  // space in the first path.
-  return { ok: r.status === 0, status: r.status, stdout: (r.stdout || '').trim(), raw: r.stdout || '' };
-}
+const git = (args, opts) => runGit(ROOT, args, opts);
 
 // --- Is this even a git work tree? ----------------------------------------
 // Check the printed value, not just the exit status: a bare repo answers
@@ -217,129 +204,15 @@ if (found.length === 0) {
 }
 
 // --- Does this checkout genuinely use LFS? --------------------------------
-// A file is an LFS file because a `filter=lfs` attribute APPLIES TO IT, so a
-// rule on its own settles nothing: a leftover `*.psd filter=lfs` in a repo
-// with no `.psd` files would otherwise silence this check for exactly the
-// person who needs it. So this is two questions, and both must answer yes:
-//
-//   1. is there a `filter=lfs` rule at all, and in which file?  (cheap, and
-//      it is what lets the output name the file)
-//   2. does that rule apply to a path that exists in this checkout?  (asked
-//      of `git check-attr`, which is git's own answer to it)
-//
-// The attributes that count are the ones on disk right now: `git lfs track`
-// writes `.gitattributes` without committing it, so a repo half-way through
-// ADOPTING LFS must not read as one that retired it. `git check-attr` without
-// `--cached` reads the working tree, and also honours `.git/info/attributes`
-// and `core.attributesFile` (both verified).
-const ATTR_LFS_RE = /(^|\s)filter=lfs(\s|$)/;
-
-function declaresLfs(text) {
-  return text.split('\n').some((raw) => {
-    const line = raw.replace(/\r$/, '').trim();
-    if (!line || line.startsWith('#')) return false;
-    return ATTR_LFS_RE.test(line);
-  });
-}
-
-function readIfFile(path) {
-  try {
-    if (!statSync(path).isFile()) return null;
-    return readFileSync(path, 'utf-8');
-  } catch {
-    return null;
-  }
-}
-
-function globalAttributesPath() {
-  const cfg = git(['config', '--get', 'core.attributesFile']);
-  if (cfg.ok && cfg.stdout) {
-    return cfg.stdout.startsWith('~/') ? join(homedir(), cfg.stdout.slice(2)) : resolve(ROOT, cfg.stdout);
-  }
-  const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg ? join(xdg, 'git', 'attributes') : join(homedir(), '.config', 'git', 'attributes');
-}
-
-function attributeFilesDeclaringLfs() {
-  const candidates = [];
-  // Search from the work tree root, so a `.gitattributes` above this directory
-  // is seen too. Tracked (`--cached`, read from disk) and untracked
-  // (`--others`) alike; nothing here reads blob contents.
-  const top = git(['rev-parse', '--show-toplevel']);
-  if (top.ok && top.stdout) {
-    const ls = git(
-      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(glob)**/.gitattributes', '.gitattributes'],
-      { cwd: top.stdout },
-    );
-    if (ls.ok) candidates.push(...ls.raw.split('\0').filter(Boolean).map((rel) => resolve(top.stdout, rel)));
-  }
-  // `.git/info/attributes` is not version-controlled but carries the same
-  // weight, and so does the user's global attributes file.
-  const info = git(['rev-parse', '--git-path', 'info/attributes']);
-  if (info.ok && info.stdout) candidates.push(resolve(ROOT, info.stdout));
-  candidates.push(globalAttributesPath());
-
-  const declaring = [];
-  for (const path of [...new Set(candidates)]) {
-    const text = readIfFile(path);
-    if (text !== null && declaresLfs(text)) declaring.push(path);
-  }
-  return declaring;
-}
-
-// How many paths this is willing to hand to `git check-attr`. On this repo the
-// whole listing is ~4.2k paths and `ls-files | check-attr` takes ~20ms, so the
-// bound only bites on a checkout more than about five times this size. It is a
-// bound on work, not on correctness for repos of this size, and the scan runs
-// at most once, only after a `filter=lfs` rule was already found.
-const CHECK_ATTR_PATH_LIMIT = 20000;
-
-/**
- * Ask git whether `filter=lfs` actually applies to a path that exists here.
- * Returns 'applies' with the first such path, 'unused' when the complete
- * listing was checked and nothing matched, or 'unknown' when git would not
- * answer or the listing was longer than the bound.
- */
-function lfsFilterAppliesToAPath() {
-  const top = git(['rev-parse', '--show-toplevel']);
-  if (!top.ok || !top.stdout) return { verdict: 'unknown', why: '`git rev-parse --show-toplevel` failed' };
-
-  const ls = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: top.stdout });
-  if (!ls.ok) return { verdict: 'unknown', why: '`git ls-files` failed' };
-  const paths = ls.raw.split('\0').filter(Boolean);
-  if (paths.length === 0) return { verdict: 'unused', checked: 0 };
-  const checked = paths.slice(0, CHECK_ATTR_PATH_LIMIT);
-
-  // `--stdin -z` so paths with spaces, quotes or newlines survive the trip.
-  const attr = git(['check-attr', 'filter', '--stdin', '-z'], {
-    cwd: top.stdout,
-    input: `${checked.join('\0')}\0`,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (!attr.ok) return { verdict: 'unknown', why: `\`git check-attr\` exited ${attr.status}` };
-
-  // Output is flat NUL-separated triples: <path> <attr> <value>.
-  const f = attr.raw.split('\0');
-  for (let i = 0; i + 2 < f.length; i += 3) {
-    if (f[i + 1] === 'filter' && f[i + 2] === 'lfs') return { verdict: 'applies', path: f[i] };
-  }
-  if (checked.length < paths.length) {
-    return { verdict: 'unknown', why: `checked the first ${checked.length} of ${paths.length} paths`, checked: checked.length };
-  }
-  return { verdict: 'unused', checked: checked.length };
-}
-
-const declaring = attributeFilesDeclaringLfs();
-let applies = null;
-if (declaring.length > 0) {
-  applies = lfsFilterAppliesToAPath();
-  if (applies.verdict === 'applies') {
-    console.log(`✅ This checkout tracks files with Git LFS, so its LFS hooks belong there.
+// See lib/git-lfs-usage.mjs: a `filter=lfs` rule counts only when git says it
+// applies to a path that exists in this checkout.
+const { declaring, applies } = lfsUsage(ROOT);
+if (applies?.verdict === 'applies') {
+  console.log(`✅ This checkout tracks files with Git LFS, so its LFS hooks belong there.
    filter=lfs is declared in:
 ${declaring.map((p) => `      ${p}`).join('\n')}
    and \`git check-attr\` says it applies to ${applies.path}`);
-    process.exit(0);
-  }
+  process.exit(0);
 }
 
 // --- Report. ---------------------------------------------------------------

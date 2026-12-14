@@ -303,8 +303,8 @@ test('GREEN, but reported: a kind change that is not a type-only demotion', () =
     versions: { '@ifc-lite/bcf': '2.0.1' },
     changesets: { 'bcf-kind': { '@ifc-lite/bcf': 'patch' } },
   });
-  // Deliberately advisory — see the checker's header. Pinned so that turning it
-  // into a gate is a visible decision rather than a drive-by.
+  // Deliberately advisory — see lib/changeset-bump-surface.mjs. Pinned so
+  // that turning it into a gate is a visible decision rather than a drive-by.
   assert.equal(status, 0, out);
   assert.match(out, /BCFOptions: interface -> type/);
   assert.match(out, /not gated/);

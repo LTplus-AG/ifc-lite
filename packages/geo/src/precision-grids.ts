@@ -117,11 +117,13 @@ async function loadPrecisionGrid(spec: PrecisionGridSpec, state: EngineState): P
 
       // proj4js types lag the actual adapter shape; reach nadgrid dynamically at the boundary.
       const registerNadgrid = Reflect.get(proj4, 'nadgrid');
-      const grid = typeof registerNadgrid === 'function'
-        ? Reflect.apply(registerNadgrid, proj4, [state.gridName(spec.key), adapter])
-        : undefined;
+      if (typeof registerNadgrid !== 'function') {
+        throw new TypeError('proj4.nadgrid is unavailable');
+      }
+      const grid: unknown = Reflect.apply(registerNadgrid, proj4, [state.gridName(spec.key), adapter]);
       const ready = grid && typeof grid === 'object' ? Reflect.get(grid, 'ready') : undefined;
-      if (ready instanceof Promise) {
+      // Awaiting a non-thenable is a no-op, so this also covers foreign/cross-realm thenables.
+      if (ready !== undefined) {
         await ready;
       }
       loadedGrids.add(spec.key);

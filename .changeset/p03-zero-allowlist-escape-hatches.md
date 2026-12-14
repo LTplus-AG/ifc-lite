@@ -7,4 +7,4 @@
 "@ifc-lite/load-trace": patch
 ---
 
-Replace avoidable `any`, `as unknown as`, and unannotated promise-swallow escape hatches with typed interfaces and explicit guards.
+Replace avoidable `any`, `as unknown as`, and unannotated promise-swallow escape hatches with typed interfaces and explicit guards. `EntityQuery.whereProperty` and `QueryInterface.getProperties` now declare `PropertyValue` / `Map<string, PropertySet>` instead of `any`, matching the values they already accepted and returned at runtime.

@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/lib/llm/script-edit-ops-rebase.ts
++++ b/apps/viewer/src/lib/llm/script-edit-ops-rebase.ts
+@@ -36,6 +36,7 @@ export function rebaseIndex(
+   for (const mutation of mutations) {
+     const isPureInsert = mutation.from === mutation.to;
+     if (isPureInsert) {
++      if (mutation.from <= index) rebased += mutation.delta;
+       continue;
+     }
+     if (index > mutation.from && index < mutation.to) {

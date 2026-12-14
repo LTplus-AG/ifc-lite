@@ -247,6 +247,8 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
     for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand']) expect(await assigned(name), name).toBeUndefined();
+    // Nor does part of a term through the synonyms: `Dichtungsbahn` is no bitumen (/code-review on 794f237d67).
+    for (const name of ['Bitumen EPDM', 'EPDM Bitumen']) expect(await assigned(name), name).toBeUndefined();
     // Both keys named still assigns.
     for (const name of ['Beton Glas', 'Beton Glas Ecomur']) expect(await assigned(name), name).toBe('03.023.01');
     for (const name of ['Holz Stahl', 'Holz Stahl Tür']) expect(await assigned(name), name).toBe('12.010');

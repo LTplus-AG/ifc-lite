@@ -78,35 +78,36 @@ function termCoverage(term: readonly string[], candidate: readonly string[]): nu
 const inFamily = (shared: string | undefined, candidate: readonly string[]): boolean => shared !== undefined && candidate.some((t) => within(t, shared));
 
 /**
+ * Whether the candidate names a key, by every word of the key itself or of
+ * one term, or by the family: `Massivholzplatte` names `holz`,
+ * `Betonfertigteil` names `vorfabriziert`, and `Dichtungsbahn` alone names
+ * neither key of `Bitumen EPDM`.
+ */
+function names({ words, terms, shared }: SynonymConcept, candidate: readonly string[]): boolean {
+  const all = (w: readonly string[], generic: number) => w.length > 0 && w.every((q) => bestSimilarity(q, candidate, generic) > 0);
+  return all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || inFamily(shared, candidate);
+}
+
+/**
  * Mean over concepts of the best-covered alternative: OR within a key, AND
  * across keys. Every key counts the same, so a long key does not carry a
  * short one it misses (`rigid insulation steel`). The mean is scaled by the
- * share of keys covered at all, so one uncovered key of two halves the
- * score twice: `steel insulation` ranks Glaswolle but never assigns it. A
- * candidate in the family every alternative shares covers the key too, less
- * than a term: `Sperrholz` is wood.
+ * share of keys the candidate {@link names}, so one unnamed key of two halves
+ * the score twice: `steel insulation` ranks Glaswolle but never assigns it,
+ * nor does `Bitumen EPDM` assign the EPDM membrane. A candidate in the family
+ * every alternative shares covers the key too, less than a term: `Sperrholz` is wood.
  */
 export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
   let sum = 0;
-  let covered = 0;
   for (const { terms, shared } of concepts) {
     let best = inFamily(shared, candidate) ? WEIGHTS.generic : 0;
     for (const term of terms) best = Math.max(best, termCoverage(term, candidate));
     sum += best;
-    if (best > 0) covered++;
   }
-  return concepts.length === 0 ? 0 : (sum / concepts.length) * (covered / concepts.length);
+  return concepts.length === 0 ? 0 : (sum / concepts.length) * keysNamed(concepts, candidate);
 }
 
-/**
- * The share of keys the candidate names, by every word of the key itself or
- * of one term, or by the family: `Massivholzplatte` names one of `Beton
- * Holz`; `Betonfertigteil` both of `Beton vorfabriziert`; `Dichtungsbahn`
- * alone names neither of `Bitumen EPDM`.
- */
+/** The share of keys the candidate {@link names}: `Massivholzplatte` names one of `Beton Holz`. */
 export function keysNamed(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
-  const all = (words: readonly string[], generic: number) => words.length > 0 && words.every((w) => bestSimilarity(w, candidate, generic) > 0);
-  const named = ({ words, terms, shared }: SynonymConcept) =>
-    all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || inFamily(shared, candidate);
-  return concepts.length === 0 ? 0 : concepts.filter(named).length / concepts.length;
+  return concepts.length === 0 ? 0 : concepts.filter((c) => names(c, candidate)).length / concepts.length;
 }

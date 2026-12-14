@@ -55,7 +55,7 @@ const WORKING = `
 export const modelMatcher = ({ transport }) => ({
   async match(query, dataset) {
     let text = '';
-    await transport({ messages: ['1. ' + dataset.materials[0].code], onChunk: (t) => { text += t; }, onFinishReason() {}, onComplete() {} });
+    await transport({ messages: [], onChunk: (t) => { text += t; }, onFinishReason() {}, onComplete() {} });
     return JSON.parse(text).ranking.map((r) => ({ code: dataset.materials[r.candidate - 1].code, score: r.score }));
   },
 });
@@ -70,11 +70,11 @@ test('lca smoke: passes when a model match runs through the transport', () => {
 test('lca smoke: fails when the model matcher throws at its first call (npm ai drifted)', () => {
   const r = smokeWith('throws', 'export const modelMatcher = () => ({ match: async () => { throw new TypeError("runModelRequest: options.route is required"); } });\n');
   assert.notEqual(r.status, 0);
-  assert.equal(r.stderr.split('\n').find((l) => l.startsWith('TypeError')), 'TypeError: runModelRequest: options.route is required');
+  assert.match(r.stderr, /^TypeError: runModelRequest: options\.route is required$/m);
 });
 
 test('lca smoke: fails when the model matcher never reaches the transport', () => {
   const r = smokeWith('silent', 'export const modelMatcher = () => ({ match: async () => [] });\n');
   assert.notEqual(r.status, 0);
-  assert.equal(r.stderr.split('\n').find((l) => l.startsWith('Error')), 'Error: modelMatcher gave [] after 0 request(s), expected SMOKE.1 at 0.9 after 1');
+  assert.match(r.stderr, /^Error: modelMatcher gave \[\] after 0 request\(s\), expected SMOKE\.1 at 0\.9 after 1$/m);
 });

@@ -67,6 +67,9 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
   assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'success' }), () => ({ status: 'completed', run_attempt: 2 })), 'pending');
 });
 
+/** A test.yml run as GitHub's API returns it, with fields readTarget does not read. */
+const asApi = (r) => ({ id: r.id, name: 'Test', head_sha: r.sha, event: r.event, head_branch: r.branch, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at, run_number: r.id });
+
 /**
  * A fake `gh api` serving only the endpoints readTarget should call, the way
  * GitHub does: the run listing honours its query filters, and a check suite's
@@ -75,8 +78,9 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
  * commit-wide check runs, say) throws. Each `runs` entry is a test.yml run
  * whose check suite holds the gate's check runs, oldest first; `onGateRead`
  * can change a run while its gate is being read. Responses carry GitHub's
- * full shape, extra fields included, and go through the caller's `--jq`
- * with the real jq, so a field the filter drops is gone, as with `gh`.
+ * shape, with fields readTarget does not read, and go through the caller's
+ * `--jq` with jq (gh uses gojq; the filters here behave the same in both),
+ * so a field the filter drops is gone, as with `gh`.
  */
 function fakeGitHub({ main, runs, onGateRead = () => {} }) {
   const respond = (args) => {
@@ -85,7 +89,6 @@ function fakeGitHub({ main, runs, onGateRead = () => {} }) {
     if (url.pathname === '/repos/o/r/commits' && q('sha') === 'main') {
       return main.map((sha, i) => ({ sha, node_id: `C_${i}`, parents: main[i + 1] ? [{ sha: main[i + 1], url: 'x' }] : [] }));
     }
-    const asApi = (r) => ({ id: r.id, name: 'Test', head_sha: r.sha, event: r.event, head_branch: r.branch, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at, run_number: r.id });
     if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
       const hit = runs.filter((r) => (q('head_sha') ?? r.sha) === r.sha && (q('event') ?? r.event) === r.event && (q('branch') ?? r.branch) === r.branch);
       return { total_count: hit.length, workflow_runs: hit.map(asApi) };
@@ -103,10 +106,9 @@ function fakeGitHub({ main, runs, onGateRead = () => {} }) {
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
   return (args) => {
-    const body = JSON.stringify(respond(args));
     const jq = args.indexOf('--jq');
-    if (jq < 0) return body;
-    const out = spawnSync('jq', ['-c', args[jq + 1]], { input: body, encoding: 'utf8' });
+    if (jq < 0) throw new Error(`fake GitHub: readTarget always filters with --jq: ${args.join(' ')}`);
+    const out = spawnSync('jq', ['-c', args[jq + 1]], { input: JSON.stringify(respond(args)), encoding: 'utf8' });
     if (out.error || out.status !== 0) throw new Error(`fake GitHub: jq failed on ${args[jq + 1]}: ${out.error?.message ?? out.stderr}`);
     return out.stdout;
   };

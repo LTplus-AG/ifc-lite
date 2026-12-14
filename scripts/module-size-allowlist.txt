@@ -199,7 +199,6 @@
    732 packages/sdk/src/types.ts
    929 packages/server-client/src/client.ts
    788 packages/server-client/src/data-model-decoder.ts
-   595 packages/server-client/src/types.ts
    500 scripts/check-agents-md-size.mjs
    503 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs

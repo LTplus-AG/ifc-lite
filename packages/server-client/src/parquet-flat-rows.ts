@@ -9,7 +9,7 @@
  * occurrences of one shape instead of copying the block per row.
  */
 
-import type { MeshData } from './types.js';
+import type { MeshData } from './core-types.js';
 import { meshColumns, numericColumn, transformFields } from './parquet-columns.js';
 import { applyInstanceRotation, readRotationColumns } from './parquet-rotation.js';
 import type { ArrowTableLike } from './parquet-tables.js';

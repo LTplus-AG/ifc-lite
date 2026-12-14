@@ -149,6 +149,7 @@ export const pack29Ru = {
   "federationSetupControls.invalid": "Некорректный файл настроек федерации: {reason}",
   'federationSetupControls.chooseSources': 'Выбрать исходные файлы',
   'federationSetupControls.readFailed': 'Не удалось прочитать выбранные файлы. Выберите их ещё раз.',
+  'federationSetupControls.restoreFailed': 'Не удалось завершить восстановление федерации. Уже загруженные модели остаются открытыми. {reason}',
   "federationSetupControls.pickSources": "Загружены настройки со слотами моделей: {count}. Выберите соответствующие исходные файлы.",
   "federationSetupControls.result.restored": "Восстановлено моделей: {restored}/{total}",
   "federationSetupControls.result.missing": "исходные файлы не найдены: {names}",

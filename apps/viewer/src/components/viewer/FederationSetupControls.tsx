@@ -180,9 +180,6 @@ export function FederationSetupControls({
     setApplying(true);
     const pick = matchPick.current;
     void applyFederationSetup(pendingSetup, matches).then((result) => {
-      setApplying(false);
-      // A setup accepted while this one was restoring is not this review's to close.
-      if (pick === matchPick.current) closeReview();
       // #8566: a found file can be refused by the canonical loader. Preserve
       // its reason even when no slot succeeds; missing sources are separate.
       const parts: string[] = [t('federationSetupControls.result.restored', {
@@ -198,6 +195,13 @@ export function FederationSetupControls({
       const message = parts.join(' — ');
       if (result.outcome === 'restored' && !result.anchorMissing) toast.success(message);
       else toast.error(message);
+    }).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      toast.error(t('federationSetupControls.restoreFailed', { reason }));
+    }).finally(() => {
+      setApplying(false);
+      // A setup accepted while this one was restoring is not this review's to close.
+      if (pick === matchPick.current) closeReview();
     });
   }, [matches, pendingSetup, applyFederationSetup, closeReview, t]);
 

@@ -119,6 +119,7 @@ export const pack27De = {
   'federationSetupControls.invalid': 'Keine gültige Datei zur Föderationseinrichtung: {reason}',
   'federationSetupControls.chooseSources': 'Quelldateien auswählen',
   'federationSetupControls.readFailed': 'Die Auswahl konnte nicht gelesen werden. Dateien erneut auswählen.',
+  'federationSetupControls.restoreFailed': 'Die Föderation konnte nicht vollständig wiederhergestellt werden. Bereits geladene Modelle bleiben geöffnet. {reason}',
   'federationSetupControls.pickSources': 'Eine Einrichtung mit {count} Modellplätzen wurde geladen – jetzt die passenden Quelldateien auswählen.',
   'federationSetupControls.result.restored': '{restored}/{total} Modelle wiederhergestellt',
   'federationSetupControls.result.missing': 'Quelldateien fehlen: {names}',

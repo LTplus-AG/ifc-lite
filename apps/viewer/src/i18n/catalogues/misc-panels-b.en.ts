@@ -64,6 +64,7 @@ export const miscPanelsBEn = {
   "federationSetupControls.invalid": "Not a valid federation setup file: {reason}",
   'federationSetupControls.chooseSources': 'Choose source files',
   'federationSetupControls.readFailed': 'Could not read the selection. Choose the files again.',
+  'federationSetupControls.restoreFailed': 'Could not finish restoring the federation. Any models already loaded remain open. {reason}',
   "federationSetupControls.pickSources": "Loaded a setup with {count} model slots — now pick the source files to match.",
   "federationSetupControls.result.restored": "Restored {restored}/{total} models",
   "federationSetupControls.result.missing": "source files missing: {names}",

@@ -10,12 +10,15 @@ import { afterEach, it } from 'node:test';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { buildTriangleGlb } from '@/test/triangle-glb';
 import { useViewerStore } from '@/store';
+import { startWorkflowRun } from '@/lib/flow/run-session';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { resetFeaturesForTest } from '@/lib/features';
 import { ViewportWelcomeCard } from '../ViewportWelcomeCard';
 import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 afterEach(() => {
   cleanup();
+  for (const item of getToasts()) dismiss(item.id);
   useViewerStore.getState().resetViewerState();
   useViewerStore.getState().clearAllModels();
   resetFeaturesForTest();
@@ -42,8 +45,7 @@ function button(label: string) {
   return Array.from(document.querySelectorAll('button')).find(el => el.textContent === label);
 }
 
-async function openSetup(files: File[]) {
-  const ui = welcome();
+async function openSetup(files: File[], ui = welcome()) {
   const open = button('Reopen federation setup');
   const setup = ui.querySelector<HTMLInputElement>('input[accept=".json,application/json"]');
   assert.ok(open && setup);
@@ -108,6 +110,39 @@ it('starts federation loads only after Restore, in saved slot order (#13464)', a
   const expected = files.map(file => file.name);
   assert.deepEqual(started, expected);
   assert.deepEqual([...useViewerStore.getState().models.values()].map(model => model.name), expected);
+});
+
+it('releases the dialog after a rejected restore and keeps completed models (#13464)', async () => {
+  const ui = welcome();
+  const files = ['First.glb', 'Second.glb'].map((name, i) => new File([buildTriangleGlb(i + 1)], name));
+  const { sources, choose } = await openSetup(files, ui);
+  click(choose);
+  selectFiles(sources, files);
+  await waitFor(() => button('Restore federation')?.disabled === false, 'review is ready');
+  const restore = button('Restore federation');
+  assert.ok(restore);
+  // Take the workflow lease between sequential adds so the second add rejects.
+  let workflow: ReturnType<typeof startWorkflowRun> | undefined;
+  const stop = useViewerStore.subscribe(state => {
+    if (!workflow && state.models.size === 1) workflow = startWorkflowRun();
+  });
+  try {
+    click(restore);
+    await waitFor(() => !document.querySelector('[role="dialog"]'), 'a rejected restore closes its review');
+  } finally {
+    stop();
+    workflow?.release();
+  }
+  assert.deepEqual([...useViewerStore.getState().models.values()].map(model => model.name), ['First.glb']);
+  const failure = getToasts().find(item => item.type === 'error' && item.message.includes('A workflow is running'));
+  assert.ok(failure);
+  assert.match(failure.message, /already loaded remain open/);
+  const next = await openSetup(files.slice(1), ui);
+  assert.equal(next.choose.disabled, false, 'another restore can start without a page reload');
+  const cancel = button('Cancel');
+  assert.ok(cancel);
+  click(cancel);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
 });
 
 it('hides the setup picker when the host switches federation setup off', () => {

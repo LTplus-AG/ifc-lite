@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable minArea filtering (f.area < 0) in auto-space-faces.ts extractEnclosedFaces so below-threshold spaces leak through and fail auto-space-detect.test.ts (#13382).",
+  "key": "packages/create/src/in-store/auto-space-faces.ts",
+  "mutation": "tests/evidence/create-auto-space-faces/keep-below-min-area.oracle.patch",
+  "test": "packages/create/src/in-store/auto-space-detect.test.ts"
+}

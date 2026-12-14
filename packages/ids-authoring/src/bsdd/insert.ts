@@ -51,7 +51,7 @@ export function splitRelatedEntity(name: string, gate?: GateContext, versions: r
 }
 
 /** EXPRESS data type of a standard property (`Pset_WallCommon.IsExternal` → `IFCBOOLEAN`), from the first version that has it. */
-function standardDataType(pset: string, name: string, gate: GateContext, versions: readonly IFCVersion[] = ALL_VERSIONS): string | undefined {
+export function standardDataType(pset: string, name: string, gate: GateContext, versions: readonly IFCVersion[] = ALL_VERSIONS): string | undefined {
   for (const v of versions) {
     const prop = gate.tables[v].psets.get(pset)?.properties.find((p) => p.name === name);
     const type = prop?.dataType ?? (prop?.kind === 'enumeration' ? 'IfcLabel' : undefined);

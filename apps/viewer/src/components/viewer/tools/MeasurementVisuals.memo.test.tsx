@@ -9,14 +9,15 @@
  * one-shot render test notices. These tests mount the real component, then
  * re-render it with one compared field changed at a time and count renders
  * through `projectToScreen` (the snapped edge is re-projected on every render).
- * Equal values in fresh objects must not re-render.
+ * Equal values in fresh objects must not re-render. The same mounted overlay
+ * also pins what the extracted pieces draw, and where the snap indicator sits.
  */
 
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { SnapType } from '@ifc-lite/renderer/core';
-import { renderCommits, cleanup } from '@/test/render.js';
+import { render, renderCommits, cleanup } from '@/test/render.js';
 import type { MeasurePoint } from '@/store/types';
 import { MeasurementOverlays, type MeasurementOverlaysProps } from './MeasurementVisuals.js';
 
@@ -121,7 +122,7 @@ describe('MeasurementOverlays memo comparator', () => {
   }
 
   it('draws the extracted snap, edge, plane and constraint overlays', () => {
-    const { container } = renderCommits(<MeasurementOverlays {...base()} />, () => null);
+    const container = render(<MeasurementOverlays {...base()} />);
     assert.equal(container.querySelector('svg[data-snap-kind]')?.getAttribute('data-snap-kind'), SnapType.VERTEX);
     const lines = [...container.querySelectorAll('line')];
     assert.ok(lines.some((l) => l.getAttribute('stroke') === 'red' && l.getAttribute('stroke-width') === '3'),
@@ -130,5 +131,52 @@ describe('MeasurementOverlays memo comparator', () => {
       'the snapped edge is drawn between its projected endpoints');
     assert.ok(lines.some((l) => l.getAttribute('x1') === '10' && l.getAttribute('x2') === '50'),
       'the plane indicator cross is drawn around its centre');
+  });
+
+  describe('snap indicator position', () => {
+    /** Centre of the snap glyph's ring, as rendered. */
+    const indicatorAt = (props: MeasurementOverlaysProps) => {
+      const container = render(<MeasurementOverlays {...props} />);
+      const ring = container.querySelector('svg[data-snap-kind] circle');
+      assert.ok(ring, 'the snap indicator renders');
+      return { x: Number(ring.getAttribute('cx')), y: Number(ring.getAttribute('cy')) };
+    };
+
+    it('follows the live measurement while one is active', () => {
+      const props = base();
+      // A y the projected snap point (y = 20) does not share, so both axes discriminate.
+      props.activeMeasurement!.current.screenY = 33;
+      assert.deepEqual(indicatorAt(props), { x: 25, y: 33 });
+    });
+
+    it('sits at the projected snap point when no measurement is active', () => {
+      const props = base();
+      props.activeMeasurement = null;
+      // Snap target (1, 2, 3) through `project`, not the hover position (11, 12).
+      assert.deepEqual(indicatorAt(props), { x: 10, y: 20 });
+    });
+
+    it('falls back to the hover position when the snap point cannot be projected', () => {
+      const props = base();
+      props.activeMeasurement = null;
+      props.projectToScreen = () => null;
+      assert.deepEqual(indicatorAt(props), { x: 11, y: 12 });
+    });
+
+    it('falls back to the hover position when there is no projector', () => {
+      const props = base();
+      props.activeMeasurement = null;
+      props.projectToScreen = undefined;
+      assert.deepEqual(indicatorAt(props), { x: 11, y: 12 });
+    });
+
+    it('hides the indicator when nothing places it', () => {
+      const props = base();
+      props.activeMeasurement = null;
+      props.projectToScreen = () => null;
+      props.hoverPosition = null;
+      const container = render(<MeasurementOverlays {...props} />);
+      assert.equal(container.querySelectorAll('svg[data-snap-kind]').length, 0, 'no snap glyph is drawn');
+    });
   });
 });

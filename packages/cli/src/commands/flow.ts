@@ -8,7 +8,8 @@
  *
  *   flow run      <graph.flow.json> <model.ifc> [--input k=v]... [--grant capability]... [--out F] [--tracking F|--no-tracking] [--json]
  *   flow describe <graph.flow.json> [--json]        inputs/outputs schema (the Hops `/io`)
- *   flow validate <graph.flow.json> [--json]        document + node availability report
+ *   flow validate <graph.flow.json> [--grant capability]... [--json]   document + node availability report
+ *   flow digest   <graph.flow.json> [--input k=v]... [--json]   digest to approve with MCP --flow-grant
  *   flow review   <checkpoint.json> [--approve D | --reject]   review a paused run (see `flow-review.ts`)
  *   flow resume   <graph.flow.json> <model.ifc> --checkpoint F  resume a reviewed run
  *
@@ -48,7 +49,7 @@ import {
   validateFlowWiring, type FlowDocument, type RunResult
 } from '@ifc-lite/flow';
 import { resumeOutputs } from '@ifc-lite/flow/checkpoint';
-import { parseCapabilities, parseCapability, type Capability } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
@@ -57,7 +58,6 @@ import {
   redactDeep,
   resolveSecretValues,
   usableSecretNames,
-  isExactExternalCapability,
   missingExternalGrants,
   validateSecretReferences,
 } from '@ifc-lite/flow-nodes';
@@ -73,8 +73,9 @@ import { createCliFlowSession } from './flow-host.js';
 import { flowBcfCommand } from './flow-bcf.js';
 import { fatal, getAllFlags, hasFlag, printJson } from '../output.js';
 import { defaultTrackingPath, FileTrackingStore } from './flow-tracking.js';
+import { capabilityReport, flowGrantDigest, invocationGrants } from './flow-grants.js';
 
-const USAGE = 'Usage: ifc-lite flow <run|resume|describe|validate|review> <graph.flow.json> [<model.ifc>] [--input k=v]... [--grant capability]... [--out F] [--tracking F | --no-tracking] [--checkpoint F] [--json]; or ifc-lite flow bcf <list|check|reconcile|confirm-absent>';
+const USAGE = 'Usage: ifc-lite flow <run|resume|describe|validate|digest|review> <graph.flow.json> [<model.ifc>] [--input k=v]... [--grant capability]... [--out F] [--tracking F | --no-tracking] [--checkpoint F] [--json]; or ifc-lite flow bcf <list|check|reconcile|confirm-absent>';
 
 /** The standard nodes plus the AI nodes, so an AI graph reports what it lacks instead of an unknown type. */
 function cliRegistry(): ReturnType<typeof createStandardRegistry> {
@@ -132,24 +133,6 @@ function requireFlagValue(args: string[], flag: string): string | undefined {
   const value = args[idx + 1];
   if (value === undefined || value.startsWith('--')) fatal(`${flag} needs a value`);
   return value;
-}
-
-/** Parse the operator's invocation-scoped grants; a graph declaration is never included implicitly. */
-function invocationGrants(args: string[]): readonly Capability[] {
-  const raws: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] !== '--grant') continue;
-    const value = args[i + 1];
-    if (value === undefined || value.startsWith('--')) fatal('--grant needs a capability value');
-    raws.push(value);
-    i += 1;
-  }
-  const parsed = parseCapabilities(raws);
-  if (!parsed.ok) fatal(`invalid --grant: ${parsed.errors.map((error) => error.message).join('; ')}`);
-  if (parsed.value.some((capability) => !isExactExternalCapability(capability))) {
-    fatal('--grant accepts only exact secret.read:<NAME> or network.fetch:<host> capabilities, no wildcards');
-  }
-  return parsed.value;
 }
 
 /**
@@ -216,6 +199,14 @@ export async function flowCommand(args: string[]): Promise<void> {
     return;
   }
 
+  if (sub === 'digest') {
+    const doc = await loadDocument(positional[0]);
+    const digest = flowGrantDigest(doc, parseInputs(getAllFlags(args, '--input'), doc, registry), registry);
+    if (json) return printJson({ digest });
+    process.stdout.write(`${digest}\n`);
+    return;
+  }
+
   if (sub === 'validate') {
     const doc = await loadDocument(positional[0]);
     // Wiring first: `parseFlowDocument` is registry-free, so a declared
@@ -223,17 +214,7 @@ export async function flowCommand(args: string[]): Promise<void> {
     // then produce nothing at run time.
     const wiring = validateFlowWiring(doc, registry);
     const grants = invocationGrants(args);
-    // `flow run` refuses both before anything else, so validate must too. Parse
-    // each entry alone: one malformed capability must not hide the valid
-    // ungranted requests beside it.
-    const capabilityErrors: string[] = [];
-    const caps: Capability[] = [];
-    for (const raw of doc.capabilities) {
-      const parsed = parseCapability(raw);
-      if (parsed.ok) caps.push(parsed.value);
-      else capabilityErrors.push(`${JSON.stringify(raw)}: ${parsed.errors.map((error) => error.message).join('; ')}`);
-    }
-    const ungranted = missingExternalGrants(caps, grants).map((capability) => capability.raw);
+    const { capabilityErrors, ungranted } = capabilityReport(doc, grants);
     const availability = checkAvailability(doc, registry, cliFeatures(grants));
     const problems = availability.filter((a) => a.status === 'unavailable' || a.status === 'unknown');
     // The report goes out in either format FIRST, then the exit code — a

@@ -525,8 +525,9 @@ minimum below), the same conditions `flow run` enforces.
 For the CLI, approve each external request on that invocation with repeated
 `--grant` flags, for example `--grant secret.read:API_TOKEN --grant
 network.fetch:api.example.com`. MCP operators configure equivalent
-`--flow-grant <graph-and-input-digest>=<capability>` entries; `run_flow`
-returns the required digest when a request is not authorized. The digest
+`--flow-grant <graph-and-input-digest>=<capability>` entries, computing the
+digest from the reviewed file with `ifc-lite flow digest <graph.flow.json>
+[--input nodeId.param=value]...`. The digest
 includes the graph and Player inputs, so changing script code, a request
 destination, or an input invalidates the approval. Grants are exact: a
 `network.fetch` grant names one host, with no `*` or `*.example.com`

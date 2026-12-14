@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { parseFlowDocument, checkAvailability } from '@ifc-lite/flow';
 import { createStandardRegistry, headlessFeatures } from '@ifc-lite/flow-nodes';
 import { aiNodes } from '@ifc-lite/flow-nodes/ai';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
 import { flowCommand } from './flow.js';
 import { createHeadlessContext } from '../loader.js';
 
@@ -123,6 +124,19 @@ describe('ifc-lite flow', () => {
     c = capture();
     await flowCommand(['validate', graph, '--grant', 'network.fetch:api.example.com', '--json']);
     expect(c.json()).toMatchObject({ ok: true, ungranted: [] });
+  });
+
+  it('flow digest prints the digest MCP run_flow checks --flow-grant against, for the reviewed file and inputs', async () => {
+    const doc = parseFlowDocument(await readFile(AUDIT_FLOW, 'utf-8'));
+    const registry = createStandardRegistry().registerAll(aiNodes);
+    let c = capture();
+    await flowCommand(['digest', AUDIT_FLOW, '--json']);
+    expect(c.json()).toEqual({ digest: graphDigest(doc, {}, registry) });
+    c = capture();
+    await flowCommand(['digest', AUDIT_FLOW, '--input', 'rating.value=REI90', '--json']);
+    const withInput = (c.json() as { digest: string }).digest;
+    expect(withInput).toBe(graphDigest(doc, { 'rating.value': 'REI90' }, registry));
+    expect(withInput).not.toBe(graphDigest(doc, {}, registry));
   });
 
   it('refuses a --grant that would widen to hosts the operator did not name', async () => {

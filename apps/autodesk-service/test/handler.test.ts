@@ -47,13 +47,32 @@ describe('Autodesk session gateway', () => {
     }
     expect(h.calls).toEqual([]);
   });
+  it('keeps anonymous OAuth bootstrap outside session capacity (acf_ed97db23b0c9b5a7c12ab953824fda99)', async () => {
+    const h = harness({ maxSessions: 1 });
+    const discoveries = await Promise.all(Array.from({ length: 3 }, () => h.handler(new Request(`${origin}/api/autodesk/session`))));
+    expect(discoveries.every(response => response.status === 200)).toBe(true);
+    const authorizations = await Promise.all(discoveries.map(async discovery => {
+      const csrf = (await discovery.json() as { csrf: string }).csrf;
+      return h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: {
+        cookie: discovery.headers.get('set-cookie') ?? '', origin, 'x-ifclite-csrf': csrf,
+      } }));
+    }));
+    expect(authorizations.every(response => response.status === 200)).toBe(true);
+    expect(authorizations.every(response => response.headers.get('set-cookie')?.includes('oauth.'))).toBe(true);
+    const first = await authorizations[0].json() as { state: string };
+    const callback = await h.handler(new Request(`${origin}/api/autodesk/callback?code=fixture&state=${first.state}`, { headers: {
+      cookie: authorizations[0].headers.get('set-cookie')?.split(';')[0] ?? '',
+    } }));
+    expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
+  });
   it('rejects the callback after a cancelled server transaction', async () => {
     const h = harness(); const session = await bootstrap(h.handler);
     const headers = { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf };
     const authorize = await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers }));
     const transaction = await authorize.json() as { state: string };
-    expect((await h.handler(new Request(`${origin}/api/autodesk/cancel-signin`, { method: 'POST', headers }))).status).toBe(200);
-    const callback = await h.handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers }));
+    const pendingHeaders = { ...headers, cookie: authorize.headers.get('set-cookie')?.split(';')[0] ?? '' };
+    expect((await h.handler(new Request(`${origin}/api/autodesk/cancel-signin`, { method: 'POST', headers: pendingHeaders }))).status).toBe(200);
+    const callback = await h.handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: pendingHeaders }));
     expect(callback.headers.get('location')).toContain('error=expired-transaction');
     expect(h.calls).toEqual([]);
   });

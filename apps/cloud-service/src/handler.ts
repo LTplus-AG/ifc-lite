@@ -17,33 +17,47 @@ export function createCloudHandler(config: CloudConfig): { ready: Promise<void>;
     const route = /^\/api\/cloud\/(dropbox|msgraph)\/(session|authorize|callback|cancel-signin|signout|request|prepare-download|download-status|cancel-download|download)$/.exec(url.pathname);
     if (!route) return json({ error: 'not-found', message: 'Not found.' }, 404);
     const vendor = route[1] as Vendor; const action = route[2]; let session = sessions.get(request, vendor);
+    const pending = session ? undefined : sessions.pendingAuthorization(request, vendor);
+    const bootstrap = session || pending ? undefined : sessions.bootstrap(request, vendor);
     if (action !== 'callback' && request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'cross-origin', message: 'Open cloud sources from this viewer.' }, 403);
     try {
       if (action === 'callback' && request.method === 'GET') {
         const redirect = new URL(`/oauth/${vendor}/callback`, config.origin);
         const state = url.searchParams.get('state'); if (state) redirect.searchParams.set('state', state);
         try {
-          if (!session) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
-          const signedIn = await sessions.callback(request, session);
+          if (!session && !pending) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
+          const signedIn = session ? await sessions.callback(request, session) : await sessions.callbackPending(request, pending!);
           redirect.searchParams.set('connected', '1');
           return new Response(null, { status: 303, headers: { Location: redirect.href, 'Set-Cookie': sessions.cookie(vendor, signedIn), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
         } catch (error) {
           console.warn('Cloud sign-in failed', vendor, error instanceof CloudError ? error.code : 'oauth-failed');
           redirect.searchParams.set('error', 'access_denied');
-          return new Response(null, { status: 303, headers: { Location: redirect.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+          return new Response(null, { status: 303, headers: { Location: redirect.href, ...(!session ? { 'Set-Cookie': sessions.cookie(vendor) } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
         }
       }
       if (action === 'session' && request.method === 'GET') {
-        if (!session) session = sessions.create(vendor);
-        if (session.identity) { try { await sessions.access(session); } catch (error) { if (!(error instanceof CloudError) || error.status !== 401) throw error; session = sessions.create(vendor); } }
-        return json({ identity: session.identity ?? null, csrf: session.csrf, configured: Boolean(config.apps[vendor]) }, 200, { 'Set-Cookie': sessions.cookie(vendor, session) });
+        if (session?.identity) { try { await sessions.access(session); } catch (error) { if (!(error instanceof CloudError) || error.status !== 401) throw error; session = undefined; } }
+        if (session) return json({ identity: session.identity ?? null, csrf: session.csrf, configured: Boolean(config.apps[vendor]) }, 200, { 'Set-Cookie': sessions.cookie(vendor, session) });
+        if (pending) return json({ identity: null, csrf: pending.csrf, configured: Boolean(config.apps[vendor]) }, 200, { 'Set-Cookie': sessions.pendingCookie(pending) });
+        const csrf = bootstrap ?? sessions.newBootstrap();
+        return json({ identity: null, csrf, configured: Boolean(config.apps[vendor]) }, 200, { 'Set-Cookie': sessions.bootstrapCookie(vendor, csrf) });
       }
       if (request.method !== 'POST') return json({ error: 'method-not-allowed', message: 'Method not allowed.' }, 405, { Allow: action === 'callback' || action === 'session' ? 'GET' : 'POST' });
-      if (!session || request.headers.get('Origin') !== config.origin || request.headers.get('x-ifclite-csrf') !== session.csrf) throw new CloudError(403, 'csrf', 'Cloud request verification failed.');
-      if (action === 'authorize') return json(await sessions.authorize(session));
-      if (action === 'cancel-signin') { sessions.cancel(session); return json({ ok: true }); }
-      if (action === 'signout') { sessions.discard(session); return json({ ok: true }, 200, { 'Set-Cookie': sessions.cookie(vendor) }); }
+      const csrf = request.headers.get('x-ifclite-csrf');
+      const expectedCsrf = session?.csrf ?? pending?.csrf ?? bootstrap;
+      if (request.headers.get('Origin') !== config.origin || !expectedCsrf || csrf !== expectedCsrf) throw new CloudError(403, 'csrf', 'Cloud request verification failed.');
+      if (action === 'authorize') {
+        if (session) return json(await sessions.authorize(session));
+        const authorization = await sessions.authorizeBootstrap(vendor, expectedCsrf, pending);
+        return json({ url: authorization.url, state: authorization.state }, 200, { 'Set-Cookie': sessions.pendingCookie(authorization.transaction) });
+      }
+      if (action === 'cancel-signin') {
+        if (session) sessions.cancel(session); else if (pending) sessions.cancelPending(pending);
+        return json({ ok: true }, 200, !session ? { 'Set-Cookie': sessions.cookie(vendor) } : undefined);
+      }
+      if (action === 'signout') { if (session) sessions.discard(session); return json({ ok: true }, 200, { 'Set-Cookie': sessions.cookie(vendor) }); }
       if (!['request', 'prepare-download', 'download-status', 'cancel-download', 'download'].includes(action ?? '')) throw new CloudError(405, 'method-not-allowed', 'Method not allowed.');
+      if (!session) throw new CloudError(401, 'signed-out', 'Sign in again.');
       if (!session.identity) throw new CloudError(401, 'signed-out', 'Sign in again.');
       if (!request.headers.get('content-type')?.startsWith('application/json')) throw new CloudError(415, 'content-type', 'JSON is required.');
       let raw: unknown;

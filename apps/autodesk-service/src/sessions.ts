@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { TokenManager, createAuthorizationRequest, parseAuthorizationCallback } from '@ifc-lite/oauth-pkce';
 import type { SourceIdentity } from '@ifc-lite/plugin-api';
 import type { AutodeskServiceConfig } from './config.js';
@@ -20,10 +20,17 @@ export interface Session {
   transaction?: { state: string; verifier: string; expiresAt: number };
   operations: Set<AbortController>;
 }
+export interface PendingAuthorization {
+  csrf: string; state: string; verifier: string; expiresAt: number;
+}
+const transactionAad = Buffer.from('ifclite-autodesk-oauth-v1');
+const maxConsumedTransactions = 10_000;
 /** Bounded single-process store. Restart signs users out; never persists tokens to disk. */
 export class Sessions {
   private closed = false;
   private readonly sessions = new Map<string, Session>();
+  private readonly transactionKey = randomBytes(32);
+  private readonly consumedTransactions = new Map<string, number>();
   readonly cookieName: string;
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
@@ -43,23 +50,54 @@ export class Sessions {
     };
   }
   close(): void { this.closed = true; for (const session of this.sessions.values()) this.discard(session); }
+  private cookieValue(request: Request): string | undefined {
+    return (request.headers.get('cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
+  }
   cookie(session?: Session): string {
     return `${this.cookieName}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 8 * 3600 : 0}`;
   }
+  bootstrap(request: Request): string | undefined {
+    return /^bootstrap\.([A-Za-z0-9_-]{43})$/.exec(this.cookieValue(request) ?? '')?.[1];
+  }
+  newBootstrap(): string { return randomBytes(32).toString('base64url'); }
+  bootstrapCookie(csrf: string): string {
+    return `${this.cookieName}=bootstrap.${csrf}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+  }
+  pendingAuthorization(request: Request): PendingAuthorization | undefined {
+    const match = /^oauth\.([A-Za-z0-9_-]{64,1024})$/.exec(this.cookieValue(request) ?? '');
+    if (!match) return undefined;
+    try {
+      const packed = Buffer.from(match[1], 'base64url');
+      if (packed.length < 29) return undefined;
+      const decipher = createDecipheriv('aes-256-gcm', this.transactionKey, packed.subarray(0, 12));
+      decipher.setAAD(transactionAad); decipher.setAuthTag(packed.subarray(12, 28));
+      const value: unknown = JSON.parse(Buffer.concat([decipher.update(packed.subarray(28)), decipher.final()]).toString('utf8'));
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+      const raw = value as Record<string, unknown>;
+      if (typeof raw.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(raw.csrf) ||
+          typeof raw.state !== 'string' || !/^[A-Za-z0-9_-]{22,128}$/.test(raw.state) ||
+          typeof raw.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(raw.verifier) ||
+          typeof raw.expiresAt !== 'number' || !Number.isSafeInteger(raw.expiresAt) || raw.expiresAt <= this.now()) return undefined;
+      return { csrf: raw.csrf, state: raw.state, verifier: raw.verifier, expiresAt: raw.expiresAt };
+    } catch { return undefined; } // swallow-ok: malformed or stale client-held OAuth state is unauthenticated.
+  }
+  pendingCookie(transaction: PendingAuthorization): string {
+    const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', this.transactionKey, iv); cipher.setAAD(transactionAad);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(transaction), 'utf8'), cipher.final()]);
+    const value = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+    return `${this.cookieName}=oauth.${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+  }
   get(request: Request): Session | undefined {
     this.prune();
-    const id = (request.headers.get('cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
+    const id = this.cookieValue(request);
     const session = id ? this.sessions.get(id) : undefined;
     if (session?.active) session.lastSeen = this.now();
     return session?.active ? session : undefined;
   }
-  create(): Session {
-    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
-    this.prune();
-    if (this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
+  private makeSession(csrf = randomBytes(32).toString('base64url')): Session {
     let raw: string | undefined;
-    const session: Session = {
-      id: randomBytes(32).toString('base64url'), csrf: randomBytes(32).toString('base64url'),
+    return {
+      id: randomBytes(32).toString('base64url'), csrf,
       expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), active: true, signInGeneration: 0, operations: new Set(),
       tokens: new TokenManager({
         clientId: this.config.clientId, tokenEndpoint: `${APS}/authentication/v2/token`, fetch: this.fetcher,
@@ -72,6 +110,12 @@ export class Sessions {
         refreshSkewMs: 16 * 60_000,
       }),
     };
+  }
+  create(): Session {
+    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
+    this.prune();
+    if (this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
+    const session = this.makeSession();
     this.sessions.set(session.id, session);
     return session;
   }
@@ -101,6 +145,25 @@ export class Sessions {
     session.signInGeneration++;
     session.transaction = { state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 };
     return { url: request.url, state: request.state };
+  }
+  async authorizeBootstrap(csrf: string, previous?: PendingAuthorization): Promise<{ url: string; state: string; transaction: PendingAuthorization }> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(csrf)) throw new ServiceError(403, 'csrf', 'Refresh the viewer before trying again.');
+    if (previous) this.cancelPending(previous);
+    const request = await createAuthorizationRequest({
+      authorizationEndpoint: `${APS}/authentication/v2/authorize`, clientId: this.config.clientId,
+      redirectUri: `${this.config.origin}/api/autodesk/callback`, scope: 'data:read user-profile:read',
+    });
+    return { url: request.url, state: request.state, transaction: { csrf, state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 } };
+  }
+  cancelPending(transaction: PendingAuthorization): void { this.consumePending(transaction); }
+  private consumePending(transaction: PendingAuthorization): boolean {
+    for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);
+    if (this.consumedTransactions.has(transaction.state)) return false;
+    while (this.consumedTransactions.size >= maxConsumedTransactions) {
+      const oldest = this.consumedTransactions.keys().next().value as string | undefined;
+      if (!oldest) break; this.consumedTransactions.delete(oldest);
+    }
+    this.consumedTransactions.set(transaction.state, transaction.expiresAt); return true;
   }
   async callback(request: Request, session: Session): Promise<Session> {
     const generation = session.signInGeneration;
@@ -135,6 +198,12 @@ export class Sessions {
       this.discard(signedIn);
       throw error;
     }
+  }
+  async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
+    if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
+    const session = this.makeSession(transaction.csrf);
+    session.transaction = { state: transaction.state, verifier: transaction.verifier, expiresAt: transaction.expiresAt };
+    return this.callback(request, session);
   }
   async identity(session: Session): Promise<SourceIdentity> {
     const response = await apsResponse(this.config.fetch ?? fetch, 'https://api.userprofile.autodesk.com/userinfo', await session.tokens.getValidAccessToken(), 'US');

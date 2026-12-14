@@ -4,7 +4,7 @@
 import { createAutodeskHandler } from '../src/handler.js';
 import type { AutodeskServiceConfig } from '../src/config.js';
 export const origin = 'https://viewer.example';
-export function harness(options: Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports'> = {}) {
+export function harness(options: Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports' | 'maxSessions'> = {}) {
   const calls: { url: string; auth: string | null; form: URLSearchParams }[] = [];
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async (input, init) => {
     const url = String(input); calls.push({ url, auth: new Headers(init?.headers).get('authorization'), form: new URLSearchParams(typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body : undefined) });
@@ -26,6 +26,7 @@ export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
   const session = await bootstrap(handler);
   const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
   const transaction = await authorize.json() as { url: string; state: string };
-  const callback = await handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie: session.cookie } }));
+  const pendingCookie = authorize.headers.get('set-cookie')!.split(';')[0];
+  const callback = await handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie: pendingCookie } }));
   return { ...session, transaction, callback, cookie: callback.headers.get('set-cookie')!.split(';')[0] };
 }

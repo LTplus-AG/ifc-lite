@@ -63,6 +63,28 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(new URL(url).searchParams.get('code_challenge_method')).toBe('S256');
     } finally { await app.close(); }
   });
+  it('keeps anonymous OAuth bootstrap outside session capacity (acf_ed97db23b0c9b5a7c12ab953824fda99)', async () => {
+    const app = createCloudHandler({ ...config, maxSessions: 1, fetch: async input => String(input).endsWith('/oauth2/token')
+      ? Response.json({ access_token: 'fixture-token', expires_in: 3600 })
+      : Response.json({ account_id: 'fixture-user' }) });
+    try {
+      const discoveries = await Promise.all(Array.from({ length: 3 }, () => app.handle(new Request(`${origin}/api/cloud/dropbox/session`))));
+      expect(discoveries.every(response => response.status === 200)).toBe(true);
+      const authorizations = await Promise.all(discoveries.map(async discovery => {
+        const csrf = (await discovery.json() as { csrf: string }).csrf;
+        return app.handle(new Request(`${origin}/api/cloud/dropbox/authorize`, { method: 'POST', headers: {
+          cookie: discovery.headers.get('set-cookie') ?? '', Origin: origin, 'x-ifclite-csrf': csrf,
+        } }));
+      }));
+      expect(authorizations.every(response => response.status === 200)).toBe(true);
+      expect(authorizations.every(response => response.headers.get('set-cookie')?.includes('oauth.'))).toBe(true);
+      const first = await authorizations[0].json() as { state: string };
+      const callback = await app.handle(new Request(`${origin}/api/cloud/dropbox/callback?code=fixture&state=${first.state}`, { headers: {
+        cookie: authorizations[0].headers.get('set-cookie') ?? '',
+      } }));
+      expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
+    } finally { await app.close(); }
+  });
   it('bounds sessions and makes cancellation invalidate an outstanding callback', async () => {
     const sessions = new CloudSessions({ ...config, maxSessions: 1 }); const session = sessions.create('dropbox');
     expect(() => sessions.create('msgraph')).toThrow('capacity');

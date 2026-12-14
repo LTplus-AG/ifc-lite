@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createAuthorizationRequest, parseAuthorizationCallback } from '@ifc-lite/oauth-pkce';
 import type { SourceIdentity } from '@ifc-lite/plugin-api';
 import { CloudError, endpoints, type CloudConfig, type Vendor } from './config.js';
@@ -15,9 +15,16 @@ export interface CloudSession {
   transaction?: { state: string; verifier: string; expires: number };
   operations: Set<AbortController>;
 }
+export interface CloudPendingAuthorization {
+  vendor: Vendor; csrf: string; state: string; verifier: string; expires: number;
+}
 const opaque = () => randomBytes(32).toString('base64url');
+const transactionAad = Buffer.from('ifclite-cloud-oauth-v1');
+const maxConsumedTransactions = 10_000;
 export class CloudSessions {
   private readonly entries = new Map<string, CloudSession>();
+  private readonly transactionKey = randomBytes(32);
+  private readonly consumedTransactions = new Map<string, number>();
   private closed = false;
   private operations = 0;
   private readonly pending = new Set<Promise<void>>();
@@ -25,20 +32,57 @@ export class CloudSessions {
   readonly now: () => number;
   readonly fetcher: typeof fetch;
   constructor(readonly config: CloudConfig) { this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
+  private cookieValue(request: Request, vendor: Vendor): string | undefined {
+    const name = `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=`;
+    return request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(name))?.slice(name.length);
+  }
   cookie(vendor: Vendor, session?: CloudSession): string {
     return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 28800 : 0}`;
   }
+  bootstrap(request: Request, vendor: Vendor): string | undefined {
+    return /^bootstrap\.([A-Za-z0-9_-]{43})$/.exec(this.cookieValue(request, vendor) ?? '')?.[1];
+  }
+  newBootstrap(): string { return opaque(); }
+  bootstrapCookie(vendor: Vendor, csrf: string): string {
+    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=bootstrap.${csrf}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+  }
+  pendingAuthorization(request: Request, vendor: Vendor): CloudPendingAuthorization | undefined {
+    const match = /^oauth\.([A-Za-z0-9_-]{64,1024})$/.exec(this.cookieValue(request, vendor) ?? '');
+    if (!match) return undefined;
+    try {
+      const packed = Buffer.from(match[1], 'base64url');
+      if (packed.length < 29) return undefined;
+      const decipher = createDecipheriv('aes-256-gcm', this.transactionKey, packed.subarray(0, 12));
+      decipher.setAAD(transactionAad); decipher.setAuthTag(packed.subarray(12, 28));
+      const value: unknown = JSON.parse(Buffer.concat([decipher.update(packed.subarray(28)), decipher.final()]).toString('utf8'));
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+      const raw = value as Record<string, unknown>;
+      if (raw.vendor !== vendor || typeof raw.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(raw.csrf) ||
+          typeof raw.state !== 'string' || !/^[A-Za-z0-9_-]{22,128}$/.test(raw.state) ||
+          typeof raw.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(raw.verifier) ||
+          typeof raw.expires !== 'number' || !Number.isSafeInteger(raw.expires) || raw.expires <= this.now()) return undefined;
+      return { vendor, csrf: raw.csrf, state: raw.state, verifier: raw.verifier, expires: raw.expires };
+    } catch { return undefined; } // swallow-ok: malformed or stale client-held OAuth state is unauthenticated.
+  }
+  pendingCookie(transaction: CloudPendingAuthorization): string {
+    const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', this.transactionKey, iv); cipher.setAAD(transactionAad);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(transaction), 'utf8'), cipher.final()]);
+    const value = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${transaction.vendor}=oauth.${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+  }
   get(request: Request, vendor: Vendor): CloudSession | undefined {
     for (const entry of this.entries.values()) if (entry.expiresAt <= this.now() || entry.lastSeen + 30 * 60_000 <= this.now()) this.discard(entry);
-    const name = `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=`;
-    const id = request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(name))?.slice(name.length);
+    const id = this.cookieValue(request, vendor);
     const session = id ? this.entries.get(id) : undefined;
     if (!session?.active || session.vendor !== vendor) return undefined;
     session.lastSeen = this.now(); return session;
   }
+  private makeSession(vendor: Vendor, csrf = opaque()): CloudSession {
+    return { id: opaque(), csrf, vendor, active: true, generation: 0, expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), operations: new Set() };
+  }
   create(vendor: Vendor): CloudSession {
     if (this.closed || this.entries.size >= (this.config.maxSessions ?? 1000)) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
-    const session: CloudSession = { id: opaque(), csrf: opaque(), vendor, active: true, generation: 0, expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), operations: new Set() };
+    const session = this.makeSession(vendor);
     this.entries.set(session.id, session); return session;
   }
   discard(session: CloudSession): void {
@@ -71,6 +115,26 @@ export class CloudSessions {
     if (!session.active || generation !== session.generation) throw new CloudError(401, 'cancelled', 'Sign-in cancelled.');
     session.transaction = { state: auth.state, verifier: auth.codeVerifier, expires: this.now() + 5 * 60_000 };
     return { url: auth.url, state: auth.state };
+  }
+  async authorizeBootstrap(vendor: Vendor, csrf: string, previous?: CloudPendingAuthorization): Promise<{ url: string; state: string; transaction: CloudPendingAuthorization }> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(csrf)) throw new CloudError(403, 'csrf', 'Cloud request verification failed.');
+    if (previous) this.cancelPending(previous);
+    const app = this.config.apps[vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
+    const endpoint = endpoints(vendor, app);
+    const auth = await createAuthorizationRequest({ authorizationEndpoint: endpoint.authorize, clientId: app.clientId,
+      redirectUri: `${this.config.origin}/api/cloud/${vendor}/callback`, scope: endpoint.scope,
+      extraParams: vendor === 'msgraph' ? { prompt: 'select_account' } : undefined });
+    return { url: auth.url, state: auth.state, transaction: { vendor, csrf, state: auth.state, verifier: auth.codeVerifier, expires: this.now() + 5 * 60_000 } };
+  }
+  cancelPending(transaction: CloudPendingAuthorization): void { this.consumePending(transaction); }
+  private consumePending(transaction: CloudPendingAuthorization): boolean {
+    for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);
+    if (this.consumedTransactions.has(transaction.state)) return false;
+    while (this.consumedTransactions.size >= maxConsumedTransactions) {
+      const oldest = this.consumedTransactions.keys().next().value as string | undefined;
+      if (!oldest) break; this.consumedTransactions.delete(oldest);
+    }
+    this.consumedTransactions.set(transaction.state, transaction.expires); return true;
   }
   private async grant(session: CloudSession, fields: Record<string, string>): Promise<NonNullable<CloudSession['token']>> {
     const app = this.config.apps[session.vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
@@ -123,5 +187,11 @@ export class CloudSessions {
     } finally { op.done(); }
     if (!session.active || generation !== session.generation) throw new CloudError(401, 'cancelled', 'Sign-in cancelled.');
     this.discard(session); const signedIn = this.create(session.vendor); signedIn.token = token; signedIn.identity = identity; return signedIn;
+  }
+  async callbackPending(request: Request, transaction: CloudPendingAuthorization): Promise<CloudSession> {
+    if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
+    const session = this.makeSession(transaction.vendor, transaction.csrf);
+    session.transaction = { state: transaction.state, verifier: transaction.verifier, expires: transaction.expires };
+    return this.callback(request, session);
   }
 }

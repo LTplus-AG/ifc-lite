@@ -213,7 +213,8 @@ export function useLocationMapInstance({
         const err = built.error;
         // Only MapLibre's own context refusal is a device verdict, and only its
         // own class says so: a message or name that merely looks like it is a
-        // bug (#13645). Refused, the map took no context to hand back.
+        // bug (#13645). Refused, the map took no context to hand back; only
+        // its inert worker-pool listener stays (see `releaseFailedMap`).
         if (err instanceof maplibregl.GPUInitializationError) {
           purgeMapContainer(container);
           degradeMap('map_construction_failed', err);
@@ -312,8 +313,8 @@ export function useLocationMapInstance({
       // The backstop. Nothing above may escape this chain: with no handler the
       // derived promise rejects unhandled and PostHog records it as an
       // uncaught, error-level exception (issue #1914). Reaching here means the
-      // maplibre chunk itself failed to load, or a shape the try/catch above
-      // did not cover — either way the panel degrades instead of throwing.
+      // maplibre chunk itself failed to load, or a throw after `constructMap`
+      // returned — either way the panel degrades instead of throwing.
       if (cancelled) return;
       console.warn('[location-map] map initialisation failed:', err);
       degradeMap('map_load_failed', err);

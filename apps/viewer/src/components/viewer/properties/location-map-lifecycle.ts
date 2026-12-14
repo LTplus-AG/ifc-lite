@@ -133,9 +133,12 @@ function loseContext(gl: { getExtension(name: 'WEBGL_lose_context'): WEBGL_lose_
  * release waits out an in-flight model load, like every other
  * `loseContext()` in the viewer. Call it before purging `container`.
  *
- * - With a painter, `remove()` releases everything, its context included. If
- *   it stops partway (the constructor threw before building its input
- *   handlers), the painter's context is lost directly.
+ * - With a painter, `remove()` releases everything, its context included.
+ *   Its ResizeObserver is cut at once, so a deferred release cannot see the
+ *   purged container resize and re-run the step that threw. If `remove()`
+ *   stops partway (the constructor threw before building its input handlers),
+ *   the painter's context is lost directly; its worker-pool `restart`
+ *   listener, image throttle and container `scroll` listener stay, as below.
  * - Without one, `remove()` throws at once, so the context is all there is to
  *   release, and only a canvas MapLibre took back out itself has one: its
  *   `_setupPainter` asked for the context and then threw, and MapLibre's own
@@ -147,6 +150,7 @@ function loseContext(gl: { getExtension(name: 'WEBGL_lose_context'): WEBGL_lose_
 export function releaseFailedMap(map: MapInstance | undefined, container: HTMLElement) {
   if (!map) return;
   if (map.painter) {
+    map._resizeObserver?.disconnect();
     runOrDeferWebglRelease(() => {
       try {
         map.remove();

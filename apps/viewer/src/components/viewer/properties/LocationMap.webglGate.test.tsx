@@ -207,9 +207,11 @@ it('a constructor bug does not use up the report a later device failure needs', 
 it('a failed map hands back its context only once an in-flight model load settles', async () => {
   const contexts = stubWebgl2({ refuseMapCanvas: false });
   const failure = failAfterTakingContext('after _setupPainter', { modelLoadStarts: true });
+  const observersCut = mock.method(ResizeObserver.prototype, 'disconnect');
 
   await mountUntilFallback('properties.locationMap.mapLoadFailed');
   assert.equal(contexts.released, 0, 'no GPU flush while a model is loading');
+  assert.equal(observersCut.mock.callCount(), 1, 'the half-built map stops watching its purged container meanwhile');
 
   useViewerStore.setState({ loading: false });
   await waitFor(() => contexts.released === 1, 'the context is released after the load');

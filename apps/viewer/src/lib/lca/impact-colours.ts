@@ -39,26 +39,31 @@ export const UNQUANTIFIED_COLOUR: RGBA = [0.93, 0.42, 0.1, 1];
 /** Outside the assessment: light grey, so it never matches a ramp bin. */
 export const NOT_ASSESSED_COLOUR: RGBA = [0.86, 0.86, 0.86, 1];
 
-const translucentByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
+const ownLookByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
+/** Shown as a room, zone or cut volume, never as a product: grey would read as an unassessed building element. */
+const OWN_LOOK_TYPES = new Set(['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement']);
 
-/** Elements with a see-through mesh (glass, spaces): solid grey would hide what is behind them. */
-function translucentIds(result: GeometryResult): ReadonlySet<number> {
-  let ids = translucentByResult.get(result);
-  if (!ids) translucentByResult.set(result, (ids = new Set(result.meshes.filter((m) => m.color[3] < 1).map((m) => m.expressId))));
+/** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or an {@link OWN_LOOK_TYPES} type at any alpha. */
+function ownLookIds(result: GeometryResult): ReadonlySet<number> {
+  let ids = ownLookByResult.get(result);
+  if (!ids) {
+    const own = result.meshes.filter((m) => m.color[3] < 1 || (m.ifcType !== undefined && OWN_LOOK_TYPES.has(m.ifcType)));
+    ownLookByResult.set(result, (ids = new Set(own.map((m) => m.expressId))));
+  }
   return ids;
 }
 
 /**
- * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one.
- * Instanced-only geometry is opaque. A snapshot reopened without its meshes
+ * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque
+ * product. Instanced-only geometry is opaque. A snapshot reopened without its meshes
  * (OPFS) says nothing else about see-through, so only its instanced elements
  * are painted.
  */
 export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
   // A snapshot's copy is not seeded, so it reads only the instanced evidence restored onto it.
   const known = results.filter((r): r is GeometryResult => !!r).map((r) => (isSeededSnapshot(r) ? { ...r } : r));
-  const translucent = known.map(translucentIds);
-  for (const id of meshedIdsOf(known)) if (!translucent.some((t) => t.has(id))) yield id;
+  const ownLook = known.map(ownLookIds);
+  for (const id of meshedIdsOf(known)) if (!ownLook.some((t) => t.has(id))) yield id;
 }
 
 export interface ImpactColours {

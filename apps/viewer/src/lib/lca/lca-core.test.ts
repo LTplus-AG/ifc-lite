@@ -11,7 +11,16 @@ import { useViewerStore } from '@/store';
 import { factorText } from './labels';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { seedSharedMeshedIds } from '@/lib/object-count';
-import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, opaqueDrawnIds, UNQUANTIFIED_COLOUR } from './impact-colours';
+import * as colours from './impact-colours';
+
+// A namespace import, so with #13657's production reverted the new exports read
+// as undefined and fail an assertion instead of the file failing to load.
+const { CREDIT_COLOUR, IMPACT_RAMP, impactColours, UNQUANTIFIED_COLOUR } = colours;
+const NOT_ASSESSED_COLOUR = colours.NOT_ASSESSED_COLOUR;
+const opaqueDrawnIds = (...args: Parameters<typeof colours.opaqueDrawnIds>) => {
+  assert.equal(typeof colours.opaqueDrawnIds, 'function', 'opaqueDrawnIds is exported');
+  return colours.opaqueDrawnIds(...args);
+};
 
 const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
 const impacts = (gwp: number) => ({ gwp: factors(gwp), ubp21: factors(0), pe: factors(0), peRenewable: factors(0), peNonRenewable: factors(0) }) as Record<IndicatorKey, Factors>;
@@ -118,6 +127,12 @@ describe('impact colours (#13356)', () => {
     // A live model drawn only through GPU instancing has no flat meshes but is opaque (Astra on 7d3ae04654).
     const instanced = { meshes: [], instancedGeometryHashes: new Map([[30, 1n], [31, 2n]]) } as unknown as GeometryResult;
     assert.deepEqual([...opaqueDrawnIds([instanced])].sort((a, b) => a - b), [30, 31]);
+  });
+
+  it('leaves spaces, zones and openings as drawn, whatever their alpha (Astra on 914b015e34)', () => {
+    const typed = (expressId: number, ifcType: string) => ({ expressId, ifcType, color: [1, 1, 1, 1] });
+    const model = { meshes: [typed(1, 'IfcSpace'), typed(2, 'IfcSpatialZone'), typed(3, 'IfcOpeningElement'), typed(4, 'IfcWall')] } as unknown as GeometryResult;
+    assert.deepEqual([...opaqueDrawnIds([model])], [4]);
   });
 });
 

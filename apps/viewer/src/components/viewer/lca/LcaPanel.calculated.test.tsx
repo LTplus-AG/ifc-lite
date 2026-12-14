@@ -13,8 +13,12 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
-import { LCA_OVERLAY_LAYER_ID, NOT_ASSESSED_COLOUR } from '@/lib/lca/impact-colours';
+import * as impactColours from '@/lib/lca/impact-colours';
 import { LcaPanel } from './LcaPanel.js';
+
+// Namespace reads, so a revert of #13657 fails an assertion rather than the import.
+const { LCA_OVERLAY_LAYER_ID } = impactColours;
+const NOT_ASSESSED_COLOUR = impactColours.NOT_ASSESSED_COLOUR;
 
 // The wall is all concrete; the slab has concrete without a volume and some glulam.
 const read: ReadElementVolumes = (_store, entityId) => ({

@@ -98,12 +98,17 @@ export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob
       assert.equal(deferred.fingerprints.size, 0);
       api.setGpuParametricEnabled(false);
       const [, , , x, y, z, needsShift] = args;
-      const evidence = remeshOnApi(api, {
+      const target = {
         buffer: bytes, targets: Uint32Array.of(27), frame: { x, y, z, needsShift },
-        styleIds: new Uint32Array(), styleColors: new Uint8Array(), geometryEvidence: 'only',
-      });
+        styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      };
+      const evidence = remeshOnApi(api, { ...target, geometryEvidence: 'only' });
       assert.deepEqual(evidence.meshes, []);
       assert.deepEqual(evidence.fingerprints, eager.fingerprints, 'Compare receives canonical CPU evidence');
+      const framed = remeshOnApi(api, { ...target, geometryEvidence: 'source-meshes' });
+      assert.deepEqual(framed.meshes.map((mesh) => ({ hash: mesh.geometryHash, aabb: mesh.geometryAabb, volume: mesh.geometryVolume })),
+        [eager.fingerprints.get(27)], 'federated Compare receives the eager evidence with vertices for tight aligned bounds');
+      assert.ok(framed.meshes[0].positions.length > 0);
     } finally {
       api.clearPrePassCache();
       api.free();

@@ -592,18 +592,19 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = usage; (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
     try {
       let liveBuffers = 0, liveQueries = 0;
-      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; failFlagMap?: boolean; scopeError?: Record<string, GPUError | null> }) => {
+      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; failFlagMap?: boolean; flagValues?: readonly number[]; scopeError?: Record<string, GPUError | null> }) => {
         let created = 0; const scopes: string[] = []; const copiedSources: GPUBuffer[] = [];
-        const owned = new WeakMap<GPUBuffer, { destroyed: boolean }>();
+        const owned = new WeakMap<GPUBuffer, { destroyed: boolean; bytes: Uint8Array<ArrayBuffer> }>();
         const dev = {
           features: new Set(['timestamp-query']), limits: { maxStorageBufferBindingSize: opts?.maxBind ?? 128 * 1024 * 1024 },
           pushErrorScope: (f: string) => { scopes.push(f); },
           popErrorScope: async () => opts?.scopeError?.[scopes.pop() ?? ''] ?? null,
           createBuffer: ({ label, size, usage: u }: GPUBufferDescriptor) => {
             created++; if (opts?.failOnBuffer === created) throw new Error('simulated OOM');
-            liveBuffers++; const st = { destroyed: false };
+            liveBuffers++; const st = { destroyed: false, bytes: new Uint8Array(size) };
             const isFlagRead = label === 'gpu-tess-fallback-read';
             const isTsRead = !isFlagRead && size === 16 && Boolean(u & usage.MAP_READ);
+            if (label === 'gpu-tess-fallback' && opts?.flagValues) new Uint32Array(st.bytes.buffer).set(opts.flagValues);
             const buf = {
               size,
               usage: u,
@@ -612,7 +613,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
                 if (st.destroyed) throw new Error('mapped destroyed buffer');
                 if ((opts?.failTimestampMap && isTsRead) || (opts?.failFlagMap && isFlagRead)) throw new Error('device lost');
               },
-              getMappedRange: () => new ArrayBuffer(size), unmap: () => {},
+              getMappedRange: (offset = 0, length = size - offset) => st.bytes.buffer.slice(offset, offset + length), unmap: () => {},
             } as unknown as GPUBuffer;
             owned.set(buf, st); return buf;
           },
@@ -621,9 +622,10 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
           createCommandEncoder: () => ({
             beginComputePass: () => ({ setPipeline: () => {}, setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {} }),
             resolveQuerySet: () => {},
-            copyBufferToBuffer: (src: GPUBuffer, _so: number, dst: GPUBuffer) => {
+            copyBufferToBuffer: (src: GPUBuffer, srcOffset: number, dst: GPUBuffer, dstOffset: number, length: number) => {
               const ss = owned.get(src), ds = owned.get(dst);
               if (!ss || ss.destroyed || !ds || ds.destroyed) throw new Error('invalid copyBufferToBuffer on foreign or destroyed buffer');
+              ds.bytes.set(ss.bytes.subarray(srcOffset, srcOffset + length), dstOffset);
               copiedSources.push(src);
             },
             finish: () => ({}),
@@ -639,6 +641,15 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.deepEqual(await handle.fallbackFlags, Uint32Array.of(0));
       assert.ok(copiedSources.includes(handle.fallbackBuffer!));
       assert.ok(!copiedSources.includes(handle.result.vertexBuffer) && !copiedSources.includes(handle.result.indexBuffer));
+      const mixedFlags = new GpuTessellator(makeDevice({ flagValues: [0, 1] }).dev).dispatchParametricExtrusions(
+        packParametricExtrusions([42, 43].map((entityId) => ({ entityId, kind: ParametricProfileKind.Rectangle,
+          params: [2, 2], depth: 4, transform: IDENTITY_3X4 }))), { readFallbackFlags: true },
+      );
+      try {
+        assert.deepEqual(await mixedFlags.fallbackFlags, Uint32Array.of(0, 1));
+      } finally {
+        mixedFlags.result.destroy();
+      }
       const fakePipe = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /empty or non-triangle/ });
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 0x02000001, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /2\^24 lane page/ });

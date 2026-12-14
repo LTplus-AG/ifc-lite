@@ -50,8 +50,8 @@ export interface RemeshRequest {
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
-  /** `only` expects a complete STEP source and returns its CPU evidence without transferring triangles. */
-  geometryEvidence?: 'only' | 'with-meshes';
+  /** `only` and `source-meshes` use styles from a complete STEP source. `only` omits triangle transfers. */
+  geometryEvidence?: 'only' | 'source-meshes' | 'with-meshes';
 }
 
 /**
@@ -172,7 +172,7 @@ export function remeshOnApi(api: RemeshApi, req: RemeshRequest, now: () => numbe
       return { meshes: [], csgFailures: 0, ms: { prepass: prepassDone - start, produce: 0 } };
     }
     const { frame, geometryEvidence } = req;
-    const usePrepassStyles = geometryEvidence === 'only';
+    const usePrepassStyles = geometryEvidence === 'only' || geometryEvidence === 'source-meshes';
     if (geometryEvidence) api.setComputeGeometryHashes?.(DEFAULT_GEOM_HASH_TOLERANCE);
     let collection: MeshCollection;
     try {

@@ -136,7 +136,7 @@ const MAX_STALE_RETRIES = 2;
 /** Only an outstanding CPU attempt claims ownership. A failed attempt may be retried on the next GPU device. */
 export function pendingGpuParametricCpuIds(modelId: string): ReadonlySet<number> | undefined {
   const queue = fallbackQueues.get(modelId);
-  if (!queue || queue.gen !== gpuParametricGeneration() || queue.modelGen !== gpuParametricModelGeneration(modelId)) return undefined;
+  if (!queue?.running || queue.gen !== gpuParametricGeneration() || queue.modelGen !== gpuParametricModelGeneration(modelId)) return undefined;
   return new Set([...queue.targets.keys(), ...(queue.active?.keys() ?? [])]);
 }
 
@@ -271,7 +271,8 @@ export function triggerCpuFallbackRemesh(
     } finally {
       queue.running = false;
       queue.active = undefined;
-      if (fallbackQueues.get(modelId) === queue && (!isStillCurrent() || queue.targets.size === 0)) fallbackQueues.delete(modelId);
+      // A failed runner releases even the targets that arrived while its request was pending.
+      if (fallbackQueues.get(modelId) === queue) fallbackQueues.delete(modelId);
       markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
       if (isStillCurrent()) noteGpuParametricDrained(modelId);
     }

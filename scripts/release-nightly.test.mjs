@@ -55,8 +55,9 @@ test('pickGreenCommit: walks first parents to the newest green commit', () => {
   const verdicts = { c3: 'in_progress', c2: 'failure', c1: 'success' };
   const got = pickGreenCommit({ tip: 'c3', parentOf: (s) => parents[s], verdictOf: (s) => verdicts[s] });
   assert.equal(got.sha, 'c1');
+  assert.deepEqual(got.tip, { sha: 'c3', verdict: 'in_progress' });
   assert.deepEqual(got.skipped, [{ sha: 'c3', verdict: 'in_progress' }, { sha: 'c2', verdict: 'failure' }]);
-  assert.equal(pickGreenCommit({ tip: 'c1', parentOf: (s) => parents[s], verdictOf: () => 'success' }).sha, 'c1');
+  assert.deepEqual(pickGreenCommit({ tip: 'c1', parentOf: (s) => parents[s], verdictOf: () => 'success' }), { tip: { sha: 'c1', verdict: 'success' }, sha: 'c1', skipped: [] });
 });
 
 test('pickGreenCommit: none green within the walk, or a root reached, is null', () => {
@@ -156,21 +157,24 @@ const writePlan = (root, plan) => {
 test('CLI target: writes the sha only when the run\'s commit is main\'s green tip; none green fails', async () => {
   const w = workspace('target');
   const env = { ...w.env, GITHUB_SHA: SHA };
-  await run(['target'], { env, target: () => ({ sha: SHA, skipped: [] }) });
+  const green = (sha) => ({ sha, verdict: 'success' });
+  const busy = (sha) => ({ sha, verdict: 'in_progress' });
+  const skipLine = (tip, verdict) => `is not main's green tip (${tip.slice(0, 9)}: ${verdict})`;
+  await run(['target'], { env, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(w.output(), `sha=${SHA}\n`);
-  // The tip is still in CI: an older commit is green, but provenance would name the tip.
-  const older = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] }) });
-  assert.equal(older.code, 0);
-  assert.match(older.line, new RegExp(`main's tip is ${OTHER.slice(0, 9)} \\('[^']+' in_progress\\)`));
-  // The run's own commit is green, but main has moved on and its tip is still in CI.
-  const behind = await run(['target'], { env, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] }) });
+  // The run's commit is the tip, still in CI; an older commit is green, but provenance would name the tip.
+  const inCi = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ tip: busy(OTHER), sha: SHA, skipped: [busy(OTHER)] }) });
+  assert.equal(inCi.code, 0);
+  assert.ok(inCi.line.includes(skipLine(OTHER, 'in_progress')), inCi.line);
+  // The run's commit is green, but main has moved on to a tip still in CI.
+  const behind = await run(['target'], { env, target: () => ({ tip: busy(OTHER), sha: SHA, skipped: [busy(OTHER)] }) });
   assert.equal(behind.code, 0);
-  assert.match(behind.line, /in_progress/);
-  // Main has moved on and its tip is already green: a later run publishes that tip, not this one.
-  const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ sha: SHA, skipped: [] }) });
+  assert.ok(behind.line.includes(skipLine(OTHER, 'in_progress')), behind.line);
+  // Main has moved on to a tip that is already green: a later run publishes that tip, not this one.
+  const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(superseded.code, 0);
-  assert.match(superseded.line, new RegExp(`main's tip is ${SHA.slice(0, 9)} \\('[^']+' success\\)`));
-  const none = await run(['target'], { env, target: () => ({ sha: null, skipped: [] }) });
+  assert.ok(superseded.line.includes(skipLine(SHA, 'success')), superseded.line);
+  const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
   assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\n`);

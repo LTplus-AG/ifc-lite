@@ -46,7 +46,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { ghApiWithRetry } from './ci-release-cadence.mjs';
+import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
@@ -71,21 +71,22 @@ export function latestVerdict(runs) {
 }
 
 /**
- * Walk main's first-parent line from `tip` and return the newest commit whose
- * gate is green. `parentOf` and `verdictOf` are the GitHub reads.
+ * Walk main's first-parent line from `tip` and return the tip's verdict and
+ * the newest commit whose gate is green. `parentOf` and `verdictOf` are the
+ * GitHub reads.
  * @param {{ tip: string, parentOf: (sha: string) => string|null, verdictOf: (sha: string) => string, max?: number }} input
- * @returns {{ sha: string|null, skipped: {sha: string, verdict: string}[] }}
+ * @returns {{ tip: {sha: string, verdict: string}, sha: string|null, skipped: {sha: string, verdict: string}[] }}
  */
 export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
   const skipped = [];
   let sha = tip;
   for (let i = 0; i < max && sha; i++) {
     const verdict = verdictOf(sha);
-    if (verdict === 'success') return { sha, skipped };
+    if (verdict === 'success') return { tip: skipped[0] ?? { sha, verdict }, sha, skipped };
     skipped.push({ sha, verdict });
     sha = parentOf(sha);
   }
-  return { sha: null, skipped };
+  return { tip: skipped[0], sha: null, skipped };
 }
 
 /** The snapshot suffix Changesets writes for `sha` (`{commit-short}` is the first 7 characters). */
@@ -236,27 +237,24 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
   let line;
   let code = 0;
   if (mode === 'target') {
-    const { sha, skipped } = target(env);
+    const { tip, sha, skipped } = target(env);
     for (const s of skipped) console.log(`  skipping ${s.sha.slice(0, 9)}: '${CI_GATE}' is ${s.verdict}`);
-    outputs.sha = sha ?? '';
     const self = env.GITHUB_SHA;
-    // None green in 40 commits is main red for a day, or a renamed gate that
-    // reads `absent` everywhere: loud, as deploy-nightly.yml, so the
-    // scheduled-failure report opens an issue.
-    // Only main's tip, and only once it is green: `skipped` is empty exactly
-    // when the walk stopped at the tip. A run whose commit is green but behind
-    // a newer tip skips too; a later run publishes the tip once it is green.
-    if (sha && sha === self && skipped.length === 0) {
-      line = `nightly target: ${sha} (main's tip, with a green '${CI_GATE}')`;
+    // Only main's tip, once it is green. A run whose commit main has moved
+    // past skips, even when that commit is green; a later run takes the tip.
+    const publish = tip.sha === self && tip.verdict === 'success';
+    outputs.sha = publish ? self : '';
+    if (publish) {
+      line = `nightly target: ${self} (main's tip, with a green '${CI_GATE}')`;
     } else if (sha) {
-      outputs.sha = '';
-      // The walk starts at the tip: the first skipped commit, or the green one.
-      const tip = skipped[0] ?? { sha, verdict: 'success' };
-      if (['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'].includes(tip.verdict)) {
+      if (RED_CONCLUSIONS.includes(tip.verdict)) {
         console.log(`::warning title=Nightly waits for a green main::main's tip ${tip.sha.slice(0, 9)} has '${CI_GATE}' ${tip.verdict}; no nightly until main is green again`);
       }
-      line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)} ('${CI_GATE}' ${tip.verdict}); provenance must name the green tip that was built, so a later run retries`;
+      line = `nightly skipped: run commit ${String(self).slice(0, 9)} is not main's green tip (${tip.sha.slice(0, 9)}: ${tip.verdict}); a later run retries`;
     } else {
+      // None green in 40 commits is main red for a day, or a renamed gate that
+      // reads `absent` everywhere: loud, as deploy-nightly.yml, so the
+      // scheduled-failure report opens an issue.
       line = `nightly failed: no commit in the last ${MAX_WALK} on main has a green '${CI_GATE}' (main red that long, or the gate was renamed)`;
       console.log(`::error title=No green commit for the nightly::${line}`);
       code = 1;

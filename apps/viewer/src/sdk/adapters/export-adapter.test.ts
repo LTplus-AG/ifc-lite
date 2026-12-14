@@ -4323,3 +4323,86 @@ test('r24 finding 1: maxRawExpressId skips STEP trivia between #digits and = in 
     assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
   }
 });
+
+test('r24 finding 2: ignore express IDs above 0xFFFFFFFF and refuse schedule overflow past u32 (#13370 code review r24 finding 2)', async () => {
+  const ignoreCases = [
+    {
+      label: 'oversized id inside block comment',
+      body: '/* old #4294967296=IFCWALL($); */\n#3=IFCWALL($);',
+    },
+    {
+      label: 'oversized id inside string literal',
+      body: "#3=IFCLABEL('#5000000000=x');",
+    },
+    {
+      label: 'oversized IFCOWNERHISTORY record',
+      body: '#4294967296=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#3=IFCWALL($);',
+    },
+  ];
+  for (const { label, body } of ignoreCases) {
+    const source = makeMinimalStep(body);
+    for (const scheduleIsEdited of [false, true] as const) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+        scheduleIsEdited,
+      });
+      assert.match(out, /#4=IFCWORKSCHEDULE\('[^']+',\$,/, `${label} (edited=${scheduleIsEdited}): allocates #4 with $ owner`);
+      const coreIds = await scanCoreExpressIds(out);
+      if (coreIds !== null) {
+        assert.deepEqual(coreIds, [3, 4, 5, 6, 7, 8], `${label} (edited=${scheduleIsEdited}): core indexes all emitted records`);
+      }
+    }
+  }
+
+  const earlyStopOversized = makeMinimalStep("#3=IFCWALL('unterminated,$);\n#4294967296=IFCWALL(1);");
+  const earlyStopOut = injectScheduleIntoStep(earlyStopOversized, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.ok(earlyStopOut.includes('#4=IFCWORKSCHEDULE('), 'early-stop tail ignores oversized id above 0xFFFFFFFF');
+
+  const fitSource = makeMinimalStep('#4294967290=IFCWALL($);');
+  for (const scheduleIsEdited of [false, true] as const) {
+    const out = injectScheduleIntoStep(fitSource, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited,
+    });
+    assert.ok(out.includes('#4294967291=IFCWORKSCHEDULE('), `exact u32 fit (edited=${scheduleIsEdited}): starts at #4294967291`);
+    assert.ok(out.includes('#4294967295='), `exact u32 fit (edited=${scheduleIsEdited}): ends at #4294967295`);
+    const coreIds = await scanCoreExpressIds(out);
+    if (coreIds !== null) {
+      assert.deepEqual(
+        coreIds,
+        [4294967290, 4294967291, 4294967292, 4294967293, 4294967294, 4294967295],
+        `exact u32 fit (edited=${scheduleIsEdited}): core indexes all 6 records up to 0xFFFFFFFF`,
+      );
+    }
+  }
+
+  for (const [label, body] of [
+    ['overflow by 1 record past 0xFFFFFFFF', '#4294967291=IFCWALL($);'],
+    ['source already at 0xFFFFFFFF', '#4294967295=IFCWALL($);'],
+  ] as const) {
+    const source = makeMinimalStep(body);
+    for (const scheduleIsEdited of [false, true] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited }),
+        /exceed.*4294967295/,
+        `${label} (edited=${scheduleIsEdited}): refuses overflow past u32`,
+      );
+    }
+  }
+
+  const maxOnly = makeMinimalStep('#4294967295=IFCWALL($);');
+  assert.equal(
+    injectScheduleIntoStep(maxOnly, null, STUB_STORE, { scheduleIsEdited: true }),
+    maxOnly,
+    'zero emitted records at 0xFFFFFFFF succeeds on delete-only edit',
+  );
+
+  const strippedMaxTask = makeMinimalStep(
+    "#4294967295=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#3=IFCWALL($);",
+  );
+  const strippedOut = injectScheduleIntoStep(strippedMaxTask, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: true,
+  });
+  assert.ok(!strippedOut.includes('#4294967295=IFCTASK'), 'strips oversized u32 boundary IFCTASK before computing maxId');
+  assert.match(strippedOut, /#4=IFCWORKSCHEDULE\('[^']+',\$,/, 're-emits after remaining #3');
+});

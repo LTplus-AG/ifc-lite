@@ -16,7 +16,10 @@ import {
   scanTypeTokenEnd,
 } from './export-schedule-step-tokens.js';
 
-export const isValidExpressId = (id: number): boolean => Number.isSafeInteger(id);
+export const MAX_EXPRESS_ID = 0xffffffff;
+
+export const isValidExpressId = (id: number): boolean =>
+  Number.isInteger(id) && id >= 0 && id <= MAX_EXPRESS_ID;
 
 export interface TriviaSkipper {
   skip: (from: number, monotonic?: boolean) => number;

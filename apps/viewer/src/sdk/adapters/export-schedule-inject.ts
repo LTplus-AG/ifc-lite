@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
+import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
 import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
 /**
@@ -62,15 +63,7 @@ export function injectScheduleIntoStep(
   // ── Rewrite path: strip + re-emit the full schedule ─────────────
   if (edited) {
     const stripped = stripScheduleEntities(stepContent);
-    const { maxId, ownerHistoryId } = scheduleSourceIds(stripped);
-
-    const result = serializeScheduleToStep(scheduleData, {
-      nextId: maxId + 1,
-      ownerHistoryId,
-      resolveProductExpressId: resolveProduct,
-    });
-    if (result.lines.length === 0) return stripped;
-    return spliceBeforeEndSec(stripped, result.lines);
+    return serializeAndSpliceSchedule(stripped, scheduleData, resolveProduct);
   }
 
   // ── Append-only path: only generated tasks (legacy behaviour) ───
@@ -95,14 +88,26 @@ export function injectScheduleIntoStep(
     workCalendars: generatedWorkCalendars,
   };
 
-  const { maxId, ownerHistoryId } = scheduleSourceIds(stepContent);
+  return serializeAndSpliceSchedule(stepContent, partitioned, resolveProduct);
+}
 
-  const result = serializeScheduleToStep(partitioned, {
+function serializeAndSpliceSchedule(
+  stepContent: string,
+  scheduleData: ScheduleExtraction,
+  resolveProduct: (gid: string) => number | undefined,
+): string {
+  const { maxId, ownerHistoryId } = scheduleSourceIds(stepContent);
+  const result = serializeScheduleToStep(scheduleData, {
     nextId: maxId + 1,
     ownerHistoryId,
     resolveProductExpressId: resolveProduct,
   });
   if (result.lines.length === 0) return stepContent;
+  if (maxId + result.lines.length > MAX_EXPRESS_ID) {
+    throw new Error(
+      `Cannot export the schedule: emitting ${result.lines.length} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
+    );
+  }
   return spliceBeforeEndSec(stepContent, result.lines);
 }
 

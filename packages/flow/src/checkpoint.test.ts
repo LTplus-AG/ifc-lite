@@ -667,18 +667,22 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     } finally { await f.cleanup(); }
   });
 
-  it('reports a committed write as written even if temp cleanup would fail (#13605)', async () => {
+  it('does not touch the temp path after a committed rename (#13605)', async () => {
+    // Once renamed, the temp name is free again; cleaning it up would act on an
+    // entry this writer no longer owns.
+    const tempUnlinks: string[] = [];
     vi.resetModules();
     vi.doMock('node:fs/promises', async (original) => {
       const actual = await original<typeof import('node:fs/promises')>();
       return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
-        if (String(path).endsWith('.tmp')) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        if (String(path).endsWith('.tmp')) tempUnlinks.push(String(path));
         return actual.unlink(path);
       } };
     });
     const f = await linkFixture();
     try {
       expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+      expect(tempUnlinks).toEqual([]);
     } finally {
       vi.doUnmock('node:fs/promises');
       vi.resetModules();

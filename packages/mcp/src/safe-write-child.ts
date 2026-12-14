@@ -74,7 +74,7 @@ function enterParent(config, createMissing) {
     if (!before) {
       if (!createMissing) return false;
       try {
-        fs.mkdirSync(segment, { mode: 0o700 });
+        fs.mkdirSync(segment);
       } catch (error) {
         // A concurrent legitimate writer may have created it; the identity
         // checks below still refuse anything that is not a real directory.
@@ -97,11 +97,15 @@ function enterParent(config, createMissing) {
 const CREATE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
   (fs.constants.O_NOFOLLOW || 0);
 
-/** Create a new file (never following or reusing an entry) and fill it. */
-function writeNew(name, payload, mode) {
+/**
+ * Create a new file (never following or reusing an entry) and fill it.
+ * exact: apply mode without umask, to carry over a replaced file's mode.
+ */
+function writeNew(name, payload, mode, exact) {
   const fd = fs.openSync(name, CREATE_FLAGS, mode);
   let written = false;
   try {
+    if (exact) fs.fchmodSync(fd, mode);
     fs.writeFileSync(fd, payload);
     written = true;
   } finally {
@@ -129,7 +133,7 @@ function replaceFile(config, payload) {
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
   const temp = '.' + config.leaf + '.' + process.pid + '.' + crypto.randomUUID() + '.tmp';
-  writeNew(temp, payload, mode);
+  writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
   try {
     try {
       fs.renameSync(temp, config.leaf);

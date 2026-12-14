@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { renameSync, symlinkSync } from 'node:fs';
-import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises';
+import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -209,6 +209,18 @@ describe('resolveSafePath', () => {
       } finally {
         await rm(outside, { recursive: true, force: true });
       }
+    });
+
+    it.skipIf(process.platform === 'win32')('keeps a replaced file\'s exact mode and creates parents with the default mode', async () => {
+      const existing = join(scratch, 'shared.ifc');
+      await writeFile(existing, 'old');
+      await chmod(existing, 0o666);
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(existing, ctx, 'write'), bytes('new'));
+      expect((await stat(existing)).mode & 0o777).toBe(0o666);
+      const nested = join(scratch, 'made', 'out.ifc');
+      await writeTransformOutput(ctx, [], await resolveSafePath(nested, ctx, 'write'), bytes('new'));
+      expect((await stat(join(scratch, 'made'))).mode & 0o777).toBe(0o777 & ~process.umask());
     });
 
     it('refuses a dangling leaf link that points outside the root (filesystem-authorization.safe-path-toctou)', async () => {

@@ -135,7 +135,16 @@ async function runChild<T>(
   child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
   const completion = new Promise<void>((resolve, reject) => {
-    child.once('error', reject);
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      // process.execPath exists, so ENOENT here means the anchor (cwd) vanished.
+      reject(error.code === 'ENOENT'
+        ? new ToolExecutionError({
+          code: ToolErrorCode.PERMISSION_DENIED,
+          message: 'The allowed-root directory changed before the write.',
+          details: { reason: 'path-changed' },
+        })
+        : error);
+    });
     child.once('close', () => resolve());
   });
   let inputError: NodeJS.ErrnoException | undefined;

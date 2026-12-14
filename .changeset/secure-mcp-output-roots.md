@@ -4,3 +4,5 @@
 ---
 
 Bind MCP file outputs and flow checkpoints to retained allowed-root directories so parent swaps, leaf symlinks, and hard-link aliases cannot redirect writes outside the configured roots.
+
+`FileCheckpointStore` now refuses to read a checkpoint whose path is itself a symbolic link (`ELOOP`), including from `ifc-lite flow-review`. Point it at the real file instead. Replacing an existing MCP output now needs a writable parent directory, because the file is swapped in by rename.

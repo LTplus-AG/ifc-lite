@@ -3,14 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { pollCachedData } from './poll-cached-data.js';
-import { bodyBudgetMs, METADATA_HEADER_TIMEOUT_MS, requestDeadline } from './request-deadline.js';
+import { bodyBudgetMs } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
   type HealthResponse,
   type MetadataResponse,
-  type OptimizedParquetMetadataHeader,
   type OptimizedParquetParseResponse,
   type ParquetBatch,
-  type ParquetMetadataHeader,
   type ParquetParseResponse,
   type ParquetStreamResult,
   type ParseResponse,
@@ -18,45 +16,22 @@ import { withNarrowedCoordinateSpace,
   type StreamEvent,
   type SymbolicData,
 } from './types.js';
-import { decodeParquetGeometry, decodeParquetGeometryShapes, decodeOptimizedParquetGeometry, isParquetAvailable } from './parquet-decoder.js';
+import { isParquetAvailable } from './parquet-decoder.js';
 import { dataModelQuery, parquetStreamQuery, parseQuery } from './parse-query.js';
-import { computeFileHash } from './file-hash.js';
-import { compressGzip, compressedUploadForm, parseRequestSignal } from './parse-request.js';
-import { assertProcessedModelHash, isProcessedModelRef, type ProcessedModelRef } from './processed-model.js';
+import { compressedUploadForm, parseRequestSignal } from './parse-request.js';
+import type { ProcessedModelRef } from './processed-model.js';
 import type { ParseRequestOptions, ParseStreamOptions } from './parse-options.js';
 import { serverErrorFromResponse, IfcServerError } from './server-error.js';
 import {
-  consumeParquetStream,
-  STREAM_ENDED_WITHOUT_TERMINAL_EVENT,
-} from './parquet-stream-events.js';
-
-/**
- * How long the hash-only cache probe may take to answer with its HEADERS
- * before the client gives up and uploads (issue #3901).
- *
- * Short on purpose, and short of `timeout`, which covers the replay body once
- * the headers have arrived. The probe's whole value is being cheaper than the
- * upload; a probe that is not cheap has to get out of the way of it. Matches
- * the 5s the `/cache/check` request it replaced used, for the same reason.
- */
-const PROBE_HEADER_TIMEOUT_MS = 5000;
-
-/**
- * Probe statuses that mean "no cached replay, send the file", as opposed to a
- * failure worth surfacing.
- *
- * `404` is the server saying it looked and found nothing. The rest are a
- * server that does not understand the probe at all: `@ifc-lite/server-client`
- * is published to npm and pointed at a user-supplied `baseUrl`, so a client
- * upgraded ahead of a self-hosted server is ordinary. On a server built before
- * #3901 the route's `Multipart` extractor rejects a bodyless POST with `400`
- * (axum's InvalidBoundary); `405`/`415`/`501` cover a proxy or a future server
- * refusing the shape. Treating those as a failure would take the streaming
- * path from working to broken on every such deployment, when uploading is
- * right there and always correct. `503` is admission shedding: queueing for
- * the upload is the older, better behaviour.
- */
-const PROBE_NOT_ANSWERED = new Set([400, 404, 405, 415, 501, 503]);
+  executeParseParquet,
+  executeParseParquetOptimized,
+  type ClientTransport,
+} from './client-parquet.js';
+import {
+  executeGetMetadata,
+  executeParseParquetStream,
+  executeParseStream,
+} from './client-streams.js';
 
 /**
  * Client for the IFC-Lite Server API.
@@ -83,6 +58,7 @@ export class IfcServerClient {
   private baseUrl: string;
   private readonly token?: string;
   private timeout: number;
+  private readonly transport: ClientTransport;
 
   /**
    * Create a new IFC server client.
@@ -94,6 +70,20 @@ export class IfcServerClient {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
     this.timeout = config.timeout ?? 300000; // 5 minutes default
     this.token = config.token;
+    const readBaseUrl = () => this.baseUrl;
+    const readTimeout = () => this.timeout;
+    this.transport = {
+      get baseUrl(): string {
+        return readBaseUrl();
+      },
+      get timeout(): number {
+        return readTimeout();
+      },
+      authHeaders: (extra) => this.authHeaders(extra),
+      postParse: (url, signal, body, extraHeaders) => this.postParse(url, signal, body, extraHeaders),
+      streamUrl: (options, hash) => this.streamUrl(options, hash),
+      handleError: (response) => this.handleError(response),
+    };
   }
   /**
    * Authorization header for servers running with `IFC_SERVER_API_TOKEN`.
@@ -102,7 +92,7 @@ export class IfcServerClient {
   private authHeaders(extra?: Record<string, string>): Record<string, string> {
     return this.token
       ? { Authorization: `Bearer ${this.token}`, ...extra }
-      : { ...(extra ?? {}) };
+      : { ...extra };
   }
 
   /** The streaming route; with `hash` (already normalized), the bodiless ask for a stored result. */
@@ -166,366 +156,32 @@ export class IfcServerClient {
   /**
    * Parse IFC file and return geometry in Parquet format.
    *
-   * This method provides ~15x smaller payload size compared to JSON,
-   * which is critical for large IFC files over network connections.
-   *
-   * **Cache-aware:** Computes file hash client-side and checks cache before uploading.
-   * If cached, skips upload entirely for much faster response.
-   *
-   * **Requirements:** This method requires `parquet-wasm` and `apache-arrow`
-   * to be installed as peer dependencies.
+   * Cache-aware: computes file hash client-side and checks cache before uploading.
+   * Requires `parquet-wasm` and `apache-arrow` peer dependencies.
    *
    * @param file - File or ArrayBuffer containing IFC data, or a {@link ProcessedModelRef} to fetch a stored result
    * @returns Parse result with all meshes (decoded from Parquet)
-   *
-   * @example
-   * ```typescript
-   * const result = await client.parseParquet(file);
-   * console.log(`Payload: ${result.parquet_stats.payload_size} bytes`);
-   * console.log(`Decode time: ${result.parquet_stats.decode_time_ms}ms`);
-   * for (const mesh of result.meshes) {
-   *   scene.add(createMesh(mesh.positions, mesh.indices, mesh.color));
-   * }
-   * ```
    */
-  async parseParquet(file: File | ArrayBuffer | ProcessedModelRef, options?: ParseRequestOptions): Promise<ParquetParseResponse> {
-    options?.signal?.throwIfAborted();
-    // Check if Parquet decoding is available
-    const parquetReady = await isParquetAvailable();
-    if (!parquetReady) {
-      throw new Error(
-        'Parquet parsing requires parquet-wasm and apache-arrow. ' +
-        'Install them with: npm install parquet-wasm apache-arrow'
-      );
-    }
-
-    if (isProcessedModelRef(file)) {
-      const sha256 = assertProcessedModelHash(file.sha256);
-      const stored = await this.fetchCachedGeometry(sha256, options);
-      if (!stored) throw new IfcServerError(`No processed model is stored for ${sha256.substring(0, 16)}...`, 404, 'NOT_FOUND');
-      return stored;
-    }
-    // Step 1: Compute hash client-side (fast, ~50ms for large files)
-    const hashStart = performance.now();
-    const hash = await computeFileHash(file);
-    const hashTime = performance.now() - hashStart;
-    console.log(`[client] Computed file hash in ${hashTime.toFixed(0)}ms: ${hash.substring(0, 16)}...`);
-
-    // Step 2: Check if already cached
-    const cacheCheckStart = performance.now();
-    const cacheCheck = await fetch(`${this.baseUrl}/api/v1/cache/check/${hash}${parseQuery(options, true)}`, {
-      method: 'GET',
-      headers: this.authHeaders(),
-      signal: parseRequestSignal(options?.signal, 5000), // 5s timeout for cache check
-    });
-
-    // Cache HIT - fetch without uploading! The check only sees an entry is there;
-    // a 404 from the fetch means it was unusable and dropped: upload rewrites it (#7676).
-    const cached = cacheCheck.ok ? await this.fetchCachedGeometry(hash, options) : null;
-    if (cached) return cached;
-
-    // Cache MISS - upload and process as usual
-    console.log(`[client] Cache ${cacheCheck.ok ? 'entry unusable' : 'MISS'} (check: ${(performance.now() - cacheCheckStart).toFixed(0)}ms) - uploading file`);
-    return this.uploadAndProcessParquet(file, hash, options);
+  parseParquet(file: File | ArrayBuffer | ProcessedModelRef, options?: ParseRequestOptions): Promise<ParquetParseResponse> {
+    return executeParseParquet(this.transport, file, options);
   }
 
   /**
    * Parse IFC file with streaming Parquet response for progressive rendering.
    *
-   * Calls `onBatch` with each geometry batch as it is decoded. Use this for
-   * large files (>50MB) to show geometry progressively.
-   *
+   * Hash-probes `/parse/parquet-stream` first before uploading unless `skipCacheProbe` is set (issue #3901).
    * After streaming completes, fetch the data model via `fetchDataModel(cacheKey)`.
-   *
-   * **Cache-aware, without paying the upload.** The file is hashed locally and
-   * the hash is presented to `/parse/parquet-stream` on its own, with no body
-   * (issue #3901). A warm server replays the cached stream immediately; a cold
-   * one answers `404` and this method uploads. Either way the SSE events are
-   * read by the same code, so a hit and a miss render identically.
-   *
-   * The probe replaced a two-request `cache/check` + `cache/geometry` dance
-   * that fetched the whole model as ONE batch on a hit, i.e. no progressive
-   * rendering exactly when the data was already there. Set
-   * `skipCacheProbe: true` to go straight to the upload.
    *
    * @param file - IFC file to parse (File or ArrayBuffer), or a {@link ProcessedModelRef} to replay a stored result
    * @param onBatch - Callback for each geometry batch (for immediate rendering)
    * @returns Final result with cache_key, stats, and metadata
-   *
-   * @example
-   * ```typescript
-   * const result = await client.parseParquetStream(file, (batch) => {
-   *   // Render each batch immediately
-   *   for (const mesh of batch.meshes) {
-   *     scene.add(createMesh(mesh));
-   *   }
-   * });
-   *
-   * // After geometry is complete, fetch data model for properties panel
-   * const dataModel = await client.fetchDataModel(result.cache_key);
-   * ```
    */
-  async parseParquetStream(
+  parseParquetStream(
     file: File | ArrayBuffer | ProcessedModelRef,
     onBatch: (batch: ParquetBatch) => void,
     options?: ParseStreamOptions
   ): Promise<ParquetStreamResult> {
-    options?.signal?.throwIfAborted();
-    const parquetReady = await isParquetAvailable();
-    if (!parquetReady) {
-      throw new Error(
-        'Parquet streaming requires parquet-wasm and apache-arrow. ' +
-        'Install them with: npm install parquet-wasm apache-arrow'
-      );
-    }
-
-    if (isProcessedModelRef(file)) { // the reference is the whole request: no hash, no upload, a miss is an error
-      const start = performance.now();
-      const response = await this.postParse(this.streamUrl(options, assertProcessedModelHash(file.sha256)), options?.signal);
-      if (!response.ok) throw await this.handleError(response);
-      return consumeParquetStream(response, onBatch, start, options);
-    }
-
-    const fileSize = file instanceof File ? file.size : file.byteLength;
-    const fileName = file instanceof File ? file.name : 'model.ifc';
-
-    if (!options?.skipCacheProbe) {
-      // Hash locally and ask by hash. On a hit this is the WHOLE request: the
-      // 40 MB the upload would have cost never leaves the machine.
-      const hashStart = performance.now();
-      const hash = await computeFileHash(file);
-      console.log(`[client] Stream: computed hash in ${(performance.now() - hashStart).toFixed(0)}ms: ${hash.substring(0, 16)}...`);
-
-      // Two budgets on one signal. The probe's HEADERS must arrive fast or the
-      // probe is not worth waiting for — the upload it is trying to avoid
-      // would already be in flight. Once they do, the same request is the
-      // replay, and draining it gets the full request timeout. Without the
-      // split, a server that is slow to answer burns `this.timeout` (5 min by
-      // default) and then rejects with an AbortError that never reaches the
-      // fallback below, so the load dies instead of uploading.
-      const controller = new AbortController();
-      const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-      let timer = setTimeout(() => controller.abort(), PROBE_HEADER_TIMEOUT_MS);
-      const probeStart = performance.now();
-
-      let probe: Response | null = null;
-      try {
-        probe = await fetch(this.streamUrl(options, hash), { method: 'POST', headers: this.authHeaders(), signal });
-      } catch (error) {
-        options?.signal?.throwIfAborted();
-        // A probe that times out or fails to connect is not an answer about
-        // the cache. Upload, which is what would have happened without it.
-        console.warn('[client] Stream: hash probe failed; uploading instead:', error);
-      } finally {
-        clearTimeout(timer);
-      }
-
-      if (probe?.ok) {
-        console.log(`[client] Stream: cache HIT by hash (${(performance.now() - probeStart).toFixed(0)}ms) - replaying without upload`);
-        timer = setTimeout(() => controller.abort(), this.timeout);
-        try {
-          return await consumeParquetStream(probe, onBatch, probeStart, options);
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-
-      if (probe && !PROBE_NOT_ANSWERED.has(probe.status)) {
-        // A real server-side failure. Surfacing it beats silently spending the
-        // upload the probe exists to avoid.
-        throw await this.handleError(probe);
-      }
-      await probe?.body?.cancel();
-      console.log(`[client] Stream: no cached replay (${(performance.now() - probeStart).toFixed(0)}ms) - uploading`);
-    }
-
-    options?.signal?.throwIfAborted();
-    console.log(`[client] Stream: starting upload for ${fileName} (${(fileSize / 1024 / 1024).toFixed(1)}MB)`);
-
-    const formData = new FormData();
-    formData.append('file', file instanceof File ? file : new Blob([file]), fileName);
-
-    const uploadStart = performance.now();
-    const response = await this.postParse(this.streamUrl(options), options?.signal, formData);
-
-    if (!response.ok) {
-      throw await this.handleError(response);
-    }
-
-    return consumeParquetStream(response, onBatch, uploadStart, options);
-  }
-
-  /**
-   * Fetch cached geometry directly without uploading the file.
-   * @private
-   */
-  private async fetchCachedGeometry(hash: string, options?: ParseRequestOptions): Promise<ParquetParseResponse | null> {
-    const fetchStart = performance.now();
-    const response = await fetch(`${this.baseUrl}/api/v1/cache/geometry/${hash}${parseQuery(options, true)}`, {
-      method: 'GET',
-      headers: this.authHeaders(),
-      signal: parseRequestSignal(options?.signal, this.timeout),
-    });
-
-    if (response.status === 404) {
-      await response.body?.cancel();
-      return null;
-    }
-    if (!response.ok) {
-      throw await this.handleError(response);
-    }
-
-    const fetchTime = performance.now() - fetchStart;
-    console.log(`[client] Fetched cached geometry in ${fetchTime.toFixed(0)}ms`);
-
-    // Extract metadata from header
-    const metadataHeader = response.headers.get('X-IFC-Metadata');
-    if (!metadataHeader) {
-      throw new Error('Missing X-IFC-Metadata header in cached geometry response');
-    }
-
-    const metadata = withNarrowedCoordinateSpace<ParquetMetadataHeader>(JSON.parse(metadataHeader));
-
-    // Get binary payload
-    const payloadBuffer = await response.arrayBuffer();
-    const payloadSize = payloadBuffer.byteLength;
-
-    // Parse response (same format as upload path)
-    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options);
-  }
-
-  /**
-   * Upload file and process on server.
-   * @private
-   */
-  private async uploadAndProcessParquet(file: File | ArrayBuffer, hash: string, options?: ParseRequestOptions): Promise<ParquetParseResponse> {
-    const fileSize = file instanceof File ? file.size : file.byteLength;
-    const fileName = file instanceof File ? file.name : 'model.ifc';
-
-    // Skip compression for large files (>50MB) - compression time exceeds transfer savings
-    // Also skip for localhost where bandwidth is not a bottleneck
-    const isLocalhost = this.baseUrl.includes('localhost') || this.baseUrl.includes('127.0.0.1');
-    const skipCompression = fileSize > 50 * 1024 * 1024 || isLocalhost;
-
-    let uploadFile: Blob | File | ArrayBuffer;
-    if (skipCompression) {
-      console.log(`[client] Skipping compression (file: ${(fileSize / 1024 / 1024).toFixed(1)}MB, localhost: ${isLocalhost})`);
-      uploadFile = file instanceof File ? file : new Blob([file]);
-    } else {
-      const compressStart = performance.now();
-      uploadFile = await compressGzip(file);
-      console.log(`[client] Compressed in ${(performance.now() - compressStart).toFixed(0)}ms: ${(fileSize / 1024 / 1024).toFixed(1)}MB → ${((uploadFile as Blob).size / 1024 / 1024).toFixed(1)}MB`);
-    }
-
-    const formData = new FormData();
-    formData.append('file', uploadFile as Blob, fileName);
-
-    const uploadStart = performance.now();
-    const response = await this.postParse(`${this.baseUrl}/api/v1/parse/parquet${parseQuery(options, true)}`, options?.signal, formData);
-    const uploadTime = performance.now() - uploadStart;
-    console.log(`[client] Upload and processing completed in ${uploadTime.toFixed(0)}ms`);
-
-    if (!response.ok) {
-      throw await this.handleError(response);
-    }
-
-    // Extract metadata from header
-    const metadataHeader = response.headers.get('X-IFC-Metadata');
-    if (!metadataHeader) {
-      throw new Error('Missing X-IFC-Metadata header in Parquet response');
-    }
-
-    const metadata = withNarrowedCoordinateSpace<ParquetMetadataHeader>(JSON.parse(metadataHeader));
-
-    // Sanity check: the server cache key is the file hash plus request
-    // suffixes (`{hash}-{opening_filter}[-q{level}]`), so verify derivation,
-    // not equality — the old equality check warned on every fresh upload.
-    if (!metadata.cache_key.startsWith(hash)) {
-      console.warn(`[client] Cache key mismatch: expected a key derived from ${hash.substring(0, 16)}..., got ${metadata.cache_key.substring(0, 16)}...`);
-    }
-
-    // Get binary payload
-    const payloadBuffer = await response.arrayBuffer();
-    const payloadSize = payloadBuffer.byteLength;
-
-    // Parse response (same format as cached path)
-    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options);
-  }
-
-  /**
-   * Parse Parquet response payload into meshes.
-   * @private
-   */
-  private async parseParquetResponse(
-    payloadBuffer: ArrayBuffer,
-    metadata: ParquetMetadataHeader,
-    payloadSize: number,
-    options?: ParseRequestOptions,
-  ): Promise<ParquetParseResponse> {
-    // Extract geometry and data model from combined Parquet format
-    // Format: [geometry_len][geometry_data][data_model_len][data_model_data]
-    // Note: geometry_data itself contains [mesh_len][mesh_data][vertex_len][vertex_data][index_len][index_data]
-    const view = new DataView(payloadBuffer);
-    let offset = 0;
-
-    // Detect format: check if payload starts with length prefix (wrapped format)
-    // Even if metadata.data_model_stats is undefined, cached responses use wrapped format
-    const firstLen = view.getUint32(0, true);
-    const hasWrapper = firstLen > 0 && firstLen < payloadBuffer.byteLength && firstLen < payloadBuffer.byteLength - 4;
-    
-    let geometryData: ArrayBuffer;
-    let dataModelBuffer: ArrayBuffer | undefined;
-
-    if (hasWrapper) {
-      // Wrapped format: [geometry_len][geometry_data][data_model_len][data_model_data]
-      const geometryLen = firstLen;
-      offset += 4;
-
-      // Validate geometry length
-      if (geometryLen > payloadBuffer.byteLength || geometryLen === 0 || offset + geometryLen > payloadBuffer.byteLength) {
-        throw new Error(`Invalid geometry length: ${geometryLen}, buffer size: ${payloadBuffer.byteLength}, offset: ${offset}`);
-      }
-
-      geometryData = payloadBuffer.slice(offset, offset + geometryLen);
-      offset += geometryLen;
-
-      // Extract data model if present (need at least 4 bytes for the u32 length prefix)
-      if (offset + 4 <= payloadBuffer.byteLength) {
-        const dataModelLen = view.getUint32(offset, true);
-        offset += 4;
-        if (dataModelLen > 0 && offset + dataModelLen <= payloadBuffer.byteLength) {
-          dataModelBuffer = payloadBuffer.slice(offset, offset + dataModelLen);
-        }
-      }
-    } else {
-      // Old format: geometry Parquet directly (no wrapper)
-      console.log('[client] Detected old format (no wrapper), using entire payload as geometry');
-      geometryData = payloadBuffer;
-      dataModelBuffer = undefined;
-    }
-
-    // Decode Parquet geometry
-    const decodeStart = performance.now();
-    const { meshes, shapes } = options?.sharedShapes
-      ? await decodeParquetGeometryShapes(geometryData, options)
-      : { meshes: await decodeParquetGeometry(geometryData, options), shapes: undefined };
-    const decodeTime = performance.now() - decodeStart;
-
-    return {
-      cache_key: metadata.cache_key,
-      meshes,
-      ...(shapes ? { shared_shapes: shapes } : {}),
-      mesh_coordinate_space: metadata.mesh_coordinate_space,
-      site_transform: metadata.site_transform,
-      building_transform: metadata.building_transform,
-      metadata: metadata.metadata,
-      stats: metadata.stats,
-      parquet_stats: {
-        payload_size: payloadSize,
-        decode_time_ms: Math.round(decodeTime),
-      },
-      data_model: dataModelBuffer,
-    };
+    return executeParseParquetStream(this.transport, file, onBatch, options);
   }
 
   /**
@@ -623,241 +279,37 @@ export class IfcServerClient {
 
   /**
    * Parse IFC file using the ara3d BOS-optimized Parquet format.
-   *
-   * This is the most efficient transfer format, providing:
-   * - ~50x smaller payloads compared to JSON
-   * - Integer quantized vertices (0.1mm precision)
-   * - Mesh deduplication (instancing)
-   * - Byte colors instead of floats
-   * - Optional normals (computed on client if not included)
-   *
-   * **Requirements:** Requires `parquet-wasm` and `apache-arrow`.
+   * Requires `parquet-wasm` and `apache-arrow` peer dependencies.
    *
    * @param file - File or ArrayBuffer containing IFC data
    * @returns Parse result with all meshes (decoded from optimized Parquet)
-   *
-   * @example
-   * ```typescript
-   * const result = await client.parseParquetOptimized(file);
-   * console.log(`Unique meshes: ${result.optimization_stats.unique_meshes}`);
-   * console.log(`Mesh reuse ratio: ${result.optimization_stats.mesh_reuse_ratio}x`);
-   * console.log(`Payload: ${result.parquet_stats.payload_size} bytes`);
-   * ```
    */
-  async parseParquetOptimized(file: File | ArrayBuffer, options?: ParseRequestOptions): Promise<OptimizedParquetParseResponse> {
-    options?.signal?.throwIfAborted();
-    // Check if Parquet decoding is available
-    const parquetReady = await isParquetAvailable();
-    if (!parquetReady) {
-      throw new Error(
-        'Parquet parsing requires parquet-wasm and apache-arrow. ' +
-        'Install them with: npm install parquet-wasm apache-arrow'
-      );
-    }
-
-    const formData = await compressedUploadForm(file);
-    const response = await this.postParse(`${this.baseUrl}/api/v1/parse/parquet/optimized${parseQuery(options)}`, options?.signal, formData);
-
-    if (!response.ok) {
-      throw await this.handleError(response);
-    }
-
-    // Extract metadata from header
-    const metadataHeader = response.headers.get('X-IFC-Metadata');
-    if (!metadataHeader) {
-      throw new Error('Missing X-IFC-Metadata header in optimized Parquet response');
-    }
-
-    const metadata = withNarrowedCoordinateSpace<OptimizedParquetMetadataHeader>(JSON.parse(metadataHeader));
-
-    // Get binary payload
-    const payloadBuffer = await response.arrayBuffer();
-    const payloadSize = payloadBuffer.byteLength;
-
-    // Decode optimized Parquet geometry
-    const decodeStart = performance.now();
-    const meshes = await decodeOptimizedParquetGeometry(payloadBuffer, metadata.vertex_multiplier);
-    const decodeTime = performance.now() - decodeStart;
-
-    return {
-      cache_key: metadata.cache_key,
-      meshes,
-      mesh_coordinate_space: metadata.mesh_coordinate_space,
-      site_transform: metadata.site_transform,
-      building_transform: metadata.building_transform,
-      metadata: metadata.metadata,
-      stats: metadata.stats,
-      optimization_stats: metadata.optimization_stats,
-      parquet_stats: {
-        payload_size: payloadSize,
-        decode_time_ms: Math.round(decodeTime),
-      },
-    };
+  parseParquetOptimized(file: File | ArrayBuffer, options?: ParseRequestOptions): Promise<OptimizedParquetParseResponse> {
+    return executeParseParquetOptimized(this.transport, file, options);
   }
 
   /**
    * Parse IFC file with streaming response.
    *
-   * Yields events as geometry is processed, allowing for
-   * progressive rendering of large models.
-   *
    * @param file - File or ArrayBuffer containing IFC data
    * @yields Stream events (start, progress, batch, complete, error)
-   * @throws If the stream ends without a `complete` or `error` event — a
-   *   dropped connection or a server-side failure mid-parse. Breaking out
-   *   of the loop early does not trigger this.
-   *
-   * @example
-   * ```typescript
-   * for await (const event of client.parseStream(file)) {
-   *   switch (event.type) {
-   *     case 'start':
-   *       console.log(`Processing ~${event.total_estimate} entities`);
-   *       break;
-   *     case 'progress':
-   *       updateProgressBar(event.processed / event.total);
-   *       break;
-   *     case 'batch':
-   *       for (const mesh of event.meshes) {
-   *         scene.add(createMesh(mesh));
-   *       }
-   *       break;
-   *     case 'complete':
-   *       console.log(`Done in ${event.stats.total_time_ms}ms`);
-   *       break;
-   *     case 'error':
-   *       console.error(event.message);
-   *       break;
-   *   }
-   * }
-   * ```
+   * @throws If the stream ends without a `complete` or `error` event — a dropped connection or a server-side failure mid-parse.
    */
   async *parseStream(
     file: File | ArrayBuffer,
     options?: ParseRequestOptions
   ): AsyncGenerator<StreamEvent> {
-    options?.signal?.throwIfAborted();
-    const formData = new FormData();
-    const blob = file instanceof File ? file : new Blob([file], { type: 'application/octet-stream' });
-    formData.append(
-      'file',
-      blob,
-      file instanceof File ? file.name : 'model.ifc'
-    );
-
-    const response = await this.postParse(`${this.baseUrl}/api/v1/parse/stream${parseQuery(options)}`, options?.signal, formData, { Accept: 'text/event-stream' });
-
-    if (!response.ok) {
-      throw await this.handleError(response);
-    }
-
-    if (!response.body) {
-      throw new Error('Response body is null');
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    // A stream that stops before `complete`/`error` is a failed parse, not
-    // a finished one — the same contract `parseStreamToParquet` enforces.
-    let terminated = false;
-
-    // Decode one SSE frame. Returns undefined (and warns) for a frame we
-    // cannot parse, so a dropped event is never invisible. The yield must
-    // stay outside the try: an error thrown *into* this generator by the
-    // consumer surfaces at the yield point and would be swallowed as if it
-    // were a malformed frame.
-    const decodeFrame = (frame: string): StreamEvent | undefined => {
-      if (!frame.startsWith('data: ')) return undefined;
-      try {
-        return JSON.parse(frame.slice(6)) as StreamEvent;
-      } catch (err) {
-        console.warn('[client] Skipping malformed SSE event:', frame, err);
-        return undefined;
-      }
-    };
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // Parse SSE events
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const data = decodeFrame(line);
-          if (!data) continue;
-          if (data.type === 'complete' || data.type === 'error') terminated = true;
-          yield data;
-        }
-      }
-
-      // Process remaining buffer
-      const tail = decodeFrame(buffer);
-      if (tail) {
-        if (tail.type === 'complete' || tail.type === 'error') terminated = true;
-        yield tail;
-      }
-
-      if (!terminated) {
-        throw new Error(STREAM_ENDED_WITHOUT_TERMINAL_EVENT);
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    yield* executeParseStream(this.transport, file, options);
   }
 
   /**
    * Get quick metadata about an IFC file without processing geometry.
    *
-   * This is much faster than a full parse and is useful for
-   * showing file information before processing.
-   *
    * @param file - File or ArrayBuffer containing IFC data
    * @returns Metadata about the file
-   *
-   * @example
-   * ```typescript
-   * const meta = await client.getMetadata(file);
-   * console.log(`${meta.entity_count} entities, ${meta.geometry_count} geometry jobs`);
-   * console.log(`Schema: ${meta.schema_version}`);
-   * ```
    */
-  async getMetadata(file: File | ArrayBuffer): Promise<MetadataResponse> {
-    const formData = new FormData();
-    formData.append(
-      'file',
-      file instanceof File ? file : new Blob([file]),
-      file instanceof File ? file.name : 'model.ifc'
-    );
-
-    // 30 s for the upload and the server's answer, then the client timeout (at least 30 s) for the body (see `requestDeadline`).
-    const deadline = requestDeadline();
-    deadline.arm(METADATA_HEADER_TIMEOUT_MS);
-    let response: Response;
-    try {
-      response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
-        method: 'POST',
-        headers: this.authHeaders(),
-        body: formData,
-        signal: deadline.signal,
-      });
-    } finally {
-      deadline.clear();
-    }
-    deadline.arm(bodyBudgetMs(this.timeout));
-    try {
-      if (!response.ok) {
-        throw await this.handleError(response);
-      }
-      return await response.json();
-    } finally {
-      deadline.clear();
-    }
+  getMetadata(file: File | ArrayBuffer): Promise<MetadataResponse> {
+    return executeGetMetadata(this.transport, file);
   }
 
   /**

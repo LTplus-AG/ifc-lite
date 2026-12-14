@@ -19,6 +19,7 @@ import { RelatedEntityList } from './anonymized-export/RelatedEntityList.js';
 import { TypeCategoryBar } from './anonymized-export/TypeCategoryBar.js';
 import type { TypeCategory } from './anonymized-export/useAnonymizedExportSet.js';
 import { WelcomeFooterChips } from './WelcomeFooterChips.js';
+import { ViewportWelcomeCard } from './ViewportWelcomeCard.js';
 import { WelcomeRecentFiles } from './welcome/WelcomeRecentFiles.js';
 
 let savedLocale = getLocale();
@@ -210,9 +211,64 @@ test('WelcomeFooterChips preserves mobile hidden and md:inline-flex after Button
     assert.ok(!classes.includes('inline-flex'), 'Unprefixed inline-flex must not override hidden via twMerge');
     assert.ok(classes.includes('hover:bg-transparent'));
     assert.ok(classes.includes('hover:text-primary'));
+    assert.ok(classes.includes('[&_svg]:size-3'));
+    assert.ok(!classes.includes('[&_svg]:size-4'));
 
     click(button);
     assert.deepEqual(details, [{ tab: 'shortcuts' }]);
+  } finally {
+    window.removeEventListener(EVENT_SHOW_SHORTCUTS, onShowShortcuts);
+  }
+});
+
+test('ViewportWelcomeCard preserves semantic layout tokens, icon sizes, and wrapping on converted Buttons', () => {
+  const details: Array<{ tab?: string }> = [];
+  const onShowShortcuts = (event: Event) => {
+    details.push((event as CustomEvent<{ tab?: string }>).detail ?? {});
+  };
+  window.addEventListener(EVENT_SHOW_SHORTCUTS, onShowShortcuts);
+
+  try {
+    const container = render(
+      <ViewportWelcomeCard
+        webgpu={{ supported: true, checking: false }}
+        onOpenClick={() => {}}
+        onStartBlank={() => {}}
+        recentFiles={[]}
+        loadFile={async () => {}}
+      />,
+    );
+
+    const html = container.innerHTML;
+    assert.match(html, /\bmax-w-125\b/);
+    assert.doesNotMatch(html, /max-w-\[500px\]|leading-\[1\.05\]/);
+
+    const heading = container.querySelector('h2');
+    assert.ok(heading, 'Expected welcome heading');
+    assert.equal(heading.style.lineHeight, '1.05');
+
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const layersButton = buttons.find((button) => button.className.split(/\s+/).includes('md:flex'));
+    assert.ok(layersButton, 'Expected layers demo <Button>');
+    const layersClasses = layersButton.className.trim().split(/\s+/);
+    assert.ok(layersClasses.includes('hidden'), 'Expected hidden on phone viewports');
+    assert.ok(layersClasses.includes('md:flex'), 'Expected md:flex on desktop viewports');
+    assert.ok(!layersClasses.includes('flex'), 'Unprefixed flex must not override hidden via twMerge');
+    assert.ok(layersClasses.includes('[&_svg]:size-3.5'));
+    assert.ok(!layersClasses.includes('[&_svg]:size-4'));
+    assert.ok(layersClasses.includes('whitespace-normal'));
+    assert.ok(!layersClasses.includes('whitespace-nowrap'));
+
+    const privacyButton = buttons.find((button) => button.className.split(/\s+/).includes('mt-8'));
+    assert.ok(privacyButton, 'Expected privacy footnote <Button>');
+    const privacyClasses = privacyButton.className.trim().split(/\s+/);
+    assert.ok(privacyClasses.includes('[&_svg]:size-3.5'));
+    assert.ok(!privacyClasses.includes('[&_svg]:size-4'));
+    assert.ok(privacyClasses.includes('whitespace-normal'));
+    assert.ok(!privacyClasses.includes('whitespace-nowrap'));
+
+    click(privacyButton);
+    assert.deepEqual(details, [{ tab: 'about' }]);
   } finally {
     window.removeEventListener(EVENT_SHOW_SHORTCUTS, onShowShortcuts);
   }

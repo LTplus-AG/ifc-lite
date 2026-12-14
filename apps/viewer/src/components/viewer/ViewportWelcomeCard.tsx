@@ -41,7 +41,7 @@ const PRIMARY = `${ACTION} bg-primary text-primary-foreground hover:bg-primary/9
 // `ifl-btn--text`), so the row never wraps into a stack of boxes.
 const SECONDARY = `inline-flex h-10 items-center gap-2 px-2 text-sm font-medium whitespace-nowrap text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-foreground ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const MUTED = 'text-muted-foreground';
-const SAMPLE = `group flex min-w-0 items-baseline gap-2 rounded-md py-1.5 text-left ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
+const SAMPLE = `group flex min-w-0 items-baseline gap-2 rounded-md py-1.5 text-left whitespace-normal ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
 const SAMPLE_TITLE = 'flex items-center gap-1.5 text-sm font-semibold text-foreground group-enabled:group-hover:underline';
 
 export interface ViewportWelcomeCardProps {
@@ -129,7 +129,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
       onClick={() => { void loadDemo(); }}
       disabled={actionsDisabled || demoLoading}
       aria-busy={demoLoading}
-      className={returning ? `${SAMPLE} h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto` : `${ACTION} border-border hover:bg-muted disabled:pointer-events-auto`}
+      className={`${returning ? `${SAMPLE} h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto` : `${ACTION} border-border hover:bg-muted disabled:pointer-events-auto`}${demoLoading ? ' [&_svg]:size-3.5' : ''}`}
     >
       <span className={SAMPLE_TITLE}>
         {demoLoading ? <Spinner size="sm" /> : <Building2 className="h-4 w-4" aria-hidden="true" />}
@@ -223,7 +223,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
           {returning && sampleButton}
           {/* The Layers demo stack (#1717). Desktop only: multi-file .ifcx
               layering is not a phone workflow. */}
-          {layersDemo && <Button variant="ghost" type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto md:flex`}>
+          {layersDemo && <Button variant="ghost" type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto md:flex [&_svg]:size-3.5`}>
             <span className={SAMPLE_TITLE}>
               <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('viewportLighting.container.emptyState.layersDemo')}</span>
@@ -243,7 +243,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         type="button"
         onClick={() => window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'about' } }))}
         title={t('viewportLighting.container.emptyState.privacyDetailsHint')}
-        className={`group mt-8 flex h-auto min-h-6 items-center gap-1.5 self-start p-0 text-xs font-normal transition-colors hover:bg-transparent hover:text-foreground ${MUTED} ${FOCUS}`}
+        className={`group mt-8 flex h-auto min-h-6 items-center gap-1.5 self-start p-0 text-left text-xs font-normal whitespace-normal transition-colors hover:bg-transparent hover:text-foreground ${MUTED} ${FOCUS} [&_svg]:size-3.5`}
       >
         <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{t('keyboardShortcuts.privacy.banner')}</span>

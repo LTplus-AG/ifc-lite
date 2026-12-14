@@ -3115,3 +3115,31 @@ it('omits plain-deleted base property on export after moving another property th
     { name: 'Dim', value: 35 },
   ]);
 });
+
+it('refuses id-less moved property recovery when two or three native sets share the source name in full and deltaOnly export (#13362 code review r15 finding 2)', async () => {
+  const baseSource = fixture.replace("'A','Original description'", "'P','Original description'");
+  const twoSetExtra = `#9=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('other2'),$);
+#12=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'Other2',$,(#9,#12));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`;
+  const threeSetExtra = `${twoSetExtra}
+#13=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('other3'),$);
+#15=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5);
+#14=IFCPROPERTYSET('0fffffffffffffffffffff',$,'Other3',$,(#13,#15));
+#16=IFCRELDEFINESBYPROPERTIES('0ggggggggggggggggggggg',$,$,$,(#1),#14);`;
+
+  for (const [extra, renameSetIds] of [
+    [threeSetExtra, [10, 14]],
+    [twoSetExtra, [10]],
+  ] as const) {
+    const ctx = await setup(extra, baseSource);
+    ctx.view.setOnDemandExtractor(id => extractPropertiesOnDemand(ctx.store, id).map(s => ({
+      ...s,
+      properties: s.properties.map(stripExpressId),
+    })));
+    ctx.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
+    for (const setId of renameSetIds) ctx.view.setAttribute(setId, 'Name', 'P');
+    expect(ctx.write).toThrow(/Cannot recover source record for "Q\.Status"/);
+    expect(() => writeDelta(ctx.store, ctx.view)).toThrow(/Cannot recover source record for "Q\.Status"/);
+  }
+});

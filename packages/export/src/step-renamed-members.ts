@@ -77,8 +77,11 @@ export function collectRenameSources(
           for (const member of conflictLive?.get(origin.psetName) ?? []) {
             byIdentity.set(member.id, member);
             const nameKey = member.sourceName ?? member.name;
-            const existing = byIdentity.get(nameKey);
-            byIdentity.set(nameKey, existing && existing.id !== member.id ? null : member);
+            if (!byIdentity.has(nameKey)) {
+              byIdentity.set(nameKey, member);
+            } else if (byIdentity.get(nameKey)?.id !== member.id) {
+              byIdentity.set(nameKey, null);
+            }
           }
         }
         indexed.set(origin.psetName, byIdentity);

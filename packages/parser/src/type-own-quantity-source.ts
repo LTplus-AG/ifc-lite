@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { hasDanglingDefinedTarget, sourceRelatedQuantitySetIds, sourceTypeIdForElement } from './defined-set-order.js';
+import { RelationshipType } from '@ifc-lite/data';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceRelatedQuantitySetIds, sourceTypeIdForElement } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
@@ -84,8 +85,14 @@ export function readTypeQuantitiesForElement(
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
-    const { typeId, refused: typeLookupRefused } = sourceTypeIdForElement(store, entityId);
-    if (typeLookupRefused) return { quantities: null, refused: true };
+    let typeId: number | undefined;
+    if (admitComplex) {
+        const lookup = sourceTypeIdForElement(store, entityId);
+        if (lookup.refused) return { quantities: null, refused: true };
+        typeId = lookup.typeId;
+    } else {
+        typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+    }
     if (typeId === undefined) return { quantities: null, refused: false };
     let entry = cache?.get(typeId);
     if (!entry) { entry = {}; cache?.set(typeId, entry); }
@@ -93,11 +100,11 @@ export function readTypeQuantitiesForElement(
         if (!entry.flat) {
             try {
                 let refused = false;
-                const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; });
+                const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
                 entry.flat = { quantities, refused };
             } catch (error) {
                 if (!(error instanceof MissingQuantityChild)) throw error;
-                entry.flat = { quantities: sourceTypeQuantities(store, typeId), refused: true };
+                entry.flat = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), refused: true };
             }
         }
         return entry.flat;
@@ -107,11 +114,11 @@ export function readTypeQuantitiesForElement(
         try {
             let refused = false;
             const quantities = sourceTypeQuantities(store, typeId, (...args) => groups.push(args),
-                () => { refused = true; });
+                () => { refused = true; }, admitComplex);
             entry.visited = { quantities, groups, refused };
         } catch (error) {
             if (!(error instanceof MissingQuantityChild)) throw error;
-            entry.visited = { quantities: sourceTypeQuantities(store, typeId), groups: [], refused: true };
+            entry.visited = { quantities: sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex), groups: [], refused: true };
         }
     }
     // A type can span projects. Replay raw children so each occurrence applies its own units.
@@ -131,6 +138,7 @@ export function extractTypeEntityOwnQuantities(
 
 function sourceTypeQuantities(
     store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
+    strictRelationships = false,
 ): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
     if (!store.source?.length) return null;
@@ -167,7 +175,9 @@ function sourceTypeQuantities(
     }
 
     if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
-    const typeQsetIds = sourceRelatedQuantitySetIds(store, typeId, onMissingMember);
+    const typeQsetIds = strictRelationships
+        ? sourceRelatedQuantitySetIds(store, typeId, onMissingMember)
+        : relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),

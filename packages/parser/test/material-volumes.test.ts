@@ -5132,6 +5132,48 @@ ${filler}`);
             decode.mockRestore();
         }
     });
+
+    it('keeps public source type quantity extractors working despite unrelated malformed typing rows (#13363)', async () => {
+        const expectedQsets = [{
+            name: 'Qto_WallBaseQuantities',
+            globalId: 'qt',
+            quantities: [{
+                name: 'NetVolume',
+                type: QuantityType.Volume,
+                value: 8,
+                explicitUnit: 'm³',
+                explicitUnitSiScale: 1,
+            }],
+        }];
+        const expectedTypeInfo = { typeName: 'Type', typeId: 30, quantities: expectedQsets };
+
+        const relAttachedStore = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#36=IFCRELDEFINESBYPROPERTIES('rq',$,$,$,(#30),#32);
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#99),$);`);
+        expect(relAttachedStore.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        expect(extractTypeQuantitiesOnDemand(relAttachedStore, 10)).toEqual(expectedTypeInfo);
+        expect(extractTypeEntityOwnQuantities(relAttachedStore, 30)).toEqual(expectedQsets);
+        const relMaterialVolumes = extractMaterialVolumes(relAttachedStore, 10);
+        expect(relMaterialVolumes).toEqual(extractMaterialVolumes(relAttachedStore, 10, new MutablePropertyView(null, 'm')));
+        expect(relMaterialVolumes).toMatchObject({ elementVolume: null, complete: false });
+
+        const ownPropStore = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#99),$);`);
+        expect(ownPropStore.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        expect(extractTypeQuantitiesOnDemand(ownPropStore, 10)).toEqual(expectedTypeInfo);
+        expect(extractTypeEntityOwnQuantities(ownPropStore, 30)).toEqual(expectedQsets);
+        const ownMaterialVolumes = extractMaterialVolumes(ownPropStore, 10);
+        expect(ownMaterialVolumes).toEqual(extractMaterialVolumes(ownPropStore, 10, new MutablePropertyView(null, 'm')));
+        expect(ownMaterialVolumes).toMatchObject({ elementVolume: null, complete: false });
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

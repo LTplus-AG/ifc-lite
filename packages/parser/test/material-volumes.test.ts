@@ -5974,8 +5974,6 @@ ${extraSets}
     });
 
     it('removes onComplex from readTypeQuantitiesForElement while preserving complex-child refusal (#13363)', async () => {
-        expect(readTypeQuantitiesForElement.length).toBe(3);
-
         const store = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);

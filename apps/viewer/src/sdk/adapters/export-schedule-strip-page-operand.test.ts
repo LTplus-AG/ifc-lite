@@ -99,7 +99,7 @@ test('any malformed apostrophe record refuses edited stripping while comments an
   assert.match(out, /#36=/, 'sequence with escaped apostrophe and #22 inside string must be kept');
 });
 
-test('hasMalformedApostrophe and referencesAnyId fail closed on unclosed comments and unterminated literals (#13370 refusal review finding 5)', () => {
+test('hasMalformedApostrophe fails closed and referencesAnyId refuses on unclosed comments and unterminated literals (#13370 code review round 14 finding 5)', () => {
   assert.equal(typeof scheduleStrip.hasMalformedApostrophe, 'function');
   assert.equal(typeof scheduleStrip.referencesAnyId, 'function');
 
@@ -109,8 +109,14 @@ test('hasMalformedApostrophe and referencesAnyId fail closed on unclosed comment
   assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* closed */)", 0, 19), false);
 
   const ids = new Set(['22']);
-  assert.equal(scheduleStrip.referencesAnyId("('a', /* unclosed", ids), true);
-  assert.equal(scheduleStrip.referencesAnyId("('unterminated", ids), true);
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("('a', /* unclosed", ids),
+    /Cannot rewrite the schedule: malformed STEP text at character offset 6 has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("('unterminated", ids),
+    /Cannot rewrite the schedule: malformed STEP text at character offset 1 has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
   assert.equal(scheduleStrip.referencesAnyId("('a', /* #22 */ 'b', #41)", ids), false);
   assert.equal(scheduleStrip.referencesAnyId("('a', #22)", ids), true);
 });

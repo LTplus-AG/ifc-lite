@@ -92,6 +92,8 @@ function refuseSchedule(subject: string, detail: string): never {
 }
 
 const UNESCAPED_APOSTROPHE = 'has an unescaped apostrophe';
+const UNTERMINATED_LITERAL = 'has an unterminated string literal';
+const UNCLOSED_COMMENT = 'has an unclosed comment';
 
 function recordSubject(text: string, idKey: string, typeUpper: string, attrStart: number): string {
   return `record #${idKey} (${formatRecordTypeLabel(text, typeUpper, attrStart)})`;
@@ -109,9 +111,7 @@ function throwMalformedUnmatched(text: string, start: number, end: number): neve
 }
 
 function throwEarlyStop(text: string, stop: StepScanStop): never {
-  const detail = stop.reason === 'unterminated-literal'
-    ? 'has an unterminated string literal'
-    : 'has an unclosed comment';
+  const detail = stop.reason === 'unterminated-literal' ? UNTERMINATED_LITERAL : UNCLOSED_COMMENT;
   const subject = stop.idKey !== undefined
     ? recordSubject(text, stop.idKey, stop.typeUpper ?? '', stop.attrStart ?? -1)
     : `malformed STEP text at character offset ${firstNonTriviaOffset(text, stop.offset, text.length)}`;
@@ -366,8 +366,8 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 
 /**
  * True when any `#N` token in `rest` (outside string literals and closed
- * block comments) has N in `ids`, or when an unclosed comment or
- * unterminated string literal prevents safe validation (fail closed).
+ * block comments) has N in `ids`. Refuses via `refuseSchedule` on an unclosed
+ * comment or unterminated string literal instead of silently dropping records.
  */
 export function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   let i = 0;
@@ -375,11 +375,11 @@ export function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean
     const c = rest.charCodeAt(i);
     if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
       const end = rest.indexOf('*/', i + 2);
-      if (end < 0) return true;
+      if (end < 0) refuseSchedule(`malformed STEP text at character offset ${i}`, UNCLOSED_COMMENT);
       i = end + 2;
     } else if (c === 0x27 /* ' */) {
       const end = stepStringLiteralEnd(rest, i);
-      if (end < 0) return true;
+      if (end < 0) refuseSchedule(`malformed STEP text at character offset ${i}`, UNTERMINATED_LITERAL);
       i = end;
     } else if (c === 0x23 /* # */) {
       let d = i + 1;

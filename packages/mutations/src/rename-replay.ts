@@ -28,12 +28,44 @@ export function formatRenameMutationPath(
   return mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
 }
 
+function samePropertyPath(a: PropertyPath, b: PropertyPath): boolean {
+  return a.psetName === b.psetName && a.propName === b.propName;
+}
+
+function isValidRenamedPath(path: NonNullable<Mutation['renamedPath']>): boolean {
+  if (!path.from?.psetName?.trim() || !path.to?.psetName?.trim()) return false;
+  if ((path.from.propName === undefined) !== (path.to.propName === undefined)) return false;
+  return path.from.propName === undefined || Boolean(path.from.propName.trim() && path.to.propName?.trim());
+}
+
+function matchesRemovalRole(row: Mutation, from: PropertyPath): boolean {
+  if (from.propName === undefined) {
+    return row.type === 'DELETE_PROPERTY_SET' && row.psetName === from.psetName && row.propName === undefined;
+  }
+  return row.type === 'DELETE_PROPERTY' && row.psetName === from.psetName && row.propName === from.propName;
+}
+
+function matchesWriteRole(row: Mutation, to: PropertyPath): boolean {
+  if (to.propName === undefined) {
+    return row.type === 'CREATE_PROPERTY_SET' && row.psetName === to.psetName && row.propName === undefined;
+  }
+  if ((row.type === 'CREATE_PROPERTY' || row.type === 'UPDATE_PROPERTY')
+    && row.psetName === to.psetName && row.propName === to.propName) {
+    return true;
+  }
+  return row.type === 'CREATE_PROPERTY_SET' && row.psetName === to.psetName && row.propName === undefined
+    && Array.isArray(row.newValue) && row.newValue.length === 1
+    && typeof row.newValue[0] === 'object' && row.newValue[0] !== null
+    && (row.newValue[0] as { name?: unknown }).name === to.propName;
+}
+
 /** A complete rename has two adjacent records per owner. Histories may
  * group by owner, so buffer only edits following a pending owner pair.
  * Unrelated records stay in input order. */
 export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameReplay> {
   const groups = new Map<string, RenameReplay>();
   const first = new Set<Mutation>();
+  const paired = new Set<Mutation>();
   const last = new Map<number, Mutation>();
   for (const row of mutations) {
     const prior = last.get(row.entityId);
@@ -48,14 +80,30 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
     if (!path.operation?.trim()) {
       throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: missing operation id`);
     }
+    if (!isValidRenamedPath(path)) {
+      throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: invalid rename path`);
+    }
     const key = path.operation;
     let group = groups.get(key);
     if (!group) groups.set(key, group = { path, owners: [], vacated: [], waiting: [], remaining: 0 });
+    else if (!samePropertyPath(group.path.from, path.from) || !samePropertyPath(group.path.to, path.to)) {
+      throw new Error(`Incomplete rename history for ${formatRenameMutationPath({ renamedPath: group.path })}: conflicting rename paths in operation "${key}"`);
+    }
+    const rowIsRemoval = matchesRemovalRole(row, group.path.from);
+    const rowIsWrite = matchesWriteRole(row, group.path.to);
+    if (!rowIsRemoval && !rowIsWrite) {
+      throw new Error(`Incomplete rename history for ${formatRenameMutationPath({ renamedPath: group.path })}: record "${row.type}" does not match rename operation "${key}"`);
+    }
     group.remaining++;
-    if (prior?.renamedPath?.operation !== key || prior.type.startsWith('DELETE') === row.type.startsWith('DELETE')) continue;
+    if (prior?.renamedPath?.operation !== key || paired.has(prior)) continue;
+    const isValidPair = (rowIsRemoval && matchesWriteRole(prior, group.path.to))
+      || (rowIsWrite && matchesRemovalRole(prior, group.path.from));
+    if (!isValidPair) continue;
     first.add(prior);
+    paired.add(prior);
+    paired.add(row);
     group.owners.push(row.entityId);
-    const del = row.type.startsWith('DELETE') ? row : prior;
+    const del = rowIsRemoval ? row : prior;
     if (del.renameRemoval === 'vacated') group.vacated.push(row.entityId);
   }
   for (const [key, group] of groups) {

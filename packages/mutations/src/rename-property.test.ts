@@ -3259,3 +3259,80 @@ it('does not tombstone another native member when renaming a moved property (#13
   expect(withPrior.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
   expect(withPrior.getPropertyValue(1, 'R', 'W')).toBe('from10');
 });
+
+it('rejects conflicting rename pairs and mismatched roles before replay while accepting valid row orders (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpIuD)', () => {
+  const makeTwoSetView = () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'Common', properties: [{ expressId: 10, name: 'Width', value: 35, type: PropertyValueType.Real }] },
+      { name: 'Target', properties: [{ expressId: 11, name: 'Old', value: 'old', type: PropertyValueType.String }] },
+    ]);
+    return view;
+  };
+
+  const propSrc = fixture();
+  propSrc.renameProperty([1], member('Common', 'Width'), member('B', 'Y'));
+  const [propWrite, propRemoval] = propSrc.getMutations();
+
+  const setSrc = fixture();
+  setSrc.renameProperty([1], set('Common'), set('Dimensions'));
+  const [setDelete, setWrite] = setSrc.getMutations();
+
+  const intoDeletedSrc = makeTwoSetView();
+  intoDeletedSrc.deletePropertySet(1, 'Target');
+  intoDeletedSrc.renameProperty([1], member('Common', 'Width'), member('Target', 'Moved'));
+  const [, intoDeletedWrite, intoDeletedRemoval] = intoDeletedSrc.getMutations();
+
+  const multiSrc = fixture();
+  multiSrc.renameProperty([1, 2], member('Common', 'Width'), member('B', 'Y'));
+  const [w1, r1, w2, r2] = multiSrc.getMutations();
+
+  const badBatches = [
+    // Two records sharing operation whose `to` paths disagree.
+    [propWrite, { ...propRemoval, renamedPath: { ...propRemoval.renamedPath!, to: member('Z', 'W') } }],
+    // Two records sharing operation whose `from` paths disagree.
+    [propWrite, { ...propRemoval, renamedPath: { ...propRemoval.renamedPath!, from: member('Other', 'Width') } }],
+    // Two owners in the same operation whose `to` paths disagree.
+    [w1, r1, { ...w2, renamedPath: { ...w2.renamedPath!, to: member('Z', 'W') } }, { ...r2, renamedPath: { ...r2.renamedPath!, to: member('Z', 'W') } }],
+    // Wrong row kind for member rename (DELETE_PROPERTY_SET paired with CREATE_PROPERTY).
+    [propWrite, { ...setDelete, renamedPath: propWrite.renamedPath }],
+    // Wrong row kind for whole-set rename (DELETE_PROPERTY paired with CREATE_PROPERTY_SET).
+    [{ ...propRemoval, renamedPath: setWrite.renamedPath }, setWrite],
+    // Mismatched write coordinates.
+    [{ ...propWrite, propName: 'Wrong' }, propRemoval],
+    [{ ...propWrite, psetName: 'Wrong' }, propRemoval],
+    // Mismatched removal coordinates.
+    [propWrite, { ...propRemoval, propName: 'Wrong' }],
+    [propWrite, { ...propRemoval, psetName: 'Wrong' }],
+    // Mismatched CREATE_PROPERTY_SET member-move property name.
+    [{ ...intoDeletedWrite, newValue: [{ name: 'Wrong', value: 35 }] as typeof intoDeletedWrite.newValue }, intoDeletedRemoval],
+  ];
+
+  for (const batch of badBatches) {
+    const replayed = makeTwoSetView();
+    const before = snapshot(replayed);
+    expect(() => replayed.applyMutations(batch)).toThrow(/Incomplete rename history/);
+    expect(snapshot(replayed)).toEqual(before);
+  }
+
+  // Both valid row orders still replay cleanly for property moves, whole-set renames, and member moves into deleted sets.
+  for (const order of [[propWrite, propRemoval], [propRemoval, propWrite]]) {
+    const replayed = fixture();
+    replayed.applyMutations(order);
+    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
+    expect(replayed.getPropertyValue(1, 'B', 'Y')).toBe(35);
+  }
+  for (const order of [[setDelete, setWrite], [setWrite, setDelete]]) {
+    const replayed = fixture();
+    replayed.applyMutations(order);
+    expect(replayed.propertyPathStatus(1, set('Common'))).toBe('missing-property-set');
+    expect(replayed.getPropertyValue(1, 'Dimensions', 'Width')).toBe(35);
+  }
+  for (const order of [[intoDeletedWrite, intoDeletedRemoval], [intoDeletedRemoval, intoDeletedWrite]]) {
+    const replayed = makeTwoSetView();
+    replayed.deletePropertySet(1, 'Target');
+    replayed.applyMutations(order);
+    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
+    expect(replayed.getPropertyValue(1, 'Target', 'Moved')).toBe(35);
+  }
+});

@@ -21,15 +21,21 @@ const scoreOf = (name: string, code: string) => lexicalMatch({ name }, dataset, 
 
 describe('sample material names (#13669)', () => {
   it('reads sand-lime masonry as Kalksandstein, not Sand', async () => {
-    for (const name of ['stone_sand-lime', 'Sand-lime brick', 'Sandlime', 'Sandlime block', 'Calcium silicate brick']) expect(await assigned(name), name).toBe('02.002');
+    for (const name of ['stone_sand-lime', 'Sand-lime brick', 'Sand lime bricks', 'Sandlime block', 'Sand lime masonry', 'Calcium silicate brick']) {
+      expect(await assigned(name), name).toBe('02.002');
+    }
   });
 
-  it('leaves sand-lime mortar, render and plaster unassigned', async () => {
-    for (const name of ['Sand lime mortar', 'Sand-lime mortar', 'Sand/lime render', 'Sand lime plaster', 'Sandlime mortar']) expect(await assigned(name), name).toBeUndefined();
-  });
-
-  it('keeps calcium silicate boards and sand limestone off Kalksandstein', async () => {
+  it('reads sand-lime as Kalksandstein only as masonry', async () => {
+    // Bare, as mortar, render or board: never the brick. An extra word may leave the direct `sand` match, as on main.
+    const names = ['Sand lime', 'Sandlime', 'Sand lime mortar', 'Sand-lime mortars', 'Sand/lime render', 'Sand lime renderings', 'Sand lime plaster', 'Sand lime plasterboard'];
+    for (const name of names) expect(await assigned(name), name).not.toBe('02.002');
     for (const name of ['Calcium silicate board', 'Sand limestone']) expect(await assigned(name), name).not.toBe('02.002');
+  });
+
+  it('reads a negation beside a key that names no entry as usual', async () => {
+    // A key with no terms is not emptied by the negation: `Granite sand` stays Sand.
+    for (const name of ['Granite sand ohne Zement', 'Granite sand without cement']) expect(await assigned(name), name).toBe('03.013');
   });
 
   it('assigns no masonry block to granite masonry', async () => {

@@ -244,7 +244,7 @@ async function rejectLoadedModel(target: string, ctx: PathContext): Promise<void
 /** Missing files have no identity; other filesystem failures must propagate. */
 async function entryIfPresent(path: string, follow: boolean) {
   try {
-    return await (follow ? stat : lstat)(path, { bigint: true });
+    return follow ? await stat(path, { bigint: true }) : await lstat(path, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return undefined;

@@ -342,14 +342,23 @@ pub(crate) struct PropertyMembers {
 
 pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
 
+/// Whether `source_name` maps to itself (`destination == source_name`) and was
+/// deleted in the overlay, blocking reuse of deleted members, enumerations,
+/// units, and unwritable edits by a recreated namesake.
+pub(crate) fn is_deleted_self_set(pass: &Pass<'_, '_>, entity: u32, source_name: &str, destination: &str) -> bool {
+    source_name == destination && pass.overlay.deleted_psets.contains(&(entity, source_name.to_string()))
+}
+
 impl ReuseByName {
     /// Note source set `set` (reached through `rel`) for regenerated set `name`, reading what it reuses from `live`.
     #[inline(never)] // Kept out of line for the engine WASM size (#12655).
     pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            members.atoms = unmodified_source_members(pass, entity, name, live);
-            members.enums = edited_source_enumerations(pass, entity, name, live);
-            members.units = edited_source_member_units(pass, entity, name, live);
+            if !is_deleted_self_set(pass, entity, name, name) {
+                members.atoms = unmodified_source_members(pass, entity, name, live);
+                members.enums = edited_source_enumerations(pass, entity, name, live);
+                members.units = edited_source_member_units(pass, entity, name, live);
+            }
         }
     }
 }

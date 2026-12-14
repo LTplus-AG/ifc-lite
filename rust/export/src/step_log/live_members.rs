@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::base::{BaseSets, PSet, HAS_PROPERTIES_SLOT};
-use super::cow::attribute_edit;
+use super::cow::{attribute_edit, is_deleted_self_set};
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::overlay::Op;
@@ -120,7 +120,7 @@ pub(crate) fn refuse_unwritable_members(
         return Ok(());
     }
     for (set_name, entries) in unwritable {
-        if !regenerated.contains(&set_name) {
+        if !regenerated.contains(&set_name) || is_deleted_self_set(pass, entity, &set_name, &set_name) {
             continue;
         }
         for UnwritableMember { name, error } in entries {

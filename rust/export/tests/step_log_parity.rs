@@ -278,3 +278,53 @@ fn logs_both_writers_refuse_are_refused_with_the_shared_message() {
         assert!(err.to_string().contains(&case.error), "{}: {err}", case.name);
     }
 }
+
+/// #13362 code review round 21 finding 5: deleting a property set and recreating
+/// it under the same name keeps the source GlobalIds while blocking member,
+/// unit, enumeration, and unwritable-edit reuse from the deleted set.
+#[test]
+fn delete_and_recreate_property_set_blocks_deleted_member_unit_and_enum_reuse_13362() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);\n\
+#31=IFCPROPERTYENUMERATION('States',(IFCLABEL('NEW'),IFCLABEL('OLD')),$);\n\
+#32=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#31);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30,#32));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    let log = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1},
+                {"name":"Status","value":"NEW","type":5}
+            ]}
+        ]}"#,
+    )
+    .expect("log parses");
+    let (out, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+    assert!(out.contains("IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,("), "{out}");
+    assert!(out.contains("IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),"), "{out}");
+    assert!(out.contains("=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(42.),$);"), "{out}");
+    assert!(!out.contains("#20);"), "{out}");
+    assert!(out.contains("=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('NEW'),$);"), "{out}");
+    assert!(!out.contains("IFCPROPERTYENUMERATEDVALUE('Status'"), "{out}");
+    assert!(!out.contains("#30=") && !out.contains("#32="), "{out}");
+
+    let unwritable_deleted = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":30,"attributeName":"@2","newValue":{"typed":{"type":"IFC;BAD","value":1}}},
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1}
+            ]}
+        ]}"#,
+    )
+    .expect("unwritable log parses");
+    let (out2, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &unwritable_deleted)
+        .expect("deleted member unwritable edit must not refuse export");
+    assert!(out2.contains("=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(42.),$);"), "{out2}");
+    assert!(!out2.contains("#20);"), "{out2}");
+}

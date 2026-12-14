@@ -44,10 +44,11 @@
  * `NO_REVIEWS`, `NO_HEAD_COMMIT_TIME`, `REVIEWS_TRUNCATED`,
  * `EMPTY_REVIEW_AUTHORS`, `UNREADABLE_COMMIT_ID`, `UNREADABLE_REVIEW_ID`,
  * `NO_CHECK_RUNS`, `BAD_CONFIG`, `MISSING_ALIASES` -- raised in the
- * `pr-review-signal-*.mjs` modules, with more in the gate that calls them.
- * All but `UNREADABLE_DESCRIPTION` are thrown; `UNREADABLE_DESCRIPTION` is a
- * finding reason from `noVerdictReviews`. None of them is reachable by a code
- * path that prints OK.
+ * `pr-review-signal-*.mjs` modules. All but `UNREADABLE_DESCRIPTION` are
+ * thrown; `UNREADABLE_DESCRIPTION` is a finding reason from `noVerdictReviews`.
+ * None of them is reachable by a code path that prints OK. The gate that calls
+ * these modules and the `review-signal-*.mjs` modules split out of it raise
+ * some of the same reasons, plus others this list leaves out.
  *
  * THIS LIST IS PROSE AND IT HAD ALREADY DRIFTED before #3729 added to it
  * (`BAD_CONFIG`, `MISSING_ALIASES` and `NO_CHECK_RUNS` were all missing, and
@@ -58,7 +59,9 @@
  *     | grep -o "'[A-Z_]*'" | sort -u
  *
  * rather than trusting the sentence above. The tag sits on the constructor
- * line or the one after it; a tag placed further down would be missed.
+ * line or the one after it; a tag placed further down would be missed. The
+ * same grep over `scripts/check-pr-review-signal.mjs` and
+ * `scripts/lib/review-signal-*.mjs` lists every reason the gate side raises.
  */
 
 export { ReviewSignalError } from './pr-review-signal-error.mjs';

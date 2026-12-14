@@ -82,34 +82,36 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
-function throwMalformedRecord(text: string, stmt: StepEntityStatement): never {
-  const typeLabel = formatRecordTypeLabel(text, stmt.typeUpper, stmt.attrStart);
+function refuseSchedule(subject: string, detail: string): never {
   throw new Error(
-    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) has an unescaped apostrophe, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
+    `Cannot rewrite the schedule: ${subject} ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
   );
+}
+
+const UNESCAPED_APOSTROPHE = 'has an unescaped apostrophe';
+
+function recordSubject(text: string, idKey: string, typeUpper: string, attrStart: number): string {
+  return `record #${idKey} (${formatRecordTypeLabel(text, typeUpper, attrStart)})`;
+}
+
+function throwMalformedRecord(text: string, stmt: StepEntityStatement): never {
+  return refuseSchedule(recordSubject(text, stmt.idKey, stmt.typeUpper, stmt.attrStart), UNESCAPED_APOSTROPHE);
 }
 
 function throwMalformedUnmatched(text: string, start: number, end: number): never {
   let off = start;
   while (off < end && isStepSpaceCode(text.charCodeAt(off))) off++;
-  throw new Error(
-    `Cannot rewrite the schedule: malformed STEP statement at offset ${off} has an unescaped apostrophe, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
-  );
+  return refuseSchedule(`malformed STEP statement at offset ${off}`, UNESCAPED_APOSTROPHE);
 }
 
 function throwEarlyStop(text: string, stop: StepScanStop): never {
   const detail = stop.reason === 'unterminated-literal'
     ? 'has an unterminated string literal'
     : 'has an unclosed comment';
-  if (stop.idKey !== undefined) {
-    const typeLabel = formatRecordTypeLabel(text, stop.typeUpper ?? '', stop.attrStart ?? -1);
-    throw new Error(
-      `Cannot rewrite the schedule: record #${stop.idKey} (${typeLabel}) ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
-    );
-  }
-  throw new Error(
-    `Cannot rewrite the schedule: malformed STEP text at offset ${stop.offset} ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
-  );
+  const subject = stop.idKey !== undefined
+    ? recordSubject(text, stop.idKey, stop.typeUpper ?? '', stop.attrStart ?? -1)
+    : `malformed STEP text at offset ${stop.offset}`;
+  return refuseSchedule(subject, detail);
 }
 
 /**

@@ -120,7 +120,7 @@ describe('getRecentFiles', () => {
     }
   });
 
-  it('caps an oversized stored list at the write limit, after dropping corrupt rows', () => {
+  it('caps an oversized stored list at the write limit, after dropping corrupt rows (#13668)', () => {
     const rows = Array.from({ length: 50 }, (_, i) => ({ name: `${i}.ifc`, size: 1, timestamp: i }));
     (g.localStorage as MemoryStorageLike).setItem(KEY, JSON.stringify([{ name: 7 }, ...rows]));
     assert.deepStrictEqual(getRecentFiles(), rows.slice(0, 10));

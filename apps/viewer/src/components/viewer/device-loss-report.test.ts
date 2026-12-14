@@ -530,7 +530,7 @@ describe('subscribeViewportHealth wires every way the view can stop', () => {
     const h = makeSource();
     const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
     let recoveries = 0;
-    let finish!: () => void;
+    let finish = () => {};
     h.source.recoverDevice = () => {
       recoveries++;
       return new Promise((resolve) => { finish = () => resolve({ ok: true, omissions: [] }); });
@@ -560,8 +560,14 @@ describe('subscribeViewportHealth wires every way the view can stop', () => {
     const loss = { message: 'Device was destroyed.', reason: 'destroyed' };
     reportDeviceLost(loss);
     const h = makeSource();
+    let recoveries = 0;
+    h.source.recoverDevice = async () => {
+      recoveries++;
+      return { ok: true, omissions: [] };
+    };
     subscribeViewportHealth(h.source, undefined, undefined, undefined, () => true);
     h.listeners.deviceLost[0](loss);
+    assert.equal(recoveries, 0, 'the loss took the retire path');
     assert.equal(captures.length, 1);
   });
 

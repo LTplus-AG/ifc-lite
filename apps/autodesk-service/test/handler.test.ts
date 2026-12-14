@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
 import { harness, bootstrap, login, origin } from './handler-fixture.js';
+import { createAutodeskHandler } from '../src/handler.js';
 import { boundedResponse, apsUrl, signedUrl } from '../src/upstream.js';
 describe('Autodesk session gateway', () => {
   it('keeps tokens server-side and rotates the opaque session after PKCE login', async () => {
@@ -64,6 +65,25 @@ describe('Autodesk session gateway', () => {
       cookie: authorizations[0].headers.get('set-cookie')?.split(';')[0] ?? '',
     } }));
     expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
+  });
+  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange', async (action) => {
+    let releaseToken!: () => void; const tokenGate = new Promise<void>(resolve => { releaseToken = resolve; });
+    let tokenRequested!: () => void; const tokenStarted = new Promise<void>(resolve => { tokenRequested = resolve; });
+    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', fetch: async input => {
+      if (String(input).endsWith('/token')) { tokenRequested(); await tokenGate; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }); }
+      return Response.json({ sub: 'autodesk-user' });
+    } });
+    const session = await bootstrap(handler);
+    const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
+    const { state } = await authorize.json() as { state: string };
+    const pendingCookie = authorize.headers.get('set-cookie')!.split(';')[0];
+    const callback = handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie: pendingCookie } }));
+    await tokenStarted;
+    expect((await handler(new Request(`${origin}/api/autodesk/${action}`, { method: 'POST', headers: { cookie: pendingCookie, origin, 'x-ifclite-csrf': session.csrf } }))).status).toBe(200);
+    releaseToken();
+    const location = new URL((await callback).headers.get('location') ?? '');
+    expect(location.searchParams.get('connected')).toBeNull();
+    expect(location.searchParams.get('error')).toBe('signed-out');
   });
   it('rejects the callback after a cancelled server transaction', async () => {
     const h = harness(); const session = await bootstrap(h.handler);

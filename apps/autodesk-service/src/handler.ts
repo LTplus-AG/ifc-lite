@@ -86,7 +86,7 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         const response = json({ cancelled: true }); if (!session) response.headers.set('Set-Cookie', sessions.cookie()); return response;
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/signout') {
-        if (session) sessions.discard(session);
+        if (session) sessions.discard(session); else if (pending) sessions.cancelPending(pending);
         const response = json({ signedOut: true }); response.headers.set('Set-Cookie', sessions.cookie()); return response;
       }
       if (request.method === 'GET' && url.pathname === '/api/autodesk/callback') {

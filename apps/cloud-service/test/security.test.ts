@@ -85,6 +85,27 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
     } finally { await app.close(); }
   });
+  it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange', async (action) => {
+    let releaseToken!: () => void; const tokenGate = new Promise<void>(resolve => { releaseToken = resolve; });
+    let tokenRequested!: () => void; const tokenStarted = new Promise<void>(resolve => { tokenRequested = resolve; });
+    const app = createCloudHandler({ ...config, fetch: async input => {
+      if (String(input).endsWith('/oauth2/token')) { tokenRequested(); await tokenGate; return Response.json({ access_token: 'fixture-token', expires_in: 3600 }); }
+      return Response.json({ account_id: 'fixture-user' });
+    } });
+    try {
+      const discovery = await app.handle(new Request(`${origin}/api/cloud/dropbox/session`));
+      const { csrf } = await discovery.json() as { csrf: string };
+      const authorize = await app.handle(new Request(`${origin}/api/cloud/dropbox/authorize`, { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie') ?? '', Origin: origin, 'x-ifclite-csrf': csrf } }));
+      const { state } = await authorize.json() as { state: string };
+      const pendingCookie = authorize.headers.get('set-cookie')?.split(';')[0] ?? '';
+      const callback = app.handle(new Request(`${origin}/api/cloud/dropbox/callback?code=fixture&state=${state}`, { headers: { cookie: pendingCookie } }));
+      await tokenStarted;
+      expect((await app.handle(new Request(`${origin}/api/cloud/dropbox/${action}`, { method: 'POST', headers: { cookie: pendingCookie, Origin: origin, 'x-ifclite-csrf': csrf } }))).status).toBe(200);
+      releaseToken();
+      const location = new URL((await callback).headers.get('location') ?? '');
+      expect(location.searchParams.get('connected')).toBeNull();
+    } finally { await app.close(); }
+  });
   it('bounds sessions and makes cancellation invalidate an outstanding callback', async () => {
     const sessions = new CloudSessions({ ...config, maxSessions: 1 }); const session = sessions.create('dropbox');
     expect(() => sessions.create('msgraph')).toThrow('capacity');

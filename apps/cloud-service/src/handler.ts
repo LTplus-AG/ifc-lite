@@ -55,7 +55,7 @@ export function createCloudHandler(config: CloudConfig): { ready: Promise<void>;
         if (session) sessions.cancel(session); else if (pending) sessions.cancelPending(pending);
         return json({ ok: true }, 200, !session ? { 'Set-Cookie': sessions.cookie(vendor) } : undefined);
       }
-      if (action === 'signout') { if (session) sessions.discard(session); return json({ ok: true }, 200, { 'Set-Cookie': sessions.cookie(vendor) }); }
+      if (action === 'signout') { if (session) sessions.discard(session); else if (pending) sessions.cancelPending(pending); return json({ ok: true }, 200, { 'Set-Cookie': sessions.cookie(vendor) }); }
       if (!['request', 'prepare-download', 'download-status', 'cancel-download', 'download'].includes(action ?? '')) throw new CloudError(405, 'method-not-allowed', 'Method not allowed.');
       if (!session) throw new CloudError(401, 'signed-out', 'Sign in again.');
       if (!session.identity) throw new CloudError(401, 'signed-out', 'Sign in again.');

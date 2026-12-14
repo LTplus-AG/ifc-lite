@@ -26,6 +26,8 @@ export class CloudSessions {
   private readonly entries = new Map<string, CloudSession>();
   private readonly transactionKey = randomBytes(32);
   private readonly consumedTransactions = new Map<string, number>();
+  /** Pending sign-ins whose callback is exchanging the code, so cancel and sign-out can still stop them. */
+  private readonly exchanging = new Map<string, CloudSession>();
   private closed = false;
   private readonly operations: PrincipalSlots<string>;
   private readonly pending = new Set<Promise<void>>();
@@ -84,8 +86,8 @@ export class CloudSessions {
     if (!session?.active || session.vendor !== vendor) return undefined;
     session.lastSeen = this.now(); return session;
   }
-  private makeSession(vendor: Vendor, csrf = opaque()): CloudSession {
-    return { id: opaque(), csrf, vendor, active: true, generation: 0, expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), operations: new Set() };
+  private makeSession(vendor: Vendor): CloudSession {
+    return { id: opaque(), csrf: opaque(), vendor, active: true, generation: 0, expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), operations: new Set() };
   }
   create(vendor: Vendor): CloudSession {
     if (this.closed || this.entries.size >= (this.config.maxSessions ?? 1000)) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
@@ -134,12 +136,16 @@ export class CloudSessions {
     return { url: auth.url, state: auth.state };
   }
   async authorizeBootstrap(vendor: Vendor, csrf: string, previous?: CloudPendingAuthorization): Promise<{ url: string; state: string; transaction: CloudPendingAuthorization }> {
+    if (this.closed) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
     if (previous) this.cancelPending(previous);
     const app = this.config.apps[vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
     const auth = await this.authorizationRequest(vendor, app);
     return { url: auth.url, state: auth.state, transaction: { vendor, csrf, state: auth.state, verifier: auth.codeVerifier, expires: this.now() + 5 * 60_000 } };
   }
-  cancelPending(transaction: CloudPendingAuthorization): void { this.consumePending(transaction); }
+  cancelPending(transaction: CloudPendingAuthorization): void {
+    this.consumePending(transaction);
+    const exchanging = this.exchanging.get(transaction.state); if (exchanging) this.cancel(exchanging);
+  }
   private consumePending(transaction: CloudPendingAuthorization): boolean {
     for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);
     if (this.consumedTransactions.has(transaction.state)) return false;
@@ -203,8 +209,9 @@ export class CloudSessions {
   }
   async callbackPending(request: Request, transaction: CloudPendingAuthorization): Promise<CloudSession> {
     if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
-    const session = this.makeSession(transaction.vendor, transaction.csrf);
+    const session = this.makeSession(transaction.vendor);
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expires: transaction.expires };
-    return this.callback(request, session);
+    this.exchanging.set(transaction.state, session);
+    try { return await this.callback(request, session); } finally { this.exchanging.delete(transaction.state); }
   }
 }

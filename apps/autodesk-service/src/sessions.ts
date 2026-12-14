@@ -31,6 +31,8 @@ export class Sessions {
   private readonly sessions = new Map<string, Session>();
   private readonly transactionKey = randomBytes(32);
   private readonly consumedTransactions = new Map<string, number>();
+  /** Pending sign-ins whose callback is exchanging the code, so cancel and sign-out can still stop them. */
+  private readonly exchanging = new Map<string, Session>();
   readonly cookieName: string;
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
@@ -97,10 +99,10 @@ export class Sessions {
     if (session?.active) session.lastSeen = this.now();
     return session?.active ? session : undefined;
   }
-  private makeSession(csrf = randomBytes(32).toString('base64url')): Session {
+  private makeSession(): Session {
     let raw: string | undefined;
     return {
-      id: randomBytes(32).toString('base64url'), csrf,
+      id: randomBytes(32).toString('base64url'), csrf: randomBytes(32).toString('base64url'),
       expiresAt: this.now() + 8 * 3600_000, lastSeen: this.now(), active: true, signInGeneration: 0, operations: new Set(),
       tokens: new TokenManager({
         clientId: this.config.clientId, tokenEndpoint: `${APS}/authentication/v2/token`, fetch: this.fetcher,
@@ -153,11 +155,15 @@ export class Sessions {
     return { url: request.url, state: request.state };
   }
   async authorizeBootstrap(csrf: string, previous?: PendingAuthorization): Promise<{ url: string; state: string; transaction: PendingAuthorization }> {
+    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
     if (previous) this.cancelPending(previous);
     const request = await this.authorizationRequest();
     return { url: request.url, state: request.state, transaction: { csrf, state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 } };
   }
-  cancelPending(transaction: PendingAuthorization): void { this.consumePending(transaction); }
+  cancelPending(transaction: PendingAuthorization): void {
+    this.consumePending(transaction);
+    const exchanging = this.exchanging.get(transaction.state); if (exchanging) this.cancelSignIn(exchanging);
+  }
   private consumePending(transaction: PendingAuthorization): boolean {
     for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);
     if (this.consumedTransactions.has(transaction.state)) return false;
@@ -203,9 +209,10 @@ export class Sessions {
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
-    const session = this.makeSession(transaction.csrf);
+    const session = this.makeSession();
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expiresAt: transaction.expiresAt };
-    return this.callback(request, session);
+    this.exchanging.set(transaction.state, session);
+    try { return await this.callback(request, session); } finally { this.exchanging.delete(transaction.state); }
   }
   async identity(session: Session): Promise<SourceIdentity> {
     const response = await apsResponse(this.config.fetch ?? fetch, 'https://api.userprofile.autodesk.com/userinfo', await session.tokens.getValidAccessToken(), 'US');

@@ -154,6 +154,10 @@ test('readTarget: a re-run that starts while the gate is read is not green on th
   const rerunStarts = (r) => Object.assign(r, { status: 'in_progress', attempt: 2 });
   const api = fakeGitHub({ main: [SHA, OTHER], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00'), fakeRun(21, OTHER, 'push', 'main', 'success', '08:00')], onGateRead: (r) => r.sha === SHA && rerunStarts(r) });
   assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'in_progress' });
+  // A re-run that already finished by the re-read: only the attempt number tells.
+  const rerunDone = (r) => Object.assign(r, { attempt: 2 });
+  const done = fakeGitHub({ main: [SHA, OTHER], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00'), fakeRun(21, OTHER, 'push', 'main', 'success', '08:00')], onGateRead: (r) => r.sha === SHA && rerunDone(r) });
+  assert.deepEqual(readTarget({ REPO: 'o/r' }, done).tip, { sha: SHA, verdict: 'pending' });
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {

@@ -56,7 +56,7 @@ const transport = async (call) => {
 };
 const matcher = modelMatcher({ model: 'smoke', transport, budget: createRootBudget({ maxRequests: 2, maxOutputTokens: 4096 }) });
 const matched = await matcher.match({ name: 'Testbeton', ifcType: 'IfcWall' }, dataset, 1);
-if (requests !== 1 || JSON.stringify(matched) !== JSON.stringify([{ code: 'SMOKE.1', score: 0.9 }])) {
+if (requests !== 1 || matched.length !== 1 || matched[0].code !== 'SMOKE.1' || matched[0].score !== 0.9) {
   throw new Error(`modelMatcher gave ${JSON.stringify(matched)} after ${requests} request(s), expected SMOKE.1 at 0.9 after 1`);
 }
 console.log(`lca smoke: GWP ${gwp} for 2 m3 of a synthetic material; model match ${matched[0].code} at ${matched[0].score}`);

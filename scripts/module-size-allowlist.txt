@@ -89,7 +89,6 @@
   1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
-   558 packages/mutations/src/csv-connector.ts
    787 packages/parser/src/on-demand-extractors.ts
   1209 packages/provenance/src/merge-battery.ts
   1032 packages/provenance/src/merge-model.ts

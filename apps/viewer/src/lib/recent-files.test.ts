@@ -120,6 +120,12 @@ describe('getRecentFiles', () => {
     }
   });
 
+  it('caps an oversized stored list at the write limit, after dropping corrupt rows', () => {
+    const rows = Array.from({ length: 50 }, (_, i) => ({ name: `${i}.ifc`, size: 1, timestamp: i }));
+    (g.localStorage as MemoryStorageLike).setItem(KEY, JSON.stringify([{ name: 7 }, ...rows]));
+    assert.deepStrictEqual(getRecentFiles(), rows.slice(0, 10));
+  });
+
   it('returns an empty list for unparseable JSON', () => {
     (g.localStorage as MemoryStorageLike).setItem(KEY, '{not json');
     assert.deepStrictEqual(getRecentFiles(), []);

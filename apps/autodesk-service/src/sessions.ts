@@ -126,7 +126,7 @@ export class Sessions {
       }),
     };
   }
-  create(): Session {
+  private create(): Session {
     this.assertOpen();
     this.prune();
     if (this.sessions.size + this.reservedForExchanges >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');

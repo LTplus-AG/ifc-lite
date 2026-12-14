@@ -79,6 +79,16 @@ describe('Autodesk session gateway', () => {
     expect(h.counts.userinfo).toBe(0);
     expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
   });
+  it('creates no session when cancel lands during the identity lookup (#13665)', async () => {
+    const h = gatedHarness({ maxSessions: 1 }, { gate: 'identity' });
+    try {
+      const signIn = await h.pendingSignIn(); const callback = h.handler(signIn.callback()); await h.exchanges(1);
+      expect((await h.handler(new Request(`${origin}/api/autodesk/cancel-signin`, { method: 'POST', headers: { cookie: signIn.cookie, origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
+      h.release();
+      expect(redirect(await callback)).toMatchObject({ connected: null, error: 'signed-out', session: false });
+      expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
+    } finally { h.release(); }
+  });
   it('exchanges a pending sign-in once when its callback arrives twice (#13665)', async () => {
     const h = gatedHarness(); const signIn = await h.pendingSignIn();
     const first = h.handler(signIn.callback()); await h.exchanges(1);

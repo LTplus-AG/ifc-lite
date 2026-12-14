@@ -10,21 +10,23 @@ import { OPERATIONS_PER_ACCOUNT, validateConfig, validTenant, type CloudConfig }
 const origin = 'https://viewer.example';
 const config: CloudConfig = { origin, apps: { dropbox: { clientId: 'dropbox-app', clientSecret: 'private-secret' }, msgraph: { clientId: 'microsoft-app', clientSecret: 'private-secret' } } };
 /** A Dropbox handler whose token exchanges wait until the test calls `release()` or the exchange is aborted. */
-function gatedCloud(extra: Partial<CloudConfig> = {}, { ignoreAbort = false } = {}) {
+function gatedCloud(extra: Partial<CloudConfig> = {}, { ignoreAbort = false, gate: gated = 'token' as 'token' | 'identity' } = {}) {
   // `release()` lets held and later exchanges through; `hold()` makes exchanges started after it wait again.
   let open!: () => void; let gate!: Promise<void>;
   const hold = () => { gate = new Promise<void>(resolve => { open = resolve; }); }; hold();
   const release = () => open();
   const counts = { token: 0, identity: 0 }; const signals: (AbortSignal | undefined)[] = []; const waiters: { n: number; resolve: () => void }[] = [];
   const app = createCloudHandler({ ...config, ...extra, fetch: async (input, init) => {
-    if (!String(input).endsWith('/oauth2/token')) { counts.identity++; return Response.json({ account_id: 'fixture-user' }); }
-    counts.token++; signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
-    await new Promise<void>((resolve, reject) => { void gate.then(resolve); if (!ignoreAbort) init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
-    return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
+    const call = String(input).endsWith('/oauth2/token') ? 'token' : 'identity'; counts[call]++;
+    if (call === gated) {
+      signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts[call] >= waiter.n) waiter.resolve();
+      await new Promise<void>((resolve, reject) => { void gate.then(resolve); if (!ignoreAbort) init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
+    }
+    return call === 'token' ? Response.json({ access_token: 'fixture-token', expires_in: 3600 }) : Response.json({ account_id: 'fixture-user' });
   } });
   const handle = (path: string, init?: RequestInit) => app.handle(new Request(`${origin}/api/cloud/dropbox/${path}`, init));
-  /** Resolves once `n` token exchanges have started. */
-  const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
+  /** Resolves once `n` gated calls have started. */
+  const exchanges = (n: number) => new Promise<void>(resolve => { if (counts[gated] >= n) resolve(); else waiters.push({ n, resolve }); });
   /** Discovers an anonymous session and posts authorize, returning the raw authorize response. */
   /** Reads the CSRF token for `cookie` (a fresh anonymous one when omitted) and posts authorize with it. */
   const authorize = async (cookie?: string) => {
@@ -136,6 +138,16 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect((await h.handle('authorize', { method: 'POST', headers: { cookie: ended.cookie ?? '', Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
       // The account was never loaded, and no session holds the one slot: a fresh sign-in still fits.
       expect(h.counts.identity).toBe(0);
+      expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
+    } finally { h.release(); await h.app.close(); }
+  });
+  it('creates no session when cancel lands during the identity lookup (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 1 }, { gate: 'identity', ignoreAbort: true });
+    try {
+      const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
+      expect((await h.handle('cancel-signin', { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
+      h.release();
+      expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }
   });

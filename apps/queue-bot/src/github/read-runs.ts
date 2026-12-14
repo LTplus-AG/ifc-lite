@@ -136,25 +136,52 @@ export async function readRuns(
   return out.map((o) => o.run);
 }
 
-/** Job pages read per run (100 jobs each); ifc-lite's largest workflow has about 60 jobs. */
-export const MAX_JOB_PAGES = 5;
+/**
+ * Jobs per page. GitHub answered 502 on every try for an 88-job attempt at `per_page=100`,
+ * while 30 per page read it; 30 is also GitHub's own default.
+ */
+const JOB_PAGE_SIZE = 30;
+/**
+ * Job pages read per run: 510 jobs at most (509 when GitHub leaves out `total_count`, since a
+ * full last page then needs an empty page after it). Each run on a batch tip pays its own
+ * pages; queue refs start one run today (Test, about 90 jobs: 3 pages), so at `parallel: 4`
+ * the job reads cost 12 requests a tick, and at most 68.
+ */
+export const MAX_JOB_PAGES = 17;
 
 /**
  * Every job of the run attempt the listing reported, or null when the list could not be read
  * in full: a required job (or its red duplicate) past the pages read would
- * otherwise be missing or hidden behind a green one.
+ * otherwise be missing or hidden behind a green one. `total_count`, when GitHub sends it,
+ * decides completeness; only without it does a short page end the list.
  */
 async function readJobs(client: GitHubClient, api: string, runId: number, attempt: number): Promise<RawJob[] | null> {
   const jobs: RawJob[] = [];
+  const ids = new Set<number>();
+  let firstTotal: number | undefined;
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
     // The attempt's own endpoint, not `filter: latest`: a rerun starting between two
     // page reads would otherwise mix two attempts' jobs in one list.
     const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/attempts/${attempt}/jobs`, {
-      query: { per_page: 100, page },
+      query: { per_page: JOB_PAGE_SIZE, page },
     });
-    jobs.push(...res.data.jobs);
+    // A job seen on an earlier page is not counted twice: if the list reordered between page
+    // reads, the job it displaced is missing and the count falls short of total_count.
+    for (const job of res.data.jobs) {
+      if (job.id !== undefined) {
+        if (ids.has(job.id)) continue;
+        ids.add(job.id);
+      }
+      jobs.push(job);
+    }
     const total = res.data.total_count;
-    if (res.data.jobs.length < 100 || (total !== undefined && jobs.length >= total)) return jobs;
+    // A job added or dropped between page reads shifts every later page: the pages no longer line up.
+    if (page === 1) firstTotal = total;
+    else if (total !== firstTotal) return null;
+    const short = res.data.jobs.length < JOB_PAGE_SIZE;
+    if (total === undefined ? short : jobs.length >= total) return jobs;
+    // A short page while jobs remain, or more jobs than the pages can hold: reading on cannot complete it.
+    if (short || (total !== undefined && total > JOB_PAGE_SIZE * MAX_JOB_PAGES)) return null;
   }
   return null;
 }

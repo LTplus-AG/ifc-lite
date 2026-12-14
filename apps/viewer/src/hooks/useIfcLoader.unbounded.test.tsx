@@ -12,6 +12,7 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { streamingCoordinates, streamingFrame } from './ingest/unboundedIfcLoad.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
 for (const gate of ['WebGPU', 'OPFS']) {
@@ -66,3 +67,19 @@ for (const gate of ['WebGPU', 'OPFS']) {
     }
   });
 }
+
+it('restores the IFC offset once when full bounds replace the streaming preview (#13165)', () => {
+  const local = streamingFrame([1000, 2000, 3000], false);
+  const unshifted = streamingCoordinates([1, 2, 3], [4, 5, 6], local);
+  assert.deepEqual(unshifted.originalBounds, unshifted.shiftedBounds);
+
+  const preview = streamingCoordinates([1, 2, 3], [4, 5, 6], streamingFrame([1000, 2000, 3000], true));
+  assert.deepEqual(preview.originalBounds.min, { x: 1001, y: 3002, z: -1997 });
+  const indexed = streamingCoordinates([-10, -20, -30], [40, 50, 60], preview);
+  assert.deepEqual(indexed.shiftedBounds.min, { x: -10, y: -20, z: -30 });
+  assert.deepEqual(indexed.originalBounds, {
+    min: { x: 990, y: 2980, z: -2030 },
+    max: { x: 1040, y: 3050, z: -1940 },
+  });
+  assert.deepEqual(indexed.wasmRtcOffset, preview.wasmRtcOffset);
+});

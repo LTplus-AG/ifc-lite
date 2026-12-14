@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { getGlobalRenderer } from '../../lib/renderer-ref.js';
 import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
@@ -23,16 +24,24 @@ type Point = readonly [number, number, number];
 
 function xyz([x, y, z]: Point) { return { x, y, z }; }
 
-// Tile bounds already include the WASM RTC shift, in viewer Y-up metres.
-export function streamingCoordinates(min: Point, max: Point, rtcZup: Point, needsShift: boolean): CoordinateInfo {
-  const [x, y, z] = rtcZup;
-  const restore = (p: Point) => needsShift ? { x: p[0] + x, y: p[1] + z, z: p[2] - y } : xyz(p);
+type StreamingFrame = Omit<CoordinateInfo, 'shiftedBounds' | 'originalBounds'>;
+
+export function streamingFrame(rtcZup: Point, needsShift: boolean): StreamingFrame {
   return {
-    shiftedBounds: { min: xyz(min), max: xyz(max) },
-    originalBounds: { min: restore(min), max: restore(max) },
     hasLargeCoordinates: false,
     originShift: { x: 0, y: 0, z: 0 },
     ...(needsShift ? { wasmRtcOffset: xyz(rtcZup) } : {}),
+  };
+}
+
+// Preview and full-index bounds are already in the same Y-up render frame.
+export function streamingCoordinates(min: Point, max: Point, frame: StreamingFrame): CoordinateInfo {
+  const offset = totalYupOffset(frame);
+  const restore = (p: Point) => ({ x: p[0] + offset.x, y: p[1] + offset.y, z: p[2] + offset.z });
+  return {
+    ...frame,
+    shiftedBounds: { min: xyz(min), max: xyz(max) },
+    originalBounds: { min: restore(min), max: restore(max) },
   };
 }
 
@@ -69,7 +78,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
         if (!isCurrent() || !owns()) return dispose();
         const state = useViewerStore.getState();
-        const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, rtcZup, needsShift);
+        const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, streamingFrame(rtcZup, needsShift));
         const geometryResult: GeometryResult = {
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: renderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
@@ -95,9 +104,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
         const state = useViewerStore.getState();
         const current = state.models.get(modelId);
         if (current?.geometryResult) {
-          const { wasmRtcOffset: shift } = current.geometryResult.coordinateInfo;
-          const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup,
-            shift ? [shift.x, shift.y, shift.z] : [0, 0, 0], !!shift);
+          const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, current.geometryResult.coordinateInfo);
           const geometryResult = { ...current.geometryResult, coordinateInfo };
           state.setGeometryResult(geometryResult);
           state.updateCoordinateInfo(coordinateInfo);

@@ -40,10 +40,11 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
  * overlay is applied (created records, edited source records and tombstones).
  * The immutable source inverse is cached per model; authored and edited
  * creations are read by indexed reference candidate on demand.
- * Build one lookup per synchronous planning request.
+ * Build one lookup per synchronous planning request. A null view reads the source inverse only.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): (id: number) => readonly number[] {
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView | null): (id: number) => readonly number[] {
   const baseline = sourceInverse(store);
+  if (!view) return (id) => baseline.get(id) ?? [];
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;

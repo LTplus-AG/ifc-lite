@@ -31,8 +31,6 @@ import type {
   NewEntity,
 } from './types.js';
 
-export { OVERLAY_BYTE_OFFSET };
-
 /** Quantity kinds accepted by {@link StoreEditor.addQuantitySet}. */
 export type QuantityKind = 'LENGTH' | 'AREA' | 'VOLUME' | 'COUNT' | 'WEIGHT' | 'TIME';
 

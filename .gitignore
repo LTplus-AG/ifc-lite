@@ -240,3 +240,6 @@ rust/wasm-bindings/retained-test/
 
 # MCP Registry server.json and .mcpb bundle built by packages/mcp/release/build.mjs
 packages/mcp/release-out/
+
+# Ref src extracted by packages/lca/scripts/sample-names-baseline.mjs
+packages/lca/.baseline-src-*/

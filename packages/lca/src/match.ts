@@ -15,7 +15,7 @@ import { cleanMaterialName } from './clean.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS } from './synonyms.js';
+import { ABBREVIATIONS, BINDERS, UNIT_KEYS } from './synonyms.js';
 import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -114,6 +114,28 @@ function conflicts(e: Indexed, groups: readonly string[]): boolean {
 function holdsSame(keys: Iterable<string>, key: string): boolean {
   for (const k of keys) if (sameValue(key, k)) return true;
   return false;
+}
+
+/** A binder word, or a compound it heads or starts (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
+const BINDER = new RegExp(`^(?:\\p{L}*(?:${BINDERS.join('|')})(?:s|es|e|n)?|(?:${BINDERS.join('|')})bett)$`, 'u');
+
+/**
+ * Whether the name leaves its best entry undecided. A masonry unit (KBOB
+ * group 02) beside a binder may mean the mortar (`Kalksandstein Klebemörtel`,
+ * `Sandlime blocks thin bed mortar`). A unit key decides only when the rest
+ * of the name names no other material (not `Sand lime brick Steinwolle`, nor
+ * `Sandlime blocks Platte`).
+ */
+function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
+  const words = tokens(name);
+  if (e.material.code.startsWith('02.') && words.some((t) => BINDER.test(t))) return true;
+  const units = expandSynonyms(name).concepts.filter((c) => UNIT_KEYS.has(c.words.join(' ')));
+  if (units.length === 0) return false;
+  // The words neither the unit key nor the entry names (`kalk` is part of Kalksandstein).
+  const unitWords = new Set(units.flatMap((c) => c.words));
+  const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)));
+  const [other] = lexicalMatch({ name: rest.join(' ') }, dataset, 1);
+  return other !== undefined && other.score >= minScore && other.code !== e.material.code;
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -264,8 +286,9 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * it clears `minScore`. A name whose negation may have swallowed an affirmed
  * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
  * the matcher, and so is one whose best candidate conflicts with its numbers
- * (`EPS 100` for `EPS 200`) or lacks a word the name affirms: unresolved beats
- * a wrong factor. Results keep first-seen name order.
+ * (`EPS 100` for `EPS 200`), lacks a word the name affirms, or is left
+ * {@link undecided} (a masonry unit beside a binder): unresolved beats a
+ * wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(
   shares: readonly MaterialQuantity[],
@@ -322,7 +345,8 @@ export async function matchMaterials(
     if (
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
-      !lacksAffirmed(top, nameAffirms(m.materialName))
+      !lacksAffirmed(top, nameAffirms(m.materialName)) &&
+      !undecided(cleanMaterialName(m.materialName), top, dataset, minScore)
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

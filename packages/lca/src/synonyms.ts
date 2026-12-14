@@ -17,6 +17,23 @@ const GLASS = ['Isolierverglasung'];
 const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
+// Sand-lime and calcium silicate masonry units are Kalksandstein (`stone_sand-lime`).
+// (`<stem> masonry` needs no key: main's `masonry` key already gives Kalksandstein.)
+const SAND_LIME_UNITS = Object.fromEntries(
+  ['sand lime', 'sandlime', 'calcium silicate']
+    .flatMap((k) => [...['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'stone', 'stones'].map((use) => `${k} ${use}`), `stone ${k}`])
+    .map((key) => [key, ['Kalksandstein']]),
+);
+/**
+ * Keys that name a masonry unit, which a name also naming what the units are
+ * laid or finished with leaves undecided: `Sandlime blocks thin bed mortar`,
+ * `Kalksandstein Klebemörtel`.
+ */
+export const UNIT_KEYS = new Set(Object.keys(SAND_LIME_UNITS));
+/** Folded binder words, alone or in a compound (`klebemoertel`, `moertelbett`). */
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'moertel', 'putz', 'kleber', 'leim', 'mortier', 'enduit', 'colle', 'crepi'];
+// MDF is wood: beside a wood word it is still MDF, not Brettschichtholz (`wood_mdf_plate`).
+const WOOD_MDF = Object.fromEntries(['wood', 'bois', 'holz'].flatMap((w) => [`${w} mdf`, `mdf ${w}`]).map((key) => [key, ['Mitteldichte Faserplatte']]));
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -37,6 +54,8 @@ export const FAMILY: Readonly<Record<string, string>> = {
   verre: 'glas',
   concrete: 'beton',
 };
+/** The family a phrase key swallows (`holz` in `wood mdf`): a name that also negates it is unclear (`Wood MDF ohne Holz`). */
+export const PHRASE_FAMILY: Readonly<Record<string, string>> = Object.fromEntries(Object.keys(WOOD_MDF).map((key) => [key, 'holz']));
 
 /**
  * Where a key may match. By default it starts a word, so `roofing` is no part
@@ -44,9 +63,11 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * WHOLE_WORD keys also end it: they occur at the start of unrelated
  * compounds (`holz` in `Holzfenster`, `ortbeton` in `Ortbetonbohrpfahl`).
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
- * `Stahlbetonbewehrung`).
+ * `Stahlbetonbewehrung`). The sand-lime and wood MDF phrase
+ * keys are whole words too, so `sand lime block` is no part of `Sand lime
+ * blockboard`.
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...UNIT_KEYS, ...Object.keys(WOOD_MDF)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -121,6 +142,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   'thermal barriers': INSULATION,
   masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
   brick: ['Backstein'],
+  ...SAND_LIME_UNITS,
   'concrete block': ['Zementstein'],
   plasterboard: ['Gipskartonplatte'],
   plywood: ['Sperrholz', 'Furniersperrholz'],
@@ -139,6 +161,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // French
   acier: ['Stahlprofil'],
   bois: TIMBER,
+  ...WOOD_MDF,
   verre: GLASS,
   // German generic to KBOB specific
   beton: ['Hochbaubeton'],

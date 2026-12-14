@@ -1,0 +1,69 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Stem x modifier names around #13669 and #13691, in en/de/fr and both orders.
+ * fixtures/sample-names-main.json holds what main's `matchMaterials` assigns
+ * each name on fixtures/synthetic-matcher.json (`null`: unassigned), and
+ * {@link allowedChange} how this branch may move a name. A later change that
+ * moves a name rebuilds the baseline with scripts/sample-names-baseline.mjs
+ * and replaces allowedChange with its own rule.
+ */
+
+import type { LcaDataset, matchMaterials } from '../src/index.js';
+
+const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
+const MODIFIERS = [
+  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar', 'blocks mortar bed', 'brick render', 'blocks adhesive', 'brick plaster', 'brick Mörtel', 'brick mortier', 'stone mortar', 'brick wall', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade', 'masonrywork', 'MDF board', 'MDFplatte', 'MDF ohne Holz', 'Holzfenster',
+  'Platte', 'Fassade', 'Kalk', 'Stein', 'Mauerwerk', 'Mauerstein', 'Stahl', 'Beton', 'Holz', 'Glas', 'Sand', 'Kies', 'Mörtel', 'Putz', 'Fliesen', 'Bodenbelag', 'Pflaster', 'Dach', 'Wand', 'Arbeitsplatte', 'Gipskarton', 'Dämmung', 'Splitt', 'Schotter', 'Fenster', 'Tür', 'Rahmen', 'Spanplatte', 'Faserplatte', 'ohne Mörtel',
+  'revêtement', 'dalle', 'dalles', 'carrelage', 'pavé', 'mur', 'toiture', 'façade ventilée', 'mortier', 'enduit', 'sable', 'gravier', 'acier', 'verre', 'bois', 'béton', 'brique', 'maçonnerie', 'plan de travail', 'panneau', 'plaque', 'composite bois', 'composite de bois', 'fenêtre', 'porte', 'cadre',
+];
+
+/** Astra's round-5 sweep on #13679: 183 en/de/fr modifiers, with units, binders and wood MDF phrases in between. */
+const ASTRA_MODIFIERS = [
+  ...'white grey black natural light coarse fine red façade facade fibre fiber veneer panel plate wall floor roof sheet cladding insulation frame door beam sill tile board mortar mortars render renders adhesive adhesives plaster plasters bedding glue paint cement limestone concrete sand stone brick brickwork bricks block blocks blockwork masonry blockboard masonrywork plasterboard grout filler mesh reinforcement jointing timber wood steel aluminium glass wool bricklayer mortarboard plywood MDF MDFboard stoneware dust lime coating'.split(' '),
+  ...'weiß grau weiss grün fein grob Wand Dach Fassade Platte Boden Holz Stahl Beton Kalk Gips Gewebe Mörtel Moertel Putz Putze Kleber Klebemörtel Fliesenkleber Zementmörtel Dämmung Stein Steine Mauerwerk Sand Kies Steinwolle Dämmplatte Holzfenster Gipsplatte Faserplatte MDFplatte Spanplatte Fliesen Belag Fenster Tür Rahmen Schalung Glas Anstrich Faser Leim Gipsputz'.split(' '),
+  ...'blanc gris rouge fin épais panneau plaque revêtement mur façade toiture dalle plancher porte fenêtre enduit enduits mortier mortiers colle colles ciment fibre bois béton sable verre pierre acier brique briques isolation résine chaux peinture carrelage plâtre maçonnerie bloc blocs contreplaqué placage isolant crépi joint'.split(' '),
+  ...'without_wood without_timber ohne_Holz sans_bois without_MDF without_mortar ohne_Mörtel sans_mortier without_sand MDF_Holz MDF_bois MDF_wood insulation_board fire_board wall_panel roofing_felt adhesive_mortar with_mortar'.split(' '),
+].map((m) => m.replace('_', ' '));
+const ASTRA_EXTRA = ['Sandlime blocks mortar white', 'Sandlime blocks mortar façade', 'Sandlime blocks mortar fibre', 'sand lime render white', 'Kalksandstein Putz Fassade', 'calcium silicate plaster fibre'];
+const ASTRA_BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'Mörtel', 'Putz', 'Kleber', 'mortier', 'enduit', 'colle'];
+const ASTRA_WORDS = ['white', 'façade', 'fibre', 'Wand', 'Platte', 'mur', 'revêtement', 'panneau', 'Fassade', 'concrete', 'Holz', 'steel'];
+
+function astraNames(): string[] {
+  const mods = [...new Set(ASTRA_MODIFIERS)];
+  const out = [...ASTRA_EXTRA, ...STEMS.flatMap((s) => mods.map((m) => `${s} ${m}`)), ...STEMS.flatMap((s) => mods.map((m) => `${m} ${s}`))];
+  for (const s of STEMS.slice(2, 5)) {
+    for (const unit of ['brick', 'blocks', 'masonry', 'stone']) {
+      for (const m of mods) out.push(`${s} ${unit} ${m}`, `${s} ${m} ${unit}`, `${m} ${s} ${unit}`);
+      for (const binder of ASTRA_BINDERS) for (const word of ASTRA_WORDS) out.push(`${s} ${unit} ${binder} ${word}`);
+    }
+  }
+  for (const w of ['wood', 'Holz', 'bois']) for (const phrase of [`${w} MDF`, `MDF ${w}`]) for (const m of mods) out.push(`${phrase} ${m}`, `${m} ${phrase}`);
+  return out;
+}
+
+export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`]))])];
+
+/** What `match` (this branch's `matchMaterials`, or a ref's in the baseline script) assigns each name. */
+export async function assignedAll(match: typeof matchMaterials, dataset: LcaDataset, names: readonly string[]): Promise<Map<string, string | null>> {
+  const { assignments } = await match(names.map((materialName, elementId) => ({ elementId, materialName, quantities: { kg: 1 } })), dataset);
+  return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
+}
+
+const UNIT = /\b(?:(?:sand ?lime|calcium silicate) (?:brick|bricks|brickwork|block|blocks|blockwork|stone|stones)|stone (?:sand ?lime|calcium silicate))\b/i;
+const WOOD_MDF = /\b(?:(?:wood|holz|bois) mdf|mdf (?:wood|holz|bois))\b/i;
+const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|m(?:ö|oe)rtel|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
+
+/**
+ * Whether a name may assign `now` where main assigned `main`: a sand-lime unit
+ * gets Kalksandstein or nothing, a masonry unit beside a binder nothing, and
+ * MDF beside a wood word MDF or nothing. Nothing else moves.
+ */
+export function allowedChange(name: string, main: string | null, now: string | null): boolean {
+  if (main?.startsWith('02.') && BINDER.test(name) && now === null) return true;
+  if (UNIT.test(name)) return now === '02.002' || now === null;
+  if (WOOD_MDF.test(name)) return now === '07.012' || now === null;
+  return false;
+}

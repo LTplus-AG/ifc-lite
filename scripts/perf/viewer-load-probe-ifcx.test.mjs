@@ -237,10 +237,11 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
 });
 
 test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_CDP_URL is set (#13035)', async () => {
-  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'ifcx-cdp-sample-'));
+  // Canonical: the upload sends realpaths, and TMPDIR may be a symlink (macOS /var -> /private/var).
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ifcx-cdp-sample-')));
   const dist = join(dir, 'dist');
   const outDir = join(dir, 'out');
   const fixturePath = join(dir, 'model.ifcx');
@@ -256,11 +257,11 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
   process.env.IFC_GPU_CHROME_ARGS = '--enable-unsafe-webgpu --disable-gpu-vsync';
   delete process.env.WSL_DISTRO_NAME;
 
-  const events = { cdpUrls: [], launchedPersistent: false, uploads: [], contextClosed: false, browserClosed: false, detached: false };
+  const events = { cdpUrls: [], launchedPersistent: false, uploads: [], released: [], waited: [], contextClosed: false, browserClosed: false, detached: false };
   const fakePage = {
     on: () => {},
     goto: async () => {},
-    locator: () => ({ waitFor: async () => {} }),
+    locator: (selector) => ({ waitFor: async (opts) => { events.waited.push([selector, opts?.state]); } }),
     waitForFunction: async (fn) => {
       if (fn.name === 'interactiveProbeIfcx') {
         return {
@@ -295,6 +296,7 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
     send: async (method, params) => {
       if (method === 'Runtime.evaluate') return { result: { objectId: 'input-obj-1' } };
       if (method === 'DOM.setFileInputFiles') events.uploads.push(params);
+      if (method === 'Runtime.releaseObject') events.released.push(params.objectId);
       return {};
     },
     detach: async () => { events.detached = true; },
@@ -338,13 +340,17 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
     assert.equal(events.launchedPersistent, false);
     assert.deepEqual(events.cdpUrls, ['http://127.0.0.1:19876']);
     assert.deepEqual(events.uploads, [{ files: [fixturePath], objectId: 'input-obj-1' }]);
+    assert.deepEqual(events.released, ['input-obj-1'], 'the input handle is released after the upload');
+    assert.ok(events.waited.some(([selector, state]) => selector === '#file-input-open' && state === 'attached'), 'the upload waits for the input like Playwright does');
     assert.equal(events.detached, true);
     assert.equal(events.contextClosed, true);
     assert.equal(events.browserClosed, true);
     assert.equal(sample.lanes['browser-cold'].ok, true);
     assert.equal(sample.meta.cdpUrl, 'http://127.0.0.1:19876');
     assert.deepEqual(sample.meta.chromeArgs, ['--enable-unsafe-webgpu', '--disable-gpu-vsync']);
-    assert.equal(sample.meta.browserOutside, null);
+    // Unknown, never a measured 0: the attached Chrome runs outside this job.
+    assert.equal(sample.meta.browserOutside.cpuMs, null);
+    assert.equal(sample.meta.browserOutside.pressureUs, null);
     assert.equal(sample.meta.vramMiB, null);
   } finally {
     if (prevCdp === undefined) delete process.env.IFC_GPU_CDP_URL; else process.env.IFC_GPU_CDP_URL = prevCdp;
@@ -354,18 +360,20 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
   }
 });
 
-test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY (#13035)', async () => {
+test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the memory pass, and refuses the boot lane (#13035)', async () => {
   const { spawn, spawnSync } = await import('node:child_process');
   const { createServer } = await import('node:http');
-  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const scoreboard = fileURLToPath(new URL('./load-scoreboard.mjs', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'ifcx-cdp-cli-'));
   const dist = join(dir, 'dist');
   const dummyIfcx = join(dir, 'dummy.ifcx');
   const planPath = join(dir, 'plan.json');
+  const bootPlanPath = join(dir, 'boot-plan.json');
   mkdirSync(dist);
   writeFileSync(join(dist, 'index.html'), '<html></html>');
   writeFileSync(dummyIfcx, '{}');
@@ -376,7 +384,14 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY (#13035)', as
     seed: 1,
     fixtures: [{ name: 'dummy', path: dummyIfcx, set: 'tuning' }],
   }));
-  const srv = createServer((_req, res) => { res.writeHead(404).end(); });
+  writeFileSync(bootPlanPath, JSON.stringify({
+    name: 'boot-cdp-test', lanes: ['boot'], rounds: 1, seed: 1,
+    sides: { base: { label: 'A', dist }, branch: { label: 'B', dist } },
+    fixtures: [{ name: 'dummy', path: dummyIfcx }],
+  }));
+  // A CDP endpoint that refuses: each sample's connectOverCDP fails fast, so a contact is counted and the sample fails.
+  let cdpRequests = 0;
+  const srv = createServer((_req, res) => { cdpRequests++; res.writeHead(404, { Connection: 'close' }).end(); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const cdpUrl = `http://127.0.0.1:${srv.address().port}`;
   const runAsync = (args, env) => new Promise((resolveRun, rejectRun) => {
@@ -400,7 +415,16 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY (#13035)', as
       '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
     assert.doesNotMatch(withCdp.stderr, /set DISPLAY to a private Xvfb/);
     assert.equal(withCdp.status, 0);
+    assert.ok(cdpRequests > 0, 'each sample tried the CDP endpoint');
+    const traces = readdirSync(join(dir, 'out-with-cdp', 'traces'));
+    assert.ok(traces.some((f) => f.endsWith('.console.log')), 'the timed samples ran');
+    assert.deepEqual(traces.filter((f) => f.includes('-mem')), [], 'no Linux PSS memory pass over CDP');
+
+    const boot = await runAsync([scoreboard, 'run', '--plan', bootPlanPath, '--out', join(dir, 'out-boot')], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
+    assert.equal(boot.status, 1);
+    assert.match(boot.stderr, /boot lane launches a local Chrome/);
   } finally {
+    srv.closeAllConnections?.();
     await new Promise((r) => srv.close(r));
     rmSync(dir, { recursive: true, force: true });
   }
@@ -425,9 +449,18 @@ test('ifcx-commit-cost requires private Xvfb DISPLAY or IFC_GPU_CDP_URL on Linux
     assert.equal(r1.status, 1);
     assert.match(r1.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
 
-    const r2 = spawnSync(process.execPath, [script, '--dist', dist], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: ':0' } });
-    assert.equal(r2.status, 1);
-    assert.match(r2.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
+    for (const display of [':0', ':1']) {
+      const r = spawnSync(process.execPath, [script, '--dist', dist], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/, `the desktop display ${display} is refused`);
+    }
+
+    // With a CDP endpoint the guard passes; an unknown fixture then stops the run before any browser or server starts.
+    const cdp = spawnSync(process.execPath, [script, '--dist', dist, '--fixtures', 'not-a-fixture'],
+      { encoding: 'utf8', env: { ...envNoDisplay, IFC_GPU_CDP_URL: 'http://127.0.0.1:9' } });
+    assert.equal(cdp.status, 1);
+    assert.doesNotMatch(cdp.stderr, /private Xvfb DISPLAY/);
+    assert.match(cdp.stderr, /not-a-fixture is not in ifcx-load-plan\.json/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

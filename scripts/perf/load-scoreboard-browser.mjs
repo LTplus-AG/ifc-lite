@@ -49,8 +49,14 @@ export const NVIDIA_ICD = '/usr/share/vulkan/icd.d/nvidia_icd.json';
 /** Translate a local file path to the path Windows Chrome reads over CDP on WSL. */
 export function toCdpHostPath(filePath) {
   const real = existsSync(filePath) ? realpathSync(filePath) : resolve(filePath);
-  return process.env.WSL_DISTRO_NAME ? execFileSync('wslpath', ['-w', real], { encoding: 'utf8' }).trim() : real;
+  return process.env.WSL_DISTRO_NAME ? execFileSync('wslpath', ['-w', real], { encoding: 'utf8', timeout: 5000 }).trim() : real;
 }
+
+/** The flags of the Chrome a CDP sample attaches to, as the launcher exported them. */
+export const cdpChromeArgs = () => (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
+
+/** Over CDP Chrome runs outside this job, so its CPU and stall are unknown: never a measured 0 (settleHostLoad). */
+export const CDP_BROWSER_OUTSIDE = Object.freeze({ cpuMs: null, pressureUs: null, reason: 'browser attached over IFC_GPU_CDP_URL runs outside this host job; its CPU is not measured' });
 
 /** Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. */
 export async function wrapPageForCdpUpload(context, page, toHostPath = toCdpHostPath) {
@@ -61,9 +67,13 @@ export async function wrapPageForCdpUpload(context, page, toHostPath = toCdpHost
     locator: (selector) => ({
       setInputFiles: async (files) => {
         const list = (Array.isArray(files) ? files : [files]).map(toHostPath);
+        // Playwright's own setInputFiles waits for the input to be attached; keep that.
+        await page.locator(selector).waitFor({ state: 'attached', timeout: 60000 });
         const { result } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
         if (!result?.objectId) throw new Error(`File input ${selector} not found for CDP upload`);
-        await cdp.send('DOM.setFileInputFiles', { files: list, objectId: result.objectId });
+        try { await cdp.send('DOM.setFileInputFiles', { files: list, objectId: result.objectId }); } finally {
+          await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { /* swallow-ok: the session may already be gone */ });
+        }
       },
     }),
   };
@@ -156,7 +166,8 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   const coldLane = `browser-cold${suffix}`, warm1Lane = `browser-warm1${suffix}`, warmLane = `browser-warm${suffix}`;
   setRoot(side.dist);
   const cdpUrl = process.env.IFC_GPU_CDP_URL || null;
-  const profileDir = mkdtempSync(join(tmpdir(), 'load-scoreboard-'));
+  // Over CDP the attached Chrome brings its own profile: no local one to create or sample.
+  const profileDir = cdpUrl ? null : mkdtempSync(join(tmpdir(), 'load-scoreboard-'));
   const env = cdpUrl ? process.env : { ...process.env, VK_ICD_FILENAMES: NVIDIA_ICD, VK_DRIVER_FILES: NVIDIA_ICD };
   // Opt-in instruction counting (load-scoreboard-instr.mjs): Chrome runs under the counting wrapper; timed pass only.
   const instrOut = !cdpUrl && instructions && pass === 'timing' && process.platform === 'linux' ? `${profileDir}.instr.ndjson` : null;
@@ -167,10 +178,13 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   const uncached = expectedCacheTier(statSync(fixture.path).size).startsWith('none');
   const timeoutMs = Math.max(15 * 60 * 1000, sizeMB * 12 * 1000);
   const consoleLogs = [];
-  const chromeArgs = cdpUrl ? (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean) : CHROME_ARGS;
+  const chromeArgs = cdpUrl ? cdpChromeArgs() : CHROME_ARGS;
   const meta = { pass, query, executablePath: cdpUrl ? null : executablePath, chromeArgs, ...(cdpUrl ? { cdpUrl } : {}), pageErrors: [], crashed: false, identityOpens: [] };
   // Declared here, after meta (review #10138): a non-Linux host records why instead of throwing.
-  if (instructions && pass === 'timing' && !instrOut) meta.instructionsUnavailable = `instruction counting supports x86 Linux PMUs cpu / cpu_core+cpu_atom; this host: ${process.platform}`;
+  if (instructions && pass === 'timing' && !instrOut) {
+    meta.instructionsUnavailable = cdpUrl ? 'instruction counting wraps a local Chrome; unavailable when attaching over IFC_GPU_CDP_URL'
+      : `instruction counting supports x86 Linux PMUs cpu / cpu_core+cpu_atom; this host: ${process.platform}`;
+  }
   const lanes = { [coldLane]: { lane: coldLane, ok: false } };
   if (warmOpens > 1) lanes[warm1Lane] = { lane: warm1Lane, ok: false };
   if (warmOpens > 0) lanes[warmLane] = { lane: warmLane, ok: false };
@@ -319,13 +333,13 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     for (const [name, lane] of Object.entries(lanes)) if (index[name] >= failedOpen) lanes[name] = { ...lane, ok: false, error };
   } finally {
     // The browser process runs in its own systemd scope: its CPU is this sample's, not foreign (settleHostLoad).
-    if (cdpUrl) meta.browserOutside = null;
+    if (cdpUrl) meta.browserOutside = { ...CDP_BROWSER_OUTSIDE };
     else {
       try { meta.browserOutside = outsideOwnCgroup(chromePids(profileDir)); } catch (err) { meta.browserOutside = { cpuMs: null, pressureUs: null, error: String(err?.message ?? err).slice(0, 200) }; }
     }
     await context?.close().catch(() => { /* swallow-ok: best-effort browser context close */ });
     await browser?.close().catch(() => { /* swallow-ok: CDP disconnect only */ });
-    rmSync(profileDir, { recursive: true, force: true });
+    if (profileDir) rmSync(profileDir, { recursive: true, force: true });
     writeFileSync(join(outDir, `${tag}.console.log`), consoleLogs.join('\n'));
     if (instructions && pass === 'timing') {
       // The wrapper writes its last totals when Chrome has exited; the open windows were taken from the page. Every lane

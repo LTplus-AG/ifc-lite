@@ -1251,7 +1251,8 @@ parametric-objects PRs that touch ingest get a before and after.
   With `IFC_GPU_CDP_URL` set (the PC's `ifc-gpu-check` / `ifc-benchmark-gpu` export it: WSL Chrome only gets
   SwiftShader there), each sample attaches to that Windows Chrome in a fresh context and picks files through CDP
   `DOM.setFileInputFiles` with `wslpath -w` paths. Chrome then runs outside Linux, so the PSS memory pass, VRAM and
-  the instruction counter are skipped and its CPU outside the job cgroup is unknown.
+  the instruction counter are skipped, its CPU is recorded as unknown (never a measured 0), and the `boot` lane,
+  which launches its own Chrome, is refused.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.

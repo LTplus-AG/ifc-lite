@@ -28,7 +28,7 @@ import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
 import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
-import { CHROME_ARGS, NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
+import { CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 /** The property the repository's own fire-rating overlay fixtures edit. */
@@ -64,11 +64,16 @@ function readCommit({ path, key }) {
     error: s.error };
 }
 
+/** Where overlays go: over CDP on WSL, Windows %TEMP% (Windows Chrome reads it natively, not through 9P), else tmpdir(). */
 function resolveOverlayRoot(cdpUrl) {
   if (cdpUrl && process.env.WSL_DISTRO_NAME) {
     try {
       const winTemp = execFileSync('/mnt/c/Windows/System32/cmd.exe', ['/c', 'echo %TEMP%'], { cwd: '/mnt/c', encoding: 'utf8', timeout: 5000 }).trim();
-      if (winTemp) return execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8', timeout: 5000 }).trim();
+      // An unset variable echoes back literally (`%TEMP%`): that is no directory.
+      if (winTemp && !winTemp.includes('%')) {
+        const unixTemp = execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8', timeout: 5000 }).trim();
+        if (unixTemp.startsWith('/') && existsSync(unixTemp)) return unixTemp;
+      }
     } catch {
       /* swallow-ok: fall back to OS tmpdir when Windows TEMP lookup is unavailable */
     }
@@ -79,7 +84,8 @@ function resolveOverlayRoot(cdpUrl) {
 /** One fresh browser: the cold open, then `commits` commits. */
 async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, commits, overlayDir }) {
   const file = join(ROOT, fixture.path), path = fixture.editPath;
-  const profile = mkdtempSync(join(tmpdir(), 'ifcx-commit-'));
+  // Over CDP the attached Chrome brings its own profile.
+  const profile = cdpUrl ? null : mkdtempSync(join(tmpdir(), 'ifcx-commit-'));
   let browser = null, context = null, upload = null;
   try {
     if (cdpUrl) {
@@ -124,7 +130,7 @@ async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, com
     await upload?.detach();
     await context?.close().catch(() => { /* swallow-ok: best-effort browser context close */ });
     await browser?.close().catch(() => { /* swallow-ok: CDP disconnect only */ });
-    rmSync(profile, { recursive: true, force: true });
+    if (profile) rmSync(profile, { recursive: true, force: true });
   }
 }
 
@@ -169,13 +175,13 @@ async function main() {
     return { ...fixture, editPath: editTarget(join(ROOT, fixture.path)) };
   });
   const { chromium } = createRequire(join(ROOT, 'package.json'))('@playwright/test');
-  const executablePath = !cdpUrl && process.platform === 'linux' ? (process.env.CHROME ?? chromium.executablePath()) : null;
+  const executablePath = !cdpUrl && process.platform === 'linux' ? (process.env.CHROME || chromium.executablePath()) : null;
   const { server, baseUrl } = await startViewerServer(() => dist);
   const overlayDir = mkdtempSync(join(resolveOverlayRoot(cdpUrl), 'ifcx-overlays-'));
   const sessions = Object.fromEntries(fixtures.map((f) => [f.name, []]));
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
   const launchMode = cdpUrl ? 'cdp' : process.platform === 'linux' ? 'linux-xvfb' : 'local';
-  const chromeArgs = cdpUrl ? (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean)
+  const chromeArgs = cdpUrl ? cdpChromeArgs()
     : process.platform === 'linux' ? CHROME_ARGS : ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
   const provenance = {
     commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',

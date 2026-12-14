@@ -302,8 +302,10 @@ async function run(opt) {
 }
 
 async function startBrowserLane(plan, out) {
-  const display = process.env.DISPLAY;
-  if (!process.env.IFC_GPU_CDP_URL && (!display || display === ':0' || display === ':1')) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
+  const display = process.env.DISPLAY, cdp = process.env.IFC_GPU_CDP_URL;
+  // Only browserSample attaches over CDP; the boot lane launches its own local Chrome.
+  if (cdp && plan.lanes.includes('boot')) throw new Error('the boot lane launches a local Chrome; it cannot run with IFC_GPU_CDP_URL set');
+  if (!cdp && (!display || display === ':0' || display === ':1')) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
   const { CHROME_ARGS, NVIDIA_ICD, browserSample, loadPlaywright } = await import('./load-scoreboard-browser.mjs');
   const { COUNT_FRAMES, openViewerPage, startViewerServer } = await import('./viewer-load-probe.mjs');
   const { BOOT_OBSERVERS } = await import('./viewer-load-boot.mjs');

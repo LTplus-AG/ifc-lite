@@ -3666,3 +3666,64 @@ test('findDataSectionStart applies header byte caps in UTF-8 bytes to match Rust
     "BAD_STMT('x')",
   );
 });
+
+test('dataMarkerEnd ignores bare semicolons inside ed.3 DATA parameter lists like Rust close_paren (#13370)', () => {
+  const validWithSemicolonInDataList = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('x',(IFC4;IFC2X3));",
+    "#1=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#2=IFCWALL('w',$,'W',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(validWithSemicolonInDataList, schedule, STUB_STORE, {
+      scheduleIsEdited: true,
+    });
+    assert.ok(out.includes("DATA('x',(IFC4;IFC2X3));"), 'ed.3 DATA marker with bare semicolon preserved');
+    assert.ok(out.includes("#2=IFCWALL('w',$,'W',$,$,$,$,$,$);"), 'wall preserved');
+    assert.ok(!out.includes('#1=IFCTASK'), '#1=IFCTASK stripped');
+  }
+
+  const malformedInDataAfterSemicolonMarker = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "DATA('x',(IFC4;IFC2X3));",
+    '#5 IFCWALL(1,2',
+    "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  const offset = malformedInDataAfterSemicolonMarker.indexOf('#5 IFCWALL(1,2');
+  assert.ok(offset >= 0);
+  const expected = new RegExp(
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(malformedInDataAfterSemicolonMarker, schedule, STUB_STORE, {
+        scheduleIsEdited: true,
+      }),
+      expected,
+      'swallowed task after ed.3 DATA marker with bare semicolon must still refuse',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(malformedInDataAfterSemicolonMarker, null, STUB_STORE, {
+      scheduleIsEdited: false,
+    }),
+    malformedInDataAfterSemicolonMarker,
+    'unedited null export stays untouched',
+  );
+});

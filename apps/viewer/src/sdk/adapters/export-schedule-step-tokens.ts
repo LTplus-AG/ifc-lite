@@ -265,7 +265,6 @@ function dataMarkerEnd(text: string, then: number, limit: number): number {
     if (lex === -1) return -1;
     if (lex >= 0) { i = lex; continue; }
     const c = text.charCodeAt(i);
-    if (c === 0x3b /* ; */) return -1;
     if (c === 0x28 /* ( */) depth++;
     else if (c === 0x29 /* ) */ && --depth === 0) {
       const semi = skipHeaderTrivia(text, i + 1, limit);

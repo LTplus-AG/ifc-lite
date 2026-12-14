@@ -14,15 +14,22 @@ import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 
 /**
- * CPU milliseconds `run` takes. The wall clock also counts the time a loaded
- * runner did not schedule us, which failed merge-queue batches at 217 ms; CPU
- * time measures the work (see @ifc-lite/timing-ladder for the measurements).
+ * CPU milliseconds `run` takes, the least of three runs. The wall clock also
+ * counts the time a loaded runner did not schedule us, which failed
+ * merge-queue batches at 217 ms; CPU time measures the work, and the minimum
+ * drops one-off GC and JIT cost (see @ifc-lite/timing-ladder for the
+ * measurements). The counter is process-wide, so this assumes Vitest's
+ * default `forks` pool: one test file per process.
  */
 function cpuMs(run: () => void): number {
-  const start = process.cpuUsage();
-  run();
-  const { user, system } = process.cpuUsage(start);
-  return (user + system) / 1000;
+  let least = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const start = process.cpuUsage();
+    run();
+    const { user, system } = process.cpuUsage(start);
+    least = Math.min(least, (user + system) / 1000);
+  }
+  return least;
 }
 
 const ds = synthetic();

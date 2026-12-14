@@ -36,5 +36,3 @@
    197 rust/geometry/src/router/voids/synthesis.rs Execution::extend_opening_along_direction
    163 rust/geometry/src/router/voids/synthesis/membrane.rs GeometryRouter::remove_internal_membrane
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve
-   331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
-   181 rust/processing/src/pdf_vector/interpret_ops.rs Interpreter::operation

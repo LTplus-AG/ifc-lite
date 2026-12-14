@@ -153,7 +153,7 @@ const writePlan = (root, plan) => {
   return file;
 };
 
-test('CLI target: writes the sha only when the newest green commit is the run\'s own; none green fails', async () => {
+test('CLI target: writes the sha only when the run\'s commit is main\'s green tip; none green fails', async () => {
   const w = workspace('target');
   const env = { ...w.env, GITHUB_SHA: SHA };
   await run(['target'], { env, target: () => ({ sha: SHA, skipped: [] }) });
@@ -161,11 +161,19 @@ test('CLI target: writes the sha only when the newest green commit is the run\'s
   // The tip is still in CI: an older commit is green, but provenance would name the tip.
   const older = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] }) });
   assert.equal(older.code, 0);
-  assert.match(older.line, /not the newest green one/);
+  assert.match(older.line, new RegExp(`main's tip is ${OTHER.slice(0, 9)} \\('[^']+' in_progress\\)`));
+  // The run's own commit is green, but main has moved on and its tip is still in CI.
+  const behind = await run(['target'], { env, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] }) });
+  assert.equal(behind.code, 0);
+  assert.match(behind.line, /in_progress/);
+  // Main has moved on and its tip is already green: a later run publishes that tip, not this one.
+  const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ sha: SHA, skipped: [] }) });
+  assert.equal(superseded.code, 0);
+  assert.match(superseded.line, new RegExp(`main's tip is ${SHA.slice(0, 9)} \\('[^']+' success\\)`));
   const none = await run(['target'], { env, target: () => ({ sha: null, skipped: [] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\n`);
+  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\n`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {

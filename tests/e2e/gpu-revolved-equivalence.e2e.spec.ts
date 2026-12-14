@@ -4,8 +4,9 @@
 
 import { fileURLToPath } from 'node:url';
 import { checkMeshEquivalence } from '../../packages/renderer/src/gpu-tessellation/equivalence.js';
-import type { CpuReferenceMetrics, RevolvedInput } from '../../packages/renderer/src/gpu-tessellation/types.js';
+import { GPU_VERTEX_WORDS, type CpuReferenceMetrics, type RevolvedInput } from '../../packages/renderer/src/gpu-tessellation/types.js';
 import { expect, test } from './gpu-browser';
+import { skipForGpuDeviceLoss } from './gpu-device-loss';
 
 type Section = { radial: [number, number]; axial: [number, number] };
 
@@ -35,32 +36,36 @@ function cases() {
           const signedVolume = (moment(outer) - (hollow ? moment(hole) : 0))
             * segments * Math.sin(Math.abs(angle) / segments);
 
-          const samples = Array.from({ length: segments + 1 }, (_, step) => {
-            const t = angle * step / segments;
-            return corners(outer).map(([r, a]) => [
-              mirror * (origin[0] + kx * a - ky * r * Math.cos(t)),
-              origin[1] + ky * a + kx * r * Math.cos(t),
-              r * Math.sin(t),
-            ]);
-          }).flat();
-          const extrema = (axis: number, pick: typeof Math.min) => pick(...samples.map(p => p[axis]!));
           const triangleCount = segments * (hollow ? 16 : 8) + (fullCircle ? 0 : hollow ? 16 : 4);
-          result.push({
-            input: {
-              entityId: result.length + 1,
-              // Present the hole in the same winding as the outer loop.
-              outer: ring(outer), holes: hollow ? [ring(hole)] : [],
-              axisLocation: origin, axisDirection: [kx, ky, 0], angle, segments, fullCircle,
-              transform: [mirror, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-            },
-            expected: {
-              bboxMin: [extrema(0, Math.min), extrema(1, Math.min), extrema(2, Math.min)],
-              bboxMax: [extrema(0, Math.max), extrema(1, Math.max), extrema(2, Math.max)],
-              signedVolume, triangleCount, vertexCount: triangleCount * 3,
-              openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1,
-            },
-            name: `angle ${angle}, axis (${kx}, ${ky}), mirrored ${mirrored}, hollow ${hollow}`,
-          });
+          // Reverse the axis while leaving the profile fixed to test both
+          // signs of the profile's orbital velocity normal to its plane.
+          for (const direction of [1, -1]) {
+            const samples = Array.from({ length: segments + 1 }, (_, step) => {
+              const t = direction * angle * step / segments;
+              return corners(outer).map(([r, a]) => [
+                mirror * (origin[0] + kx * a - ky * r * Math.cos(t)),
+                origin[1] + ky * a + kx * r * Math.cos(t),
+                r * Math.sin(t),
+              ]);
+            }).flat();
+            const extrema = (axis: number, pick: typeof Math.min) => pick(...samples.map(p => p[axis]!));
+            result.push({
+              input: {
+                entityId: result.length + 1,
+                // Present the hole in the same winding as the outer loop.
+                outer: ring(outer), holes: hollow ? [ring(hole)] : [],
+                axisLocation: origin, axisDirection: [direction * kx, direction * ky, 0], angle, segments, fullCircle,
+                transform: [mirror, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+              },
+              expected: {
+                bboxMin: [extrema(0, Math.min), extrema(1, Math.min), extrema(2, Math.min)],
+                bboxMax: [extrema(0, Math.max), extrema(1, Math.max), extrema(2, Math.max)],
+                signedVolume, triangleCount, vertexCount: triangleCount * 3,
+                openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1,
+              },
+              name: `angle ${angle}, axis (${direction * kx}, ${direction * ky}), mirrored ${mirrored}, hollow ${hollow}`,
+            });
+          }
         }
       }
     }
@@ -84,7 +89,7 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
   await page.goto(url);
 
   const matrix = cases();
-  const results = await page.evaluate(async inputs => {
+  const results = await page.evaluate(async ({ inputs, vertexWords }) => {
     const moduleUrl = (file: string) => new URL(`./gpu/${file}.js`, location.href).href;
     const { packRevolvedSolids }: typeof import('../../packages/renderer/src/gpu-tessellation/pack-sweeps.js') = await import(moduleUrl('pack-sweeps'));
     const { GpuTessellator }: typeof import('../../packages/renderer/src/gpu-tessellation/gpu-tessellator.js') = await import(moduleUrl('gpu-tessellator'));
@@ -92,7 +97,7 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('WebGPU adapter unavailable');
     const device = await adapter.requestDevice();
-    try {
+    const readback = async () => {
       const batch = packRevolvedSolids(inputs);
       const tessellator = new GpuTessellator(device);
       const { result, fallbackBuffer, ready } = tessellator.dispatchRevolvedSolids(batch);
@@ -101,9 +106,28 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
         if (error) throw new Error(error.message);
         const { vertexBytes, indices, fallbackFlags } = await tessellator.readback(result, fallbackBuffer);
         const vertices = new Float32Array(vertexBytes);
+        const minNormalAlignment = (indexOffset: number, indexCount: number) => {
+          let min = 1;
+          for (let i = indexOffset; i < indexOffset + indexCount; i += 3) {
+            const a = indices[i]! * vertexWords;
+            const b = indices[i + 1]! * vertexWords;
+            const c = indices[i + 2]! * vertexWords;
+            const ux = vertices[b]! - vertices[a]!, uy = vertices[b + 1]! - vertices[a + 1]!, uz = vertices[b + 2]! - vertices[a + 2]!;
+            const vx = vertices[c]! - vertices[a]!, vy = vertices[c + 1]! - vertices[a + 1]!, vz = vertices[c + 2]! - vertices[a + 2]!;
+            const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            const area = Math.hypot(nx, ny, nz);
+            if (area === 0) continue; // The separate triangle count catches degenerate faces.
+            for (const v of [a, b, c]) {
+              const dot = nx * vertices[v + 3]! + ny * vertices[v + 4]! + nz * vertices[v + 5]!;
+              min = Math.min(min, dot / area);
+            }
+          }
+          return min;
+        };
         const spans = result.spans.map((span, i) => ({
           inputIndex: span.inputIndex,
           fallback: fallbackFlags[i],
+          minNormalAlignment: minNormalAlignment(span.indexOffset, span.indexCount),
           metrics: measurePackedGpuMesh(vertices, indices, span.indexOffset, span.indexCount,
             { offset: span.vertexOffset, count: span.vertexCount }),
         }));
@@ -113,17 +137,25 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
         result.vertexBuffer.destroy();
         fallbackBuffer?.destroy();
       }
+    };
+    try {
+      return await Promise.race([readback(), device.lost.then(info => ({ loss: info.message || info.reason }))]);
     } finally {
       device.destroy();
     }
-  }, matrix.map(({ input }) => input));
+  }, { inputs: matrix.map(({ input }) => input), vertexWords: GPU_VERTEX_WORDS });
 
+  if ('loss' in results) {
+    skipForGpuDeviceLoss('revolved mesh dispatch', results.loss);
+    throw new Error(`WebGPU device lost during revolved mesh dispatch: ${results.loss}`);
+  }
   expect(results.packerFallbacks).toEqual([]);
   expect(results.spans.map(({ inputIndex }) => inputIndex)).toEqual(matrix.map((_, i) => i));
-  for (const { inputIndex, fallback, metrics } of results.spans) {
+  for (const { inputIndex, fallback, metrics, minNormalAlignment } of results.spans) {
     const { expected, name } = matrix[inputIndex]!;
     expect(fallback, name).toBe(0);
     expect(metrics.nonDegenerateTris, name).toBe(expected.triangleCount);
+    expect(minNormalAlignment, name).toBeGreaterThan(0.9999);
     const modelSize = Math.hypot(...expected.bboxMax.map((x, i) => x - expected.bboxMin[i]!));
     expect(checkMeshEquivalence(metrics, expected, modelSize).reasons, name).toEqual([]);
   }

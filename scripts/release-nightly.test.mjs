@@ -67,6 +67,9 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
   assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'success' }), () => ({ status: 'completed', run_attempt: 2 })), 'pending');
 });
 
+/** The fake GitHub needs jq; without it the readTarget tests skip and say so. */
+const NO_JQ = spawnSync('jq', ['--version']).status !== 0 && 'jq not on PATH: the fake GitHub applies readTarget\'s --jq filters with it';
+
 /** A test.yml run as GitHub's API returns it, with fields readTarget does not read. */
 const asApi = (r) => ({ id: r.id, name: 'Test', head_sha: r.sha, event: r.event, head_branch: r.branch, check_suite_id: r.suite, run_attempt: r.attempt, status: r.status, conclusion: r.conclusion, created_at: r.created_at, run_number: r.id });
 
@@ -80,7 +83,8 @@ const asApi = (r) => ({ id: r.id, name: 'Test', head_sha: r.sha, event: r.event,
  * can change a run while its gate is being read. Responses carry GitHub's
  * shape, with fields readTarget does not read, and go through the caller's
  * `--jq` with jq (gh uses gojq; the filters here behave the same in both),
- * so a field the filter drops is gone, as with `gh`.
+ * so a field the filter drops is gone, as with `gh` (#13686: a projection
+ * the fake did itself let a dropped `run_attempt` pass).
  */
 function fakeGitHub({ main, runs, onGateRead = () => {} }) {
   const respond = (args) => {
@@ -100,7 +104,9 @@ function fakeGitHub({ main, runs, onGateRead = () => {} }) {
       const checkName = args.includes(`check_name=${CI_GATE}`) ? CI_GATE : null;
       const run = runs.find((r) => r.suite === Number(suite));
       onGateRead(run);
-      const latest = (run?.gate ?? []).filter((g) => g.name === checkName).slice(-1);
+      // GitHub's default filter is `latest`; `filter=all` returns every attempt's.
+      const named = (run?.gate ?? []).filter((g) => g.name === checkName);
+      const latest = args.includes('filter=all') ? named : named.slice(-1);
       return { total_count: latest.length, check_runs: latest.map((g, i) => ({ id: i + 1, ...g, started_at: run.created_at })) };
     }
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
@@ -118,7 +124,7 @@ const gate = (conclusion) => [{ name: CI_GATE, status: 'completed', conclusion }
 // A run's check suite id differs from its run id, as on GitHub.
 const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, suite: id + 900, attempt: 1, status: 'completed', sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
 
-test('readTarget: main\'s red push run decides, though newer queue, PR and dispatch runs of the same commit are green', () => {
+test('readTarget: main\'s red push run decides, though newer queue, PR and dispatch runs of the same commit are green', { skip: NO_JQ }, () => {
   const api = fakeGitHub({
     main: [SHA, OTHER],
     runs: [
@@ -136,7 +142,7 @@ test('readTarget: main\'s red push run decides, though newer queue, PR and dispa
   assert.equal(got.sha, OTHER);
 });
 
-test('readTarget: a re-run of main\'s push run that failed after a success is red', () => {
+test('readTarget: a re-run of main\'s push run that failed after a success is red', { skip: NO_JQ }, () => {
   const rerun = { ...fakeRun(12, SHA, 'push', 'main', 'failure', '10:00'), gate: [...gate('success'), ...gate('failure')] };
   const api = fakeGitHub({ main: [SHA], runs: [rerun, fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00')] });
   assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'failure' });
@@ -144,7 +150,7 @@ test('readTarget: a re-run of main\'s push run that failed after a success is re
   assert.deepEqual(readTarget({ REPO: 'o/r' }, green), { tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] });
 });
 
-test('readTarget: a re-run that starts while the gate is read is not green on the old attempt\'s gate', () => {
+test('readTarget: a re-run that starts while the gate is read is not green on the old attempt\'s gate', { skip: NO_JQ }, () => {
   const rerunStarts = (r) => Object.assign(r, { status: 'in_progress', attempt: 2 });
   const api = fakeGitHub({ main: [SHA, OTHER], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00'), fakeRun(21, OTHER, 'push', 'main', 'success', '08:00')], onGateRead: (r) => r.sha === SHA && rerunStarts(r) });
   assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'in_progress' });

@@ -14,9 +14,15 @@
  * repo: workspace packages would shadow npm.
  */
 
-import { createRootBudget } from '@ifc-lite/ai';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
 import { calculate, parseDataset } from '@ifc-lite/lca';
 import { modelMatcher } from '@ifc-lite/lca/model-matcher';
+
+// The @ifc-lite/ai lca itself resolves, wherever npm placed it.
+const fromLca = createRequire(import.meta.resolve('@ifc-lite/lca'));
+const { createRootBudget } = await import(pathToFileURL(fromLca.resolve('@ifc-lite/ai')).href);
 
 const factors = (total) => ({ total, production: total * 0.75, disposal: total * 0.25 });
 const dataset = parseDataset({

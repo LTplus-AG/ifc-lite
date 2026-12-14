@@ -11,6 +11,12 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly } from '@ifc-lite/export';
 import {
+  scheduleSourceIds,
+  stepDeclarations,
+  type StepEntityStatement,
+  type StepScanStop,
+} from './export-schedule-step-scan.js';
+import {
   createCommentCloserFinder,
   firstNonTriviaOffset,
   formatRecordTypeLabel,
@@ -19,11 +25,7 @@ import {
   isTypeLeadCode,
   normalizeExpressIdKey,
   scanTypeTokenEnd,
-  scheduleSourceIds,
-  stepDeclarations,
-  type StepEntityStatement,
-  type StepScanStop,
-} from './export-schedule-step-scan.js';
+} from './export-schedule-step-tokens.js';
 
 export { scheduleSourceIds };
 
@@ -206,12 +208,13 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
 /**
  * Strip all schedule entities and schedule-only relations from well-formed
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
- * apostrophe position/close, early stop on an unterminated literal or
- * unclosed comment, malformed unmatched/HEADER statements, or a literal
- * spanning a record boundary. Accepted false refusal: any well-formed
- * literal whose text contains `#N=` followed by a type keyword and `(` (or
- * `#N=(` for a complex instance) is refused, because it cannot be told
- * apart from a swallowed record without guessing.
+ * apostrophe position/close, incomplete records containing an apostrophe,
+ * early stop on an unterminated literal or unclosed comment, malformed
+ * unmatched/HEADER statements, or a literal spanning a record boundary.
+ * Accepted false refusal: any well-formed literal whose text contains `#N=`
+ * followed by a type keyword and `(` (or `#N=(` for a complex instance)
+ * is refused, because it cannot be told apart from a swallowed record
+ * without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
@@ -239,7 +242,8 @@ export function stripScheduleEntities(stepContent: string): string {
       continue;
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
-    const detail = statementFailure(stmt.resynced, stmt.attrStart, rangeEnd);
+    const detail = statementFailure(stmt.resynced, stmt.attrStart, rangeEnd)
+      ?? (stmt.attrEnd < 0 && hasQuoteInRange(stmt.attrStart, rangeEnd) ? UNESCAPED_APOSTROPHE : undefined);
     if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

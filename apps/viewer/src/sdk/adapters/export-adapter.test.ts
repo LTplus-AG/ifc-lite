@@ -2602,3 +2602,97 @@ test('hasLiteralRecordBoundary scans 100k repeated comment and #1/**/ literals i
     assert.ok(out.includes('#1=IFCWALL('), `${label}: benign IFCWALL must survive`);
   }
 });
+
+test('stripScheduleEntities refuses incomplete records containing an apostrophe while keeping quote-free incomplete records skipped (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const incompleteWithQuote = makeMinimalStep(
+    "#5=IFCLABEL('abc);\n/* a', */\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+  );
+  for (const schedule of [makeGeneratedSchedule(), null] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(incompleteWithQuote, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('5', 'IFCLABEL'),
+      'incomplete IFCLABEL record containing apostrophe must refuse edited export',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(incompleteWithQuote, null, STUB_STORE, { scheduleIsEdited: false }),
+    incompleteWithQuote,
+    'unedited null export stays untouched for incomplete IFCLABEL record',
+  );
+
+  const strayParenWithQuote = makeMinimalStep(
+    "#5=IFCLABEL('abc);\n/* a', */)\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+  );
+  for (const schedule of [makeGeneratedSchedule(), null] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(strayParenWithQuote, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('5', 'IFCLABEL'),
+      'incomplete IFCLABEL record with stray closing paren and apostrophe must refuse edited export',
+    );
+  }
+
+  const incompleteComplex = makeMinimalStep(
+    "#5=(IFCA('abc);\n/* a', */\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(incompleteComplex, null, STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('5', 'complex instance'),
+    'incomplete complex instance containing apostrophe refuses with complex instance label',
+  );
+
+  const incompleteNonAscii = makeMinimalStep(
+    "#5=ÄWALL('abc);\n/* a', */\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(incompleteNonAscii, null, STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('5', 'ÄWALL'),
+    'incomplete non-ASCII record containing apostrophe refuses with ÄWALL label',
+  );
+
+  const validSpecialRecords = [
+    "#5=!USERDEF('ok',1);\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#5=IFCTASKÄ('ok',1);\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+  ];
+  for (const body of validSpecialRecords) {
+    const source = makeMinimalStep(body);
+    const firstLine = body.split('\n')[0];
+    const out = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(out.includes(firstLine), `well-formed record survives edited strip: ${firstLine}`);
+    assert.ok(!out.includes('#6=IFCTASK'), `trailing IFCTASK stripped alongside ${firstLine}`);
+  }
+
+  const quoteFreeIncompleteCases = [
+    {
+      label: 'incomplete quote-free record with semicolon before IFCTASK',
+      body: "#5=IFCWALL(1, 2;\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      kept: '#5=IFCWALL(1, 2;',
+    },
+    {
+      label: 'incomplete quote-free record missing semicolon before ENDSEC',
+      body: "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#5=IFCWALL(1, 2)",
+      kept: '#5=IFCWALL(1, 2)',
+    },
+  ];
+  for (const { label, body, kept } of quoteFreeIncompleteCases) {
+    const source = makeMinimalStep(body);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(kept), `${label}: quote-free incomplete record stays skipped without refusal`);
+      assert.ok(!out.includes('#6=IFCTASK'), `${label}: IFCTASK still stripped`);
+    }
+  }
+});

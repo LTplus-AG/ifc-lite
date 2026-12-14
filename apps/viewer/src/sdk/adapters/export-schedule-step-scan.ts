@@ -12,6 +12,13 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly, skipStepTrivia } from '@ifc-lite/export';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
+import {
+  isDigitCode,
+  isStepSpaceCode,
+  isTypeLeadCode,
+  normalizeExpressIdKey,
+  scanTypeTokenEnd,
+} from './export-schedule-step-tokens.js';
 
 export interface StepEntityStatement {
   kind: 'entity';
@@ -43,8 +50,6 @@ export interface StepScanStop {
   typeUpper?: string;
   attrStart?: number;
 }
-
-export const normalizeExpressIdKey = (digits: string): string => digits.replace(/^0+(?=\d)/, '');
 
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
@@ -128,82 +133,6 @@ function maxReservedIdFrom(text: string, from: number, lastCloser: number): numb
     }
   }
   return maxId;
-}
-
-export const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
-
-export const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
-
-export function isTypeLeadCode(code: number): boolean {
-  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
-    || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
-}
-
-function isTypeTokenCode(code: number): boolean {
-  return !isStepSpaceCode(code) && code !== 0x28 /* ( */ && code !== 0x29 /* ) */
-    && code !== 0x27 /* ' */ && code !== 0x2c /* , */ && code !== 0x3b /* ; */
-    && code !== 0x3d /* = */;
-}
-
-/** End offset of a raw STEP type keyword tail starting at `from` within `[from, end)`. */
-export function scanTypeTokenEnd(text: string, from: number, end = text.length): number {
-  let i = from;
-  while (
-    i < end
-    && isTypeTokenCode(text.charCodeAt(i))
-    && !(text.charCodeAt(i) === 0x2f && i + 1 < end && text.charCodeAt(i + 1) === 0x2a)
-  ) i++;
-  return i;
-}
-
-/** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
-export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
-  if (typeUpper) {
-    if (
-      attrStart >= typeUpper.length
-      && attrStart < text.length
-      && text.slice(attrStart - typeUpper.length, attrStart).toUpperCase() === typeUpper
-    ) {
-      const end = scanTypeTokenEnd(text, attrStart);
-      if (end > attrStart) return text.slice(attrStart - typeUpper.length, end).toUpperCase();
-    }
-    return typeUpper;
-  }
-  if (attrStart >= 0 && attrStart < text.length) {
-    const lead = text.charCodeAt(attrStart);
-    if (lead === 0x28 /* ( */) return 'complex instance';
-    if (isTypeLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1)).toUpperCase();
-  }
-  return 'unknown type';
-}
-
-/** First non-trivia character offset in `text[start..end)`, stopping at any unclosed comment. */
-export function firstNonTriviaOffset(text: string, start: number, end = text.length): number {
-  let off = start;
-  for (;;) {
-    while (off < end && isStepSpaceCode(text.charCodeAt(off))) off++;
-    if (off + 1 >= end || text.charCodeAt(off) !== 0x2f /* / */ || text.charCodeAt(off + 1) !== 0x2a /* * */) {
-      return off;
-    }
-    const close = text.indexOf('*/', off + 2);
-    if (close < 0 || close + 2 > end) return off;
-    off = close + 2;
-  }
-}
-
-/** Lazy block-comment closer lookup within `body`, indexing closers at most once. */
-export function createCommentCloserFinder(body: string): (search: number) => number {
-  let closers: number[] | undefined;
-  return (search: number): number => {
-    if (closers === undefined) {
-      closers = [];
-      for (let c = body.indexOf('*/'); c >= 0; c = body.indexOf('*/', c + 2)) closers.push(c);
-    }
-    let lo = 0;
-    let hi = closers.length;
-    while (lo < hi) { const mid = (lo + hi) >>> 1; if (closers[mid] < search) lo = mid + 1; else hi = mid; }
-    return lo < closers.length ? closers[lo] : -1;
-  };
 }
 
 /** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
@@ -304,6 +233,35 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
 }
 
 /**
+ * When `head` stops before a non-ASCII or user-defined (`!`) type keyword, extend
+ * `rawType` through the full keyword and trailing trivia to the opening `(`.
+ */
+function extendRawRecordHead(
+  text: string,
+  rawType: string,
+  attrStart: number,
+  lastCloser: number,
+): { typeUpper: string; attrStart: number } | undefined {
+  let kwStart: number;
+  let kwEnd: number;
+  if (rawType.length === 0) {
+    if (attrStart >= text.length || !isTypeLeadCode(text.charCodeAt(attrStart))) return undefined;
+    kwStart = attrStart;
+    kwEnd = scanTypeTokenEnd(text, attrStart + 1);
+  } else {
+    if (attrStart === 0 || text.charCodeAt(attrStart - 1) !== rawType.charCodeAt(rawType.length - 1)) {
+      return undefined;
+    }
+    kwStart = attrStart - rawType.length;
+    kwEnd = scanTypeTokenEnd(text, attrStart);
+    if (kwEnd <= attrStart) return undefined;
+  }
+  const open = skipTriviaBounded(text, kwEnd, lastCloser);
+  if (open < 0 || text.charCodeAt(open) !== 0x28 /* ( */) return undefined;
+  return { typeUpper: text.slice(kwStart, kwEnd).toUpperCase(), attrStart: open };
+}
+
+/**
  * Walk complete statements, including header text, so only a real declaration can supply an id.
  * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
  * scan early, or `undefined` on normal completion.
@@ -318,8 +276,17 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
     head.lastIndex = i;
     const match = head.exec(text);
     if (match) i = head.lastIndex;
-    const attrStart = i;
-    const hasArgs = text[attrStart] === '(';
+    let typeUpper = match ? match[3].toUpperCase() : '';
+    let attrStart = i;
+    if (match && text.charCodeAt(attrStart) !== 0x28 /* ( */) {
+      const extended = extendRawRecordHead(text, match[3], attrStart, lastCloser);
+      if (extended) {
+        typeUpper = extended.typeUpper;
+        attrStart = extended.attrStart;
+        i = extended.attrStart;
+      }
+    }
+    let hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
     let attrEnd = -1;
     let resyncEnd: number | undefined;
     let sawQuote = false;
@@ -337,7 +304,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
             offset: match ? start + match[1].length : start,
             reason: end < 0 ? 'unterminated-literal' : 'unclosed-comment',
             ...(match
-              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper: match[3].toUpperCase(), attrStart }
+              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper, attrStart }
               : {}),
           };
         }
@@ -355,7 +322,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
             offset: match ? start + match[1].length : start,
             reason: 'unclosed-comment',
             ...(match
-              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper: match[3].toUpperCase(), attrStart }
+              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper, attrStart }
               : {}),
           };
         }
@@ -369,6 +336,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
           i = tail.lastIndex;
           break;
         }
+        hasArgs = false;
       }
     }
     if (!match) {
@@ -389,7 +357,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       end: resyncEnd ?? i,
       id: Number(match[2]),
       idKey: normalizeExpressIdKey(match[2]),
-      typeUpper: match[3].toUpperCase(),
+      typeUpper,
       attrStart,
       attrEnd,
       resynced: resyncEnd !== undefined,

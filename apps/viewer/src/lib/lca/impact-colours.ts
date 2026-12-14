@@ -10,8 +10,9 @@
 
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
+import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
-export const LCA_OVERLAY_LAYER_ID = 'lca-impact';
+export { LCA_OVERLAY_LAYER_ID };
 /** Above lens colouring (50) and animation (100), below the flood check (150) and Gantt selection (200). */
 const LCA_OVERLAY_PRIORITY = 140;
 

@@ -11,7 +11,6 @@
 import type { StateCreator } from 'zustand';
 import type { IndicatorKey, Override } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride, type OverrideHistory } from '@/lib/lca/override-history';
-import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
 import { defineSliceTeardown, type TeardownState } from '../teardown.js';
 
 export interface LcaSlice {
@@ -65,6 +64,9 @@ function validOverride(override: Override): Override | null {
   if (!Number.isFinite(factor) || factor < 0) return null;
   return { materialName, code, quantityFactor: factor + 0 }; // + 0 turns -0 into 0
 }
+
+/** The impact-colour overlay layer. Defined here, not with the colours, so the eager store does not pull them in. */
+export const LCA_OVERLAY_LAYER_ID = 'lca-impact';
 
 /** Also drops the impact colours, which outlive the panel while they are on; other overlay layers stay. */
 const reset = (_: unknown, { overlayLayers }: TeardownState) => {

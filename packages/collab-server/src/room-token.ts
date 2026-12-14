@@ -22,6 +22,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type * as http from 'node:http';
 import type { AuthenticateFn, Principal, Role } from './auth.js';
+import { isReservedAuthRoom } from './http-authorizers.js';
 
 const VALID_ROLES: ReadonlySet<string> = new Set([
   'viewer',
@@ -398,6 +399,7 @@ export async function handleTokenMintRequest(
     typeof reqBody?.roomId !== 'string' ||
     !reqBody.roomId ||
     isIllFormedRoomId(reqBody.roomId) ||
+    isReservedAuthRoom(reqBody.roomId) ||
     typeof reqBody.role !== 'string' ||
     !VALID_ROLES.has(reqBody.role)
   ) {

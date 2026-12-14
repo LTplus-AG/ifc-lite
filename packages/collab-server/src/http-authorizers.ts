@@ -27,6 +27,15 @@ const BLOB_AUTH_ROOM = '__blobs__';
 const REGISTRY_AUTH_ROOM = '__layer_registry__';
 
 /**
+ * Whether `roomId` is one of the pseudo-rooms above. A room credential for one
+ * of these names would double as a blob or registry credential under the
+ * default authorizers, so they are never minted or joined as real rooms.
+ */
+export function isReservedAuthRoom(roomId: string): boolean {
+  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
+}
+
+/**
  * Derive a registry authorizer from the websocket `authenticate` hook —
  * same scheme as blobs: reads accept any authenticated principal, writes
  * (POST/PUT) require write capability. The principal flows through so the

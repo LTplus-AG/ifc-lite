@@ -161,8 +161,8 @@ export function LayerMergeSection() {
   const { t } = useTranslation();
   const { loadFederatedIfcx } = useIfc();
   const layerStack = useViewerStore((s) => s.layerStack);
-  // Authenticated deployments guard /api/v1 with the same bearer token as
-  // the websocket; an unbound client would 401 on every registry call.
+  // Sent as the registry bearer. A room token never authorizes /api/v1 on
+  // a server with access control; only an embedder's own registry policy can.
   const collabToken = useViewerStore((s) => s.collabSelfToken);
 
   const [candidates, setCandidates] = useState<Array<{ id: string; label: string }>>([]);
@@ -191,7 +191,10 @@ export function LayerMergeSection() {
       try {
         const remote = await registryClient.listRefs();
         setRegistryRefs(Object.keys(remote.refs));
-      } catch {
+      } catch (error) {
+        // A 401 here usually means the server's registry does not accept
+        // room tokens; say so instead of looking like an empty registry.
+        console.warn('[layer merge] Registry refs unavailable', error);
         setRegistryRefs([]);
       }
     }

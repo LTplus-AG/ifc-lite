@@ -6,6 +6,7 @@ use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
 use crate::profile::Profile2D;
+use crate::{coord_is_large, GeometryRouter};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
 /// The CPU rounds item positions before scaling to metres and placing the
@@ -112,7 +113,7 @@ pub(super) fn sampled_contour_matches_cpu(
     base_world: &Matrix4<f64>,
     rebased: &[f64; 12],
     [cx, cy, depth]: [f64; 3],
-    unit_scale: f64,
+    router: &GeometryRouter,
     widths: Vector3<f64>,
 ) -> bool {
     let placed = nalgebra::Matrix3::from_row_slice(&[
@@ -125,6 +126,8 @@ pub(super) fn sampled_contour_matches_cpu(
     let mut cpu_max = max;
     let abs_inverse = inverse.abs();
     let translation = Vector3::new(rebased[3], rebased[7], rebased[11]);
+    let unit_scale = router.unit_scale();
+    let has_rtc_offset = router.has_rtc_offset();
     let mut cpu_position_error = 0.0f64;
     for pt in std::iter::once(&profile.outer).chain(&profile.holes).flatten() {
         for z in [0.0, depth] {
@@ -134,13 +137,15 @@ pub(super) fn sampled_contour_matches_cpu(
                 Some(m) => m.transform_point(&transformed).cast::<f32>(),
                 None => transformed.cast::<f32>(),
             };
-            let scaled = (item.coords * unit_scale as f32).cast::<f64>() / unit_scale;
-            let cpu = base_world.transform_point(&Point3::from(scaled)).coords;
+            let metres = (item.coords * unit_scale as f32).cast::<f64>();
+            let cpu = base_world.transform_point(&Point3::from(metres / unit_scale)).coords;
             cpu_min = cpu_min.inf(&cpu);
             cpu_max = cpu_max.sup(&cpu);
             let p = Vector3::new(pt.x - cx, pt.y - cy, z);
-            let ideal = placed * p + translation;
-            cpu_position_error = cpu_position_error.max((cpu - ideal).abs().max());
+            if has_rtc_offset || coord_is_large((metres.x, metres.y, metres.z)) {
+                let ideal = placed * p + translation;
+                cpu_position_error = cpu_position_error.max((cpu - ideal).abs().max());
+            }
             let (gpu, radius) = placed_interval(rebased, [p.x as f32, p.y as f32, p.z as f32]);
             let delta = inverse * (gpu - cpu);
             let uncertainty = abs_inverse * radius;
@@ -150,8 +155,8 @@ pub(super) fn sampled_contour_matches_cpu(
     }
     let extent = cpu_max - cpu_min;
     let cpu_frame_spread = abs_inverse * extent * f32::EPSILON as f64;
-    // A uniform CPU item-frame rounding shift does not change volume, but
-    // can still break bounds parity after RTC cancels a large translation.
+    // A uniform shift can become visible when a large intermediate file
+    // position and the RTC translation cancel, so check absolute error there.
     cpu_position_error <= extent.norm() * 0.75e-6
         && within_volume_budget(max - min + cpu_frame_spread, widths)
 }

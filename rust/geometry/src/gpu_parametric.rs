@@ -164,7 +164,7 @@ fn emit_extrusion(
             && (!same_sampled_contours(region, &sanitized)
                 || !sampled_contour_matches_cpu(
                     &sanitized, &local, position.as_ref(), base_world, &rebased,
-                    [cx, cy, depth], router.unit_scale(), widths,
+                    [cx, cy, depth], router, widths,
                 ))
         {
             return false;

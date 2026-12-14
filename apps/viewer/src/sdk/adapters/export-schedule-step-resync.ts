@@ -235,40 +235,6 @@ function followsArgDelimiter(text: string, from: number, quotePos: number, lastC
   return false;
 }
 
-/** Express id if `q` starts a record head (`#digits = (` or `#digits = TYPE (`), else undefined. */
-function resyncRecordHeadId(text: string, q: number, lastCloser: number): number | undefined {
-  if (text.charCodeAt(q) !== 0x23 /* # */) return undefined;
-  let d = q + 1;
-  while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
-  if (d === q + 1) return undefined;
-  const eq = skipTriviaBounded(text, d, lastCloser);
-  if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return undefined;
-  const afterEq = skipTriviaBounded(text, eq + 1, lastCloser);
-  if (afterEq < 0) return undefined;
-  const id = Number(text.slice(q + 1, d));
-  if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
-  if (!isTypeLeadCode(text.charCodeAt(afterEq))) return undefined;
-  const open = skipTriviaBounded(text, scanTypeTokenEnd(text, afterEq + 1), lastCloser);
-  return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
-}
-
-/** `lastCloser` is `text.lastIndexOf('*\/')`, computed once per text. */
-function matchesResyncHead(text: string, q: number, lastCloser: number): boolean {
-  const c = text.charCodeAt(q);
-  if (c === 0x23 /* # */) return resyncRecordHeadId(text, q, lastCloser) !== undefined;
-  if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
-    const semi = skipTriviaBounded(text, q + 6, lastCloser);
-    return semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */;
-  }
-  return false;
-}
-
-/** Where a declaration or ENDSEC head starts after STEP trivia from `from`, or -1. */
-function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): number {
-  const q = skipTriviaBounded(text, from, lastCloser);
-  return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
-}
-
 function matchesResyncHeadWith(
   text: string,
   q: number,
@@ -324,7 +290,7 @@ export function resyncStatement(text: string, from: number, lastCloser: number):
       if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {
       const afterSemi = p + 1;
-      const head = resyncHeadAfterTrivia(text, afterSemi, lastCloser);
+      const head = resyncHeadAfterTriviaWith(text, afterSemi, trivia, failedHeads, true);
       if (head >= 0) return { end: afterSemi, next: head };
       p = afterSemi;
     } else {

@@ -3940,3 +3940,38 @@ test('B1 A3: resyncStatement skips repeated newline-comment trivia in linear tim
     assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
   }
 });
+
+test('B1 A5: resyncStatement skips repeated semicolon-comment-openers before distant closer in linear time (#13370 Neon r2 B1 A5)', () => {
+  const cases = [
+    {
+      label: 'N ;/* repeats before */X);',
+      body: `#1=IFCWALL('a'b${';/*'.repeat(2_000)}*/X);\n#2=IFCWALL($);`,
+      expectedScheduleId: '#3=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'combined ;/*, /*;/*/, and long #111...X); adversary',
+      body: `#1=IFCWALL('a'b${';/*'.repeat(1_000)}*/${'/*;/*/'.repeat(1_000)}#${'1'.repeat(1_000)}X);\n#2=IFCWALL($);`,
+      expectedScheduleId: '#3=IFCWORKSCHEDULE(',
+    },
+  ];
+
+  for (const { label, body, expectedScheduleId } of cases) {
+    const source = makeMinimalStep(body);
+    const budget = source.length * 24;
+    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
+      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+    );
+    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
+
+    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
+      try {
+        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+        return undefined;
+      } catch (e) {
+        return e;
+      }
+    });
+    assert.ok(err instanceof Error, `${label}: expected refusal`);
+    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+  }
+});

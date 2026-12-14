@@ -174,6 +174,18 @@ impl ChunkOutput {
         true
     }
 
+    /// Preserve type and material edges even if inverse style records have exhausted their own budget.
+    pub(super) fn push_association_edges(
+        &mut self, column: usize, targets: &[u32], relating: u32, relation: u32, cap: usize,
+    ) -> bool {
+        let mut complete = true;
+        for &id in targets {
+            if !self.push_bounded_pair(column, cap, id, relating) { return false; }
+            complete &= self.push_bounded_pair(COL_STYLE_KEYS, cap, id, relation);
+        }
+        complete
+    }
+
     #[inline(never)]
     pub(super) fn push_product(&mut self, xyz: [f32; 3], cols: [u32; 7]) {
         self.prod_world_xyz.extend_from_slice(&xyz);

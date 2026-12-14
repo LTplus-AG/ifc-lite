@@ -14,7 +14,7 @@ use super::parse::{
     parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_CONTEXT, K_DIR,
     K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
-    REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
+    REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_MATERIAL_DEF, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
 };
 use super::representation::{body_shape_rep_role, is_drawable_rep_item, RepresentationList};
@@ -194,7 +194,10 @@ impl UnboundedStreamScannerCore {
                 return;
             }
             K_UNIT_ASSIGN => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
-            rk @ REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => { extract_small_rel_edges(rk, id, body, record_truncated, out); return; }
+            rk @ (REL_VOIDS..=REL_INDEXED_TEXTURE_MAP | REL_MATERIAL_DEF) => {
+                extract_small_rel_edges(rk, id, body, record_truncated, out);
+                return;
+            }
             sk_raw @ K_SPATIAL_FIRST..=K_SPATIAL_LAST => {
                 let sk = sk_raw - K_SPATIAL_FIRST + 1;
                 counted = self.emit_spatial_node(sk, id, record_truncated, out);
@@ -333,11 +336,11 @@ impl UnboundedStreamScannerCore {
                     }
                 }
             }
-            REL_TYPES | REL_MATERIALS if single > 0 => {
-                let kc = if self.rec_stream_rel == REL_TYPES { COL_TYPE_KEYS } else { COL_MAT_KEYS };
-                for &t in self.v(V_REL_TARGETS) {
-                    if !out.push_bounded_pair(kc, MAX_REL_TARGETS, t, single) { hit_cap = true; break; }
-                }
+            kind @ (REL_MATERIALS | REL_TYPES) if single > 0 => {
+                let column = if kind == REL_TYPES { COL_TYPE_KEYS } else { COL_MAT_KEYS };
+                hit_cap = !out.push_association_edges(
+                    column, self.v(V_REL_TARGETS), single, self.rec_id as u32, MAX_REL_TARGETS,
+                );
             }
             _ => {}
         }
@@ -378,12 +381,17 @@ fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], counted: bool, out: &mu
             parse_opt_ref_at(body, slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index()),
             parse_opt_ref_at(body, slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT.index())),
         REL_STYLED_ITEM => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcStyledItem::ITEM.index()), Valid(id)),
+        REL_MATERIAL_DEF => (COL_STYLE_KEYS,
+            parse_opt_ref_at(body, slot::IfcMaterialDefinitionRepresentation::REPRESENTED_MATERIAL.index()), Valid(id)),
         REL_INDEXED_MAP => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcIndexedColourMap::MAPPED_TO.index()), Valid(id)),
         REL_INDEXED_TEXTURE_MAP => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcIndexedTextureMap::MAPPED_TO.index()), Valid(id)),
         _ => return,
     };
     match (from, to) {
-        (Valid(a), Valid(b)) => out.push_cols(column, &[a, b]),
+        (Valid(a), Valid(b)) if column == COL_VOID_KEYS => out.push_cols(column, &[a, b]),
+        (Valid(a), Valid(b)) => {
+            if !out.push_bounded_pair(column, MAX_REL_TARGETS, a, b) && !counted { out.truncated_record_count += 1; }
+        }
         (Refused, _) | (_, Refused) if !counted => out.truncated_record_count += 1,
         _ => {}
     }

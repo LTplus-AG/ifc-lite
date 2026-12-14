@@ -41,6 +41,7 @@ pub(super) const K_PROD_SHAPE: u8 = 25;
 pub(super) const K_UNIT_ASSIGN: u8 = 26;
 pub(super) const K_OPENING: u8 = 27;
 pub(super) const K_CONTEXT: u8 = 28;
+pub(super) const REL_MATERIAL_DEF: u8 = 29;
 pub(super) const IDENTITY_AFFINE: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 /// Outcome of reading an optional `#id` attribute: distinguishes explicit `$`/`*`
@@ -333,6 +334,7 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
         IfcType::IfcRelDefinesByProperties => REL_PROPS,
         IfcType::IfcRelDefinesByType => REL_TYPES,
         IfcType::IfcRelAssociatesMaterial => REL_MATERIALS,
+        IfcType::IfcMaterialDefinitionRepresentation => REL_MATERIAL_DEF,
         IfcType::IfcRelAggregates => REL_AGGREGATES,
         IfcType::IfcRelContainedInSpatialStructure => REL_CONTAINED,
         IfcType::IfcRelVoidsElement => REL_VOIDS,

@@ -265,7 +265,7 @@ export function dispatchToBackend(backend: BimBackend, namespace: string, method
   if (typeof fn !== 'function') {
     throw new Error(`Unknown method '${namespace}.${method}'`);
   }
-  return Reflect.apply(fn, ns, args);
+  return Reflect.apply(fn, ns, args ?? []);
 }
 
 // ============================================================================

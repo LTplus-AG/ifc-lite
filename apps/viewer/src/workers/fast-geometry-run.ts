@@ -31,7 +31,7 @@ export async function* fastRunEvents(
     tessellationQuality: settings.tessellationQuality ?? undefined,
     skipSmallCuts: settings.skipSmallCuts,
     skipVoids: settings.skipVoids,
-    gpuParametric: settings.gpuParametric === true,
+    gpuParametric: settings.gpuParametric,
   });
   try {
     await processor.init();

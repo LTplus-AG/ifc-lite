@@ -42,8 +42,8 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
     <table className="w-full table-fixed text-xs">
       <thead className="text-left text-muted-foreground">
         <tr>
-          <th className="w-[38%] py-1 font-normal">{t('lcaPanel.col.material')}</th>
-          <th className="w-[38%] py-1 font-normal">{t('lcaPanel.col.entry')}</th>
+          <th className="w-2/5 py-1 font-normal">{t('lcaPanel.col.material')}</th>
+          <th className="w-2/5 py-1 font-normal">{t('lcaPanel.col.entry')}</th>
           <th className="py-1 text-right font-normal">{t('lcaPanel.col.impact')}</th>
           <th className="w-7"><span className="sr-only">{t('lcaPanel.whatIf.badge')}</span></th>
         </tr>

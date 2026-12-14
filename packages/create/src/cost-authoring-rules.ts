@@ -30,7 +30,7 @@ export interface CostTypedValueInput {
  * `IFCBOGUSMEASURE(1.)` or `.BOGUS.` — well-formed STEP naming nothing in the
  * schema.
  */
-export const MEASURE_TYPES: ReadonlySet<string> = new Set<string>([
+const MEASURE_TYPES: ReadonlySet<string> = new Set<string>([
   'IfcMonetaryMeasure', 'IfcAreaMeasure', 'IfcVolumeMeasure', 'IfcLengthMeasure',
   'IfcMassMeasure', 'IfcTimeMeasure', 'IfcCountMeasure', 'IfcNumericMeasure',
   'IfcRatioMeasure', 'IfcReal', 'IfcInteger',
@@ -39,7 +39,7 @@ export const QUANTITY_KINDS: ReadonlySet<string> = new Set<string>([
   'IfcQuantityLength', 'IfcQuantityArea', 'IfcQuantityVolume', 'IfcQuantityWeight',
   'IfcQuantityTime', 'IfcQuantityCount', 'IfcQuantityNumber',
 ]);
-export const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set<string>(['ADD', 'DIVIDE', 'MODULO', 'MULTIPLY', 'SUBTRACT']);
+const ARITHMETIC_OPERATORS: ReadonlySet<string> = new Set<string>(['ADD', 'DIVIDE', 'MODULO', 'MULTIPLY', 'SUBTRACT']);
 export const COST_SCHEDULE_TYPES: ReadonlySet<string> = new Set<string>([
   'BUDGET', 'COSTPLAN', 'ESTIMATE', 'TENDER', 'PRICEDBILLOFQUANTITIES',
   'UNPRICEDBILLOFQUANTITIES', 'SCHEDULEOFRATES', 'USERDEFINED', 'NOTDEFINED',

@@ -10,8 +10,6 @@ import { writeFile } from 'node:fs/promises';
 import { format } from 'node:util';
 import { logger } from './logger.js';
 
-export type OutputFormat = 'json' | 'table' | 'csv';
-
 let consoleRoutedToStderr = false;
 
 /**
@@ -250,22 +248,4 @@ export function positionals(args: readonly string[], valueFlags: ReadonlySet<str
     out.push(arg);
   }
   return out;
-}
-
-/**
- * Get positional arguments (non-flag arguments).
- */
-export function getPositionalArgs(args: string[]): string[] {
-  const result: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i].startsWith('-')) {
-      // Skip flag and its value
-      if (!args[i].startsWith('--no-') && i + 1 < args.length && !args[i + 1].startsWith('-')) {
-        i++;
-      }
-      continue;
-    }
-    result.push(args[i]);
-  }
-  return result;
 }

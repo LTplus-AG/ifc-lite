@@ -42,7 +42,7 @@ function manual(reason: string): FixApplication {
 }
 
 /** How `changes` can be applied; see the module comment for the rules. */
-export function applicationOf(ctx: DiagnosisContext, changes: readonly FieldChange[]): FixApplication {
+function applicationOf(ctx: DiagnosisContext, changes: readonly FieldChange[]): FixApplication {
   const site = siteApplication(changes);
   if (site) return site;
   for (const c of changes) {

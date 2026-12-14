@@ -128,6 +128,39 @@ pub fn simplify_element(
         return Err(SimplifySkip::InvalidUnitScale);
     }
 
+    let mesh = merge_records_to_rebased_mesh(records, l2w, y_up)?;
+
+    // -- Simplify.
+    let (mut out, stats) = simplify_mesh(&mesh, &SimplifyOptions::for_level(level));
+    if out.indices.is_empty() || out.positions.is_empty() {
+        return Err(SimplifySkip::EmptyResult);
+    }
+    if out.normals.len() != out.positions.len() {
+        out.normals = averaged_vertex_normals(&out.positions, &out.indices);
+    }
+
+    let local_positions = build_local_positions(&out, &inv_l2w, rtc_offset, unit_scale);
+    let local_indices = out.indices.clone();
+    let render = project_render_frame(out, y_up);
+
+    Ok(SimplifiedElement {
+        render_positions: render.positions,
+        render_normals: render.normals,
+        render_indices: render.indices,
+        render_origin: render.origin,
+        local_positions,
+        local_indices,
+        tris_before: stats.tris_before,
+        tris_after: stats.tris_after,
+        cavity_components_dropped: stats.cavity_components_dropped,
+    })
+}
+
+fn merge_records_to_rebased_mesh(
+    records: &[SimplifyRecordInput<'_>],
+    l2w: [f64; 16],
+    y_up: bool,
+) -> Result<Mesh, SimplifySkip> {
     // -- Merge records into one IFC Z-up soup in the RTC-shifted world frame
     // (f64). The Y-up conversion is a proper rotation, preserving winding.
     let mut world: Vec<[f64; 3]> = Vec::new();
@@ -207,16 +240,15 @@ pub fn simplify_element(
     mesh.indices = indices;
     mesh.origin = centre;
     mesh.local_to_world = Some(l2w);
+    Ok(mesh)
+}
 
-    // -- Simplify.
-    let (mut out, stats) = simplify_mesh(&mesh, &SimplifyOptions::for_level(level));
-    if out.indices.is_empty() || out.positions.is_empty() {
-        return Err(SimplifySkip::EmptyResult);
-    }
-    if out.normals.len() != out.positions.len() {
-        out.normals = averaged_vertex_normals(&out.positions, &out.indices);
-    }
-
+fn build_local_positions(
+    out: &Mesh,
+    inv_l2w: &[f64; 16],
+    rtc_offset: [f64; 3],
+    unit_scale: f64,
+) -> Vec<f64> {
     // -- IFC-local output: true world -> inverse placement -> file units.
     let n_out = out.positions.len() / 3;
     let mut local_positions: Vec<f64> = Vec::with_capacity(n_out * 3);
@@ -226,17 +258,26 @@ pub fn simplify_element(
             chunk[1] as f64 + out.origin[1] + rtc_offset[1],
             chunk[2] as f64 + out.origin[2] + rtc_offset[2],
         ];
-        let local = transform_point(&inv_l2w, tw);
+        let local = transform_point(inv_l2w, tw);
         local_positions.extend_from_slice(&[
             local[0] / unit_scale,
             local[1] / unit_scale,
             local[2] / unit_scale,
         ]);
     }
-    let local_indices = out.indices.clone();
+    local_positions
+}
 
+struct RenderMesh {
+    positions: Vec<f32>,
+    normals: Vec<f32>,
+    indices: Vec<u32>,
+    origin: [f64; 3],
+}
+
+fn project_render_frame(out: Mesh, y_up: bool) -> RenderMesh {
     // -- Render output back in the caller's frame convention.
-    let (render_positions, render_normals, render_indices, render_origin) = if y_up {
+    if y_up {
         let positions = out
             .positions
             .chunks_exact(3)
@@ -253,21 +294,19 @@ pub fn simplify_element(
                 [n[0] as f32, n[1] as f32, n[2] as f32]
             })
             .collect();
-        (positions, normals, out.indices, zup_to_yup(out.origin))
+        RenderMesh {
+            positions,
+            normals,
+            indices: out.indices,
+            origin: zup_to_yup(out.origin),
+        }
     } else {
-        (out.positions, out.normals, out.indices, out.origin)
-    };
-
-    Ok(SimplifiedElement {
-        render_positions,
-        render_normals,
-        render_indices,
-        render_origin,
-        local_positions,
-        local_indices,
-        tris_before: stats.tris_before,
-        tris_after: stats.tris_after,
-        cavity_components_dropped: stats.cavity_components_dropped,
-    })
+        RenderMesh {
+            positions: out.positions,
+            normals: out.normals,
+            indices: out.indices,
+            origin: out.origin,
+        }
+    }
 }
 

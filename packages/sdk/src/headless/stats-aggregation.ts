@@ -22,7 +22,6 @@ export {
   createProjectUnitsResolver,
   createSourceUnitTracker,
   createUnresolvedUnitCounter,
-  resolveQuantitySourceUnit,
   withSiQuantities,
   type SourceUnitTracker,
   type UnresolvedQuantityRecorder,

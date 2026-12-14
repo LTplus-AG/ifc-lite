@@ -458,6 +458,7 @@ export function useIfcLoader() {
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
           clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); // out-of-core telemetry + scout reset
+          options?.onPrimaryReset?.();
           const prevScene = getGlobalRenderer()?.isReady() ? getGlobalRenderer()!.getScene() : null;
           if (prevScene) for (const idx of prevScene.getInstancedModelIndices()) prevScene.removeInstancedTemplatesForModel(idx);
           resetGpuParametricForPrimaryLoad(prevScene);
@@ -469,7 +470,6 @@ export function useIfcLoader() {
         // Reset memory accounting so per-load summaries don't accumulate across files.
         memoryAccounting.reset();
         memoryAccounting.recordPhase({ phase: 'load-start' });
-
         {
           const st = useViewerStore.getState();
           if (!st.loading) setLoading(true);
@@ -1534,7 +1534,7 @@ export function useIfcLoader() {
       // Adaptive interval: larger files get less frequent updates to reduce React re-render overhead
       let pendingMeshes: MeshData[] = [];
       let publishedAuthoritativeBatch = false; // the scout can record firstAppend before any authoritative batch
-      let lastRenderTime = 0;
+      let lastRenderTime = -Infinity; // the first non-empty batch never waits
       const RENDER_INTERVAL_MS = getRenderIntervalMs(fileSizeMB);
       const markFirstVisibleGeometry = () => {
         if (firstVisibleGeometryMs !== null) return;
@@ -1544,6 +1544,25 @@ export function useIfcLoader() {
           console.log(`[useIfc] First visible geometry for ${file.name}: ${firstVisibleGeometryMs.toFixed(0)}ms`);
         });
       };
+
+      const publishMeshes = (now: number, coordinateInfo?: CoordinateInfo, final = false) => {
+        if (!pendingMeshes.length || isStale()) return;
+        if (firstAppendGeometryBatchMs === null) {
+          firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
+          console.log(`[useIfc] First appendGeometryBatch for ${file.name}: ${firstAppendGeometryBatchMs.toFixed(0)}ms`);
+        }
+        if (earlyScout?.isProvisionalActive()) earlyScout.replaceWithAuthoritativeBatch(pendingMeshes, coordinateInfo, setGeometryResult);
+        else { earlyScout?.supersede(); appendGeometryBatch(modelId, pendingMeshes, coordinateInfo); }
+        publishedAuthoritativeBatch = true;
+        pendingMeshes = [];
+        lastRenderTime = now;
+        markFirstVisibleGeometry();
+        if (!final) setProgress({
+          phase: `Partial model (${totalMeshes} ${totalMeshes === 1 ? 'mesh' : 'meshes'})`,
+          percent: 50 + Math.min(45, (totalMeshes / Math.max(estimatedTotal / 10, totalMeshes, 1)) * 45),
+        });
+      };
+      const publishPending = () => publishMeshes(performance.now(), finalCoordinateInfo ?? undefined);
 
       // Declare at function scope so the catch block can always reach it.
       let closeGeometryIterator: (() => Promise<void>) | null = null;
@@ -1584,7 +1603,14 @@ export function useIfcLoader() {
             batchCount,
             fileSizeMB,
           );
-          const nextResult = await pullWithStallWatchdog(geometryIterator.next(), watchdogMs, lastTotalMeshes, streamWatchdog);
+          // A slow worker can leave a batch buffered for seconds. Heartbeats
+          // restart the watchdog, but must never push back the paint deadline.
+          const afterMs = pendingMeshes.length ? lastRenderTime + RENDER_INTERVAL_MS - performance.now() : 0;
+          if (pendingMeshes.length && afterMs <= 0) publishPending();
+          const nextResult = await pullWithStallWatchdog(
+            geometryIterator.next(), watchdogMs, lastTotalMeshes, streamWatchdog, undefined,
+            pendingMeshes.length ? { afterMs, publish: publishPending } : undefined,
+          );
 
           if (nextResult.done) {
             await closeGeometryIterator();
@@ -1708,30 +1734,7 @@ export function useIfcLoader() {
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 
-                // FIRST BATCH: Render immediately for fast first frame
-                // SUBSEQUENT: Throttle to reduce React re-renders
-                const timeSinceLastRender = eventReceived - lastRenderTime;
-                const shouldRender = batchCount === 1 || timeSinceLastRender >= RENDER_INTERVAL_MS;
-
-                if (shouldRender && pendingMeshes.length > 0) {
-                  if (firstAppendGeometryBatchMs === null) {
-                    firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
-                    console.log(`[useIfc] First appendGeometryBatch for ${file.name}: ${firstAppendGeometryBatchMs.toFixed(0)}ms`);
-                  }
-                  if (earlyScout?.isProvisionalActive()) earlyScout.replaceWithAuthoritativeBatch(pendingMeshes, event.coordinateInfo, setGeometryResult);
-                  else { earlyScout?.supersede(); appendGeometryBatch(modelId, pendingMeshes, event.coordinateInfo); }
-                  publishedAuthoritativeBatch = true;
-                  pendingMeshes = [];
-                  lastRenderTime = eventReceived;
-                  markFirstVisibleGeometry();
-
-                  // Update progress
-                  const progressPercent = 50 + Math.min(45, (totalMeshes / Math.max(estimatedTotal / 10, totalMeshes)) * 45);
-                  setProgress({
-                    phase: `Rendering geometry (${totalMeshes} meshes)`,
-                    percent: progressPercent
-                  });
-                }
+                if (eventReceived - lastRenderTime >= RENDER_INTERVAL_MS) publishMeshes(eventReceived, event.coordinateInfo);
                 // #7955: retained shard-only batches publish bounds and a first frame here. Under the
                 // global instance plan an exact load publishes its first one, before any flat mesh: an
                 // all-instanced scene has no flat batch to do it. Exact keeps its flat-batch throttle after.
@@ -1762,19 +1765,7 @@ export function useIfcLoader() {
             case 'complete':
               if (!streamingFileOoc) parserEntityIndexHandoff.release();
               streamCompleteMs = trace.milestone('geometry.streamComplete');
-              // Flush remaining pending meshes — PRIMARY only. A federated add
-              // never pushed to pendingMeshes; it paints atomically at finalize.
-              if (target.kind === 'primary' && pendingMeshes.length > 0) {
-                if (firstAppendGeometryBatchMs === null) {
-                  firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
-                  console.log(`[useIfc] First appendGeometryBatch for ${file.name}: ${firstAppendGeometryBatchMs.toFixed(0)}ms`);
-                }
-                if (earlyScout?.isProvisionalActive()) earlyScout.replaceWithAuthoritativeBatch(pendingMeshes, event.coordinateInfo, setGeometryResult);
-                else { earlyScout?.supersede(); appendGeometryBatch(modelId, pendingMeshes, event.coordinateInfo); }
-                pendingMeshes = [];
-                markFirstVisibleGeometry();
-              }
-
+              if (target.kind === 'primary') publishMeshes(eventReceived, event.coordinateInfo, true);
               finalCoordinateInfo = event.coordinateInfo ?? null;
 
               // Geometry diagnostics (the typed GeometryDiagnostics contract on the
@@ -1821,7 +1812,7 @@ export function useIfcLoader() {
                 }
               }
 
-              setProgress({ phase: 'Finalizing model', percent: 100 }); // 'Complete' only once metadata is accepted (#12226 review)
+              setProgress({ phase: 'Finalizing model', percent: 100, indeterminate: true }); // 'Complete' only once metadata is accepted (#12226 review)
               memoryAccounting.endPhase('geometry');
               memoryAccounting.recordPhase({ phase: 'geometry-complete' });
               console.log(memoryAccounting.formatSummary());
@@ -2153,7 +2144,7 @@ export function useIfcLoader() {
       finally { oocSession.cleanup(() => geometryHandle?.parseSettled(), true); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
-  }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
+  }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 
   const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => { hydrateMutations(); return loadModel({ file }, target, options); }, [loadModel]);
   const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => {

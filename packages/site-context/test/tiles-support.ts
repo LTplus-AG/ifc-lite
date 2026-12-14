@@ -78,7 +78,7 @@ export function wgs84ToLv95(lonDeg: number, latDeg: number, h = 0): { x: number;
 }
 
 /** LV95 → WGS84 lon/lat by Newton iteration on `wgs84ToLv95` (only for building synthetic tiles). */
-export function lv95ToWgs84(x: number, y: number): { lon: number; lat: number } {
+function lv95ToWgs84(x: number, y: number): { lon: number; lat: number } {
   let lon = 7.4386 + (x - 2_600_000) / 76_000, lat = 46.9524 + (y - 1_200_000) / 111_200;
   for (let i = 0; i < 8; i++) {
     const p = wgs84ToLv95(lon, lat);

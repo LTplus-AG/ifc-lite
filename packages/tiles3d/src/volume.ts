@@ -138,7 +138,7 @@ function overlaps(a: Array<[number, number]>, b: Array<[number, number]>): boole
 }
 
 /** `region` volume (radians) against the query. Transforms never apply to regions. */
-export function regionIntersects(q: PreparedRegion, region: readonly number[]): boolean {
+function regionIntersects(q: PreparedRegion, region: readonly number[]): boolean {
   const [w, s, e, n, h0, h1] = region;
   if (!(s * RAD <= q.region.north && q.region.south <= n * RAD)) return false;
   if (!overlaps(lonSpans(w * RAD, e * RAD), q.lonSpans)) return false;

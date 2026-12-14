@@ -22,6 +22,7 @@ import { auditIDSDocument } from '../audit/index.js';
 import { validateIDS } from '../validation/validator.js';
 import { createDataAccessor } from '../bridge/data-accessor.js';
 import type { IDSBoundsConstraint } from '../types.js';
+import { compareOrdered } from './xsd-order.js';
 
 const idsWith = (base: string, facets: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -309,5 +310,54 @@ describe('#7399 — xs:duration compares in XSD order', () => {
   it('rejects a duration bound with no component', () => {
     const c = boundsOf('xs:duration', '<xs:maxInclusive value="P"/>');
     expect(c.unparseableFacets).toEqual([{ facet: 'maxInclusive', rawValue: 'P' }]);
+  });
+});
+
+describe('#13369 — signed and extended years order like any other', () => {
+  it('a five-digit year is after year 9999, and a BCE year before 1 CE', () => {
+    const c = range('xs:date', '-0001-01-01', '10000-01-01');
+    expect(['10000-01-01', '-0001-01-01', '0001-01-01', '9999-12-31'].map((v) => matchConstraint(c, v))).toEqual([true, true, true, true]);
+    expect(['10000-01-02', '-0002-12-31'].map((v) => matchConstraint(c, v))).toEqual([false, false]);
+    // A BCE year is a leap year as written, as the validator and libxml2 read it.
+    const bce = boundsOf('xs:date', '<xs:maxExclusive value="-0004-03-01"/>');
+    expect(matchConstraint(bce, '-0004-02-29')).toBe(true);
+    // No year zero lies between 1 BCE and 1 CE: an hour apart, a zone-less bound leaves them unordered.
+    const ce = boundsOf('xs:dateTime', '<xs:minInclusive value="-0001-12-31T23:00:00"/>');
+    expect(matchConstraint(ce, '0001-01-01T00:00:00Z')).toBe(false);
+    expect(matchConstraint(ce, '0001-01-02T00:00:00Z')).toBe(true);
+  });
+
+  it('a year past eight digits is a valid bound, and dates in it order within it', async () => {
+    const c = range('xs:date', '2020-01-01', '2025-12-31');
+    expect(matchConstraint(c, `1${'0'.repeat(400)}-01-01`)).toBe(false);
+    expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="99999999-12-31T23:59:59Z"/>'), '99999999-12-31T23:59:58Z')).toBe(true);
+    const big = '1'.repeat(9);
+    expect(matchConstraint(boundsOf('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`), `${big}-01-01`)).toBe(true);
+    expect(getConstraintMismatchReason(c, `${big}-01-01`)).not.toContain('not a valid');
+    const { issues } = await auditIDSDocument(idsWith('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`));
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+  });
+
+  it('a year too long to order exactly still orders against a year far from it', async () => {
+    const sentinel = boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>');
+    expect(['2024-01-01', '-100000001-01-01', '100000001-01-01'].map((v) => matchConstraint(sentinel, v))).toEqual([true, true, false]);
+    // Within one such year the rest of the date orders it.
+    const year = range('xs:date', '100000000-01-01', '100000000-06-30');
+    expect(['100000000-01-01', '100000000-06-30', '100000000-07-01', '100000001-01-01'].map((v) => matchConstraint(year, v))).toEqual([true, true, false, false]);
+    // Across adjacent such years, the dates order by how far apart they are.
+    const min = boundsOf('xs:dateTime', '<xs:minInclusive value="100000000-01-01T00:00:00Z"/>');
+    expect(['100000001-06-01T00:00:00Z', '99999999-06-01T00:00:00Z', '99999999-12-31T23:59:59Z'].map((v) => matchConstraint(min, v))).toEqual([true, false, false]);
+    // A zone-less date within 14 hours of the year's turn stays unordered.
+    expect(matchConstraint(min, '99999999-12-31T20:00:00')).toBe(false);
+    expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="100000000-01-01T00:00:00Z"/>'), '99999999-12-31T20:00:00')).toBe(false);
+    expect(matchConstraint(boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>'), '99999999-06-30')).toBe(true);
+    const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
+    expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
+    expect(compareOrdered('99999999-01-01Z', '100000000-06-15Z', 'xs:date')).toBe(-1);
+    // Year 100000000 is a leap year (its last four digits are 0000), so the next year starts 366 days on.
+    expect(compareOrdered('100000000-12-31T23:00:00Z', '100000001-01-01T01:00:00+02:00', 'xs:dateTime')).toBe(0);
+    expect(compareOrdered('-100000000-12-31T23:00:00Z', '-99999999-01-01T01:00:00+02:00', 'xs:dateTime')).toBe(0);
+    const inverted = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="1000000001-01-01"/><xs:maxInclusive value="1000000000-01-01"/>'));
+    expect(inverted.issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
   });
 });

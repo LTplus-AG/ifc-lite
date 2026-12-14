@@ -49,7 +49,7 @@ export function objectPlacementOf(r: PlacementReader, productId: number): number
 }
 
 /** An `IfcLocalPlacement`'s `PlacementRelTo`, or null for a root placement. */
-export function parentPlacementOf(r: PlacementReader, placementId: number): number | null {
+function parentPlacementOf(r: PlacementReader, placementId: number): number | null {
   const placement = attrs(r, placementId);
   return placement ? asExpressIdRef(placement[0]) : null;
 }
@@ -97,7 +97,7 @@ export function uprightFrame(r: PlacementReader, placementId: number): PlanFrame
 }
 
 /** `inner` (in `outer`'s frame) re-expressed in `outer`'s parent frame. */
-export function composeFrames(outer: PlanFrame, inner: PlanFrame): PlanFrame {
+function composeFrames(outer: PlanFrame, inner: PlanFrame): PlanFrame {
   return { origin: applyFrame(outer, inner.origin), axis: rotateBy(outer.axis, inner.axis) };
 }
 

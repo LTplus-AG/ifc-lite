@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "resolveConfigTimeout must strip numeric separators, or a config testTimeout of 30_000 resolves to NaN instead of 30000.",
+  "key": "scripts/lib/vitest-config-timeout.mjs",
+  "mutation": "tests/evidence/cleanup-p04-vitest-config-timeout/numeric-separator.oracle.patch",
+  "test": "scripts/lib/vitest-timeout-audit.test.mjs"
+}

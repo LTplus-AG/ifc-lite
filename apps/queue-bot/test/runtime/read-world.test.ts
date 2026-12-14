@@ -70,8 +70,8 @@ describe('readWorld', () => {
       rawPr(6, { timelineItems: events(applied('louistrue'), removed) }),
       rawPr(7, { timelineItems: events() }),
       rawPr(8, {
-        labels: { nodes: [{ name: 'mergify-trial' }, { name: 'queue:hold' }] },
-        timelineItems: events(applied('other-writer', 'mergify-trial')),
+        labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] },
+        timelineItems: events(applied('other-writer')),
       }),
       rawPr(9, {
         labels: { nodes: [{ name: 'mergify-trial' }] },
@@ -81,7 +81,7 @@ describe('readWorld', () => {
     // PR 7's complete history has no `queue` event, so its provenance is read from REST (also empty).
     gh.on('GET', `${API}/issues/7/events`, { status: 200, body: [] });
     const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
-    expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([1, 4, 9]);
+    expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([1, 4]);
     expect(gh.calls('GET', /\/issues\/\d+\/events$/).map((c) => c.path)).toEqual([`${API}/issues/7/events`]);
     expect(world.prs.find((pr) => pr.number === 8)?.labels).toEqual(['queue:hold']);
   });
@@ -120,7 +120,7 @@ describe('readWorld', () => {
       [5, false],
       [6, true],
     ]);
-    expect(r.world.policy.labels.queue).toEqual(['queue', 'mergify-trial']);
+    expect(r.world.policy.labels.queue).toEqual(['queue']);
     expect(r.world.switches).toEqual({ queueEnabled: false, grokKill: 'off' });
     expect(r.meta.get(5)).toEqual({ title: 'PR 5', body: 'body', author: 'dev' });
     expect(r.requests).toBeLessThanOrEqual(10);
@@ -148,7 +148,7 @@ describe('readWorld', () => {
     const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
     expect(r.world.prs.map((p) => p.number)).toEqual([5, 9]);
     const q = (gh.calls('POST', '/graphql')[0].body as { query: string }).query;
-    expect(q).toContain('labels: ["queue", "mergify-trial"]');
+    expect(q).toContain('labels: ["queue"]');
     expect(q).toContain('pr9: pullRequest(number: 9)');
   });
 

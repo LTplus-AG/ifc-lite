@@ -1,0 +1,11 @@
+--- a/scripts/lib/vitest-config-timeout.mjs
++++ b/scripts/lib/vitest-config-timeout.mjs
+@@ -102,7 +102,7 @@
+   const colonIdx = m.index + m[0].length - 1;
+   const raw = extractAssignedValue(clean, colonIdx);
+   if (NUMERIC_RE.test(raw)) {
+-    return { determined: true, value: Number(raw) };
++    return { determined: true, value: Number(raw.replace(/_/g, '')) };
+   }
+   return { determined: false, value: null };
+ }

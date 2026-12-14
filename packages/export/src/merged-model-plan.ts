@@ -45,7 +45,7 @@ export function withUsableSource(models: MergeModelInput[]): MergeModelInput[] {
 }
 
 /** Resolve a model's length unit scale (raw IFC length → metres). */
-export function resolveUnitScale(model: MergeModelInput): number {
+function resolveUnitScale(model: MergeModelInput): number {
   const explicit = model.lengthUnitScale;
   if (typeof explicit === 'number' && explicit > 0) return explicit;
   const fromStore = model.dataStore.lengthUnitScale;

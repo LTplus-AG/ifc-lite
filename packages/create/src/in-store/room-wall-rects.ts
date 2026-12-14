@@ -50,7 +50,6 @@
 
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { roomConvexHull as convexHull } from './room-footprint-native.js';
-export { roomConvexHull as convexHull } from './room-footprint-native.js';
 
 type Pt = [number, number];
 

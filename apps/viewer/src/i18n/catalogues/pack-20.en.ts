@@ -191,6 +191,7 @@ export const pack20En = {
   'siteContext.category.terrain': 'Terrain',
   'siteContext.category.parcel': 'Parcel',
   'siteContext.category.buildings': 'Buildings',
+  'siteContext.category.vegetation': 'Vegetation',
   'siteContext.section.imagery': 'Drape aerial imagery',
   'siteContext.section.load': 'Load site context',
   'siteContext.section.cancel': 'Cancel',

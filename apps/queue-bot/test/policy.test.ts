@@ -35,7 +35,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     const p = parsePolicy(POLICY_TEXT);
     expect(p.version).toBe(1);
     expect(p.base).toBe('main');
-    expect(p.labels).toEqual({ queue: ['queue', 'mergify-trial'], hold: 'queue:hold', hotfix: 'queue:hotfix', halt: 'grok-bot:halt' });
+    expect(p.labels).toEqual({ queue: ['queue'], hold: 'queue:hold', hotfix: 'queue:hotfix', halt: 'grok-bot:halt' });
     expect(p.controlIssue).toBe(0);
     expect(p.readiness).toEqual({
       requiredPrChecks: ['CLA', 'PR review signal'],

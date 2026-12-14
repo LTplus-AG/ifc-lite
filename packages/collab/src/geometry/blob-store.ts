@@ -272,9 +272,9 @@ export class HttpBlobStore implements BlobStore {
     const res = await this.fetchImpl(this.url(hash), {
       method: 'PUT',
       headers: this.headers({ 'content-type': contentType ?? 'application/octet-stream' }),
-      // TS 5.7's tightened `Uint8Array<ArrayBufferLike>` typing doesn't
-      // satisfy `BodyInit` directly; the runtime accepts Uint8Array fine.
-      body: bytes as unknown as BodyInit,
+      // Copy only when backed by SharedArrayBuffer; otherwise zero-copy view as BodyInit.
+      body: bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes),
       // Spread so the key is ABSENT when there is no signal: `signal:
       // undefined` is not equivalent to omitting it for every fetch impl.
       ...(options?.signal && { signal: options.signal }),

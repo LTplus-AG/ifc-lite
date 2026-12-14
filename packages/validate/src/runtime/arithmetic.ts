@@ -41,7 +41,7 @@ function contains(agg: Aggregate, v: Value): boolean {
 }
 
 /** Append members using the same instance-equality comparison as IN and intersection. */
-export function uniqueMembers(items: Aggregate, base: Aggregate = []): Aggregate {
+function uniqueMembers(items: Aggregate, base: Aggregate = []): Aggregate {
   const out = copyAggregate(base);
   for (const item of items) if (!contains(out, item)) out.push(item);
   return markSet(out);

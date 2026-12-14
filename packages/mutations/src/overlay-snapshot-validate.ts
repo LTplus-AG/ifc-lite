@@ -35,6 +35,7 @@ function attributeValue(value: unknown): void {
     if (Array.isArray(item)) { for (const child of item) pending.push(child); continue; }
     if (item === null || ['string', 'number', 'boolean'].includes(typeof item)) continue;
     const marker = record(item), keys = Object.keys(marker);
+    if (keys.length === 1 && typeof marker.literal === 'string') continue;
     if (keys.length === 1 && typeof marker.real === 'number') continue;
     const typed = keys.length === 1 && marker.typed ? record(marker.typed) : null;
     if (!typed || typeof typed.type !== 'string') throw new TypeError('Invalid snapshot IFC attribute.');

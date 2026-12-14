@@ -63,7 +63,7 @@ export interface RegistryData {
 /** One entity row: name, abstract (0/1), parent (-1 = none), own attribute
  *  ids, then all attribute ids or 0 (= parent's ++ own), then the ancestry as
  *  string ids or 0 (= parent's ++ name). */
-export type EncodedEntityRow = [number, number, number, number[], number[] | 0, number[] | 0];
+type EncodedEntityRow = [number, number, number, number[], number[] | 0, number[] | 0];
 
 export interface EncodedSchemaRegistry {
   /** Schema name. */

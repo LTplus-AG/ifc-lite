@@ -35,7 +35,7 @@ export function makeDelta(nodes: IfcxNode[]): IfcxFile {
   };
 }
 
-export const baseNodes: IfcxNode[] = [
+const baseNodes: IfcxNode[] = [
   { path: 'storey-eg', children: { Wall: 'wall-1' } },
   {
     path: 'wall-1',

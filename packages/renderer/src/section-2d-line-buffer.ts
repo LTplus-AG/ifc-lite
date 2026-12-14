@@ -62,7 +62,7 @@ export interface AnchoredLineVertices {
 }
 
 /** Multiple independent RTE anchors for one logical overlay channel. */
-export type PartitionedLineVertices = readonly AnchoredLineVertices[];
+type PartitionedLineVertices = readonly AnchoredLineVertices[];
 export type LineVertices = Float32Array | AnchoredLineVertices | PartitionedLineVertices;
 
 export function lineVertexFloatCount(vertices: LineVertices): number {

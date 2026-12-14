@@ -5,6 +5,7 @@
 /** The existing native metadata surface, with explicit current type quantity coverage. */
 export { resolveEffectiveEntityRecord, type EffectiveEntityRecord, type EntityRecordEdits } from './effective-entity-record.js';
 export { effectiveMetadataRecord } from './effective-metadata-record.js';
+export { namedMetadataValue, positionalMetadataValue } from './metadata-edit-value.js';
 export { effectiveStructuralView } from './effective-structural-view.js';
 export { resolveEffectiveRelationshipOverlay, effectiveRelationshipEdges, type EffectiveRelationship, type EffectiveRelationshipOverlay, type RelationshipOverlayReader } from './effective-relationship-overlay.js';
 export { effectiveSpatialMemberIds, type EffectiveSpatialContext } from './effective-spatial-members.js';

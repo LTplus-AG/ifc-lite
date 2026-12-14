@@ -8,7 +8,7 @@ import type { IfcClasses } from './ifc-classes.js';
 import { plural, type Report } from './report.js';
 import type { RhinoImportEntity, RhinoImportPropertySet, RhinoImportVisibility } from './types.js';
 
-export const FALLBACK_CLASS = 'IfcBuildingElementProxy';
+const FALLBACK_CLASS = 'IfcBuildingElementProxy';
 /** Namespace for the GlobalId of an object whose own UUID cannot supply one. */
 const FALLBACK_NAMESPACE = '6f1e2b0a-7c1d-4f7e-9d59-3c0f4a1d2b77';
 /** `IFC::*` keys that fill entity columns instead of the `IFC` property set. */

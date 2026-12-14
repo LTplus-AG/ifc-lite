@@ -12,8 +12,10 @@ import { useId, useRef, useState, type DragEvent } from 'react';
 import { ClipboardPen, FilePlus2, FolderOpen } from 'lucide-react';
 import { createStudioDocument, fromIdsDocument } from '@ifc-lite/ids-authoring';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { importStudioFile } from '@/lib/ids-studio/import';
 import { cn } from '@/lib/utils';
 import { StudioDrafts } from './StudioDrafts';
@@ -30,10 +32,36 @@ export function StudioEmptyState() {
     const revision = useViewerStore.getState().idsStudioRevision;
     const result = await importStudioFile(file);
     if (useViewerStore.getState().idsStudioRevision !== revision) return;
-    if (result.ok) { setError(null); open(result.doc); } else setError(result.error);
+    if (!result.ok) { setError(result.error); return; }
+    setError(null);
+    open(result.state ?? result.doc);
+    // An IDS-Light import reports what it changed or left out.
+    const notes = result.notes ?? [];
+    if (notes.length > 0) {
+      const text = notes.join('\n');
+      // Without clipboard access the notes are saved as a file, so none is lost behind the first.
+      const save = (error: unknown) => {
+        console.warn('[ids-studio] could not copy import notes; saving them as a file', error);
+        // A long source name loses its tail, not the `-import-notes` suffix.
+        const name = modelExportFilename(file.name, 'txt', '-import-notes');
+        downloadFile(text, name, 'text/plain;charset=utf-8');
+        toast.info(t('idsStudio.empty.notesSaved', { file: name }));
+      };
+      toast.info(t('idsStudio.empty.importNotes', { count: notes.length, first: notes[0] }), {
+        label: t('idsStudio.empty.copyNotes'),
+        // Written inside the click, as Safari requires; a missing clipboard or one that throws at once is a refusal too.
+        onClick: () => {
+          try {
+            void navigator.clipboard.writeText(text).catch(save);
+          } catch (error) {
+            save(error);
+          }
+        },
+      });
+    }
   };
   const [dragging, setDragging] = useState(false);
-  // Dropping an .ids / .xml / .idsz anywhere on the empty state opens it.
+  // Dropping an .ids / .xml / .idsz / IDS-Light file anywhere on the empty state opens it.
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (![...(event.dataTransfer?.types ?? [])].includes('Files')) return;
     event.preventDefault();
@@ -66,7 +94,7 @@ export function StudioEmptyState() {
       <Button type="submit" size="sm" className="h-7"><FilePlus2 className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.create')}</Button>
     </form>
     <div className="space-y-1 rounded border border-border p-2">
-      <input ref={fileInput} type="file" accept=".ids,.xml,.idsz" className="hidden" aria-label={t('idsStudio.empty.openFile')}
+      <input ref={fileInput} type="file" accept=".ids,.xml,.idsz,.yaml,.yml,.json" className="hidden" aria-label={t('idsStudio.empty.openFile')}
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void openFile(file); }} />
       <Button size="sm" variant="outline" className="h-7" onClick={() => fileInput.current?.click()}>
         <FolderOpen className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.openFile')}

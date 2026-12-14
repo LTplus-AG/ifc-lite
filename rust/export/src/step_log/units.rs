@@ -8,6 +8,8 @@
 //! edited member whose edit named no unit keeps its source `Unit` reference
 //! (`read_source_members`). Ported as-is so the two writers agree.
 
+use ifc_lite_core::slot;
+
 use super::jsval::JsVal;
 use super::source::Source;
 
@@ -78,7 +80,7 @@ pub(crate) fn find_length_unit_reference(
     }
     let project = src.of_type("IFCPROJECT").first().copied()?;
     let (_, attrs) = src.entity(project)?;
-    let assignment = attrs.get(8)?.as_num()? as u32;
+    let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     if is_deleted(assignment) {
         return None;
     }
@@ -91,18 +93,22 @@ pub(crate) fn find_length_unit_reference(
         }
         let Some((ty, uattrs)) = src.entity(unit_id) else { continue };
         let clean = |v: Option<&JsVal>| v.and_then(JsVal::as_str).map(|s| s.replace('.', "").to_uppercase());
-        if clean(uattrs.get(1)).as_deref() != Some("LENGTHUNIT") {
+        if clean(uattrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_deref() != Some("LENGTHUNIT") {
             continue;
         }
         if ty == "IFCSIUNIT" {
-            let prefix = clean(uattrs.get(2)).unwrap_or_default();
-            let name = clean(uattrs.get(3)).unwrap_or_default();
+            let prefix = clean(uattrs.get(slot::IfcSIUnit::PREFIX.index())).unwrap_or_default();
+            let name = clean(uattrs.get(slot::IfcSIUnit::NAME.index())).unwrap_or_default();
             if normalize_map_unit_name(&format!("{prefix}{name}")) == preferred {
                 return Some(unit_id);
             }
         }
         if ty == "IFCCONVERSIONBASEDUNIT" {
-            let name = uattrs.get(2).and_then(JsVal::as_str).map(normalize_map_unit_name).unwrap_or_default();
+            let name = uattrs
+                .get(slot::IfcConversionBasedUnit::NAME.index())
+                .and_then(JsVal::as_str)
+                .map(normalize_map_unit_name)
+                .unwrap_or_default();
             if name == preferred {
                 return Some(unit_id);
             }

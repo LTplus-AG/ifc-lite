@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning an empty ElementPayload from storeSpec for composite element specs produces wrong DAG hashes in dag-engine.test.ts.",
+  "key": "packages/provenance/src/dag-spec.ts",
+  "mutation": "tests/evidence/provenance-dag-spec/empty-element-builder.oracle.patch",
+  "test": "packages/provenance/src/dag-engine.test.ts"
+}

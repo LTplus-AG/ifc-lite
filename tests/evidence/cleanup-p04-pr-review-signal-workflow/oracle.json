@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "matrixSkipAliases must map every expanded matrix name to its template, or a matrix job skipped before expansion reads as missing lanes.",
+  "key": "scripts/lib/pr-review-signal-workflow.mjs",
+  "mutation": "tests/evidence/cleanup-p04-pr-review-signal-workflow/matrix-aliases.oracle.patch",
+  "test": "scripts/lib/pr-review-signal.test.mjs"
+}

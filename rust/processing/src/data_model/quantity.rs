@@ -111,7 +111,7 @@ impl QuantityKind {
 /// `Number`, `Weight`, `Time`) keeps its value. The seven classes share no
 /// supertype that declares it, so the position is named once here and the
 /// assertions below fail the build if any class disagrees.
-const QUANTITY_VALUE: usize = slot::IfcQuantityLength::LENGTH_VALUE.index();
+pub(super) const QUANTITY_VALUE: usize = slot::IfcQuantityLength::LENGTH_VALUE.index();
 const _: () = {
     assert!(slot::IfcQuantityArea::AREA_VALUE.index() == QUANTITY_VALUE);
     assert!(slot::IfcQuantityVolume::VOLUME_VALUE.index() == QUANTITY_VALUE);

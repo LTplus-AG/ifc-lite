@@ -66,7 +66,8 @@ export interface IdsStudioSlice {
   idsStudioFixPreview: IdsStudioFixPreview | null;
 
   /** Throws when the authoring runtime is not installed yet (see `loadIdsStudioRuntime`). */
-  idsStudioOpen: (doc: StudioDocument, draftId?: string) => void;
+  /** A state keeps its history: an import's one entry names its source file. */
+  idsStudioOpen: (doc: StudioDocument | StudioState, draftId?: string) => void;
   idsStudioClose: () => void;
   /** Gate + commit as one undo step. Refused batches change nothing. */
   idsStudioDispatch: (ops: readonly StudioOp[], info?: StudioDispatchInfo) => IdsStudioDispatchOutcome;
@@ -127,7 +128,7 @@ export const createIdsStudioSlice: StateCreator<IdsStudioSlice, [], [], IdsStudi
     idsStudioOpen: (doc, draftId) => {
       const rt = runtime();
       set({
-        idsStudioState: rt.createStudioState(doc),
+        idsStudioState: 'history' in doc ? doc : rt.createStudioState(doc),
         idsStudioDraftId: draftId ?? rt.uuidv7(),
         idsStudioRevision: get().idsStudioRevision + 1,
         idsStudioSelection: null,

@@ -285,8 +285,8 @@ export interface SpatialFrustum {
 // Lens Types (re-export core types for SDK consumers)
 // ============================================================================
 
-import type { Lens, LensRule, RGBAColor } from '@ifc-lite/lens';
-export type { Lens, LensRule, RGBAColor };
+import type { RGBAColor } from '@ifc-lite/lens';
+export type { RGBAColor };
 
 // ============================================================================
 // Mutation Types
@@ -436,7 +436,7 @@ export interface MutateBackendMethods {
  * graph) derives from a stable key so a re-run updates the element instead
  * of duplicating it. A malformed GlobalId is refused by the builder.
  */
-export interface AddElementCommonParams {
+interface AddElementCommonParams {
   Name?: string;
   Description?: string;
   ObjectType?: string;

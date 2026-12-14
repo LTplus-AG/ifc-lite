@@ -4,7 +4,7 @@
 
 /** ISO 10303-11 lexer for the EXPRESS used by the IFC schemas. */
 
-export type TokenKind = 'id' | 'int' | 'real' | 'str' | 'op' | 'eof';
+type TokenKind = 'id' | 'int' | 'real' | 'str' | 'op' | 'eof';
 
 export interface Token {
   kind: TokenKind;

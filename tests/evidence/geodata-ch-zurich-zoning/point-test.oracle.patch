@@ -1,0 +1,11 @@
+--- a/packages/geodata-ch/src/oereb-zh.ts
++++ b/packages/geodata-ch/src/oereb-zh.ts
+@@ -214,7 +214,7 @@
+     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
+   }
+   const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
+-  const hits = all.flatMap(({ props, geometry }) => (geometry ? [{ props, geometry }] : []));
++  const hits = all.flatMap(({ props, geometry }) => (geometry && pointInArea(x, y, geometry) ? [{ props, geometry }] : []));
+   return { url, hits, untested: all.filter((f) => f.geometry === null).length };
+ }
+ 

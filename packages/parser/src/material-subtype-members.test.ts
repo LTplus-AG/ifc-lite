@@ -40,6 +40,51 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(info?.layers?.[0].materialCategory).toBe('Board');
     });
 
+    it('retains source positions past invalid, missing and wrong-kind references', async () => {
+        const store = await parse([...COMMON,
+            "#12=IFCMATERIALLAYER(#1,0.025,.F.,'Face',$,$,$);",
+            "#13=IFCMATERIALLAYERSET((#12,$,#999,#2,#12),'Stack',$);",
+            "#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),#13);",
+        ]);
+        const [info] = extractAllMaterialsOnDemand(store, 10);
+        expect(info.unresolved).toBe(true);
+        expect(info.layers).toMatchObject([{ materialName: 'Gypsum' }, { materialName: 'Gypsum', sourceIndex: 5 }]);
+    });
+
+    it('marks a missing required member aggregate unresolved; an empty one or a missing optional one stays a readable empty set (#3515)', async () => {
+        for (const slots of ['$', '()']) {
+            const store = await parse([...COMMON,
+                `#20=IFCMATERIALLAYERSET(${slots},'Stack',$);`,
+                `#21=IFCMATERIALPROFILESET('Beam',$,${slots},$);`,
+                `#22=IFCMATERIALCONSTITUENTSET('Parts',$,${slots});`,
+                `#23=IFCMATERIALLIST(${slots});`,
+                ...[20, 21, 22, 23].map(id => `#${id + 10}=IFCRELASSOCIATESMATERIAL('0Mat0000000000000000${id}',$,$,$,(#10),#${id});`),
+            ]);
+            const all = extractAllMaterialsOnDemand(store, 10);
+            expect(all).toMatchObject([{ layers: [] }, { profiles: [] }, { constituents: [] }, { materials: [] }]);
+            // Only constituents are OPTIONAL in IFC4; the other three are LIST [1:?].
+            const missing = slots === '$' ? true : undefined;
+            expect(all.map(m => m.unresolved)).toEqual([missing, missing, undefined, missing]);
+            expect(extractMaterialsOnDemand(store, 10) ?? null).toEqual(slots === '$' ? null : expect.objectContaining({ layers: [] }));
+        }
+    });
+
+    it('treats only an authored $ as an empty optional aggregate, not junk in the slot (#13351)', async () => {
+        const store = await parse([...COMMON,
+            "#22=IFCMATERIALCONSTITUENTSET('Parts',$,'junk');",
+            "#32=IFCRELASSOCIATESMATERIAL('0Mat000000000000000032',$,$,$,(#10),#22);",
+        ]);
+        expect(extractAllMaterialsOnDemand(store, 10)[0]).toMatchObject({ constituents: [], unresolved: true });
+    });
+
+    it('keeps an empty IfcMaterialList visible as the primary material (#3515)', async () => {
+        const store = await parse([...COMMON,
+            '#23=IFCMATERIALLIST(());',
+            "#33=IFCRELASSOCIATESMATERIAL('0Mat000000000000000033',$,$,$,(#10),#23);",
+        ]);
+        expect(extractMaterialsOnDemand(store, 10)).toEqual({ type: 'MaterialList', materials: [] });
+    });
+
     it('IfcMaterialProfileWithOffsets members keep material and name', async () => {
         const store = await parse([
             ...COMMON,
@@ -51,5 +96,78 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(all[0]?.type).toBe('MaterialProfileSet');
         expect(all[0]?.unresolved).toBeUndefined();
         expect(all[0]?.profiles?.map((p) => [p.materialName, p.name, p.category])).toEqual([['Steel', 'Body', 'Cat']]);
+    });
+});
+
+describe('direct material definitions and profile usage endpoints', () => {
+    it('decodes directly assigned members, including offsets, without treating the layer material as a set name', async () => {
+        const store = await parse([...COMMON,
+            "#20=IFCMATERIALLAYERWITHOFFSETS(#1,0.0125,.F.,'Finish',$,$,$,.AXIS2.,(0.,0.));",
+            "#21=IFCMATERIALPROFILEWITHOFFSETS('Web',$,#2,#25,$,'Core',(0.,0.));",
+            "#22=IFCMATERIALCONSTITUENT('Board',$,#1,IFCNORMALISEDRATIOMEASURE(0.25),$);",
+            "#25=IFCRECTANGLEPROFILEDEF(.AREA.,'R-100',$,100.,40.);",
+            "#30=IFCRELASSOCIATESMATERIAL('0Rel000000000000000030',$,$,$,(#10),#20);",
+            "#31=IFCRELASSOCIATESMATERIAL('0Rel000000000000000031',$,$,$,(#10),#21);",
+            "#32=IFCRELASSOCIATESMATERIAL('0Rel000000000000000032',$,$,$,(#10),#22);",
+        ]);
+        const [layer, profile, part] = extractAllMaterialsOnDemand(store, 10);
+        expect(layer.name).toBeUndefined();
+        expect(layer.layers?.[0]).toMatchObject({ materialName: 'Gypsum', name: 'Finish', thickness: 0.0125 });
+        expect(profile.profiles?.[0]).toMatchObject({ name: 'Web', materialName: 'Steel', profileName: 'R-100', profileType: 'IfcRectangleProfileDef' });
+        expect(part.constituents?.[0]).toMatchObject({ name: 'Board', materialName: 'Gypsum', fraction: 0.25 });
+    });
+
+    it('keeps both end sets of a taper and terminates on a malformed self-reference', async () => {
+        for (const end of [24, 25, 26]) {
+            const store = await parse([...COMMON,
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,'Box',$,1.,0.5);",
+                "#21=IFCMATERIALPROFILE('Main',$,#2,#20,$,$);",
+                "#22=IFCMATERIALPROFILE('End cap',$,#1,#20,$,$);",
+                "#23=IFCMATERIALPROFILESET('Start set',$,(#21),$);",
+                "#24=IFCMATERIALPROFILESET('End set',$,(#22),$);",
+                // An endpoint set with no profiles is a gap, matching the server (#13351).
+                "#26=IFCMATERIALPROFILESET('Empty end',$,(),$);",
+                `#25=IFCMATERIALPROFILESETUSAGETAPERING(#23,5,$,#${end},5);`,
+                "#30=IFCRELASSOCIATESMATERIAL('0Rel000000000000000030',$,$,$,(#11),#25);",
+            ]);
+            const [info] = extractAllMaterialsOnDemand(store, 11);
+            const rows = info.profiles?.map(p => [p.position, p.setName, p.materialName]);
+            expect(rows).toEqual([['Start', 'Start set', 'Steel'], ...end === 24 ? [['End', 'End set', 'Gypsum']] : []]);
+            expect(!!info.unresolved).toBe(end !== 24);
+        }
+    });
+});
+
+describe('constituent widths from named complex quantities', () => {
+    const rows = [
+        ...COMMON,
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+        "#4=IFCUNITASSIGNMENT((#3));",
+        "#5=IFCPROJECT('0Pro000000000000000005',$,'Demo',$,$,$,$,$,#4);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#20=IFCMATERIALCONSTITUENT('Face',$,#1,0.,$);",
+        "#21=IFCMATERIALCONSTITUENT('Core',$,#2,$,$);",
+        "#22=IFCMATERIALCONSTITUENTSET('Assembly',$,(#20,#21));",
+        "#23=IFCRELASSOCIATESMATERIAL('0Rel000000000000000023',$,$,$,(#10),#22);",
+        "#30=IFCQUANTITYLENGTH('Width',$,$,100.,$);",
+        "#31=IFCQUANTITYLENGTH('Width',$,#6,0.2,$);",
+        "#32=IFCPHYSICALCOMPLEXQUANTITY(' FACE ',$,(#30),'Layer',$,$);",
+        "#33=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#31),'Layer',$,$);",
+        "#34=IFCQUANTITYLENGTH('Width',$,$,300.,$);",
+        "#35=IFCELEMENTQUANTITY('0Qty000000000000000035',$,'Qto_WallBaseQuantities',$,$,(#34,#33,#32));",
+        "#36=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000036',$,$,$,(#10),#35);",
+    ];
+    it('matches by name in reverse order, converts project and explicit units, and keeps zero fraction', async () => {
+        const store = await parse(rows);
+        const [info] = extractAllMaterialsOnDemand(store, 10);
+        expect(info.constituents?.map(c => [c.materialName, c.thickness, c.fraction]))
+            .toEqual([['Gypsum', 0.1, 0], ['Steel', 0.2, undefined]]);
+    });
+    it('never guesses widths for duplicate names, duplicate quantities or non-layer groups', async () => {
+        for (const [from, to] of [["'Core',$,#2", "'Face',$,#2"], ['#34,#33,#32', '#34,#33,#32,#32'], ["'Layer'", "'Other'"]]) {
+            const store = await parse(rows.map(row => row.replace(from, to)));
+            const [info] = extractAllMaterialsOnDemand(store, 10);
+            expect(info.constituents?.[0].thickness).toBeUndefined();
+        }
     });
 });

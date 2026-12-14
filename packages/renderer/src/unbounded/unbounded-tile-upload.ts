@@ -23,8 +23,6 @@ import type {
   UnboundedTilePayload,
 } from './unbounded-tile-types.js';
 
-export type { VisibilityFilterState };
-
 export interface TileUploadContext {
   device: GPUDevice;
   tilePool: UnboundedGpuPagePool;

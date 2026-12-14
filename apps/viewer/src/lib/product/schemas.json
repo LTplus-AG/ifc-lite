@@ -1,0 +1,339 @@
+{
+  "bsi::ifc::class": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "code": {
+            "dataType": "String"
+          },
+          "uri": {
+            "dataType": "String"
+          }
+        }
+      }
+    }
+  },
+  "usd::xformop": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "transform": {
+            "dataType": "Array",
+            "arrayRestrictions": {
+              "value": {
+                "dataType": "Array",
+                "arrayRestrictions": {
+                  "value": {
+                    "dataType": "Real"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "usd::usdgeom::mesh": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "faceVertexIndices": {
+            "dataType": "Array",
+            "arrayRestrictions": {
+              "value": {
+                "dataType": "Integer"
+              }
+            }
+          },
+          "points": {
+            "dataType": "Array",
+            "arrayRestrictions": {
+              "value": {
+                "dataType": "Array",
+                "arrayRestrictions": {
+                  "value": {
+                    "dataType": "Real"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "bsi::ifc::prop::Width": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "bsi::ifc::prop::Height": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "bsi::ifc::prop::Length": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "bsi::ifc::prop::Name": {
+    "value": {
+      "dataType": "String"
+    }
+  },
+  "ifcxparam::definition": {
+    "value": {
+      "dataType": "String"
+    }
+  },
+  "ifcxparam::ref": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "definition": {
+            "dataType": "String"
+          },
+          "digest": {
+            "dataType": "String"
+          }
+        }
+      }
+    }
+  },
+  "ifcxparam::catalog": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "manufacturer": {
+            "dataType": "String"
+          },
+          "uri": {
+            "dataType": "String"
+          },
+          "articleNumber": {
+            "dataType": "String",
+            "optional": true
+          },
+          "gtin": {
+            "dataType": "String",
+            "optional": true
+          },
+          "gln": {
+            "dataType": "String",
+            "optional": true
+          },
+          "status": {
+            "dataType": "Enum",
+            "enumRestrictions": {
+              "options": [
+                "active",
+                "discontinued"
+              ]
+            },
+            "optional": true
+          },
+          "successor": {
+            "dataType": "String",
+            "optional": true
+          },
+          "validFrom": {
+            "dataType": "String",
+            "optional": true
+          },
+          "validTo": {
+            "dataType": "String",
+            "optional": true
+          },
+          "text": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "disclaimer": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "accessories": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "package": {
+            "dataType": "String",
+            "optional": true
+          },
+          "digest": {
+            "dataType": "String",
+            "optional": true
+          }
+        }
+      }
+    }
+  },
+  "ifcxparam::bakeProfile": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "representations": {
+            "dataType": "Array",
+            "arrayRestrictions": {
+              "value": {
+                "dataType": "String"
+              }
+            }
+          },
+          "cutHeight": {
+            "dataType": "Real",
+            "quantityKind": "Length",
+            "optional": true
+          }
+        }
+      }
+    }
+  },
+  "ifcxparam::derived": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "inputsHash": {
+            "dataType": "String",
+            "optional": true
+          },
+          "sourceHash": {
+            "dataType": "String"
+          },
+          "dependencies": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "outputDigest": {
+            "dataType": "Object"
+          },
+          "context": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "outputs": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "ports": {
+            "dataType": "Object",
+            "optional": true
+          },
+          "cuts": {
+            "dataType": "Array",
+            "arrayRestrictions": {
+              "value": {
+                "dataType": "Object",
+                "objectRestrictions": {
+                  "values": {
+                    "child": {
+                      "dataType": "String"
+                    },
+                    "void": {
+                      "dataType": "String"
+                    },
+                    "digest": {
+                      "dataType": "String"
+                    },
+                    "transform": {
+                      "dataType": "Array",
+                      "arrayRestrictions": {
+                        "value": {
+                          "dataType": "Array",
+                          "arrayRestrictions": {
+                            "value": {
+                              "dataType": "Real"
+                            },
+                            "min": 4,
+                            "max": 4
+                          }
+                        },
+                        "min": 4,
+                        "max": 4
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "optional": true
+          },
+          "baseKnown": {
+            "dataType": "Boolean",
+            "optional": true
+          },
+          "evaluator": {
+            "dataType": "String"
+          },
+          "language": {
+            "dataType": "String",
+            "optional": true
+          }
+        }
+      }
+    }
+  },
+  "ifcxparam::baked": {
+    "value": {
+      "dataType": "Object",
+      "objectRestrictions": {
+        "values": {
+          "outputDigest": {
+            "dataType": "String"
+          }
+        }
+      }
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::width": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::height": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::length": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::splitterThickness": {
+    "value": {
+      "dataType": "Real",
+      "quantityKind": "Length"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::splitters": {
+    "value": {
+      "dataType": "Integer"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::connection": {
+    "value": {
+      "dataType": "String"
+    }
+  },
+  "ifcxparam::value::org.example::hvac.splitter-silencer::lining": {
+    "value": {
+      "dataType": "String"
+    }
+  }
+}

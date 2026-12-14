@@ -27,14 +27,14 @@ export interface DropboxFileMetadata {
   readonly content_hash?: string;
 }
 
-export interface DropboxFolderMetadata {
+interface DropboxFolderMetadata {
   readonly ['.tag']: 'folder';
   readonly id: string;
   readonly name: string;
   readonly path_lower?: string;
 }
 
-export interface DropboxDeletedMetadata {
+interface DropboxDeletedMetadata {
   readonly ['.tag']: 'deleted';
   readonly id?: string;
   readonly name: string;
@@ -59,7 +59,7 @@ export interface DropboxListRevisionsResult {
   readonly has_more: boolean;
 }
 
-export interface DropboxSearchMatch {
+interface DropboxSearchMatch {
   readonly metadata: DropboxFileMetadata | DropboxFolderMetadata;
 }
 

@@ -27,7 +27,6 @@ import {
   mountPresenceInViewer,
   setAttribute,
   type CollabSession,
-  type ConflictBucket,
   type HistoryEntry,
 } from '@ifc-lite/collab';
 

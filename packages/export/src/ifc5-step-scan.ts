@@ -27,7 +27,7 @@ export function decodeStepStringSlot(slot: string | undefined): string | undefin
 }
 
 /** Scan until the matching top-level `;` terminating a STEP statement, or -1. */
-export function scanStatementEnd(text: string, from: number): number {
+function scanStatementEnd(text: string, from: number): number {
   const n = text.length;
   let depth = 0;
   for (let i = from; i < n; i++) {

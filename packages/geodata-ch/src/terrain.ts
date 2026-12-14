@@ -22,9 +22,9 @@ import type { BBox, ElevationGrid } from './contracts.js';
 import type { CachedResponse, HttpClient } from './http.js';
 import { assertLv95BBox, bboxIntersects, LN02, LV95 } from './lv95.js';
 import { stacItems, type StacItem } from './stac.js';
-import { blit, createMosaic, gridShape, mosaicBBox, sampleGrid, tileWindow } from './terrain-mosaic.js';
+import { blit, createMosaic, gridShape, mosaicBBox, mosaicExtent, sampleGrid, tileWindow } from './terrain-mosaic.js';
 
-export const SWISSALTI3D_COLLECTION = 'ch.swisstopo.swissalti3d';
+const SWISSALTI3D_COLLECTION = 'ch.swisstopo.swissalti3d';
 export const SWISSALTI3D_VERTICAL_REFERENCE =
   'LN02 (Swiss levelling network 1902, EPSG:5728), as stated on swisstopo\'s swissALTI3D product page ("LV95 LN02")';
 
@@ -172,11 +172,48 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   // The 2 m product with its 4 m overview serves anything ≥ 2 m; finer requests read the 0.5 m product.
   const gsd = resolution >= 2 ? 2 : 0.5;
   const items = await stacItems(http, SWISSALTI3D_COLLECTION, bbox, { signal });
-  // One extra source pixel of margin on each side for bilinear support.
-  const needed = { minX: bbox.minX - gsd, minY: bbox.minY - gsd, maxX: bbox.maxX + gsd, maxY: bbox.maxY + gsd };
-  const { tiles, missing } = selectTiles(items, needed, options.year);
   const gt = await import('geotiff');
+  const cogs = new Map<string, Promise<GeoTIFF>>();
+  const open = (url: string): Promise<GeoTIFF> => {
+    let tiff = cogs.get(url);
+    if (!tiff) cogs.set(url, (tiff = openCog(gt, http, url, signal)));
+    return tiff;
+  };
 
+  // Restrict the mosaic to the sampled node span so an unused trailing partial step or exact-sample edge
+  // cannot allocate a zero-weight outer neighbour column/row and open unneeded adjacent tiles.
+  const sampledBBox: BBox = {
+    minX: bbox.minX,
+    maxX: bbox.minX + (shape.width - 1) * resolution,
+    minY: bbox.maxY - (shape.height - 1) * resolution,
+    maxY: bbox.maxY,
+  };
+  // Probe a tile inside the full-resolution bilinear support of `sampledBBox` (`g = gsd`, `centre = gsd / 2`).
+  // This box always has positive area (so a single-node seam still matches its adjacent tiles) and, when a
+  // tile's native pixel size matches the asset `gsd` and overviews are integer multiples of it, is a subset of
+  // the final mosaic footprint so it will not probe an unneeded neighbouring tile.
+  const probeBox = mosaicBBox({ g: gsd, ...mosaicExtent(sampledBBox, gsd, gsd / 2) });
+  const probeTile = selectTiles(items, probeBox, options.year).tiles.find((t) => cogAsset(t.item, gsd));
+  const probe = probeTile ? await open(cogAsset(probeTile.item, gsd)!) : null;
+  const g = probe ? await pickLevel(probe, resolution) : gsd;
+  // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
+  // values sit at the full-resolution pixel centre of its block, half a source pixel in (#13371).
+  // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
+  // the live smoke checks both against full resolution.
+  const fullPixel = probe ? (await probe.getImage(0)).getResolution()[0] : gsd;
+  const extent = mosaicExtent(sampledBBox, g, fullPixel / 2);
+  if (extent.width * extent.height > maxSourcePixels) {
+    throw new RangeError(
+      `reading ${extent.width}×${extent.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
+    );
+  }
+  const mosaic = createMosaic(sampledBBox, g, fullPixel / 2);
+  // Tiles are selected under the rectangular mosaic spanning the sampled nodes' bilinear support
+  // (tight at outer edges so no zero-weight outer column/row extends past `sampledBBox`; interior
+  // tiles between sparse nodes >1 km apart stay inside the contiguous rectangular mosaic). Its reach
+  // past `sampledBBox` — at most `2 * g - centre` (7 m at the 4 m overview) — stays inside the 50 m the STAC search pads by.
+  const footprint = mosaicBBox(mosaic);
+  const { tiles, missing } = selectTiles(items, footprint, options.year);
   const opened: Array<{ tile: Tile; url: string; tiff: GeoTIFF }> = [];
   for (const tile of tiles) {
     const url = cogAsset(tile.item, gsd);
@@ -184,21 +221,25 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
       missing.push(tile.key);
       continue;
     }
-    opened.push({ tile, url, tiff: await openCog(gt, http, url, signal) });
+    opened.push({ tile, url, tiff: await open(url) });
   }
-
-  const g = opened.length > 0 ? await pickLevel(opened[0].tiff, resolution) : gsd;
-  const mosaic = createMosaic(bbox, g);
-  if (mosaic.width * mosaic.height > maxSourcePixels) {
-    throw new RangeError(
-      `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
-    );
+  if (!opened.some((o) => bboxIntersects(o.tile.bbox, bbox))) {
+    // When no tile intersecting `bbox` was opened (e.g. a box wholly outside coverage, even if
+    // a neighbouring tile outside `bbox` was opened for a seam node's bilinear support), include
+    // every absent tile intersecting the requested `bbox` so coarse spacings keep reporting
+    // every absent tile in the box as documented in ElevationGrid and README.
+    const boxCoverage = selectTiles(items, bbox, options.year);
+    const missingSet = new Set(missing);
+    for (const key of boxCoverage.missing) missingSet.add(key);
+    for (const tile of boxCoverage.tiles) {
+      if (!cogAsset(tile.item, gsd)) missingSet.add(tile.key);
+    }
+    missing.length = 0;
+    for (const key of missingSet) missing.push(key);
   }
-  const footprint = mosaicBBox(mosaic);
   const sources: ElevationGrid['sources'] = [];
 
   for (const { tile, url, tiff } of opened) {
-    if (!bboxIntersects(tile.bbox, footprint)) continue;
     const img = await imageAtResolution(tiff, g);
     if (!img) throw new Error(`${url} has no image at ${g} m; tiles disagree on overview levels`);
     const full = await tiff.getImage(0);

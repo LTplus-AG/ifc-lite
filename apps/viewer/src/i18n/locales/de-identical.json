@@ -999,6 +999,10 @@
     "value": "Material",
     "reason": "Same-spelling German label or established UI term (Material); placeholders retain runtime content."
   },
+  "lists.builder.layerMaterial": {
+    "value": "Material",
+    "reason": "Material is the German noun for the material of a layer, consistent with the material source label."
+  },
   "lists.builder.operatorAriaLabel": {
     "value": "Operator",
     "reason": "Same-spelling German label or established UI term (Operator); placeholders retain runtime content."
@@ -2006,5 +2010,9 @@
   "ribbon.elements.transparent": {
     "value": "Transparent",
     "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
+  },
+  "siteContext.category.vegetation": {
+    "value": "Vegetation",
+    "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   }
 }

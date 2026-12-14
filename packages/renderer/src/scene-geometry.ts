@@ -15,7 +15,7 @@ import { perfTally } from '@ifc-lite/load-trace';
 import { BATCH_CONSTANTS } from './constants.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { worldBounds } from './scene-precision.js';
-export { originPreservesTriangleTopology, topologySafeBatchOrigin } from './scene-precision.js';
+export { topologySafeBatchOrigin } from './scene-precision.js';
 
 /** The subset of `MeshData` a world-space AABB needs. */
 export interface AabbPiece {

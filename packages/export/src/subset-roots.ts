@@ -123,7 +123,7 @@ const COORDINATE_REFERENCE_TYPES: ReadonlySet<string> = new Set([
  *
  *  `IFCACTORROLE` is deliberately absent: it belongs to owner history, which
  *  this option does not govern, so it stays dropped unconditionally. */
-export const GEOREFERENCE_TYPES: ReadonlySet<string> = new Set([
+const GEOREFERENCE_TYPES: ReadonlySet<string> = new Set([
   ...ADDRESS_TYPES,
   ...COORDINATE_REFERENCE_TYPES,
 ]);

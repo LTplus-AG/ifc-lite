@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The `\\ No newline at end of file` marker is diff metadata; counting it as a context line shifts every later new-file line number by one, so validate-findings drops real findings and posts ones GitHub rejects.",
+  "key": "scripts/review/lib/patch-lines.mjs",
+  "mutation": "tests/evidence/cleanup-p04-review-patch-lines/no-newline-marker-not-counted.oracle.patch",
+  "test": "scripts/review/build-review-input.test.mjs"
+}

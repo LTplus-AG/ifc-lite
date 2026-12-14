@@ -10,6 +10,7 @@
 //! georeferencing as `ePSet_MapConversion` / `ePSet_ProjectedCRS` property
 //! sets, which are ordinary property edits in the log.
 
+use ifc_lite_core::slot;
 use serde_json::{Map, Value};
 
 use crate::step_text::quoted;
@@ -89,8 +90,14 @@ fn preferred_context(pass: &Pass<'_, '_>) -> Option<u32> {
     let mut first_3d = None;
     for &id in &ids {
         let Some((_, attrs)) = pass.src.entity(id) else { continue };
-        let context_type = attrs.get(1).and_then(JsVal::as_str).map(|s| s.trim().to_uppercase()).unwrap_or_default();
-        let dimension = attrs.get(2).and_then(JsVal::as_num);
+        let context_type = attrs
+            .get(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE.index())
+            .and_then(JsVal::as_str)
+            .map(|s| s.trim().to_uppercase())
+            .unwrap_or_default();
+        let dimension = attrs
+            .get(slot::IfcGeometricRepresentationContext::COORDINATE_SPACE_DIMENSION.index())
+            .and_then(JsVal::as_num);
         if dimension == Some(3.0) && first_3d.is_none() {
             first_3d = Some(id);
         }

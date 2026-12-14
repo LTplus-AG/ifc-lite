@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A disposable signed relay for the browser acceptance (#4446): the built
+ * A disposable signed relay for the collab e2e specs: the built
  * `@ifc-lite/collab-server` binary on an ephemeral loopback port, with a
  * random `COLLAB_TOKEN_SECRET` and a temp data dir — exactly the
  * `docs/contributing/collaboration-testing.md` §3 flow, minus the fixed port.
@@ -79,37 +79,4 @@ export async function startRelay(root: string): Promise<Relay> {
     throw err;
   }
   return { wsUrl: `ws://127.0.0.1:${port}`, httpUrl, port, dataDir, log, stop };
-}
-
-/**
- * Mint a room token straight from the relay, the way the Share dialog does
- * (`POST /collab/token`). With `bearer` (the room admin's own token) it mints a
- * role-scoped invite; the negative control uses it to open an abandoned room.
- */
-export async function mintToken(relay: Relay, roomId: string, role: string, bearer?: string): Promise<string> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
-  const res = await fetch(`${relay.httpUrl}/collab/token`, { method: 'POST', headers, body: JSON.stringify({ roomId, role }) });
-  if (!res.ok) throw new Error(`token mint failed (${res.status})`);
-  const json = (await res.json()) as { token?: string };
-  if (!json.token) throw new Error('token mint returned no token');
-  return json.token;
-}
-
-/** Connected peers of `roomId` per the relay's `/metrics` gauge (0 when the room is not listed). */
-export async function roomPeers(relay: Relay, roomId: string): Promise<number> {
-  const res = await fetch(`${relay.httpUrl}/metrics`);
-  if (!res.ok) throw new Error(`metrics failed (${res.status})`);
-  const line = (await res.text()).split('\n').find((l) => l.startsWith('collab_room_peers{') && l.includes(`room="${roomId}"`));
-  return line ? Number(line.trim().split(/\s+/).pop()) : 0;
-}
-
-/** Wait until the relay counts no peer in `roomId` (a left owner's socket is fully gone). */
-export async function waitForRoomEmpty(relay: Relay, roomId: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if ((await roomPeers(relay, roomId)) === 0) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`room ${roomId} still has peers after ${timeoutMs}ms`);
 }

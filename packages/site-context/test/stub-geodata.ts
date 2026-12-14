@@ -9,10 +9,10 @@
  * lookup that can succeed, find nothing or fail. No network.
  */
 
-import { attributionFor, type BBox, type ElevationGrid, type OerebExtractRef, type SwissParcel } from '@ifc-lite/geodata-ch';
+import { attributionFor, type BBox, type ElevationGrid, type Feature, type FeatureQueryResult, type OerebExtractRef, type SwissParcel } from '@ifc-lite/geodata-ch';
 import type { SiteContextGeodata } from '../src/types.js';
 
-export type HeightFn = (x: number, y: number) => number;
+type HeightFn = (x: number, y: number) => number;
 
 export const plane = (x: number, y: number): number => 500 + 0.02 * (x - 2_600_000) - 0.01 * (y - 1_200_000);
 export const paraboloid = (x: number, y: number): number => 600 - ((x - 2_600_000) ** 2 + (y - 1_200_000) ** 2) / 1000;
@@ -24,6 +24,10 @@ export interface StubOptions {
   missingTiles?: string[];
   parcel?: SwissParcel | null;
   oereb?: 'ok' | 'none' | 'fail';
+  /** What `features()` answers: these features (default none), a truncated answer, or a failure. */
+  features?: Feature[];
+  featuresTruncated?: boolean;
+  featuresFail?: boolean;
 }
 
 export interface Stub extends SiteContextGeodata {
@@ -77,7 +81,7 @@ function oerebRef(egrid: string): OerebExtractRef {
   };
 }
 
-export function stubGrid(bbox: BBox, resolution: number, opts: StubOptions = {}): ElevationGrid {
+function stubGrid(bbox: BBox, resolution: number, opts: StubOptions = {}): ElevationGrid {
   const height = opts.height ?? plane;
   const width = Math.floor((bbox.maxX - bbox.minX) / resolution + 1e-9) + 1;
   const rows = Math.floor((bbox.maxY - bbox.minY) / resolution + 1e-9) + 1;
@@ -134,6 +138,25 @@ export function stubGeodata(opts: StubOptions = {}): Stub {
       if (opts.oereb === 'fail') throw new Error('stub ÖREB service unavailable');
       if (opts.oereb === 'none') return null;
       return oerebRef(egrid);
+    },
+    async features(layer, area) {
+      const b = area as BBox;
+      calls.push(`features ${layer} ${b.minX},${b.minY},${b.maxX},${b.maxY}`);
+      if (opts.featuresFail) throw new Error('stub feature service unavailable');
+      const truncated = opts.featuresTruncated === true;
+      return {
+        features: opts.features ?? [],
+        requests: 1,
+        networkRequests: 1,
+        truncatedCells: truncated ? [b] : [],
+        requestLimitReached: false,
+        unqueriedCells: [],
+        truncated,
+        bboxFallbackCells: [],
+        unverifiedFeatureIds: [],
+        crs: 'EPSG:2056',
+        attribution: [attributionFor('vector25')],
+      } satisfies FeatureQueryResult;
     },
   };
 }

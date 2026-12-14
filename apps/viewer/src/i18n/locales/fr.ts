@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
+import { productEditorFr } from './fr/product-editor';
 import { ifcrenderFr } from './fr/ifcrender';
 import { pack01Fr } from './fr/pack-01';
 import { pack02Fr } from './fr/pack-02';
@@ -52,6 +53,7 @@ import { pack41Fr } from './fr/pack-41';
 import { storeyManagerFr } from './fr/storey-manager';
 
 export default {
+  ...productEditorFr,
   ...ifcrenderFr,
   ...pack01Fr,
   ...pack02Fr,

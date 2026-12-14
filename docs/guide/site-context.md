@@ -68,6 +68,10 @@ summary and inside the GLB. Show it wherever the context is shown:
   catalogue points to is gone. Check the canton's terms before
   redistributing parcel geometry. The parcel layer always carries a
   `terms-unverified` issue saying so.
+- Vegetation: **© swisstopo** (VECTOR25 hedges and trees, swisstopo open
+  data as terrain). The lines come from the 1:25 000 map with data status
+  1998-2006 and record no width or species; the 1 m ribbon width is for
+  display only.
 
 ## From the CLI
 
@@ -100,7 +104,7 @@ ifc-lite site-context --egrid CH294676423526 --radius 150 --out context.glb
 | Option | Default | Meaning |
 |---|---|---|
 | `--radius M` | 150 | Half the side of the square site, metres (max 5000) |
-| `--layers L,...` | `terrain,parcel` | Any of `terrain`, `parcel`, `buildings` |
+| `--layers L,...` | `terrain,parcel` | Any of `terrain`, `parcel`, `buildings`, `vegetation` |
 | `--subject-egid N` | | The model's own building among the neighbours, by EGID |
 | `--tile-requests N` | 64 | Request budget of the buildings tile read; cache hits are free |
 | `--resolution R\|auto` | `auto` | Terrain node spacing: `max(0.5, 2·radius/500)` m, rounded up to 1/16 m |

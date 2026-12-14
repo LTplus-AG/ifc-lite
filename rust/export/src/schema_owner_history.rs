@@ -11,6 +11,8 @@
 //!
 //! Twin of `packages/export/src/schema-converter-owner-history.ts`.
 
+use ifc_lite_core::slot;
+
 use crate::step_slot::{slot_is, split_top_level_args};
 
 /// The owner history a downgrade writes into `$` OwnerHistory slots, and how
@@ -74,14 +76,15 @@ impl OwnerHistoryFill {
             return None;
         }
         let mut slots = split_top_level_args(&line[open + 1..close])?;
-        if !slots.get(1).is_some_and(|slot| slot_is(slot, "$")) {
+        let owner_history = slot::IfcRoot::OWNER_HISTORY.index();
+        if !slots.get(owner_history).is_some_and(|slot| slot_is(slot, "$")) {
             return None;
         }
         let Some(reference) = self.reference else {
             self.unfilled += 1;
             return None;
         };
-        slots[1] = format!("#{reference}");
+        slots[owner_history] = format!("#{reference}");
         Some(format!("{}{}{}", &line[..=open], slots.join(","), &line[close..]))
     }
 }

@@ -211,6 +211,19 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
       assert.deepEqual(extractAllMaterialsOnDemand(store, 10, view()).map((m) => m.name), ['Steel']);
     });
 
+    it('#13360 Y1 shares a session-created coloured material across walls after export', async () => {
+      assert.deepEqual(api().addMaterialAssociation('m', 10, { name: 'Paint', color: '#ff0000' }), { ok: true });
+      assert.deepEqual(api().addMaterialAssociation('m', 12, { name: 'Paint' }), { ok: true });
+      const { reparsed } = await exportAndReparse(store, 'IFC4');
+      const paints = reparsed.getEntitiesByType('IFCMATERIAL').filter(row => row.attributes[0] === 'Paint');
+      assert.equal(paints.length, 1);
+      const definition = reparsed.getEntitiesByType('IFCMATERIALDEFINITIONREPRESENTATION')[0];
+      assert.equal(definition.attributes[3], paints[0].expressId);
+      const relation = reparsed.getEntitiesByType('IFCRELASSOCIATESMATERIAL')
+        .find(row => row.attributes[5] === paints[0].expressId);
+      assert.deepEqual(relation?.attributes[4], [10, 12]);
+    });
+
     it('a same-named material reuses its entity and association, preserving its original fields', async () => {
       api().addMaterialAssociation('m', 10, { name: 'Steel', category: 'Metal' });
       api().addMaterialAssociation('m', 12, { name: 'Steel', category: 'Wood' });

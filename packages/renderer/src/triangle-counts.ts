@@ -7,7 +7,7 @@ import { meshTriangleCount } from '@ifc-lite/geometry/compact';
 /** Occurrence triangle counts, rather than unique GPU-template storage (#10370).
  * IDs stay in the supplied geometry's space; federation callers resolve them.
  * Keep numbers only: no mesh, shard, file, or GPU buffer is retained. */
-export class TriangleCounts {
+class TriangleCounts {
   readonly byEntity = new Map<number, number>();
 
   add(entityId: number, triangles: number): void {

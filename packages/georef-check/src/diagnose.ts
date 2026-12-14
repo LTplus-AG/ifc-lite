@@ -73,7 +73,7 @@ export function georeferencingLevels(facts: GeorefFacts): GeorefLevel[] {
 }
 
 /** The stricter notions the published levels leave out. */
-export function georeferencingIndicators(facts: GeorefFacts, ctx: DiagnosisContext = buildContext(facts, {})): GeorefIndicators {
+function georeferencingIndicators(facts: GeorefFacts, ctx: DiagnosisContext = buildContext(facts, {})): GeorefIndicators {
   return {
     placementAtMapMagnitude: atMapMagnitude(ctx.siteOriginMetres),
     geometryAtMapMagnitude: farGeometry(ctx).length > 0,

@@ -43,7 +43,7 @@ import { skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 /** Digests by record id, for one model; `null` when the record's graph could not be verified. */
-export type ShapeDigests = Map<number, string | null>;
+type ShapeDigests = Map<number, string | null>;
 /** The placement and representation digests; `undefined` for an unset slot. */
 export type ShapeSlots = readonly (string | undefined)[];
 

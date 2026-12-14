@@ -7,7 +7,7 @@ import { depthNudgeWgsl } from './depth-nudge.wgsl.js';
 export const OPAQUE_VISIBILITY_GROUP = 2;
 
 /** Numerical coincidence allowance, independent of the entity's hash rank. */
-export const OPAQUE_VISIBILITY_ULPS = 4;
+const OPAQUE_VISIBILITY_ULPS = 4;
 
 /** depth32float permits interpolation roundoff, independent of the hash rank. */
 export function opaqueVisibilityWgsl(samples: number): string {

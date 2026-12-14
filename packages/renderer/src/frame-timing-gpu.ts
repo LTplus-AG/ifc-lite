@@ -53,7 +53,7 @@ const BYTES_PER_TIMESTAMP = 8; // GPUQuerySet resolves each timestamp query to o
  * so the sizing formula itself is unit-tested rather than only ever
  * exercised as a side effect of a real `device.createBuffer` call.
  */
-export function queryBufferSizeBytes(passCount: number): number {
+function queryBufferSizeBytes(passCount: number): number {
   return passCount * 2 * BYTES_PER_TIMESTAMP;
 }
 
@@ -68,7 +68,7 @@ export function queryBufferSizeBytes(passCount: number): number {
  * checked with synthetic cursor/maxPasses values instead of only ever
  * running inside a live recording session.
  */
-export function allocatePassQueryIndices(
+function allocatePassQueryIndices(
   nextQueryIndex: number,
   maxPasses: number,
 ): { beginningOfPassWriteIndex: number; endOfPassWriteIndex: number; nextQueryIndex: number } | null {
@@ -107,7 +107,7 @@ export function allocatePassQueryIndices(
  * fully fit in `timestamps` is dropped rather than pushed with a missing
  * field.
  */
-export function pairTimestampsWithLabels(labels: readonly string[], timestamps: BigInt64Array): PassTimingSample[] {
+function pairTimestampsWithLabels(labels: readonly string[], timestamps: BigInt64Array): PassTimingSample[] {
   const samples: PassTimingSample[] = [];
   for (let i = 0; i < labels.length; i++) {
     if (i * 2 + 1 >= timestamps.length) break; // buffer shorter than this (and every later) label needs — stop rather than fabricate a partial pair.

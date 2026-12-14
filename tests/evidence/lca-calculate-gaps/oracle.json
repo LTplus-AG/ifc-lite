@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "New @ifc-lite/lca package: a full revert removes the module the tests import, so this mutation stops counting incomplete rows to prove calculate.test.ts catches totals that silently drop unquantified shares.",
+  "key": "packages/lca/src/calculate.ts",
+  "mutation": "tests/evidence/lca-calculate-gaps/behaviour.oracle.patch",
+  "test": "packages/lca/test/calculate.test.ts"
+}

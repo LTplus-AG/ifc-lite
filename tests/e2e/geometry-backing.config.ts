@@ -6,8 +6,7 @@ import { defineConfig } from '@playwright/test';
 // Live-geometry backing browser proof. The spec owns a private Vite dev
 // server, so this config starts no preview build and borrows no port.
 const executablePath = process.env.IFCLITE_TEST_CHROME_EXECUTABLE || undefined;
-// GEOMETRY_BACKING_GPU=1: headed on a real adapter (Pop: private Xvfb, NVIDIA
-// Vulkan ICD, under ~/build-workers/ifc-gpu-check), for the release spec.
+// GEOMETRY_BACKING_GPU=1: headed on a real hardware adapter.
 const gpu = process.env.GEOMETRY_BACKING_GPU === '1';
 const SOFTWARE_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
   '--use-angle=swiftshader', '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--enable-gpu'];
@@ -15,7 +14,7 @@ const HARDWARE_ARGS = ['--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVul
   '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-gpu', '--use-webgpu-power-preference=default-high-performance',
   '--no-sandbox', '--disable-dev-shm-usage'];
 export default defineConfig({
-  testDir: '.', testMatch: /geometry-backing-(idb|release|mixed-export)\.e2e\.spec\.ts/,
+  testDir: '.', testMatch: /geometry-backing-idb\.e2e\.spec\.ts/,
   workers: 1, fullyParallel: false, retries: 0, timeout: 600_000,
   outputDir: '../../test-results/geometry-backing',
   reporter: [['list'], ['json', { outputFile: '../../test-results/geometry-backing-results.json' }]],

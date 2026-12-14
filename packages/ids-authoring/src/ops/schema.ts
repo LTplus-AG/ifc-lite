@@ -10,6 +10,7 @@
  */
 
 import { validateJson, type JsonSchema, type SchemaError } from './json-schema-lite.js';
+import { PROVENANCE_SCHEMA } from '../sidecar/sidecar-schema.js';
 import { obj, VALUE_DEFS } from './schema-values.js';
 import { OPS_VERSION, type OpKind, type StudioOp } from './types.js';
 
@@ -123,6 +124,7 @@ const PAYLOADS: Record<OpKind, JsonSchema> = {
         instructions: nullableStr,
         relation: ref('PartOfRelation'),
         rawRelation: nullableStr,
+        anyRelation: { type: 'boolean' },
         uri: nullableStr,
       }),
     },
@@ -182,6 +184,8 @@ const PAYLOADS: Record<OpKind, JsonSchema> = {
     ['nodeId', 'suppression'],
   ),
   'meta.unsuppress': obj({ nodeId: uuid, rule: str, keepEmpty: { type: 'boolean' } }, ['nodeId', 'rule']),
+  'meta.provenance.add': obj({ nodeId: uuid, entry: PROVENANCE_SCHEMA, index }, ['nodeId', 'entry']),
+  'meta.provenance.remove': obj({ nodeId: uuid, index, keepEmpty: { type: 'boolean' } }, ['nodeId', 'index']),
   'bulk.renameProperty': obj(
     { fromPset: nonEmpty, fromName: nonEmpty, toPset: nonEmpty, toName: nonEmpty, scope },
     ['fromPset', 'fromName', 'toPset', 'toName'],

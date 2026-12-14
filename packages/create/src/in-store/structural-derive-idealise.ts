@@ -83,7 +83,7 @@ function prismFrame(prism: PrismFact): PrismFrame | string {
 type LineIdealisation = { start: Vec3; end: Vec3; source: 'extrusion' | 'profile' } | { issue: string };
 
 /** The prism's axis: along the extrusion when that is its longest side, else along a near-rectangular profile's long side. */
-export function idealiseLine(prism: PrismFact): LineIdealisation {
+function idealiseLine(prism: PrismFact): LineIdealisation {
   const f = prismFrame(prism);
   if (typeof f === 'string') return { issue: f };
   if (f.depth >= f.long) {

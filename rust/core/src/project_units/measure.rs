@@ -32,6 +32,136 @@ pub enum MeasureUnit {
     Dimensionless,
 }
 
+/// Sorted mapping of `(STRIPPED_UPPER_MEASURE_NAME, unit_type, default_symbol)`
+/// covering length, SI named, and derived IFC measures. Strictly sorted so
+/// [`measure_unit`] can binary-search it directly.
+const TYPED_MEASURES: &[(&str, &str, &str)] = &[
+    ("ABSORBEDDOSEMEASURE", "ABSORBEDDOSEUNIT", "Gy"),
+    ("ACCELERATIONMEASURE", "ACCELERATIONUNIT", "m/s\u{00B2}"),
+    ("AMOUNTOFSUBSTANCEMEASURE", "AMOUNTOFSUBSTANCEUNIT", "mol"),
+    ("ANGULARVELOCITYMEASURE", "ANGULARVELOCITYUNIT", "rad/s"),
+    ("AREADENSITYMEASURE", "AREADENSITYUNIT", "kg/m\u{00B2}"),
+    ("AREAMEASURE", "AREAUNIT", "m\u{00B2}"),
+    ("CURVATUREMEASURE", "CURVATUREUNIT", "1/m"),
+    ("DOSEEQUIVALENTMEASURE", "DOSEEQUIVALENTUNIT", "Sv"),
+    ("DYNAMICVISCOSITYMEASURE", "DYNAMICVISCOSITYUNIT", "Pa\u{00B7}s"),
+    ("ELECTRICCAPACITANCEMEASURE", "ELECTRICCAPACITANCEUNIT", "F"),
+    ("ELECTRICCHARGEMEASURE", "ELECTRICCHARGEUNIT", "C"),
+    ("ELECTRICCONDUCTANCEMEASURE", "ELECTRICCONDUCTANCEUNIT", "S"),
+    ("ELECTRICCURRENTMEASURE", "ELECTRICCURRENTUNIT", "A"),
+    ("ELECTRICRESISTANCEMEASURE", "ELECTRICRESISTANCEUNIT", "\u{03A9}"),
+    ("ELECTRICVOLTAGEMEASURE", "ELECTRICVOLTAGEUNIT", "V"),
+    ("ENERGYMEASURE", "ENERGYUNIT", "J"),
+    ("FORCEMEASURE", "FORCEUNIT", "N"),
+    ("FREQUENCYMEASURE", "FREQUENCYUNIT", "Hz"),
+    ("HEATFLUXDENSITYMEASURE", "HEATFLUXDENSITYUNIT", "W/m\u{00B2}"),
+    ("HEATINGVALUEMEASURE", "HEATINGVALUEUNIT", "J/kg"),
+    ("ILLUMINANCEMEASURE", "ILLUMINANCEUNIT", "lx"),
+    ("INDUCTANCEMEASURE", "INDUCTANCEUNIT", "H"),
+    ("INTEGERCOUNTRATEMEASURE", "INTEGERCOUNTRATEUNIT", "1/s"),
+    ("IONCONCENTRATIONMEASURE", "IONCONCENTRATIONUNIT", "kg/m\u{00B3}"),
+    ("ISOTHERMALMOISTURECAPACITYMEASURE", "ISOTHERMALMOISTURECAPACITYUNIT", "m\u{00B3}/kg"),
+    ("KINEMATICVISCOSITYMEASURE", "KINEMATICVISCOSITYUNIT", "m\u{00B2}/s"),
+    ("LENGTHMEASURE", "LENGTHUNIT", "m"),
+    ("LINEARFORCEMEASURE", "LINEARFORCEUNIT", "N/m"),
+    ("LINEARMOMENTMEASURE", "LINEARMOMENTUNIT", "N\u{00B7}m/m"),
+    ("LINEARSTIFFNESSMEASURE", "LINEARSTIFFNESSUNIT", "N/m"),
+    ("LINEARVELOCITYMEASURE", "LINEARVELOCITYUNIT", "m/s"),
+    ("LUMINOUSFLUXMEASURE", "LUMINOUSFLUXUNIT", "lm"),
+    ("LUMINOUSINTENSITYDISTRIBUTIONMEASURE", "LUMINOUSINTENSITYDISTRIBUTIONUNIT", "cd/lm"),
+    ("LUMINOUSINTENSITYMEASURE", "LUMINOUSINTENSITYUNIT", "cd"),
+    ("MAGNETICFLUXDENSITYMEASURE", "MAGNETICFLUXDENSITYUNIT", "T"),
+    ("MAGNETICFLUXMEASURE", "MAGNETICFLUXUNIT", "Wb"),
+    ("MASSDENSITYMEASURE", "MASSDENSITYUNIT", "kg/m\u{00B3}"),
+    ("MASSFLOWRATEMEASURE", "MASSFLOWRATEUNIT", "kg/s"),
+    ("MASSMEASURE", "MASSUNIT", "kg"),
+    ("MASSPERLENGTHMEASURE", "MASSPERLENGTHUNIT", "kg/m"),
+    ("MODULUSOFELASTICITYMEASURE", "MODULUSOFELASTICITYUNIT", "Pa"),
+    ("MODULUSOFLINEARSUBGRADEREACTIONMEASURE", "MODULUSOFLINEARSUBGRADEREACTIONUNIT", "N/m\u{00B2}"),
+    ("MODULUSOFROTATIONALSUBGRADEREACTIONMEASURE", "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT", "N/rad"),
+    ("MODULUSOFSUBGRADEREACTIONMEASURE", "MODULUSOFSUBGRADEREACTIONUNIT", "N/m\u{00B3}"),
+    ("MOISTUREDIFFUSIVITYMEASURE", "MOISTUREDIFFUSIVITYUNIT", "m\u{00B2}/s"),
+    ("MOLECULARWEIGHTMEASURE", "MOLECULARWEIGHTUNIT", "kg/mol"),
+    ("MOMENTOFINERTIAMEASURE", "MOMENTOFINERTIAUNIT", "m\u{2074}"),
+    ("NONNEGATIVELENGTHMEASURE", "LENGTHUNIT", "m"),
+    ("PLANARFORCEMEASURE", "PLANARFORCEUNIT", "N/m\u{00B2}"),
+    ("PLANEANGLEMEASURE", "PLANEANGLEUNIT", "rad"),
+    ("POSITIVELENGTHMEASURE", "LENGTHUNIT", "m"),
+    ("POSITIVEPLANEANGLEMEASURE", "PLANEANGLEUNIT", "rad"),
+    ("POWERMEASURE", "POWERUNIT", "W"),
+    ("PRESSUREMEASURE", "PRESSUREUNIT", "Pa"),
+    ("RADIOACTIVITYMEASURE", "RADIOACTIVITYUNIT", "Bq"),
+    ("ROTATIONALFREQUENCYMEASURE", "ROTATIONALFREQUENCYUNIT", "1/s"),
+    ("ROTATIONALMASSMEASURE", "ROTATIONALMASSUNIT", "kg\u{00B7}m\u{00B2}"),
+    ("ROTATIONALSTIFFNESSMEASURE", "ROTATIONALSTIFFNESSUNIT", "N\u{00B7}m/rad"),
+    ("SECTIONALAREAINTEGRALMEASURE", "SECTIONAREAINTEGRALUNIT", "m\u{2075}"),
+    ("SECTIONMODULUSMEASURE", "SECTIONMODULUSUNIT", "m\u{00B3}"),
+    ("SHEARMODULUSMEASURE", "SHEARMODULUSUNIT", "Pa"),
+    ("SOLIDANGLEMEASURE", "SOLIDANGLEUNIT", "sr"),
+    ("SOUNDPOWERLEVELMEASURE", "SOUNDPOWERLEVELUNIT", "dB"),
+    ("SOUNDPOWERMEASURE", "SOUNDPOWERUNIT", "W"),
+    ("SOUNDPRESSURELEVELMEASURE", "SOUNDPRESSURELEVELUNIT", "dB"),
+    ("SOUNDPRESSUREMEASURE", "SOUNDPRESSUREUNIT", "Pa"),
+    ("SPECIFICHEATCAPACITYMEASURE", "SPECIFICHEATCAPACITYUNIT", "J/(kg\u{00B7}K)"),
+    ("TEMPERATUREGRADIENTMEASURE", "TEMPERATUREGRADIENTUNIT", "K/m"),
+    ("TEMPERATURERATEOFCHANGEMEASURE", "TEMPERATURERATEOFCHANGEUNIT", "K/s"),
+    ("THERMALADMITTANCEMEASURE", "THERMALADMITTANCEUNIT", "W/(m\u{00B2}\u{00B7}K)"),
+    ("THERMALCONDUCTIVITYMEASURE", "THERMALCONDUCTANCEUNIT", "W/(m\u{00B7}K)"),
+    ("THERMALEXPANSIONCOEFFICIENTMEASURE", "THERMALEXPANSIONCOEFFICIENTUNIT", "1/K"),
+    ("THERMALRESISTANCEMEASURE", "THERMALRESISTANCEUNIT", "m\u{00B2}\u{00B7}K/W"),
+    ("THERMALTRANSMITTANCEMEASURE", "THERMALTRANSMITTANCEUNIT", "W/(m\u{00B2}\u{00B7}K)"),
+    ("THERMODYNAMICTEMPERATUREMEASURE", "THERMODYNAMICTEMPERATUREUNIT", "K"),
+    ("TIMEMEASURE", "TIMEUNIT", "s"),
+    ("TORQUEMEASURE", "TORQUEUNIT", "N\u{00B7}m"),
+    ("VAPORPERMEABILITYMEASURE", "VAPORPERMEABILITYUNIT", "kg/(s\u{00B7}m\u{00B7}Pa)"),
+    ("VOLUMEMEASURE", "VOLUMEUNIT", "m\u{00B3}"),
+    ("VOLUMETRICFLOWRATEMEASURE", "VOLUMETRICFLOWRATEUNIT", "m\u{00B3}/s"),
+    ("WARPINGCONSTANTMEASURE", "WARPINGCONSTANTUNIT", "m\u{2076}"),
+    ("WARPINGMOMENTMEASURE", "WARPINGMOMENTUNIT", "N\u{00B7}m\u{00B2}"),
+];
+
+/// Sorted measure names that carry no unit / display symbol.
+const DIMENSIONLESS_MEASURES: &[&str] = &[
+    "COMPOUNDPLANEANGLEMEASURE",
+    "CONTEXTDEPENDENTMEASURE",
+    "COUNTMEASURE",
+    "CURVEMEASURE",
+    "DERIVEDMEASURE",
+    "DESCRIPTIVEMEASURE",
+    "MEASURE",
+    "NORMALISEDRATIOMEASURE",
+    "NUMERICMEASURE",
+    "PHMEASURE",
+    "POSITIVERATIOMEASURE",
+    "RATIOMEASURE",
+];
+
+const fn str_lt(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i = 0;
+    while i < min_len {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+const _: () = {
+    let mut i = 1;
+    while i < TYPED_MEASURES.len() {
+        assert!(str_lt(TYPED_MEASURES[i - 1].0, TYPED_MEASURES[i].0));
+        i += 1;
+    }
+    let mut j = 1;
+    while j < DIMENSIONLESS_MEASURES.len() {
+        assert!(str_lt(DIMENSIONLESS_MEASURES[j - 1], DIMENSIONLESS_MEASURES[j]));
+        j += 1;
+    }
+};
+
 /// Resolve a measure value type name (case-insensitive, with or without the
 /// leading `IFC`) to its unit mapping. Returns `None` for value types that are
 /// not measures (labels, identifiers, booleans, ...).
@@ -40,269 +170,17 @@ pub fn measure_unit(measure_type: &str) -> Option<MeasureUnit> {
     // "IFCAREAMEASURE" or "AreaMeasure".
     let up = measure_type.trim().to_ascii_uppercase();
     let key = up.strip_prefix("IFC").unwrap_or(&up);
-    Some(match key {
-        // ---- Length family (all share LENGTHUNIT) -------------------------
-        "LENGTHMEASURE" | "POSITIVELENGTHMEASURE" | "NONNEGATIVELENGTHMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LENGTHUNIT", default_symbol: "m" }
-        }
-        "AREAMEASURE" => MeasureUnit::Typed { unit_type: "AREAUNIT", default_symbol: "m\u{00B2}" },
-        "VOLUMEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "VOLUMEUNIT", default_symbol: "m\u{00B3}" }
-        }
-        "MASSMEASURE" => MeasureUnit::Typed { unit_type: "MASSUNIT", default_symbol: "kg" },
-        "TIMEMEASURE" => MeasureUnit::Typed { unit_type: "TIMEUNIT", default_symbol: "s" },
-        "PLANEANGLEMEASURE" | "POSITIVEPLANEANGLEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "PLANEANGLEUNIT", default_symbol: "rad" }
-        }
-        "SOLIDANGLEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SOLIDANGLEUNIT", default_symbol: "sr" }
-        }
-        "THERMODYNAMICTEMPERATUREMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMODYNAMICTEMPERATUREUNIT",
-            default_symbol: "K",
-        },
-
-        // ---- Named SI derived-with-special-name units ---------------------
-        "ELECTRICCURRENTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ELECTRICCURRENTUNIT", default_symbol: "A" }
-        }
-        "ELECTRICVOLTAGEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ELECTRICVOLTAGEUNIT", default_symbol: "V" }
-        }
-        "ELECTRICRESISTANCEMEASURE" => MeasureUnit::Typed {
-            unit_type: "ELECTRICRESISTANCEUNIT",
-            default_symbol: "\u{03A9}",
-        },
-        "ELECTRICCAPACITANCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ELECTRICCAPACITANCEUNIT", default_symbol: "F" }
-        }
-        "ELECTRICCHARGEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ELECTRICCHARGEUNIT", default_symbol: "C" }
-        }
-        "ELECTRICCONDUCTANCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ELECTRICCONDUCTANCEUNIT", default_symbol: "S" }
-        }
-        "POWERMEASURE" => MeasureUnit::Typed { unit_type: "POWERUNIT", default_symbol: "W" },
-        "ENERGYMEASURE" => MeasureUnit::Typed { unit_type: "ENERGYUNIT", default_symbol: "J" },
-        "FORCEMEASURE" => MeasureUnit::Typed { unit_type: "FORCEUNIT", default_symbol: "N" },
-        "PRESSUREMEASURE" => {
-            MeasureUnit::Typed { unit_type: "PRESSUREUNIT", default_symbol: "Pa" }
-        }
-        "FREQUENCYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "FREQUENCYUNIT", default_symbol: "Hz" }
-        }
-        "INDUCTANCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "INDUCTANCEUNIT", default_symbol: "H" }
-        }
-        "ILLUMINANCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ILLUMINANCEUNIT", default_symbol: "lx" }
-        }
-        "LUMINOUSFLUXMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LUMINOUSFLUXUNIT", default_symbol: "lm" }
-        }
-        "LUMINOUSINTENSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LUMINOUSINTENSITYUNIT", default_symbol: "cd" }
-        }
-        "MAGNETICFLUXMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MAGNETICFLUXUNIT", default_symbol: "Wb" }
-        }
-        "MAGNETICFLUXDENSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MAGNETICFLUXDENSITYUNIT", default_symbol: "T" }
-        }
-        "AMOUNTOFSUBSTANCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "AMOUNTOFSUBSTANCEUNIT", default_symbol: "mol" }
-        }
-        "ABSORBEDDOSEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ABSORBEDDOSEUNIT", default_symbol: "Gy" }
-        }
-        "DOSEEQUIVALENTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "DOSEEQUIVALENTUNIT", default_symbol: "Sv" }
-        }
-        "RADIOACTIVITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "RADIOACTIVITYUNIT", default_symbol: "Bq" }
-        }
-
-        // ---- Derived units (IfcDerivedUnitEnum) ---------------------------
-        "VOLUMETRICFLOWRATEMEASURE" => MeasureUnit::Typed {
-            unit_type: "VOLUMETRICFLOWRATEUNIT",
-            default_symbol: "m\u{00B3}/s",
-        },
-        "MASSFLOWRATEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MASSFLOWRATEUNIT", default_symbol: "kg/s" }
-        }
-        "MASSDENSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MASSDENSITYUNIT", default_symbol: "kg/m\u{00B3}" }
-        }
-        "MASSPERLENGTHMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MASSPERLENGTHUNIT", default_symbol: "kg/m" }
-        }
-        "LINEARVELOCITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LINEARVELOCITYUNIT", default_symbol: "m/s" }
-        }
-        "ACCELERATIONMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ACCELERATIONUNIT", default_symbol: "m/s\u{00B2}" }
-        }
-        "ANGULARVELOCITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ANGULARVELOCITYUNIT", default_symbol: "rad/s" }
-        }
-        "ROTATIONALFREQUENCYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ROTATIONALFREQUENCYUNIT", default_symbol: "1/s" }
-        }
-        "TORQUEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "TORQUEUNIT", default_symbol: "N\u{00B7}m" }
-        }
-        "LINEARFORCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LINEARFORCEUNIT", default_symbol: "N/m" }
-        }
-        "PLANARFORCEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "PLANARFORCEUNIT", default_symbol: "N/m\u{00B2}" }
-        }
-        "LINEARSTIFFNESSMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LINEARSTIFFNESSUNIT", default_symbol: "N/m" }
-        }
-        "ROTATIONALSTIFFNESSMEASURE" => MeasureUnit::Typed {
-            unit_type: "ROTATIONALSTIFFNESSUNIT",
-            default_symbol: "N\u{00B7}m/rad",
-        },
-        "MODULUSOFELASTICITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MODULUSOFELASTICITYUNIT", default_symbol: "Pa" }
-        }
-        "SHEARMODULUSMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SHEARMODULUSUNIT", default_symbol: "Pa" }
-        }
-        "THERMALTRANSMITTANCEMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMALTRANSMITTANCEUNIT",
-            default_symbol: "W/(m\u{00B2}\u{00B7}K)",
-        },
-        "THERMALCONDUCTIVITYMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMALCONDUCTANCEUNIT",
-            default_symbol: "W/(m\u{00B7}K)",
-        },
-        "THERMALRESISTANCEMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMALRESISTANCEUNIT",
-            default_symbol: "m\u{00B2}\u{00B7}K/W",
-        },
-        "THERMALADMITTANCEMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMALADMITTANCEUNIT",
-            default_symbol: "W/(m\u{00B2}\u{00B7}K)",
-        },
-        "THERMALEXPANSIONCOEFFICIENTMEASURE" => MeasureUnit::Typed {
-            unit_type: "THERMALEXPANSIONCOEFFICIENTUNIT",
-            default_symbol: "1/K",
-        },
-        "SPECIFICHEATCAPACITYMEASURE" => MeasureUnit::Typed {
-            unit_type: "SPECIFICHEATCAPACITYUNIT",
-            default_symbol: "J/(kg\u{00B7}K)",
-        },
-        "HEATFLUXDENSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "HEATFLUXDENSITYUNIT", default_symbol: "W/m\u{00B2}" }
-        }
-        "HEATINGVALUEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "HEATINGVALUEUNIT", default_symbol: "J/kg" }
-        }
-        "DYNAMICVISCOSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "DYNAMICVISCOSITYUNIT", default_symbol: "Pa\u{00B7}s" }
-        }
-        "KINEMATICVISCOSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "KINEMATICVISCOSITYUNIT", default_symbol: "m\u{00B2}/s" }
-        }
-        "MOMENTOFINERTIAMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MOMENTOFINERTIAUNIT", default_symbol: "m\u{2074}" }
-        }
-        "SECTIONMODULUSMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SECTIONMODULUSUNIT", default_symbol: "m\u{00B3}" }
-        }
-        "SECTIONALAREAINTEGRALMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SECTIONAREAINTEGRALUNIT", default_symbol: "m\u{2075}" }
-        }
-        "WARPINGCONSTANTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "WARPINGCONSTANTUNIT", default_symbol: "m\u{2076}" }
-        }
-        "WARPINGMOMENTMEASURE" => MeasureUnit::Typed {
-            unit_type: "WARPINGMOMENTUNIT",
-            default_symbol: "N\u{00B7}m\u{00B2}",
-        },
-        "LINEARMOMENTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "LINEARMOMENTUNIT", default_symbol: "N\u{00B7}m/m" }
-        }
-        "AREADENSITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "AREADENSITYUNIT", default_symbol: "kg/m\u{00B2}" }
-        }
-        "CURVATUREMEASURE" => {
-            MeasureUnit::Typed { unit_type: "CURVATUREUNIT", default_symbol: "1/m" }
-        }
-        "MOLECULARWEIGHTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MOLECULARWEIGHTUNIT", default_symbol: "kg/mol" }
-        }
-        "IONCONCENTRATIONMEASURE" => {
-            MeasureUnit::Typed { unit_type: "IONCONCENTRATIONUNIT", default_symbol: "kg/m\u{00B3}" }
-        }
-        "MOISTUREDIFFUSIVITYMEASURE" => {
-            MeasureUnit::Typed { unit_type: "MOISTUREDIFFUSIVITYUNIT", default_symbol: "m\u{00B2}/s" }
-        }
-        "VAPORPERMEABILITYMEASURE" => MeasureUnit::Typed {
-            unit_type: "VAPORPERMEABILITYUNIT",
-            default_symbol: "kg/(s\u{00B7}m\u{00B7}Pa)",
-        },
-        "ISOTHERMALMOISTURECAPACITYMEASURE" => MeasureUnit::Typed {
-            unit_type: "ISOTHERMALMOISTURECAPACITYUNIT",
-            default_symbol: "m\u{00B3}/kg",
-        },
-        "TEMPERATUREGRADIENTMEASURE" => {
-            MeasureUnit::Typed { unit_type: "TEMPERATUREGRADIENTUNIT", default_symbol: "K/m" }
-        }
-        "TEMPERATURERATEOFCHANGEMEASURE" => MeasureUnit::Typed {
-            unit_type: "TEMPERATURERATEOFCHANGEUNIT",
-            default_symbol: "K/s",
-        },
-        "SOUNDPOWERMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SOUNDPOWERUNIT", default_symbol: "W" }
-        }
-        "SOUNDPOWERLEVELMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SOUNDPOWERLEVELUNIT", default_symbol: "dB" }
-        }
-        "SOUNDPRESSUREMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SOUNDPRESSUREUNIT", default_symbol: "Pa" }
-        }
-        "SOUNDPRESSURELEVELMEASURE" => {
-            MeasureUnit::Typed { unit_type: "SOUNDPRESSURELEVELUNIT", default_symbol: "dB" }
-        }
-        "MODULUSOFSUBGRADEREACTIONMEASURE" => MeasureUnit::Typed {
-            unit_type: "MODULUSOFSUBGRADEREACTIONUNIT",
-            default_symbol: "N/m\u{00B3}",
-        },
-        "MODULUSOFLINEARSUBGRADEREACTIONMEASURE" => MeasureUnit::Typed {
-            unit_type: "MODULUSOFLINEARSUBGRADEREACTIONUNIT",
-            default_symbol: "N/m\u{00B2}",
-        },
-        "MODULUSOFROTATIONALSUBGRADEREACTIONMEASURE" => MeasureUnit::Typed {
-            unit_type: "MODULUSOFROTATIONALSUBGRADEREACTIONUNIT",
-            default_symbol: "N/rad",
-        },
-        "ROTATIONALMASSMEASURE" => {
-            MeasureUnit::Typed { unit_type: "ROTATIONALMASSUNIT", default_symbol: "kg\u{00B7}m\u{00B2}" }
-        }
-        "INTEGERCOUNTRATEMEASURE" => {
-            MeasureUnit::Typed { unit_type: "INTEGERCOUNTRATEUNIT", default_symbol: "1/s" }
-        }
-        "LUMINOUSINTENSITYDISTRIBUTIONMEASURE" => MeasureUnit::Typed {
-            unit_type: "LUMINOUSINTENSITYDISTRIBUTIONUNIT",
-            default_symbol: "cd/lm",
-        },
-
-        // ---- Monetary -----------------------------------------------------
-        "MONETARYMEASURE" => MeasureUnit::Monetary,
-
-        // ---- Dimensionless / unit-less ------------------------------------
-        "RATIOMEASURE" | "NORMALISEDRATIOMEASURE" | "POSITIVERATIOMEASURE" | "COUNTMEASURE"
-        | "NUMERICMEASURE" | "DESCRIPTIVEMEASURE" | "CONTEXTDEPENDENTMEASURE" | "PHMEASURE"
-        | "CURVEMEASURE" | "COMPOUNDPLANEANGLEMEASURE" | "DERIVEDMEASURE" | "MEASURE" => {
-            MeasureUnit::Dimensionless
-        }
-
-        // Not a measure value type (label, identifier, boolean, ...).
-        _ => return None,
-    })
+    if key == "MONETARYMEASURE" {
+        return Some(MeasureUnit::Monetary);
+    }
+    if let Ok(idx) = TYPED_MEASURES.binary_search_by_key(&key, |&(name, _, _)| name) {
+        let &(_, unit_type, default_symbol) = &TYPED_MEASURES[idx];
+        return Some(MeasureUnit::Typed { unit_type, default_symbol });
+    }
+    if DIMENSIONLESS_MEASURES.binary_search(&key).is_ok() {
+        return Some(MeasureUnit::Dimensionless);
+    }
+    None
 }
 
 #[cfg(test)]

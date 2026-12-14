@@ -46,7 +46,7 @@ export interface StationingParams {
 }
 
 /** `0+123.456` — kilometres and metres, the usual stationing label. */
-export function stationLabel(station: number): string {
+function stationLabel(station: number): string {
   const sign = station < 0 ? '-' : '';
   const abs = Math.abs(station);
   const km = Math.floor(abs / 1000);

@@ -1,0 +1,11 @@
+--- a/scripts/lib/refwalk-rust-extract.mjs
++++ b/scripts/lib/refwalk-rust-extract.mjs
+@@ -38,7 +38,7 @@
+   let depth = 0;
+   while (i < text.length) {
+     const c = text[i];
+-    if (false) {
++    if (c === '-' && text[i + 1] === '>') {
+       i += 2;
+       continue;
+     }

@@ -17,7 +17,7 @@ export interface KnownSiteDefault {
   evidence: string;
 }
 
-export const KNOWN_SITE_DEFAULTS: readonly KnownSiteDefault[] = [
+const KNOWN_SITE_DEFAULTS: readonly KnownSiteDefault[] = [
   {
     label: 'Boston, MA (Revit default project location)',
     latitude: 42.3584,
@@ -38,13 +38,13 @@ export const KNOWN_SITE_DEFAULTS: readonly KnownSiteDefault[] = [
  * 0.01° is about 1.1 km of latitude: defaults are written verbatim (or
  * rounded to seconds), so a match is either exact or the site was really set.
  */
-export const SITE_DEFAULT_TOLERANCE_DEGREES = 0.01;
+const SITE_DEFAULT_TOLERANCE_DEGREES = 0.01;
 
 /**
  * "Null Island": 0°N 0°E is in the Gulf of Guinea. 0.001° (about 110 m) is
  * enough to catch 0/0 written with rounding noise.
  */
-export const NULL_ISLAND_TOLERANCE_DEGREES = 0.001;
+const NULL_ISLAND_TOLERANCE_DEGREES = 0.001;
 
 export function matchSiteDefault(latitude: number, longitude: number): KnownSiteDefault | 'nullIsland' | undefined {
   if (Math.abs(latitude) <= NULL_ISLAND_TOLERANCE_DEGREES && Math.abs(longitude) <= NULL_ISLAND_TOLERANCE_DEGREES) {

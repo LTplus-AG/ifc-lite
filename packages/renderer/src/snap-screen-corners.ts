@@ -37,10 +37,8 @@ import { gridKey } from './snap-corner-key.js';
 import { CornerBuildPipeline, DEFAULT_MAX_SLICE_MS, DEFAULT_SETTLE_MS, type BuildStats } from './snap-corner-pipeline.js';
 import { cornerOcclusion, type CornerOccluded, type VisibilityProbe } from './snap-corner-occlusion.js';
 
-export { candidatesFromCache } from './snap-corner-candidates.js';
 export { closestPointOnSegmentToRay } from './snap-corner-grid.js';
 export type { ScreenSnapCamera, ScreenCornerHit } from './snap-corner-grid.js';
-export type { IdleHost, IdleSlice } from './snap-idle-host.js';
 export type { BuildStats } from './snap-corner-pipeline.js';
 
 
@@ -82,8 +80,8 @@ export interface ScreenCornerSnapOptions {
   markerLimit?: number;
 }
 
-export const DEFAULT_CORNER_RADIUS_PX = 10;
-export const DEFAULT_EDGE_RADIUS_PX = 6;
+const DEFAULT_CORNER_RADIUS_PX = 10;
+const DEFAULT_EDGE_RADIUS_PX = 6;
 
 export interface ScreenCornerCandidate {
   /** CSS px, canvas space. */

@@ -1,0 +1,11 @@
+--- a/packages/mcp/src/tools/viewer-selection.ts
++++ b/packages/mcp/src/tools/viewer-selection.ts
+@@ -62,7 +62,7 @@
+   const out: ProjectedEntity = {};
+   if (data.type) out.IfcType = data.type;
+   if (data.globalId) out.GlobalId = data.globalId;
+-  // mutated: drop Name projection
++  if (data.name) out.Name = data.name;
+   if (data.description) out.Description = data.description;
+   if (data.objectType) out.ObjectType = data.objectType;
+   return out;

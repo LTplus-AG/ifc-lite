@@ -1,0 +1,11 @@
+--- a/scripts/review/lib/patch-lines.mjs
++++ b/scripts/review/lib/patch-lines.mjs
+@@ -77,7 +77,7 @@
+     // any file lacking a trailing newline. validate-findings' `quotableLines`
+     // already skipped it, so the two halves disagreed about the same diff.
+     const kind = unifiedDiffLineKind(line, insideHunk);
+-    if (kind === 'header') continue;
++    if (kind === 'metadata' || kind === 'header') continue;
+     if (kind === 'added') {
+       out.push({ line: newLine, text: line.slice(1), kind: 'added' });
+       newLine += 1;

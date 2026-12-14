@@ -35,7 +35,7 @@ import { AttributeKindResolver, KIND } from './rust-attribute-flags.js';
 import type { AttributeRenameRow, RenameTable } from './rust-slot-renames.js';
 
 /** Mirrors `SchemaVersion` (declaration order) in rust/core/src/generated/schema_registry.rs. */
-export const SLOT_SCHEMAS = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3'] as const;
+const SLOT_SCHEMAS = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3'] as const;
 export type SlotSchema = (typeof SLOT_SCHEMAS)[number];
 
 /** Value of an absent `by_schema` entry (`ABSENT` in rust/core/src/slot.rs). */
@@ -48,7 +48,7 @@ export interface SlotSchemaInput {
   readonly schema: ExpressSchema;
 }
 
-export interface SlotAttribute {
+interface SlotAttribute {
   /** SCREAMING_SNAKE const name. */
   readonly constName: string;
   /** Canonical attribute name. */

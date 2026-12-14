@@ -12,7 +12,7 @@ use ifc_lite_core::limits::{complex_property_listing_bytes, ComplexPropertyBudge
 use ifc_lite_core::IfcType;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Property, PropertySet};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,14 +54,14 @@ pub(super) fn extract_properties(
                 // ? psetAttrs[2] : ''` (`columnar-parser.ts`), which always
                 // normalizes a missing Name to `''` rather than discarding the
                 // pset. Mirror that here instead of using `?`.
-                let pset_name = entity.get_string(2).unwrap_or_default().to_string();
+                let pset_name = entity.get_string(slot::IfcPropertySet::NAME.index()).unwrap_or_default().to_string();
                 // `HasProperties` is a mandatory, non-empty SET per the schema, so
                 // a `$`/malformed value here means the file itself is invalid —
                 // but the browser path still tolerates it (`Array.isArray` check,
                 // falling through with an empty `properties`) rather than
                 // discarding the pset outright. Match that: treat a missing/
                 // malformed list as empty rather than bailing on `?`.
-                let has_properties = entity.get_list(4).unwrap_or(&[]);
+                let has_properties = entity.get_list(slot::IfcPropertySet::HAS_PROPERTIES.index()).unwrap_or(&[]);
 
                 let mut properties = Vec::new();
                 let mut complex = Vec::new();
@@ -189,7 +189,7 @@ pub(super) fn extract_property(
     decoder: &mut EntityDecoder,
 ) -> Option<Property> {
     // All IfcProperty subtypes carry Name at attribute 0.
-    let property_name = entity.get_string(0)?.to_string();
+    let property_name = entity.get_string(slot::IfcProperty::NAME.index())?.to_string();
     read_property(entity, decoder, property_name)
 }
 
@@ -212,30 +212,35 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
     let (property_value, property_type, data_type, values) = match ty.as_str() {
         // [Name, Description, NominalValue, Unit]
         "IFCPROPERTYSINGLEVALUE" => {
-            let (v, k, d) = resolve_single_value(entity.get(2)?);
+            let (v, k, d) = resolve_single_value(entity.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index())?);
             (v, k, d, None)
         }
 
         // [Name, Description, EnumerationValues (list), EnumerationReference]
         // Carries the one type its members share (#5224).
         "IFCPROPERTYENUMERATEDVALUE" => {
-            let members = member_list(entity.get(2));
+            let vals = entity.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_VALUES.index());
+            let members = member_list(vals);
             let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
-            (joined, "string".into(), shared_member_type(entity.get(2)), members)
+            (joined, "string".into(), shared_member_type(vals), members)
         }
 
         // [Name, Description, ListValues (list), Unit]
         "IFCPROPERTYLISTVALUE" => {
-            let members = member_list(entity.get(2));
+            let vals = entity.get(slot::IfcPropertyListValue::LIST_VALUES.index());
+            let members = member_list(vals);
             let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
-            (joined, "string".into(), shared_member_type(entity.get(2)), members)
+            (joined, "string".into(), shared_member_type(vals), members)
         }
 
         // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue]
         "IFCPROPERTYBOUNDEDVALUE" => {
-            let upper = entity.get(2).and_then(|v| v.as_float());
-            let lower = entity.get(3).and_then(|v| v.as_float());
-            let set_point = entity.get(5).and_then(|v| v.as_float());
+            let upper_attr = entity.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index());
+            let lower_attr = entity.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index());
+            let set_point_attr = entity.get(slot::IfcPropertyBoundedValue::SET_POINT_VALUE.index());
+            let upper = upper_attr.and_then(|v| v.as_float());
+            let lower = lower_attr.and_then(|v| v.as_float());
+            let set_point = set_point_attr.and_then(|v| v.as_float());
             let display_value = set_point.or(upper).or(lower);
             match display_value {
                 None => (String::new(), "null".into(), None, None),
@@ -243,15 +248,11 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
                     let mut display = fmt_number(dv);
                     if let (Some(lo), Some(hi)) = (lower, upper) {
                         // en-dash to match the WASM display exactly.
-                        display.push_str(&format!(
-                            " [{} \u{2013} {}]",
-                            fmt_number(lo),
-                            fmt_number(hi)
-                        ));
+                        display.push_str(&format!(" [{} \u{2013} {}]", fmt_number(lo), fmt_number(hi)));
                     }
-                    let data_type = infer_data_type(entity.get(5))
-                        .or_else(|| infer_data_type(entity.get(2)))
-                        .or_else(|| infer_data_type(entity.get(3)));
+                    let data_type = infer_data_type(set_point_attr)
+                        .or_else(|| infer_data_type(upper_attr))
+                        .or_else(|| infer_data_type(lower_attr));
                     // Every defined bound is a candidate, deduped exactly like
                     // the WASM side: lower always; upper unless == lower;
                     // setPoint unless it equals either bound.
@@ -269,11 +270,7 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
                             candidates.push(fmt_number(sp));
                         }
                     }
-                    let values = if candidates.is_empty() {
-                        None
-                    } else {
-                        Some(candidates)
-                    };
+                    let values = if candidates.is_empty() { None } else { Some(candidates) };
                     // The value is a display STRING ("5 [2 – 8]"), so keep kind
                     // `string` — a `real` kind would make the client `Number()`
                     // it to NaN. The Lists cell derives from the value, and the
@@ -289,28 +286,21 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
             // must be lists (else the whole property resolves to null) — a
             // malformed table with `$` DefinedValues must not fabricate a
             // display/candidates that only the server would match.
-            let rows = match entity.get(2) {
+            let defining = entity.get(slot::IfcPropertyTableValue::DEFINING_VALUES.index());
+            let defined = entity.get(slot::IfcPropertyTableValue::DEFINED_VALUES.index());
+            let rows = match defining {
                 Some(AttributeValue::List(items)) => items.len(),
                 _ => 0,
             };
-            let defined_is_list = matches!(entity.get(3), Some(AttributeValue::List(_)));
+            let defined_is_list = matches!(defined, Some(AttributeValue::List(_)));
             if rows > 0 && defined_is_list {
                 // Candidates are defining THEN defined values, both filtered —
                 // matching the WASM table branch's ordering.
-                let mut members = member_list(entity.get(2)).unwrap_or_default();
-                members.extend(member_list(entity.get(3)).unwrap_or_default());
-                let values = if members.is_empty() {
-                    None
-                } else {
-                    Some(members)
-                };
+                let mut members = member_list(defining).unwrap_or_default();
+                members.extend(member_list(defined).unwrap_or_default());
+                let values = if members.is_empty() { None } else { Some(members) };
                 data_type_mixed = true;
-                (
-                    format!("Table ({} rows)", rows),
-                    "string".into(),
-                    None,
-                    values,
-                )
+                (format!("Table ({} rows)", rows), "string".into(), None, values)
             } else {
                 (String::new(), "null".into(), None, None)
             }
@@ -318,7 +308,7 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
 
         // [Name, Description, UsageName, PropertyReference]: the reference is
         // slot 3 in IFC2X3, IFC4 and IFC4X3 alike (#5475).
-        "IFCPROPERTYREFERENCEVALUE" => match entity.get(3).and_then(|v| v.as_entity_ref()) {
+        "IFCPROPERTYREFERENCEVALUE" => match entity.get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index()).and_then(|v| v.as_entity_ref()) {
             Some(id) => (property_reference_label(decoder, id), "string".into(), None, None),
             None => (String::new(), "null".into(), None, None),
         },

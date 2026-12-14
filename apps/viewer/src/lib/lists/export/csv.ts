@@ -76,9 +76,12 @@ function cell(v: CellValue, c: ExportColumn, delim: string): string {
  * Bonsai's own schedule CSV arrangement.
  */
 export function toCsv(model: ExportModel, delimiter = ','): string {
+  // Keep the column count and numeric cells intact, including for a zero-row export.
+  const headerLine = (labels: string[]) => labels.map((label, i) =>
+    esc(i === 0 && model.warning ? `${label} [${model.warning}]` : label, delimiter)).join(delimiter);
   if (model.schedule) {
     const cols = model.schedule.columns;
-    const lines = [cols.map((c) => esc(c.label, delimiter)).join(delimiter)];
+    const lines = [headerLine(cols.map(c => c.label))];
     for (const row of model.schedule.rows) {
       lines.push(cols.map((c, i) => cell(row[i], c, delimiter)).join(delimiter));
     }
@@ -96,7 +99,7 @@ export function toCsv(model: ExportModel, delimiter = ','): string {
 
   const grouped = model.groups !== null;
   const header = [...(grouped ? ['Group'] : []), ...model.columns.map((c) => c.label)];
-  const lines = [header.map((h) => esc(h, delimiter)).join(delimiter)];
+  const lines = [headerLine(header)];
 
   const line = (groupLabel: string | null, values: CellValue[]) => {
     const cells = grouped ? [esc(groupLabel ?? '', delimiter)] : [];

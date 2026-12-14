@@ -104,8 +104,8 @@ export interface RequestOptions {
   onSend?: () => void;
 }
 
-export const DEFAULT_USER_AGENT = 'ifc-lite-geodata-ch';
-export const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_USER_AGENT = 'ifc-lite-geodata-ch';
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
@@ -141,7 +141,7 @@ function hostOf(url: string): string {
  * worker has no `document` yet forbids or preflights the header, so any
  * browser-like global rules it out even when a bundler polyfills `process`.
  */
-export function canSetUserAgent(): boolean {
+function canSetUserAgent(): boolean {
   const g = globalThis as {
     window?: unknown;
     document?: unknown;

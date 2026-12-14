@@ -13,8 +13,8 @@
 import type { Vec3 } from './raycaster.js';
 import type { ScreenCornerCandidate, ScreenCornerIndex, ScreenCornerSnapOptions } from './snap-screen-corners.js';
 
-export const DEFAULT_MARKER_RADIUS_PX = 48;
-export const DEFAULT_MARKER_LIMIT = 12;
+const DEFAULT_MARKER_RADIUS_PX = 48;
+const DEFAULT_MARKER_LIMIT = 12;
 /** A snapped position this close to a candidate (world units) is that candidate. */
 const SAME_POINT = 1e-6;
 
@@ -28,7 +28,7 @@ export interface ScreenCornerMarkers {
 }
 
 /** Which candidate, if any, is the snapped position of a vertex snap. */
-export function activeCornerIndex(candidates: readonly ScreenCornerCandidate[], snapped: { type: string; position: Vec3; expressId: number } | null | undefined): number {
+function activeCornerIndex(candidates: readonly ScreenCornerCandidate[], snapped: { type: string; position: Vec3; expressId: number } | null | undefined): number {
   if (!snapped || snapped.type !== 'vertex') return -1;
   const p = snapped.position;
   return candidates.findIndex((c) =>

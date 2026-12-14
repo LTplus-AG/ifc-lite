@@ -84,6 +84,7 @@ pub use provenance::SymbolicDataWithProvenance;
 mod grid;
 mod item_walk;
 mod items;
+mod items_curves;
 #[cfg(test)]
 mod items_cycle_tests;
 mod output_cap;

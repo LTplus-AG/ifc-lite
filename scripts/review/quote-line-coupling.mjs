@@ -21,7 +21,7 @@
 // exactly the failure this file exists to close one layer up: two things that
 // must agree, computed twice, agreeing with each other only until a hunk that
 // does not start at line 1 shows they never did. See `addedLinesMatching` below.
-import { newFileLines } from './build-review-input.mjs';
+import { newFileLines } from './lib/patch-lines.mjs';
 // The SAME classifier `newFileLines` uses (#3802). Two independent answers to
 // "is this line a file header" is the shape one layer up from the one this file
 // exists to close.

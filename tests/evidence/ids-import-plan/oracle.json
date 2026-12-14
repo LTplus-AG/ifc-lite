@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The import modules are new, so reverting all production files stops ids-light.test.ts from loading; this mutation drops the requirement facet ops from buildImport to prove the test sees what the import commits.",
+  "key": "packages/ids-authoring/src/import/plan.ts",
+  "mutation": "tests/evidence/ids-import-plan/requirements.oracle.patch",
+  "test": "packages/ids-authoring/src/import/ids-light.test.ts"
+}

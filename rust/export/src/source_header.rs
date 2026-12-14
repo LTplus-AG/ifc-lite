@@ -83,12 +83,12 @@ pub fn parse_source_header(content: &[u8]) -> Option<SourceHeader> {
     };
 
     if let Some(record) = &desc_record {
-        let parts = split_top_level(record);
-        if let Some(p) = parts.first() {
-            header.description = decode_string_list(p);
+        let mut parts = split_top_level(record).into_iter();
+        if let Some(p) = parts.next() {
+            header.description = decode_string_list(&p);
         }
-        if let Some(p) = parts.get(1) {
-            header.implementation_level = decode_opt_string(p).unwrap_or_else(|| "2;1".to_string());
+        if let Some(p) = parts.next() {
+            header.implementation_level = decode_opt_string(&p).unwrap_or_else(|| "2;1".to_string());
         }
     }
 

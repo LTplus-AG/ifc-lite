@@ -97,11 +97,6 @@ export function positiveInt(value: unknown, name: string, max: number): number {
   return value;
 }
 
-export function stringList(value: unknown, name: string): string[] {
-  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) throw new Error(`"${name}" must be a list of strings`);
-  return value;
-}
-
 /** Unique model-facing keys: real keys retain their spelling when unambiguous. */
 export function rowKeys(table: Table): string[] {
   const real = table.rows.map(row => {

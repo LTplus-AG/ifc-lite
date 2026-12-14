@@ -34,7 +34,7 @@
  * sub-pixel spike that flickers from frame to frame. The value is Filament's
  * `MIN_PERCEPTUAL_ROUGHNESS` for 32-bit floats.
  */
-export const MIN_SPECULAR_ROUGHNESS = 0.045;
+const MIN_SPECULAR_ROUGHNESS = 0.045;
 
 export const specularWgsl = `
         const MIN_SPECULAR_ROUGHNESS: f32 = ${MIN_SPECULAR_ROUGHNESS};

@@ -21,7 +21,7 @@ export interface GeorefCheckOptions {
 }
 
 /** How the datum shift to WGS84 of a resolved CRS is done (`@ifc-lite/geo`'s `CrsDatumShift`). */
-export type GeorefDatumShift = 'as-defined' | 'helmert-approximation' | 'grid-unavailable';
+type GeorefDatumShift = 'as-defined' | 'helmert-approximation' | 'grid-unavailable';
 
 /** One CRS the check needed to reproject from, and whether it could. */
 export interface GeorefCrsResolution {
@@ -73,7 +73,7 @@ export interface GeorefCheckReport extends GeorefReport {
  *   choose it by id.
  * - `conflict`: it would set a value another chosen fix sets differently.
  */
-export type GeorefPlannedFixStatus = 'ready' | 'needs-value' | 'review' | 'manual' | 'alternative' | 'conflict';
+type GeorefPlannedFixStatus = 'ready' | 'needs-value' | 'review' | 'manual' | 'alternative' | 'conflict';
 
 export type GeorefPlannedWrite =
   | { via: 'georef.update'; input: GeoreferencingUpdateInput }

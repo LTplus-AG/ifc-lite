@@ -138,8 +138,13 @@ export function facetEntries(
     });
   }
   if (aSite.facet.type === 'partOf' && bSite.facet.type === 'partOf') {
-    const o = { relation: aSite.facet.relation, ...(aSite.facet.rawRelation !== undefined ? { rawRelation: aSite.facet.rawRelation } : {}) };
-    const n = { relation: bSite.facet.relation, ...(bSite.facet.rawRelation !== undefined ? { rawRelation: bSite.facet.rawRelation } : {}) };
+    const relationOf = (f: typeof aSite.facet & { type: 'partOf' }) => ({
+      relation: f.relation,
+      ...(f.rawRelation !== undefined ? { rawRelation: f.rawRelation } : {}),
+      ...(f.anyRelation ? { anyRelation: true as const } : {}),
+    });
+    const o = relationOf(aSite.facet);
+    const n = relationOf(bSite.facet);
     if (!same(o, n)) out.push({ ...ctx, kind: 'facet.relationChanged', old: o, new: n });
   }
   const oldUri = 'uri' in aSite.facet ? aSite.facet.uri : undefined;

@@ -87,7 +87,7 @@ function readBinary(body: Uint8Array, ref: BinaryRef, count: number, defaultType
   return out;
 }
 
-export function isB3dm(bytes: Uint8Array): boolean {
+function isB3dm(bytes: Uint8Array): boolean {
   return magicAt(bytes) === 'b3dm';
 }
 

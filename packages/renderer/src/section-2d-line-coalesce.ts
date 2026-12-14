@@ -25,7 +25,7 @@ export interface ValidatedLineInput {
   anchor: readonly [number, number, number] | null;
 }
 
-export interface CoalescedLinePart {
+interface CoalescedLinePart {
   data: Float32Array;
   origin: readonly [number, number, number] | null;
 }

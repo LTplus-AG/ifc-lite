@@ -6,7 +6,7 @@
 
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Quantity, QuantitySet};
-use ifc_lite_core::DecodedEntity;
+use ifc_lite_core::{slot, DecodedEntity};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -29,9 +29,9 @@ pub(super) fn extract_quantities(
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
 
                 // IfcElementQuantity: [0]=GlobalId, [1]=OwnerHistory, [2]=Name, [3]=Description, [4]=MethodOfMeasurement, [5]=Quantities
-                let qset_name = entity.get_string(2)?.to_string();
-                let method_of_measurement = entity.get_string(4).map(|s| s.to_string());
-                let has_quantities = entity.get_list(5)?;
+                let qset_name = entity.get_string(slot::IfcElementQuantity::NAME.index())?.to_string();
+                let method_of_measurement = entity.get_string(slot::IfcElementQuantity::METHOD_OF_MEASUREMENT.index()).map(|s| s.to_string());
+                let has_quantities = entity.get_list(slot::IfcElementQuantity::QUANTITIES.index())?;
 
                 let mut quantities = Vec::new();
 
@@ -76,10 +76,10 @@ fn extract_quantity_value(entity: &DecodedEntity) -> Option<Quantity> {
 
     // All IFC quantity types have:
     // [0]=Name, [1]=Description, [2]=Unit, [3]=*Value, [4]=Formula (optional, IFC4)
-    let quantity_name = entity.get_string(0)?.to_string();
+    let quantity_name = entity.get_string(slot::IfcPhysicalQuantity::NAME.index())?.to_string();
 
     // Value is at index 3 for all quantity types
-    let quantity_value = entity.get_float(3)?;
+    let quantity_value = entity.get_float(super::quantity::QUANTITY_VALUE)?;
 
     Some(Quantity {
         quantity_name,

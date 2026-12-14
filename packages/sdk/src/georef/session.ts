@@ -38,7 +38,7 @@ export interface GeoreferencingSessionDeps {
 }
 
 /** The `SESSION_EDIT` label a georeferencing write is recorded under. */
-export const GEOREF_SESSION_KIND = 'georeferencing';
+const GEOREF_SESSION_KIND = 'georeferencing';
 
 /** One applied write: its history marker and what the session holds after it. */
 interface AppliedWrite {

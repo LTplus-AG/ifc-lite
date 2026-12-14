@@ -29,6 +29,10 @@ pub(super) fn serialize_materials_table(
     let mut fractions: Vec<Option<f64>> = Vec::with_capacity(count);
     let mut thicknesses: Vec<Option<f64>> = Vec::with_capacity(count);
     let mut ventilated: Vec<Option<bool>> = Vec::with_capacity(count);
+    let mut profile_ids = Vec::with_capacity(count);
+    let mut profile_names = Vec::with_capacity(count);
+    let mut profile_types = Vec::with_capacity(count);
+    let mut profile_positions = Vec::with_capacity(count);
     let mut categories: Vec<Option<String>> = Vec::with_capacity(count);
 
     for row in rows {
@@ -47,6 +51,10 @@ pub(super) fn serialize_materials_table(
         fractions.push(row.fraction);
         thicknesses.push(row.thickness);
         ventilated.push(row.is_ventilated);
+        profile_ids.push(row.profile_id);
+        profile_names.push(row.profile_name.as_deref());
+        profile_types.push(row.profile_type.as_deref());
+        profile_positions.push(row.profile_position.as_deref());
         categories.push(row.category.clone());
     }
 
@@ -66,6 +74,10 @@ pub(super) fn serialize_materials_table(
         Field::new("kind", DataType::Utf8, false),
         Field::new("member_name", DataType::Utf8, true),
         Field::new("material_category", DataType::Utf8, true),
+        Field::new("profile_id", DataType::UInt32, true),
+        Field::new("profile_name", DataType::Utf8, true),
+        Field::new("profile_type", DataType::Utf8, true),
+        Field::new("profile_position", DataType::Utf8, true),
         Field::new("fraction", DataType::Float64, true),
     ]);
 
@@ -87,6 +99,10 @@ pub(super) fn serialize_materials_table(
             Arc::new(StringArray::from(kinds)),
             Arc::new(StringArray::from(member_names)),
             Arc::new(StringArray::from(material_categories)),
+            Arc::new(UInt32Array::from(profile_ids)),
+            Arc::new(StringArray::from(profile_names)),
+            Arc::new(StringArray::from(profile_types)),
+            Arc::new(StringArray::from(profile_positions)),
             Arc::new(Float64Array::from(fractions)),
         ],
     )?;

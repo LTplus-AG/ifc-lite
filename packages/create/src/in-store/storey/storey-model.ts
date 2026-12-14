@@ -278,7 +278,7 @@ export function storeyContents(inventory: StoreyInventory, storeyId: number, lim
 }
 
 /** `storeyContents`, or null past `limit` (the walk stops there): planners turn that into a refusal. */
-export function boundedStoreyContents(inventory: StoreyInventory, storeyId: number, limit = STOREY_CONTENT_LIMIT): Set<number> | null {
+function boundedStoreyContents(inventory: StoreyInventory, storeyId: number, limit = STOREY_CONTENT_LIMIT): Set<number> | null {
   return walkStoreyContents(inventory, storeyId, limit)?.contents ?? null;
 }
 

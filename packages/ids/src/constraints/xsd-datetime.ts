@@ -40,35 +40,38 @@ export function isXsdDateTimeBase(base: string): base is XsdDateTimeBase {
 }
 
 /**
- * Lexical shapes, deliberately no wider than the regexes they replace: a
- * four-digit unsigned year, so the SIGNED spelling for years before 1 CE
- * (`-2024-…`) and the five-digit spelling after 9999 (`10000-…`) stay rejected
- * exactly as they already were. Every quantifier has a fixed length except the
- * fractional second, which is followed only by characters it cannot match, so
- * no input backtracks (#3113).
+ * Lexical shapes. The year is XSD 1.0's: an optional minus, then four digits,
+ * or more with no leading zero (`-0001`, `10000`), as libxml2 reads it (#13369).
+ * The year's digit run is followed only by `-`, and every other quantifier has
+ * a fixed length except the fractional second, which is followed only by
+ * characters it cannot match, so no input backtracks (#3113).
  *
- * NOT rejected, and this is a PRE-EXISTING gap rather than something this
- * module introduces or fixes: year `0000`. `ids.xsd` is XSD 1.0, which
- * prohibits `0000` outright, and libxml2 duly rejects `0000-01-01`; the old
- * regex accepted it and so does this, because `\d{4}` matches. Measured by
- * differential against libxml2 over 11,261 values: 366 disagreements, ALL of
- * them year 0000, every one of them accepted by the old regex too. Widening
- * the year rule is a separate change with its own upstream-parity question, so
- * it is named here rather than folded into a calendar fix.
+ * Year zero is rejected by the calendar check: `ids.xsd` is XSD 1.0, which
+ * prohibits it, and libxml2 rejects `0000-01-01`. A differential against
+ * libxml2 over 11,261 values found 366 disagreements, all of them year 0000.
  */
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:\d{2})?$/;
-const DATE_TIME_RE =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/;
+const YEAR = '(-?(?:[1-9]\\d{3,}|0\\d{3}))';
+const DATE_RE = new RegExp(`^${YEAR}-(\\d{2})-(\\d{2})(Z|[+-]\\d{2}:\\d{2})?$`);
+const DATE_TIME_RE = new RegExp(
+  `^${YEAR}-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{2}:\\d{2})?$`
+);
 const TIME_RE = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/;
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+/**
+ * The Gregorian leap rule on a year written in digits, of any length or sign.
+ * 400 divides 10000, so the last four digits decide it exactly, and a year
+ * past 2^53 is read without losing precision.
+ */
+export function isLeapYear(year: string): boolean {
+  const y = Number(year.slice(-4));
+  return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
 }
 
-function isCalendarDate(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12) return false;
+/** `year` as written (`-0001`, `10000`); year zero does not exist in XSD 1.0. */
+function isCalendarDate(year: string, month: number, day: number): boolean {
+  if (/^-?0+$/.test(year) || month < 1 || month > 12) return false;
   const last = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1];
   return day >= 1 && day <= last;
 }
@@ -127,14 +130,14 @@ export function isValidXsdDateTimeLiteral(
     const m = DATE_RE.exec(value);
     if (!m) return false;
     return (
-      isCalendarDate(Number(m[1]), Number(m[2]), Number(m[3])) &&
+      isCalendarDate(m[1], Number(m[2]), Number(m[3])) &&
       isTimezoneOffset(m[4])
     );
   }
   const m = DATE_TIME_RE.exec(value);
   if (!m) return false;
   return (
-    isCalendarDate(Number(m[1]), Number(m[2]), Number(m[3])) &&
+    isCalendarDate(m[1], Number(m[2]), Number(m[3])) &&
     isClockTime(Number(m[4]), Number(m[5]), Number(m[6]), m[7]) &&
     isTimezoneOffset(m[8])
   );

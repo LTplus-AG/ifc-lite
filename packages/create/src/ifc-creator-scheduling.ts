@@ -133,7 +133,7 @@ export function emitWorkCalendar(
  * reach this when at least one of those fields is set — see
  * `IfcCreator.addIfcTask`.
  */
-export function emitTaskTime(params: TaskParams, emit: EmitEntity): number {
+function emitTaskTime(params: TaskParams, emit: EmitEntity): number {
   // [0] Name, [1] DataOrigin, [2] UserDefinedDataOrigin,
   // [3] DurationType, [4] ScheduleDuration, [5] ScheduleStart, [6] ScheduleFinish,
   // [7..10] Early/Late Start/Finish, [11] FreeFloat, [12] TotalFloat,

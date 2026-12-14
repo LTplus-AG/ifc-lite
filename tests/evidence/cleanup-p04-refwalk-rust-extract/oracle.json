@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A `->` inside a generic bound such as `F: Fn(u32) -> u32` must be stepped over, or the generic list ends one bracket early and the function drops out of the file's parse without any failure.",
+  "key": "scripts/lib/refwalk-rust-extract.mjs",
+  "mutation": "tests/evidence/cleanup-p04-refwalk-rust-extract/fn-type-bound-arrow.oracle.patch",
+  "test": "scripts/lib/refwalk-classify.test.mjs"
+}

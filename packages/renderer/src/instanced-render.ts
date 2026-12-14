@@ -45,7 +45,7 @@ import type { DecodedInstancedShard, DecodedInstance } from '@ifc-lite/geometry'
  * (MathUtils / WGSL convention). Identical to the swap `MeshDataJs::new` applies
  * to the flat path, so instanced geometry shares the flat frame exactly.
  */
-export const SWAP_ZUP_TO_YUP: Mat4 = {
+const SWAP_ZUP_TO_YUP: Mat4 = {
   // column c, row r at index c*4+r:
   //   out.x = x, out.y = z, out.z = -y
   m: new Float32Array([

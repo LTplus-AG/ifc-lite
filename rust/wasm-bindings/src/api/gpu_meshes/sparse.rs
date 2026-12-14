@@ -27,17 +27,26 @@ use super::batch_wire::{BatchSource, BatchWire};
 use super::partitioned_batch::PartitionedBatch;
 
 /// The arena plus what the batch path caches against it.
-pub(in crate::api) struct SparseSession {
-    pub(super) source: SparseSource,
+pub(crate) struct SparseSession {
+    pub(crate) source: SparseSource,
+    /// Original file positions for the current tile's filtered installs.
+    pub(crate) file_offsets: rustc_hash::FxHashMap<u32, u64>,
     /// `SparseStats::referrer_generation` the per-content colour/texture
     /// indexes were last built at.
-    indexed_at_generation: Option<u32>,
+    pub(crate) indexed_at_generation: Option<u32>,
     /// Index handed to the decoder of the batch that is running.
-    pub(super) active_index: Option<Arc<SparseIndex>>,
+    pub(crate) active_index: Option<Arc<SparseIndex>>,
+}
+
+impl SparseSession {
+    pub(crate) fn reset_arena(&mut self) {
+        self.source.reset();
+        self.file_offsets.clear();
+    }
 }
 
 impl IfcAPI {
-    pub(super) fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
+    pub(crate) fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
         self.content.sparse.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(f)
     }
 
@@ -89,6 +98,7 @@ impl IfcAPI {
         crate::api::content_lifetime::discard(&self.content.cached_source_bytes);
         let session = SparseSession {
             source: SparseSource::with_reserve(preamble, reserve_bytes as usize),
+            file_offsets: Default::default(),
             indexed_at_generation: None,
             active_index: None,
         };
@@ -156,7 +166,7 @@ impl IfcAPI {
     /// Mesh caches survive: they are keyed by entity id, not by arena offset.
     #[wasm_bindgen(js_name = sparseReset)]
     pub fn sparse_reset(&self) {
-        self.with_sparse(|session| session.source.reset());
+        self.with_sparse(SparseSession::reset_arena);
     }
 
     /// Forget results derived while a dependency was missing, before the batch
@@ -169,6 +179,7 @@ impl IfcAPI {
         crate::api::content_lifetime::discard(&self.content.cached_mapped_item);
         crate::api::content_lifetime::discard(&self.content.cached_indexed_colour_maps);
         crate::api::content_lifetime::discard(&self.content.cached_texture_index);
+        crate::api::content_lifetime::discard(&self.content.cached_plane_angle_to_radians);
         self.with_sparse(|session| session.indexed_at_generation = None);
     }
 

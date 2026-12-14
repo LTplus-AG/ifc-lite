@@ -16,7 +16,7 @@ const pinsByPart = new WeakMap<FullDetailParts, { h: HlodTree; keys: Set<string>
  * HLOD nodes over a full-detail batch (full-detail-batches.ts) refine instead of drawing their proxy: it holds clustered, not LOD0,
  * triangles. Marked once per part and tree: a hover change marks the hover's batches, never the selection's again.
  */
-export function pinnedNodes(h: HlodTree, part: FullDetailParts): ReadonlySet<string> | null {
+function pinnedNodes(h: HlodTree, part: FullDetailParts): ReadonlySet<string> | null {
   let pins = pinsByPart.get(part);
   if (pins?.h !== h) {
     let keys: Set<string> | null = new Set();

@@ -36,7 +36,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync 
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { relativeExtends, parseCliMode, auditVacuity, audit, repoRootRefusal } from './typecheck-tests.mjs';
+import { parseCliMode, repoRootRefusal } from './typecheck-tests.mjs';
+import { auditVacuity, audit } from './lib/typecheck-tests-audit.mjs';
+import { relativeExtends } from './lib/typecheck-test-program.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

@@ -136,6 +136,13 @@ incomplete association groups. These fields are absent in older server
 payloads. A client validating material values should treat such partial rows as
 unresolved rather than as proof of a mismatch.
 
+Direct layers, profiles (including offset variants) and constituents use their
+corresponding set kind without inventing a set name. Profile rows can carry
+`profile_id`, `profile_name` and `profile_type` from the referenced profile
+definition. On a taper, `profile_position` is `Start` or `End`, `set_name`
+belongs to that endpoint and `layer_index` restarts at zero for each end.
+The association's `member_count` spans both ends.
+
 For `IfcMaterialLayerSetUsage` and `IfcMaterialProfileSetUsage`, `definition_id`
 is the usage entity from `RelatingMaterial`, while `kind` reports the effective
 referenced set.

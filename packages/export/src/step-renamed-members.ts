@@ -57,9 +57,11 @@ export function collectRenameSources(
   let unrecoverable: Error | undefined;
   for (const set of sets) {
     const edits = new Map<string, LiveMember>();
+    const renamedProps = new Set<string>();
     for (const prop of set.properties) {
       const origin = view.getPropertyMutation?.(entityId, set.name, prop.name)?.renamedFrom;
       if (!origin) continue;
+      renamedProps.add(prop.name);
       let byIdentity = indexed.get(origin.psetName);
       if (!byIdentity) {
         // Use the same name the extractor supplied to the rename operation.
@@ -87,10 +89,10 @@ export function collectRenameSources(
       if (!members) reused.set(set.name, members = new Map());
       members.set(prop.name, [{ id: source.id, name: source.name }]);
     }
-    if (edits.size) {
+    if (renamedProps.size) {
       const sourceName = set.renamedFrom ?? set.name;
       const base = metadata.get(set.name) ?? (memberDestination(sourceName) === set.name ? live.get(sourceName) ?? [] : []);
-      metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
+      metadata.set(set.name, [...base.filter(m => !renamedProps.has(m.name)), ...edits.values()]);
     }
   }
   return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };

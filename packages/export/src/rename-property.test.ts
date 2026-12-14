@@ -2792,3 +2792,151 @@ it('does not let pass-through DELETE populate metadata or shift unit/member occu
   expect(reusedFirstOut).toMatch(/IFCPROPERTYSET\([^;]*'P',[^;]*\(#14,#\d+\)\);/);
   expect(reusedFirstOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCREAL(20.),#3);");
 });
+
+const r12IdlessConflictExtra = (otherLine: string) => [
+  "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
+  "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
+  "#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);",
+  "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));",
+  "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  otherLine,
+  "#21=IFCPROPERTYSET('1qsetGlobalId000000001',$,'Q',$,(#20));",
+  "#22=IFCRELDEFINESBYPROPERTIES('1qrelGlobalId000000001',$,$,$,(#1),#21);",
+  "#23=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('keep'),$);",
+  "#24=IFCPROPERTYSET('1qsetGlobalId000000002',$,'Q_Other',$,(#23));",
+  "#25=IFCRELDEFINESBYPROPERTIES('1qrelGlobalId000000002',$,$,$,(#1),#24);",
+].join('\n');
+
+const stripExpressId = <T extends object>(prop: T): T => {
+  const copy = { ...prop };
+  Reflect.deleteProperty(copy, 'expressId');
+  return copy;
+};
+
+const setupIdlessConflict = async (otherLine: string) => {
+  const ctx = await setup(r12IdlessConflictExtra(otherLine));
+  ctx.view.setOnDemandExtractor(id => extractPropertiesOnDemand(ctx.store, id).map(s => ({
+    ...s,
+    properties: s.properties.map(stripExpressId),
+  })));
+  return ctx;
+};
+
+it('ADV-2a: does not donate dead #9 unit #3 to conflicting renamed-in Q.Other with id-less file extractor (#13362 Neon r12 R12-2)', async () => {
+  const { store, view, write } = await setupIdlessConflict("#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLENGTHMEASURE(50.),$);");
+  view.renameProperty([1], path('P'), path('R'));
+  view.deleteProperty(1, 'R', 'Width');
+  view.renameProperty([1], path('Q', 'Other'), path('R', 'Width'));
+  view.setAttribute(24, 'Name', 'Q');
+
+  for (const step of [write(), writeDelta(store, view)]) {
+    expect(step).not.toMatch(/^#9=/m);
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(50\.?0*\),\$\);/);
+    expect(step).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,[^;]*,#3\)/);
+  }
+
+  // Sibling edit creates non-empty renames.edits while R.Width is also edited: #9 must still donate nothing and #12 keeps #3.
+  view.setProperty(1, 'R', 'Width', 60, PropertyValueType.Real);
+  view.setProperty(1, 'R', 'Height', 200, PropertyValueType.Real);
+  for (const step of [write(), writeDelta(store, view)]) {
+    expect(step).not.toMatch(/^#9=/m);
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(60\.?0*\),\$\);/);
+    expect(step).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,[^;]*,#3\)/);
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Height',\$,IFCLENGTHMEASURE\(200\.?0*\),#3\);/);
+  }
+
+  // Control: non-conflicting id-less cross-set edited move still retains #3.
+  const control = await setup();
+  control.view.setOnDemandExtractor(id => extractPropertiesOnDemand(control.store, id).map(s => ({
+    ...s,
+    properties: s.properties.map(stripExpressId),
+  })));
+  control.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  control.view.setProperty(1, 'B', 'Size', 40, PropertyValueType.Real);
+  for (const step of [control.write(), writeDelta(control.store, control.view)]) {
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\);/);
+  }
+});
+
+it('ADV-2a-enum: does not donate dead #13 enumeration #5 to conflicting renamed-in Q.Other with id-less file extractor (#13362 Neon r12 R12-2)', async () => {
+  const { store, view, write } = await setupIdlessConflict("#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('EXISTING'),$);");
+  view.renameProperty([1], path('P'), path('R'));
+  view.deleteProperty(1, 'R', 'Status');
+  view.renameProperty([1], path('Q', 'Other'), path('R', 'Status'));
+  view.setAttribute(24, 'Name', 'Q');
+
+  const full = write();
+  const delta = writeDelta(store, view);
+  for (const step of [full, delta]) {
+    expect(step).not.toMatch(/^#13=/m);
+    expect(step).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);");
+  }
+  expect(delta).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+  const { store: parsed1 } = await setup('', full);
+  const rStatus1 = extractPropertiesOnDemand(parsed1, 1).find(s => s.name === 'R')?.properties.find(p => p.name === 'Status');
+  expect(rStatus1).toEqual(expect.objectContaining({ name: 'Status', value: 'EXISTING' }));
+  expect(rStatus1?.structure).toBeUndefined();
+
+  view.setProperty(1, 'R', 'Status', 'NEW');
+  const fullEdited = write();
+  const deltaEdited = writeDelta(store, view);
+  for (const step of [fullEdited, deltaEdited]) {
+    expect(step).not.toMatch(/^#13=/m);
+    expect(step).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('NEW'),$);");
+  }
+  expect(deltaEdited).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+  const { store: parsed2 } = await setup('', fullEdited);
+  const rStatus2 = extractPropertiesOnDemand(parsed2, 1).find(s => s.name === 'R')?.properties.find(p => p.name === 'Status');
+  expect(rStatus2).toEqual(expect.objectContaining({ name: 'Status', value: 'NEW' }));
+  expect(rStatus2?.structure).toBeUndefined();
+});
+
+it('ADV-2b: keeps slot-3 BAD dead #9 skipped coherently with donating nothing on conflicting Q.Other (#13362 Neon r12 R12-2)', async () => {
+  const { store, view, write } = await setupIdlessConflict("#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLENGTHMEASURE(50.),$);");
+  view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+  view.renameProperty([1], path('P'), path('R'));
+  view.deleteProperty(1, 'R', 'Width');
+  view.renameProperty([1], path('Q', 'Other'), path('R', 'Width'));
+  view.setAttribute(24, 'Name', 'Q');
+
+  for (const step of [write(), writeDelta(store, view)]) {
+    expect(step).not.toMatch(/^#9=/m);
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(50\.?0*\),\$\);/);
+    expect(step).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,[^;]*,#3\)/);
+  }
+
+  view.setProperty(1, 'R', 'Width', 60, PropertyValueType.Real);
+  for (const step of [write(), writeDelta(store, view)]) {
+    expect(step).not.toMatch(/^#9=/m);
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(60\.?0*\),\$\);/);
+    expect(step).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,[^;]*,#3\)/);
+  }
+});
+
+it('ADV-2b-enum: keeps slot-3 and slot-2 BAD dead #13 skipped coherently with donating nothing on conflicting Q.Other (#13362 Neon r12 R12-2)', async () => {
+  for (const slot of [3, 2] as const) {
+    const { store, view, write } = await setupIdlessConflict("#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('EXISTING'),$);");
+    view.setPositionalAttribute(13, slot, { typed: { type: 'IFC;BAD', value: 1 } });
+    view.renameProperty([1], path('P'), path('R'));
+    view.deleteProperty(1, 'R', 'Status');
+    view.renameProperty([1], path('Q', 'Other'), path('R', 'Status'));
+    view.setAttribute(24, 'Name', 'Q');
+
+    const full = write();
+    const delta = writeDelta(store, view);
+    for (const step of [full, delta]) {
+      expect(step, `slot ${slot}`).not.toMatch(/^#13=/m);
+      expect(step, `slot ${slot}`).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);");
+    }
+    expect(delta, `slot ${slot}`).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+
+    view.setProperty(1, 'R', 'Status', 'NEW');
+    const fullEdited = write();
+    const deltaEdited = writeDelta(store, view);
+    for (const step of [fullEdited, deltaEdited]) {
+      expect(step, `slot ${slot} edited`).not.toMatch(/^#13=/m);
+      expect(step, `slot ${slot} edited`).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('NEW'),$);");
+    }
+    expect(deltaEdited, `slot ${slot} edited`).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+  }
+});

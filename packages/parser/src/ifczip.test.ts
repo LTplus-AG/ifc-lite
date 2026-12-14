@@ -183,6 +183,44 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
   });
 
+  it('reads 2 GiB+ sizes as unsigned and refuses them before allocating', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeCentralUncompressedSize(zip, 0x80000000);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/2 GiB or larger/);
+  });
+
+  it('rejects central-directory extra fields over the 1 MiB budget', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const bytes = new Uint8Array(zip);
+    const view = new DataView(bytes.buffer);
+    let central = -1;
+    for (let offset = 0; offset <= bytes.byteLength - 46; offset++) {
+      if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
+    }
+    // 17 copies of the record, each with a 65535-byte extra block, stay under
+    // the 16 MiB directory cap but exceed the 1 MiB extra-field budget.
+    const nameLength = view.getUint16(central + 28, true);
+    const record = bytes.slice(central, central + 46 + nameLength);
+    new DataView(record.buffer).setUint16(30, 0xffff, true);
+    const entry = new Uint8Array(record.byteLength + 0xffff);
+    entry.set(record);
+    const count = 17;
+    const directory = new Uint8Array(entry.byteLength * count);
+    for (let i = 0; i < count; i++) directory.set(entry, i * entry.byteLength);
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(8, count, true);
+    endView.setUint16(10, count, true);
+    endView.setUint32(12, directory.byteLength, true);
+    endView.setUint32(16, central, true);
+    const forged = new Uint8Array(central + directory.byteLength + end.byteLength);
+    forged.set(bytes.subarray(0, central));
+    forged.set(directory, central);
+    forged.set(end, central + directory.byteLength);
+    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/extra fields exceed the 1 MiB limit/);
+  });
+
   it('bounds a deflated entry by the maximum DEFLATE ratio before allocating', async () => {
     const zip = await makeDeflatedZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 64 * 1024 * 1024);

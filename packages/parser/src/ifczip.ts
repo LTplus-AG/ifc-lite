@@ -82,6 +82,8 @@ function isModelEntry(name: string): boolean {
  * narrower limit through `unwrapIfcZipWithResources`.
  */
 const MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
+/** Largest entry JSZip can extract (its size field is read as signed int32). */
+const MAX_JSZIP_ENTRY_BYTES = 0x7fffffff;
 
 /**
  * If `buffer` is a zip container, unwrap it and return the bytes of the
@@ -187,11 +189,12 @@ export async function unwrapIfcZipWithResources(
     try {
       bytes = await extractEntryWithLimit(res, limit);
     } catch (error) {
-      if (!(error instanceof ZipEntryLimitError)) throw error;
+      // A texture too large to allocate is skipped like any other refusal.
+      if (!(error instanceof ZipEntryLimitError) && !(error instanceof RangeError)) throw error;
       resourcesIncomplete = true;
-      // Charge the bytes a failed attempt actually inflated, so many forged
-      // entries cannot multiply decompression work past the aggregate budget.
-      totalImageBytes += error.inflatedBytes;
+      // Charge the memory a failed attempt allocated or inflated, so many
+      // forged entries cannot multiply that work past the aggregate budget.
+      if (error instanceof ZipEntryLimitError) totalImageBytes += error.spentBytes;
       continue;
     }
     // Output is exactly the declared size, already capped by `limit`.
@@ -204,10 +207,10 @@ export async function unwrapIfcZipWithResources(
   return { model, resources, originalResources, modelPath: entry.name, resourcesIncomplete };
 }
 
-/** A refused entry. `inflatedBytes` is the decompression work already spent
- *  on it (0 when refused from metadata alone), charged to aggregate budgets. */
+/** A refused entry. `spentBytes` is the output memory already allocated or
+ *  inflated for it (0 when refused from metadata alone). */
 class ZipEntryLimitError extends Error {
-  constructor(message: string, readonly inflatedBytes = 0) {
+  constructor(message: string, readonly spentBytes = 0) {
     super(message);
   }
 }
@@ -223,12 +226,17 @@ interface ZipUint8Stream {
 /** Inflate directly into one metadata-sized buffer. Falsified metadata can
  * only make extraction fail; it cannot grow the allocation or retain chunks. */
 function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-  const fail = (detail: string, inflatedBytes = 0) =>
-    new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, inflatedBytes);
+  const fail = (detail: string, spentBytes = 0) =>
+    new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, spentBytes);
   const declaredSize = declaredUncompressedSize(entry);
   if (declaredSize === undefined) return Promise.reject(fail('has no trustworthy uncompressed size'));
   if (declaredSize > limit) {
     return Promise.reject(fail(`exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit`));
+  }
+  // JSZip checks the inflated length against its signed 32-bit size field, so
+  // it cannot finish an entry of 2 GiB or more; refuse before allocating.
+  if (declaredSize > MAX_JSZIP_ENTRY_BYTES) {
+    return Promise.reject(fail('is 2 GiB or larger, beyond what the ZIP reader can extract'));
   }
   const producible = maxProducibleSize(entry);
   if (producible === undefined || declaredSize > producible) {
@@ -262,14 +270,14 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       // JSZip's own length probe reports a short entry here, before our 'end'
       // check; refuse that like other forged sizes and rethrow anything else.
       reject(/uncompressed data size mismatch/.test(error.message)
-        ? fail('is shorter than its declared uncompressed size', offset)
+        ? fail('is shorter than its declared uncompressed size', output.byteLength)
         : error);
     });
     stream.on('end', () => {
       if (settled) return;
       settled = true;
       if (offset !== output.byteLength) {
-        reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`, offset));
+        reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`, output.byteLength));
         return;
       }
       resolve(output);

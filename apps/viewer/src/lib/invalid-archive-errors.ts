@@ -18,7 +18,7 @@ export function isInvalidArchiveError(message: string): boolean {
     /^This archive contains (?:[2-9]\d*|1\d+) model files \([\s\S]*\) — expected exactly one\.$/.test(body) ||
     /^This archive's model entry "[\s\S]*" declares an uncompressed size of \d+\.\d GiB, over the \d+\.\d GiB limit — refusing to decompress\.$/.test(body) ||
     /^This archive's extracted entry "[\s\S]*" exceeds the \d+ MiB limit\.$/.test(body) ||
-    /^This archive's extracted entry "[\s\S]*" (?:has no trustworthy uncompressed size|declares an uncompressed size its compressed data cannot produce|exceeds its declared uncompressed size|is \d+ bytes, not its declared \d+ bytes|is shorter than its declared uncompressed size)\.$/.test(body) ||
+    /^This archive's extracted entry "[\s\S]*" (?:has no trustworthy uncompressed size|declares an uncompressed size its compressed data cannot produce|exceeds its declared uncompressed size|is \d+ bytes, not its declared \d+ bytes|is shorter than its declared uncompressed size|is 2 GiB or larger, beyond what the ZIP reader can extract)\.$/.test(body) ||
     /^This archive has an invalid ZIP structure: [A-Za-z0-9 -]+\.$/.test(body)
   );
 }

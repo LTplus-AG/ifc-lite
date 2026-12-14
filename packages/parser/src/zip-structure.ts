@@ -12,6 +12,9 @@ const CENTRAL_DIRECTORY_SIGNATURE = 0x05054b50;
  * structures are not useful model containers and are unsafe to materialize. */
 const MAX_ARCHIVE_ENTRIES = 4096;
 const MAX_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024;
+/** JSZip builds an object per 4-byte extra-field header, so their total is
+ * capped separately (real writers use tens of bytes per entry). */
+const MAX_EXTRA_FIELD_BYTES = 1024 * 1024;
 
 function invalidStructure(detail: string): Error {
   return new Error(`This .ifcZIP archive has an invalid ZIP structure: ${detail}.`);
@@ -67,6 +70,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   const directoryEnd = endRecord;
 
   let cursor = directoryOffset + prepended;
+  let extraFieldBytes = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {
       throw invalidStructure('a central-directory entry is missing or truncated');
@@ -77,6 +81,10 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
       + view.getUint16(cursor + 32, true);
     if (next > directoryEnd) {
       throw invalidStructure('a central-directory entry exceeds the declared bounds');
+    }
+    extraFieldBytes += view.getUint16(cursor + 30, true);
+    if (extraFieldBytes > MAX_EXTRA_FIELD_BYTES) {
+      throw invalidStructure('the central directory extra fields exceed the 1 MiB limit');
     }
     cursor = next;
   }
@@ -118,8 +126,12 @@ function zipEntryData(entry: JSZip.JSZipObject): {
   return data;
 }
 
+/** JSZip reads 32-bit sizes as signed integers, so 2 GiB and above arrive
+ * negative; reinterpret them as the unsigned field they came from. */
 function asSize(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) return undefined;
+  if (value < 0) return value >= -0x80000000 ? value + 0x100000000 : undefined;
+  return value;
 }
 
 /** Central-directory uncompressed size, only when it is a usable allocation bound. */

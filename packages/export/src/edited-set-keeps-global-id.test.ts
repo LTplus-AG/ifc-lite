@@ -332,8 +332,9 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
       v.createPropertySet(WALL, 'Pset_New_A', [{ name: 'X', value: 'y', type: PropertyValueType.Label }]);
       addPset(v);
     }, seededRandom(8453));
-    expect(globalIdOf(recordsOf(seededText, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
-      .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
+    const savedGuid = globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]);
+    expect(savedGuid).toMatch(/^[0-9A-Za-z_$]{22}$/);
+    expect(globalIdOf(recordsOf(seededText, 'IFCPROPERTYSET', 'Pset_New_A')[0])).toBe(savedGuid);
     expect(recordsOf(seededText, 'IFCPROPERTYSET', 'Pset_New_B')).toHaveLength(1);
     expectNoGlobalIdTwice(seededText);
   });

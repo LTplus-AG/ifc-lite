@@ -19,6 +19,7 @@
 
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import type { ChangedTypeCount } from './changeRow';
 
@@ -65,7 +66,7 @@ export function CompareBlacklist({
             setPick('');
           }}
           title={t('comparePanel.blacklist.pickerTitle')}
-          className="rounded border border-border bg-transparent px-1.5 py-0.5 text-xs text-foreground min-w-0 max-w-[10rem]"
+          className="rounded border border-border bg-transparent px-1.5 py-0.5 text-xs text-foreground min-w-0 max-w-40"
         >
           <option value="">{t('comparePanel.blacklist.pickerPlaceholder')}</option>
           {changedTypeCounts.map(({ type, count }) => (
@@ -83,26 +84,29 @@ export function CompareBlacklist({
           className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs text-foreground"
         >
           {shortName(type)}
-          <button
+          <Button
+            variant="ghost"
             type="button"
             onClick={() => onRemove(type)}
             title={t('comparePanel.blacklist.removeTitle', { type })}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={t('comparePanel.blacklist.removeTitle', { type })}
+            className="h-auto rounded-sm p-0 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3"
           >
-            <X className="h-3 w-3" />
-          </button>
+            <X />
+          </Button>
         </span>
       ))}
 
       {hasChips && (
-        <button
+        <Button
+          variant="ghost"
           type="button"
           onClick={onClear}
           title={t('comparePanel.blacklist.clearTitle')}
-          className="ml-0.5 text-2xs text-muted-foreground hover:text-foreground transition-colors"
+          className="ml-0.5 h-auto p-0 text-2xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
         >
           {t('common.clear')}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -18,6 +18,7 @@
  */
 
 import { Link2, MousePointerClick } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { COMPARE_COLORS, rgbaCss, type RGBA } from '@/lib/compare/overlay';
@@ -54,32 +55,35 @@ function MatchSection({
   if (rows.length === 0) return null;
   return (
     <div>
-      <button
+      <Button
+        variant="ghost"
         type="button"
         onClick={() => onFocusGroup(rows)}
         title={title}
-        className="group w-full flex items-center gap-1.5 px-1 py-1 text-xs font-medium rounded hover:bg-muted transition-colors"
+        className="group flex h-auto w-full justify-start gap-1.5 rounded px-1 py-1 text-xs font-medium hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
       >
-        <Icon className="h-3.5 w-3.5" style={{ color: rgbaCss(color) }} />
+        <Icon style={{ color: rgbaCss(color) }} />
         <span>{label}</span>
         <span className="text-muted-foreground">({rows.length})</span>
-        <MousePointerClick className="h-3 w-3 ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
-      </button>
+        <MousePointerClick className="size-3! ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
+      </Button>
       <AnalysisResultList className="max-h-80" items={rows} getKey={(row) => row.key}
         estimateSize={() => 26} renderRow={(row) => (
-          <button
+          <Button
+            variant="ghost"
+            type="button"
             key={row.key}
             onClick={() => onFocus(row)}
             title={MATCH_KIND_HINT[row.kind]}
             className={cn(
-              'w-full text-left rounded px-2 py-1 flex items-center gap-2 hover:bg-muted transition-colors min-w-0',
+              'flex h-auto w-full min-w-0 justify-start gap-2 rounded px-2 py-1 text-left text-xs font-normal hover:bg-muted hover:text-foreground',
               selectedKey === row.key && 'bg-muted',
             )}
           >
             <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: rgbaCss(color) }} />
             <span className="min-w-0 flex-1 truncate text-xs">{row.name || row.ifcType}</span>
             <span className="shrink-0 text-2xs text-muted-foreground">{matchRowSummary(row)}</span>
-          </button>
+          </Button>
         )}
       />
     </div>

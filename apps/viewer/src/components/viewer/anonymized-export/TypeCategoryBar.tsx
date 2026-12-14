@@ -13,6 +13,7 @@
  * shown but not clickable.
  */
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { TypeCategory } from './useAnonymizedExportSet';
@@ -41,8 +42,9 @@ export function TypeCategoryBar({ categories, onToggle }: TypeCategoryBarProps) 
       </div>
       <fieldset className="min-w-0 flex flex-wrap gap-1.5 border-0 p-0" aria-label={heading}>
         {categories.map((c) => (
-          <button
+          <Button
             key={c.typeName}
+            variant="ghost"
             type="button"
             disabled={c.locked}
             aria-pressed={c.excluded}
@@ -59,17 +61,17 @@ export function TypeCategoryBar({ categories, onToggle }: TypeCategoryBarProps) 
             }
             onClick={() => onToggle(c.typeName, !c.excluded)}
             className={cn(
-              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors',
+              'inline-flex h-auto items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-normal transition-colors',
               c.excluded
-                ? 'border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300 line-through'
-                : 'border-emerald-600/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
-              c.locked && 'opacity-70 cursor-not-allowed border-dashed',
+                ? 'border-danger-border bg-danger-surface text-danger hover:bg-danger-surface hover:text-danger line-through'
+                : 'border-ok-border bg-ok-surface text-ok hover:bg-ok-surface hover:text-ok',
+              c.locked && 'cursor-not-allowed border-dashed opacity-70 disabled:pointer-events-auto disabled:opacity-70',
               !c.locked && 'hover:opacity-80',
             )}
           >
             <span>{c.typeName}</span>
             <span className="rounded-full bg-background/60 px-1 text-xs tabular-nums">{c.count}</span>
-          </button>
+          </Button>
         ))}
       </fieldset>
     </div>

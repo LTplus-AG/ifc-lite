@@ -22,6 +22,7 @@
 
 import { useHasLoadedModel } from '@/lib/model-load-history';
 import { isFeatureEnabled } from '@/lib/features';
+import { Button } from '@/components/ui/button';
 import { ArrowUpRight, Command } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
@@ -57,15 +58,16 @@ export function WelcomeFooterChips({ tourAvailable, hasRecentFiles = false }: {
           <span>{t('viewportLighting.container.emptyState.driveWithLlm')}</span>
           <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
         </a>}
-        <button
+        <Button
+          variant="ghost"
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'shortcuts' } }))}
-          className={`hidden cursor-pointer md:inline-flex ${LINK}`}
+          className={`${LINK} hidden h-auto cursor-pointer p-0 text-xs font-normal text-muted-foreground hover:bg-transparent md:inline-flex [&_svg]:size-3`}
         >
           <Command className="h-3 w-3" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.footer.shortcutsLabel')}</span>
           <kbd className="ml-0.5 rounded border border-border px-1 font-mono text-2xs" aria-hidden="true">?</kbd>
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -678,6 +678,7 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
       await f.fs.symlink(victim, `${f.path}.${process.pid}.pinned.tmp`);
       await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EEXIST' });
       expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
+      expect((await f.fs.lstat(`${f.path}.${process.pid}.pinned.tmp`)).isSymbolicLink()).toBe(true);
     } finally {
       vi.doUnmock('node:crypto');
       vi.resetModules();

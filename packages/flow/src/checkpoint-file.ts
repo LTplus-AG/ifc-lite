@@ -58,14 +58,25 @@ export class FileCheckpointStore implements CheckpointStore {
       if (current && current.checkpoint.id !== checkpoint.id) return false;
       if ((current?.revision ?? null) !== expected) return false;
       const temp = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
+      // Clean up only an entry this writer created: an EEXIST from the
+      // exclusive open must leave the existing entry alone.
+      let created = false;
       try {
-        await writeFile(temp, `${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`, { flag: 'wx' });
+        const file = await open(temp, 'wx');
+        created = true;
+        try {
+          await file.writeFile(`${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`);
+        } finally {
+          await file.close();
+        }
         await rename(temp, this.path);
         return true;
       } finally {
-        await unlink(temp).catch((error: unknown) => {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        });
+        if (created) {
+          await unlink(temp).catch((error: unknown) => {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          });
+        }
       }
     } finally {
       await this.release(lock, owner);

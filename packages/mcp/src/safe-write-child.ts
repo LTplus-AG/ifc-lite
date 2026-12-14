@@ -52,9 +52,11 @@ function verifyExpected(config, vanishedOk = false) {
   return current;
 }
 
+/** A backslash separates paths only on Windows; on POSIX it is a legal filename character. */
 function invalidName(name) {
   return !name || name === '.' || name === '..' ||
-    name.includes('/') || name.includes('\\') || name.includes('\0');
+    name.includes('/') || name.includes('\0') ||
+    (process.platform === 'win32' && name.includes('\\'));
 }
 
 /**
@@ -134,12 +136,13 @@ function replaceFile(config, payload) {
   // The swap below needs only the parent to be writable; keep honouring a
   // destination its owner made read-only, as an in-place write would.
   if (previous) fs.accessSync(config.leaf, fs.constants.W_OK);
+  // A rename would silently replace a FIFO, socket or device with a plain file.
+  if (previous && !previous.isFile()) failure('EINVAL', 'The output destination is not a regular file.');
   const mode = config.mode == null
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
   // Fixed-length name: embedding the leaf would push long legal names past NAME_MAX.
   const temp = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.tmp';
-  let originalRemoved = false;
   try {
     writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
     try {
@@ -148,20 +151,26 @@ function replaceFile(config, payload) {
       // Windows can refuse to rename over an existing file. POSIX rename
       // replaces atomically, so EACCES/EPERM there are real refusals.
       if (process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES'].includes(error && error.code)) throw error;
-      if (!verifyExpected(config)) throw error;
-      fs.unlinkSync(config.leaf);
-      originalRemoved = true;
-      fs.renameSync(temp, config.leaf);
+      if (!verifyExpected(config, true)) throw error;
+      replaceAside(config.leaf, temp);
     }
   } catch (error) {
-    // Once the old output is gone, the temp file is the only copy: keep it.
-    if (originalRemoved) {
-      if (error instanceof Error) error.message += ' The new output was kept at ' + temp + '.';
-      throw error;
-    }
     try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
     throw error;
   }
+}
+
+/** Windows fallback: move the original aside, swap, and restore it on failure. */
+function replaceAside(leaf, temp) {
+  const aside = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.old';
+  fs.renameSync(leaf, aside);
+  try {
+    fs.renameSync(temp, leaf);
+  } catch (error) {
+    fs.renameSync(aside, leaf);
+    throw error;
+  }
+  fs.unlinkSync(aside);
 }
 
 function removeFile(config) {
@@ -207,7 +216,9 @@ async function main() {
   const createMissing = config.operation === 'prepare' || config.operation === 'write';
   let result = null;
   if (!enterParent(config, createMissing)) result = missingParent(config);
-  else if (config.operation === 'prepare') result = null;
+  // prepare runs before a transform removes its old sidecar; refusing an
+  // unwritable parent here keeps that map when the swap could never happen.
+  else if (config.operation === 'prepare') fs.accessSync('.', fs.constants.W_OK);
   else if (config.operation === 'write') replaceFile(config, payload);
   else if (config.operation === 'remove') removeFile(config);
   else if (config.operation === 'checkpoint') result = await checkpoint(config);

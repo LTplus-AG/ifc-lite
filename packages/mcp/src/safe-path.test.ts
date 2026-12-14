@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { execFileSync } from 'node:child_process';
 import { renameSync, symlinkSync } from 'node:fs';
-import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, stat, symlink, writeFile, rm } from 'node:fs/promises';
+import { chmod, unlink, lstat, mkdir, mkdtemp, link, readFile, realpath, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -238,6 +239,42 @@ describe('resolveSafePath', () => {
       const ctx = toolCtx(scratch);
       await writeTransformOutput(ctx, [], await resolveSafePath(long, ctx, 'write'), bytes('long'));
       expect(await readFile(long, 'utf-8')).toBe('long');
+    });
+
+    it.skipIf(process.platform === 'win32')('writes a POSIX filename that contains a backslash (#13605)', async () => {
+      const named = join(scratch, 'phase\\2.ifc');
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(named, ctx, 'write'), bytes('ok'));
+      expect(await readFile(named, 'utf-8')).toBe('ok');
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses to replace a FIFO with a regular file (#13605)', async () => {
+      const fifo = join(scratch, 'pipe.ifc');
+      execFileSync('mkfifo', [fifo]);
+      const ctx = toolCtx(scratch);
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(fifo, ctx, 'write'), bytes('x')))
+        .rejects.toThrow(/not a regular file/);
+      expect((await lstat(fifo)).isFIFO()).toBe(true);
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the GUID map when the output folder is not writable (#13605)', async () => {
+      const folder = join(scratch, 'locked-dir');
+      await mkdir(folder);
+      const ifc = join(folder, 'out.ifc');
+      const map = join(scratch, 'map.json'); // writable folder; only the IFC's folder is locked
+      await writeFile(ifc, 'old ifc');
+      await writeFile(map, 'old map');
+      await chmod(folder, 0o555);
+      const ctx = toolCtx(scratch);
+      try {
+        const output = await resolveSafePath(ifc, ctx, 'write');
+        const sidecar = { path: await resolveSafePath(map, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+        await expect(writeTransformOutput(ctx, [], output, bytes('new ifc'), sidecar)).rejects.toThrow();
+        expect(await readFile(map, 'utf-8')).toBe('old map');
+        expect(await readFile(ifc, 'utf-8')).toBe('old ifc');
+      } finally {
+        await chmod(folder, 0o755);
+      }
     });
 
     it('refuses a dangling leaf link that points outside the root (#13605 filesystem-authorization.safe-path-toctou)', async () => {

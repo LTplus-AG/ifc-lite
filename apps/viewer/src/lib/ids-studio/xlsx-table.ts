@@ -104,7 +104,10 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // exceljs strips a leading `/`. Only names `partKind` knows reach zipSync, so no `__proto__` part can.
     const kept = name.replace(/^\//, '');
     const kind = partKind(kept);
-    if (kind) parts[kept] = rebuiltPart(SaxesParser, decoder.decode(out), kind, budget);
+    if (!kind) continue;
+    // A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) would be counted twice and read once.
+    if (parts[kept]) throw broken();
+    parts[kept] = rebuiltPart(SaxesParser, decoder.decode(out), kind, budget);
   }
   // The directory holds more records than the end record counts.
   if (at !== dirEnd) throw broken();

@@ -68,7 +68,8 @@ IDS Studio also opens two formats that are not IDS:
   characters of cell text, is refused, as is a row or cell past `XFD1048576`,
   more than 1,048,576 rows, 2,000,000 shared strings, 65,490 cell formats,
   1,000 sheets or 1,000 relationships over the workbook, or more than
-  3,000,000 XML elements of the kinds it reads. Only cell values, merges and number
+  3,000,000 XML elements of the kinds it reads (a cell with a value is two,
+  so about 1,500,000 such cells). Only cell values, merges and number
   formats are read.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.

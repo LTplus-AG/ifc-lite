@@ -21,8 +21,9 @@ const MAX_XLSX_MERGES = 2000;
 /** Number formats and cell formats a workbook may hold: Excel's own limit on cell formats since Excel 2010. */
 export const MAX_XLSX_FORMATS = 65_490;
 /**
- * Elements the parts may hold in all: exceljs keeps an object for each, and each limit below held alone fits, but
- * all of them at once do not (a 512 MB heap holds about 4,000,000).
+ * Elements the parts may hold in all: exceljs keeps an object for each, and all the limits below at once do not fit
+ * (a 512 MB heap holds about 4,000,000). A cell with a value or a string is two elements, so this binds first for
+ * them: about 1,500,000 cells or strings.
  */
 const MAX_XLSX_ELEMENTS = 3_000_000;
 /** Rows a workbook may hold: Excel's rows per sheet. */
@@ -45,9 +46,9 @@ export function joined(chunks: Uint8Array[]): Uint8Array {
 /**
  * An element kept: the elements kept under it by local name, the attributes it keeps by the exact name exceljs
  * reads, whether it keeps its text, and how many of it the workbook may hold over all its parts (by default
- * `MAX_XLSX_ENTRIES`).
+ * `MAX_XLSX_ENTRIES`), and what to call them when there are too many.
  */
-interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number }
+interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number; what?: string }
 
 /**
  * What exceljs reads that the table needs, from the root down. exceljs expands every other range it reads
@@ -66,7 +67,7 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
     r: { kids: ['t'], max: MAX_XLSX_CELLS },
     t: { attrs: ['xml:space'], text: true, max: MAX_XLSX_CELLS },
     mergeCells: { kids: ['mergeCell'] },
-    mergeCell: { attrs: ['ref'], max: MAX_XLSX_MERGES },
+    mergeCell: { attrs: ['ref'], max: MAX_XLSX_MERGES, what: 'merged ranges' },
   },
   workbook: {
     workbook: { kids: ['workbookPr', 'sheets'] },
@@ -143,6 +144,8 @@ export function rebuiltPart(Parser: typeof import('saxes').SaxesParser, xml: str
   // A start tag is left open until something goes in it, so an empty element is written as `<row/>`.
   let pending = false;
   const write = (text: string): void => {
+    // Characters are at most the bytes they encode to, so this refuses before encoding what cannot fit.
+    if (budget.bytes + out.length + text.length > MAX_XLSX_INFLATED) throw tooBig();
     out += pending ? `>${text}` : text;
     pending = false;
     if (out.length >= 65536) flush();
@@ -166,7 +169,7 @@ export function rebuiltPart(Parser: typeof import('saxes').SaxesParser, xml: str
     const max = spec.max ?? MAX_XLSX_ENTRIES;
     const count = (budget.seen.get(spec) ?? 0) + 1;
     budget.seen.set(spec, count);
-    if (count > max) throw new Error(`the workbook holds more than ${max.toLocaleString('en')} <${name}> elements`);
+    if (count > max) throw new Error(`the workbook holds more than ${max.toLocaleString('en')} ${spec.what ?? `<${name}> elements`}`);
     if (++budget.elements > MAX_XLSX_ELEMENTS) throw new Error(`the workbook holds more than ${MAX_XLSX_ELEMENTS.toLocaleString('en')} elements the table reads`);
     // exceljs keeps rows, cells and sheets in arrays indexed by number: a number past the grid makes them vast.
     if (name === 'row' && attributes.r !== undefined && !isRow(attributes.r)) throw notCell(`row ${attributes.r}`);
@@ -187,7 +190,14 @@ export function rebuiltPart(Parser: typeof import('saxes').SaxesParser, xml: str
   // exceljs reads no CDATA, so none is kept.
   parser.on('text', (t) => {
     const at = open.at(-1);
-    if (at && tree[at].text && t) write(escaped(t));
+    if (!at || !tree[at].text) return;
+    // Escaped a piece at a time, so a long run is never held escaped whole; no piece ends inside a surrogate pair.
+    for (let i = 0; i < t.length; ) {
+      let end = Math.min(i + 65536, t.length);
+      if (end < t.length && /[\uD800-\uDBFF]/.test(t[end - 1])) end++;
+      write(escaped(t.slice(i, end)));
+      i = end;
+    }
   });
   // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
   parser.on('xmldecl', (decl) => {

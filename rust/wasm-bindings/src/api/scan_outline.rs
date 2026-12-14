@@ -234,8 +234,9 @@ fn js_to_json(value: &JsValue, path: &str, depth: usize) -> Result<Option<serde_
         let mut map = serde_json::Map::new();
         for entry in js_sys::Object::entries(value.unchecked_ref()).iter() {
             let pair = js_sys::Array::from(&entry);
-            let key = pair.get(0).as_string().unwrap_or_default();
-            if let Some(v) = js_to_json(&pair.get(1), &key, depth + 1)? {
+            let key = pair.get(0).as_string().unwrap_or_default(); // not-an-attribute: entries pair
+            let raw = pair.get(1); // not-an-attribute: entries pair
+            if let Some(v) = js_to_json(&raw, &key, depth + 1)? {
                 map.insert(key, v);
             }
         }

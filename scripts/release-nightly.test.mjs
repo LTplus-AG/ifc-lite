@@ -261,6 +261,7 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   assert.doesNotMatch(runs, /git (fetch|checkout)/);
   assert.match(step('Pack').run, /changeset pack --from-publish-plan "\$\{RUNNER_TEMP\}\/nightly\/vetted\.json"/);
   const publish = step('Publish to the nightly dist-tag');
+  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
   assert.equal(publish.run, 'pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag');
   assert.equal(publish.env.NPM_CONFIG_PROVENANCE, 'true');
   assert.equal(publish.if, "steps.vet.outputs.publish == 'true' && inputs.dry_run != true");
@@ -277,5 +278,6 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
 });
 
 test('WIRING: the nightly does not share the stable concurrency group', () => {
+  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
   assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}");
 });

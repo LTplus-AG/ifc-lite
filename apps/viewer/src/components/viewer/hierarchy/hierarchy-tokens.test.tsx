@@ -115,6 +115,9 @@ test('ModelsSectionHeader and ModelTagChip use semantic border and surface token
   const removeButton = chipContainer.querySelector('button');
   assert.ok(removeButton, 'Expected remove <Button>');
   assert.match(removeButton.className, /\bhover:bg-transparent\b/);
+  const removeClasses = removeButton.className.trim().split(/\s+/);
+  assert.ok(removeClasses.includes('font-normal'));
+  assert.ok(!removeClasses.includes('font-medium'));
   click(removeButton);
   assert.equal(removed, 1);
 });
@@ -235,11 +238,17 @@ test('HierarchyNode and ModelHeaderRow preserve 24px spacing tokens and icon siz
   assert.ok(expandClasses.includes('p-1.25'));
   assert.ok(expandClasses.includes('[&_svg]:size-3.5'));
   assert.ok(!expandClasses.includes('[&_svg]:size-4'));
+  assert.ok(expandClasses.includes('disabled:pointer-events-auto'));
+  assert.ok(expandClasses.includes('disabled:opacity-100'));
+  assert.ok(!expandClasses.includes('disabled:opacity-50'));
 
   const visClasses = visibilityButton.className.trim().split(/\s+/);
   assert.ok(visClasses.includes('-inset-1.25'));
+  assert.ok(visClasses.includes('text-muted-foreground'));
+  assert.ok(visClasses.includes('hover:text-foreground'));
   assert.ok(visClasses.includes('[&_svg]:size-3'));
   assert.ok(!visClasses.includes('[&_svg]:size-4'));
+  assert.doesNotMatch(visibilityButton.querySelector('svg')?.getAttribute('class') ?? '', /hover:text-/);
 
   click(expandButton);
   click(visibilityButton);
@@ -275,7 +284,10 @@ test('HierarchyNode and ModelHeaderRow preserve 24px spacing tokens and icon siz
         virtualRow={{ size: 36, start: 0 }}
         modelsCount={2}
         modelVisible={true}
+        sourceBacked={true}
+        sourceSyncing={true}
         onModelVisibilityToggle={(id) => { visibilityToggledModel = id; }}
+        onSyncSourceModel={() => {}}
         onRemoveModel={() => {}}
         onModelHeaderClick={() => {}}
       />
@@ -288,8 +300,30 @@ test('HierarchyNode and ModelHeaderRow preserve 24px spacing tokens and icon siz
   assert.ok(hideModelButton, 'Expected Hide model Button');
   const hideClasses = hideModelButton.className.trim().split(/\s+/);
   assert.ok(hideClasses.includes('p-1.25'));
+  assert.ok(hideClasses.includes('text-muted-foreground'));
+  assert.ok(hideClasses.includes('hover:text-foreground'));
   assert.ok(hideClasses.includes('[&_svg]:size-3.5'));
   assert.ok(!hideClasses.includes('[&_svg]:size-4'));
+  assert.doesNotMatch(hideModelButton.querySelector('svg')?.getAttribute('class') ?? '', /hover:text-/);
+
+  const syncModelButton = headerButtons.find((b) => (b.getAttribute('aria-label') ?? '').includes('Sync'));
+  assert.ok(syncModelButton, 'Expected Sync model Button');
+  assert.equal(syncModelButton.disabled, true);
+  const syncClasses = syncModelButton.className.trim().split(/\s+/);
+  assert.ok(syncClasses.includes('text-muted-foreground'));
+  assert.ok(syncClasses.includes('hover:text-foreground'));
+  assert.ok(syncClasses.includes('disabled:opacity-100'));
+  assert.ok(syncClasses.includes('disabled:pointer-events-auto'));
+  assert.ok(!syncClasses.includes('disabled:opacity-50'));
+  assert.ok(!syncClasses.includes('disabled:pointer-events-none'));
+  assert.doesNotMatch(syncModelButton.querySelector('svg')?.getAttribute('class') ?? '', /hover:text-/);
+
+  const removeModelButton = headerButtons.find((b) => (b.getAttribute('aria-label') ?? '').includes('Remove'));
+  assert.ok(removeModelButton, 'Expected Remove model Button');
+  const removeModelClasses = removeModelButton.className.trim().split(/\s+/);
+  assert.ok(removeModelClasses.includes('text-muted-foreground'));
+  assert.ok(removeModelClasses.includes('hover:text-foreground'));
+  assert.doesNotMatch(removeModelButton.querySelector('svg')?.getAttribute('class') ?? '', /hover:text-/);
 
   click(hideModelButton);
   assert.equal(visibilityToggledModel, 'm1');

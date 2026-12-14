@@ -261,7 +261,7 @@ export function HierarchyNode({
             // via padding (part of the button's own box) rather than a
             // pseudo-element slop, so normal flex flow keeps it from
             // overlapping the type-icon slot that follows.
-            className="mr-1 h-auto rounded-sm p-1.25 hover:bg-muted [&_svg]:size-3.5"
+            className="mr-1 h-auto rounded-sm p-1.25 hover:bg-muted disabled:pointer-events-auto disabled:opacity-100 [&_svg]:size-3.5"
           >
             <ChevronRight
               className={cn(
@@ -320,14 +320,14 @@ export function HierarchyNode({
                     // 2.2 2.5.8 minimum (#5826). The type-icon slot's
                     // neighbours (the chevron before, the name after) sit
                     // >=8px away in normal flow, so this clears them.
-                    'absolute -inset-1.25 h-auto rounded-none p-0 opacity-0 transition-opacity hover:bg-transparent group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3',
+                    'absolute -inset-1.25 h-auto rounded-none p-0 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3',
                     nodeHidden && 'opacity-100'
                   )}
                 >
                   {visibilityAction === 'hide' ? (
-                    <Eye className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+                    <Eye className="h-3 w-3" />
                   ) : (
-                    <EyeOff className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+                    <EyeOff className="h-3 w-3" />
                   )}
                 </Button>
               </TooltipTrigger>

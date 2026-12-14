@@ -47,7 +47,7 @@ export function ModelTagChip({ tag, unresolved, onRemove, className }: ModelTagC
           type="button"
           aria-label={t('hierarchy.modelTagChip.removeAriaLabel', { name: label })}
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
-          className="h-auto rounded-none p-0 text-2xs leading-tight text-muted-foreground hover:bg-transparent hover:text-foreground"
+          className="h-auto rounded-none p-0 text-2xs font-normal leading-tight text-muted-foreground hover:bg-transparent hover:text-foreground"
         >
           ×
         </Button>

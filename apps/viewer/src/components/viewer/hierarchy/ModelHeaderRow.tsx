@@ -33,7 +33,6 @@ const SourceWriteBackAction = lazyChunk(() =>
 const ModelSourceSyncIcon = lazyChunk(() =>
   import('@/components/sources/SourceDownloadStatus').then(module => ({ default: module.ModelSourceSyncIcon })),
 );
-const SOURCE_SYNC_ICON_COLOR = 'text-muted-foreground hover:text-foreground';
 
 export interface ModelHeaderRowProps extends HierarchyNodeAriaProps {
   node: TreeNode;
@@ -161,12 +160,12 @@ export function ModelHeaderRow({
                   ? t('hierarchy.node.hideModelAriaLabel', { name: node.name })
                   : t('hierarchy.node.showModelAriaLabel', { name: node.name })
               }
-              className="h-auto rounded-none p-1.25 opacity-0 transition-opacity hover:bg-transparent group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
+              className="h-auto rounded-none p-1.25 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
             >
               {modelVisible ? (
-                <Eye className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
+                <Eye className="h-3.5 w-3.5" />
               ) : (
-                <EyeOff className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
+                <EyeOff className="h-3.5 w-3.5" />
               )}
             </Button>
           </TooltipTrigger>
@@ -187,19 +186,18 @@ export function ModelHeaderRow({
                 }}
                 aria-label={t('hierarchy.node.syncModelAriaLabel', { name: node.name })}
                 className={cn(
-                  'h-auto rounded-none p-1.25 opacity-0 transition-opacity hover:bg-transparent group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5',
+                  'h-auto rounded-none p-1.25 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 disabled:pointer-events-auto disabled:opacity-100 [&_svg]:size-3.5',
                   sourceSyncing && 'opacity-100',
                 )}
                 disabled={sourceSyncing}
               >
                 <Suspense fallback={
-                  <RefreshCw aria-hidden className={cn('h-3.5 w-3.5', SOURCE_SYNC_ICON_COLOR, sourceSyncing && 'animate-spin')} />
+                  <RefreshCw aria-hidden className={cn('h-3.5 w-3.5', sourceSyncing && 'animate-spin')} />
                 }>
                   <ModelSourceSyncIcon
                     modelId={modelId}
                     name={node.name}
                     syncing={sourceSyncing}
-                    className={SOURCE_SYNC_ICON_COLOR}
                   />
                 </Suspense>
               </Button>
@@ -223,9 +221,9 @@ export function ModelHeaderRow({
                   onRemoveModel(modelId, e);
                 }}
                 aria-label={t('hierarchy.node.removeModelAriaLabel', { name: node.name })}
-                className="h-auto rounded-none p-1.25 opacity-0 transition-opacity hover:bg-transparent group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
+                className="h-auto rounded-none p-1.25 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
               >
-                <X className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
+                <X className="h-3.5 w-3.5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>

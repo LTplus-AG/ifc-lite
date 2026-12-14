@@ -96,7 +96,8 @@ export const within = (outer: string, inner: string): boolean => inner.length >=
  * The excluded words plus the negated synonym terms the name does not affirm
  * in full, each word alone or as the head of a compound: `Dichtungsbahn ohne
  * EPDM` and `Kunststoffdichtungsbahnen ohne EPDM` keep Dichtungsbahn;
- * `Stahlbeton without steel` keeps `stahl` excluded.
+ * `Stahlbeton without steel` keeps `stahl` excluded. `spared`: the name
+ * affirms a negated term in full, which {@link toNegated} reads as unclear.
  */
 function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): { terms: string[]; spared: boolean } {
   const spared = synonyms.length > 0 ? [...affirmed()] : [];
@@ -299,6 +300,8 @@ export interface SynonymConcept {
   terms: readonly string[][];
   /** The family word every alternative of several contains (`holz` for `wood`), which also covers the concept. */
   shared?: string;
+  /** The key's own words (`beton`), which name the concept too. */
+  words: readonly string[];
 }
 
 interface SynonymExpansion {
@@ -330,7 +333,7 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
       all,
       /** The key when it is one word, which must head a negated compound to count there. */
       word: words.includes(' ') ? undefined : words,
-      concept: { terms, shared },
+      concept: { terms, shared, words: words.split(' ') },
       /** What a negation of the key rules out. */
       excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
       family: FAMILY[key],

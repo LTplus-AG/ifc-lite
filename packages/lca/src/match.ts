@@ -16,7 +16,7 @@ import { groupHintsFor } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 import { ABBREVIATIONS } from './synonyms.js';
-import { conceptCoverage, coverage, coveredShare, edge, WEIGHTS } from './score.js';
+import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
 export interface MatchQuery {
@@ -161,13 +161,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
-    // word itself still counts, as a fallback below them. Of several keys,
-    // only as far as the candidate names the words: `Beton Stahl` is no Hochbaubeton.
+    // word itself still counts, as a fallback below them. With several keys,
+    // the words count only as far as the candidate names the keys: `Beton
+    // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
     const directScore = coverage(direct, e.nameTokens);
-    const share = synonyms.complete && synonyms.concepts.length > 1 ? coveredShare(direct, e.nameTokens) : 1;
+    const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     const name = synonyms.complete
       ? Math.max(viaSynonyms, WEIGHTS.explained * directScore * share)
-      : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
+      : Math.max(directScore * share, WEIGHTS.synonym * viaSynonyms);
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);

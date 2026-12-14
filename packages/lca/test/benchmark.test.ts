@@ -229,9 +229,11 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung']) {
       expect(await assigned(name), name).toBeUndefined();
     }
-    // Both keys covered still assigns.
-    expect(await assigned('Beton Glas')).toBe('03.023.01');
-    expect(await assigned('Holz Stahl')).toBe('12.010');
+    // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
+    for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand']) expect(await assigned(name), name).toBeUndefined();
+    // Both keys named still assigns.
+    for (const name of ['Beton Glas', 'Beton Glas Ecomur']) expect(await assigned(name), name).toBe('03.023.01');
+    for (const name of ['Holz Stahl', 'Holz Stahl Tür']) expect(await assigned(name), name).toBe('12.010');
   });
 
   it('reads negating a synonym or the family of an affirmed word as unclear', async () => {
@@ -261,8 +263,8 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
   });
 
   it('gives a generic candidate word no credit against a specific KBOB term', () => {
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']] }], ['platte'])).toBe(0);
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']] }], ['gipskartonplatte'])).toBe(1);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: ['rigips'] }], ['platte'])).toBe(0);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: ['rigips'] }], ['gipskartonplatte'])).toBe(1);
   });
 });
 

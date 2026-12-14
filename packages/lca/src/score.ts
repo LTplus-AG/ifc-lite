@@ -67,10 +67,6 @@ export function coverage(query: readonly string[], candidate: readonly string[])
   return WEIGHTS.mean * (sum / query.length) + WEIGHTS.best * max;
 }
 
-/** The share of query tokens the candidate names at all: `Hochbaubeton` names half of `Beton Stahl`. */
-export const coveredShare = (query: readonly string[], candidate: readonly string[]): number =>
-  query.length === 0 ? 0 : query.filter((q) => bestSimilarity(q, candidate, WEIGHTS.generic) > 0).length / query.length;
-
 /** The share of a KBOB term's words the candidate names: half of `Dichtungsbahn Gummi EPDM` is no EPDM membrane. */
 function termCoverage(term: readonly string[], candidate: readonly string[]): number {
   let sum = 0;
@@ -97,4 +93,10 @@ export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: 
     if (best > 0) covered++;
   }
   return concepts.length === 0 ? 0 : (sum / concepts.length) * (covered / concepts.length);
+}
+
+/** The share of keys whose own words the candidate names: `Massivholzplatte` names one of `Beton Holz`. */
+export function keysNamed(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
+  const named = (c: SynonymConcept) => c.words.every((w) => bestSimilarity(w, candidate, WEIGHTS.generic) > 0);
+  return concepts.length === 0 ? 0 : concepts.filter(named).length / concepts.length;
 }

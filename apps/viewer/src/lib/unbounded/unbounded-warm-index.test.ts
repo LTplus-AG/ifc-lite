@@ -39,17 +39,17 @@ function warmRecord() {
 describe('streaming cache boundary (#13165)', () => {
   it('matches unchanged files and distinguishes same-size, same-mtime tail changes with bounded reads', async () => {
     class MeteredFile extends File {
-      bytes = 0;
+      bytesRead = 0;
       override slice(start?: number, end?: number, type?: string) {
         const result = super.slice(start, end, type);
-        this.bytes += result.size;
+        this.bytesRead += result.size;
         return result;
       }
     }
     const file = (tail: string) => new MeteredFile([new Uint8Array(200_000), tail], 'model.ifc', { lastModified: 1 });
     const a = file('A');
     const key = await streamingFileKey(a);
-    assert.equal(a.bytes, STRIPE_SAMPLE_BYTES * 2);
+    assert.equal(a.bytesRead, STRIPE_SAMPLE_BYTES * 2);
     assert.equal(key, await streamingFileKey(file('A')));
     assert.notEqual(key, await streamingFileKey(file('B')));
   });

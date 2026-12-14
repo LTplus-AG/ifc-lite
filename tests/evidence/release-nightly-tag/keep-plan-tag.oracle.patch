@@ -1,0 +1,11 @@
+--- a/scripts/release-nightly.mjs
++++ b/scripts/release-nightly.mjs
+@@ -155,7 +155,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
+     }
+   }
+   const kept = plan
+-    .map((chunk) => chunk.filter((e) => !why.has(e.name)).map((e) => e))
++    .map((chunk) => chunk.filter((e) => !why.has(e.name)).map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)))
+     .filter((chunk) => chunk.length > 0);
+   return { plan: kept, releases: kept.flat().filter((e) => e.kind === 'publish'), dropped: [...why.values()], problems };
+ }

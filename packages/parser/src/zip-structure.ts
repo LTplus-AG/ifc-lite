@@ -58,11 +58,13 @@ function readDirectoryBounds(view: DataView, endRecord: number): DirectoryBounds
   const locator = lastRecord(view, ZIP64_END_LOCATOR, 20);
   if (locator < 0) throw invalidStructure('the ZIP64 end-of-directory locator is missing');
   if (view.getUint32(locator + 16, true) > 1) throw invalidStructure('multi-volume ZIP files are unsupported');
-  // JSZip truncates the 64-bit offset; when it misses the record, JSZip falls
-  // back to the last record signature, and so does this.
-  let record = view.getUint32(locator + 8, true);
-  if (view.getUint32(locator + 12, true) !== 0 || record + 4 > view.byteLength ||
-      view.getUint32(record, true) !== ZIP64_END_OF_CENTRAL_DIRECTORY) {
+  // JSZip keeps only the low (signed) 32 bits of this offset, so a wider one
+  // could make it read a different record; refuse those. When the offset
+  // misses the record, JSZip falls back to the last record signature, and so
+  // does this.
+  let record = readUint64(view, locator + 8);
+  if (record > 0x7fffffff) throw invalidStructure('the ZIP64 end-of-directory record lies beyond the 2 GiB the reader can address');
+  if (record + 4 > view.byteLength || view.getUint32(record, true) !== ZIP64_END_OF_CENTRAL_DIRECTORY) {
     record = lastRecord(view, ZIP64_END_OF_CENTRAL_DIRECTORY, 56);
   }
   if (record < 0 || record + 56 > view.byteLength) throw invalidStructure('the ZIP64 end-of-directory record is missing');

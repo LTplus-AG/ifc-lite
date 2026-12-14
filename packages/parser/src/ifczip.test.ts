@@ -297,6 +297,11 @@ describe('unwrapIfcZip', () => {
       return out.buffer;
     };
     expect(new TextDecoder().decode(await unwrapIfcZip(build(entries)))).toBe(STEP_HEADER);
+
+    // A locator offset JSZip would truncate to a different record is refused.
+    const wide = new Uint8Array(build(entries));
+    new DataView(wide.buffer).setUint32(endRecord + 56 + 12, 1, true);
+    await expect(unwrapIfcZip(wide.buffer)).rejects.toThrow(/ZIP64 values of 4 GiB or more are unsupported/);
   });
 
   it('bounds local file names shared by many central entries', async () => {

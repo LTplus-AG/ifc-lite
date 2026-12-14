@@ -117,7 +117,7 @@ describe('flag fixes (#11534)', () => {
     expect(parseArgs(['--flow-grant', `${digest}=not-a-capability`]).errors).toHaveLength(1);
     expect(parseArgs(['--flow-grant', `${digest}=model.read`]).errors).toHaveLength(1);
     // A grant must never widen: glob and hostless network grants are refused.
-    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:*', 'network.fetch']) {
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
       expect(parseArgs(['--flow-grant', `${digest}=${wider}`]).errors).toHaveLength(1);
     }
   });

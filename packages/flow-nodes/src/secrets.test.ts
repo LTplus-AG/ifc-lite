@@ -208,13 +208,13 @@ describe('missingExternalGrants: a host grant never widens', () => {
   it('covers a network request only with the exact same host', () => {
     const requested = grants('network.fetch:api.example.com');
     expect(missingExternalGrants(requested, grants('network.fetch:api.example.com'))).toEqual([]);
-    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:*', 'network.fetch']) {
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
       expect(missingExternalGrants(requested, grants(wider)).map((cap) => cap.raw)).toEqual(['network.fetch:api.example.com']);
     }
   });
 
   it('never grants a wildcard or hostless request, even by an identical grant', () => {
-    for (const raw of ['network.fetch:*.example.com', 'network.fetch:*', 'network.fetch']) {
+    for (const raw of ['network.fetch:*.example.com', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
       expect(missingExternalGrants(grants(raw), grants(raw)).map((cap) => cap.raw)).toEqual([raw]);
     }
   });

@@ -4,12 +4,10 @@
 
 /**
  * Operator-side Flow authorization for `ifc-lite flow`: the invocation's
- * `--grant` values, the graph requests they leave uncovered, and the
- * digest an MCP operator approves with `--flow-grant <digest>=<capability>`.
+ * `--grant` values and the graph requests they leave uncovered.
  */
 
 import type { FlowDocument } from '@ifc-lite/flow';
-import { graphDigest } from '@ifc-lite/flow/checkpoint';
 import { parseCapabilities, parseCapability, type Capability } from '@ifc-lite/extensions';
 import { isExactExternalCapability, missingExternalGrants } from '@ifc-lite/flow-nodes';
 import { fatal } from '../output.js';
@@ -46,13 +44,4 @@ export function capabilityReport(doc: FlowDocument, grants: readonly Capability[
     else capabilityErrors.push(`${JSON.stringify(raw)}: ${parsed.errors.map((error) => error.message).join('; ')}`);
   }
   return { capabilityErrors, ungranted: missingExternalGrants(caps, grants).map((capability) => capability.raw) };
-}
-
-/**
- * The digest MCP `run_flow` checks `--flow-grant` against, computed from
- * the file the operator reviewed rather than read off a client's refusal.
- * `registry` must be the standard + AI registry `run_flow` uses.
- */
-export function flowGrantDigest(doc: FlowDocument, inputs: Readonly<Record<string, unknown>>, registry: Parameters<typeof graphDigest>[2]): string {
-  return graphDigest(doc, inputs, registry);
 }

@@ -48,7 +48,7 @@ import {
   checkAvailability, declaredInputKeys, describeFlowIO, parseFlowDocument, resolveDeclaredParam, runFlow,
   validateFlowWiring, type FlowDocument, type RunResult
 } from '@ifc-lite/flow';
-import { resumeOutputs } from '@ifc-lite/flow/checkpoint';
+import { graphDigest, resumeOutputs } from '@ifc-lite/flow/checkpoint';
 import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
@@ -73,7 +73,7 @@ import { createCliFlowSession } from './flow-host.js';
 import { flowBcfCommand } from './flow-bcf.js';
 import { fatal, getAllFlags, hasFlag, printJson } from '../output.js';
 import { defaultTrackingPath, FileTrackingStore } from './flow-tracking.js';
-import { capabilityReport, flowGrantDigest, invocationGrants } from './flow-grants.js';
+import { capabilityReport, invocationGrants } from './flow-grants.js';
 
 const USAGE = 'Usage: ifc-lite flow <run|resume|describe|validate|digest|review> <graph.flow.json> [<model.ifc>] [--input k=v]... [--grant capability]... [--out F] [--tracking F | --no-tracking] [--checkpoint F] [--json]; or ifc-lite flow bcf <list|check|reconcile|confirm-absent>';
 
@@ -201,7 +201,9 @@ export async function flowCommand(args: string[]): Promise<void> {
 
   if (sub === 'digest') {
     const doc = await loadDocument(positional[0]);
-    const digest = flowGrantDigest(doc, parseInputs(getAllFlags(args, '--input'), doc, registry), registry);
+    // The digest MCP `run_flow` checks `--flow-grant` against, from the file
+    // the operator reviewed; `cliRegistry` is the registry `run_flow` uses.
+    const digest = graphDigest(doc, parseInputs(getAllFlags(args, '--input'), doc, registry), registry);
     if (json) return printJson({ digest });
     process.stdout.write(`${digest}\n`);
     return;

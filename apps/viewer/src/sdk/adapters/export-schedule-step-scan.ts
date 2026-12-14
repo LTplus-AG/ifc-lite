@@ -114,7 +114,9 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       break;
     }
     const stmt = next.value;
-    if (stmt.resynced || (stmt.kind === 'unmatched' && stmt.inData && stmt.hasQuote)) {
+    // Core's between-record scanner ignores quotes, so only a `/*` or `#` inside such a literal can hide later records.
+    if (stmt.resynced || (stmt.kind === 'unmatched' && stmt.inData && stmt.hasQuote
+      && hasLiteralScannerHazard(text, stmt.start, stmt.end))) {
       ownerDisabled = true;
     }
     if (stmt.kind !== 'entity') continue;

@@ -980,7 +980,7 @@ it('#11247 returns STEP synchronously from a standalone adapter without preparat
   }
 });
 
-test('schedule ids ignore declaration text in strings and comments (#13370, edited=false)', () => {
+test('schedule ids over-reserve declaration text in strings and comments (#13370, edited=false)', () => {
   const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first
 #999/**/=IFCOWNERHISTORY($);
 last');
@@ -997,7 +997,7 @@ last');
   );
 });
 
-test('schedule ids ignore non-boundary declaration text in strings and comments (#13370, edited=true)', () => {
+test('schedule ids over-reserve non-boundary declaration text in strings and comments (#13370, edited=true)', () => {
   const spaceLeadRecordLike = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first #999/**/=IFCOWNERHISTORY($);
 last');
 /* comment ;
@@ -4427,11 +4427,13 @@ test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted unm
   const quotedUnmatched = makeMinimalStep(
     "FOO('note');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#7=IFCWALL($);",
   );
+  // No `/*` or `#` in the literal, so core still indexes #5 and the owner is kept.
+  const quotedCoreIds = await scanCoreExpressIds(quotedUnmatched);
+  if (quotedCoreIds !== null) assert.deepEqual(quotedCoreIds, [5, 7], 'quoted unmatched DATA: core indexes #5 and #7');
   const quotedOut = injectScheduleIntoStep(quotedUnmatched, makeGeneratedSchedule(), STUB_STORE, {
     scheduleIsEdited: false,
   });
-  assert.match(quotedOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, 'quoted unmatched DATA: unedited append omits #5 owner');
-  assert.doesNotMatch(quotedOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'quoted unmatched DATA: must not reference #5');
+  assert.match(quotedOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, 'quoted unmatched DATA without hazard keeps the #5 owner');
 
   const preExistingOwner = makeMinimalStep(
     "#2=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\nFOO('/*');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",

@@ -103,9 +103,9 @@ function serializeAndSpliceSchedule(
     resolveProductExpressId: resolveProduct,
   });
   if (result.lines.length === 0) return stepContent;
-  if (maxId + result.lines.length > MAX_EXPRESS_ID) {
+  if (result.nextId - 1 > MAX_EXPRESS_ID) {
     throw new Error(
-      `Cannot export the schedule: emitting ${result.lines.length} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
+      `Cannot export the schedule: emitting ${result.nextId - 1 - maxId} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
     );
   }
   return spliceBeforeEndSec(stepContent, result.lines);

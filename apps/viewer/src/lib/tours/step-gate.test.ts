@@ -86,7 +86,7 @@ describe('attachStepGate', () => {
     } finally { console.warn = origWarn; }
   });
 
-  it('filters window CustomEvents by eventKind and clears timers on teardown', () => {
+  it('filters window CustomEvents by eventKind', () => {
     const env = fakeEnv();
     let done = 0;
     const stop = attachStepGate({ store: env.store, tourId: 'welcome', step, gate: { event: 'ifc:cam', eventKind: 'orbit' }, index: 0, ctx: ctx(), isCurrent: () => true, onComplete: () => { done += 1; } });
@@ -98,6 +98,17 @@ describe('attachStepGate', () => {
     env.flush();
     assert.equal(done, 1);
     stop();
+  });
+
+  it('cancels pending hint timer and removes event listeners on teardown', () => {
+    const env = fakeEnv();
+    let done = 0;
+    const stop = attachStepGate({ store: env.store, tourId: 'welcome', step, gate: { event: 'ifc:cam', eventKind: 'orbit' }, index: 0, ctx: ctx(), isCurrent: () => true, onComplete: () => { done += 1; } });
+    assert.equal(env.timers.size, 1);
+    stop();
     assert.equal(env.timers.size, 0);
+    env.dispatch('ifc:cam', { kind: 'orbit' });
+    env.flush();
+    assert.equal(done, 0);
   });
 });

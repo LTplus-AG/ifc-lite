@@ -285,7 +285,7 @@ export function resyncStatement(text: string, from: number, lastCloser: number):
     }
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
-      p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;
+      while (p < text.length && isStepSpaceCode(text.charCodeAt(p))) p++;
       const head = resyncHeadAfterTrivia(text, p, lastCloser);
       if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {

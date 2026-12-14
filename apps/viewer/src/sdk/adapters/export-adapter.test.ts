@@ -3868,3 +3868,39 @@ test('B1 A6: maxReservedIdFrom skips repeated newlines in linear time (#13370 Ne
     assert.ok(out.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
   }
 });
+
+test('B1 A4: resyncStatement skips repeated newlines in linear time (#13370 Neon r2 B1 A4)', () => {
+  const n = 2_000;
+  const cases = [
+    {
+      label: 'unclean apostrophe followed by N newlines and X);',
+      body: `#1=IFCWALL('a'b${'\n'.repeat(n)}X);`,
+      expectedScheduleId: '#2=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unclean apostrophe followed by N newlines, X);, and #2',
+      body: `#1=IFCWALL('a'b${'\n'.repeat(n)}X);\n#2=IFCWALL($);`,
+      expectedScheduleId: '#3=IFCWORKSCHEDULE(',
+    },
+  ];
+
+  for (const { label, body, expectedScheduleId } of cases) {
+    const source = makeMinimalStep(body);
+    const budget = source.length * 24;
+    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
+      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+    );
+    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
+
+    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
+      try {
+        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+        return undefined;
+      } catch (e) {
+        return e;
+      }
+    });
+    assert.ok(err instanceof Error, `${label}: expected refusal`);
+    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+  }
+});

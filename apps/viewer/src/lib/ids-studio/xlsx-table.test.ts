@@ -264,7 +264,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       const expected = read.includes(k) ? 'read Entity' : k === 'xl/_rels/workbook.xml.rels empty' ? 'the workbook has no worksheet' : 'the xlsx file is not a workbook it can read';
       assert.equal(v, expected, k);
     }
-    assert.deepEqual(kept.sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']);
+    assert.deepEqual([...kept].sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']);
     // Broken XML is a workbook it cannot read; an error exceljs names keeps its words.
     const sheet1 = 'xl/worksheets/sheet1.xml';
     assert.equal(await outcome(edited(sheet1, (x) => x.replace('</row>', '</sheetData>'))), 'the xlsx file is not a workbook it can read');
@@ -343,13 +343,19 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal(read, 41);
   });
 
-  it("passes through what is not the file's fault, such as running out of memory", async () => {
-    const oom = new RangeError('Array buffer allocation failed');
-    class Workbook {
-      xlsx = { load: async () => { throw oom; } };
-    }
+  it('names the step that failed when exceljs fails for any reason', async () => {
     const zip = zipSync({ '_rels/.rels': REL });
-    await assert.rejects(xlsxTable(zip.slice().buffer, 'oom', Promise.resolve({ default: { Workbook } }) as never), (e) => e === oom);
+    for (const [thrown, message] of [
+      [new RangeError('offset is out of bounds'), 'the xlsx file is not a workbook it can read: offset is out of bounds'],
+      [new TypeError("Cannot read properties of undefined (reading 'sheets')"), 'the xlsx file is not a workbook it can read'],
+      [new Error(''), 'the xlsx file is not a workbook it can read'],
+      ['invalid signature', 'the xlsx file is not a workbook it can read: invalid signature'],
+    ] as const) {
+      class Workbook {
+        xlsx = { load: async () => { throw thrown; } };
+      }
+      await assert.rejects(xlsxTable(zip.slice().buffer, 'odd', Promise.resolve({ default: { Workbook } }) as never), (e: Error) => e.message === message && e.cause === thrown);
+    }
   });
 
   it('refuses more than 1000 parts', async () => {

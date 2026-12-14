@@ -111,7 +111,7 @@ describe('Document panel UI token & primitive convergence', () => {
     assert.ok(select !== null, 'Expected preserved native <select> in selection toolbar');
 
     const moveBottomButton = Array.from(toolbar.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.includes('Move to bottom') || btn.textContent?.length,
+      (btn) => btn.textContent?.trim() === 'Move to bottom',
     );
     assert.ok(moveBottomButton !== undefined, 'Expected move-to-bottom <Button>');
     const moveTokens = classTokens(moveBottomButton);
@@ -144,6 +144,24 @@ describe('Document panel UI token & primitive convergence', () => {
     const checkbox = assertSharedCheckbox(ui.querySelector('[data-block-list-item="b1"] input[type="checkbox"]'), 'DocumentBlockList');
     toggleCheckbox(checkbox);
     assert.deepEqual(toggled, ['b1']);
+
+    let spaceInitialPrevented = false;
+    act(() => {
+      const ev = new window.KeyboardEvent('keydown', { key: ' ', repeat: false, bubbles: true, cancelable: true });
+      checkbox.dispatchEvent(ev);
+      spaceInitialPrevented = ev.defaultPrevented;
+    });
+    assert.equal(spaceInitialPrevented, true, 'initial Space keydown calls preventDefault');
+    assert.deepEqual(toggled, ['b1', 'b1'], 'initial Space keydown toggles selection once');
+
+    let spaceRepeatPrevented = false;
+    act(() => {
+      const ev = new window.KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true });
+      checkbox.dispatchEvent(ev);
+      spaceRepeatPrevented = ev.defaultPrevented;
+    });
+    assert.equal(spaceRepeatPrevented, true, 'repeated Space keydown still prevents page scroll');
+    assert.deepEqual(toggled, ['b1', 'b1'], 'repeated Space keydown does not re-toggle selection');
 
     assertNoBannedTokens(ui, 'DocumentBlockList');
   });
@@ -332,7 +350,7 @@ describe('Document panel UI token & primitive convergence', () => {
     assert.equal(mutedNodes.length, 10, 'expected exact 10 muted nodes (stamp, 4 legend items, 2 group progress, empty group, description, comment)');
     assert.ok(Array.from(mutedNodes).some((el) => el.textContent === 'Verify rating'), 'item description carries document-preview-muted');
     assert.ok(Array.from(mutedNodes).some((el) => el.textContent === 'Inspected'), 'item comment carries document-preview-muted');
-    assert.ok(Array.from(mutedNodes).some((el) => el.textContent?.includes('No checks') || el.textContent?.includes('empty') || el.parentElement?.getAttribute('aria-label') === 'Empty Group'), 'empty group placeholder carries document-preview-muted');
+    assert.ok(Array.from(mutedNodes).some((el) => el.textContent === 'No checks in this group yet.'), 'empty group placeholder carries document-preview-muted');
 
     assertNoBannedTokens(ui, 'ManualReportPreview populated');
   });

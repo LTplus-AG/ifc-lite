@@ -58,9 +58,7 @@ export function collectRenameSources(
   for (const set of sets) {
     const edits = new Map<string, LiveMember>();
     for (const prop of set.properties) {
-      const origin = typeof view.getPropertyMutation === 'function'
-        ? view.getPropertyMutation(entityId, set.name, prop.name)?.renamedFrom
-        : undefined;
+      const origin = view.getPropertyMutation?.(entityId, set.name, prop.name)?.renamedFrom;
       if (!origin) continue;
       let byIdentity = indexed.get(origin.psetName);
       if (!byIdentity) {

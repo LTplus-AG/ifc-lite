@@ -82,14 +82,13 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
   }
   let line: string;
   try {
-    const named = new Map((typeof view.getAttributeMutationsForEntity === 'function'
-      ? view.getAttributeMutationsForEntity(id) : []).map((m) => [m.name, m.value]));
+    const named = new Map((view.getAttributeMutationsForEntity?.(id) ?? []).map((m) => [m.name, m.value]));
     line = nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
   } catch (error) {
     // swallow-ok: error is preserved on unwritable and rethrown by refuseUnwritableMembers whenever the member is not deleted or untouched in a delta export
     const record = source();
     const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
-    const createdName = typeof view.getNewEntity === 'function' ? view.getNewEntity(id)?.attributes[0] : undefined;
+    const createdName = view.getNewEntity?.(id)?.attributes[0];
     const fallbackName = editName !== undefined
       ? (typeof editName === 'string' ? editName : '')
       : typeof record?.attributes[0] === 'string'
@@ -143,15 +142,9 @@ export function refuseUnwritableMembers(
     }
     return ids;
   };
-  const getPropMutation = typeof view.getPropertyMutation === 'function'
-    ? (set: string, prop: string) => view.getPropertyMutation(entityId, set, prop)
-    : () => undefined;
-  const getSetMutations = typeof view.getPropertyMutationsForSet === 'function'
-    ? (set: string) => view.getPropertyMutationsForSet(entityId, set)
-    : () => [];
-  const isDeletedSet = typeof view.isPropertySetDeleted === 'function'
-    ? (set: string) => view.isPropertySetDeleted(entityId, set) === true
-    : () => false;
+  const getPropMutation = (set: string, prop: string) => view.getPropertyMutation?.(entityId, set, prop);
+  const getSetMutations = (set: string) => view.getPropertyMutationsForSet?.(entityId, set) ?? [];
+  const isDeletedSet = (set: string) => view.isPropertySetDeleted?.(entityId, set) === true;
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   let originsBySource: Map<string, { ids: Map<number, string>; idlessNames: Map<string, string> }> | undefined;
   const destinationOriginSet = (sourceSetName: string, id: number, name: string, memberSourceName?: string): string | undefined => {
@@ -219,15 +212,11 @@ export function liveSetMembers(
   const unwritable = new Map<string, UnwritableMember[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor) return { base: sourceBase, live, unwritable };
-  const readBase = typeof view.getBasePropertiesForEntity === 'function' ? () => view.getBasePropertiesForEntity(entityId) : null;
-  const deleted = (id: number) => typeof view.isDeleted === 'function' && view.isDeleted(id);
-  const getNew = typeof view.getNewEntity === 'function' ? (id: number) => view.getNewEntity(id) : null;
-  const getTypeMut = typeof view.getEntityTypeMutation === 'function' ? (id: number) => view.getEntityTypeMutation(id) : null;
-  const getAttrMuts = typeof view.getAttributeMutationsForEntity === 'function' ? (id: number) => view.getAttributeMutationsForEntity(id) : null;
-  const getPosMuts = typeof view.getPositionalMutationsForEntity === 'function' ? (id: number) => view.getPositionalMutationsForEntity(id) : null;
+  const readBase = () => view.getBasePropertiesForEntity?.(entityId);
+  const deleted = (id: number) => view.isDeleted?.(id) === true;
   // A created member, or one the session retyped or edited by name or position.
-  const edited = (id: number) => !!getNew?.(id) || !!getTypeMut?.(id)
-    || (getAttrMuts?.(id).length ?? 0) > 0 || (getPosMuts?.(id)?.size ?? 0) > 0;
+  const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
+    || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
   const metadataView = asMetadataReadView(view);
   let budget = complexBudget;
   const memberRows = (setId: number, members: readonly LiveMember[]) => {
@@ -290,9 +279,7 @@ export function liveSetMembers(
       members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
-    const setMutations = typeof view.getPropertyMutationsForSet === 'function'
-      ? view.getPropertyMutationsForSet(entityId, setName)
-      : [];
+    const setMutations = view.getPropertyMutationsForSet?.(entityId, setName) ?? [];
     const mutationsByName = new Map(setMutations);
     const setHiddenIds = renameHiddenIds(setMutations, setName);
     for (let i = 0; i < members.length; i++) {
@@ -303,19 +290,18 @@ export function liveSetMembers(
       }
     }
     if (touched) {
-      const current = base ?? sourceBase ?? readBase?.();
+      const current = base ?? sourceBase ?? readBase();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       const present = at >= 0;
       if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
       if (!present && !(
         members.length > 0
-        && typeof view.getForEntity === 'function'
-        && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
+        && view.getForEntity?.(entityId, () => [])?.some((set) => !set.predefined && set.name === setName)
       )) continue;
       const properties = memberRows(setId, members);
-      const viewSets = sourceBase && readBase
-        ? readBase().filter((set) => !set.predefined && set.name === setName)
+      const viewSets = sourceBase
+        ? (readBase() ?? []).filter((set) => !set.predefined && set.name === setName)
         : [];
       const memberIds = new Set(members.map((m) => m.id));
       // Prefer readBase for overlay-created owners only when its rows belong to this set (or omit expressIds altogether).
@@ -361,9 +347,7 @@ export function liveSetMembers(
         }
         const { name, sourceName } = member;
         if (sourceName) {
-          const original = typeof view.getPropertyMutation === 'function'
-            ? view.getPropertyMutation(entityId, setName, sourceName)
-            : undefined;
+          const original = view.getPropertyMutation?.(entityId, setName, sourceName);
           // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
           const useLive = extractedName(member.id) === name && !renameRemovalHidesMember(original, member.id);
           if (useLive) members[i] = { ...member, sourceName: undefined };
@@ -387,8 +371,8 @@ export function liveSetMembers(
       }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
-    live.set(setName, getNew?.(setId)
-      ? members.map((m) => (getNew(m.id) ? { ...m, reusable: false } : m))
+    live.set(setName, view.getNewEntity?.(setId)
+      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
       : members);
   }
   return { base: base ?? sourceBase, live, unwritable };

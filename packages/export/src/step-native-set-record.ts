@@ -35,13 +35,11 @@ export function decodeNativeSetLine(line: string, id: number): IfcEntity {
 /** Fallback Name for a property set whose current STEP line cannot be serialized (e.g. unwritable HasProperties on a deleted/hidden set, #12585). */
 function propertySetFallbackName(ctx: PropertySetContext, id: number): string | null | undefined {
   const view = ctx.mutationView;
-  const positional = typeof view?.getPositionalMutationsForEntity === 'function' ? view.getPositionalMutationsForEntity(id) : null;
+  const positional = view?.getPositionalMutationsForEntity?.(id);
   const edited = positional?.has(2) ? positional.get(2)
-    : typeof view?.getAttributeMutationsForEntity === 'function'
-      ? view.getAttributeMutationsForEntity(id).find((m) => m.name === 'Name')?.value
-      : undefined;
+    : view?.getAttributeMutationsForEntity?.(id).find((m) => m.name === 'Name')?.value;
   if (edited !== undefined) return typeof edited === 'string' ? edited : null;
-  const created = typeof view?.getNewEntity === 'function' ? view.getNewEntity(id)?.attributes[2] : undefined;
+  const created = view?.getNewEntity?.(id)?.attributes[2];
   return typeof created === 'string' ? created : undefined;
 }
 
@@ -59,16 +57,12 @@ export function currentSetLineOrFallbackName(ctx: PropertySetContext, id: number
 /** The current raw set may have been authored, renamed or retyped during this session (#9352). */
 export function currentSetLine(ctx: PropertySetContext, id: number): string | null {
   const view = ctx.mutationView;
-  const attributes = typeof view?.getAttributeMutationsForEntity === 'function'
-    ? view.getAttributeMutationsForEntity(id)
-    : [];
-  const edited = (typeof view?.getNewEntity === 'function' && view.getNewEntity(id))
-    || (typeof view?.getPositionalMutationsForEntity === 'function' && view.getPositionalMutationsForEntity(id)?.size)
-    || attributes.length;
+  const attributes = view?.getAttributeMutationsForEntity?.(id) ?? [];
+  const edited = view?.getNewEntity?.(id) || view?.getPositionalMutationsForEntity?.(id)?.size || attributes.length;
   if (!edited) {
     const line = entityLineText(ctx, id);
     // A retype alone still goes through the overlay; an unreadable source stays null.
-    if (line === null || typeof view?.getEntityTypeMutation !== 'function' || !view.getEntityTypeMutation(id)) return line;
+    if (line === null || !view?.getEntityTypeMutation?.(id)) return line;
   }
   return nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
 }

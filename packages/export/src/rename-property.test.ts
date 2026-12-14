@@ -2068,93 +2068,44 @@ it('refuses slot-3 unwritable Unit and EnumerationReference on whole-set rename 
     "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
   ].join('\n');
 
-  const unitSlot3Cases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
-    {
-      label: '#9 slot-3 Unit BAD -> P -> R -> delete(R.Width) -> set(R.Width, 40)',
-      act: (view) => {
-        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+  // The same four edit orders apply to a Unit (#9 Width) and an EnumerationReference (#13 Status).
+  const slot3Cases = (id: number, prop: string, extra: string, value: Parameters<MutablePropertyView['setProperty']>[3], type?: PropertyValueType) => {
+    const bad = (view: MutablePropertyView) => view.setPositionalAttribute(id, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+    const setValue = (view: MutablePropertyView, set: string) => view.setProperty(1, set, prop, value, type);
+    const cases: Array<{ label: string; extra: string; act: (view: MutablePropertyView) => void }> = [
+      { label: `P -> R -> delete(R.${prop}) -> set(R.${prop})`, extra, act: (view) => {
         view.renameProperty([1], path('P'), path('R'));
-        view.deleteProperty(1, 'R', 'Width');
-        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
-      },
-    },
-    {
-      label: '#9 slot-3 Unit BAD -> delete(P.Width) -> P -> R -> set(R.Width, 40)',
-      act: (view) => {
-        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.deleteProperty(1, 'P', 'Width');
+        view.deleteProperty(1, 'R', prop);
+        setValue(view, 'R');
+      } },
+      { label: `delete(P.${prop}) -> P -> R -> set(R.${prop})`, extra, act: (view) => {
+        view.deleteProperty(1, 'P', prop);
         view.renameProperty([1], path('P'), path('R'));
-        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
-      },
-    },
-    {
-      label: '#9 slot-3 Unit BAD -> P -> R -> P -> delete(P.Width) -> set(P.Width, 40)',
-      act: (view) => {
-        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        setValue(view, 'R');
+      } },
+      { label: `P -> R -> P -> delete(P.${prop}) -> set(P.${prop})`, extra, act: (view) => {
         view.renameProperty([1], path('P'), path('R'));
         view.renameProperty([1], path('R'), path('P'));
-        view.deleteProperty(1, 'P', 'Width');
-        view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
-      },
-    },
-    {
-      label: '#9 slot-3 Unit BAD -> no-rename delete(P.Width) -> set(P.Width, 40)',
-      act: (view) => {
-        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.deleteProperty(1, 'P', 'Width');
-        view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
-      },
-    },
-  ];
+        view.deleteProperty(1, 'P', prop);
+        setValue(view, 'P');
+      } },
+      { label: `no-rename delete(P.${prop}) -> set(P.${prop})`, extra, act: (view) => {
+        view.deleteProperty(1, 'P', prop);
+        setValue(view, 'P');
+      } },
+    ];
+    return cases.map(({ label, extra: setupExtra, act }) => ({
+      label: `#${id} slot-3 BAD -> ${label}`,
+      extra: setupExtra,
+      act: (view: MutablePropertyView) => { bad(view); act(view); },
+    }));
+  };
 
-  for (const { label, act } of unitSlot3Cases) {
-    const { store, view, write } = await setup(pSetExtra);
-    act(view);
-    expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-    expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  }
-
-  const enumSlot3Cases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
-    {
-      label: '#13 slot-3 EnumRef BAD -> P -> R -> delete(R.Status) -> set(R.Status, EXISTING)',
-      act: (view) => {
-        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.renameProperty([1], path('P'), path('R'));
-        view.deleteProperty(1, 'R', 'Status');
-        view.setProperty(1, 'R', 'Status', 'EXISTING');
-      },
-    },
-    {
-      label: '#13 slot-3 EnumRef BAD -> delete(P.Status) -> P -> R -> set(R.Status, EXISTING)',
-      act: (view) => {
-        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.deleteProperty(1, 'P', 'Status');
-        view.renameProperty([1], path('P'), path('R'));
-        view.setProperty(1, 'R', 'Status', 'EXISTING');
-      },
-    },
-    {
-      label: '#13 slot-3 EnumRef BAD -> P -> R -> P -> delete(P.Status) -> set(P.Status, EXISTING)',
-      act: (view) => {
-        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.renameProperty([1], path('P'), path('R'));
-        view.renameProperty([1], path('R'), path('P'));
-        view.deleteProperty(1, 'P', 'Status');
-        view.setProperty(1, 'P', 'Status', 'EXISTING');
-      },
-    },
-    {
-      label: '#13 slot-3 EnumRef BAD -> no-rename delete(P.Status) -> set(P.Status, EXISTING)',
-      act: (view) => {
-        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
-        view.deleteProperty(1, 'P', 'Status');
-        view.setProperty(1, 'P', 'Status', 'EXISTING');
-      },
-    },
-  ];
-
-  for (const { label, act } of enumSlot3Cases) {
-    const { store, view, write } = await setup(enumExtra);
+  for (const { label, extra, act } of [
+    ...slot3Cases(9, 'Width', pSetExtra, 40, PropertyValueType.Real),
+    ...slot3Cases(13, 'Status', enumExtra, 'EXISTING'),
+  ]) {
+    const { store, view, write } = await setup(extra);
     act(view);
     expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
     expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');

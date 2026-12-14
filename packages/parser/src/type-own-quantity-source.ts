@@ -165,19 +165,41 @@ function sourceTypeQuantities(
                 if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
                 else onMissingMember?.();
             }
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
-                seenQsetKeys.add(setIdentityKey(qset));
-                allQsets.push(qset);
-            }
         } else if (hasPropertySets !== null) {
             onMissingMember?.();
         }
     }
 
-    if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
+    let relationRefused = false;
     const typeQsetIds = strictRelationships
-        ? sourceRelatedQuantitySetIds(store, typeId, onMissingMember)
+        ? sourceRelatedQuantitySetIds(store, typeId, () => { relationRefused = true; onMissingMember?.(); })
         : relatedQuantitySetIds(store, typeId);
+    if (strictRelationships) {
+        if (relationRefused) return null;
+        const hasUnsupported = (ids: Iterable<number>) => {
+            for (const id of ids) {
+                const ref = getEntityRefFromStore(store, id);
+                if (ref && ref.type.toUpperCase() !== 'IFCELEMENTQUANTITY'
+                    && !getInheritanceChain(ref.type).includes('IfcPropertySetDefinition')) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (hasUnsupported(ownSetIds) || hasUnsupported(typeQsetIds)) {
+            onMissingMember?.();
+            return null;
+        }
+    }
+
+    if (ownSetIds.size > 0) {
+        for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
+            seenQsetKeys.add(setIdentityKey(qset));
+            allQsets.push(qset);
+        }
+    }
+
+    if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),

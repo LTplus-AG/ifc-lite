@@ -14,7 +14,7 @@ import {
     readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
-import { readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
+import { MAX_RELATIONSHIPS, readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import { BufferEntitySource } from '../src/entity-source.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
@@ -5173,6 +5173,57 @@ ${filler}`);
         const ownMaterialVolumes = extractMaterialVolumes(ownPropStore, 10);
         expect(ownMaterialVolumes).toEqual(extractMaterialVolumes(ownPropStore, 10, new MutablePropertyView(null, 'm')));
         expect(ownMaterialVolumes).toMatchObject({ elementVolume: null, complete: false });
+    });
+
+    it('matches empty view on legacy stores with irregular definition targets and row limits (#13363)', async () => {
+        const irregularBase = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),#11);`);
+        const legacyIrregular: IfcDataStore = { ...irregularBase, selectionRelationshipIndex: undefined };
+        expect(Array.from(legacyIrregular.relationships.forward.edgeRelIds)).toContain(75);
+        const irregularEmpty = extractMaterialVolumes(legacyIrregular, 10, new MutablePropertyView(null, 'm'));
+        expect(irregularEmpty).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(legacyIrregular, 10)).toEqual(irregularEmpty);
+        expect(extractMaterialVolumes(irregularBase, 10)).toEqual(
+            extractMaterialVolumes(irregularBase, 10, new MutablePropertyView(null, 'm')),
+        );
+
+        const irregularWithOccBase = await parse(`#20=IFCELEMENTQUANTITY('qi',$,'Qto_Indexed',$,$,(#21));
+#21=IFCQUANTITYVOLUME('NetVolume',$,#4,5.,$);
+#22=IFCRELDEFINESBYPROPERTIES('ri',$,$,$,(#10),#20);
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),#11);`);
+        const corruptLegacyIrregular: IfcDataStore = {
+            ...corruptEntity(irregularWithOccBase, 75),
+            selectionRelationshipIndex: undefined,
+        };
+        expect(Array.from(corruptLegacyIrregular.relationships.forward.edgeRelIds)).toContain(75);
+        const irregularOccEmpty = extractMaterialVolumes(corruptLegacyIrregular, 10, new MutablePropertyView(null, 'm'));
+        expect(irregularOccEmpty).toMatchObject({ elementVolume: 5, complete: false });
+        expect(extractMaterialVolumes(corruptLegacyIrregular, 10)).toEqual(irregularOccEmpty);
+
+        const validBase = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);`);
+        const byType = new Map(validBase.entityIndex.byType);
+        byType.set('IFCRELDEFINESBYTYPE', new Array<number>(MAX_RELATIONSHIPS + 1).fill(34));
+        const overLimitLegacy: IfcDataStore = {
+            ...validBase,
+            selectionRelationshipIndex: undefined,
+            entityIndex: { ...validBase.entityIndex, byType },
+        };
+        const overLimitEmpty = extractMaterialVolumes(overLimitLegacy, 10, new MutablePropertyView(null, 'm'));
+        expect(overLimitEmpty).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(overLimitLegacy, 10)).toEqual(overLimitEmpty);
     });
 });
 

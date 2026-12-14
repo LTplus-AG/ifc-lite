@@ -297,8 +297,6 @@ function hasSourceRelationshipRefusal(store: IfcDataStore): boolean {
     if (index.typeRefusals.size > 0 || index.typeRows > MAX_RELATIONSHIPS || index.typeReferences > MAX_RELATION_REFERENCES) return true;
     return index.retryTypeRows.length > 0 && resolveSourceTypeRelationships(store) === null;
   }
-  const missing = legacyMissingRelationships(store);
-  if (!missing.get('IFCRELDEFINESBYTYPE')?.length && !missing.get('IFCRELDEFINESBYPROPERTIES')?.length) return false;
   return resolveSourceTypeRelationships(store) === null;
 }
 
@@ -311,9 +309,10 @@ function ownerNeedsSourceRelationshipRead(
   if (index) {
     return index.retryTypeRows.length > 0
       || (index.exceptionalSubjects.get(ownerId)?.length ?? 0) > 0
+      || (missingKey === 'IFCRELDEFINESBYPROPERTIES' && index.typeExceptionalReferences.size > 0)
       || (missingKey === 'IFCRELDEFINESBYPROPERTIES' && Boolean(store.relationshipsPending) && (index.typeDefinitions.get(ownerId)?.length ?? 0) > 0);
   }
-  return (legacyMissingRelationships(store).get(missingKey)?.length ?? 0) > 0;
+  return true;
 }
 
 function readSourceRelationTargets(

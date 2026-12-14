@@ -101,12 +101,12 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     try {
       name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     } catch (cause) {
-      throw new Error('the xlsx file names a part in bytes that are not UTF-8', { cause });
+      throw new Error('the xlsx file names an entry in bytes that are not UTF-8', { cause });
     }
     // JSZip may take a Unicode path field (0x7075) for an entry's name, before it decides whether the entry is a
     // directory: the table would read it by another name than exceljs does, so any such field is refused.
     if (unicodePath(bytes, at + 46 + nameLength, u16(bytes, at + 30))) {
-      throw new Error(`the xlsx file names a part "${name.slice(0, 40)}" in a way it does not read`);
+      throw new Error(`the xlsx file names an entry "${name.slice(0, 40)}" in a way it does not read`);
     }
     // exceljs reads no directory (JSZip's test: the DOS directory bit, or a trailing `/`). JSZip also makes a
     // directory of an entry with a Unix directory mode, and then fails to load unless the name ends in `/`.

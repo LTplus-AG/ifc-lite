@@ -68,9 +68,9 @@ IDS Studio also opens two formats that are not IDS:
   refused); the others are not opened. An `.xlsx` that unpacks to more
   than 32 MB, holds more than 1,000 parts, 250,000 cells, 200,000 merged
   cells, 2,000 merged ranges or 8,000,000 characters of cell text, is
-  refused, as is a part name with a `.`, `..` or empty segment or a
-  Unicode path field, a part name that is not UTF-8, a file entry marked
-  as a Unix directory, a row or cell past `XFD1048576`, more than 65,490
+  refused, as is a part name with a `.`, `..` or empty segment, any entry
+  with a Unicode path field or a name that is not UTF-8, a file entry
+  marked as a Unix directory, a row or cell past `XFD1048576`, more than 65,490
   number formats or 65,490 cell formats, 1,000 relationships, an element with more
   than 100 attributes, or more than 400,000 elements read (rows, cells,
   values, strings, formats) and merged cells together. A filled cell costs

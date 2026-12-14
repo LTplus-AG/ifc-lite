@@ -289,6 +289,10 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const unixDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [new Uint8Array(1), { os: 3, attrs: 0x41ed0000 }] });
     await assert.rejects(xlsxTable(unixDir.slice().buffer, 'unix'), /not a zip it can read/);
     await assert.rejects(first(unixDir));
+    // A name that is not UTF-8 (a lone 0xC0, which JSZip in a browser may read as ASCII) is refused.
+    const bad = zipSync({ ...unzipSync(odd), 'xl/q.xml': new Uint8Array(1) });
+    for (let i = 0; i + 8 <= bad.length; i++) if (new TextDecoder().decode(bad.subarray(i, i + 8)) === 'xl/q.xml') bad[i + 3] = 0xc0;
+    await assert.rejects(xlsxTable(bad.slice().buffer, 'bad'), /names an entry in bytes that are not UTF-8/);
     // A BOM before a name is part of it, for JSZip as for the table: that copy of the relationships is not read.
     const bom = zipSync({ ...unzipSync(odd), '\ufeffxl/_rels/workbook.xml.rels': unzipSync(held)['xl/_rels/workbook.xml.rels'] });
     assert.equal((await xlsxTable(bom.slice().buffer, 'bom')).headers[0], await first(bom));
@@ -303,7 +307,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     ];
     for (const renamed of renames) {
       const bytes = zipSync({ ...unzipSync(odd), ...renamed });
-      await assert.rejects(xlsxTable(bytes.slice().buffer, 'renamed'), /names a part .* in a way it does not read/);
+      await assert.rejects(xlsxTable(bytes.slice().buffer, 'renamed'), /names an? (part|entry) .* in a way it does not read/);
     }
     // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.
     const wide = new ExcelJS.Workbook();

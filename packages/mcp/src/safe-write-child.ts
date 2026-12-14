@@ -107,14 +107,19 @@ const CREATE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants
  */
 function writeNew(name, payload, mode, exact) {
   const fd = fs.openSync(name, CREATE_FLAGS, mode);
-  let written = false;
+  // Complete only once the data is written and the descriptor closed; a
+  // failed close (EIO on a network share) removes the file too.
+  let complete = false;
   try {
-    if (exact) fs.fchmodSync(fd, mode);
-    fs.writeFileSync(fd, payload);
-    written = true;
+    try {
+      if (exact) fs.fchmodSync(fd, mode);
+      fs.writeFileSync(fd, payload);
+    } finally {
+      fs.closeSync(fd);
+    }
+    complete = true;
   } finally {
-    fs.closeSync(fd);
-    if (!written) {
+    if (!complete) {
       try { fs.unlinkSync(name); } catch (error) { if (!missing(error)) throw error; }
     }
   }
@@ -183,7 +188,12 @@ function replaceAside(leaf, temp) {
   try {
     fs.renameSync(temp, leaf);
   } catch (error) {
-    fs.renameSync(aside, leaf);
+    try {
+      fs.renameSync(aside, leaf);
+    } catch {
+      // swallow-ok: the swap error below is the cause; name where the original now is.
+      if (error instanceof Error) error.message += ' The previous output could not be restored and is at ' + aside + '.';
+    }
     throw error;
   }
   // The new output is in place; a leftover copy of the old one is not a failure.

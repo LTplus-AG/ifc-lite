@@ -291,7 +291,8 @@ export function liveSetMembers(
     }
     if (touched) {
       const current = base ?? sourceBase ?? readBase();
-      if (!current) continue;
+      // Without base rows the set cannot reuse its untouched members, so refuse rather than rewrite them lossily.
+      if (!current) throw new Error(`Cannot rebuild edited property set "${setName}" on #${entityId}: the view has no getBasePropertiesForEntity`);
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       const present = at >= 0;
       if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;

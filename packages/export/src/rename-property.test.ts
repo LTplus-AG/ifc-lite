@@ -7,7 +7,8 @@ import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
-import { refuseUnwritableMembers } from './step-pset-live-members.js';
+import { refuseUnwritableMembers, type LiveMember } from './step-pset-live-members.js';
+import { editedSourceMemberUnits } from './step-pset-copy-on-write.js';
 
 const fixture = `ISO-10303-21;
 HEADER;
@@ -2462,6 +2463,32 @@ it('exports cleanly when passed a partial MutablePropertyView omitting getProper
   ]));
   expect(renamed.writeView(partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
   expect(writeDelta(renamed.store, partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+});
+
+it('refuses a touched set on a partial view without getBasePropertiesForEntity instead of rewriting untouched members (#13362 code review r12 finding 1)', async () => {
+  const touched = await setup(pSetExtra);
+  touched.view.setPositionalAttribute(9, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
+  touched.view.setProperty(1, 'P', 'Height', 120, PropertyValueType.Real);
+  const noBase = new Proxy(touched.view, {
+    get(target, key) {
+      if (key === 'getBasePropertiesForEntity') return undefined;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  expect(() => touched.writeView(noBase)).toThrow('Cannot rebuild edited property set "P" on #1');
+});
+
+it('keeps one unit slot per live occurrence when a rename is pinned to another source id (#13362 code review r12 finding 2)', () => {
+  const member = (id: number, unit: number): LiveMember => ({
+    id,
+    name: 'Width',
+    record: { expressId: id, type: 'IFCPROPERTYSINGLEVALUE', attributes: ['Width', null, 1, unit] } as unknown as LiveMember['record'],
+  });
+  const view = {
+    getPropertyMutation: () => ({ operation: 'SET', renamedFrom: { psetName: 'P', propName: 'Width', sourceId: 14, unitChanged: false } }),
+  } as unknown as MutablePropertyView;
+  expect(editedSourceMemberUnits(view, 1, 'P', [member(9, 3), member(14, 4)]).get('Width')).toEqual([null, 4]);
 });
 
 it('refuses set-level unwritable entries on deleted-then-recreated sets independently of sourceSetText while skipping member-level entries (#13362 Neon r11 R11-3b)', async () => {

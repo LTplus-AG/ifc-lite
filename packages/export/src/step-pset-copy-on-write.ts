@@ -203,8 +203,8 @@ export function overlayMemberName(
   view: MutablePropertyView, entityId: number, setName: string, { id, name, sourceName }: LiveMember,
 ): string {
   if (!sourceName) return name;
-  const orig = view.getPropertyMutation(entityId, setName, sourceName);
-  const curr = view.getPropertyMutation(entityId, setName, name);
+  const orig = view.getPropertyMutation?.(entityId, setName, sourceName);
+  const curr = view.getPropertyMutation?.(entityId, setName, name);
   const currForeign = curr?.operation === 'DELETE' && !!curr.renameRemoval && !curr.deleteAll && !removedMemberIds(curr)?.includes(id);
   if (renameRemovalHidesMember(orig, id) || currForeign) return sourceName;
   return name;
@@ -346,12 +346,13 @@ export function editedSourceMemberUnits(
     if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (!mutation || (mutation.deleteAll && !mutation.renamedFrom)) continue;
-    if (mutation.renamedFrom?.sourceId !== undefined && mutation.renamedFrom.sourceId !== id) continue;
     if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
+    // A rename pinned to another source id keeps this occurrence's slot as null, so later occurrences stay aligned.
+    const donates = mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id;
+    const unitRef = donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);
     if (list) list.push(unit);

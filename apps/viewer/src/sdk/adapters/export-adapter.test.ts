@@ -2728,6 +2728,7 @@ test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII key
     "#11=IFCWALL('w',#10,'item #5 done',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'#12',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'see #5=_WALL(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'Ref #2=Rev.3 (draft)',$,$,$,$,$,$);",
   ];
   for (const wallLine of passWallLines) {
     const source = SAMPLE_STEP

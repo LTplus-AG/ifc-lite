@@ -47,15 +47,11 @@ const isStepKeywordContCode = (code: number): boolean =>
 /**
  * End offset of a STEP entity type keyword starting at `from` within
  * `[from, end)`: lead `[A-Za-z]` or non-ASCII (`>= 0x80`, matching the Rust
- * `EntityScanner`), optionally prefixed with `!` for a user-defined keyword,
- * followed by `[A-Za-z0-9_]` or non-ASCII (`>= 0x80`). Returns -1 when `from`
- * does not start a valid keyword. Stricter than core on `!`: core's record-head
- * check accepts any `!` lead, so callers deciding record heads must not refuse
- * `!` followed by a digit, `_` or `(`.
+ * `EntityScanner`), followed by `[A-Za-z0-9_]` or non-ASCII. Returns -1 when
+ * `from` does not start a valid keyword. A `!` lead is handled by callers.
  */
 export function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
   let i = from;
-  if (i < end && text.charCodeAt(i) === 0x21 /* ! */) i++;
   if (i >= end || !isKeywordLeadCode(text.charCodeAt(i))) return -1;
   i++;
   while (i < end && isStepKeywordContCode(text.charCodeAt(i))) i++;
@@ -112,7 +108,10 @@ function createCommentCloserFinder(body: string): (search: number) => number {
   };
 }
 
-/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]KEYWORD (` (any case or non-ASCII, as the parser reads keywords) modulo STEP trivia. */
+/**
+ * True when `text[start..end)` contains `#digits = (`, `#digits = KEYWORD (` (any case or non-ASCII) or
+ * `#digits = !token (` (any `!` lead, as core's record-head check accepts) modulo STEP trivia.
+ */
 export function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   if (end - start < 4) return false;
   const body = text.slice(start, end);
@@ -152,9 +151,10 @@ export function hasLiteralRecordBoundary(text: string, start: number, end: numbe
     if (head >= 0 && head < len) {
       if (body.charCodeAt(head) === 0x28 /* ( */) return true;
       if (!failedHead?.has(head)) {
-        const open = isRecordHeadLeadCode(body.charCodeAt(head))
-          ? skipTrivia(scanTypeTokenEnd(body, head + 1, len))
-          : -1;
+        const kwEnd = body.charCodeAt(head) === 0x21 /* ! */
+          ? scanTypeTokenEnd(body, head + 1, len)
+          : scanStepKeywordEnd(body, head, len);
+        const open = kwEnd >= 0 ? skipTrivia(kwEnd) : -1;
         if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
         (failedHead ??= new Set()).add(head);
       }

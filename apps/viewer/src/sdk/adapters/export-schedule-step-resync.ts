@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Resync and bounded-trivia helpers for `export-schedule-step-scan.ts`:
- * recovers declaration boundaries after undoubled apostrophes and scans
+ * Shared trivia-skipping and resync helpers for `export-schedule-step-scan.ts`:
+ * skips STEP trivia with a memoized comment-closer cache, validates u32 express
+ * IDs, recovers declaration boundaries after undoubled apostrophes, and scans
  * remaining express IDs after an early stop.
  */
 

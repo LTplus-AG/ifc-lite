@@ -95,7 +95,10 @@ function maxRawExpressId(text: string, trivia: TriviaSkipper): number {
   return maxId;
 }
 
-/** Reserve all declared ids, including complex instances. Only read owners from complete pre-resync records. */
+/**
+ * Reserve all u32 express ids (including complex instances and raw `#digits<trivia>=` text).
+ * Only read owners from complete, bare-equals-free records prior to resync or quoted DATA hazards.
+ */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
   const trivia = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/'));
   let maxId = maxRawExpressId(text, trivia);
@@ -195,9 +198,11 @@ function isBareRecordHeadAt(text: string, hashPos: number, trivia: TriviaSkipper
 }
 
 /**
- * Walk complete statements, including header text, so only a real declaration can supply an id.
- * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
- * scan early, or `undefined` on normal completion.
+ * Walk complete statements, including header text, so stripping and owner selection see only
+ * parsed declarations (`scheduleSourceIds` also reserves raw `#digits<trivia>=` u32 ids so
+ * unedited appends never collide with core resync). Returns a `StepScanStop` describing where
+ * an unterminated quote or unclosed comment ended the scan early, or `undefined` on normal
+ * completion.
  */
 export function* stepDeclarations(
   text: string,

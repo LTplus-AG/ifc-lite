@@ -59,7 +59,6 @@
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
-   467 apps/viewer/src/components/viewer/lists/ListResultsTable.tsx
    522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx

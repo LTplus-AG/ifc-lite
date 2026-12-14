@@ -3,16 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import { act } from 'react';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { cleanup, click, render, waitFor } from '@/test/render';
+import { buildTriangleGlb } from '@/test/triangle-glb';
+import { useViewerStore } from '@/store';
 import { resetFeaturesForTest } from '@/lib/features';
 import { ViewportWelcomeCard } from '../ViewportWelcomeCard';
 import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 afterEach(() => {
   cleanup();
+  useViewerStore.getState().resetViewerState();
+  useViewerStore.getState().clearAllModels();
   resetFeaturesForTest();
 });
 
@@ -21,7 +26,7 @@ function welcome() {
     <ViewportWelcomeCard webgpu={{ supported: true, checking: false }} recentFiles={[]}
       onOpenClick={() => assert.fail('expected a setup picker')}
       onStartBlank={() => assert.fail('expected a setup picker')}
-      loadFile={async () => assert.fail('review must precede any load')} />
+      loadFile={async () => assert.fail('unexpected recent or sample file open')} />
     <FederationSetupControlsHost />
   </>);
 }
@@ -37,7 +42,7 @@ function button(label: string) {
   return Array.from(document.querySelectorAll('button')).find(el => el.textContent === label);
 }
 
-it('keeps the saved setup available after cancelling or choosing the wrong source files', async () => {
+async function openSetup(files: File[]) {
   const ui = welcome();
   const open = button('Reopen federation setup');
   const setup = ui.querySelector<HTMLInputElement>('input[accept=".json,application/json"]');
@@ -46,8 +51,8 @@ it('keeps the saved setup available after cancelling or choosing the wrong sourc
   setup.onclick = () => { picked = true; };
   click(open);
   assert.ok(picked);
-  const slots = ['Architecture.ifc', 'Services.ifc'].map(name => ({
-    name, fileSize: 3, fingerprintHex: null, visible: true, collapsed: false, anchor: false,
+  const slots = files.map(file => ({
+    name: file.name, fileSize: file.size, fingerprintHex: null, visible: true, collapsed: false, anchor: false,
   }));
   selectFiles(setup, [new File([JSON.stringify({ formatVersion: 1, slots })], 'job.federation.json')]);
   await waitFor(() => !!button('Choose source files'), 'the setup lists expected model files');
@@ -55,6 +60,12 @@ it('keeps the saved setup available after cancelling or choosing the wrong sourc
   const sources = ui.querySelector<HTMLInputElement>('input[type="file"][multiple]');
   const choose = button('Choose source files');
   assert.ok(sources && choose && dialog);
+  return { sources, choose, dialog };
+}
+
+it('keeps the saved setup available after cancelling or choosing the wrong source files', async () => {
+  const files = ['Architecture.ifc', 'Services.ifc'].map(name => new File(['abc'], name));
+  const { sources, choose, dialog } = await openSetup(files);
   assert.match(dialog.textContent ?? '', /Architecture\.ifc.*Services\.ifc/);
   let opens = 0;
   sources.onclick = () => { opens++; };
@@ -67,13 +78,36 @@ it('keeps the saved setup available after cancelling or choosing the wrong sourc
   const retry = button('Choose source files');
   assert.ok(retry);
   click(retry);
-  selectFiles(sources, slots.map(slot => new File(['abc'], slot.name)));
+  selectFiles(sources, files);
   await waitFor(() => button('Restore federation')?.disabled === false, 'same setup can be matched again');
   assert.doesNotMatch(dialog.textContent ?? '', /Missing/);
   const cancel = button('Cancel');
   assert.ok(cancel);
   click(cancel);
   assert.equal(document.querySelector('[role="dialog"]'), null);
+});
+
+it('starts federation loads only after Restore, in saved slot order (#13464)', async t => {
+  const files = ['Architecture.glb', 'Services.glb'].map((name, i) => new File([buildTriangleGlb(i + 1)], name));
+  // Observe the canonical loader even if an early load finishes before review renders.
+  const started: string[] = [];
+  t.after(useViewerStore.subscribe((state, previous) => {
+    if (state.loadingFileName && state.loadingFileName !== previous.loadingFileName) {
+      started.push(state.loadingFileName);
+    }
+  }));
+  const { sources, choose } = await openSetup(files);
+  click(choose);
+  selectFiles(sources, [...files].reverse());
+  await waitFor(() => button('Restore federation')?.disabled === false, 'both sources are ready for review');
+  assert.deepEqual(started, [], 'matching sources must not start a federation load');
+  const restore = button('Restore federation');
+  assert.ok(restore);
+  click(restore);
+  await waitFor(() => !document.querySelector('[role="dialog"]'), 'restore finishes');
+  const expected = files.map(file => file.name);
+  assert.deepEqual(started, expected);
+  assert.deepEqual([...useViewerStore.getState().models.values()].map(model => model.name), expected);
 });
 
 it('hides the setup picker when the host switches federation setup off', () => {

@@ -516,6 +516,10 @@ describe('release PR admission (automation-applied queue label)', () => {
     ['a head commit not signed by GitHub', { commits: { totalCount: 1, nodes: [commit(HEAD, { signature: { isValid: true, wasSignedByGitHub: false } })] } }],
     ['a signed release commit that is not the head', { commits: { totalCount: 1, nodes: [commit('b'.repeat(40))] } }],
     ['a commit with no id', { commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    // Missing ids must fail closed (#13672 review).
+    ['an earlier commit with no id', withEarlier(commit(undefined as unknown as string))],
+    ['no head id and a commit with no id', { headRefOid: undefined as unknown as string, commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    ['an empty head id and an empty commit id', { headRefOid: '', commits: { totalCount: 1, nodes: [commit('')] } }],
     ['more than 50 commits', { commits: { totalCount: 51, nodes: [versionCommit] } }],
     ['no commit count', { commits: { nodes: [versionCommit] } }],
     ['no commits', { commits: { totalCount: 0, nodes: [] } }],
@@ -524,9 +528,11 @@ describe('release PR admission (automation-applied queue label)', () => {
     expect(await labelsOf(client, release(over))).toEqual([]);
   });
 
-  it('finds the head by id, not by its place in the commit list', async () => {
+  it('finds the head by id, not by its place in the commit list (#13672)', async () => {
     const { client } = harness();
-    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, commit('c'.repeat(40))] } }))).toEqual(['queue']);
+    const older = commit('c'.repeat(40));
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, older] } }))).toEqual(['queue']);
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [older, versionCommit] } }))).toEqual(['queue']);
   });
 
   it('matches the release login case-insensitively', async () => {

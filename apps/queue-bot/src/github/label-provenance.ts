@@ -46,16 +46,18 @@ import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 const RELEASE_PR_AUTHOR = 'ifc-lite-release-bot';
 
 const isReleaseAccount = (login: string | undefined): boolean => login?.toLowerCase() === RELEASE_PR_AUTHOR;
+const isId = (oid: unknown): oid is string => typeof oid === 'string' && oid.length > 0;
 
 function isVersionPr(raw: RawPr, base: string): boolean {
   const { nodes, totalCount } = raw.commits;
   return raw.isCrossRepository === false && raw.headRefName === `${TRAIN_HEAD_PREFIX}${base}` && raw.baseRefName === base &&
     isReleaseAccount(raw.author?.login) && totalCount === nodes.length &&
-    // The commits checked must be the PR's: the head is among them (by id, not list position).
+    // The commits checked must be the PR's: the head is among them (by id, not list position). Every id is
+    // a non-empty string (below), so a missing or empty head id matches nothing.
     nodes.some(({ commit }) => commit.oid === raw.headRefOid) &&
     // GitHub resolves the author from its email, which anyone can set; only GitHub's own signature
     // (the release action commits through the API) shows the commit was not made locally.
-    nodes.every(({ commit }) => isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true);
+    nodes.every(({ commit }) => isId(commit.oid) && isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true);
 }
 
 /** REST event pages read per PR, newest first (100 events each). */

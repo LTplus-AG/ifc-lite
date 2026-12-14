@@ -29,14 +29,15 @@ export function configuredFlowGrants(
 ): { readonly digest: string; readonly grants: readonly Capability[] } {
   const digest = graphDigest(doc, inputs, registry);
   const parsed = parseCapabilities(ctx.config.flowGrants?.[digest] ?? []);
-  // A programmatic ServerConfig skips the --flow-grant parser's exactness check.
-  if (!parsed.ok || !parsed.value.every(isExactExternalCapability)) {
+  // A programmatic ServerConfig skips the --flow-grant parser's exactness
+  // check: refuse an external grant that would widen, drop non-external ones.
+  if (!parsed.ok || parsed.value.some((cap) => isExternalCapability(cap) && !isExactExternalCapability(cap))) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INTERNAL_ERROR,
       message: `the host has malformed or non-exact Flow grants for authorization digest ${digest}`,
     });
   }
-  return { digest, grants: parsed.value };
+  return { digest, grants: parsed.value.filter(isExactExternalCapability) };
 }
 
 /** Resolve grants for the exact document and Player inputs, refusing every unapproved external request. */

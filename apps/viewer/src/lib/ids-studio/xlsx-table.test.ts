@@ -11,6 +11,9 @@ import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflat
 import { importStudioFile } from './import';
 import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
 
+/** The smallest part the bound keeps and reads back: an empty relationships list. */
+const REL = new TextEncoder().encode('<Relationships/>');
+
 async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await wb.xlsx.writeBuffer();
   return buf instanceof ArrayBuffer ? buf : new Uint8Array(buf).buffer;
@@ -58,18 +61,15 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
 
   it('drops a part named __proto__, and reports a broken deflate stream as a broken zip', async () => {
     // fflate cannot name a part `__proto__`: write `PROTO_XXX` and rename it in the local header and directory.
-    const named = zipSync({ PROTO_XXX: new Uint8Array(200_000), 'xl/styles.xml': new Uint8Array(1) }, { level: 0 });
+    const named = zipSync({ PROTO_XXX: new Uint8Array(200_000), '_rels/.rels': REL }, { level: 0 });
     const text = new TextDecoder('latin1').decode(named);
     for (let at = text.indexOf('PROTO_XXX'); at >= 0; at = text.indexOf('PROTO_XXX', at + 1)) named.set(new TextEncoder().encode('__proto__'), at);
-    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(named))), ['xl/styles.xml']);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(named))), ['_rels/.rels']);
     const zip = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(4096).fill(65) });
     zip[30 + 'xl/worksheets/sheet1.xml'.length] = 0b111; // the first deflate block: final, of the reserved type
     await assert.rejects(boundedXlsx(zip), /not a zip it can read/);
     // A deflated part of no bytes is an empty part, as JSZip reads it.
-    const empty = zipSync({ 'xl/sharedStrings.xml': new Uint8Array(4096).fill(65) });
-    const cd = new TextDecoder('latin1').decode(empty).lastIndexOf('PK\x01\x02');
-    empty.fill(0, cd + 20, cd + 24);
-    assert.deepEqual(unzipSync(await boundedXlsx(empty)), { 'xl/sharedStrings.xml': new Uint8Array(0) });
+    assert.deepEqual(inflateBounded(Inflate, new Uint8Array(0), 100), new Uint8Array(0));
   });
 
   it('feeds the inflater no slice past the budget', () => {
@@ -85,7 +85,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
   });
 
   it('reads the directory only as the zip lays it out: end record, record bounds, zip64 and encryption', async () => {
-    const zip = (): Uint8Array => zipSync({ 'xl/styles.xml': new Uint8Array(100).fill(65) }, { level: 0 });
+    const zip = (): Uint8Array => zipSync({ '_rels/.rels': REL }, { level: 0 });
     const eocd = (z: Uint8Array): number => new TextDecoder('latin1').decode(z).lastIndexOf('PK\x05\x06');
     const cd = (z: Uint8Array): number => new TextDecoder('latin1').decode(z).lastIndexOf('PK\x01\x02');
     const set16 = (z: Uint8Array, at: number, v: number): void => { z[at] = v & 0xff; z[at + 1] = v >> 8; };
@@ -96,7 +96,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     commented.set([0x50, 0x4b, 5, 6], plain.length);
     commented[plain.length + 20] = 9; // its own comment length, which does not reach the end
     set16(commented, eocd(plain) + 20, 22);
-    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(commented))), ['xl/styles.xml']);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(commented))), ['_rels/.rels']);
     const forged: Array<(z: Uint8Array) => void> = [
       (z) => set16(z, cd(z) + 28, 200), // a name running into the end record
       (z) => z.fill(0xff, eocd(z) + 12, eocd(z) + 16), // a zip64 directory size
@@ -105,7 +105,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       (z) => { z[6] |= 1; }, // encrypted, by the local header
     ];
     // An end record counting fewer records than its directory holds.
-    const two = (): Uint8Array => zipSync({ 'xl/styles.xml': new Uint8Array(1), 'xl/sharedStrings.xml': new Uint8Array(1) });
+    const two = (): Uint8Array => zipSync({ '_rels/.rels': REL, 'xl/_rels/workbook.xml.rels': REL });
     const fewer = two();
     set16(fewer, eocd(fewer) + 10, 1);
     await assert.rejects(boundedXlsx(fewer), /not a zip it can read/);
@@ -116,7 +116,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const shadowed = new Uint8Array(plain2.length + 22);
     shadowed.set(plain2);
     shadowed.set(record, plain2.length);
-    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(shadowed))), ['xl/styles.xml']);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(shadowed))), ['_rels/.rels']);
     // Disk numbers are not read but for all ones, the zip64 mark, which no record read may carry.
     const disk = two();
     for (const field of [4, 6, 8]) set16(disk, eocd(disk) + field, 3);
@@ -208,11 +208,49 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(zipSync(base).slice().buffer, 'two sheets')).headers[0], 'Entity');
   });
 
+  it('bounds the numbers and counts exceljs sizes its arrays by: rows, cells, sheets, formats, strings, relationships', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Requirements');
+    ws.addRow(['Entity', 'Property']);
+    ws.mergeCells('C1:D1');
+    wb.addWorksheet('Other').addRow(['x']);
+    const base = unzipSync(new Uint8Array(await bytesOf(wb)));
+    const text = (b: Uint8Array): string => new TextDecoder().decode(b);
+    const sheet = 'xl/worksheets/sheet1.xml';
+    const edited = (name: string, edit: (xml: string) => string): Uint8Array => {
+      const xml = edit(text(base[name]));
+      assert.notEqual(xml, text(base[name]), name);
+      return zipSync({ ...base, [name]: new TextEncoder().encode(xml) });
+    };
+    // A row or cell number past the grid would make exceljs index an array two billion long.
+    for (const edit of [
+      (x: string) => x.replace('<row r="1"', '<row r="2000000000"'),
+      (x: string) => x.replace('<row r="1"', '<row r="0"'),
+      (x: string) => x.replace('r="A1"', 'r="A2000000000"'),
+      (x: string) => x.replace('r="A1"', 'r="XFE1"'),
+    ]) {
+      await assert.rejects(boundedXlsx(edited(sheet, edit)), /which is not a cell in the sheet/, edit.toString());
+    }
+    // Sheets are numbered again in the order listed, however high their own numbers.
+    const book = edited('xl/workbook.xml', (x) => x.replace('sheetId="1"', 'sheetId="2000000000"').replace('sheetId="2"', 'sheetId="7"'));
+    assert.deepEqual([...text(unzipSync(await boundedXlsx(book))['xl/workbook.xml']).matchAll(/sheetId="(\d+)"/g)].map((m) => m[1]), ['1', '2']);
+    assert.equal((await xlsxTable(book.slice().buffer, 'renumbered')).headers[0], 'Entity');
+    // A prefixed copy of an attribute exceljs reads is not that attribute.
+    const prefixed = unzipSync(await boundedXlsx(edited(sheet, (x) => x.replace('ref="C1:D1"', 'ref="C1:D1" x:ref="A1:XFD1048576" xmlns:x="urn:x"'))));
+    assert.ok(!text(prefixed[sheet]).includes('XFD'), text(prefixed[sheet]));
+    // Styles keep only number formats; formats, strings and relationships are counted.
+    const styles = text(unzipSync(await boundedXlsx(zipSync(base)))['xl/styles.xml']);
+    assert.ok(!/<fonts|<fills|<borders|fontId/.test(styles) && styles.includes('<cellXfs>'), styles);
+    await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs count="64001">${'<xf/>'.repeat(64_001)}`))), /more than 64,000 <xf> elements/);
+    await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(2_000_001)}<si>`))), /more than 2,000,000 <si> elements/);
+    await assert.rejects(boundedXlsx(edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `${'<Relationship/>'.repeat(1001)}</Relationships>`))), /more than 1,000 <Relationship> elements/);
+  });
+
   it('reads a zip with bytes after its end record, or zip64 records before it', async () => {
-    const zip = zipSync({ 'xl/styles.xml': new Uint8Array(3) });
+    const zip = zipSync({ '_rels/.rels': REL });
     const padded = new Uint8Array(zip.length + 5);
     padded.set(zip);
-    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(padded))), ['xl/styles.xml']);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(padded))), ['_rels/.rels']);
     // 76 bytes of zip64 end record and locator between the directory and the end record.
     const end = new TextDecoder('latin1').decode(zip).lastIndexOf('PK\x05\x06');
     const zip64 = new Uint8Array(zip.length + 76);
@@ -222,12 +260,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64.set([end & 0xff, (end >> 8) & 0xff, (end >> 16) & 0xff, end >>> 24], end + 64); // the locator points at the record
     zip64[end + 72] = 1; // of one disk
     zip64.set(zip.subarray(end), end + 76);
-    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['_rels/.rels']);
     // A locator's disk fields are read as JSZip reads them: any start disk, at most one disk.
     for (const [at, byte] of [[end + 60, 1], [end + 72, 0]]) {
       const loose = zip64.slice();
       loose[at] = byte;
-      assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(loose))), ['xl/styles.xml']);
+      assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(loose))), ['_rels/.rels']);
     }
     // Any other gap is not a directory the record names: no record, no locator, or a locator pointing elsewhere.
     for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end + 72, end + 73, 2], [end, end + 76, 0]]) {
@@ -273,7 +311,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       worksheets = [{ eachRow: (_: unknown, cb: (r: typeof row) => void) => cb(row) }];
     }
     const fake = { default: { Workbook } };
-    const zip = zipSync({ 'xl/styles.xml': new Uint8Array(1) });
+    const zip = zipSync({ '_rels/.rels': REL });
     await assert.rejects(xlsxTable(zip.slice().buffer, 'rich', Promise.resolve(fake) as never), /more than 8,000,000 characters of text \(row 1\)/);
     assert.equal(read, 41);
   });

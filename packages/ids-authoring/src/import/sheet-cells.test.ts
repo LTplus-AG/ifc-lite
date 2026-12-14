@@ -84,7 +84,9 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
   });
 
   it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {
-    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd', 'https://example.org/a[1]', 'urn:', 'https://a[b]@example.org/x', 'https://a[b]@[::1]/', 'https://[::1]@example.org/', 'http:[::1]/a', 'http:/[::1]/a', 'http:\\\\[::1]\\a', 'http://a@b@[::1]/'];
+    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd', 'https://example.org/a[1]', 'urn:', 'https://a[b]@example.org/x', 'https://a[b]@[::1]/', 'https://[::1]@example.org/', 'http:[::1]/a', 'http:/[::1]/a', 'http:\\\\[::1]\\a', 'http://a@b@[::1]/',
+      // An empty port, a second `@` in any authority, a bracketed host outside the authority (libxml2 refuses each).
+      'http://[::1]:', 'http://[::1]:/p', 'http://[::1]:?a=1', 'http://[::1]:#f', 'http://example.org:', 'http://example.org:/p', 'http://a@b@example.org/', 'https://example.org/?u=http://[::1]/', 'urn:x:y?u=http://[::1]/'];
     // Brackets around an IPv6 host are fine.
     const good = ['https://example.org/a%20b#c', 'urn:isbn:0451450523', 'https://[::1]:8080/p?q=1#f', 'https://u@[::1]/p', 'https://[::1]', 'https://[::1]?q=1', 'https://[::1]#f', 'HTTPS://[::1]/', 'https://[::1]:8080'];
     const out = imported({

@@ -21,6 +21,7 @@ import type { GateContext } from '../gate/context.js';
 import type { FacetDraft } from '../ops/types.js';
 import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
 import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { isUri } from './uri.js';
 import { booleanValues, inferValue } from './value-infer.js';
 import { detectSheetColumns, isNoName, isNoValue, isPlaceholder, lookup, markOf, optionalityOf, type MarkReading, type SheetField, type SheetTable } from './sheet-columns.js';
 
@@ -104,24 +105,6 @@ const valuesOf = (cell: Row['cell']): string[] => cell('value').split(/[;\n]/).m
 interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
 
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
-
-/** Schemes a URI may use: none runs code or reads a local file. */
-const URI_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'urn:']);
-
-/**
- * Whether `text` is an absolute URI a sheet may give: it parses, uses a safe scheme, and holds no whitespace or
- * control character, stray `%`, second `#` or bracket outside an IPv6 host (xs:anyURI refuses the last three), and a
- * `urn:` names something. Stricter than the gate, for imports.
- */
-function isUri(text: string): boolean {
-  if (/[\s\p{Cc}]/u.test(text) || /%(?![0-9A-Fa-f]{2})/.test(text) || text.indexOf('#') !== text.lastIndexOf('#')) return false;
-  try {
-    const u = new URL(text);
-    return URI_SCHEMES.has(u.protocol) && !/[[\]]/.test(text.replace(/^[a-z][\w+.-]*:\/\/(?:[^/?#@[\]]*@)?\[[^\]/?#@]*\](?::\d*)?(?=[/?#]|$)/i, '')) && !(u.protocol === 'urn:' && !u.pathname);
-  } catch {
-    return false;
-  }
-}
 
 /** A row's stated cardinality, by word or mark; undefined for a blank or placeholder cell. */
 function statedOptionality(r: Row, marks: MarkReading, ref: string, notes: ImportNote[]): RequirementOptionality | undefined {

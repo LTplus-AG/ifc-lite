@@ -137,10 +137,24 @@ describe('priority / retry / decide', () => {
     expect(replies(actions)[0]).toMatch(/d-0001.*hold \(not today\)/);
   });
 
-  it('a late answer is logged and ignored', () => {
-    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold')] }));
-    expect(after.decisions[0].answer).toBeNull();
-    expect(replies(actions)[0]).toMatch(/late answer/);
+  it('a late answer is logged and ignored: posted after the deadline, or after the default settled', () => {
+    const after = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { createdAt: T0 })] }));
+    expect(after.memory.decisions[0].answer).toBe('admit');
+    expect(replies(after.actions)[0]).toMatch(/late answer/);
+    const settled = step(world({ prs: [pr(1)], memory: after.memory, commands: [cmd('/queue decide d-0001 hold', { createdAt: T0 - 5_000 })] }));
+    expect(settled.memory.decisions[0].answer).toBe('admit');
+    expect(replies(settled.actions)[0]).toMatch(/late answer/);
+  });
+
+  // #13704 review: an unread control comment may be `/queue decide d-0001 hold`; the `admit` default must not overtake it.
+  it('the admit default waits while a control comment is unread, and an in-time answer read later still counts', () => {
+    const unread = step(world({ prs: [pr(1)], controlIncomplete: true, memory: pending(T0 - 1) }));
+    expect(unread.memory.decisions[0].answer).toBeNull();
+    expect(unread.memory.entries['1'].admitted).toBe(false);
+    const read = step(world({ prs: [pr(1)], memory: unread.memory, commands: [cmd('/queue decide d-0001 hold', { target: 'control' })] }));
+    expect(read.memory.decisions[0].answer).toBe('hold');
+    expect(read.memory.entries['1'].admitted).toBe(false);
+    expect(of(read.actions, 'buildBatch')).toEqual([]);
   });
 
   it('a verdict the hook does not take is refused', () => {

@@ -41,7 +41,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **Readiness.** A PR stays in WAITING until it is ready (including targeting `policy.base`). Non-base PRs are excluded from admission and active batches, and `merge.ts` re-checks the target branch right before merging. Each change of reason posts a new `Queue` check. An unchanged check is not posted again.
 - **Workflow changes.** ifc-lite is public, so GitHub cannot block pushes to workflow files. A PR whose changed files include `.github/workflows/**` is held with the check title `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)` until a maintainer confirms. See [Workflow-change hold](#workflow-change-hold).
 - **Admission.** A PR that becomes ready triggers the `admit` decision request. A PR labelled `risk:high` triggers `admit_high_risk` instead, which has no deadline and defaults to `hold`.
-  The deadline default applies on timeout. If the kill switch reads `on` or `unknown`, the default applies at once and no request is made.
+  The deadline default applies on timeout, but not while a comment that may answer it came back unread (on the control issue, or on a PR of the batch that asked). If the kill switch reads `on` or `unknown`, the default applies at once and no request is made.
 - **Ordering.** The order is hotfix (the `queue:hotfix` label), then release train (head branch `changeset-release/*`), then high (`/queue priority`), then normal.
   Within one rank, PRs go first in, first out by the time they became ready, and the lower PR number breaks a tie.
 - **Batches.** Each batch holds up to `batching.max_size` PRs, one squash commit each (see [Batching](#batching-c-8)). Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
@@ -307,7 +307,7 @@ link), so `paginate()` keeps its current next links.
 | `/queue hold [reason]` · `/queue release` | PR | write | `label` action adds / removes `queue:hold`, also applied to this tick's PR copy |
 | `/queue priority hotfix\|high\|normal` | PR | write | `DoMemory.priorities` |
 | `/queue retry` | PR | write | Clears `ejectedHead` so an ejected head is rebuilt; a marked retry counts against `max_attempts_per_finding` per head |
-| `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
+| `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; an answer posted after the deadline, or after the default applied, is ignored with a reply |
 | `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
 | `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
 | `/queue approve-workflows` | PR | maintainer, unmarked | Approves the current head and later heads whose workflow files the reader verifies are unchanged |

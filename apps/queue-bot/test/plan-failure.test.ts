@@ -241,6 +241,17 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
   });
 
+  // #13704 review: the default must not overtake a `/queue decide` that GitHub returned unread.
+  it.each([
+    ['the control issue', { controlIncomplete: true }],
+    ['the batch PR', { prs: [pr(1, { readIncomplete: true })] }],
+    ['the batch PR, missing from a partial PR list', { prs: [], prsIncomplete: true }],
+  ])('deadline passed while a comment on %s is unread: the default waits', (_, over) => {
+    const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: asked(), now: T0 + 300_000, ...over }));
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.decisions[0]).toMatchObject({ id: 'd-0001', answer: null });
+  });
+
   it('answered flake: the failed jobs are rerun once', () => {
     const m = asked();
     m.decisions[0].answer = 'flake';
@@ -300,6 +311,10 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     const rejected = tick(world({ policy: size3Halves, prs: [p1, p2, p3, p4], runs: [red(unknownJob)], memory: r.memory, commands: [decide(4, 'flake', 501)], now: T0 + 20_000 }));
     expect(rejected.actions).toContainEqual(expect.objectContaining({ kind: 'comment', target: 4, body: expect.stringContaining('not about this PR') }));
     expect(rejected.memory.decisions[0].answer).toBeNull();
+
+    // #13704 review: past the deadline with member #2 read in part, the default waits for its unread comment.
+    const unread = tick(world({ policy: size3Halves, prs: [p1, pr(2, { readIncomplete: true }), p3], runs: [red(unknownJob)], memory: r.memory, now: T0 + 300_000 }));
+    expect(unread.memory.decisions[0]).toMatchObject({ id: 'd-0001', answer: null });
 
     // Batch member #2 can answer `flake` -> rerun, and cleanup drops the settled batch decision.
     const rerunTick = tick(world({ policy: size3Halves, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: rejected.memory, commands: [decide(2, 'flake', 502)], now: T0 + 30_000 }));

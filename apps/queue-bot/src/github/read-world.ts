@@ -190,7 +190,7 @@ async function readPolicy(client: GitHubClient, api: string, sha: string): Promi
 interface QueriedPrs {
   prs: RawPr[];
   incomplete: boolean; // a PR node came back null
-  controlIncomplete: boolean; // a control-issue comment came back null; a target with one gives no commands, so none overtakes it
+  controlIncomplete: boolean; // a control comment came back null. A target with one gives no commands (none may overtake it) while the null is in its last 50 comments (a PR: 30); none is lost, as only applied ones are marked seen
   /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
   comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
 }

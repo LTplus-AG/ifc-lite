@@ -115,7 +115,8 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {
         return `\`${c.verdict}\` is not a valid answer to \`${d.hook}\`; use one of ${HOOK_VERDICTS[d.hook].join(', ')}.`;
       }
-      if (d.answer !== null || (d.deadline !== null && world.now >= d.deadline)) {
+      // Posted before the deadline and still open: in time, though read late (the default waits for unread comments).
+      if (d.answer !== null || (d.deadline !== null && cmd.createdAt >= d.deadline)) {
         return `Decision \`${d.id}\` is already settled; this late answer was logged and ignored.`;
       }
       d.answer = c.verdict;

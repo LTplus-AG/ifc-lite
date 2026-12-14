@@ -375,8 +375,8 @@ export function openUnknownDecision(
 export function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
   const d = ctx.mem.decisions.find((x) => x.id === id);
   if (!d) return ctx.policy.hooks.classifyUnknown.default;
-  if (d.answer !== null) return d.answer;
-  if (d.deadline !== null && ctx.world.now >= d.deadline) return d.default;
+  const settled = d.answer ?? ctx.dueDefault(d);
+  if (settled !== null) return settled;
   // The kill switch went on while waiting: nobody will answer.
   if (!ctx.grokAvailable) return d.default;
   return null;

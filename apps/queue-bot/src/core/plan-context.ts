@@ -5,7 +5,7 @@
 /** Shared per-tick state for the `plan` passes. */
 
 import type { QueuePolicy } from './policy.js';
-import type { Action, DoMemory, GrokEvent, MutatingAction, PrState, World } from './world.js';
+import type { Action, DecisionMemory, DoMemory, GrokEvent, MutatingAction, PrState, Verdict, World } from './world.js';
 
 export class PlanContext {
   readonly actions: Action[] = [];
@@ -64,6 +64,21 @@ export class PlanContext {
     if (this.cancelledRuns.has(key)) return;
     this.cancelledRuns.add(key);
     this.mutate({ kind: 'cancelRuns', batchId, ref, sha });
+  }
+
+  /**
+   * The default of a decision past its deadline, recorded as its answer so a comment read later is late; null while it
+   * is open. It does not settle while a comment that may answer it is unread: on the control issue or a PR of the batch
+   * that asked (admission never runs for a PR read in part), since the default must not overtake an unread `/queue decide` (#13704 review).
+   */
+  dueDefault(d: DecisionMemory): Verdict | null {
+    if (d.deadline === null || this.world.now < d.deadline) return null;
+    const asking = this.mem.batches.filter((b) => Object.values(b.failures ?? {}).some((f) => f.decisionId === d.id));
+    const prs = asking.flatMap((b) => b.entries.filter((e) => !e.merged).map((e) => e.pr));
+    const unread = (n: number) => { const p = this.prs.get(n); return p ? p.readIncomplete === true : this.world.prsIncomplete === true; };
+    if (this.world.controlIncomplete || prs.some(unread)) return null;
+    d.answer = d.default;
+    return d.default;
   }
 
   /** Relays a Grok event if the kill switch allows it and the policy subscribes to its kind. */

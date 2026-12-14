@@ -220,8 +220,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       writeTri(iCur, topOutBase + i, topOutBase + j, topInBase + i, flip); iCur = iCur + 3u;
       writeTri(iCur, topOutBase + j, topInBase + j, topInBase + i, flip);  iCur = iCur + 3u;
     }
-    emitSideRing(&pts, n, depth, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
-    emitSideRing(&innerPts, nInner, depth, m, flip, entityId, smoothRadial, true, &vCur, &iCur);
+    emitSideRing(&pts, n, botOutBase, topOutBase, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
+    emitSideRing(&innerPts, nInner, botInBase, topInBase, m, flip, entityId, smoothRadial, true, &vCur, &iCur);
   } else {
     let botBase = vCur;
     for (var i: u32 = 0u; i < n; i = i + 1u) { writeVertex(vCur, transformPos(m, vec3<f32>(pts[i].x, pts[i].y, 0.0)), nBot, entityId); vCur = vCur + 1u; }
@@ -240,7 +240,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       if (triCnt + 2u != n) { capOk = false; fallbackFlags[idx] = 1u; iCur = iStart; }
     }
     if (capOk) {
-      emitSideRing(&pts, n, depth, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
+      emitSideRing(&pts, n, botBase, topBase, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
     }
   }
 

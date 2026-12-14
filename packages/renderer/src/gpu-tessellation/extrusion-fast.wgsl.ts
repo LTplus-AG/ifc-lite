@@ -10,7 +10,8 @@
  */
 
 import { GPU_TESS_WORKGROUP, PARAMETRIC_EXTRUSION_STRIDE_WORDS } from './types.js';
-import { wgslCommonPrelude, wgslExtrusionTriangleCheck } from './wgsl-common.js';
+import { wgslCommonPrelude } from './wgsl-common.js';
+import { wgslExtrusionVertices } from './wgsl-extrusion-vertices.js';
 
 export const extrusionFastWgsl = /* wgsl */ `
 ${wgslCommonPrelude}
@@ -25,18 +26,14 @@ struct DispatchUniform { count: u32, wx: u32, baseIdx: u32, _p1: u32, }
 
 const STRIDE: u32 = ${PARAMETRIC_EXTRUSION_STRIDE_WORDS}u;
 
-${wgslExtrusionTriangleCheck}
+${wgslExtrusionVertices}
 
 fn emitQuadSide(
-  p0: vec2<f32>, p1: vec2<f32>, n0: vec3<f32>, n1: vec3<f32>,
-  depth: f32, m: Affine3x4, flip: bool, entityId: u32,
-  vCur: ptr<function, u32>, iCur: ptr<function, u32>,
+  bot: u32, top: u32, a: u32, b: u32, n0: vec3<f32>, n1: vec3<f32>,
+  flip: bool, entityId: u32, vCur: ptr<function, u32>, iCur: ptr<function, u32>,
 ) {
   let vb = *vCur;
-  writeVertex(vb + 0u, transformPos(m, vec3<f32>(p0.x, p0.y, 0.0)), n0, entityId);
-  writeVertex(vb + 1u, transformPos(m, vec3<f32>(p1.x, p1.y, 0.0)), n1, entityId);
-  writeVertex(vb + 2u, transformPos(m, vec3<f32>(p1.x, p1.y, depth)), n1, entityId);
-  writeVertex(vb + 3u, transformPos(m, vec3<f32>(p0.x, p0.y, depth)), n0, entityId);
+  writeExtrusionSideFromCaps(vb, bot, top, a, b, n0, n1, entityId);
   *vCur = vb + 4u;
   let ib = *iCur;
   writeTri(ib + 0u, vb + 0u, vb + 1u, vb + 2u, flip);
@@ -92,10 +89,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     let n1 = transformNorm(m, vec3<f32>(e1.y / l1, -e1.x / l1, 0.0));
     let n2 = transformNorm(m, vec3<f32>(e2.y / l2, -e2.x / l2, 0.0));
     let n3 = transformNorm(m, vec3<f32>(e3.y / l3, -e3.x / l3, 0.0));
-    emitQuadSide(c0, c1, n0, n0, depth, m, flip, entityId, &vCur, &iCur);
-    emitQuadSide(c1, c2, n1, n1, depth, m, flip, entityId, &vCur, &iCur);
-    emitQuadSide(c2, c3, n2, n2, depth, m, flip, entityId, &vCur, &iCur);
-    emitQuadSide(c3, c0, n3, n3, depth, m, flip, entityId, &vCur, &iCur);
+    emitQuadSide(botB, topB, 0u, 1u, n0, n0, flip, entityId, &vCur, &iCur);
+    emitQuadSide(botB, topB, 1u, 2u, n1, n1, flip, entityId, &vCur, &iCur);
+    emitQuadSide(botB, topB, 2u, 3u, n2, n2, flip, entityId, &vCur, &iCur);
+    emitQuadSide(botB, topB, 3u, 0u, n3, n3, flip, entityId, &vCur, &iCur);
   } else if (kind == 3u || kind == 5u) {
     let isEllipse = (kind == 5u);
     let rx = p0; let ry = select(p0, p1, isEllipse);
@@ -127,7 +124,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
         let e = q1 - q0; let el = max(length(e), 1e-12);
         n0 = transformNorm(m, vec3<f32>(e.y / el, -e.x / el, 0.0)); n1 = n0;
       }
-      emitQuadSide(q0, q1, n0, n1, depth, m, flip, entityId, &vCur, &iCur);
+      emitQuadSide(botB, topB, i, j, n0, n1, flip, entityId, &vCur, &iCur);
     }
     }
   } else if (kind == 4u) {
@@ -156,8 +153,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       let j = select(i + 1u, 0u, i + 1u == n);
       let a0 = TAU * f32(i) / f32(n); let a1 = TAU * f32(j) / f32(n);
       let c0 = cos(a0); let s0 = sin(a0); let c1 = cos(a1); let s1 = sin(a1);
-      emitQuadSide(vec2<f32>(rOut * c0, rOut * s0), vec2<f32>(rOut * c1, rOut * s1), transformNorm(m, vec3<f32>(c0, s0, 0.0)), transformNorm(m, vec3<f32>(c1, s1, 0.0)), depth, m, flip, entityId, &vCur, &iCur);
-      emitQuadSide(vec2<f32>(rIn * c0, rIn * s0), vec2<f32>(rIn * c1, rIn * s1), transformNorm(m, vec3<f32>(-c0, -s0, 0.0)), transformNorm(m, vec3<f32>(-c1, -s1, 0.0)), depth, m, !flip, entityId, &vCur, &iCur);
+      emitQuadSide(botOutB, topOutB, i, j, transformNorm(m, vec3<f32>(c0, s0, 0.0)), transformNorm(m, vec3<f32>(c1, s1, 0.0)), flip, entityId, &vCur, &iCur);
+      emitQuadSide(botInB, topInB, i, j, transformNorm(m, vec3<f32>(-c0, -s0, 0.0)), transformNorm(m, vec3<f32>(-c1, -s1, 0.0)), !flip, entityId, &vCur, &iCur);
     }
     }
   } else {

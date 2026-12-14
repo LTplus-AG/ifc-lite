@@ -7,6 +7,7 @@
  * 28-byte vertex writer, and streaming a convex fan and bounded 2D ear clipping.
  */
 
+import { wgslExtrusionVertices } from './wgsl-extrusion-vertices.js';
 import { GPU_VERTEX_WORDS } from './types.js';
 
 export const wgslCommonPrelude = /* wgsl */ `
@@ -80,33 +81,6 @@ fn pointStrictlyInTri2d(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, 
 }
 `;
 
-export const wgslExtrusionTriangleCheck = /* wgsl */ `
-fn readExtrusionVertex(v: u32, lane: u32) -> vec3<f32> {
-  let o = v * VERTEX_WORDS + lane;
-  return vec3<f32>(bitcast<f32>(outVerts[o]), bitcast<f32>(outVerts[o + 1u]), bitcast<f32>(outVerts[o + 2u]));
-}
-
-fn extrusionTriangleFacesForward(a: u32, b: u32, c: u32, flip: bool) -> bool {
-  let p = readExtrusionVertex(a, 0u);
-  let ab = readExtrusionVertex(b, 0u) - p;
-  let ac = readExtrusionVertex(c, 0u) - p;
-  let alignedArea = dot(cross(ab, ac), readExtrusionVertex(a, 3u)) * select(1.0, -1.0, flip);
-  // Check the positions actually stored in the vertex buffer. Large world
-  // coordinates can collapse or invert a triangle that was valid in 2D.
-  return alignedArea > 0.0 && alignedArea < 3.402823e38;
-}
-
-
-fn extrusionTrianglesFaceForward(first: u32, end: u32) -> bool {
-  for (var i = first; i + 2u < end; i += 3u) {
-    if (!extrusionTriangleFacesForward(outIndices[i], outIndices[i + 1u], outIndices[i + 2u], false)) {
-      return false;
-    }
-  }
-  return true;
-}
-`;
-
 /**
  * Streaming ear-clipper for extrusions: emits bottom & top cap triangles directly
  * into `outIndices` with ZERO `capTris` local-memory buffer.
@@ -118,7 +92,7 @@ export function buildWgslExtrudeCapEarClip(maxPoly: number, storagePts = false):
   const ptsParam = storagePts ? `ptBase: u32,` : `pts: ptr<function, array<vec2<f32>, ${maxPoly}>>,`;
   const readPt = (idxExpr: string) => storagePts ? `contourPts[ptBase + ${idxExpr}]` : `(*pts)[${idxExpr}]`;
   return /* wgsl */ `
-${wgslExtrusionTriangleCheck}
+${wgslExtrusionVertices}
 
 fn emitCapPair(i: u32, bot: u32, top: u32, a: u32, b: u32, c: u32, flip: bool) -> bool {
   if (!extrusionTriangleFacesForward(bot + a, bot + c, bot + b, flip)

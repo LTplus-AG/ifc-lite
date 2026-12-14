@@ -70,7 +70,7 @@ export function withAttributeEdits(
   let changed = false;
   const mc = state.MapConversion;
   if (mc?.expressId !== undefined && mc.type !== 'ePSet_MapConversion') {
-    const fields: Record<string, unknown> = { ...mc };
+    const fields: typeof mc & Record<string, unknown> = { ...mc };
     for (const { name, value } of view.getAttributeMutationsForEntity(mc.expressId)) {
       if (!MC_FIELDS.includes(name as (typeof MC_FIELDS)[number]) || exporterKey(name) in (written?.mapConversion ?? {})) continue;
       if (!interpretsMcEdit(name, value, mc.type === 'IfcMapConversionScaled')) continue;
@@ -78,19 +78,19 @@ export function withAttributeEdits(
       if (n === null) delete fields[name]; else fields[name] = n;
       changed = true;
     }
-    next.MapConversion = compact(fields) as unknown as typeof mc;
+    next.MapConversion = compact(fields);
     next.rotationDegrees = rotationOf(next.MapConversion);
   }
   const crs = state.ProjectedCRS;
   if (crs?.expressId !== undefined && crs.type !== 'ePSet_ProjectedCRS') {
-    const fields: Record<string, unknown> = { ...crs };
+    const fields: typeof crs & Record<string, unknown> = { ...crs };
     for (const { name, value } of view.getAttributeMutationsForEntity(crs.expressId)) {
       if (!interpretsCrsEdit(name, value) || exporterKey(name) in (written?.projectedCRS ?? {})) continue;
       const t = textOf(value);
       if (t === null) delete fields[name]; else fields[name] = t;
       changed = true;
     }
-    next.ProjectedCRS = compact(fields) as unknown as typeof crs;
+    next.ProjectedCRS = compact(fields);
   }
   return changed ? next : state;
 }

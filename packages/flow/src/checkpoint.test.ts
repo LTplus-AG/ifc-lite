@@ -686,6 +686,52 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     }
   });
 
+  it('reports a committed write as written even if lock release fails (#13605)', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, rmdir: async (path: Parameters<typeof actual.rmdir>[0]) => {
+        if (String(path).endsWith('.lock')) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        return actual.rmdir(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('keeps the write error when temp cleanup also fails (#13605)', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      const fail = (code: string) => Object.assign(new Error(`simulated ${code}`), { code });
+      return {
+        ...actual,
+        rename: async (from: Parameters<typeof actual.rename>[0], to: Parameters<typeof actual.rename>[1]) => {
+          if (String(from).endsWith('.tmp')) throw fail('ENOSPC');
+          return actual.rename(from, to);
+        },
+        unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+          if (String(path).endsWith('.tmp')) throw fail('EIO');
+          return actual.unlink(path);
+        },
+      };
+    });
+    const f = await linkFixture();
+    try {
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'ENOSPC' });
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
   it('refuses a link planted at the exact temporary name (exclusive create)', async () => {
     // Pin the random suffix so the planted link sits at the name write() uses.
     vi.resetModules();

@@ -50,6 +50,7 @@ export class FileCheckpointStore implements CheckpointStore {
     const lock = `${this.path}.lock`;
     const owner = await this.acquire(lock);
     if (!owner) return false;
+    let committed = false;
     try {
       const current = await this.load().catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -72,16 +73,18 @@ export class FileCheckpointStore implements CheckpointStore {
         await rename(temp, this.path);
         // Committed: a cleanup failure must not report this write as failed.
         created = false;
+        committed = true;
         return true;
       } finally {
         if (created) {
-          await unlink(temp).catch((error: unknown) => {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          });
+          // swallow-ok: this runs only while the write's own error propagates; keep that cause.
+          await unlink(temp).catch(() => undefined);
         }
       }
     } finally {
-      await this.release(lock, owner);
+      const released = this.release(lock, owner);
+      // swallow-ok: the new revision is on disk; a stale lock is reclaimed by the next writer.
+      await (committed ? released.catch(() => undefined) : released);
     }
   }
 

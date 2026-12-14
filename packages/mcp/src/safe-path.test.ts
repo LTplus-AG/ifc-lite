@@ -12,6 +12,7 @@ import { resolveSafePath } from './safe-path.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from './context.js';
 import { fullScope } from './auth/scope.js';
 import { writeTransformOutput } from './tools/transform-schema.js';
+import { SafeCheckpointStore } from './safe-write.js';
 import { ToolExecutionError } from './errors.js';
 
 interface Stub {
@@ -247,6 +248,13 @@ describe('resolveSafePath', () => {
       await writeTransformOutput(ctx, [], await resolveSafePath(named, ctx, 'write'), bytes('ok'));
       expect(await readFile(named, 'utf-8')).toBe('ok');
     });
+
+    it.skipIf(process.platform === 'win32')('refuses a FIFO checkpoint without blocking (#13605)', async () => {
+      const fifo = join(scratch, 'review.json');
+      execFileSync('mkfifo', [fifo]);
+      const store = new SafeCheckpointStore(await resolveSafePath(fifo, toolCtx(scratch), 'read'), toolCtx(scratch));
+      await expect(store.load()).rejects.toThrow(/not a regular file/);
+    }, 10_000);
 
     it.skipIf(process.platform === 'win32')('refuses to replace a FIFO with a regular file (#13605)', async () => {
       const fifo = join(scratch, 'pipe.ifc');

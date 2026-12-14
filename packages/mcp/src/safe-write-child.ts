@@ -211,6 +211,10 @@ async function checkpoint(config) {
   if (current && current.isSymbolicLink()) {
     failure('SAFE_PATH_CHANGED', 'The checkpoint destination became a symbolic link.');
   }
+  // A FIFO or device would block the read forever.
+  if (current && !current.isFile()) {
+    failure('SAFE_PATH_CHANGED', 'The checkpoint destination is not a regular file.');
+  }
   const imported = await import(config.checkpointModule);
   const store = new imported.FileCheckpointStore(config.leaf);
   if (config.checkpointMethod === 'load') return store.load();

@@ -11,6 +11,8 @@
  * replaces INTENDED with its own changes.
  */
 
+import type { LcaDataset, matchMaterials } from '../src/index.js';
+
 const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
 const MODIFIERS = [
   'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar', 'blocks mortar bed', 'brick render', 'blocks adhesive', 'brick plaster', 'brick wall', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade', 'masonrywork', 'MDF board', 'MDFplatte', 'MDF ohne Holz', 'Holzfenster',
@@ -19,6 +21,12 @@ const MODIFIERS = [
 ];
 
 export const SWEEP_NAMES = [...new Set(STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])))];
+
+/** What `match` (this branch's `matchMaterials`, or a ref's in the baseline script) assigns each name. */
+export async function assignedAll(match: typeof matchMaterials, dataset: LcaDataset, names: readonly string[]): Promise<Map<string, string | null>> {
+  const { assignments } = await match(names.map((materialName, elementId) => ({ elementId, materialName, quantities: { kg: 1 } })), dataset);
+  return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
+}
 
 /**
  * Names whose match the fix changes on purpose, and the code they get now

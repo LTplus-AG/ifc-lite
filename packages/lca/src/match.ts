@@ -117,7 +117,7 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
 }
 
 /** A key with no KBOB term names a material KBOB lacks: whatever the other words match, it is no fit (`White granite masonry`). */
-const namesNoEntry = (name: string): boolean => expandSynonyms(cleanMaterialName(name)).concepts.some((c) => c.terms.length === 0);
+const namesNoEntry = (cleaned: string): boolean => expandSynonyms(cleaned).concepts.some((c) => c.terms.length === 0);
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
@@ -322,9 +322,10 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
+    const cleaned = cleanMaterialName(m.materialName);
     if (
-      top && !unclear && best.score >= minScore && !namesNoEntry(m.materialName) &&
-      !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
+      top && !unclear && best.score >= minScore && !namesNoEntry(cleaned) &&
+      !conflicts(top, valueGroups(cleaned)) &&
       !lacksAffirmed(top, nameAffirms(m.materialName))
     ) {
       assignments.set(m.materialName, { code: best.code });

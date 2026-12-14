@@ -12,14 +12,10 @@ import { describe, expect, it } from 'vitest';
 import { matchMaterials, parseDataset } from '../src/index.js';
 import { nameNegations } from '../src/normalize.js';
 import { readJson } from './helpers.js';
-import { INTENDED, SWEEP_NAMES } from './sample-names.sweep.js';
+import { assignedAll, INTENDED, SWEEP_NAMES } from './sample-names.sweep.js';
 
 const dataset = parseDataset(readJson('./fixtures/synthetic-matcher.json'));
-const assignedAll = async (names: readonly string[]) => {
-  const { assignments } = await matchMaterials(names.map((materialName, elementId) => ({ elementId, materialName, quantities: { kg: 1 } })), dataset);
-  return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
-};
-const assigned = async (name: string) => (await assignedAll([name])).get(name);
+const assigned = async (name: string) => (await assignedAll(matchMaterials, dataset, [name])).get(name);
 
 describe('sample material names (#13669)', () => {
   it('reads sand-lime masonry as Kalksandstein, not Sand', async () => {
@@ -49,7 +45,7 @@ describe('sample material names (#13669)', () => {
 
   it('matches every stem x modifier name as main did, except the intended changes', async () => {
     const main = readJson('./fixtures/sample-names-main.json') as Record<string, string | null>;
-    const now = await assignedAll(SWEEP_NAMES);
+    const now = await assignedAll(matchMaterials, dataset, SWEEP_NAMES);
     const changed = SWEEP_NAMES.filter((n) => now.get(n) !== main[n]).map((n) => [n, now.get(n)]);
     expect(Object.fromEntries(changed)).toEqual(INTENDED);
   }, 20_000);

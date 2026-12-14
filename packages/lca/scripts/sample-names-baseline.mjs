@@ -24,10 +24,10 @@ try {
   const archive = execFileSync('git', ['archive', `${ref}:packages/lca/src`], { cwd: top, maxBuffer: 1 << 28 });
   execFileSync('tar', ['-x', '-C', dir], { input: archive });
   const { matchMaterials, parseDataset } = await import(pathToFileURL(`${dir}/index.ts`).href);
-  const { SWEEP_NAMES } = await import(new URL('test/sample-names.sweep.ts', root).href);
+  const { assignedAll, SWEEP_NAMES } = await import(new URL('test/sample-names.sweep.ts', root).href);
   const dataset = parseDataset(JSON.parse(readFileSync(new URL('test/fixtures/synthetic-matcher.json', root), 'utf8')));
-  const { assignments } = await matchMaterials(SWEEP_NAMES.map((materialName, elementId) => ({ elementId, materialName, quantities: { kg: 1 } })), dataset);
-  const lines = SWEEP_NAMES.map((name) => `${JSON.stringify(name)}:${JSON.stringify(assignments.get(name)?.code ?? null)}`);
+  const assigned = await assignedAll(matchMaterials, dataset, SWEEP_NAMES);
+  const lines = SWEEP_NAMES.map((name) => `${JSON.stringify(name)}:${JSON.stringify(assigned.get(name))}`);
   writeFileSync(new URL('test/fixtures/sample-names-main.json', root), `{\n${lines.join(',\n')}\n}\n`);
   console.log(`${SWEEP_NAMES.length} names from ${ref}`);
 } finally {

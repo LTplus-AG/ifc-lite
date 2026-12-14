@@ -20,9 +20,8 @@ const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
 const SAND_LIME_UNITS = ['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`));
 const SAND_LIME_MASONRY = Object.fromEntries([
-  ...SAND_LIME_UNITS.map((key) => [key, ['Kalksandstein']]),
   // `stone_sand-lime`: the stone is the masonry unit.
-  ...['stone sand lime', 'sand lime stone', 'sand lime stones'].map((key) => [key, ['Kalksandstein']]),
+  ...[...SAND_LIME_UNITS, 'stone sand lime', 'sand lime stone', 'sand lime stones'].map((key) => [key, ['Kalksandstein']]),
   // What the units are laid or finished with is no unit (`Sandlime blocks mortar`): no KBOB term, so unassigned.
   ...SAND_LIME_UNITS.flatMap((unit) => ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters'].map((binder) => [`${unit} ${binder}`, []])),
 ]);
@@ -34,7 +33,9 @@ const STONE_MASONRY = Object.fromEntries(['granite', 'natural stone'].map((stone
 /**
  * The German word a foreign key's material family shares, excluded with the
  * key's terms when the key is negated: `ohne aluminum` also rules out
- * `Fensterrahmen Aluminium`, which no leaf term names.
+ * `Fensterrahmen Aluminium`, which no leaf term names. A phrase key that
+ * swallows a family word keeps its family, so a name negating it stays unclear
+ * (`Wood MDF ohne Holz`).
  */
 export const FAMILY: Readonly<Record<string, string>> = {
   aluminum: 'aluminium',

@@ -3567,7 +3567,7 @@ it('reports no effective change for round-trip property renames while preserving
   unitTrip.renameProperty([1], member('P', 'Y'), member('P', 'X'));
   expect(unitTrip.getEffectiveChanges()).toMatchObject([{ kind: 'property', setName: 'P', name: 'X' }]);
 
-  // 3c. Re-setting the base unit during a round trip is no change.
+  // 3c. Re-setting the base unit still counts: the exporter regenerates any member whose renamedFrom.unitChanged is set.
   const sameUnitTrip = new MutablePropertyView(null, 'model');
   sameUnitTrip.setOnDemandExtractor(() => [
     { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'x', type: PropertyValueType.String, unit: 'MILLIMETRE' }] },
@@ -3575,7 +3575,7 @@ it('reports no effective change for round-trip property renames while preserving
   sameUnitTrip.renameProperty([1], member('P', 'X'), member('P', 'Y'));
   sameUnitTrip.setProperty(1, 'P', 'Y', 'x', PropertyValueType.String, 'MILLIMETRE');
   sameUnitTrip.renameProperty([1], member('P', 'Y'), member('P', 'X'));
-  expect(sameUnitTrip.getEffectiveChanges()).toEqual([]);
+  expect(sameUnitTrip.getEffectiveChanges()).toMatchObject([{ kind: 'property', setName: 'P', name: 'X' }]);
 
   // 4. Control: cross-set move into a deleted same-value slot still reports the move.
   const sameValMove = new MutablePropertyView(null, 'model');

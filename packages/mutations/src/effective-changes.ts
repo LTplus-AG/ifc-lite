@@ -217,9 +217,8 @@ function collectPropertyChanges(
         };
         const movedIntoKey = mutation.renamedFrom
           ? mutation.renamedFrom.psetName !== pset.name || mutation.renamedFrom.property.name !== prop.name
-            || (mutation.renamedFrom.unitChanged === true && mutation.unit !== prop.unit)
           : Boolean(mutation.renameDestination);
-        if (movedIntoKey || mutation.renameRemoval || mutation.deleteAll) {
+        if (movedIntoKey || mutation.renamedFrom?.unitChanged || mutation.renameRemoval || mutation.deleteAll) {
           preserveNoOp.add(change);
         }
         changes.push(change);

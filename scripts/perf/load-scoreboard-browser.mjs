@@ -130,7 +130,7 @@ function summarizeOpen(open, memory) {
     // A capped quiet wait is not a measurement: it is kept as null with the flag (uiQuietValue).
     uiQuietMs: uiQuietValue(open), uiQuietTimedOut: Boolean(open.uiQuietTimedOut), uiQuietRawMs: open.uiQuietMs ?? null,
     longTasksAfterReady: open.longTasksAfterReady ?? null, shell: open.shell ?? null,
-    framesToInteractive: open.framesToInteractive ?? null, ...(open.webgl ?? {}),
+    framesToInteractive: open.framesToInteractive ?? null, ...open.webgl,
     // The mark's settled gate (viewer-load-probe interactiveProbe): the old span rule's value, whether the viewer's
     // settled check held the mark and for how long, and the presented frames from the change event to 3 s past it.
     interactiveMsOldGate: open.interactiveMsOldGate ?? null, sceneSettledCheck: open.sceneSettledCheck ?? null, sceneSettleHeldMs: open.sceneSettleHeldMs ?? null,

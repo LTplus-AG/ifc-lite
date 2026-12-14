@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { CheckpointStore, FlowCheckpoint, StoredCheckpoint } from '@ifc-lite/flow/checkpoint';
@@ -142,8 +143,8 @@ async function runChild<T>(
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
   const completion = new Promise<void>((resolve, reject) => {
     child.once('error', (error: NodeJS.ErrnoException) => {
-      // process.execPath exists, so ENOENT here means the anchor (cwd) vanished.
-      reject(error.code === 'ENOENT'
+      // spawn reports a missing cwd and a missing executable both as ENOENT.
+      reject(error.code === 'ENOENT' && !existsSync(config.anchor)
         ? new ToolExecutionError({
           code: ToolErrorCode.PERMISSION_DENIED,
           message: 'The allowed-root directory changed before the write.',

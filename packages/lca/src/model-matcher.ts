@@ -15,7 +15,7 @@
 
 import { parseJsonOutput, runModelRequest, type AiTransport, type RootBudget, type UsageReceipt } from '@ifc-lite/ai';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { lexicalMatch, type MatchCandidate, type Matcher, type MatchQuery } from './match.js';
+import { admissible, lexicalMatch, type MatchCandidate, type Matcher, type MatchQuery } from './match.js';
 import { hintedGroups } from './hints.js';
 
 export interface ModelMatcherOptions {
@@ -42,11 +42,16 @@ export class ModelMatchError extends Error {
   }
 }
 
+/** Entries the lexical stage passes to the model, and the most it may rank. */
+const SHORTLIST = 15;
+
 const SYSTEM = [
   'You are a building-materials expert matching materials authored in BIM models to entries of the Swiss KBOB life cycle inventory.',
   'Given the authored material name, the IFC element type and a numbered list of KBOB entries, rank the entries from most to least physically plausible match.',
   'Authored names may be German, French, English or Dutch and may carry tool noise such as ids, prefixes or colour codes.',
   'Score each ranked entry 0-1 for how confident you are that it is the right inventory entry. Leave out entries that cannot be right.',
+  // Keeps a widened list of hundreds of entries under the output ceiling.
+  `Rank at most ${SHORTLIST} entries.`,
   // Spelled out for transports without structured output.
   'Answer with JSON only, no prose: {"ranking": [{"candidate": <entry number>, "score": <0-1>}]}.',
 ].join(' ');
@@ -72,9 +77,6 @@ const OUTPUT_SCHEMA = {
     additionalProperties: false,
   },
 } as const;
-
-/** Entries the lexical stage passes to the model. */
-const SHORTLIST = 15;
 
 /**
  * Below this best lexical score the shortlist is the element type's KBOB
@@ -104,15 +106,22 @@ function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMater
     const materials = materialsByCode(dataset);
     return retrieved.flatMap((c) => materials.get(c.code) ?? []);
   }
+  // The retrieved entries first, so an off-hint hit below the threshold is
+  // kept; then what the name's negations leave in the element type's groups,
+  // or in the whole edition.
+  const materials = materialsByCode(dataset);
+  const first = retrieved.flatMap((c) => materials.get(c.code) ?? []);
+  const left = admissible(query.name, dataset);
   const inHinted = hintedGroups(query.ifcType);
-  const widened = inHinted ? dataset.materials.filter((m) => inHinted(m.code)) : [];
-  return widened.length > 0 ? widened : dataset.materials;
+  const hinted = inHinted ? left.filter((m) => inHinted(m.code)) : [];
+  const codes = new Set(first.map((m) => m.code));
+  return [...first, ...(hinted.length > 0 ? hinted : left).filter((m) => !codes.has(m.code))];
 }
 
 function parseRanking(text: string, shortlist: readonly LcaMaterial[], materialName: string): MatchCandidate[] {
   const parsed = parseJsonOutput(text);
   if (!parsed.ok) throw new ModelMatchError('invalid-output', materialName, parsed.message);
-  const ranking = (parsed.value as { ranking?: unknown }).ranking;
+  const ranking = parsed.value !== null && typeof parsed.value === 'object' ? (parsed.value as { ranking?: unknown }).ranking : undefined;
   if (!Array.isArray(ranking)) throw new ModelMatchError('invalid-output', materialName, 'no ranking array');
   const seen = new Set<string>();
   const out: MatchCandidate[] = [];
@@ -124,6 +133,8 @@ function parseRanking(text: string, shortlist: readonly LcaMaterial[], materialN
     seen.add(material.code);
     out.push({ code: material.code, score: Math.min(1, Math.max(0, score)) });
   }
+  // A ranking with items, none of them readable, is unreadable output, not "no match".
+  if (out.length === 0 && ranking.length > 0) throw new ModelMatchError('invalid-output', materialName, 'no ranking item names a listed entry with a numeric score');
   return out.sort((a, b) => b.score - a.score);
 }
 
@@ -131,6 +142,9 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
   const { model, transport, budget, timeoutMs = 60_000, onReceipt } = options;
   return {
     async match(query, dataset, topK, signal) {
+      if (!Number.isInteger(topK) || topK < 0) throw new RangeError(`topK must be an integer >= 0, got ${topK}`);
+      // A paid request whose answer would be sliced away.
+      if (topK === 0) return [];
       const candidates = shortlistFor(query, dataset);
       if (candidates.length === 0) return [];
       const prompt = [

@@ -5,6 +5,7 @@
 import { createRootBudget, type AiTransport, type TransportCall } from '@ifc-lite/ai';
 import { describe, expect, it } from 'vitest';
 import { matchMaterials } from '../src/index.js';
+import { lexicalMatch } from '../src/match.js';
 import { ModelMatchError, modelMatcher } from '../src/model-matcher.js';
 import { synthetic } from './helpers.js';
 
@@ -61,9 +62,44 @@ describe('modelMatcher', () => {
     expect(listed(calls[0])).toEqual(ds.materials.filter((m) => m.code.startsWith('06.')).map((m) => m.code));
   });
 
+  it('keeps weak off-hint hits first in a widened list and leaves out what the name negates (/code-review on df12b6e47d, #13356)', async () => {
+    const query = { name: 'Fichtenplanke Aaaa Bbbb Cccc', ifcType: 'IfcRailing' };
+    const retrieved = lexicalMatch(query, ds, 15).map((c) => c.code);
+    expect(lexicalMatch(query, ds, 1)[0].score).toBeLessThan(0.5);
+    expect(retrieved[0]).toBe('07.003');
+    const calls: TransportCall<string>[] = [];
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) }).match(query, ds, 5);
+    expect(listed(calls[0]).slice(0, retrieved.length)).toEqual(retrieved);
+
+    const negating: TransportCall<string>[] = [];
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), negating) }).match({ name: 'Xyzzy ohne Beton', ifcType: 'IfcWall' }, ds, 5);
+    expect(listed(negating[0]).length).toBeGreaterThan(0);
+    expect(listed(negating[0]).filter((c) => c.startsWith('01.0'))).toEqual(['01.050']);
+  });
+
+  it('asks for at most the shortlist size, so a widened list fits the output ceiling', async () => {
+    const calls: TransportCall<string>[] = [];
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) }).match({ name: 'Xyzzy' }, ds, 5);
+    expect(calls[0].system).toContain('Rank at most 15 entries.');
+  });
+
+  it('spends no request for topK 0 and rejects a negative topK', async () => {
+    const calls: TransportCall<string>[] = [];
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) });
+    expect(await matcher.match({ name: 'Beton' }, ds, 0)).toEqual([]);
+    expect(calls).toHaveLength(0);
+    await expect(matcher.match({ name: 'Beton' }, ds, -1)).rejects.toThrow(RangeError);
+  });
+
+  it('returns no candidates for an empty ranking', async () => {
+    expect(await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => '{"ranking": []}') }).match({ name: 'Beton' }, ds, 5)).toEqual([]);
+  });
+
   it.each([
     ['not json', 'invalid-output'],
     ['{"ranking": 3}', 'invalid-output'],
+    ['null', 'invalid-output'],
+    ['{"ranking": [{"candidate": "1", "score": "0.9"}]}', 'invalid-output'],
   ] as const)('throws ModelMatchError on output %j', async (text, kind) => {
     const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => text) });
     await expect(matcher.match({ name: 'Beton' }, ds, 5)).rejects.toMatchObject({ name: 'ModelMatchError', kind, materialName: 'Beton' });

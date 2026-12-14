@@ -15,7 +15,7 @@ export async function scoreBenchmark(matcher, dataset, cases, concurrency = 1) {
       got[i] = await matcher.match({ name: cases[i].query, ifcType: cases[i].ifcType }, dataset, 3);
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, Math.floor(concurrency) || 1) }, worker));
   let top1 = 0;
   let top3 = 0;
   const misses = [];

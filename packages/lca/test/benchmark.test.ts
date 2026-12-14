@@ -295,6 +295,10 @@ describe('lexical matcher benchmark', () => {
     expect(bench.dataset).toBe(kbob.version);
   });
 
+  it('scores with one worker when asked for none (#13356)', async () => {
+    expect((await scoreBenchmark(lexicalMatcher, kbob, bench.cases.slice(0, 2), 0)).n).toBe(2);
+  });
+
   // `cases` were tuned on, so their floor guards regressions; `holdout` measures generalisation.
   it.each([
     ['cases', { top1: 0.95, top3: 0.98 }],

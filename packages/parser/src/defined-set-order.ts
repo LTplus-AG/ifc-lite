@@ -10,6 +10,13 @@ import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, v
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
+import {
+  CurrentQuantityRefusal,
+  MAX_RELATION_REFERENCES,
+  MAX_RELATIONSHIPS,
+  resolveCurrentTypeRelationships,
+  type CurrentTypeRelationships,
+} from './current-type-relationships.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   revision: number;
@@ -247,4 +254,127 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
 export function relatedQuantitySetIds(store: IfcDataStore, id: number): readonly number[] {
   return (store.onDemandQuantityMap ? store.onDemandQuantityMap.get(id)
     : directDefinedSetIds(store, id, 'IFCELEMENTQUANTITY')) ?? [];
+}
+
+const EMPTY_TOMBSTONES: ReadonlySet<number> = new Set();
+const SOURCE_ONLY_VIEW: MetadataReadView = {
+  isDeleted: () => false,
+  getNewEntities: () => [],
+  getNewEntity: () => null,
+  getPositionalMutationsForEntity: () => null,
+  getAttributeMutationsForEntity: () => [],
+  getMutationRevision: () => 0,
+  getAttributeOverrideEntityIds: () => [],
+  getTombstones: () => EMPTY_TOMBSTONES,
+};
+
+const sourceRelationshipCaches = new WeakMap<IfcDataStore, {
+  source: IfcDataStore['source'];
+  relationships: CurrentTypeRelationships | null;
+}>();
+
+function resolveSourceTypeRelationships(store: IfcDataStore): CurrentTypeRelationships | null {
+  const cached = sourceRelationshipCaches.get(store);
+  if (cached && cached.source === store.source) return cached.relationships;
+  try {
+    const relationships = resolveCurrentTypeRelationships(store, SOURCE_ONLY_VIEW);
+    sourceRelationshipCaches.set(store, { source: store.source, relationships });
+    return relationships;
+  } catch (error) {
+    if (error instanceof CurrentQuantityRefusal) {
+      sourceRelationshipCaches.set(store, { source: store.source, relationships: null });
+    } else {
+      console.warn('[material-volumes] Source relationship read failed', error);
+    }
+    return null;
+  }
+}
+
+function hasSourceRelationshipRefusal(store: IfcDataStore): boolean {
+  if (!store.source?.length) return false;
+  const index = store.selectionRelationshipIndex;
+  if (index) {
+    if (index.typeRefusals.size > 0 || index.typeRows > MAX_RELATIONSHIPS || index.typeReferences > MAX_RELATION_REFERENCES) return true;
+    return index.retryTypeRows.length > 0 && resolveSourceTypeRelationships(store) === null;
+  }
+  const missing = legacyMissingRelationships(store);
+  if (!missing.get('IFCRELDEFINESBYTYPE')?.length && !missing.get('IFCRELDEFINESBYPROPERTIES')?.length) return false;
+  return resolveSourceTypeRelationships(store) === null;
+}
+
+function ownerNeedsSourceRelationshipRead(
+  store: IfcDataStore,
+  ownerId: number,
+  missingKey: 'IFCRELDEFINESBYTYPE' | 'IFCRELDEFINESBYPROPERTIES',
+): boolean {
+  const index = store.selectionRelationshipIndex;
+  if (index) {
+    return index.retryTypeRows.length > 0
+      || (index.exceptionalSubjects.get(ownerId)?.length ?? 0) > 0
+      || (missingKey === 'IFCRELDEFINESBYPROPERTIES' && Boolean(store.relationshipsPending) && (index.typeDefinitions.get(ownerId)?.length ?? 0) > 0);
+  }
+  return (legacyMissingRelationships(store).get(missingKey)?.length ?? 0) > 0;
+}
+
+function readSourceRelationTargets(
+  store: IfcDataStore,
+  ownerId: number,
+  kind: 'typesOf' | 'definitionsOf',
+): readonly number[] | null {
+  const relationships = resolveSourceTypeRelationships(store);
+  if (!relationships) return null;
+  try {
+    return relationships[kind](ownerId);
+  } catch (error) {
+    if (!(error instanceof CurrentQuantityRefusal)) {
+      console.warn('[material-volumes] Source relationship lookup failed', error);
+    }
+    return null;
+  }
+}
+
+export function sourceQuantityInventoryDiffers(store: IfcDataStore, ownerId: number, listed: readonly number[]): boolean {
+  if (!store.source?.length) return false;
+  if (hasSourceRelationshipRefusal(store)) return true;
+  if (!ownerNeedsSourceRelationshipRead(store, ownerId, 'IFCRELDEFINESBYPROPERTIES')) return false;
+  const current = readSourceRelationTargets(store, ownerId, 'definitionsOf');
+  if (!current) return true;
+  const saved = new Set(listed);
+  const attached = new Set(current);
+  const isQuantityOrUnreadable = (id: number) => {
+    const ref = getEntityRefFromStore(store, id);
+    return !ref || ref.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+  };
+  return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
+    || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
+}
+
+export function sourceTypeIdForElement(store: IfcDataStore, entityId: number): { typeId: number | undefined; refused: boolean } {
+  const direct = () => store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+  if (!store.source?.length) return { typeId: direct(), refused: false };
+  if (hasSourceRelationshipRefusal(store)) return { typeId: undefined, refused: true };
+  if (!ownerNeedsSourceRelationshipRead(store, entityId, 'IFCRELDEFINESBYTYPE')) return { typeId: direct(), refused: false };
+  const types = readSourceRelationTargets(store, entityId, 'typesOf');
+  return types ? { typeId: types[0], refused: false } : { typeId: undefined, refused: true };
+}
+
+export function sourceRelatedQuantitySetIds(
+  store: IfcDataStore,
+  ownerId: number,
+  onMissingMember?: () => void,
+): readonly number[] {
+  if (!store.source?.length) return relatedQuantitySetIds(store, ownerId);
+  if (hasSourceRelationshipRefusal(store)) {
+    onMissingMember?.();
+    return [];
+  }
+  if (!ownerNeedsSourceRelationshipRead(store, ownerId, 'IFCRELDEFINESBYPROPERTIES')) {
+    return relatedQuantitySetIds(store, ownerId);
+  }
+  const targets = readSourceRelationTargets(store, ownerId, 'definitionsOf');
+  if (!targets) {
+    onMissingMember?.();
+    return [];
+  }
+  return targets;
 }

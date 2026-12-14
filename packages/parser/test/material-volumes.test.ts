@@ -2076,8 +2076,8 @@ ${quantities('#70')}`);
 #70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),${attr5});`, '#3,#4', 'IFC4X3');
             expect(hasDanglingDefinedTarget(typeStore, 31)).toBe(true);
             expect(extractMaterialVolumes(typeStore, 10)).toMatchObject({
-                elementVolume: null,
-                volumeSource: null,
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
                 complete: false,
             });
             const view = new MutablePropertyView(null, 'm');
@@ -2640,7 +2640,11 @@ ${quantities('#22,#23')}`);
         const unclosedParenInComment = await parse(`${typeBaseBody}
 #75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#30),#32);`);
         expect(hasDanglingDefinedTarget(unclosedParenInComment, 30)).toBe(false);
-        expect(extractMaterialVolumes(unclosedParenInComment, 10)).toMatchObject({ complete: true });
+        expect(extractMaterialVolumes(unclosedParenInComment, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
         const unclosedView = new MutablePropertyView(null, 'm');
         expect(hasDanglingDefinedTarget(unclosedParenInComment, 30, unclosedView)).toBe(false);
         expect(readCurrentTypeQuantities(unclosedParenInComment, 10, unclosedView)).toMatchObject({
@@ -2665,7 +2669,11 @@ ${quantities('#22,#23')}`);
         const balancedComment = await parse(`${typeBaseBody}
 #75=IFCRELDEFINESBYPROPERTIES /* see (A) */ ('g',$,$,$,(#30),(#32,1500));`);
         expect(hasDanglingDefinedTarget(balancedComment, 30)).toBe(false);
-        expect(extractMaterialVolumes(balancedComment, 10)).toMatchObject({ complete: true });
+        expect(extractMaterialVolumes(balancedComment, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
         const balancedView = new MutablePropertyView(null, 'm');
         expect(hasDanglingDefinedTarget(balancedComment, 30, balancedView)).toBe(false);
         expect(extractMaterialVolumes(balancedComment, 10, balancedView)).toMatchObject({
@@ -2681,6 +2689,172 @@ ${quantities('#22,#23')}`);
         for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
             expect(hasDanglingDefinedTarget(occurrenceComment, 10, view)).toBe(false);
         }
+    });
+
+    it('matches empty-view material volume extraction on unindexed IfcRelDefinesByProperties rows and typeRefusals (#13363)', async () => {
+        const occBase = `#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);`;
+        const occWithTypeFallbackBase = `${occBase}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#40),$,$,$,.STANDARD.);
+#40=IFCELEMENTQUANTITY('qt2',$,'Qto_Type',$,$,(#41));
+#41=IFCQUANTITYVOLUME('NetVolume',$,#4,20.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);`;
+        const occWithIndexedQsetBase = `${occBase}
+#20=IFCELEMENTQUANTITY('qi',$,'Qto_Indexed',$,$,(#21));
+#21=IFCQUANTITYVOLUME('NetVolume',$,#4,5.,$);
+#22=IFCRELDEFINESBYPROPERTIES('ri',$,$,$,(#10),#20);`;
+        const typeBase = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);`;
+
+        const assertSourceMatchesEmptyView = (store: IfcDataStore, expected: { elementVolume: number | null; complete: boolean }) => {
+            const sourceResult = extractMaterialVolumes(store, 10);
+            const viewResult = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+            expect(sourceResult).toEqual(viewResult);
+            expect(sourceResult).toMatchObject(expected);
+        };
+
+        // 1. Valid row with unclosed paren comment before attribute list (`/* see (A */`).
+        const commentType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#30),#32);`);
+        expect(commentType.onDemandQuantityMap?.get(30)).toBeUndefined();
+        expect(commentType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        expect(hasDanglingDefinedTarget(commentType, 30)).toBe(false);
+        expect(readCurrentTypeQuantities(commentType, 10, new MutablePropertyView(null, 'm')).status).toBe('available');
+        assertSourceMatchesEmptyView(commentType, { elementVolume: 8, complete: true });
+
+        const commentOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
+        expect(commentOcc.onDemandQuantityMap?.get(10)).toBeUndefined();
+        expect(commentOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        expect(hasDanglingDefinedTarget(commentOcc, 10)).toBe(false);
+        assertSourceMatchesEmptyView(commentOcc, { elementVolume: null, complete: false });
+
+        const commentOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
+        assertSourceMatchesEmptyView(commentOccWithType, { elementVolume: 20, complete: false });
+
+        // 2. Non-plain set `(#32,'bad')`.
+        const badSetType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),(#32,'bad'));`, '#3,#4', 'IFC4X3');
+        expect(badSetType.onDemandQuantityMap?.get(30)).toBeUndefined();
+        expect(badSetType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        assertSourceMatchesEmptyView(badSetType, { elementVolume: 8, complete: true });
+
+        const badSetOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),(#32,'bad'));`, '#3,#4', 'IFC4X3');
+        expect(badSetOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        assertSourceMatchesEmptyView(badSetOcc, { elementVolume: null, complete: false });
+
+        const badSetOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),(#32,'bad'));`, '#3,#4', 'IFC4X3');
+        assertSourceMatchesEmptyView(badSetOccWithType, { elementVolume: 20, complete: false });
+
+        // 3. Non-plain set `(#32,1500)`.
+        const strayNumType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),(#32,1500));`, '#3,#4', 'IFC4X3');
+        expect(strayNumType.onDemandQuantityMap?.get(30)).toBeUndefined();
+        expect(strayNumType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        expect(hasDanglingDefinedTarget(strayNumType, 30)).toBe(false);
+        expect(readCurrentTypeQuantities(strayNumType, 10, new MutablePropertyView(null, 'm')).status).toBe('available');
+        assertSourceMatchesEmptyView(strayNumType, { elementVolume: 8, complete: true });
+
+        const strayNumOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        expect(strayNumOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        expect(hasDanglingDefinedTarget(strayNumOcc, 10)).toBe(false);
+        assertSourceMatchesEmptyView(strayNumOcc, { elementVolume: null, complete: false });
+
+        const strayNumOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        assertSourceMatchesEmptyView(strayNumOccWithType, { elementVolume: 20, complete: false });
+
+        // 4. Non-plain typed value `IFCLABEL(#32)`.
+        const typedValType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),IFCLABEL(#32));`, '#3,#4', 'IFC4X3');
+        expect(typedValType.onDemandQuantityMap?.get(30)).toBeUndefined();
+        expect(typedValType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        assertSourceMatchesEmptyView(typedValType, { elementVolume: 8, complete: true });
+
+        const typedValOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),IFCLABEL(#32));`, '#3,#4', 'IFC4X3');
+        expect(typedValOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        assertSourceMatchesEmptyView(typedValOcc, { elementVolume: null, complete: false });
+
+        const typedValOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),IFCLABEL(#32));`, '#3,#4', 'IFC4X3');
+        assertSourceMatchesEmptyView(typedValOccWithType, { elementVolume: 20, complete: false });
+
+        // 5. Malformed RelatedObjects `(#10,'bad'),#32` and `(#30,'bad'),#32`.
+        const badRelatedType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30,'bad'),#32);`);
+        expect(badRelatedType.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(badRelatedType, { elementVolume: null, complete: false });
+
+        const badRelatedOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10,'bad'),#32);`);
+        expect(badRelatedOcc.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(badRelatedOcc, { elementVolume: null, complete: false });
+
+        const badRelatedOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10,'bad'),#32);`);
+        expect(badRelatedOccWithType.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(badRelatedOccWithType, { elementVolume: null, complete: false });
+
+        // 6. Null target on occurrence `(#10),$`.
+        const nullTargetOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),$);`);
+        expect(nullTargetOcc.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetOcc, { elementVolume: null, complete: false });
+
+        const nullTargetOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),$);`);
+        expect(nullTargetOccWithType.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetOccWithType, { elementVolume: null, complete: false });
+
+        const nullTargetOccWithIndexed = await parse(`${occWithIndexedQsetBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),$);`);
+        expect(nullTargetOccWithIndexed.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetOccWithIndexed, { elementVolume: 5, complete: false });
+
+        // 7. Null target on type `(#31),$`.
+        const nullTargetTypeBase = `#31=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#31);`;
+        const nullTargetType = await parse(`${nullTargetTypeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#31),$);`);
+        expect(nullTargetType.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetType, { elementVolume: null, complete: false });
+
+        const nullTargetTypeWithOwn = await parse(`${nullTargetTypeBase.replace('$,$,$,$,$,.STANDARD.', '(#32),$,$,$,$,.STANDARD.')}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#31),$);`);
+        expect(nullTargetTypeWithOwn.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetTypeWithOwn, { elementVolume: null, complete: false });
+
+        const nullTargetTypeWithOccIndexed = await parse(`${nullTargetTypeBase}
+#20=IFCELEMENTQUANTITY('qi',$,'Qto_Indexed',$,$,(#21));
+#21=IFCQUANTITYVOLUME('NetVolume',$,#4,5.,$);
+#22=IFCRELDEFINESBYPROPERTIES('ri',$,$,$,(#10),#20);
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#31),$);`);
+        expect(nullTargetTypeWithOccIndexed.selectionRelationshipIndex?.typeRefusals.has(75)).toBe(true);
+        assertSourceMatchesEmptyView(nullTargetTypeWithOccIndexed, { elementVolume: 5, complete: false });
+
+        // Control: unindexed IfcPropertySet keeps occurrence volumes complete on both paths.
+        const unindexedPsetOcc = await parse(`${occWithIndexedQsetBase}
+#45=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#45);`);
+        assertSourceMatchesEmptyView(unindexedPsetOcc, { elementVolume: 5, complete: true });
+
+        // Legacy store without selectionRelationshipIndex agrees between source and empty-view paths.
+        const legacyCommentType: IfcDataStore = { ...commentType, selectionRelationshipIndex: undefined };
+        assertSourceMatchesEmptyView(legacyCommentType, { elementVolume: 8, complete: true });
+        const legacyNullOcc: IfcDataStore = { ...nullTargetOcc, selectionRelationshipIndex: undefined };
+        assertSourceMatchesEmptyView(legacyNullOcc, { elementVolume: null, complete: false });
     });
 
     // #13363 code review round 8 finding 2: undecodable IFCPROPERTYSET definitions do not break quantity reads.

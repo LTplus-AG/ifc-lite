@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceQuantityInventoryDiffers } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
@@ -79,6 +79,10 @@ export function readCurrentEntityQuantities(
     // and directDefinedSetIds, and dropped from set-valued targets on view reads.
     let refused = hasDanglingDefinedTarget(store, baseId, view)
         || (entityId !== baseId && hasDanglingDefinedTarget(store, entityId, view));
+    if (!view && !refused) {
+        refused = sourceQuantityInventoryDiffers(store, baseId, ids)
+            || (entityId !== baseId && sourceQuantityInventoryDiffers(store, entityId, ids));
+    }
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor, checkComplex = false) => {

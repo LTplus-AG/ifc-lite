@@ -2,12 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, sourceRelatedQuantitySetIds, sourceTypeIdForElement } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
-import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
@@ -85,7 +84,8 @@ export function readTypeQuantitiesForElement(
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
-    const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+    const { typeId, refused: typeLookupRefused } = sourceTypeIdForElement(store, entityId);
+    if (typeLookupRefused) return { quantities: null, refused: true };
     if (typeId === undefined) return { quantities: null, refused: false };
     let entry = cache?.get(typeId);
     if (!entry) { entry = {}; cache?.set(typeId, entry); }
@@ -167,7 +167,7 @@ function sourceTypeQuantities(
     }
 
     if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
-    const typeQsetIds = relatedQuantitySetIds(store, typeId);
+    const typeQsetIds = sourceRelatedQuantitySetIds(store, typeId, onMissingMember);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),

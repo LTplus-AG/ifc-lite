@@ -670,9 +670,9 @@ it('keeps renamed #4 removed in STEP after plain deleteProperty of passthrough #
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
 
-it('requires getPropertyMutationsForSet when collecting rename tombstones across intermediate Name edits (#13362 code review round 10 finding 3)', async () => {
+it('collects rename tombstones across intermediate Name edits (#13362 code review round 10 finding 3)', async () => {
   const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
-  const { store, view, write, writeView } = await setup('', single);
+  const { store, view, write } = await setup('', single);
   view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
   view.setAttribute(4, 'Name', 'Mid');
   view.renameProperty([1], path('A', 'Mid'), path('B', 'Size'));
@@ -685,15 +685,6 @@ it('requires getPropertyMutationsForSet when collecting rename tombstones across
   const sets = extractPropertiesOnDemand(parsed, 1);
   expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
-
-  const withoutSetIndex = new Proxy(view, {
-    get(target, key) {
-      if (key === 'getPropertyMutationsForSet') return undefined;
-      const value: unknown = Reflect.get(target, key, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  expect(() => writeView(withoutSetIndex)).toThrow(TypeError);
 });
 
 it('does not treat a SET row carrying preserved renameRemoval as a foreign tombstone in overlayMemberName (#13362 code review round 11 finding 1)', async () => {
@@ -2423,4 +2414,58 @@ it('refuses unwritable dropped/empty-name renamed members across cross-set moves
     expect(createdCase.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
     expect(() => writeDelta(createdCase.store, createdCase.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   }
+});
+
+it('exports cleanly when passed a partial MutablePropertyView omitting getPropertyMutationsForSet and attribute/entity methods (#13362 Neon r11 R11-3a)', async () => {
+  const omitKeys = (view: MutablePropertyView, omitted: ReadonlySet<PropertyKey>): MutablePropertyView =>
+    new Proxy(view, {
+      get(target, key) {
+        if (omitted.has(key)) return undefined;
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+  // 1. Partial view omitting getPropertyMutationsForSet, attribute/positional/new-entity/type/base/delete methods.
+  const edited = await setup(pSetExtra);
+  edited.view.setProperty(1, 'A', 'Width', 40, PropertyValueType.Real);
+  const minimalPartial = omitKeys(edited.view, new Set<PropertyKey>([
+    'getPropertyMutationsForSet',
+    'getAttributeMutationsForEntity',
+    'getPositionalMutationsForEntity',
+    'getNewEntity',
+    'getEntityTypeMutation',
+    'getBasePropertiesForEntity',
+    'isDeleted',
+  ]));
+
+  const fullOut = edited.writeView(minimalPartial);
+  expect(fullOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+  const deltaOut = writeDelta(edited.store, minimalPartial);
+  expect(deltaOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+
+  // 2. Partial view omitting getPropertyMutationsForSet and getAttributeMutationsForEntity on property deletion.
+  const deleted = await setup();
+  deleted.view.deleteProperty(1, 'A', 'Width');
+  const partialDelete = omitKeys(deleted.view, new Set<PropertyKey>([
+    'getPropertyMutationsForSet',
+    'getAttributeMutationsForEntity',
+  ]));
+
+  expect(deleted.writeView(partialDelete)).not.toMatch(/^#4=/m);
+  expect(writeDelta(deleted.store, partialDelete)).not.toMatch(/^#4=/m);
+
+  // 3. Partial view omitting getPropertyMutationsForSet and attribute/entity methods on rename export.
+  const renamed = await setup();
+  renamed.view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  const partialRename = omitKeys(renamed.view, new Set<PropertyKey>([
+    'getPropertyMutationsForSet',
+    'getAttributeMutationsForEntity',
+    'getPositionalMutationsForEntity',
+    'getNewEntity',
+    'getEntityTypeMutation',
+    'isDeleted',
+  ]));
+  expect(renamed.writeView(partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(writeDelta(renamed.store, partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
 });

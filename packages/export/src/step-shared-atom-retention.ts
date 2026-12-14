@@ -22,14 +22,16 @@ function memberIds(
   if (!member) return [];
   const view = ctx.mutationView;
   if (effective.isOverlayCreated(id)) {
-    const created = view?.readNewEntity?.(id) ?? view?.getNewEntity(id);
+    const created = (typeof view?.readNewEntity === 'function' ? view.readNewEntity(id) : undefined)
+      ?? (typeof view?.getNewEntity === 'function' ? view.getNewEntity(id) : undefined);
     if (!created) return [];
     const record = resolveEffectiveEntityRecord(
       { type: created.type, attributes: created.attributes },
       {
-        retype: view?.getTypeMutations?.().get(id)?.newType,
-        named: (view?.getAttributeMutationsForEntity(id) ?? []).map(({ name, value }) => [name, value] as const),
-        positional: view?.getPositionalMutationsForEntity(id) ?? [],
+        retype: typeof view?.getTypeMutations === 'function' ? view.getTypeMutations().get(id)?.newType : undefined,
+        named: (typeof view?.getAttributeMutationsForEntity === 'function' ? view.getAttributeMutationsForEntity(id) : [])
+          .map(({ name, value }) => [name, value] as const),
+        positional: (typeof view?.getPositionalMutationsForEntity === 'function' ? view.getPositionalMutationsForEntity(id) : null) ?? [],
       },
       ctx.dataStore.schemaVersion,
     );
@@ -39,9 +41,13 @@ function memberIds(
 
   // Positional edits win over named edits in the STEP line. A clear (`null`)
   // is an answer, so use Map.has rather than falling back to source bytes.
-  const positional = view?.getPositionalMutationsForEntity(id);
+  const positional = typeof view?.getPositionalMutationsForEntity === 'function'
+    ? view.getPositionalMutationsForEntity(id)
+    : null;
   if (positional?.has(member.slot)) return authoredEntityRefs(positional.get(member.slot));
-  const named = view?.getAttributeMutationsForEntity(id) ?? [];
+  const named = typeof view?.getAttributeMutationsForEntity === 'function'
+    ? view.getAttributeMutationsForEntity(id)
+    : [];
   for (let i = named.length - 1; i >= 0; i--) {
     if (named[i].name === member.name) return authoredEntityRefs(named[i].value);
   }

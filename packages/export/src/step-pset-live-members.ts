@@ -81,13 +81,14 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
   }
   let line: string;
   try {
-    const named = new Map(view.getAttributeMutationsForEntity(id).map((m) => [m.name, m.value]));
+    const named = new Map((typeof view.getAttributeMutationsForEntity === 'function'
+      ? view.getAttributeMutationsForEntity(id) : []).map((m) => [m.name, m.value]));
     line = nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
   } catch (error) {
     // swallow-ok: error is preserved on unwritable and rethrown by refuseUnwritableMembers whenever the member is not deleted or untouched in a delta export
     const record = source();
     const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
-    const createdName = view.getNewEntity(id)?.attributes[0];
+    const createdName = typeof view.getNewEntity === 'function' ? view.getNewEntity(id)?.attributes[0] : undefined;
     const fallbackName = editName !== undefined
       ? (typeof editName === 'string' ? editName : '')
       : typeof record?.attributes[0] === 'string'
@@ -141,6 +142,12 @@ export function refuseUnwritableMembers(
     }
     return ids;
   };
+  const getPropMutation = typeof view.getPropertyMutation === 'function'
+    ? (set: string, prop: string) => view.getPropertyMutation(entityId, set, prop)
+    : () => undefined;
+  const getSetMutations = typeof view.getPropertyMutationsForSet === 'function'
+    ? (set: string) => view.getPropertyMutationsForSet(entityId, set)
+    : () => [];
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   let originsBySource: Map<string, { ids: Map<number, string>; idlessNames: Map<string, string> }> | undefined;
   const destinationOriginSet = (sourceSetName: string, id: number, name: string, memberSourceName?: string): string | undefined => {
@@ -148,7 +155,7 @@ export function refuseUnwritableMembers(
       originsBySource = new Map();
       for (const pset of regeneratedPsets) {
         for (const prop of pset.properties) {
-          const mut = view.getPropertyMutation(entityId, pset.name, prop.name);
+          const mut = getPropMutation(pset.name, prop.name);
           const origin = mut?.operation === 'SET' ? mut.renamedFrom : undefined;
           if (!origin) continue;
           let bucket = originsBySource.get(origin.psetName);
@@ -171,11 +178,11 @@ export function refuseUnwritableMembers(
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       if (!movedTo && name !== '') {
-        const removal = view.getPropertyMutation(entityId, setName, name);
+        const removal = getPropMutation(setName, name);
         if (renamedFromBySet.get(setName) === sourceName
           && !(removal?.operation === 'SET' && !removal.renamedFrom && !removal.deleteAll)) continue;
         if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
-        if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
+        if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(getSetMutations(setName), setName));
         if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;
       }
       if (deltaOnly && reusedIds(setName).has(id)) continue;
@@ -189,8 +196,7 @@ export function refuseUnwritableMembers(
  * and the base of `entityId`'s sets (`sourceBase`, else the view's own) with
  * the rows of every set whose membership, or one of whose members, the
  * session edited or deleted rebuilt from those members. A set whose name the
- * base lists twice is left out, so it reuses nothing. Requires a full
- * `MutablePropertyView` (including `getPropertyMutationsForSet`).
+ * base lists twice is left out, so it reuses nothing.
  */
 export function liveSetMembers(
   ctx: PropertySetContext,
@@ -205,11 +211,15 @@ export function liveSetMembers(
   const unwritable = new Map<string, UnwritableMember[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor) return { base: sourceBase, live, unwritable };
-  const readBase = () => view.getBasePropertiesForEntity(entityId);
-  const deleted = (id: number) => view.isDeleted(id);
+  const readBase = typeof view.getBasePropertiesForEntity === 'function' ? () => view.getBasePropertiesForEntity(entityId) : null;
+  const deleted = (id: number) => typeof view.isDeleted === 'function' && view.isDeleted(id);
+  const getNew = typeof view.getNewEntity === 'function' ? (id: number) => view.getNewEntity(id) : null;
+  const getTypeMut = typeof view.getEntityTypeMutation === 'function' ? (id: number) => view.getEntityTypeMutation(id) : null;
+  const getAttrMuts = typeof view.getAttributeMutationsForEntity === 'function' ? (id: number) => view.getAttributeMutationsForEntity(id) : null;
+  const getPosMuts = typeof view.getPositionalMutationsForEntity === 'function' ? (id: number) => view.getPositionalMutationsForEntity(id) : null;
   // A created member, or one the session retyped or edited by name or position.
-  const edited = (id: number) => !!view.getNewEntity(id) || !!view.getEntityTypeMutation(id)
-    || view.getAttributeMutationsForEntity(id).length > 0 || (view.getPositionalMutationsForEntity(id)?.size ?? 0) > 0;
+  const edited = (id: number) => !!getNew?.(id) || !!getTypeMut?.(id)
+    || (getAttrMuts?.(id).length ?? 0) > 0 || (getPosMuts?.(id)?.size ?? 0) > 0;
   const metadataView = asMetadataReadView(view);
   let budget = complexBudget;
   const memberRows = (setId: number, members: readonly LiveMember[]) => {
@@ -272,7 +282,9 @@ export function liveSetMembers(
       members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
-    const setMutations = view.getPropertyMutationsForSet(entityId, setName);
+    const setMutations = typeof view.getPropertyMutationsForSet === 'function'
+      ? view.getPropertyMutationsForSet(entityId, setName)
+      : [];
     const mutationsByName = new Map(setMutations);
     const setHiddenIds = renameHiddenIds(setMutations, setName);
     for (let i = 0; i < members.length; i++) {
@@ -283,16 +295,18 @@ export function liveSetMembers(
       }
     }
     if (touched) {
-      const current = base ?? sourceBase ?? readBase();
+      const current = base ?? sourceBase ?? readBase?.();
+      if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       const present = at >= 0;
       if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
       if (!present && !(
         members.length > 0
+        && typeof view.getForEntity === 'function'
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       )) continue;
       const properties = memberRows(setId, members);
-      const viewSets = sourceBase
+      const viewSets = sourceBase && readBase
         ? readBase().filter((set) => !set.predefined && set.name === setName)
         : [];
       const memberIds = new Set(members.map((m) => m.id));
@@ -339,7 +353,9 @@ export function liveSetMembers(
         }
         const { name, sourceName } = member;
         if (sourceName) {
-          const original = view.getPropertyMutation(entityId, setName, sourceName);
+          const original = typeof view.getPropertyMutation === 'function'
+            ? view.getPropertyMutation(entityId, setName, sourceName)
+            : undefined;
           // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
           const useLive = extractedName(member.id) === name && !renameRemovalHidesMember(original, member.id);
           if (useLive) members[i] = { ...member, sourceName: undefined };
@@ -363,8 +379,8 @@ export function liveSetMembers(
       }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
-    live.set(setName, view.getNewEntity(setId)
-      ? members.map((m) => (view.getNewEntity(m.id) ? { ...m, reusable: false } : m))
+    live.set(setName, getNew?.(setId)
+      ? members.map((m) => (getNew(m.id) ? { ...m, reusable: false } : m))
       : members);
   }
   return { base: base ?? sourceBase, live, unwritable };

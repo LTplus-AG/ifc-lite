@@ -50,6 +50,37 @@ function forgeEndRecord(buffer: ArrayBuffer, mutate: (view: DataView, offset: nu
   throw new Error('test ZIP has no end-of-central-directory record');
 }
 
+/** The single central record of a one-entry test ZIP. */
+function centralRecordOf(zip: Uint8Array): { central: number; record: Uint8Array } {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  for (let offset = 0; offset <= zip.byteLength - 46; offset++) {
+    if (view.getUint32(offset, true) === 0x02014b50) {
+      const end = offset + 46 + view.getUint16(offset + 28, true)
+        + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+      return { central: offset, record: zip.slice(offset, end) };
+    }
+  }
+  throw new Error('test ZIP has no central-directory entry');
+}
+
+/** `prefix` (local headers and data), then `copies` of `record` as the
+ * central directory, then an end record pointing at it. */
+function withDirectory(prefix: Uint8Array, record: Uint8Array, copies: number, comment = new Uint8Array(0)): ArrayBuffer {
+  const out = new Uint8Array(prefix.byteLength + record.byteLength * copies + 22 + comment.byteLength);
+  out.set(prefix);
+  for (let i = 0; i < copies; i++) out.set(record, prefix.byteLength + i * record.byteLength);
+  const end = prefix.byteLength + record.byteLength * copies;
+  const view = new DataView(out.buffer);
+  view.setUint32(end, 0x06054b50, true);
+  view.setUint16(end + 8, Math.min(copies, 0xfffe), true);
+  view.setUint16(end + 10, Math.min(copies, 0xfffe), true);
+  view.setUint32(end + 12, record.byteLength * copies, true);
+  view.setUint32(end + 16, prefix.byteLength, true);
+  view.setUint16(end + 20, comment.byteLength, true);
+  out.set(comment, end + 22);
+  return out.buffer;
+}
+
 function toArrayBuffer(text: string): ArrayBuffer {
   const bytes = new TextEncoder().encode(text);
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -266,68 +297,31 @@ describe('unwrapIfcZip', () => {
       return out.buffer;
     };
     expect(new TextDecoder().decode(await unwrapIfcZip(build(entries)))).toBe(STEP_HEADER);
-    await expect(unwrapIfcZip(build(5000))).rejects.toThrow(/more than 4096 entries/);
   });
 
   it('bounds local file names shared by many central entries', async () => {
     const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
-    const view = new DataView(zip.buffer);
-    let central = -1;
-    for (let offset = 0; offset <= zip.byteLength - 46; offset++) {
-      if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
-    }
-    const nameLength = view.getUint16(central + 28, true);
-    const record = zip.slice(central, central + 46 + nameLength);
+    const { central, record } = centralRecordOf(zip);
     // 300 central entries all naming one local header that claims a
     // 65535-byte name: about 19 MiB of local names JSZip would decode.
-    const count = 300;
-    const directory = new Uint8Array(record.byteLength * count);
-    for (let i = 0; i < count; i++) directory.set(record, i * record.byteLength);
-    const end = new Uint8Array(22);
-    const endView = new DataView(end.buffer);
-    endView.setUint32(0, 0x06054b50, true);
-    endView.setUint16(8, count, true);
-    endView.setUint16(10, count, true);
-    endView.setUint32(12, directory.byteLength, true);
-    endView.setUint32(16, central, true);
-    const forged = new Uint8Array(central + directory.byteLength + end.byteLength);
-    forged.set(zip.subarray(0, central));
-    new DataView(forged.buffer).setUint16(26, 0xffff, true);
-    forged.set(directory, central);
-    forged.set(end, central + directory.byteLength);
-    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/local file names exceed the 16 MiB limit/);
+    const prefix = zip.slice(0, central);
+    new DataView(prefix.buffer).setUint16(26, 0xffff, true);
+    await expect(unwrapIfcZip(withDirectory(prefix, record, 300))).rejects.toThrow(/local file names exceed the 16 MiB limit/);
   });
 
   it('rejects central-directory extra fields over the 1 MiB budget', async () => {
-    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
-    const bytes = new Uint8Array(zip);
-    const view = new DataView(bytes.buffer);
-    let central = -1;
-    for (let offset = 0; offset <= bytes.byteLength - 46; offset++) {
-      if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
-    }
-    // 17 copies of the record, each with a 65535-byte extra block, stay under
-    // the 16 MiB directory cap but exceed the 1 MiB extra-field budget.
-    const nameLength = view.getUint16(central + 28, true);
-    const record = bytes.slice(central, central + 46 + nameLength);
-    new DataView(record.buffer).setUint16(30, 0xffff, true);
-    const entry = new Uint8Array(record.byteLength + 0xffff);
-    entry.set(record);
-    const count = 17;
-    const directory = new Uint8Array(entry.byteLength * count);
-    for (let i = 0; i < count; i++) directory.set(entry, i * entry.byteLength);
-    const end = new Uint8Array(22);
-    const endView = new DataView(end.buffer);
-    endView.setUint32(0, 0x06054b50, true);
-    endView.setUint16(8, count, true);
-    endView.setUint16(10, count, true);
-    endView.setUint32(12, directory.byteLength, true);
-    endView.setUint32(16, central, true);
-    const forged = new Uint8Array(central + directory.byteLength + end.byteLength);
-    forged.set(bytes.subarray(0, central));
-    forged.set(directory, central);
-    forged.set(end, central + directory.byteLength);
-    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/extra fields exceed the 1 MiB limit/);
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const { central, record } = centralRecordOf(zip);
+    // 17 copies, each with a 65535-byte extra block, stay under the 16 MiB
+    // directory cap but exceed the 1 MiB extra-field budget.
+    const nameEnd = 46 + new DataView(record.buffer).getUint16(28, true);
+    const extended = new Uint8Array(nameEnd + 0xffff);
+    extended.set(record.subarray(0, nameEnd));
+    const extendedView = new DataView(extended.buffer);
+    extendedView.setUint16(30, 0xffff, true);
+    extendedView.setUint16(32, 0, true);
+    await expect(unwrapIfcZip(withDirectory(zip.subarray(0, central), extended, 17)))
+      .rejects.toThrow(/extra fields exceed the 1 MiB limit/);
   });
 
   it('bounds a deflated entry by the maximum DEFLATE ratio before allocating', async () => {
@@ -359,21 +353,30 @@ describe('unwrapIfcZip', () => {
     expect(result.resourcesIncomplete).toBe(true);
   });
 
-  it('rejects excessive archive entry counts before JSZip materializes them', async () => {
-    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
-    const forged = forgeEndRecord(zip, (view, offset) => {
-      view.setUint16(offset + 8, 4097, true);
-      view.setUint16(offset + 10, 4097, true);
-    });
-    await expect(unwrapIfcZip(forged)).rejects.toThrow(/more than 4096 entries/);
+  it('rejects more central entries than the cap before JSZip materializes them', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const { central, record } = centralRecordOf(zip);
+    await expect(unwrapIfcZip(withDirectory(zip.subarray(0, central), record, 4097))).rejects.toThrow(/more than 4096 entries/);
   });
 
-  it('rejects oversized central-directory metadata before JSZip loads it', async () => {
+  it('tolerates an end-record entry count JSZip ignores', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeEndRecord(zip, (view, offset) => {
-      view.setUint32(offset + 12, 16 * 1024 * 1024 + 1, true);
+      view.setUint16(offset + 8, 3, true);
+      view.setUint16(offset + 10, 3, true);
     });
-    await expect(unwrapIfcZip(forged)).rejects.toThrow(/central directory exceeds the 16 MiB limit/);
+    expect(new TextDecoder().decode(await unwrapIfcZip(forged))).toBe(STEP_HEADER);
+  });
+
+  it('rejects a central directory over 16 MiB before JSZip loads it', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const { central, record } = centralRecordOf(zip);
+    // Each copy carries a 65535-byte file comment: 257 copies pass 16 MiB.
+    const commented = new Uint8Array(record.byteLength + 0xffff);
+    commented.set(record);
+    new DataView(commented.buffer).setUint16(32, 0xffff, true);
+    await expect(unwrapIfcZip(withDirectory(zip.subarray(0, central), commented, 257)))
+      .rejects.toThrow(/central directory exceeds the 16 MiB limit/);
   });
 
   it('accepts trailing bytes after the end record, as JSZip does', async () => {
@@ -384,17 +387,30 @@ describe('unwrapIfcZip', () => {
   });
 
   it('validates the same end record JSZip parses when a fake one hides in the comment', async () => {
+    // The real end record's comment holds a forged directory (300 entries
+    // naming one local header that claims a 65535-byte name) and a fake end
+    // record pointing at it. JSZip parses the fake one, so must the guard.
     const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
-    const fake = new Uint8Array(22);
-    const fakeView = new DataView(fake.buffer);
+    const { record } = centralRecordOf(zip);
+    const realEnd = zip.byteLength - 22;
+    const commentStart = realEnd + 22;
+    const forgedDirectory = new Uint8Array(record.byteLength * 300);
+    for (let i = 0; i < 300; i++) forgedDirectory.set(record, i * record.byteLength);
+    const fakeEnd = new Uint8Array(22);
+    const fakeView = new DataView(fakeEnd.buffer);
     fakeView.setUint32(0, 0x06054b50, true);
-    fakeView.setUint16(8, 5000, true);
-    fakeView.setUint16(10, 5000, true);
-    const forged = new Uint8Array(zip.byteLength + fake.byteLength);
+    fakeView.setUint32(12, forgedDirectory.byteLength, true);
+    fakeView.setUint32(16, commentStart, true);
+    const comment = new Uint8Array(forgedDirectory.byteLength + fakeEnd.byteLength);
+    comment.set(forgedDirectory);
+    comment.set(fakeEnd, forgedDirectory.byteLength);
+    const forged = new Uint8Array(zip.byteLength + comment.byteLength);
     forged.set(zip);
-    forged.set(fake, zip.byteLength);
-    new DataView(forged.buffer).setUint16(zip.byteLength - 2, fake.byteLength, true);
-    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/more than 4096 entries/);
+    forged.set(comment, zip.byteLength);
+    const view = new DataView(forged.buffer);
+    view.setUint16(realEnd + 20, comment.byteLength, true);
+    view.setUint16(26, 0xffff, true);
+    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/local file names exceed the 16 MiB limit/);
   });
 
   it('extracts zero-byte model and image entries', async () => {

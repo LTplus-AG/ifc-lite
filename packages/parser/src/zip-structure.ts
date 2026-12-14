@@ -6,7 +6,6 @@ import type JSZip from 'jszip';
 
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_ENTRY = 0x02014b50;
-const CENTRAL_DIRECTORY_SIGNATURE = 0x05054b50;
 const ZIP64_END_OF_CENTRAL_DIRECTORY = 0x06064b50;
 const ZIP64_END_LOCATOR = 0x07064b50;
 
@@ -41,8 +40,6 @@ function readUint64(view: DataView, at: number): number {
 }
 
 interface DirectoryBounds {
-  entryCount: number;
-  directoryBytes: number;
   directoryOffset: number;
   /** Where JSZip expects the end record; any gap before it is prepended data. */
   expectedEnd: number;
@@ -56,25 +53,28 @@ function readDirectoryBounds(view: DataView, endRecord: number): DirectoryBounds
   const zip64 = [4, 6, 8, 10].some((field) => view.getUint16(endRecord + field, true) === 0xffff) ||
     directoryBytes === 0xffffffff || directoryOffset === 0xffffffff;
   if (!zip64) {
-    return { entryCount: view.getUint16(endRecord + 10, true), directoryBytes, directoryOffset,
-      expectedEnd: directoryOffset + directoryBytes };
+    return { directoryOffset, expectedEnd: directoryOffset + directoryBytes };
   }
   const locator = lastRecord(view, ZIP64_END_LOCATOR, 20);
   if (locator < 0) throw invalidStructure('the ZIP64 end-of-directory locator is missing');
   if (view.getUint32(locator + 16, true) > 1) throw invalidStructure('multi-volume ZIP files are unsupported');
-  let record = readUint64(view, locator + 8);
-  if (record + 4 > view.byteLength || view.getUint32(record, true) !== ZIP64_END_OF_CENTRAL_DIRECTORY) {
+  // JSZip truncates the 64-bit offset; when it misses the record, JSZip falls
+  // back to the last record signature, and so does this.
+  let record = view.getUint32(locator + 8, true);
+  if (view.getUint32(locator + 12, true) !== 0 || record + 4 > view.byteLength ||
+      view.getUint32(record, true) !== ZIP64_END_OF_CENTRAL_DIRECTORY) {
     record = lastRecord(view, ZIP64_END_OF_CENTRAL_DIRECTORY, 56);
   }
   if (record < 0 || record + 56 > view.byteLength) throw invalidStructure('the ZIP64 end-of-directory record is missing');
-  const recordSize = readUint64(view, record + 4);
   // JSZip's reader never advances through ZIP64 extensible data, so it only
   // loads records without any.
-  if (recordSize > 44) throw invalidStructure('ZIP64 extensible data is unsupported');
+  const recordSize = view.getUint32(record + 4, true);
+  if (view.getUint32(record + 8, true) !== 0 || recordSize > 44) {
+    throw invalidStructure('ZIP64 extensible data is unsupported');
+  }
   const bytes = readUint64(view, record + 40);
   const offset = readUint64(view, record + 48);
-  return { entryCount: readUint64(view, record + 32), directoryBytes: bytes, directoryOffset: offset,
-    expectedEnd: offset + bytes + 20 + 12 + recordSize };
+  return { directoryOffset: offset, expectedEnd: offset + bytes + 20 + 12 + recordSize };
 }
 
 /** An entry's local-header offset, resolving its ZIP64 extra field the way
@@ -115,14 +115,9 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   const view = new DataView(buffer);
   const endRecord = lastRecord(view, END_OF_CENTRAL_DIRECTORY, 22);
   if (endRecord < 0) throw invalidStructure('the end-of-directory record is missing');
-  // JSZip ignores the disk fields unless they hold ZIP64 sentinels.
-  const { entryCount, directoryBytes, directoryOffset, expectedEnd } = readDirectoryBounds(view, endRecord);
-  if (entryCount > MAX_ARCHIVE_ENTRIES) {
-    throw invalidStructure(`the central directory contains more than ${MAX_ARCHIVE_ENTRIES} entries`);
-  }
-  if (directoryBytes > MAX_CENTRAL_DIRECTORY_BYTES) {
-    throw invalidStructure('the central directory exceeds the 16 MiB limit');
-  }
+  // JSZip ignores the disk fields and entry counts; only the directory size
+  // and offset place the directory.
+  const { directoryOffset, expectedEnd } = readDirectoryBounds(view, endRecord);
 
   // Like JSZip, treat a gap before the end record as prepended data (e.g. a
   // self-extracting stub) and shift every offset by it.
@@ -130,23 +125,28 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   if (prepended < 0) {
     throw invalidStructure('the central directory bounds do not match the end record');
   }
-  const directoryEnd = directoryOffset + prepended + directoryBytes;
 
   // JSZip reads the offset fields as signed 32-bit integers.
   if (directoryOffset > 0x7fffffff) throw invalidStructure('the central directory starts beyond the 2 GiB the reader can address');
-  let cursor = directoryOffset + prepended;
+  // Walk exactly what JSZip materializes: central entries from the directory
+  // start until the signature stops matching, whatever the counts claim.
+  const start = directoryOffset + prepended;
+  let cursor = start;
+  let entries = 0;
   let extraFieldBytes = 0;
   let localNameBytes = 0;
-  for (let index = 0; index < entryCount; index++) {
-    if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {
-      throw invalidStructure('a central-directory entry is missing or truncated');
+  while (cursor + 4 <= view.byteLength && view.getUint32(cursor, true) === CENTRAL_DIRECTORY_ENTRY) {
+    if (++entries > MAX_ARCHIVE_ENTRIES) {
+      throw invalidStructure(`the central directory contains more than ${MAX_ARCHIVE_ENTRIES} entries`);
     }
+    if (cursor + 46 > view.byteLength) throw invalidStructure('a central-directory entry is truncated');
     const next = cursor + 46
       + view.getUint16(cursor + 28, true)
       + view.getUint16(cursor + 30, true)
       + view.getUint16(cursor + 32, true);
-    if (next > directoryEnd) {
-      throw invalidStructure('a central-directory entry exceeds the declared bounds');
+    if (next > view.byteLength) throw invalidStructure('a central-directory entry is truncated');
+    if (next - start > MAX_CENTRAL_DIRECTORY_BYTES) {
+      throw invalidStructure('the central directory exceeds the 16 MiB limit');
     }
     // JSZip decodes each entry's LOCAL file name, and many central entries may
     // share one local header, so those names get their own byte budget.
@@ -163,19 +163,6 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
       throw invalidStructure('the central directory extra fields exceed the 1 MiB limit');
     }
     cursor = next;
-  }
-
-  // The optional central-directory digital signature is bounded by the same
-  // byte budget and does not represent another materialized archive entry.
-  if (cursor + 6 <= directoryEnd &&
-      view.getUint32(cursor, true) === CENTRAL_DIRECTORY_SIGNATURE) {
-    cursor += 6 + view.getUint16(cursor + 4, true);
-  }
-  // JSZip reads central entries until the signature stops matching, so the
-  // walk must end exactly where the next record is something else.
-  if (cursor !== directoryEnd ||
-      (directoryEnd + 4 <= view.byteLength && view.getUint32(directoryEnd, true) === CENTRAL_DIRECTORY_ENTRY)) {
-    throw invalidStructure('the entry count does not match the central directory');
   }
 }
 
@@ -222,7 +209,10 @@ export function declaredUncompressedSize(entry: JSZip.JSZipObject): number | und
  * DEFLATE is capped by its maximum ratio, anything else is unknown. */
 export function maxProducibleSize(entry: JSZip.JSZipObject): number | undefined {
   const data = zipEntryData(entry);
-  const compressed = asSize(data?.compressedSize);
+  // JSZip read a negative (2 GiB+) compressed size as a negative slice, so
+  // its data is not what the entry declares.
+  if (typeof data?.compressedSize !== 'number' || data.compressedSize < 0) return undefined;
+  const compressed = asSize(data.compressedSize);
   if (compressed === undefined) return undefined;
   switch (data?.compression?.magic) {
     case STORE_MAGIC: return compressed;

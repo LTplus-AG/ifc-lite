@@ -246,10 +246,10 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
   let output: Uint8Array<ArrayBuffer>;
   try {
     output = new Uint8Array(declaredSize);
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    // No entry name here: names are file data and must not steer the
-    // viewer's out-of-memory classification.
+  } catch {
+    // Engines differ in what they throw for a failed allocation. No entry
+    // name here: names are file data and must not steer the viewer's
+    // out-of-memory classification.
     return Promise.reject(new ZipEntryLimitError('This .ifcZIP archive entry could not be extracted: array buffer allocation failed.'));
   }
 

@@ -127,6 +127,7 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
 function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   let nextCloser = -1;
   let searchedFrom = end;
+  let noCloserFrom = Math.max(start, end - 1);
   const skipTriviaToEnd = (from: number): number => {
     let p = from;
     for (;;) {
@@ -135,12 +136,13 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
         return p;
       }
       const search = p + 2;
-      if (search < searchedFrom || (nextCloser >= 0 && search > nextCloser)) {
-        const hit = text.indexOf('*/', search);
-        nextCloser = hit >= 0 && hit + 2 <= end ? hit : -1;
+      if (search >= noCloserFrom) return -1;
+      if (search < searchedFrom || search > nextCloser) {
+        const hit = text.slice(search, Math.min(end, noCloserFrom + 1)).indexOf('*/');
+        if (hit < 0) { noCloserFrom = search; return -1; }
+        nextCloser = search + hit;
         searchedFrom = search;
       }
-      if (nextCloser < 0) return -1;
       p = nextCloser + 2;
     }
   };

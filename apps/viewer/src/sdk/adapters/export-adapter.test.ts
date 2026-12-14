@@ -2113,3 +2113,64 @@ test('stripScheduleEntities skips STEP trivia before reporting character offset 
     'early-stop unterminated literal reports first non-trivia character offset',
   );
 });
+
+test('hasLiteralRecordBoundary bounds comment-closer search to each literal in linear time (#13370 code review round 14 finding 6)', () => {
+  const literalCount = 2_000;
+  const lines: string[] = [];
+  for (let i = 1; i <= literalCount; i++) {
+    lines.push(i % 2 === 1 ? `#${i}=IFCWALL('a);/*  ');` : `#${i}=IFCWALL('a)/*  ');`);
+  }
+  const source = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    ...lines,
+    "#2001=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    '/* trailing comment */',
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const origIndexOf = String.prototype.indexOf;
+  let closerScannedChars = 0;
+  let stripped = '';
+
+  // Temporary prototype spy to measure bounded comment-closer scanning without wall-clock flakiness.
+  // eslint-disable-next-line no-extend-native
+  String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
+    const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
+    const hit = origIndexOf.call(this, search, fromIndex);
+    if (search === '*/') {
+      closerScannedChars += hit >= 0 ? hit - start + 1 : this.length - start;
+    }
+    return hit;
+  };
+  try {
+    stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+  } finally {
+    String.prototype.indexOf = origIndexOf;
+  }
+
+  assert.ok(
+    closerScannedChars <= source.length * 4,
+    `expected bounded comment-closer scan <= ${source.length * 4} chars, got ${closerScannedChars}`,
+  );
+  assert.ok(!stripped.includes('#2001=IFCTASK'), 'trailing IFCTASK must be stripped');
+  assert.ok(stripped.includes("#1=IFCWALL('a);/*  ');"), 'first literal survives');
+  assert.ok(stripped.includes("#2000=IFCWALL('a)/*  ');"), 'last literal survives');
+
+  const swallowedWithComments = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCWALL('5'',$) /* c */ ; /* d */ #6 = IFCTASK(',',');\n#12=IFCWALL",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(swallowedWithComments, null, STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('5', 'IFCWALL'),
+    'swallowed boundary with closed trivia comments still refuses #5',
+  );
+});

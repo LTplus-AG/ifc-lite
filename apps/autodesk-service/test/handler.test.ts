@@ -70,7 +70,10 @@ describe('Autodesk session gateway', () => {
     const callback = h.handler(signIn.callback()); await h.exchanges(1);
     expect((await h.handler(new Request(`${origin}/api/autodesk/${action}`, { method: 'POST', headers: { cookie: signIn.cookie, origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
     h.release();
-    expect(redirect(await callback)).toMatchObject({ connected: null, error: 'signed-out', session: false });
+    const ended = redirect(await callback);
+    expect(ended).toMatchObject({ connected: null, error: 'signed-out', session: false, cookie: expect.stringContaining('=bootstrap.') });
+    // The callback's late response keeps the viewer's CSRF token usable for starting again.
+    expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: ended.cookie ?? '', origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
     // The exchanged token was never used, and no session holds the one slot: a fresh sign-in still fits.
     expect(h.counts.userinfo).toBe(0);
     expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
@@ -105,12 +108,25 @@ describe('Autodesk session gateway', () => {
   });
   it('counts exchanges in flight and stored sessions together against maxSessions (#13665)', async () => {
     const h = gatedHarness({ maxSessions: 2 }); h.release();
-    expect(redirect(await h.handler((await h.pendingSignIn()).callback())).connected).toBe('1');
-    h.hold(); const [held, refused] = [await h.pendingSignIn(), await h.pendingSignIn()];
-    const heldCallback = h.handler(held.callback()); await h.exchanges(2);
-    const outcome = await h.beforeExchange(3, refused.callback());
-    expect(outcome).toMatchObject({ connected: null, error: 'session-capacity', session: false, cookie: expect.stringContaining('=oauth.') });
-    h.release(); expect(redirect(await heldCallback).connected).toBe('1');
+    try {
+      expect(redirect(await h.handler((await h.pendingSignIn()).callback())).connected).toBe('1');
+      h.hold(); const [held, refused] = [await h.pendingSignIn(), await h.pendingSignIn()];
+      const heldCallback = h.handler(held.callback()); await h.exchanges(2);
+      const outcome = await h.beforeExchange(3, refused.callback());
+      expect(outcome).toMatchObject({ connected: null, error: 'session-capacity', session: false, cookie: expect.stringContaining('=oauth.') });
+      h.release(); expect(redirect(await heldCallback).connected).toBe('1');
+    } finally { h.release(); }
+  });
+  it('gives a cancelled exchange\'s capacity back before the provider answers (#13665)', async () => {
+    const h = gatedHarness({ maxSessions: 1 });
+    try {
+      const [cancelled, next] = [await h.pendingSignIn(), await h.pendingSignIn()];
+      void h.handler(cancelled.callback()); await h.exchanges(1);
+      expect((await h.handler(new Request(`${origin}/api/autodesk/cancel-signin`, { method: 'POST', headers: { cookie: cancelled.cookie, origin, 'x-ifclite-csrf': cancelled.csrf } }))).status).toBe(200);
+      const nextCallback = h.handler(next.callback());
+      expect(await Promise.race([h.exchanges(2).then(() => 'exchange started'), nextCallback.then(response => redirect(response).error)])).toBe('exchange started');
+      h.release(); expect(redirect(await nextCallback).connected).toBe('1');
+    } finally { h.release(); }
   });
   it('lets an anonymous viewer start sign-in again after cancelling, with the same CSRF token (#13665)', async () => {
     const h = harness(); const signIn = await pendingSignIn(h.handler);

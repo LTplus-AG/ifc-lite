@@ -169,8 +169,9 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         console.warn('Autodesk sign-in callback failed', known.code);
         const target = new URL('/oauth/autodesk/callback', config.origin);
         target.searchParams.set('state', url.searchParams.get('state') ?? ''); target.searchParams.set('error', known.code);
-        // A refusal before the transaction was consumed keeps its cookie for a retry; anything else ends it.
-        const anonymousCookie = pending && known instanceof RetryableSignIn ? sessions.pendingCookie(pending) : sessions.cookie();
+        // A refusal before the transaction was consumed keeps its cookie for a retry. Any other failure ends the
+        // sign-in but keeps its CSRF token, so a cancel racing this response does not leave the viewer unable to retry.
+        const anonymousCookie = !pending ? sessions.cookie() : known instanceof RetryableSignIn ? sessions.pendingCookie(pending) : sessions.bootstrapCookie(pending.csrf);
         return new Response(null, { status: 303, headers: { Location: target.href, ...(!session ? { 'Set-Cookie': anonymousCookie } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
       }
       return json({ code: known.code, message: known.message }, known.status);

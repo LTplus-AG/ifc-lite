@@ -73,6 +73,6 @@ export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'>
 export function redirect(response: Response) {
   const params = new URL(response.headers.get('location') ?? '').searchParams;
   const cookie = response.headers.get('set-cookie');
-  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !cookie.includes('=oauth.')),
+  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !/=(oauth|bootstrap)\./.test(cookie)),
     /** The cookie pair the browser would now send. */ cookie: cookie?.split(';')[0] };
 }

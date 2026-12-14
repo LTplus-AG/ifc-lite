@@ -44,7 +44,7 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
 function redirect(response: Response) {
   const params = new URL(response.headers.get('location') ?? '').searchParams;
   const cookie = response.headers.get('set-cookie');
-  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !cookie.includes('=oauth.')),
+  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !/=(oauth|bootstrap)\./.test(cookie)),
     /** The cookie pair the browser would now send. */ cookie: cookie?.split(';')[0] };
 }
 describe('hosted cloud security invariants (#6840)', () => {
@@ -129,7 +129,10 @@ describe('hosted cloud security invariants (#6840)', () => {
       const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
       expect((await h.handle(action, { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
       h.release();
-      expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      const ended = redirect(await callback);
+      expect(ended).toMatchObject({ connected: null, error: 'access_denied', session: false, cookie: expect.stringContaining('=bootstrap.') });
+      // The callback's late response keeps the viewer's CSRF token usable for starting again.
+      expect((await h.handle('authorize', { method: 'POST', headers: { cookie: ended.cookie ?? '', Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
       // The account was never loaded, and no session holds the one slot: a fresh sign-in still fits.
       expect(h.counts.identity).toBe(0);
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
@@ -178,6 +181,17 @@ describe('hosted cloud security invariants (#6840)', () => {
       const outcome = await h.beforeExchange(3, refused.callback());
       expect(outcome).toMatchObject({ connected: null, error: 'access_denied', session: false, cookie: expect.stringContaining('=oauth.') });
       h.release(); expect(redirect(await heldCallback).connected).toBe('1');
+    } finally { h.release(); await h.app.close(); }
+  });
+  it('gives a cancelled exchange\'s capacity back before the provider answers (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 1 });
+    try {
+      const [cancelled, next] = [await h.pendingSignIn(), await h.pendingSignIn()];
+      void cancelled.callback(); await h.exchanges(1);
+      expect((await h.handle('cancel-signin', { method: 'POST', headers: { cookie: cancelled.cookie, Origin: origin, 'x-ifclite-csrf': cancelled.csrf } })).status).toBe(200);
+      const nextCallback = next.callback();
+      expect(await Promise.race([h.exchanges(2).then(() => 'exchange started'), nextCallback.then(response => redirect(response).error)])).toBe('exchange started');
+      h.release(); expect(redirect(await nextCallback).connected).toBe('1');
     } finally { h.release(); await h.app.close(); }
   });
   it('lets an anonymous viewer start sign-in again after cancelling, with the same CSRF token (#13665)', async () => {

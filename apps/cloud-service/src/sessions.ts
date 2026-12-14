@@ -152,7 +152,8 @@ export class CloudSessions {
   }
   cancelPending(transaction: CloudPendingAuthorization): void {
     this.consumePending(transaction);
-    const exchanging = this.exchanging.get(transaction.state); if (exchanging) this.cancel(exchanging);
+    // A cancelled exchange gives its capacity back now, not when the provider answers.
+    const exchanging = this.exchanging.get(transaction.state); if (exchanging) { this.cancel(exchanging); this.exchanging.delete(transaction.state); }
   }
   private consumePending(transaction: CloudPendingAuthorization): boolean {
     for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);

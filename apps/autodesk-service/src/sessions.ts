@@ -170,7 +170,8 @@ export class Sessions {
   }
   cancelPending(transaction: PendingAuthorization): void {
     this.consumePending(transaction);
-    const exchanging = this.exchanging.get(transaction.state); if (exchanging) this.cancelSignIn(exchanging);
+    // A cancelled exchange gives its capacity back now, not when the provider answers.
+    const exchanging = this.exchanging.get(transaction.state); if (exchanging) { this.cancelSignIn(exchanging); this.exchanging.delete(transaction.state); }
   }
   private consumePending(transaction: PendingAuthorization): boolean {
     for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);

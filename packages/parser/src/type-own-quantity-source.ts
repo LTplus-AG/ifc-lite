@@ -22,7 +22,7 @@ import { positionalMetadataValue } from './metadata-edit-value.js';
  * skips anything that is not an IFCELEMENTQUANTITY (e.g. property sets that
  * share the HasPropertySets list on a type).
  */
-function extractQsetsFromIds(
+export function extractQsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
     qsetIds: number[],

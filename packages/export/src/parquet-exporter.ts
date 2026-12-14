@@ -6,17 +6,18 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { renderFrameCoordinateSpace, renderFrameYupToWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcTypeEnum, EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
+import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
-import { parquetSpatialRows } from './parquet-spatial-rows.js';
+import { parquetSourceSpatialRows, parquetSpatialRows } from './parquet-spatial-rows.js';
 import { columnsToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
 import { parquetRelationshipRows } from './parquet-relationship-rows.js';
+import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
+import { buildParquetMetadata } from './parquet-metadata.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;
@@ -283,214 +284,35 @@ export class ParquetExporter {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-
-        const effective = this.getEffective();
-
-        // Collect all positions and normals from meshes
-        const allPositions: number[] = [];
-        const allNormals: number[] = [];
-
-        for (const mesh of this.geometryResult.meshes) {
-            // Same predicate as writeEntities/writeMeshes: a tombstoned
-            // entity's geometry is not a row in Entities.parquet either, so
-            // leaving its vertices here would let VertexBuffer.parquet name
-            // (via Meshes.VertexStart/VertexCount) an entity no other table
-            // has.
-            if (effective?.isDeleted(mesh.expressId)) continue;
-            // Positions are in the element's local frame (world = origin + position).
-            // The BOS columnar layout has no transform column, so bake the per-mesh
-            // origin into the world vertices. Normals are origin-invariant. No-op
-            // when origin is absent/[0,0,0].
-            const o = mesh.origin;
-            if (o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0)) {
-                const p = mesh.positions;
-                for (let i = 0; i < p.length; i += 3) {
-                    allPositions.push(p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]);
-                }
-            } else {
-                allPositions.push(...Array.from(mesh.positions));
-            }
-            allNormals.push(...Array.from(mesh.normals));
-        }
-
-        const vertexCount = allPositions.length / 3;
-
-        // Columnar layout (X[], Y[], Z[] instead of [x,y,z, x,y,z])
-        const x = new Float32Array(vertexCount);
-        const y = new Float32Array(vertexCount);
-        const z = new Float32Array(vertexCount);
-        const nx = new Float32Array(vertexCount);
-        const ny = new Float32Array(vertexCount);
-        const nz = new Float32Array(vertexCount);
-
-        for (let i = 0; i < vertexCount; i++) {
-            x[i] = allPositions[i * 3];
-            y[i] = allPositions[i * 3 + 1];
-            z[i] = allPositions[i * 3 + 2];
-            nx[i] = allNormals[i * 3];
-            ny[i] = allNormals[i * 3 + 1];
-            nz[i] = allNormals[i * 3 + 2];
-        }
-
-        return this.toParquet({
-            X: Array.from(x),
-            Y: Array.from(y),
-            Z: Array.from(z),
-            NormalX: Array.from(nx),
-            NormalY: Array.from(ny),
-            NormalZ: Array.from(nz),
-        });
+        return this.toParquet(buildVertexBufferColumns(this.geometryResult, this.getEffective()));
     }
 
     private async writeIndexBuffer(): Promise<Uint8Array> {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-
-        const effective = this.getEffective();
-
-        // Collect all indices from meshes
-        const allIndices: number[] = [];
-        for (const mesh of this.geometryResult.meshes) {
-            if (effective?.isDeleted(mesh.expressId)) continue;
-            allIndices.push(...Array.from(mesh.indices));
-        }
-
-        const triangleCount = allIndices.length / 3;
-
-        const i0 = new Uint32Array(triangleCount);
-        const i1 = new Uint32Array(triangleCount);
-        const i2 = new Uint32Array(triangleCount);
-
-        for (let i = 0; i < triangleCount; i++) {
-            i0[i] = allIndices[i * 3];
-            i1[i] = allIndices[i * 3 + 1];
-            i2[i] = allIndices[i * 3 + 2];
-        }
-
-        return this.toParquet({ Index0: Array.from(i0), Index1: Array.from(i1), Index2: Array.from(i2) });
+        return this.toParquet(buildIndexBufferColumns(this.geometryResult, this.getEffective()));
     }
 
     private async writeMeshes(): Promise<Uint8Array> {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-
-        const meshes = this.geometryResult.meshes;
-        const effective = this.getEffective();
-        const expressIds: number[] = [];
-        const vertexStarts: number[] = [];
-        const vertexCounts: number[] = [];
-        const indexStarts: number[] = [];
-        const indexCounts: number[] = [];
-
-        let vertexOffset = 0;
-        let indexOffset = 0;
-
-        for (const mesh of meshes) {
-            // Must match writeVertexBuffer/writeIndexBuffer's skip exactly —
-            // those two accumulate the offsets this loop reports, so a mesh
-            // dropped there but kept here (or vice versa) would misalign
-            // every subsequent VertexStart/IndexStart.
-            if (effective?.isDeleted(mesh.expressId)) continue;
-            expressIds.push(mesh.expressId);
-            vertexStarts.push(vertexOffset);
-            vertexCounts.push(mesh.positions.length / 3);
-            indexStarts.push(indexOffset);
-            indexCounts.push(mesh.indices.length);
-
-            vertexOffset += mesh.positions.length / 3;
-            indexOffset += mesh.indices.length;
-        }
-
-        return this.toParquet({
-            ExpressId: expressIds,
-            VertexStart: vertexStarts,
-            VertexCount: vertexCounts,
-            IndexStart: indexStarts,
-            IndexCount: indexCounts,
-        });
+        return this.toParquet(buildMeshColumns(this.geometryResult, this.getEffective()));
     }
 
     private async writeSpatialHierarchy(
         relationships: ReturnType<typeof parquetRelationshipRows>,
         effective: EffectiveEntityIndex | null,
     ): Promise<Uint8Array> {
+        let rows;
         if (effective) {
-            const rows = parquetSpatialRows(relationships, effective);
-            return this.toParquet({
-                ElementId: rows.map(r => r.ElementId),
-                StoreyId: rows.map(r => r.StoreyId),
-                BuildingId: rows.map(r => r.BuildingId),
-                SiteId: rows.map(r => r.SiteId),
-                SpaceId: rows.map(r => r.SpaceId),
-            });
-        }
-
-        if (!this.store.spatialHierarchy) {
-            throw new Error('Spatial hierarchy not available');
-        }
-
-        const rows: Array<{
-            ElementId: number;
-            StoreyId: number;
-            BuildingId: number;
-            SiteId: number;
-            SpaceId: number;
-        }> = [];
-
-        const { spatialHierarchy } = this.store;
-
-        // Build lookup maps for fast parent access
-        const storeyToBuilding = new Map<number, number>();
-        const buildingToSite = new Map<number, number>();
-
-        // Traverse hierarchy to build parent maps
-        const traverse = (node: typeof spatialHierarchy.project, parentBuilding?: number, parentSite?: number): void => {
-            if (node.type === IfcTypeEnum.IfcBuilding) {
-                parentBuilding = node.expressId;
-                if (parentSite !== undefined) {
-                    buildingToSite.set(node.expressId, parentSite);
-                }
-            } else if (node.type === IfcTypeEnum.IfcSite) {
-                parentSite = node.expressId;
-            } else if (node.type === IfcTypeEnum.IfcBuildingStorey) {
-                if (parentBuilding !== undefined) {
-                    storeyToBuilding.set(node.expressId, parentBuilding);
-                }
+            rows = parquetSpatialRows(relationships, effective);
+        } else {
+            if (!this.store.spatialHierarchy) {
+                throw new Error('Spatial hierarchy not available');
             }
-
-            for (const child of node.children) {
-                traverse(child, parentBuilding, parentSite);
-            }
-        };
-
-        traverse(spatialHierarchy.project);
-
-        // @raw-entity-enumeration-ok source-only branch: a supplied mutationView takes the effective relationship-row path above
-        for (const [storeyId, elementIds] of spatialHierarchy.byStorey) {
-            const buildingId = storeyToBuilding.get(storeyId) ?? -1;
-            const siteId = buildingId >= 0 ? (buildingToSite.get(buildingId) ?? -1) : -1;
-
-            for (const elementId of elementIds) {
-                // Check if element is in a space by iterating bySpace
-                let spaceId = -1;
-                // @raw-entity-enumeration-ok source-only branch: live sessions return before this parsed hierarchy walk
-                for (const [sid, spaceElementIds] of spatialHierarchy.bySpace) {
-                    if (spaceElementIds.includes(elementId)) {
-                        spaceId = sid;
-                        break;
-                    }
-                }
-
-                rows.push({
-                    ElementId: elementId,
-                    StoreyId: storeyId,
-                    BuildingId: buildingId,
-                    SiteId: siteId,
-                    SpaceId: spaceId,
-                });
-            }
+            rows = parquetSourceSpatialRows(this.store.spatialHierarchy);
         }
 
         return this.toParquet({
@@ -503,40 +325,7 @@ export class ParquetExporter {
     }
 
     private writeMetadata(relationshipCount: number, propertyCount: number, geometryWritten: boolean): Uint8Array {
-        const metadata: Record<string, unknown> = {
-            version: '2.0.0',
-            generator: 'IFC-Lite',
-            sourceFile: {
-                size: this.store.fileSize,
-                schema: this.store.schemaVersion,
-                entityCount: this.store.entityCount,
-            },
-            export: {
-                timestamp: new Date().toISOString(),
-                format: 'ara3d-bos-compatible',
-            },
-            statistics: {
-                meshCount: this.geometryResult?.meshes.length ?? 0,
-                vertexCount: this.geometryResult ? this.geometryResult.totalVertices : 0,
-                triangleCount: this.geometryResult ? this.geometryResult.totalTriangles : 0,
-                propertyCount,
-                relationshipCount, // distinct exported IfcRel records, not raw edges (#3760/#4205)
-            },
-        };
-
-        if (geometryWritten && this.geometryResult) {
-            // The vertex columns are the viewer's render-frame meshes (Y-up,
-            // RTC-shifted), not IFC world. Say so, with the way back, in the
-            // same keys the Rust BOS writer uses (`parquet_bos.rs`): `world =
-            // M * [x, y, z, 1]`, M column-major f64 in IFC Z-up metres. The
-            // basis swap is folded into M, so `vertexAxes` is informational (#7734).
-            const frame = this.geometryResult.coordinateInfo;
-            metadata.meshCoordinateSpace = renderFrameCoordinateSpace(frame);
-            metadata.vertexAxes = 'y_up';
-            metadata.worldTransform = renderFrameYupToWorldMatrix(frame);
-        }
-
-        return new TextEncoder().encode(JSON.stringify(metadata, null, 2));
+        return buildParquetMetadata(this.store, this.geometryResult, relationshipCount, propertyCount, geometryWritten);
     }
 
     // ═══════════════════════════════════════════════════════════════

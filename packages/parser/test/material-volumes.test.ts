@@ -17,7 +17,7 @@ import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '
 import { MAX_RELATIONSHIPS, readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import { BufferEntitySource } from '../src/entity-source.js';
-import type { MetadataReadView } from '../src/effective-metadata-record.js';
+import { SOURCE_ONLY_VIEW, type MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { appendRelatedQuantitySets } from '../src/property-set-merge.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
@@ -5278,7 +5278,11 @@ ${filler}`);
         expect(viewRetry.getReads()).toBe(3);
 
         const sourceRetry = makeRetryStore();
-        expect(() => extractMaterialVolumes(sourceRetry.store, 10)).toThrow('unexpected source read failure');
+        expect(extractMaterialVolumes(sourceRetry.store, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
         expect(extractMaterialVolumes(sourceRetry.store, 10)).toEqual(retryViewExpected);
         expect(sourceRetry.getReads()).toBe(2);
 
@@ -5306,14 +5310,22 @@ ${filler}`);
             return { store, getReads: () => reads };
         };
         const viewLookup = makeLookupStore();
-        expect(() => extractMaterialVolumes(viewLookup.store, 10, new MutablePropertyView(null, 'm')))
-            .toThrow('unexpected lookup failure');
-        const lookupViewExpected = extractMaterialVolumes(viewLookup.store, 10, new MutablePropertyView(null, 'm'));
+        const lookupView = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(viewLookup.store, 10, lookupView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+        const lookupViewExpected = extractMaterialVolumes(viewLookup.store, 10, lookupView);
         expect(lookupViewExpected).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
         expect(viewLookup.getReads()).toBe(2);
 
         const sourceLookup = makeLookupStore();
-        expect(() => extractMaterialVolumes(sourceLookup.store, 10)).toThrow('unexpected lookup failure');
+        expect(extractMaterialVolumes(sourceLookup.store, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
         expect(extractMaterialVolumes(sourceLookup.store, 10)).toEqual(lookupViewExpected);
         expect(sourceLookup.getReads()).toBe(2);
 
@@ -5681,6 +5693,100 @@ ${extraSets}
         expect(extractMaterialVolumes(storeB, 10)).toMatchObject({ elementVolume: 9, complete: true });
         expect(extractMaterialVolumes(storeA, 10)).toMatchObject({ elementVolume: 2, complete: true });
         expect(extractMaterialVolumes(storeB, 10)).toMatchObject({ elementVolume: 9, complete: true });
+    });
+
+    it('returns incomplete without throwing when quantitySetInventoryDiffers hits non-refusal retry-row errors and recovers on transient failures (#13363)', async () => {
+        const base = await parse(`#13=IFCWALL('w2',$,'Wall2',$,$,$,$,$,$);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#36=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#13),(#40,#32));`, '#3,#4', 'IFC4X3');
+
+        const makeAlwaysThrowingStore = () => {
+            let reads = 0;
+            const store: IfcDataStore = {
+                ...base,
+                selectionRelationshipIndex: {
+                    ...base.selectionRelationshipIndex!,
+                    retryTypeRows: [75],
+                },
+                getEntity: id => {
+                    if (id === 40) {
+                        reads++;
+                        throw new TypeError('always failing retry row decode');
+                    }
+                    return base.getEntity(id);
+                },
+            };
+            return { store, getReads: () => reads };
+        };
+
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const alwaysThrowing = makeAlwaysThrowingStore();
+            expect(extractMaterialVolumes(alwaysThrowing.store, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+            expect(extractMaterialVolumes(alwaysThrowing.store, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+            expect(alwaysThrowing.getReads()).toBe(2);
+            expect(quantitySetInventoryDiffers(alwaysThrowing.store, [10], view ?? SOURCE_ONLY_VIEW, [32])).toBe(true);
+            expect(alwaysThrowing.getReads()).toBe(3);
+        }
+
+        const makeTransientStore = () => {
+            let reads = 0;
+            const store: IfcDataStore = {
+                ...base,
+                selectionRelationshipIndex: {
+                    ...base.selectionRelationshipIndex!,
+                    retryTypeRows: [75],
+                },
+                getEntity: id => {
+                    if (id === 40) {
+                        reads++;
+                        if (reads === 1) throw new TypeError('transient retry row decode');
+                    }
+                    return base.getEntity(id);
+                },
+            };
+            return { store, getReads: () => reads };
+        };
+
+        const noViewTransient = makeTransientStore();
+        expect(extractMaterialVolumes(noViewTransient.store, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+        expect(noViewTransient.getReads()).toBe(1);
+        expect(extractMaterialVolumes(noViewTransient.store, 10)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+        expect(noViewTransient.getReads()).toBe(2);
+
+        const emptyViewTransient = makeTransientStore();
+        const emptyView = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(emptyViewTransient.store, 10, emptyView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+        expect(emptyViewTransient.getReads()).toBe(1);
+        expect(extractMaterialVolumes(emptyViewTransient.store, 10, emptyView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+        expect(emptyViewTransient.getReads()).toBe(2);
     });
 });
 

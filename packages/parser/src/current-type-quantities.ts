@@ -96,9 +96,9 @@ function readCurrentSafely(store: IfcDataStore, entityId: number, view: Metadata
 export function hasCurrentType(store: IfcDataStore, entityId: number, view: MetadataReadView): boolean {
     try {
         return inventory(store, view).relationships.typesOf(entityId).length > 0;
-    } catch (error) {
-        if (error instanceof CurrentQuantityRefusal) return true;
-        throw error;
+    } catch {
+        // swallow-ok: refusal or unexpected decode error counts as typed so no caller substitutes another type.
+        return true;
     }
 }
 
@@ -106,25 +106,24 @@ export function hasCurrentType(store: IfcDataStore, entityId: number, view: Meta
  * of the current relationship inventory makes that answer incomplete. `ids` are the
  * entity and the saved base it reads through (the same id unless it is an alias). */
 export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly number[], view: MetadataReadView, listed: readonly number[]): boolean {
-    let current: readonly number[];
     try {
         const relationships = inventory(store, view).relationships;
-        current = [...new Set(ids.flatMap(id => relationships.definitionsOf(id)))];
-    } catch (error) {
-        if (error instanceof CurrentQuantityRefusal) return true;
-        throw error;
+        const current = [...new Set(ids.flatMap(id => relationships.definitionsOf(id)))];
+        const saved = new Set(listed);
+        const attached = new Set(current);
+        const isQuantityOrUnreadable = (id: number) => {
+            if (view.isDeleted(id)) return false;
+            const record = effectiveMetadataRecord(store, id, view);
+            if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+            const type = retypedSourceType(store, id, view);
+            return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
+        };
+        return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
+            || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
+    } catch {
+        // swallow-ok: refusal or unexpected decode error (uncached in inventories) makes live inventory unknowable; retry next call.
+        return true;
     }
-    const saved = new Set(listed);
-    const attached = new Set(current);
-    const isQuantityOrUnreadable = (id: number) => {
-        if (view.isDeleted(id)) return false;
-        const record = effectiveMetadataRecord(store, id, view);
-        if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-        const type = retypedSourceType(store, id, view);
-        return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
-    };
-    return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
-        || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
 }
 
 /** Admits complex members without the #7353 flat refusal. With `onComplex`, visits

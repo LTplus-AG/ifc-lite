@@ -280,6 +280,17 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     for (const name of ['Bitumenbahn', 'Bitumen']) expect(await assigned(name), name).toBe('09.003');
   });
 
+  it('covers a key on part of a term alone, of several keys only where the candidate names it (/code-review on 219834e56a)', () => {
+    // One key: half a term still ranks (`EPDM` lists the bituminous Dichtungsbahn low).
+    expect(conceptCoverage(expandSynonyms('EPDM').concepts, indexedTokens('09.003'))).toBeGreaterThan(0);
+    // Two keys: part of the bitumen term covers the key but does not count it (0.75 / 2).
+    expect(conceptCoverage(expandSynonyms('Bitumen EPDM').concepts, indexedTokens('09.004'))).toBe(0.375);
+    // A key the candidate names by its words but no term covers adds no share.
+    expect(conceptCoverage([{ terms: [['aaaa']], words: ['beton'] }, { terms: [['zzzz']], words: ['zzzz'] }], ['hochbaubeton', 'zzzz'])).toBe(0.25);
+    // A generic candidate word names no specific key: `platte` is no `gipsplatte`.
+    expect(keysNamed(expandSynonyms('Gipsplatte').concepts, ['platte'])).toBe(0);
+  });
+
   it('gives a generic candidate word no credit against a specific KBOB term', () => {
     expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['platte'])).toBe(0);
     expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['gipskartonplatte'])).toBe(1);

@@ -158,14 +158,13 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
-    const named = keysNamed(synonyms.concepts, e.nameTokens);
-    const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens, named);
+    const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
     // word itself still counts, as a fallback below them. With several keys,
     // the words count only as far as the candidate names the keys: `Beton
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
-    const share = synonyms.concepts.length > 1 ? named : 1;
+    const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     // Guarded for ties too: the words of keys a candidate does not name rank nothing.
     const directScore = coverage(direct, e.nameTokens) * share;
     const name = synonyms.complete

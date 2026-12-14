@@ -84,27 +84,31 @@ const inFamily = (shared: string | undefined, candidate: readonly string[]): boo
  * neither key of `Bitumen EPDM`.
  */
 function names({ words, terms, shared }: SynonymConcept, candidate: readonly string[]): boolean {
-  const all = (w: readonly string[], generic: number) => w.length > 0 && w.every((q) => bestSimilarity(q, candidate, generic) > 0);
-  return all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || inFamily(shared, candidate);
+  // No generic credit, as in termCoverage: `platte` names no `gipsplatte`.
+  const all = (w: readonly string[]) => w.length > 0 && w.every((q) => bestSimilarity(q, candidate, 0) > 0);
+  return all(words) || terms.some(all) || inFamily(shared, candidate);
 }
 
 /**
  * Mean over concepts of the best-covered alternative: OR within a key, AND
  * across keys. Every key counts the same, so a long key does not carry a
  * short one it misses (`rigid insulation steel`). The mean is scaled by the
- * share of keys the candidate {@link names}, so one unnamed key of two halves
- * the score twice: `steel insulation` ranks Glaswolle but never assigns it,
- * nor does `Bitumen EPDM` assign the EPDM membrane. The family covers a key
- * less than a term. `named` is {@link keysNamed}, when the caller has it.
+ * share of keys covered, so one uncovered key of two halves the score twice:
+ * `steel insulation` ranks Glaswolle but never assigns it. Of several keys,
+ * one counts as covered only if the candidate also {@link names} it:
+ * `Bitumen EPDM` does not assign the EPDM membrane. The family covers a key
+ * less than a term.
  */
-export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[], named = keysNamed(concepts, candidate)): number {
+export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
   let sum = 0;
-  for (const { terms, shared } of concepts) {
-    let best = inFamily(shared, candidate) ? WEIGHTS.generic : 0;
-    for (const term of terms) best = Math.max(best, termCoverage(term, candidate));
+  let covered = 0;
+  for (const c of concepts) {
+    let best = inFamily(c.shared, candidate) ? WEIGHTS.generic : 0;
+    for (const term of c.terms) best = Math.max(best, termCoverage(term, candidate));
     sum += best;
+    if (best > 0 && (concepts.length === 1 || names(c, candidate))) covered++;
   }
-  return concepts.length === 0 ? 0 : (sum / concepts.length) * named;
+  return concepts.length === 0 ? 0 : (sum / concepts.length) * (covered / concepts.length);
 }
 
 /** The share of keys the candidate {@link names}: `Massivholzplatte` names one of `Beton Holz`. */

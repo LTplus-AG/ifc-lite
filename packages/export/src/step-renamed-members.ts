@@ -35,8 +35,9 @@ export function collectRenameSources(
   for (const set of sets) {
     if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
   }
-  // A native namesake deleted before A -> B still needs detaching,
-  // but cannot supply B's identity, description, members or validation errors.
+  // A deleted set that is recreated or receives a moved member keeps its source
+  // GlobalId and Description; a whole-set rename destination takes identity from
+  // the rename source instead.
   const destinations = new Set(renamedSets.values());
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
   const memberDestination = memberReuseDestination(view, entityId, destination);

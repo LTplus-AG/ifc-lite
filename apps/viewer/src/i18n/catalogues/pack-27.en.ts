@@ -175,6 +175,9 @@ export const pack27En = {
   'assistant.evidence': 'Inspect evidence sent to the model',
   'assistant.you': 'You',
   'assistant.missingKey': 'Add an API key for the selected model, then send again.',
+  'assistant.modelHint': 'Models with a key icon need your API key.',
+  'assistant.addProviderKey': 'Add {provider} API key',
+  'assistant.providerKeySaved': '{provider} API key saved',
   'assistant.missingModel': 'No AI model is configured. Add an API key and select a model, or configure models for the server proxy.',
   'assistant.contextLimit': 'Conversation limit reached. Refresh evidence to start a new conversation.',
   'assistant.prompt': 'Ask about these results',
@@ -270,6 +273,7 @@ export const pack27En = {
   'chat.codeBlock.fixThis': 'Fix this',
   'chat.codeBlock.rerun': 'Re-run',
   // ── ModelSelector.tsx ──
+  'chat.modelSelector.choose': 'Choose AI model',
   'chat.modelSelector.free': 'Free',
   'chat.modelSelector.anthropic': 'Anthropic',
   'chat.modelSelector.openai': 'OpenAI',

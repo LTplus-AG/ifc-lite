@@ -73,8 +73,6 @@ test('German AI report: checked claims, contradicted claim edit, refresh reconci
     prompt = (route.request().postDataJSON() as { messages: Array<{ content: string }> }).messages.at(-1)?.content ?? '';
     await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\ndata: [DONE]\n\n` });
   });
-  // Local builds may ship without a configured default model; the recorded answer is the same either way.
-  await page.evaluate(() => (globalThis as unknown as Store<{ chatActiveModel: string }>).__ifc_lite_viewer_store__.setState({ chatActiveModel: 'openai/gpt-free' }));
   await clickPanelAction(page, panelHeader(page, 'Clash detection'), 'Discuss with AI');
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });
   await assistant.getByText('Review report draft', { exact: true }).click();

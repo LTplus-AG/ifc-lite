@@ -4,7 +4,7 @@
 
 import { useChanged } from '@/hooks/useChanged';
 import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, GitMerge, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -182,6 +182,7 @@ export function LayerMergeSection() {
   }), []);
 
   const registryClient = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
+  const warnedRegistryClient = useRef<LayerRegistryClient | null>(null);
 
   const refresh = useCallback(() => getBrowserLayerStore().then(async store => {
     const refs = Object.keys(store.listRefs());
@@ -193,8 +194,11 @@ export function LayerMergeSection() {
         setRegistryRefs(Object.keys(remote.refs));
       } catch (error) {
         // On an access-controlled server this is a 401: room tokens never
-        // authorize the registry.
-        console.warn('[layer merge] Registry refs unavailable', error);
+        // authorize the registry. Refresh runs on every layer edit; warn once.
+        if (warnedRegistryClient.current !== registryClient) {
+          warnedRegistryClient.current = registryClient;
+          console.warn('[layer merge] Registry refs unavailable', error);
+        }
         setRegistryRefs([]);
       }
     }

@@ -41,7 +41,6 @@ import {
   verifyRoomToken,
   type RoomTokenClaims,
 } from './room-token.js';
-import { isReservedAuthRoom } from './http-authorizers.js';
 import { createRateLimiter, type RateLimiter } from './rate-limit.js';
 import { type AuthenticateFn, type Role } from './auth.js';
 import type { StartCollabServerOptions } from './server.js';
@@ -235,9 +234,6 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
 
   const verifyJoin = createRoomTokenAuthenticator({ secret, isRevoked: (jti) => revoked.has(jti), now: opts.now });
   const authenticate: AuthenticateFn = async (token, roomId) => {
-    // Never a real room: a token for one would pass the default blob or
-    // registry authorizer if an embedder drops this policy's overrides.
-    if (isReservedAuthRoom(roomId)) return null;
     const principal = await verifyJoin(token, roomId);
     if (!principal) return null;
     // Re-verified synchronously: a release that revoked this token, or the

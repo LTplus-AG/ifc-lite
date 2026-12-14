@@ -22,7 +22,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type * as http from 'node:http';
 import type { AuthenticateFn, Principal, Role } from './auth.js';
-import { isReservedAuthRoom } from './http-authorizers.js';
 
 const VALID_ROLES: ReadonlySet<string> = new Set([
   'viewer',
@@ -188,6 +187,27 @@ export interface RoomTokenAuthenticatorOptions {
 }
 
 /**
+ * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
+ * content-addressed and not room-scoped, but reusing the WS `authenticate`
+ * hook keeps the credential scheme identical. Custom authenticators that
+ * key off roomId see this sentinel and can grant/deny blob access
+ * explicitly.
+ */
+export const BLOB_AUTH_ROOM = '__blobs__';
+
+/** Room key the default registry authorizer authenticates against. */
+export const REGISTRY_AUTH_ROOM = '__layer_registry__';
+
+/**
+ * Whether `roomId` is one of the pseudo-rooms above. A room token for one of
+ * these names would double as a blob or registry credential under the default
+ * authorizers, so room tokens are never minted or accepted for them.
+ */
+export function isReservedAuthRoom(roomId: string): boolean {
+  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
+}
+
+/**
  * Build an `AuthenticateFn` that authorizes a websocket connection from a
  * room token. Pass to `startCollabServer({ authenticate })`.
  */
@@ -195,6 +215,7 @@ export function createRoomTokenAuthenticator(
   opts: RoomTokenAuthenticatorOptions,
 ): AuthenticateFn {
   return async (token, roomId) => {
+    if (isReservedAuthRoom(roomId)) return null;
     const claims = verifyRoomToken(token ?? '', {
       secret: opts.secret,
       room: roomId,

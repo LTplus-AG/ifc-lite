@@ -5,17 +5,9 @@
 /** Blob and layer-registry authorizers derived from the websocket `authenticate` hook. */
 
 import { canWrite, type AuthenticateFn, type Principal } from './auth.js';
+import { BLOB_AUTH_ROOM, REGISTRY_AUTH_ROOM } from './room-token.js';
 import type { BlobAuthorizeFn } from './blob-route.js';
 import type { RegistryAuthorizeFn } from './layer-registry-route.js';
-
-/**
- * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
- * content-addressed and not room-scoped, but reusing the WS `authenticate`
- * hook keeps the credential scheme identical. Custom authenticators that
- * key off roomId see this sentinel and can grant/deny blob access
- * explicitly.
- */
-const BLOB_AUTH_ROOM = '__blobs__';
 
 /**
  * Derive a blob authorizer from the websocket `authenticate` hook so the
@@ -23,18 +15,6 @@ const BLOB_AUTH_ROOM = '__blobs__';
  * token) is rejected; PUT/DELETE additionally require write capability,
  * GET/HEAD/list accept any authenticated principal.
  */
-/** Room key the registry authorizer authenticates against. */
-const REGISTRY_AUTH_ROOM = '__layer_registry__';
-
-/**
- * Whether `roomId` is one of the pseudo-rooms above. A room credential for one
- * of these names would double as a blob or registry credential under the
- * default authorizers, so they are never minted or joined as real rooms.
- */
-export function isReservedAuthRoom(roomId: string): boolean {
-  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
-}
-
 /**
  * Derive a registry authorizer from the websocket `authenticate` hook —
  * same scheme as blobs: reads accept any authenticated principal, writes

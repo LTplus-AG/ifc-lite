@@ -92,7 +92,7 @@ interface Reading extends Negated {
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
   const pieces = folded(t).replace(NEGATION, ',').split(/([^a-z]+)/);
-  const cancelled = (i: number) => i >= 2 && /^(?:[ \t\u00a0]+|[-\u00ad\u2010-\u2015\u2212])$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
+  const cancelled = (i: number) => i >= 2 && /^(?:\s+|[-\u00ad\u2010-\u2015\u2212])$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
 

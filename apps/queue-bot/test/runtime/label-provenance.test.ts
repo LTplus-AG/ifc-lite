@@ -465,6 +465,72 @@ describe('readWorld label provenance budget (#13196)', () => {
   });
 });
 
+describe('release PR admission (automation-applied queue label)', () => {
+  // Release automation labels the version PR as `github-actions` (#13017, 2026-12-13 22:47 UTC).
+  const botLabel = slice(1, [gql('labeled', 'github-actions')]);
+  const commit = (login: string, oid: string, signedByGitHub = true) => ({
+    commit: { oid, message: 'Version Packages', author: { user: { login } }, signature: { isValid: signedByGitHub, wasSignedByGitHub: signedByGitHub } },
+  });
+  const versionCommit = commit('ifc-lite-release-bot', 'h13017'.padEnd(40, '0'));
+  const release = (over: Partial<RawPr> = {}): RawPr =>
+    rawPr(13017, {
+      headRefName: 'changeset-release/main',
+      author: { login: 'ifc-lite-release-bot' },
+      commits: { totalCount: 1, nodes: [versionCommit] },
+      timelineItems: botLabel,
+      ...over,
+    });
+
+  it('refuses a bot-applied queue label on a non-release PR', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(41, { author: { login: 'ifc-lite-release-bot' }, timelineItems: botLabel });
+    expect(await labelsOf(client, pr)).toEqual([]);
+    expect(gh.requests).toEqual([]);
+  });
+
+  it('refuses a bot-applied queue label on a changeset-release PR from another author', async () => {
+    const { client } = harness();
+    const pr = release({ author: { login: 'dev' } });
+    expect(await labelsOf(client, pr)).toEqual([]);
+  });
+
+  it('refuses a fork whose branch is named changeset-release/*', async () => {
+    const { client } = harness();
+    const pr = release({ isCrossRepository: true });
+    expect(await labelsOf(client, pr)).toEqual([]);
+  });
+
+  it('refuses a release-account PR from another changeset-release branch or into another base', async () => {
+    const { client } = harness();
+    expect(await labelsOf(client, release({ headRefName: 'changeset-release/experiment' }))).toEqual([]);
+    expect(await labelsOf(client, release({ baseRefName: 'next' }))).toEqual([]);
+  });
+
+  it('refuses the release PR once the release account did not author every commit', async () => {
+    const { client } = harness();
+    const pushed = commit('dev', 'd'.repeat(40));
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, pushed] } }))).toEqual([]);
+    // Over 50 commits: the unseen ones could be anyone's.
+    expect(await labelsOf(client, release({ commits: { totalCount: 51, nodes: [versionCommit] } }))).toEqual([]);
+    // A commit made locally with the release account's email: its author resolves, but GitHub did not sign it.
+    const forged = commit('ifc-lite-release-bot', 'f'.repeat(40), false);
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, forged] } }))).toEqual([]);
+    // No commits read: nothing shows who authored the head.
+    expect(await labelsOf(client, release({ commits: { totalCount: 0, nodes: [] } }))).toEqual([]);
+  });
+
+  it('admits the release PR with a bot-applied label, reading no label history', async () => {
+    const { gh, client } = harness();
+    expect(await labelsOf(client, release())).toEqual(['queue']);
+    // #13017's shape: 281 label events, the GraphQL slice incomplete and REST unable to reach the newest.
+    const long = release({ timelineItems: slice(281, [gql('labeled', 'github-actions')]) });
+    const r = (await tick(client, [long], { memory: queuedMemory(13017) })).get(13017)!;
+    expect(r.labels).toEqual(['queue']);
+    expect(r.unverified).toBe(false);
+    expect(gh.requests).toEqual([]);
+  });
+});
+
 describe('linkRel', () => {
   const header = `<${BASE}/x?page=2>; rel="next", <${BASE}/x?page=9>; rel="last", <${BASE}/x?page=1>; rel="prev first"`;
   it('reads each relation and rejects links outside the API origin', () => {

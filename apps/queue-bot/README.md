@@ -252,6 +252,17 @@ whose history cannot be verified, does not admit the PR. A maintainer can
 remove and reapply the queue label to authorize it. Holds and the normal
 readiness gates still apply.
 
+The changesets version PR is the one exception. Release automation applies
+`queue` to it as `github-actions`. A PR from this repo's
+`changeset-release/<base>` branch into the base, opened by
+`ifc-lite-release-bot` (the `RELEASE_PAT` account in `release.yml`), with
+every commit authored by that account and signed by GitHub (the release
+action commits through the API), is admitted on any applied queue label,
+whoever applied it: anyone who can label PRs can queue it. Its label history
+is not read: it runs to hundreds of label events, beyond what REST can page
+back through. A commit pushed to the branch by anyone else, or made locally
+with the release account's email, ends the exception.
+
 The world query reads the label events with `timelineItems(last: 100)`, but
 GitHub can return fewer nodes than the connection's `filteredCount` (label
 events only; `totalCount` counts every timeline item) with both page flags

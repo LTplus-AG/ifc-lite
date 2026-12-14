@@ -48,12 +48,6 @@
 5 rust/processing/src/appearance/authored.rs
 3 rust/processing/src/appearance/catalog.rs
 2 rust/processing/src/appearance/evaluated.rs
-6 rust/processing/src/appearance/evaluated_openings.rs
-3 rust/processing/src/appearance/evaluated_replacement.rs
-11 rust/processing/src/appearance/evaluated_source.rs
-11 rust/processing/src/appearance/mapping.rs
-2 rust/processing/src/appearance/mod.rs
-19 rust/processing/src/appearance/page_material.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
 9 rust/processing/src/data_model/materials.rs

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use super::source::{numbers, Source};
 use super::types::{AppearanceItem, AppearanceRequest, Mapping, MappingFrame};
-use ifc_lite_core::{AttributeValue as A, IfcType};
+use ifc_lite_core::{slot, AttributeValue as A, IfcType};
 use ifc_lite_geometry::GeometryRouter;
 
 pub(super) fn rows<const N: usize>(value: Option<&A>) -> Result<Vec<[f64; N]>, String> {
@@ -87,16 +87,16 @@ pub(super) fn map_item(
     budget: &mut super::budget::PlanBudget,
 ) -> Result<AppearanceItem, String> {
     let item = source.entity(item_id)?;
-    if !matches!(item.get(4), None | Some(A::Null)) {
+    if !matches!(item.get(slot::IfcTriangulatedFaceSet::PN_INDEX.index()), None | Some(A::Null)) {
         return Err("PnIndex face sets are not supported yet".into());
     }
-    let coordinate_id = item.get_ref(0).ok_or("Missing face-set Coordinates")?;
+    let coordinate_id = item.get_ref(slot::IfcTriangulatedFaceSet::COORDINATES.index()).ok_or("Missing face-set Coordinates")?;
     let coordinate_entity = source.entity(coordinate_id)?;
     if coordinate_entity.ifc_type != IfcType::IfcCartesianPointList3D {
         return Err("Coordinates must be IfcCartesianPointList3D".into());
     }
-    let point_count = coordinate_entity.get(0).and_then(A::as_list).ok_or("Missing coordinate list")?.len();
-    let triangle_count = item.get(3).and_then(A::as_list).ok_or("Missing face indices")?.len();
+    let point_count = coordinate_entity.attr(slot::IfcCartesianPointList3D::COORD_LIST).and_then(A::as_list).ok_or("Missing coordinate list")?.len();
+    let triangle_count = item.get(slot::IfcTriangulatedFaceSet::COORD_INDEX.index()).and_then(A::as_list).ok_or("Missing face indices")?.len();
     let uv_count = match &request.mapping {
         Mapping::Planar { .. } => point_count,
         Mapping::Box { .. } => triangle_count.checked_mul(3).ok_or(super::budget::BUDGET_ERROR)?,
@@ -104,14 +104,14 @@ pub(super) fn map_item(
             let maps = source.texture_maps.get(&item_id).ok_or("No existing texture mapping")?;
             if maps.len() != 1 { return Err("Ambiguous existing texture maps".into()); }
             let map = source.entity(maps[0])?;
-            let list = source.entity(map.get_ref(2).ok_or("Missing texture coordinate list")?)?;
-            list.get(0).and_then(A::as_list).ok_or("Missing texture coordinate list")?.len()
+            let list = source.entity(map.get_ref(slot::IfcIndexedTriangleTextureMap::TEX_COORDS.index()).ok_or("Missing texture coordinate list")?)?;
+            list.get(slot::IfcTextureVertexList::TEX_COORDS_LIST.index()).and_then(A::as_list).ok_or("Missing texture coordinate list")?.len()
         }
     };
     // Reserve before building projected arrays or invoking canonical meshing.
     budget.reserve(point_count, triangle_count, uv_count)?;
-    let mut positions = rows::<3>(coordinate_entity.get(0))?;
-    let coord_index = triangles(item.get(3), positions.len())?;
+    let mut positions = rows::<3>(coordinate_entity.attr(slot::IfcCartesianPointList3D::COORD_LIST))?;
+    let coord_index = triangles(item.get(slot::IfcTriangulatedFaceSet::COORD_INDEX.index()), positions.len())?;
     let (mut tex_coords, tex_coord_index) = match &request.mapping {
         Mapping::ExistingUv {
             scale,
@@ -198,13 +198,13 @@ fn map_existing_uv(
     }
     let map_id = maps[0];
     let map = source.entity(map_id)?;
-    let list_id = map.get_ref(2).ok_or("Missing texture coordinate list")?;
+    let list_id = map.get_ref(slot::IfcIndexedTriangleTextureMap::TEX_COORDS.index()).ok_or("Missing texture coordinate list")?;
     let list = source.entity(list_id)?;
     if list.ifc_type != IfcType::IfcTextureVertexList {
         return Err("TexCoords must be IfcTextureVertexList".into());
     }
-    let mut uv = rows::<2>(list.get(0))?;
-    let indices = match map.get(3) {
+    let mut uv = rows::<2>(list.attr(slot::IfcTextureVertexList::TEX_COORDS_LIST))?;
+    let indices = match map.get(slot::IfcIndexedTriangleTextureMap::TEX_COORD_INDEX.index()) {
         None | Some(A::Null) => {
             if uv.len() != positions_len {
                 return Err("Implicit UVs do not match Coordinates".into());

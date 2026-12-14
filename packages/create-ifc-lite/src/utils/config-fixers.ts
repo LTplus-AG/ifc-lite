@@ -116,6 +116,16 @@ function isInstallablePublishedVersion(packageName: string, version: string): bo
 }
 
 /**
+ * The newest stable versions to try, newest first. Prereleases are skipped:
+ * `release.yml` publishes daily `X.Y.Z-nightly-...` snapshots, which sort
+ * above the stable `X.Y.(Z-1)` and would otherwise fill the window and leak
+ * into a stable scaffold.
+ */
+export function stableVersionCandidates(versions: readonly string[]): string[] {
+  return versions.filter((version) => /^\d+\.\d+\.\d+$/.test(version)).slice(-MAX_VERSION_CANDIDATES).reverse();
+}
+
+/**
  * Fetch the latest installable published version of a specific npm package.
  * Results are cached so repeated calls for the same package are free.
  * Throws when the registry is unreachable so scaffolds never emit broken
@@ -126,8 +136,7 @@ export function getPackageVersion(packageName: string): string {
     return versionCache.get(packageName)!;
   }
   try {
-    const versions = [...getPublishedVersions(packageName)];
-    const recentVersions = versions.slice(-MAX_VERSION_CANDIDATES).reverse();
+    const recentVersions = stableVersionCandidates([...getPublishedVersions(packageName)]);
     const selectedVersion = recentVersions.find((version) =>
       isInstallablePublishedVersion(packageName, version)
     );

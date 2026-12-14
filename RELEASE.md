@@ -9,6 +9,13 @@ The release process is **fully automated** via GitHub Actions. All you need to d
 1. Add changesets to your PRs
 2. Merge the automated "Version Packages" PR when ready to release
 
+There are two channels:
+
+| Channel | npm dist-tag | When | Install |
+|---|---|---|---|
+| Stable | `latest` | when the Version Packages PR lands | `npm i @ifc-lite/<pkg>` |
+| Nightly | `nightly` | nightly, from `main`'s tip once its CI passed | `npm i @ifc-lite/<pkg>@nightly` |
+
 ## Developer Workflow
 
 ### Adding Changes (Required for PRs)
@@ -53,6 +60,22 @@ Add support for IFC4X3 entities
    - GitHub Release is created with the root `v<version>` tag
    - When `@ifc-lite/server-bin` was published, a separate `server-v<server-bin version>` release is created; `.github/workflows/server-binaries.yml` cross-compiles the server for 6 platforms (Linux x64/ARM64/musl, macOS x64/ARM64, Windows x64) and attaches the archives to that release, not to the root `v*` one
 
+### Nightly releases
+
+The `nightly` job in `.github/workflows/release.yml` publishes [Changesets snapshot](https://github.com/changesets/changesets/blob/main/docs/snapshot-releases.md) versions of every package that has a pending changeset, to the npm `nightly` dist-tag. A nightly version is the next stable version plus the build time and commit, e.g. `@ifc-lite/geo@0.2.1-nightly-20261214135630.g1d07f14` (`snapshot` in `.changeset/config.json`). Internal dependencies point at the nightly versions built with them.
+
+- **What it never does.** It never publishes to `latest`, commits nothing, pushes nothing and creates no git tag: the versioned tree only exists on the runner. Private packages are never published. `scripts/release-nightly.mjs vet` leaves out, with a warning, a stable version in the plan (it belongs to the stable release), a package that is not on npm at all (its first version is published by hand), `@ifc-lite/server-bin` (its binary only exists for stable versions), and every package that depends on one of those.
+- **Held back for now.** `create-ifc-lite` 1.16.2 and older pin the newest npm version of `@ifc-lite/data`, `geometry`, `parser`, `renderer`, `server-client` and `server-bin` into new projects, nightlies included. Until a newer `create-ifc-lite` (which skips prereleases) is `latest`, `scripts/lib/nightly-hold.mjs` applies:
+  - `prune` removes, on the runner, every changeset entry for one of those six or a package they depend on, so none of them gets a nightly version. The other entries of a mixed changeset stay.
+  - Main's source of a held package that lost an entry is then ahead of its npm version, so `vet` also leaves out every package that depends on one at any depth: it would declare the npm version while built against newer source. That leaves few packages (17 on 2026-12-14).
+  - `@ifc-lite/lca` is the one exception (`NIGHTLY_ALLOW`). What it depends on is held at its npm version (only while lca is publishable: a private lca holds nothing), and before packing the job packs lca, installs it outside the repo with its dependencies from npm, and runs `scripts/nightly-smoke/lca.mjs`. A failure leaves lca out, and later runs on the same commit do not retry it.
+  - Remove the module, the `prune` and `verify` steps and this note once that `create-ifc-lite` is out.
+- **When it skips.** The tip is not green yet, main has moved past the run's commit (checked again right before publishing; that skip warns), no pending changesets, or every package's `nightly` tag already names that commit.
+- **Which commit.** main's tip, once its `Build + WASM + Rust + Node` has passed, because npm provenance names the commit of the run. It runs at 01:43, 03:43 and 05:43 UTC; a tip still in CI is caught by a later run, and once a commit is out the later runs skip. No green commit in the last 40 fails the run.
+- **Why it is in `release.yml`.** npm trusted publishing matches the workflow file and the `release-publish` environment, so the nightly publishes through the same OIDC trusted publisher, with provenance, as the stable release.
+- **`@nightly` is not always newer than `latest`.** The tag only moves for packages with pending changesets. After a stable release, a package with no new changeset keeps its older nightly, and a package that never had one has no `nightly` tag at all; install `latest` for those.
+- **Run it by hand.** Actions → Release → Run workflow on `main` (it skips while main's tip is still in CI). Tick `dry_run` to version, vet, build and pack without publishing; the run summary lists the versions.
+
 The Python wheel `ifclite-geom` is not part of this flow. It publishes to PyPI from `.github/workflows/python-wheels.yml` when an `ifclite-geom-v*` tag is pushed.
 
 ### A Version Packages PR must be fresh when it lands
@@ -65,7 +88,7 @@ changesets/action publishes only from a tree with **no** pending `.changeset/*.m
 Three checks stop that from passing silently. All run `scripts/check-release-late-changesets.mjs`, which compares the tree with the start of the push: it fails when versions of existing workspace packages moved in that range *and* changesets are pending at the tip.
 
 - **Merge queue (fail closed).** The check is the first step of the `changes` job in `.github/workflows/test.yml`. That job feeds the required `Build + WASM + Rust + Node` check, which the merge queue also requires on `queue/main/b-*` refs. On a pull request or `queue/main/b-*` batch commit it compares the commit with its parent; on `merge_group` it compares the queued commit with the current `main` tip. A failing entry is ejected from the queue (`/queue retry` or a fresh push re-queues it). If it is the Version Packages PR, wait for the Release run for the latest `main` push to refresh it, then queue it again. If it is an ordinary PR queued behind the Version Packages PR, queue it again once that PR has landed. On a pull request the check fails the same required check, so a stale Version Packages PR cannot be queued. On a push to `main` the commit has already landed, so it only annotates: failing `changes` there would skip every other lane of that push.
-- **Version Packages PR freshness (a draft cannot be queued or merged).** The Version Packages PR's own `pull_request` verdict is not recomputed when `main` moves (#5951). `.github/workflows/release-pr-freshness.yml` runs on every push to `main` and to `changeset-release/main`: it squashes the open Version Packages PR onto the current `main` tip and runs the same script. A stale PR (or one that no longer merges) is converted to a **draft** and labelled `version-pr-stale`: GitHub refuses to merge a draft, and the merge queue (`apps/queue-bot`) requires a non-draft PR with zero unresolved threads and green required PR checks. A failing `Version Packages freshness` status says why. The Release run for the latest `main` push refreshes the PR, and that push re-runs the workflow, which removes the label and marks it ready again. So a Version Packages PR with that label is waiting for its refresh; do not un-draft it by hand. This narrows the window rather than closing it: for the minute or two between a push to `main` and the workflow acting, the stale PR can still be merged, and the backstop below covers that.
+- **Version Packages PR freshness (a draft cannot be queued or merged).** The Version Packages PR's own `pull_request` verdict is not recomputed when `main` moves (#5951). `.github/workflows/release-pr-freshness.yml` runs on every push to `main` and to `changeset-release/main`: it squashes the open Version Packages PR onto the current `main` tip and runs the same script. A stale PR (or one that no longer merges) is converted to a **draft**: GitHub refuses to merge a draft, and the merge queue (`apps/queue-bot`) requires a non-draft PR with zero unresolved threads and green required PR checks. A failing `Version Packages freshness` status says why. The Release run for the latest `main` push refreshes the PR, and that push re-runs the workflow, which marks it ready again. So a drafted Version Packages PR is waiting for its refresh; do not un-draft it by hand. To hold a release, comment `/queue hold`: a draft is undone by this workflow, and a removed `queue` label is re-added by the cadence at its next window. The workflow adds no label: a label added and removed on every push filled #13017's label history until the merge queue could no longer tell who had applied `queue`. This narrows the window rather than closing it: for the minute or two between a push to `main` and the workflow acting, the stale PR can still be merged, and the backstop below covers that.
 - **Release backstop (fail loudly).** If such a push reaches `main` anyway, its Release run still refreshes the Version Packages PR, then ends **red** with a "Release commit still carries changesets" error. The publish verifiers fail too, because the new versions are not on the registries. To recover, merge the refreshed Version Packages PR on its own: `changeset publish` ships every workspace version that is not on npm yet, including the ones the earlier commit bumped.
 
 ## Release Workflow Diagram
@@ -146,7 +169,7 @@ The Release job's `Check the release credential's API quota` step (`scripts/chec
 **A:** No! Changesets handles all version bumps automatically.
 
 ### Q: When do packages get published?
-**A:** Only when the "Version Packages" PR is merged to main.
+**A:** Stable versions, to `latest`, only when the "Version Packages" PR is merged to main. Nightly snapshots, to `nightly`, once a day; see [Nightly releases](#nightly-releases).
 
 ### Q: Can I see what will be released before publishing?
 **A:** Yes! Review the "Version Packages" PR to see all version bumps and CHANGELOG entries.

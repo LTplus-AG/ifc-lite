@@ -7,12 +7,7 @@
 # #7780), re-seeded at 1,223 in 184 on main after F3b, F3c, F4-3 and C2-2; the router and
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
 2 rust/export/src/merged/spatial.rs
-2 rust/geometry/src/alignment_sampling.rs
-8 rust/geometry/src/alignment_sampling_curve.rs
-1 rust/geometry/src/alignment_sampling_placement.rs
-12 rust/geometry/src/curve_segment.rs
 19 rust/geometry/src/curve_source.rs
-7 rust/geometry/src/gradient.rs
 9 rust/geometry/src/material_layer_index.rs
 2 rust/geometry/src/placement/grid.rs
 2 rust/geometry/src/placement/validate.rs
@@ -60,11 +55,4 @@
 3 rust/processing/src/processor/opening_filter.rs
 16 rust/processing/src/processor/properties.rs
 1 rust/processing/src/processor/quick_metadata.rs
-8 rust/processing/src/symbolic/color.rs
-1 rust/processing/src/symbolic/conic.rs
-10 rust/processing/src/symbolic/fill.rs
-5 rust/processing/src/symbolic/grid.rs
-5 rust/processing/src/symbolic/text.rs
-1 rust/processing/src/symbolic/transform.rs
-4 rust/processing/src/symbolic/trimmed_curve.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

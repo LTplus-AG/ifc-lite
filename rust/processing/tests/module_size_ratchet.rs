@@ -58,7 +58,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 /// would rewrite the digest and fail CI for no reason.
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
     ("rust/export", 11310481319299816222),
-    ("rust/geometry", 5513856762598818892),
+    ("rust/geometry", 11390143277023866784),
 ];
 
 /// Lower bound on how many non-exempt `.rs` files the walk must reach before

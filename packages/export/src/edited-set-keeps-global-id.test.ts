@@ -317,6 +317,12 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownRelGlobalId0000001');
     expect(text).toMatch(/IFCPROPERTYSINGLEVALUE\('A',\$,IFCREAL\(42\.?0*\),\$\)/);
     expect(text).not.toMatch(/IFCPROPERTYSINGLEVALUE\('A',[^;]*#20\)/);
+    const reparsed = await parse(text);
+    const wallOwn = extractPropertiesOnDemand(reparsed, WALL).filter((p) => p.name === 'Pset_Own');
+    expect(wallOwn).toHaveLength(1);
+    expect(wallOwn[0].properties).toHaveLength(1);
+    expect(wallOwn[0].properties[0]).toMatchObject({ name: 'A', value: 42, type: PropertyValueType.Real });
+    expect(wallOwn[0].properties[0].unit).toBeUndefined();
     expectNoGlobalIdTwice(text);
 
     // Seeded export keeps withheldSourceGlobalIds reserved for delete+recreate too.
@@ -352,6 +358,14 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(text).not.toMatch(/^#30=/m);
     expect(text).not.toMatch(/^#31=/m);
     expect(text).toContain("IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('x'),$)");
+    const reparsed = await parse(text);
+    const reparsedWall = extractPropertiesOnDemand(reparsed, WALL);
+    const wallOwn = reparsedWall.filter((p) => p.name === 'Pset_Own');
+    expect(wallOwn).toHaveLength(1);
+    expect(wallOwn[0].properties).toHaveLength(1);
+    expect(wallOwn[0].properties[0]).toMatchObject({ name: 'A', value: 42, type: PropertyValueType.Real });
+    expect(wallOwn[0].properties[0].unit).toBeUndefined();
+    expect(reparsedWall.find((p) => p.name === 'Q')?.properties).toMatchObject([{ name: 'Y', value: 'x' }]);
     expectNoGlobalIdTwice(text);
   });
 

@@ -1,0 +1,199 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
+import { Renderer } from '@ifc-lite/renderer';
+import { GpuTessellator, IDENTITY_3X4 } from '@ifc-lite/renderer/gpu-tessellation';
+import { setRemeshClientFactory } from '@/lib/remesh/remesh-service';
+import { useViewerStore } from '@/store';
+import {
+  discardGpuParametricBlobs, enqueueGpuParametricBlobs, getGpuParametricCpuReplacedEntityIds,
+  getGpuParametricEntityIds, gpuParametricGeneration, hasPendingGpuParametricBlobs,
+} from '@/store/gpuParametricQueue';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { subscribeGpuParametricDrain, type GpuParametricDrainParams } from './useGpuParametricDrain.js';
+
+const MODEL = 'joined';
+const BIAS = 1_000_000;
+const BOX = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+const coordinateInfo: CoordinateInfo = {
+  originShift: BOX.min, originalBounds: BOX, shiftedBounds: BOX, hasLargeCoordinates: false,
+  wasmRtcFrame: { ...BOX.min, needsShift: false },
+};
+
+function ifgp(records: readonly { id: number; red: number }[]): ArrayBuffer {
+  const stride = 164;
+  const view = new DataView(new ArrayBuffer(12 + records.length * stride));
+  view.setUint32(0, 0x50474649, true);
+  view.setUint32(4, 1, true);
+  view.setUint32(8, records.length, true);
+  records.forEach(({ id, red }, i) => {
+    const off = 12 + stride * i;
+    view.setUint32(off + 4, id, true);
+    view.setFloat32(off + 8, red, true);
+    view.setFloat32(off + 20, 1, true);
+    IDENTITY_3X4.forEach((value, j) => view.setFloat64(off + 24 + j * 8, j === 3 ? id * 10 : value, true));
+    view.setUint32(off + 120, 40, true);
+    view.setFloat32(off + 128, 2, true);
+    view.setFloat32(off + 132, 1, true);
+    view.setFloat32(off + 136, 1, true);
+  });
+  return view.buffer as ArrayBuffer;
+}
+
+function triangle(expressId: number): MeshData {
+  return {
+    expressId, color: [1, 1, 1, 1],
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+  };
+}
+
+async function testDrain(t: TestContext) {
+  const initialState = useViewerStore.getState();
+  const globals = {
+    navigator: { gpu: {} }, __IFC_LITE_GPU_TESSELLATION: 1,
+    GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, UNIFORM: 64 },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  t.after(() => { setRemeshClientFactory(null); discardGpuParametricBlobs(); useViewerStore.setState(initialState); });
+
+  const step = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#11=IFCWALL('0YvctVUKr0kugbFTf53O9L',$,'First',$,$,$,$,$,.NOTDEFINED.);
+#12=IFCWALL('2hQBAVPOr5VxhS3Jl0O47h',$,'Second',$,$,$,$,$,.NOTDEFINED.);
+#13=IFCWALL('0kTvXnbbzCWw8lcMd1dR4o',$,'Third',$,$,$,$,$,.NOTDEFINED.);
+ENDSEC;
+END-ISO-10303-21;`);
+  const ifcDataStore = await new IfcParser().parseColumnar(step.buffer, { disableWorkerScan: true });
+  const model = {
+    ...fixtureModel(MODEL, { idOffset: BIAS }), ifcDataStore,
+    geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo },
+  };
+  useViewerStore.setState(fixtureModels(fixtureModel('anchor'), model));
+
+  const cpuRequests: number[][] = [];
+  setRemeshClientFactory(async () => ({
+    alive: true,
+    remesh: async ({ targets }) => {
+      cpuRequests.push([...targets]);
+      return { meshes: Array.from(targets, triangle), csgFailures: 0, ms: { prepass: 0, produce: 0 } };
+    },
+    styleWire: async () => ({
+      styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array(),
+    }),
+    dispose() {}, setConfig() {},
+  }));
+
+  const destroyed: GPUBuffer[] = [];
+  const copies: number[][] = [];
+  const buffer = (size: number, usage: number) => {
+    const value = { size, usage, destroy: () => { destroyed.push(value); } } as GPUBuffer;
+    return value;
+  };
+  const device = {
+    createBuffer: ({ size, usage }: GPUBufferDescriptor) => buffer(size, usage),
+    createBindGroup: () => ({}),
+    createCommandEncoder: () => ({
+      copyBufferToBuffer: (_src: GPUBuffer, src: number, _dst: GPUBuffer, dst: number, size: number) => copies.push([src, dst, size]),
+      finish: () => ({}),
+    }),
+    queue: { submit() {}, writeBuffer() {} },
+  } as unknown as GPUDevice;
+  const renderer = new Renderer({ width: 10, height: 10 } as HTMLCanvasElement, { gpuTessellation: true });
+  const tess = new GpuTessellator(device);
+  const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) };
+  t.mock.method(renderer, 'getGPUDevice', () => device);
+  t.mock.method(renderer, 'getPipeline', () => pipeline);
+  t.mock.method(renderer, 'getGpuTessellator', () => tess);
+  t.mock.method(renderer, 'requestRender', () => {});
+  const refs: GpuParametricDrainParams = {
+    rendererRef: { current: renderer }, isInitialized: true, gpuRecoveryEpoch: 0,
+    modelIdToIndex: new Map([[MODEL, 1]]), modelIdToOffset: new Map([[MODEL, BIAS]]),
+    cameraFittedRef: { current: true }, cameraSnapshotRef: { current: null },
+    geometryBoundsRef: { current: BOX }, lastFitPolicyKindRef: { current: null },
+  };
+  const inputs: { ids: number[]; flags: ReturnType<typeof Promise.withResolvers<Uint32Array>>; vertices: GPUBuffer }[] = [];
+  t.mock.method(tess, 'dispatchParametricExtrusions', (packed: Parameters<typeof tess.dispatchParametricExtrusions>[0]) => {
+    const vertices = buffer(packed.totalVertices * 28, 36);
+    const indices = buffer(packed.totalIndices * 4, 28);
+    const flags = Promise.withResolvers<Uint32Array>();
+    inputs.push({ ids: packed.spans.map((span) => span.entityId), flags, vertices });
+    return {
+      result: { ...packed, vertexBuffer: vertices, indexBuffer: indices, gpuTimeMs: null, destroy() {} },
+      fallbackBuffer: buffer(packed.count * 4, 4), fallbackFlags: flags.promise,
+      gpuTimePromise: Promise.resolve(null), ready: Promise.resolve(null),
+    };
+  });
+  t.after(subscribeGpuParametricDrain({ current: refs }, { current: null }));
+  return { inputs, destroyed, copies, cpuRequests, scene: renderer.getScene() };
+}
+
+const local = (id: number) => BIAS + id;
+const enqueue = (records: Parameters<typeof ifgp>[0]) => enqueueGpuParametricBlobs(MODEL, [ifgp(records)], gpuParametricGeneration());
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail('GPU parametric drain did not reach the expected state');
+}
+
+test('IFGP fallback keeps good neighbours and remeshes a multi-colour federated entity once (#13182)', async (t) => {
+  const { inputs, copies, cpuRequests, scene } = await testDrain(t);
+  enqueue([{ id: 11, red: 0 }, { id: 12, red: 0 }, { id: 13, red: 0 }, { id: 12, red: 1 }]);
+  await waitFor(() => inputs.length === 2);
+  inputs[0]!.flags.resolve(new Uint32Array(3));
+  assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
+  inputs[1]!.flags.resolve(Uint32Array.of(1));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+
+  assert.deepEqual(cpuRequests, [[12]]);
+  assert.deepEqual([...getGpuParametricCpuReplacedEntityIds(MODEL) ?? []], [local(12)]);
+  assert.deepEqual([...getGpuParametricEntityIds(MODEL) ?? []], [local(11), local(13)]);
+  assert.deepEqual(scene.getGpuTessellatedBatches?.().map((batch) => ({ ids: batch.expressIds, models: batch.modelIndices })), [
+    { ids: [local(11), local(13)], models: [1, 1] },
+  ]);
+  assert.deepEqual(copies, [[0, 0, 144], [288, 144, 144]]);
+  assert.equal(scene.getGpuTessellatedEntityBounds?.(local(12), 1), null);
+  assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes[0]?.expressId, local(12));
+});
+
+test('a device-lost flag readback routes every affected entity to CPU (#13182)', async (t) => {
+  const { inputs, destroyed, cpuRequests, scene } = await testDrain(t);
+  enqueue([{ id: 11, red: 0 }, { id: 12, red: 0 }]);
+  await waitFor(() => inputs.length === 1);
+  inputs[0]!.flags.reject(new Error('device lost while mapping flags'));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.deepEqual(cpuRequests, [[11, 12]]);
+  assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
+  assert.ok(destroyed.includes(inputs[0]!.vertices));
+});
+
+test('removing a federated model during flag readback releases its buffers without publishing geometry (#13182)', async (t) => {
+  const { inputs, destroyed, cpuRequests, scene } = await testDrain(t);
+  enqueue([{ id: 11, red: 0 }]);
+  await waitFor(() => inputs.length === 1);
+  discardGpuParametricBlobs(MODEL);
+  useViewerStore.setState(fixtureModels(fixtureModel('anchor')));
+  inputs[0]!.flags.resolve(Uint32Array.of(0));
+  await waitFor(() => destroyed.includes(inputs[0]!.vertices));
+  assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
+  assert.deepEqual(cpuRequests, []);
+});

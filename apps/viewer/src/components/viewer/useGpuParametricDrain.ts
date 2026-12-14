@@ -169,8 +169,9 @@ export function subscribeGpuParametricDrain(
             if (!disposed) wakePending = true;
             continue;
           }
-          const modelIndex = cur.modelIdToIndex ? cur.modelIdToIndex.get(item.modelId) : 0;
-          const idOffset = cur.modelIdToOffset ? cur.modelIdToOffset.get(item.modelId) : 0;
+          const mappedValue = (map?: ReadonlyMap<string, number>) => map ? map.get(item.modelId) : 0;
+          const modelIndex = mappedValue(latest.current.modelIdToIndex);
+          const idOffset = mappedValue(latest.current.modelIdToOffset);
           if (modelIndex === undefined || idOffset === undefined) {
             if (liveModels.has(item.modelId) || storeState.loading || storeState.geometryStreamingActive) {
               waiting.push(item);
@@ -184,7 +185,9 @@ export function subscribeGpuParametricDrain(
           const ownsDrain = () => !disposed && ownerToken === activeDrainOwner;
           const currentDevice = () => latest.current.rendererRef.current === activeRenderer
             && activeRenderer.getGPUDevice() === device;
-          const isCurrent = () => currentModel() && ownsDrain() && currentDevice();
+          const currentMapping = () => mappedValue(latest.current.modelIdToIndex) === modelIndex
+            && mappedValue(latest.current.modelIdToOffset) === idOffset;
+          const isCurrent = () => currentModel() && ownsDrain() && currentDevice() && currentMapping();
           const adoptedIds: number[] = [];
           const rejected = new Set<number>();
           const models = useViewerStore.getState().models;
@@ -234,21 +237,20 @@ export function subscribeGpuParametricDrain(
             // A CPU replacement removes any previously adopted pieces of this product.
             adoptedIds.length = 0;
           } finally {
-            if (currentModel() && (!ownsDrain() || !currentDevice())) {
+            if (currentModel() && (!ownsDrain() || !currentDevice() || !currentMapping())) {
               // Recovery replays the retained blob. An old drain cannot publish it to the replacement device.
               waiting.push(item);
               if (!disposed) wakePending = true;
+            } else if (isCurrent()) {
+              const failedIds = [...rejected];
+              if (failedIds.length > 0) {
+                noteGpuParametricFailed(item.modelId, failedIds);
+                triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration,
+                  failedIds.map((id) => localByGlobal.get(id)));
+              }
+              noteGpuParametricDrained(item.modelId, adoptedIds, failedIds, { completeInFlight: true });
             } else {
               markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
-              if (isCurrent()) {
-                const failedIds = [...rejected];
-                if (failedIds.length > 0) {
-                  noteGpuParametricFailed(item.modelId, failedIds);
-                  triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration,
-                    failedIds.map((id) => localByGlobal.get(id)));
-                }
-                noteGpuParametricDrained(item.modelId, adoptedIds, failedIds);
-              }
             }
           }
         }

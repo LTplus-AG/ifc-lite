@@ -47,13 +47,17 @@ async function collectRejected(batch: PendingBatch, rejected: Set<number>): Prom
     if (!flags || flags.length !== handle.result.spans.length || handle.result.indexCount === 0) {
       throw new Error('GPU tessellation did not return a flag for every drawable span');
     }
-    const packedInputs = new Set<number>();
+    const packedInputs = new Map<number, number>();
     for (let i = 0; i < flags.length; i++) {
       const span = handle.result.spans[i]!;
       if (flags[i] !== 0) rejected.add(span.entityId);
-      packedInputs.add(span.entityId);
+      packedInputs.set(span.entityId, (packedInputs.get(span.entityId) ?? 0) + 1);
     }
-    for (const id of submitted) if (!packedInputs.has(id)) rejected.add(id);
+    for (const id of submitted) {
+      const count = packedInputs.get(id) ?? 0;
+      if (count === 0) rejected.add(id);
+      else packedInputs.set(id, count - 1);
+    }
   } catch (error) {
     console.warn('[useGpuParametricDrain] GPU tessellation unavailable for dispatch:', error);
     for (const id of submitted) rejected.add(id);
@@ -90,9 +94,11 @@ export async function adoptGpuParametricBatches(
     await Promise.all(pending.map((entry) => collectRejected(entry, rejected)));
     if (!options.isCurrent()) return;
 
-    if (rejected.size > 0) {
+    const mixed = rejected.size > 0
+      ? pending.filter(({ handle }) => handle.result.spans.some((span) => rejected.has(span.entityId))) : [];
+    if (mixed.length > 0) {
       // Settle all copies before releasing buffers, even when a sibling copy fails.
-      const copies = await Promise.allSettled(pending.map(async (entry) => {
+      const copies = await Promise.allSettled(mixed.map(async (entry) => {
         entry.result = await tessellator.retainSpans(entry.handle.result, rejected);
       }));
       for (const copy of copies) if (copy.status === 'rejected') throw copy.reason;

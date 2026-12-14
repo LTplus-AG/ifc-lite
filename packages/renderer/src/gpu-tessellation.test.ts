@@ -592,22 +592,26 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = usage; (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
     try {
       let liveBuffers = 0, liveQueries = 0;
-      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; scopeError?: Record<string, GPUError | null> }) => {
+      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; failFlagMap?: boolean; scopeError?: Record<string, GPUError | null> }) => {
         let created = 0; const scopes: string[] = []; const copiedSources: GPUBuffer[] = [];
         const owned = new WeakMap<GPUBuffer, { destroyed: boolean }>();
         const dev = {
           features: new Set(['timestamp-query']), limits: { maxStorageBufferBindingSize: opts?.maxBind ?? 128 * 1024 * 1024 },
           pushErrorScope: (f: string) => { scopes.push(f); },
           popErrorScope: async () => opts?.scopeError?.[scopes.pop() ?? ''] ?? null,
-          createBuffer: ({ size, usage: u }: { size: number; usage: number }) => {
+          createBuffer: ({ label, size, usage: u }: GPUBufferDescriptor) => {
             created++; if (opts?.failOnBuffer === created) throw new Error('simulated OOM');
             liveBuffers++; const st = { destroyed: false };
-            const isTsRead = size === 16 && Boolean(u & usage.MAP_READ);
+            const isFlagRead = label === 'gpu-tess-fallback-read';
+            const isTsRead = !isFlagRead && size === 16 && Boolean(u & usage.MAP_READ);
             const buf = {
               size,
               usage: u,
               destroy: () => { if (!st.destroyed) { st.destroyed = true; liveBuffers--; } },
-              mapAsync: async () => { if (st.destroyed) throw new Error('mapped destroyed buffer'); if (opts?.failTimestampMap && isTsRead) throw new Error('device lost'); },
+              mapAsync: async () => {
+                if (st.destroyed) throw new Error('mapped destroyed buffer');
+                if ((opts?.failTimestampMap && isTsRead) || (opts?.failFlagMap && isFlagRead)) throw new Error('device lost');
+              },
               getMappedRange: () => new ArrayBuffer(size), unmap: () => {},
             } as unknown as GPUBuffer;
             owned.set(buf, st); return buf;
@@ -630,8 +634,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       };
       const { dev, copiedSources } = makeDevice({ failTimestampMap: true }), tess = new GpuTessellator(dev);
       const packed = packParametricExtrusions([{ entityId: 42, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 4, transform: IDENTITY_3X4 }]);
-      const handle = tess.dispatchParametricExtrusions(packed, { measureGpuTime: true });
+      const handle = tess.dispatchParametricExtrusions(packed, { measureGpuTime: true, readFallbackFlags: true });
       assert.equal(await handle.ready, null); assert.equal(await handle.gpuTimePromise, null); assert.equal(liveQueries, 0);
+      assert.deepEqual(await handle.fallbackFlags, Uint32Array.of(0));
+      assert.ok(copiedSources.includes(handle.fallbackBuffer!));
+      assert.ok(!copiedSources.includes(handle.result.vertexBuffer) && !copiedSources.includes(handle.result.indexBuffer));
       const fakePipe = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /empty or non-triangle/ });
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 0x02000001, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /2\^24 lane page/ });
@@ -640,7 +647,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [handle.result.spans[0]!, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 36, indexCount: 0 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /non-empty and within result bounds/ });
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [{ ...handle.result.spans[0]!, vertexCount: 0 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /non-empty and within result bounds/ });
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /COPY_DST/ });
-      // Adopting via dispatchHandle destroys & nulls handle.fallbackBuffer; same-device readback copies vertex+index but NOT destroyed fallback.
+      // Once flags have been checked, adoption can release the flag buffer.
       const destroyedFallback = handle.fallbackBuffer!;
       const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });
       assert.equal(handle.fallbackBuffer, null);
@@ -650,6 +657,13 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.deepEqual(Array.from(rbAfterAdopt.fallbackFlags), [0]);
       assert.ok(copiedSources.includes(handle.result.vertexBuffer) && copiedSources.includes(handle.result.indexBuffer) && !copiedSources.includes(destroyedFallback));
       batch.vertexBuffer.destroy(); batch.indexBuffer.destroy(); batch.uniformSlot?.release();
+      const beforeLostMap = liveBuffers;
+      const lostMap = new GpuTessellator(makeDevice({ failFlagMap: true }).dev)
+        .dispatchParametricExtrusions(packed, { readFallbackFlags: true });
+      assert.equal(await lostMap.ready, null);
+      assert.equal(await lostMap.fallbackFlags, null);
+      lostMap.result.destroy();
+      assert.equal(liveBuffers, beforeLostMap);
       // Async WebGPU OOM and internal error scopes automatically destroy output buffers and report error on `ready`.
       for (const [scope, msg] of [['out-of-memory', 'oom'], ['internal', 'driver internal error']] as const) {
         const before = liveBuffers;

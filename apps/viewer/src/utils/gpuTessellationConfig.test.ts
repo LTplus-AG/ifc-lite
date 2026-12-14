@@ -4,7 +4,8 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { isGpuTessellationEnabled } from './gpuTessellationConfig.js';
+import * as config from './gpuTessellationConfig.js';
+const { isGpuTessellationEnabled } = config;
 
 const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 const origGlobal = (globalThis as Record<string, unknown>).__IFC_LITE_GPU_TESSELLATION;
@@ -17,6 +18,7 @@ function setNavigatorGpu(hasGpu: boolean): void {
 }
 
 afterEach(() => {
+  config.setGpuTessellationHostDisabled?.(false);
   if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);
   else delete (globalThis as Record<string, unknown>).navigator;
   if (origGlobal === undefined) delete (globalThis as Record<string, unknown>).__IFC_LITE_GPU_TESSELLATION;
@@ -39,6 +41,15 @@ describe('isGpuTessellationEnabled', () => {
     assert.equal(isGpuTessellationEnabled(), true);
 
     (globalThis as Record<string, unknown>).__IFC_LITE_GPU_TESSELLATION = 0;
+    assert.equal(isGpuTessellationEnabled(), false);
+  });
+
+  it('accepts a class list and lets the host override the local enable', () => {
+    setNavigatorGpu(true);
+    (globalThis as Record<string, unknown>).__IFC_LITE_GPU_TESSELLATION = 'swept-disk, analytic-extrusion';
+    assert.equal(isGpuTessellationEnabled(), true);
+    assert.deepEqual(config.getGpuTessellationClasses(), ['analytic-extrusion', 'swept-disk']);
+    config.setGpuTessellationHostDisabled(true);
     assert.equal(isGpuTessellationEnabled(), false);
   });
 });

@@ -2134,7 +2134,7 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
   const literalCount = 2_000;
   const lines: string[] = [];
   for (let i = 1; i <= literalCount; i++) {
-    lines.push(i % 2 === 1 ? `#${i}=IFCWALL('a);/*  ');` : `#${i}=IFCWALL('a)/*  ');`);
+    lines.push(i % 2 === 1 ? `#${i}=IFCWALL('a);/*  ');` : `#${i}=IFCWALL('a;/*  ');`);
   }
   const source = [
     'ISO-10303-21;',
@@ -2154,6 +2154,7 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
 
   const origIndexOf = String.prototype.indexOf;
   let closerScannedChars = 0;
+  let closerSearchCalls = 0;
   let stripped = '';
 
   // Temporary prototype spy to measure bounded comment-closer scanning without wall-clock flakiness.
@@ -2162,6 +2163,7 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
     const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
     const hit = origIndexOf.call(this, search, fromIndex);
     if (search === '*/') {
+      closerSearchCalls++;
       closerScannedChars += hit >= 0 ? hit - start + 1 : this.length - start;
     }
     return hit;
@@ -2173,12 +2175,16 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
   }
 
   assert.ok(
+    closerSearchCalls >= literalCount,
+    `expected every literal to exercise comment-closer search (>= ${literalCount}), got ${closerSearchCalls}`,
+  );
+  assert.ok(
     closerScannedChars <= source.length * 4,
     `expected bounded comment-closer scan <= ${source.length * 4} chars, got ${closerScannedChars}`,
   );
   assert.ok(!stripped.includes('#2001=IFCTASK'), 'trailing IFCTASK must be stripped');
   assert.ok(stripped.includes("#1=IFCWALL('a);/*  ');"), 'first literal survives');
-  assert.ok(stripped.includes("#2000=IFCWALL('a)/*  ');"), 'last literal survives');
+  assert.ok(stripped.includes("#2000=IFCWALL('a;/*  ');"), 'last literal survives');
 
   const swallowedWithComments = SAMPLE_STEP.replace(
     '#12=IFCWALL',

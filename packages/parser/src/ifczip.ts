@@ -311,9 +311,10 @@ async function openZipModelEntry(
   if (typeof maxUncompressedBytes !== 'number' || Number.isNaN(maxUncompressedBytes) || maxUncompressedBytes < 0) {
     throw new RangeError('The .ifcZIP extraction limit must be a non-negative number.');
   }
-  // Whole bytes, and never above the default (which already exceeds what
-  // JSZip can extract), so `Infinity` keeps meaning "no caller limit".
-  const limit = Math.min(Math.floor(maxUncompressedBytes), MAX_UNCOMPRESSED_BYTES);
+  // Not clamped to the default: `asSize` and `readUint64` in zip-structure.ts
+  // keep every declared size at or below 0xFFFFFFFF, so `Infinity` safely
+  // means "no caller limit". Relax those checks and this needs a clamp.
+  const limit = maxUncompressedBytes;
   validateZipStructure(buffer);
   // Wrap in a Uint8Array rather than passing `buffer` directly: some callers
   // (the browser streaming path) hand us a SharedArrayBuffer-backed view for

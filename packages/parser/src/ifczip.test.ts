@@ -38,6 +38,21 @@ function forgeCentralUncompressedSize(buffer: ArrayBuffer, size: number): ArrayB
   throw new Error('test ZIP has no central-directory entry');
 }
 
+/** Forge the central-directory uncompressed size of the entry named `name`. */
+function forgeCentralSizeOf(buffer: ArrayBuffer, name: string, size: number): ArrayBuffer {
+  const bytes = new Uint8Array(buffer.slice(0));
+  const view = new DataView(bytes.buffer);
+  for (let offset = 0; offset <= bytes.byteLength - 46; offset++) {
+    if (view.getUint32(offset, true) !== 0x02014b50) continue;
+    const nameLength = view.getUint16(offset + 28, true);
+    if (new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength)) === name) {
+      view.setUint32(offset + 24, size, true);
+      return bytes.buffer;
+    }
+  }
+  throw new Error(`test ZIP has no central entry named ${name}`);
+}
+
 function forgeEndRecord(buffer: ArrayBuffer, mutate: (view: DataView, offset: number) => void): ArrayBuffer {
   const bytes = new Uint8Array(buffer.slice(0));
   const view = new DataView(bytes.buffer);
@@ -208,13 +223,13 @@ describe('unwrapIfcZip', () => {
 
   // #13606: generic callers must not materialize unbounded archive metadata
   // or let forged sizes drive allocation.
-  it('keeps the 4 GiB generic ceiling and refuses sizes the compressed data cannot produce', async () => {
+  it('refuses a declared size its compressed data cannot produce', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 512 * 1024 * 1024 + 1);
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
   });
 
-  it('treats an Infinity caller limit as the default ceiling', async () => {
+  it('accepts an Infinity caller limit', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const result = await unwrapIfcZipWithResources(zip, Number.POSITIVE_INFINITY);
     expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
@@ -438,6 +453,31 @@ describe('unwrapIfcZip', () => {
     expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
     expect(result.resources.has('texture.png')).toBe(false);
     expect(result.resources.has('later.png')).toBe(true);
+    expect(result.resourcesIncomplete).toBe(true);
+  });
+
+  // #13606: forged images must not reset the aggregate image budget.
+  it('charges failed image attempts against the aggregate image budget', async () => {
+    // Incompressible bytes, so the DEFLATE ratio bound admits a 256 MiB
+    // declared size; each forged image allocates that much, then comes up short.
+    const noise = new Uint8Array(300 * 1024);
+    let state = 0x9e3779b9;
+    for (let i = 0; i < noise.length; i++) {
+      state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+      noise[i] = state & 0xff;
+    }
+    const zip = new JSZip();
+    zip.file('model.ifc', STEP_HEADER);
+    zip.file('a.png', noise);
+    zip.file('b.png', noise);
+    zip.file('later.png', 'kept');
+    let archive = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+    archive = forgeCentralSizeOf(archive, 'a.png', 256 * 1024 * 1024);
+    archive = forgeCentralSizeOf(archive, 'b.png', 256 * 1024 * 1024);
+    const result = await unwrapIfcZipWithResources(archive);
+    expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
+    // The two failures spent the whole 512 MiB budget, so nothing more loads.
+    expect(result.resources.has('later.png')).toBe(false);
     expect(result.resourcesIncomplete).toBe(true);
   });
 

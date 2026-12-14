@@ -494,7 +494,9 @@ beside it opens the full CodeMirror editor (the same `bim.*` completions as the 
 the host independently grants. A `network.fetch:<host>` capability names the exact hostname. A
 wildcard (`network.fetch:*.example.com`, `api.*`, `*`) or hostless
 `network.fetch` request can never be granted, so a graph declaring one cannot
-run under `flow run` or `run_flow`. The host is matched against
+run under `flow run` or `run_flow`. The viewer still applies the graph's own
+declarations, where a single-label wildcard matches one label (the `*` never
+spans a `.`). The host is matched against
 `new URL(url).hostname`, never the raw
 URL string, so a spoofed suffix (`api.example.com.evil.net`) or a userinfo
 trick (`https://user@api.example.com@evil.net/`, whose real hostname is

@@ -69,8 +69,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
     --flow-grant <d>=<cap>  Grant one exact Flow secret.read/network.fetch
                             capability to one graph-and-input digest
                             (repeatable). Compute <d> from the reviewed graph
-                            with: ifc-lite flow digest <graph> [--input k=v]...
-                            Never copy the digest a run_flow refusal reports.
+                            with: npx @ifc-lite/cli flow digest <graph>
+                            [--input k=v]... (values parse as JSON). Never
+                            copy the digest a run_flow refusal reports.
     --allow-origin <origin> Permit a browser Origin to read HTTP responses
                             cross-origin (repeatable). Default: none — visited
                             web pages cannot read responses or invoke tools.

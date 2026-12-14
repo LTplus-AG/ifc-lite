@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { getEventListeners } from 'node:events';
-import { isMainThread } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
@@ -13,31 +12,7 @@ import { groupHintsFor } from '../src/hints.js';
 import { expandSynonyms, nameAffirms, nameImplies, nameNegations, negated } from '../src/normalize.js';
 import { tokens } from '../src/words.js';
 import { numbers, valueGroups } from '../src/numbers.js';
-import { material, synthetic } from './helpers.js';
-
-/**
- * CPU milliseconds `run` takes, the least of three runs. The wall clock also
- * counts the time a loaded runner did not schedule us, which failed
- * merge-queue batches at 217 ms; CPU time measures the work, and the minimum
- * drops one-off GC and JIT cost (see @ifc-lite/timing-ladder for the
- * measurements). The counter is process-wide, so this needs Vitest's
- * default `forks` pool, one test file per process; a `threads` pool would
- * share the counter, and refuses here.
- */
-function cpuMs(run: () => void): number {
-  if (!isMainThread) throw new Error('cpuMs reads process-wide CPU time; run lca tests in the forks pool');
-  let least = Infinity;
-  for (let i = 0; i < 3; i++) {
-    const start = process.cpuUsage();
-    run();
-    const { user, system } = process.cpuUsage(start);
-    least = Math.min(least, (user + system) / 1000);
-  }
-  return least;
-}
-
-/** The linear-time budget, as in @ifc-lite/timing-ladder: a quadratic slip still costs seconds. */
-const BUDGET_MS = 500;
+import { BUDGET_MS, cpuMs, material, synthetic } from './helpers.js';
 
 const ds = synthetic();
 
@@ -194,23 +169,23 @@ describe('lexicalMatch', () => {
     expect(tokens('Sansevieria')).toEqual(['sansevieria']);
   });
 
-  it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
+  it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', async () => {
     const n = 40_000;
     for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `${'('.repeat(n)}1234567${')'.repeat(n)}`, `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`, 'A'.repeat(n)]) {
-      expect(cpuMs(() => lexicalMatch({ name }, ds)), name.slice(0, 12)).toBeLessThan(BUDGET_MS);
+      expect(await cpuMs(() => lexicalMatch({ name }, ds)), name.slice(0, 12)).toBeLessThan(BUDGET_MS);
     }
     // Cleaning drops long digit runs as ids, so read them directly.
     for (const name of ['1'.repeat(n), 'c1 / '.repeat(n / 5), `c1${' '.repeat(n)}/2`, `c1 /${' '.repeat(n)}q2`]) {
-      expect(cpuMs(() => valueGroups(name)), name.slice(0, 12)).toBeLessThan(BUDGET_MS);
+      expect(await cpuMs(() => valueGroups(name)), name.slice(0, 12)).toBeLessThan(BUDGET_MS);
     }
   });
 
-  it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
-    const ms = cpuMs(() => {
+  it('strips a long negated phrase in linear time (/simplify on #13361)', async () => {
+    const ms = await cpuMs(() => {
       expect(numbers(`Beton ohne ${'1.'.repeat(20_000)})`)).toEqual([]);
       negated(`Beton ohne Putz 10 und 2${' '.repeat(40_000)}x`);
     });
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {

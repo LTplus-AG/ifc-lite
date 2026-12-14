@@ -38,7 +38,7 @@ export interface ScreenCornerHit {
 const CLIP_TOL = 1e-4;
 
 /** Corners plus edges one `addPieceStep` projects: the most a slice can overshoot its budget by. */
-export const GRID_CHUNK = 256;
+const GRID_CHUNK = 256;
 
 /** An edge registers in many cells, so it spends this many items of a step's budget. */
 const EDGE_COST = 8;

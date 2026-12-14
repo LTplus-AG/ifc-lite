@@ -1,0 +1,10 @@
+--- a/packages/lists/src/column-values.ts
++++ b/packages/lists/src/column-values.ts
+@@ -301,6 +301,6 @@
+ function formatQuantityValue(value: number, _type: number): CellValue {
+   // Non-finite (an unresolved member Unit) has no number to show; otherwise return
+   // the raw number to preserve numeric sorting (display formatting is the UI's).
+-  if (value === Infinity) return null;
++  if (!Number.isFinite(value)) return null;
+   return value;
+ }

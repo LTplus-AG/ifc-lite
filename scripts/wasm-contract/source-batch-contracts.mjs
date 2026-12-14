@@ -37,6 +37,55 @@ function partitionedArgs(pre) {
   ];
 }
 
+/** #13176: exercise the generated JS bindings and the viewer's actual wire reader. */
+export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob }) {
+  test('#13176: a GPU batch transfers the extrusion once and disabling restores CPU geometry', () => {
+    const bytes = new Uint8Array(readFileSync(new URL(
+      '../../tests/fixtures/synthetic-retained/f-c-extrusion.ifc', import.meta.url)));
+    const api = new IfcAPI();
+    try {
+      const args = [bytes, ...partitionedArgs(api.buildPrePassOnce(bytes))];
+      const flat = () => {
+        const meshes = api.processGeometryBatch(...args);
+        try {
+          const blob = meshes.takeGpuParametric();
+          assert.equal(meshes.takeGpuParametric().length, 0);
+          return { blob, meshes: meshFingerprint(meshes) };
+        } finally {
+          meshes.free();
+        }
+      };
+      const baseline = flat();
+      assert.equal(baseline.blob.length, 0);
+      assert.deepEqual(baseline.meshes.map(mesh => mesh.expressId), [27]);
+      api.setGpuParametricEnabled(true);
+      const enabled = flat();
+      assert.equal(enabled.meshes.length, 0);
+      const buckets = decodeGpuParametricBlob(enabled.blob);
+      assert.equal(buckets.length, 1);
+      const [box] = buckets[0].parametric;
+      assert.equal(buckets[0].parametric.length, 1);
+      assert.equal(box.entityId, 27);
+      assert.deepEqual(box.params.slice(0, 2), [2, 1]);
+      assert.equal(box.depth, 3);
+      const batch = api.processGeometryBatchPartitioned(...args);
+      try {
+        assert.deepEqual(batch.takeGpuParametric(), enabled.blob);
+        assert.equal(batch.takeGpuParametric().length, 0);
+        const meshes = batch.takeMeshes();
+        try { assert.equal(meshes.length, 0); } finally { meshes?.free(); }
+      } finally {
+        batch.free();
+      }
+      api.setGpuParametricEnabled(false);
+      assert.deepEqual(flat(), baseline);
+    } finally {
+      api.clearPrePassCache();
+      api.free();
+    }
+  });
+}
+
 /**
  * setSourceBytes + *FromSource byte-identity and #2985 partitioned shard
  * representation-item ID wire contracts.

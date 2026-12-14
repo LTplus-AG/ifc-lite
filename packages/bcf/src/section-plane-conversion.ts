@@ -8,7 +8,7 @@
  */
 
 import type { BCFClippingPlane } from './types.js';
-import { bcfToViewerCoords, viewerToBcfCoords, type Point3D, type ViewerBounds, type ViewerSectionPlane } from './viewpoint.js';
+import { bcfToViewerCoords, viewerToBcfCoords, type Point3D, type ViewerBounds, type ViewerSectionPlane } from './viewpoint-camera.js';
 
 // ============================================================================
 // Section Plane Conversion

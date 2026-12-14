@@ -97,7 +97,7 @@ export const stepText = (value: string | undefined): string =>
 export const stepLabel = (value: string | undefined, maxChars = 255): string =>
   value !== undefined ? `'${escapeStepString(truncateLabel(value, maxChars))}'` : '$';
 
-export const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** Normalize an ISO timestamp into a valid STEP `FILE_NAME` ISO-8601 stamp and bounded 32-bit `IfcTimeStamp`. */
 export function normalizeStepTimestamp(raw: string): { stamp: string; unixSec: number } {

@@ -37,7 +37,7 @@ export interface Material {
   category?: string;
 }
 
-export interface MaterialProfile {
+interface MaterialProfile {
   id: number;
   name?: string;
   description?: string;
@@ -47,14 +47,14 @@ export interface MaterialProfile {
   category?: string;
 }
 
-export interface MaterialProfileSet {
+interface MaterialProfileSet {
   id: number;
   name?: string;
   description?: string;
   profiles: number[];  // MaterialProfile IDs
 }
 
-export interface MaterialConstituent {
+interface MaterialConstituent {
   id: number;
   name?: string;
   description?: string;
@@ -63,14 +63,14 @@ export interface MaterialConstituent {
   category?: string;
 }
 
-export interface MaterialConstituentSet {
+interface MaterialConstituentSet {
   id: number;
   name?: string;
   description?: string;
   constituents: number[];  // MaterialConstituent IDs
 }
 
-export interface MaterialAssociation {
+interface MaterialAssociation {
   relationshipId: number;
   relatingMaterialId: number;  // Material, LayerSet, ProfileSet, or ConstituentSet ID
   materialType: 'Material' | 'LayerSet' | 'ProfileSet' | 'ConstituentSet';

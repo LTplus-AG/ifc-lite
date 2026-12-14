@@ -15,7 +15,7 @@ import type { Camera } from './camera.js';
 import { edgeProjector } from './snap-project-edge.js';
 
 /** A piece with more triangles than this is built after the others: its snap cache is one uninterruptible step. */
-export const BIG_PIECE_TRIANGLES = 20_000;
+const BIG_PIECE_TRIANGLES = 20_000;
 
 const boundsOf = new WeakMap<object, Float64Array>();
 

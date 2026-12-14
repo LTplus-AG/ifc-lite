@@ -31,7 +31,7 @@ export type ResolvedVisualEnhancement = {
  * a normal-crease/silhouette test alongside the entity-id test, so `high`
  * quality has room to space its 8 taps out from the 4-tap `low` default.
  */
-export const SEPARATION_RADIUS_RANGE_PX = { min: 1, max: 3 } as const;
+const SEPARATION_RADIUS_RANGE_PX = { min: 1, max: 3 } as const;
 
 /**
  * `value` clamped to [min, max]; a missing or non-finite value keeps

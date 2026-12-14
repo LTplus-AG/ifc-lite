@@ -86,7 +86,7 @@ export interface FootprintInput {
 }
 
 /** A façade element found more than the boundary tolerance outside the footprint. */
-export interface OutsideElement {
+interface OutsideElement {
   expressId: number;
   ifcClass: string;
   distance: number;

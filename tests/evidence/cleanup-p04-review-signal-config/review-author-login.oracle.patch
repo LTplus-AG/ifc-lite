@@ -1,0 +1,11 @@
+--- a/scripts/lib/review-signal-config.mjs
++++ b/scripts/lib/review-signal-config.mjs
+@@ -82,7 +82,7 @@
+     // policies that do not read it: a `reviewAuthors` entry that is silently
+     // inert under `claimed-verdict` is how the default rule quietly stops
+     // covering a reviewer somebody thought they had configured.
+-    if (false) {
++    if (typeof a?.login !== 'string' || a.login.trim() === '') {
+       throw new ReviewSignalError(
+         'BAD_CONFIG',
+         `Every \`reviewAuthors\` entry needs a non-empty \`login\`; found ${JSON.stringify(a)}.`,

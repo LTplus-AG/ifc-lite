@@ -46,7 +46,7 @@
  * the test body runs, and vitest prints an ordinary `Failed Tests` banner
  * carrying `TypeError: <name> is not a function`. Structurally it is
  * indistinguishable from a real RED, so that text is read as a load failure
- * too — see `LOAD_ERROR_PATTERNS` in `lib/revert-oracle.mjs`.
+ * too — see `LOAD_ERROR_PATTERNS` in `lib/revert-oracle-runner-output.mjs`.
  *
  * CI runs it only in a throwaway, read-only checkout with a hard timeout. An
  * capability gaps, UNOBSERVED, and broken baselines all block, through
@@ -96,8 +96,7 @@ import { partitionBrowserSpecs } from './lib/revert-oracle-inert.mjs';
 import { planBrowserSpecs } from './lib/revert-oracle-browser-run.mjs';
 import { measure } from './lib/revert-oracle-measure.mjs';
 import { isDependabotDependencyOnly } from './lib/revert-oracle-dependabot.mjs';
-import { isVersionOnlyManifestDiff } from './lib/revert-oracle-version-bump.mjs';
-import { isCommentOnlyDiff } from './lib/revert-oracle-comment-only.mjs';
+import { unobservableDiffReason } from './lib/revert-oracle-unobservable.mjs';
 import { ciExitCode } from './lib/revert-oracle-ci.mjs';
 import {
   createResultEmitter,
@@ -265,40 +264,14 @@ resultContext = {
 };
 for (const w of warnings) console.log(`  WARNING: ${w}`);
 
-// The changesets release PR ("chore: version packages") changes only
-// package.json `"version"` fields and the matching Cargo.toml version
-// literals — no test can observe a version bump. `isVersionOnlyManifestDiff`
-// checks the actual diff content of every `production` file (not just its
-// name), so a scripts/exports edit in the same file still requires a test;
-// classifyDiff already ignores dependency-version-only package.json. See
-// revert-oracle-version-bump.mjs for the rationale and the false negative.
-if (
-  opts.ci &&
-  production.length > 0 &&
-  production.every((e) => isVersionOnlyManifestDiff(e.path, gitOrDie(['diff', '-U0', mergeBase, headSha, '--', e.path]), e.path === 'rust-major-offset.json' ? { beforeText: gitOrDie(['show', `${mergeBase}:${e.path}`]), afterText: gitOrDie(['show', `${headSha}:${e.path}`]) } : undefined))
-) {
-  notApplicable(
-    'every production file is a package.json/Cargo.toml/rust-major-offset.json version-only bump ' +
-      '(release PR shape); nothing a test could observe.',
+// Version-only release bumps and comment-only edits: see revert-oracle-unobservable.mjs.
+if (opts.ci) {
+  const reason = unobservableDiffReason(
+    production,
+    (path) => gitOrDie(['diff', '-U0', mergeBase, headSha, '--', path]),
+    (path) => ({ beforeText: gitOrDie(['show', `${mergeBase}:${path}`]), afterText: gitOrDie(['show', `${headSha}:${path}`]) }),
   );
-}
-
-// A diff whose every changed line is a JS/TS comment changes no runtime
-// behaviour, so no test can ever observe it -- reverting a comment cannot
-// make any test go red, by construction (#4165: a paragraph added above
-// INERT_SUFFIXES documenting the .svg exception, nothing else, was
-// UNOBSERVED even after a test file was added to the branch). See
-// revert-oracle-comment-only.mjs for the full rationale and the
-// must-not-regress case (a real line change in the same diff still counts).
-if (
-  opts.ci &&
-  production.length > 0 &&
-  production.every((e) => isCommentOnlyDiff(e.path, gitOrDie(['diff', '-U0', mergeBase, headSha, '--', e.path])))
-) {
-  notApplicable(
-    'every production file\'s diff is comment-only (no code changed); ' +
-      'nothing a test could observe.',
-  );
+  if (reason) notApplicable(reason);
 }
 
 const prodPaths = productionRevertPaths(production, opts.only);

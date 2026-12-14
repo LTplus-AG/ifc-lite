@@ -8,7 +8,6 @@ import {
   convertEntityType,
   convertStepLine,
   needsConversion,
-  type IfcSchemaVersion,
 } from './schema-converter.js';
 import { describeConversion } from './schema-conversion-description.js';
 

@@ -18,6 +18,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
+
 use crate::schema_grid_frames::{GridFrames, GRID, GRID_PLACEMENT, INTERSECTION};
 use crate::step_slot::split_top_level_args;
 
@@ -166,7 +168,9 @@ impl StyleFlatten {
 
     /// Register a styled item by its text (see `styled`).
     fn note_styled(&mut self, id: u32, text: &str) {
-        let refs = split_record(text).and_then(|(_, attrs, _)| split_top_level_args(attrs)).and_then(|a| style_refs(a.get(1)?));
+        let refs = split_record(text)
+            .and_then(|(_, attrs, _)| split_top_level_args(attrs))
+            .and_then(|a| style_refs(a.get(slot::IfcStyledItem::STYLES.index())?));
         match refs {
             Some(r) => self.styled.insert(id, r),
             None => self.styled.remove(&id),
@@ -273,7 +277,7 @@ impl StyleFlatten {
     /// `Styles` of a styled item naming an assignment, flattened; `None` for
     /// any other record.
     fn flattened(&self, from: &str, ty: &str, args: &[String]) -> Option<Vec<String>> {
-        let styles = list_members(args.get(1)?)?;
+        let styles = list_members(args.get(slot::IfcStyledItem::STYLES.index())?)?;
         if !styles.iter().any(|m| ref_id(m).is_some_and(|id| self.members.contains_key(&id))) {
             return None;
         }

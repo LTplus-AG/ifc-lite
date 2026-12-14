@@ -67,7 +67,7 @@ export function readStatus(raw: unknown): BsddStatus {
   return s === 'active' || s === 'preview' || s === 'inactive' ? s : 'unknown';
 }
 
-export function readDictionary(o: Json): BsddDictionary | undefined {
+function readDictionary(o: Json): BsddDictionary | undefined {
   const uri = str(o, 'uri');
   const name = str(o, 'name');
   if (!uri || !name) return undefined;
@@ -172,7 +172,7 @@ export function readClass(o: unknown): BsddClass | undefined {
   });
 }
 
-export function readClassSummary(o: Json, dictionary?: { uri: string; name?: string }): BsddClassSummary | undefined {
+function readClassSummary(o: Json, dictionary?: { uri: string; name?: string }): BsddClassSummary | undefined {
   const uri = str(o, 'uri');
   const code = str(o, 'code') ?? str(o, 'name');
   if (!uri || !code) return undefined;

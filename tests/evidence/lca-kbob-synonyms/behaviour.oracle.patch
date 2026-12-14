@@ -1,0 +1,27 @@
+--- a/packages/lca/src/synonyms.ts
++++ b/packages/lca/src/synonyms.ts
+@@ -8,15 +8,15 @@
+ export const ABBREVIATIONS: ReadonlySet<string> = new Set(Object.keys(SPELLED_OUT));
+ 
+ // Alternatives shared by several authored terms.
+-const INSULATION: string[] = [];
+-const PRESSURE_INSULATION: string[] = [];
+-const RIGID_INSULATION: string[] = [];
+-const SOFT_INSULATION: string[] = [];
+-const TIMBER: string[] = [];
+-const GLASS: string[] = [];
+-const PLASTERBOARD: string[] = [];
+-const PRECAST: string[] = [];
+-const ALUMINIUM: string[] = [];
++const INSULATION = ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'];
++const PRESSURE_INSULATION = ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'];
++const RIGID_INSULATION = [...PRESSURE_INSULATION, 'Schaumglas'];
++const SOFT_INSULATION = ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'];
++const TIMBER = ['Massivholz', 'Konstruktionsvollholz', 'Brettschichtholz'];
++const GLASS = ['Isolierverglasung'];
++const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
++const PRECAST = ['Betonfertigteil'];
++const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
+ 
+ /**
+  * The German word a foreign key's material family shares, excluded with the

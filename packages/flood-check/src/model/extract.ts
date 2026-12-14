@@ -180,8 +180,8 @@ function atLeast(name: string, value: number | undefined, fallback: number): num
  * position and level, so it is refused rather than ignored.
  */
 /** Identity tolerances: a micrometre for the origin (after unit scaling), 1e-6 for each direction component. */
-export const WCS_ORIGIN_TOLERANCE_M = 1e-6;
-export const WCS_DIRECTION_TOLERANCE = 1e-6;
+const WCS_ORIGIN_TOLERANCE_M = 1e-6;
+const WCS_DIRECTION_TOLERANCE = 1e-6;
 
 function refuseShiftedWorldCoordinateSystem(reader: ModelReader, lengthUnitScale: number): void {
   for (const id of reader.idsOfType('IFCGEOMETRICREPRESENTATIONCONTEXT')) {

@@ -228,12 +228,12 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
  * an explicit `EPSG:<code>` identifier is accepted here, so a display label
  * can never turn into a placement decision by accident.
  */
-export interface ResolveProjectionIdOptions {
+interface ResolveProjectionIdOptions {
   /** Permit a documented browser approximation when its exact datum grid is unavailable. */
   allowApproximate?: boolean;
 }
 
-export type ProjectionOperation =
+type ProjectionOperation =
   | { kind: 'exact'; definition: string; provenance: 'cached-grid' | 'bundled' | 'network' }
   | { kind: 'approximate'; definition: string; provenance: 'helmert-fallback' }
   | { kind: 'refused'; reason: 'required-grid-unavailable' | 'approximation-not-authorized' | 'unresolvable' };

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Emitting the wrong default server URL in src/example.ts breaks native server template output verification in templates.test.ts.",
+  "key": "packages/create-ifc-lite/src/templates/server-native-examples.ts",
+  "mutation": "tests/evidence/create-ifc-lite-server-native-examples/wrong-default-port.oracle.patch",
+  "test": "packages/create-ifc-lite/test/templates.test.ts"
+}

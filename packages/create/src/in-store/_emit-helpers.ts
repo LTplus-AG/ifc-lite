@@ -17,7 +17,7 @@
  */
 
 import { generateIfcGuid, isValidIfcGuid, type RandomSource } from '@ifc-lite/encoding';
-import type { StoreEditor } from '@ifc-lite/mutations';
+import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import { completePlacementAxes } from '../ifc-creator-math.js';
 
 const POINT_EPSILON = 1e-6;
@@ -255,6 +255,13 @@ function roundTo(v: number, decimals: number): number {
   return Math.round(v * factor) / factor;
 }
 
+export interface SurfaceAppearance {
+  side: string;
+  transparency?: number | null;
+  /** IfcSurfaceStyleRendering.DiffuseColour through ReflectanceMethod. */
+  rendering?: IfcAttributeValue[];
+}
+
 /**
  * Emit `IfcColourRgb` -> `IfcSurfaceStyleShading` -> `IfcSurfaceStyle`.
  *
@@ -274,7 +281,9 @@ export function emitSurfaceStyle(
   editor: StoreEditor,
   schemaVersion: string,
   color: SurfaceStyleColor,
-  name?: string,
+  /** Pass `stepString(label)` when the label is user text that may look like `#42`. */
+  name?: string | { literal: string },
+  previous?: SurfaceAppearance,
 ): { surfaceStyleId: number; styleRefId: number; chainIds: number[] } {
   const red = clamp01(color.red);
   const green = clamp01(color.green);
@@ -284,17 +293,19 @@ export function emitSurfaceStyle(
   const colour = editor.addEntity('IfcColourRgb', [
     null, { real: red }, { real: green }, { real: blue },
   ]);
-  const transparency = { real: roundTo(1 - alpha, TRANSPARENCY_DECIMALS) };
-  // IFC2X3's IfcSurfaceStyleShading is the colour alone; transparency lives on
-  // its IfcSurfaceStyleRendering subtype there. IFC4 moved it up to the shading.
-  const shading = schemaVersion !== 'IFC2X3'
-    ? editor.addEntity('IfcSurfaceStyleShading', [`#${colour.expressId}`, transparency])
-    : alpha < 1
-      ? editor.addEntity('IfcSurfaceStyleRendering', [`#${colour.expressId}`, transparency, null, null, null, null, null, null, '.NOTDEFINED.'])
-      : editor.addEntity('IfcSurfaceStyleShading', [`#${colour.expressId}`]);
+  const retained = color.alpha === undefined ? previous?.transparency : undefined;
+  const transparency = retained === null ? null : { real: retained ?? roundTo(1 - alpha, TRANSPARENCY_DECIMALS) };
+  // IFC2X3 shading has no transparency slot. Keep rendering in either schema
+  // when replacing a rendering, including its typed colour factors and finish.
+  const rendering = previous?.rendering ?? (schemaVersion === 'IFC2X3' && alpha < 1
+    ? [null, null, null, null, null, null, '.NOTDEFINED.'] : undefined);
+  const surface = `#${colour.expressId}`;
+  const shading = rendering
+    ? editor.addEntity('IfcSurfaceStyleRendering', [surface, transparency, ...rendering])
+    : editor.addEntity('IfcSurfaceStyleShading', schemaVersion === 'IFC2X3' ? [surface] : [surface, transparency]);
   const surfaceStyle = editor.addEntity('IfcSurfaceStyle', [
     name ?? null,
-    '.BOTH.',
+    previous?.side ?? '.BOTH.',
     [`#${shading.expressId}`],
   ]);
 

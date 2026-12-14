@@ -19,7 +19,7 @@ import { asRef, asRefList } from './schedule-types.js';
 import type { ScheduleTaskInfo } from './schedule-types.js';
 
 /** IfcRelAssignsToProduct STEP attribute indices (same in IFC2X3, IFC4, IFC4X3). */
-export const REL_ASSIGNS_TO_PRODUCT_ATTR = {
+const REL_ASSIGNS_TO_PRODUCT_ATTR = {
   RelatedObjects: 4,
   RelatingProduct: 6,
 } as const;

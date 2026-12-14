@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/bcf/useBcfTopicLifecycle.ts
++++ b/apps/viewer/src/components/viewer/bcf/useBcfTopicLifecycle.ts
+@@ -52,7 +52,7 @@
+   // Use first model's name (without extension) + "_Topics"
+   const firstModel = models.values().next().value;
+   if (firstModel?.name) {
+-    const baseName = firstModel.name;
++    const baseName = firstModel.name.replace(/\.(ifc|ifczip)$/i, '');
+     return `${baseName}_Topics`;
+   }
+   return `BCF_Topics_${now.toISOString().split('T')[0]}`;

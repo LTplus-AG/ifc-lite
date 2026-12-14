@@ -3,62 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use super::*;
+use crate::LandXmlTerrainDiagnostic;
+
+fn assign_polyline_source_ids(lines: &mut [LandXmlPolyline], surface_id: &str, kind: &str) {
+    for (index, line) in lines.iter_mut().enumerate() {
+        line.source_id = LandXmlSourceId(format!("{surface_id}:{kind}:{}", index + 1));
+        line.ordinal = index + 1;
+        line.point_source_ids = (0..line.points.len())
+            .map(|point| LandXmlSourceId(format!("{}:point:{}", line.source_id.0, point + 1)))
+            .collect();
+    }
+}
 
 impl TinHandler<'_> {
-    pub(super) fn finish_surface(&mut self) -> Result<()> {
-        let mut surface = self.surface.take().expect("surface closing");
-        self.surface_ordinal += 1;
-        let source_id = LandXmlSourceId(format!("landxml:surface:{}", self.surface_ordinal));
-        for point in &mut surface.points {
-            point.source_id = LandXmlSourceId(format!("{}:point:{}", source_id.0, point.id));
-        }
-        for point in &mut surface.source_data_points {
-            point.source_id =
-                LandXmlSourceId(format!("{}:source-point:{}", source_id.0, point.ordinal));
-        }
-        for (index, line) in surface.boundaries.iter_mut().enumerate() {
-            line.source_id = LandXmlSourceId(format!("{}:boundary:{}", source_id.0, index + 1));
-            line.ordinal = index + 1;
-            line.point_source_ids = (0..line.points.len())
-                .map(|point| LandXmlSourceId(format!("{}:point:{}", line.source_id.0, point + 1)))
-                .collect();
-        }
-        for (index, line) in surface.breaklines.iter_mut().enumerate() {
-            line.source_id = LandXmlSourceId(format!("{}:breakline:{}", source_id.0, index + 1));
-            line.ordinal = index + 1;
-            line.point_source_ids = (0..line.points.len())
-                .map(|point| LandXmlSourceId(format!("{}:point:{}", line.source_id.0, point + 1)))
-                .collect();
-        }
-        for (index, line) in surface.contours.iter_mut().enumerate() {
-            line.source_id = LandXmlSourceId(format!("{}:contour:{}", source_id.0, index + 1));
-            line.ordinal = index + 1;
-            line.point_source_ids = (0..line.points.len())
-                .map(|point| LandXmlSourceId(format!("{}:point:{}", line.source_id.0, point + 1)))
-                .collect();
-        }
-        let authored_faces = !surface.faces.is_empty();
-        // A refusal is source-preserving: do not retain a partial collection
-        // of synthetic vertices while marking the source preserved-only. An
-        // authored TIN cannot enter synthesis, so it never needs this second
-        // complete surface allocation on the streamed handoff path.
-        let source_surface = (!authored_faces).then(|| surface.clone());
-        let faces = self.faces_seen.used_mut();
-        let references = self.references.used_mut();
-        let terrain_diagnostic = self.meter.lend(|work| {
-            crate::terrain::adapt_faceless_tin(&mut surface, &self.limits, self.cancelled, faces, references, work)
-        })?;
-        if terrain_diagnostic.is_some() {
-            surface = source_surface.expect("only faceless TIN synthesis can refuse");
-        }
-        let topology_origin = if authored_faces {
-            crate::LandXmlTopologyOrigin::AuthoredFaces
-        } else if terrain_diagnostic.is_none() && !surface.faces.is_empty() {
-            crate::LandXmlTopologyOrigin::ConstrainedTriangulation
-        } else {
-            crate::LandXmlTopologyOrigin::PreservedOnly
-        };
-        let render_state = match surface.kind {
+    fn classify_surface_render_state(
+        &mut self,
+        surface: &SurfaceBuilder,
+        terrain_diagnostic: Option<&LandXmlTerrainDiagnostic>,
+    ) -> Result<LandXmlRenderState> {
+        match surface.kind {
             LandXmlSurfaceKind::Tin if surface.points.len() >= 3 && !surface.faces.is_empty() => {
                 let mut repeated_vertex_faces = 0_usize;
                 for face in &surface.faces {
@@ -82,10 +45,10 @@ impl TinHandler<'_> {
                         surface.name
                     ));
                 }
-                LandXmlRenderState::Rendered
+                Ok(LandXmlRenderState::Rendered)
             }
             LandXmlSurfaceKind::Tin => {
-                if let Some(diagnostic) = &terrain_diagnostic {
+                if let Some(diagnostic) = terrain_diagnostic {
                     self.warnings.push(format!(
                         "{}: {}",
                         diagnostic.code.as_str(),
@@ -96,7 +59,7 @@ impl TinHandler<'_> {
                     "TIN surface \"{}\" has no renderable topology; source data was preserved",
                     surface.name
                 ));
-                LandXmlRenderState::PreservedOnly
+                Ok(LandXmlRenderState::PreservedOnly)
             }
             LandXmlSurfaceKind::Grid | LandXmlSurfaceKind::Volume => {
                 let label = if surface.kind == LandXmlSurfaceKind::Grid {
@@ -108,16 +71,55 @@ impl TinHandler<'_> {
                     "Preserved {label} surface \"{}\" without guessed topology",
                     surface.name
                 ));
-                LandXmlRenderState::PreservedOnly
+                Ok(LandXmlRenderState::PreservedOnly)
             }
             LandXmlSurfaceKind::Other => {
                 self.warnings.push(format!(
                     "Unsupported or undefined surface \"{}\" was preserved without rendering",
                     surface.name
                 ));
-                LandXmlRenderState::Unsupported
+                Ok(LandXmlRenderState::Unsupported)
             }
+        }
+    }
+
+    pub(super) fn finish_surface(&mut self) -> Result<()> {
+        let mut surface = self.surface.take().expect("surface closing");
+        self.surface_ordinal += 1;
+        let source_id = LandXmlSourceId(format!("landxml:surface:{}", self.surface_ordinal));
+        for point in &mut surface.points {
+            point.source_id = LandXmlSourceId(format!("{}:point:{}", source_id.0, point.id));
+        }
+        for point in &mut surface.source_data_points {
+            point.source_id =
+                LandXmlSourceId(format!("{}:source-point:{}", source_id.0, point.ordinal));
+        }
+        assign_polyline_source_ids(&mut surface.boundaries, &source_id.0, "boundary");
+        assign_polyline_source_ids(&mut surface.breaklines, &source_id.0, "breakline");
+        assign_polyline_source_ids(&mut surface.contours, &source_id.0, "contour");
+        let authored_faces = !surface.faces.is_empty();
+        // A refusal is source-preserving: do not retain a partial collection
+        // of synthetic vertices while marking the source preserved-only. An
+        // authored TIN cannot enter synthesis, so it never needs this second
+        // complete surface allocation on the streamed handoff path.
+        let source_surface = (!authored_faces).then(|| surface.clone());
+        let faces = self.faces_seen.used_mut();
+        let references = self.references.used_mut();
+        let terrain_diagnostic = self.meter.lend(|work| {
+            crate::terrain::adapt_faceless_tin(&mut surface, &self.limits, self.cancelled, faces, references, work)
+        })?;
+        if terrain_diagnostic.is_some() {
+            surface = source_surface.expect("only faceless TIN synthesis can refuse");
+        }
+        let topology_origin = if authored_faces {
+            crate::LandXmlTopologyOrigin::AuthoredFaces
+        } else if terrain_diagnostic.is_none() && !surface.faces.is_empty() {
+            crate::LandXmlTopologyOrigin::ConstrainedTriangulation
+        } else {
+            crate::LandXmlTopologyOrigin::PreservedOnly
         };
+        let render_state =
+            self.classify_surface_render_state(&surface, terrain_diagnostic.as_ref())?;
         let face_source_ids = (0..surface.faces.len())
             .map(|index| {
                 LandXmlSourceId(format!(

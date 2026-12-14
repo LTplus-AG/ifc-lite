@@ -50,7 +50,7 @@ export function resolveAllMaterialDefIds(store: IfcDataStore, entityId: number):
     return resolveMaterialOwnerAndDefIds(store, entityId).defIds;
 }
 
-export function resolveMaterialOwnerAndDefIds(store: IfcDataStore, entityId: number): { ownerId: number; defIds: number[] } {
+function resolveMaterialOwnerAndDefIds(store: IfcDataStore, entityId: number): { ownerId: number; defIds: number[] } {
     const own = resolveOwnMaterialDefIds(store, entityId);
     if (own.length > 0) return { ownerId: entityId, defIds: own };
 

@@ -6,16 +6,15 @@
  * Georeferencing panel - displays and allows editing of IfcProjectedCRS
  * and IfcMapConversion entities with field-specific editing assistance.
  *
- * Rows (`./georef-rows`, #5812), `TerrainHeightButton`, the georef-check diagnosis and the IfcSite location rows
- * (`./georef-diagnosis-gate`, #10608, #10659) live in their own modules so this file, over the ~400-line guideline, does not grow.
+ * Rows (`./georef-rows`, #5812), `TerrainHeightButton`, the georef-check diagnosis, the IfcSite location rows
+ * (`./georef-diagnosis-gate`, #10608, #10659), and the collapsible CRS/conversion sections (`./georef-sections`)
+ * live in their own modules so this file stays within the 400-line budget.
  */
 
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { useState, useCallback, useMemo } from 'react';
-import { Globe, MapPin, Search, ChevronRight, AlertTriangle, Info } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Globe, Search } from 'lucide-react';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
@@ -38,11 +37,7 @@ import { reloadModelsForAlignment } from './georef-realign';
 import { useIfc } from '@/hooks/useIfc';
 import { resolveInstancedExportGate } from '@/utils/instancedExport';
 import { useTranslation } from '@/i18n';
-import { formatLocaleNumber } from '@/i18n/intlFormat';
-import { localizedApproxDistance, localizedRawValuesNote, localizedSiteAnchorUnitNote, localizedScaleOverride } from './georeference-i18n';
-import { GeorefRow, AngleRow } from './georef-rows';
-import { TerrainHeightButton } from './georef-terrain-height-button';
-import { GeorefReadOnlyNotices, WellKnownTextRow, isReadOnlyCoordinateOperation } from './georef-notices';
+import { GeorefReadOnlyNotices, isReadOnlyCoordinateOperation } from './georef-notices';
 import { WorldViewSettings } from './world-view-settings';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
@@ -50,6 +45,12 @@ import { CrsAssumedBadge } from './crs-assumed-badge';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
+import {
+  DoubleGeorefNotice,
+  GeorefReloadBanner,
+  MapConversionSection,
+  ProjectedCrsSection,
+} from './georef-sections';
 
 // ── Main Panel ─────────────────────────────────────────────────────────
 
@@ -294,24 +295,11 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   return (
     <div>
       {showReloadPrompt && (
-        <div className="mx-2 my-2 border border-info-border bg-info-surface px-2.5 py-2">
-          <div className="flex items-start gap-2">
-            <MapPin className="h-3.5 w-3.5 text-info shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground">
-                {t('properties.georef.reloadPrompt')}
-              </p>
-              <div className="mt-1.5 flex items-center gap-2">
-                <Button type="button" size="sm" onClick={reloadForAlignment} disabled={loading} className="h-6 px-2 text-xs">
-                  {t('properties.georef.reloadModels')}
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setShowReloadPrompt(false)} className="h-6 px-2 text-xs font-normal text-muted-foreground">
-                  {t('properties.georef.later')}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <GeorefReloadBanner
+          loading={loading}
+          onReload={reloadForAlignment}
+          onDismiss={() => setShowReloadPrompt(false)}
+        />
       )}
       <GeorefReadOnlyNotices georef={georef} schemaNotice={!canUseStandardGeoreferencing && !mergedCRS && !mergedConversion} />
       {/* Federation alignment badge + anchor / re-align controls; hidden for one model (alignment is a federation concept). */}
@@ -349,133 +337,38 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           bake OUR substituted rotation into their authored data. Sits above the
           collapsibles because it explains a difference between the file and the
           view, which must not be hidden behind a collapsed section. */}
-      {doubleGeoref && (
-        <div className="px-3 py-2 border-b border-border bg-info-surface">
-          <div className="flex items-start gap-1.5 text-xs text-info">
-            <Info className="h-3 w-3 mt-0.5 shrink-0" />
-            <span className="leading-snug">
-              <strong>{t('properties.georef.doubleGeorefHeading')}</strong>{' '}
-              {t('properties.georef.doubleGeorefBody', {
-                eastingValue: formatLocaleNumber(locale, doubleGeoref.worldCenter.x, { maximumFractionDigits: 0 }),
-                northingValue: formatLocaleNumber(locale, doubleGeoref.worldCenter.y, { maximumFractionDigits: 0 }),
-                displacement: localizedApproxDistance(t, locale, doubleGeoref.displacement),
-              })}
-              {/* The fingerprint matches on TRANSLATION, so when the file authors
-                  a rotation of its own we are choosing the orientation, not
-                  restating it. Say so rather than leaving it implicit. */}
-              {doubleGeoref.overridesAuthoredRotation && <> {t('properties.georef.rotationOverrideNote')}</>}
-              {' '}{localizedSiteAnchorUnitNote(t, locale, doubleGeoref)} {localizedScaleOverride(t, locale, doubleGeoref)}
-              {' '}
-              {/* Zeroing the offsets is NOT enough when Scale is being
-                  overridden: a spec-strict consumer reading the exported file
-                  back would still multiply the map-sized coordinates by it. */}
-              {localizedRawValuesNote(t, locale, doubleGeoref)}
-            </span>
-          </div>
-        </div>
-      )}
+      {doubleGeoref && <DoubleGeorefNotice doubleGeoref={doubleGeoref} />}
 
       {/* IfcProjectedCRS */}
       {mergedCRS && (
-        <div>
-          <button
-            onClick={() => setCrsOpen(!crsOpen)}
-            className="flex items-center gap-2 w-full px-3 py-1.5 hover:bg-muted text-left transition-colors border-b border-border"
-          >
-            <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${crsOpen ? 'rotate-90' : ''}`} />
-            <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
-            <span className="text-xs font-semibold text-foreground flex-1 text-left">{t('properties.georef.projectedCrsHeading')}</span>
-            {!crsOpen && mergedCRS.name && (
-              <span className="text-xs font-mono text-muted-foreground truncate max-w-[50%]">{mergedCRS.name}</span>
-            )}
-          </button>
-          {crsOpen && (
-            <div className="divide-y divide-border">
-              <GeorefRow label="Name" value={mergedCRS.name} editable={editable} isMutated={isMutated('projectedCRS', 'name')} fieldEntity="projectedCRS" fieldName="name" onSave={v => handleSave('projectedCRS', 'name', v)} />
-              <GeorefRow label="Description" value={mergedCRS.description} editable={editable} isMutated={isMutated('projectedCRS', 'description')} fieldEntity="projectedCRS" fieldName="description" onSave={v => handleSave('projectedCRS', 'description', v)} />
-              <GeorefRow label="GeodeticDatum" value={mergedCRS.geodeticDatum} editable={editable} isMutated={isMutated('projectedCRS', 'geodeticDatum')} fieldEntity="projectedCRS" fieldName="geodeticDatum" onSave={v => handleSave('projectedCRS', 'geodeticDatum', v)} />
-              <GeorefRow label="VerticalDatum" value={mergedCRS.verticalDatum} editable={editable} isMutated={isMutated('projectedCRS', 'verticalDatum')} fieldEntity="projectedCRS" fieldName="verticalDatum" onSave={v => handleSave('projectedCRS', 'verticalDatum', v)} />
-              <GeorefRow label="MapProjection" value={mergedCRS.mapProjection} editable={editable} isMutated={isMutated('projectedCRS', 'mapProjection')} fieldEntity="projectedCRS" fieldName="mapProjection" onSave={v => handleSave('projectedCRS', 'mapProjection', v)} />
-              <GeorefRow label="MapZone" value={mergedCRS.mapZone} editable={editable} isMutated={isMutated('projectedCRS', 'mapZone')} fieldEntity="projectedCRS" fieldName="mapZone" onSave={v => handleSave('projectedCRS', 'mapZone', v)} />
-              <GeorefRow label="MapUnit" value={mergedCRS.mapUnit} editable={editable} isMutated={isMutated('projectedCRS', 'mapUnit')} fieldEntity="projectedCRS" fieldName="mapUnit" onSave={v => handleSave('projectedCRS', 'mapUnit', v)} />
-              <WellKnownTextRow wkt={mergedCRS.wellKnownText} />
-            </div>
-          )}
-        </div>
+        <ProjectedCrsSection
+          mergedCRS={mergedCRS}
+          open={crsOpen}
+          onToggle={() => setCrsOpen(!crsOpen)}
+          editable={editable}
+          isMutated={isMutated}
+          onSave={handleSave}
+        />
       )}
 
       {!mergedCRS && editable && mergedConversion && <GeorefCompleteRow modelId={modelId} missing="crs" onEpsgSelect={handleEpsgSelect} />}
 
       {/* IfcMapConversion */}
       {mergedConversion && (
-        <div>
-          <button
-            onClick={() => setConversionOpen(!conversionOpen)}
-            className="flex items-center gap-2 w-full px-3 py-1.5 hover:bg-muted text-left transition-colors border-b border-border"
-          >
-            <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${conversionOpen ? 'rotate-90' : ''}`} />
-            <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
-            <span className="text-xs font-semibold text-foreground flex-1 text-left">{t('properties.georef.coordinateOperationHeading')}</span>
-            {/* A COMPENSATED scale deviation gets no warning glyph: nothing is
-                mis-sized here, and an amber flag on a non-problem is what made
-                the real defect in #2526 easy to miss. */}
-            {scaleMismatch && !scaleMismatch.compensated && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <AlertTriangle
-                    className="h-3 w-3 text-warn shrink-0"
-                    aria-label={t('properties.georef.scaleInconsistentAriaLabel')}
-                  />
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t('properties.georef.scaleInconsistentTooltip')}
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {!conversionOpen && (
-              <span className="text-xs font-mono text-muted-foreground">
-                {t('properties.georef.eastingNorthingSummary', { easting: formatLocaleNumber(locale, mergedConversion.eastings, { maximumFractionDigits: 0 }), northing: formatLocaleNumber(locale, mergedConversion.northings, { maximumFractionDigits: 0 }) })}
-              </span>
-            )}
-          </button>
-          {conversionOpen && (
-            <div className="divide-y divide-border">
-              <GeorefRow label="Type" value={mergedConversion.operation === 'rigidOperation' ? 'IfcRigidOperation' : 'IfcMapConversion'} />
-              <GeorefRow label="Eastings" value={mergedConversion.eastings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'eastings')} fieldEntity="mapConversion" fieldName="eastings" onSave={v => handleSave('mapConversion', 'eastings', v)} />
-              <GeorefRow label="Northings" value={mergedConversion.northings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'northings')} fieldEntity="mapConversion" fieldName="northings" onSave={v => handleSave('mapConversion', 'northings', v)} />
-              <GeorefRow label="OrthogonalHeight" value={mergedConversion.orthogonalHeight} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'orthogonalHeight')} fieldEntity="mapConversion" fieldName="orthogonalHeight" onSave={v => handleSave('mapConversion', 'orthogonalHeight', v)}>
-                <TerrainHeightButton modelId={modelId} editable={editable} onApply={(h) => handleSave('mapConversion', 'orthogonalHeight', oHeightForBaseAltitude(h))} />
-              </GeorefRow>
-              <GeorefRow label="XAxisAbscissa" value={mergedConversion.xAxisAbscissa} isNumber editable={editable} isMutated={isMutated('mapConversion', 'xAxisAbscissa')} fieldEntity="mapConversion" fieldName="xAxisAbscissa" onSave={v => handleSave('mapConversion', 'xAxisAbscissa', v)} />
-              <GeorefRow label="XAxisOrdinate" value={mergedConversion.xAxisOrdinate} isNumber editable={editable} isMutated={isMutated('mapConversion', 'xAxisOrdinate')} fieldEntity="mapConversion" fieldName="xAxisOrdinate" onSave={v => handleSave('mapConversion', 'xAxisOrdinate', v)} />
-              <AngleRow angle={angleToGridNorth} editable={editable} onAngleChange={handleAngleChange} />
-              <GeorefRow label="Scale" value={mergedConversion.scale} defaultValue={1} isNumber editable={editable} isMutated={isMutated('mapConversion', 'scale')} fieldEntity="mapConversion" fieldName="scale" onSave={v => handleSave('mapConversion', 'scale', v)} />
-              {scaleMismatch && (
-                <div className={`px-3 py-2 flex items-start gap-1.5 text-xs leading-snug ${
-                  scaleMismatch.compensated
-                    ? 'text-muted-foreground bg-zinc-50/60 dark:bg-zinc-900/40'
-                    : 'text-warn bg-warn-surface'
-                }`}>
-                  <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-                  <span>
-                    <strong>{t('properties.georef.scaleAttributeInconsistent', { attribute: scaleMismatch.attribute })}</strong>{' '}
-                    {t('properties.georef.scaleCompensatedNote', {
-                      attribute: scaleMismatch.attribute,
-                      authoredValue: formatLocaleNumber(locale, scaleMismatch.authoredValue, { maximumSignificantDigits: 4 }),
-                      expectedValue: formatLocaleNumber(locale, scaleMismatch.expectedValue, { maximumSignificantDigits: 4 }),
-                    })}{' '}
-                    {scaleMismatch.compensated
-                      ? t('properties.georef.scaleCompensatedDetail', { specEffectiveScale: formatLocaleNumber(locale, scaleMismatch.specEffectiveScale, { maximumSignificantDigits: 4 }) })
-                      : t('properties.georef.scaleUncompensatedDetail', {
-                          effectiveScale: formatLocaleNumber(locale, scaleMismatch.effectiveScale, { maximumSignificantDigits: 4 }),
-                          fixAttribute: scaleMismatch.attribute === 'Scale' ? t('properties.georef.scaleFixAttributeScale') : scaleMismatch.attribute,
-                        })}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <MapConversionSection
+          mergedConversion={mergedConversion}
+          open={conversionOpen}
+          onToggle={() => setConversionOpen(!conversionOpen)}
+          modelId={modelId}
+          editable={editable}
+          mapUnitSuffix={mapUnitSuffix}
+          angleToGridNorth={angleToGridNorth}
+          scaleMismatch={scaleMismatch}
+          isMutated={isMutated}
+          onSave={handleSave}
+          onAngleChange={handleAngleChange}
+          onApplyTerrainHeight={(h) => handleSave('mapConversion', 'orthogonalHeight', oHeightForBaseAltitude(h))}
+        />
       )}
 
       {modelId && <GeorefSiteLocation modelId={modelId} editable={editable} />}

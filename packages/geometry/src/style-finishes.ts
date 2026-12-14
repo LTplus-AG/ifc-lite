@@ -11,7 +11,7 @@ import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result
  * before its first batch with that style wire. Optional: an older wasm has
  * neither the method nor the array, and then nothing is sent.
  */
-export interface StyleFinishesApi {
+interface StyleFinishesApi {
   setStyleFinishes?: (styleIds: Uint32Array, styleFinishes: Float32Array) => void;
 }
 

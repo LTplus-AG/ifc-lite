@@ -18,8 +18,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { parseSidecar, serializeSidecar, SIDECAR_FILENAME, type StudioSidecar } from './sidecar.js';
 
-export const IDSZ_XML = 'ids.xml';
-export const IDSZ_APPENDIX = 'appendix.pdf';
+const IDSZ_XML = 'ids.xml';
+const IDSZ_APPENDIX = 'appendix.pdf';
 const FIXTURE_DIR = 'fixtures/';
 
 export interface IdszContent {

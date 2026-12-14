@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { IfcDataStore } from './columnar-parser.js';
+import { cacheableReadView } from './effective-metadata-record.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 
 export interface SelectionEditView {
@@ -24,10 +25,15 @@ interface Edits {
 const models = new WeakMap<IfcDataStore, WeakMap<SelectionEditView, Edits>>();
 
 function editsFor(store: IfcDataStore, view: SelectionEditView): Edits {
-  let views = models.get(store);
-  if (!views) { views = new WeakMap(); models.set(store, views); }
-  const revision = view.getMutationRevision?.(), old = views.get(view);
-  if (revision !== undefined && old?.revision === revision && old.source === store.source) return old;
+  const cacheableView = cacheableReadView(view);
+  const revision = cacheableView?.getMutationRevision?.();
+  let views: WeakMap<SelectionEditView, Edits> | undefined;
+  if (cacheableView && revision !== undefined) {
+    views = models.get(store);
+    if (!views) { views = new WeakMap(); models.set(store, views); }
+    const old = views.get(cacheableView);
+    if (old?.revision === revision && old.source === store.source) return old;
+  }
   // Never derive property/quantity changes merely to find relationship edits.
   const candidates = view.getAttributeOverrideEntityIds?.() ?? view.getEffectiveChanges?.()
     .filter(row => ['attribute', 'type', 'entity-deleted'].includes(row.kind)).map(row => row.entityId) ?? [];
@@ -39,7 +45,7 @@ function editsFor(store: IfcDataStore, view: SelectionEditView): Edits {
     if (source?.toUpperCase().startsWith('IFCREL') || effective?.toUpperCase().startsWith('IFCREL')) ids.add(id);
   }
   const result: Edits = { revision, source: store.source, ids };
-  if (revision !== undefined) views.set(view, result);
+  if (views && cacheableView) views.set(cacheableView, result);
   return result;
 }
 
@@ -53,20 +59,23 @@ export function selectionRelationshipEditIds(store: IfcDataStore, view: Selectio
 export function selectionEditedRelationshipsForSubject(store: IfcDataStore, view: SelectionEditView, subject: number, types: readonly string[]): Iterable<number> {
   const edits = editsFor(store, view);
   if (!edits.subjects) {
-    const retypes = view.getTypeMutations?.();
-    const overlay = selectionRelationshipOverlay(store, view, {
-      createdEntities: () => (view.getNewEntities?.() ?? []).flatMap(row => row.attributes === undefined ? [] : [{ ...row, attributes: row.attributes }]),
-      mutatedEntityIds: () => edits.ids,
-      entityType: id => retypes?.get(id)?.newType,
-      namedAttributes: id => view.getAttributeMutationsForEntity?.(id).map(row => [row.name, row.value] as const) ?? [],
-      positionalAttributes: id => view.getPositionalMutationsForEntity?.(id) ?? [],
-      isDeleted: id => view.isDeleted?.(id) ?? false,
-    });
+    const created = (view.getNewEntities?.() ?? []).flatMap(row => row.attributes === undefined ? [] : [{ ...row, attributes: row.attributes }]);
     const subjects = new Map<number, Map<string, Set<number>>>();
-    for (const row of overlay.relationships) for (const id of new Set(row.related)) {
-      const classes = subjects.get(id) ?? new Map<string, Set<number>>();
-      const type = row.relationshipType.toUpperCase(), ids = classes.get(type) ?? new Set<number>();
-      ids.add(row.relationshipId); classes.set(type, ids); subjects.set(id, classes);
+    if (created.length > 0 || edits.ids.size > 0) {
+      const retypes = view.getTypeMutations?.();
+      const overlay = selectionRelationshipOverlay(store, view, {
+        createdEntities: () => created,
+        mutatedEntityIds: () => edits.ids,
+        entityType: id => retypes?.get(id)?.newType,
+        namedAttributes: id => view.getAttributeMutationsForEntity?.(id).map(row => [row.name, row.value] as const) ?? [],
+        positionalAttributes: id => view.getPositionalMutationsForEntity?.(id) ?? [],
+        isDeleted: id => view.isDeleted?.(id) ?? false,
+      });
+      for (const row of overlay.relationships) for (const id of new Set(row.related)) {
+        const classes = subjects.get(id) ?? new Map<string, Set<number>>();
+        const type = row.relationshipType.toUpperCase(), ids = classes.get(type) ?? new Set<number>();
+        ids.add(row.relationshipId); classes.set(type, ids); subjects.set(id, classes);
+      }
     }
     edits.subjects = subjects;
   }

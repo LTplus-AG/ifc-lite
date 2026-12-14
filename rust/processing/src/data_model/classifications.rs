@@ -6,7 +6,7 @@
 
 use super::jobs::SplitDecoder;
 use super::types::{ClassificationAssociation, EntityJob};
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -36,19 +36,19 @@ fn resolve_classification(
             None,
             None,
             None,
-            entity.get_string(3).map(|s| s.to_string()),
+            entity.get_string(slot::IfcClassification::NAME.index()).map(|s| s.to_string()),
         );
     }
 
     // IfcClassificationReference: Location(0), Identification(1), Name(2),
     // ReferencedSource(3).
-    let location = entity.get_string(0).map(|s| s.to_string());
-    let identification = entity.get_string(1).map(|s| s.to_string());
-    let name = entity.get_string(2).map(|s| s.to_string());
+    let location = entity.get_string(slot::IfcClassificationReference::LOCATION.index()).map(|s| s.to_string());
+    let identification = entity.get_string(slot::IfcClassificationReference::IDENTIFICATION.index()).map(|s| s.to_string());
+    let name = entity.get_string(slot::IfcClassificationReference::NAME.index()).map(|s| s.to_string());
 
     // Walk ReferencedSource up to the IfcClassification for the system name.
     let mut system_name = None;
-    let mut source = entity.get_ref(3);
+    let mut source = entity.get_ref(slot::IfcClassificationReference::REFERENCED_SOURCE.index());
     let mut depth = 0;
     while let Some(src_id) = source {
         if depth >= 8 {
@@ -63,11 +63,11 @@ fn resolve_classification(
             .as_str()
             .eq_ignore_ascii_case("IFCCLASSIFICATION")
         {
-            system_name = src.get_string(3).map(|s| s.to_string());
+            system_name = src.get_string(slot::IfcClassification::NAME.index()).map(|s| s.to_string());
             break;
         }
         // Another IfcClassificationReference — keep walking its ReferencedSource.
-        source = src.get_ref(3);
+        source = src.get_ref(slot::IfcClassificationReference::REFERENCED_SOURCE.index());
     }
 
     (identification, name, location, system_name)
@@ -92,7 +92,7 @@ pub(super) fn extract_classifications(
                 };
                 let related = super::related_object_ids(&rel);
                 // RelatingClassification is attribute 5.
-                let Some(class_id) = rel.get_ref(5) else {
+                let Some(class_id) = rel.get_ref(slot::IfcRelAssociatesClassification::RELATING_CLASSIFICATION.index()) else {
                     return Vec::new();
                 };
                 let (identification, name, location, system_name) =

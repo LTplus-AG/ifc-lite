@@ -120,3 +120,11 @@ scripts/check-ci-path-coverage.test.mjs docs/** # quoted in an assertion, not re
 scripts/check-ci-path-coverage.test.mjs tests/perf-ratchets # `tests` prefix fragment expanded over the tree, not read (#6959)
 scripts/check-agents-md-size.test.mjs README.md # a temp-fixture FILENAME inside the harness (a repo built in a tmpdir to prove a non-AGENTS.md file is ignored), not a path in this repository.
 scripts/smlib-browser-worker-probe.mjs tests/** # a subdirectory the probe creates inside its temp /smlib staging root (mkdir(join(root, 'tests'))), not a path in this repository; every file it reads is under native/smlib-adapter/browser, covered by native/**
+
+# Jobs in mixed-trigger workflows that do not run on pull requests.
+scripts/ci-prepare-wheel-matrix.mjs scripts/ci-prepare-wheel-matrix.mjs # python-wheels publish runs only for ifclite-geom-v tags, after the cross build.
+scripts/retained-compare/browser.mjs scripts/retained-compare/browser.mjs # The report-only browser corpus requires native-corpus-result, restricted to schedule or manual corpus runs.
+scripts/retained-compare/browser.mjs tests/fixtures/cli-retained # Only that scheduled or manually requested browser comparison reads the retained fixtures here.
+scripts/retained-compare/corpus-shards.mjs scripts/retained-compare/corpus-shards.mjs # Native corpus shards require a schedule, manual corpus request or bisect inputs.
+scripts/check-retained-corpus-summary.mjs scripts/check-retained-corpus-summary.mjs # Only native corpus jobs consume this summary, outside PRs.
+scripts/ci-assert-runnable-cargo-tests.mjs scripts/ci-assert-runnable-cargo-tests.mjs # Geometry census runs on batches and main, not ordinary PRs.

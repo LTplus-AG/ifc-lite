@@ -175,7 +175,7 @@ export function sanitizeRing2d(raw: readonly number[]): number[] {
 }
 
 /** Twice the signed 2D area of a flat ring evaluated in f64 coordinates. */
-export function ringSignedArea2(ring: readonly number[]): number {
+function ringSignedArea2(ring: readonly number[]): number {
   const n = ring.length / 2;
   if (n < 3) return 0;
   let area2 = 0;

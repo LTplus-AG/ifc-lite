@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning null from getSchemaConversionDirection suppresses schema upgrade and downgrade warnings and fails ExportDialog.runner.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/export-dialog-runner.ts",
+  "mutation": "tests/evidence/export-dialog-runner/skip-schema-conversion.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ExportDialog.runner.test.tsx"
+}

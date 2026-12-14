@@ -58,14 +58,14 @@ export class BudgetExhaustedError extends Error {
   }
 }
 
-export class HttpError extends Error {
+class HttpError extends Error {
   constructor(readonly url: string, readonly status: number) {
     super(`HTTP ${status} for ${url}`);
     this.name = 'HttpError';
   }
 }
 
-export class TimeoutError extends Error {
+class TimeoutError extends Error {
   constructor(readonly url: string, readonly timeoutMs: number) {
     super(`request timed out after ${timeoutMs} ms: ${url}`);
     this.name = 'TimeoutError';
@@ -93,9 +93,9 @@ function concat(chunks: Uint8Array[], total: number): Uint8Array {
   return out;
 }
 
-export const DEFAULT_MAX_REQUESTS = 200;
-export const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
-export const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_REQUESTS = 200;
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class BudgetedFetcher {
   readonly stats: FetchStats = { requests: 0, bytes: 0, cacheHits: 0 };

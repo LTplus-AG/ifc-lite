@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning early when relationships exist in getInheritedTypePsets drops TYPE-inherited property sets and fails filter-evaluate-type-psets.test.ts.",
+  "key": "packages/rules/src/filter/filter-evaluate-entity.ts",
+  "mutation": "tests/evidence/rules-filter-evaluate-entity/skip-type-psets.oracle.patch",
+  "test": "packages/rules/src/filter/filter-evaluate-type-psets.test.ts"
+}

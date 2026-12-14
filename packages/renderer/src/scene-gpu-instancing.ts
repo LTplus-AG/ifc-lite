@@ -35,7 +35,7 @@ export type GpuInstancingStats = { requested: boolean; engaged: boolean; minOccu
  * models that gained nothing visible stay below it, Holter (frame cost -35%)
  * and the repetitive synthetic tiers cross it.
  */
-export const GPU_INSTANCING_MIN_OCCURRENCES = 16384;
+const GPU_INSTANCING_MIN_OCCURRENCES = 16384;
 
 /** A template that joined an existing draw group draws with the group's base mesh: drop its own copy. */
 function shareGroupGeometry(pool: GpuInstancePool, t: InstancedTemplateGPU): void {

@@ -22,7 +22,7 @@ export interface ModelInput {
   name: string;
 }
 
-export function isOciReference(arg: string): boolean {
+function isOciReference(arg: string): boolean {
   return arg.startsWith('oci://');
 }
 

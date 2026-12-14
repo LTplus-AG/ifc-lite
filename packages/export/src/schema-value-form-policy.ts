@@ -52,14 +52,14 @@
  * the Rust converter's table (`--check` in CI).
  */
 
-export interface ValueFormRegistry {
+interface ValueFormRegistry {
   readonly entities: Readonly<Record<string, { readonly parent?: string }>>;
   readonly types: Readonly<Record<string, string>>;
   readonly enums: Readonly<Record<string, readonly string[]>>;
   readonly selects: Readonly<Record<string, readonly string[]>>;
 }
 
-export interface ValueFormAttribute {
+interface ValueFormAttribute {
   readonly name: string;
   readonly type: string;
   readonly optional?: boolean;
@@ -148,7 +148,7 @@ function within(reg: ValueFormRegistry, a: string, b: string): boolean {
  * target attribute `to` (in `target`) cannot hold, sorted; empty when every
  * form fits.
  */
-export function rejectedForms(
+function rejectedForms(
   source: ValueFormRegistry,
   from: ValueFormAttribute,
   target: ValueFormRegistry,

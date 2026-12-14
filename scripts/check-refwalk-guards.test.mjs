@@ -276,7 +276,7 @@ test('a file with fn that will not parse is an error, not a clean file', () => {
 // The two vacuity refusals must say what to change, not only what broke
 // (#4701). Each assertion pins the file or constant the author has to edit.
 const EMPTY_ROOT_REMEDY = /remove it from SCAN_ROOTS in scripts\/check-refwalk-guards\.mjs/;
-const ZERO_FN_REMEDY = /Teach extractFunctions in scripts\/lib\/refwalk-classify\.mjs/;
+const ZERO_FN_REMEDY = /Teach extractFunctions in scripts\/lib\/refwalk-rust-extract\.mjs/;
 const ZERO_FN_NOT_ALLOWLIST = /The allowlist cannot clear this/;
 
 test('the zero-function failure names the extractor to fix (#4701)', () => {
@@ -385,7 +385,9 @@ function copyGateInto(scriptsDir) {
     'check-refwalk-guards.mjs',
     'refwalk-guard-allowlist.txt',
     'lib/refwalk-classify.mjs',
+    'lib/refwalk-chase-loop.mjs',
     'lib/refwalk-cycles.mjs',
+    'lib/refwalk-rust-extract.mjs',
     'lib/is-main-entry.mjs',
   ]) {
     writeFileSync(join(scriptsDir, rel), readFileSync(new URL(`./${rel}`, import.meta.url)));

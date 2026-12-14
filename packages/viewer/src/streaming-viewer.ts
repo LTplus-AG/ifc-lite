@@ -26,7 +26,7 @@ function sendCommand(port: number, cmd: Record<string, unknown>): void {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cmd),
   }).catch(() => {
-    /* silent — viewer may have closed */
+    // swallow-ok: fire-and-forget streaming command; viewer server may have already closed
   });
 }
 

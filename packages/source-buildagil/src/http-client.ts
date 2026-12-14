@@ -5,7 +5,7 @@
 import type { PluginContext } from '@ifc-lite/plugin-api';
 import { BUILDAGIL_API } from './manifest.js';
 
-export class BuildagilHttpError extends Error {
+class BuildagilHttpError extends Error {
   /** True when only a fresh sign-in can help. */
   readonly reauthenticationRequired: boolean;
   constructor(readonly status: number) {

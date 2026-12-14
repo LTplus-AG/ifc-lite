@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "terrain_constraints::collect_constraints must classify bndType=outer boundaries as outer rings rather than holes so faceless TIN synthesis succeeds.",
+  "key": "rust/landxml/src/terrain_constraints.rs",
+  "mutation": "tests/evidence/cleanup-p02-landxml-giant-fns/outer-boundary-classification.oracle.patch",
+  "test": "rust/landxml/tests/ingest.rs"
+}

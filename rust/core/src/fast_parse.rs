@@ -107,7 +107,8 @@ fn coordinate_list_span(bytes: &[u8]) -> Option<&[u8]> {
 /// read, so strings, nesting and comments follow its rule.
 #[inline]
 pub fn extract_face_indices_from_entity(bytes: &[u8]) -> Option<Vec<u32>> {
-    let coord_index = crate::StepListItems::of_record(bytes)?.nth(3)?;
+    let coord_index = crate::StepListItems::of_record(bytes)?
+        .nth(crate::slot::IfcTriangulatedFaceSet::COORD_INDEX.index())?;
     indices::read_coord_index(coord_index)
 }
 
@@ -151,7 +152,8 @@ where
     F: Fn(u32) -> Option<Vec<u8>>,
 {
     // Extract coordinate entity reference from first attribute
-    let coord_entity_id = crate::parser::StepRecord::parse(faceset_bytes)?.ref_at(0)?;
+    let coord_entity_id = crate::parser::StepRecord::parse(faceset_bytes)?
+        .ref_at(crate::slot::IfcTriangulatedFaceSet::COORDINATES.index())?;
 
     // Get raw bytes of coordinate list entity
     let coord_bytes = get_entity_bytes(coord_entity_id)?;
@@ -160,7 +162,10 @@ where
 
     // This reader has no `PnIndex` remap, so a face set that has one is
     // refused rather than meshed against the wrong points (#7689).
-    if crate::nth_attribute_is_present(faceset_bytes, 4) {
+    if crate::nth_attribute_is_present(
+        faceset_bytes,
+        crate::slot::IfcTriangulatedFaceSet::PN_INDEX.index(),
+    ) {
         return None;
     }
 

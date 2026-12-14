@@ -70,7 +70,6 @@ function renderWelcome() {
       webgpu={{ supported: true, checking: false }}
       onOpenClick={() => undefined}
       onStartBlank={() => undefined}
-      recentFiles={[]}
       loadFile={() => Promise.resolve()}
     />,
   );
@@ -85,7 +84,9 @@ describe('welcome 3D mark waits for a quiet moment', () => {
     assert.equal(markState(screen), 'deferred', 'the box is laid out, the mark is not started');
     assert.equal(requested.length, 1, 'one idle callback is scheduled');
     assert.equal(requested[0].timeout, 2000, 'a busy page still gets the mark after 2 s');
-    act(() => { for (const cb of [...pending.values()]) cb(); });
+    // Callbacks scheduled during this idle period belong to the next one.
+    const thisPeriod = [...pending.values()];
+    act(() => { for (const cb of thisPeriod) cb(); });
     assert.equal(markState(screen), 'mounted');
   });
 

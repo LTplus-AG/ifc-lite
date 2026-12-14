@@ -21,7 +21,7 @@ import { identityFromAccessToken } from './identity.js';
 import { BUILDAGIL_API } from './manifest.js';
 
 const AUTHORIZE_ENDPOINT = `${BUILDAGIL_API}/oauth2/authorize`;
-export const TOKEN_ENDPOINT = `${BUILDAGIL_API}/oauth2/token`;
+const TOKEN_ENDPOINT = `${BUILDAGIL_API}/oauth2/token`;
 /** The API's OAuth scopes (openCDE spec `securitySchemes`): identity, refresh, endpoint access. */
 const SCOPES = 'openid offline_access api';
 const STORAGE_KEY = 'buildagil:tokens';
@@ -31,7 +31,7 @@ const POPUP_TIMEOUT_MS = 5 * 60 * 1000;
  * The callback registered with buildagil. It is the viewer's generic OAuth
  * callback page, which hands the result back over a BroadcastChannel.
  */
-export const DEFAULT_REDIRECT_PATH = '/oauth/bcf/callback';
+const DEFAULT_REDIRECT_PATH = '/oauth/bcf/callback';
 
 /**
  * One `TokenManager` per client id for the page's lifetime: its sign-out

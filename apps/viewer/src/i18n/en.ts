@@ -9,6 +9,8 @@ import type { semanticAssistEn } from './catalogues/semantic-assist.en';
 import type { landXmlGeorefAssumptionsEn } from './catalogues/landxml-georef-assumptions.en';
 import type { ifcFederationAssumptionsEn } from './catalogues/ifc-federation-assumptions.en';
 import type { renderPanelEn } from './catalogues/render-panel.en';
+import { productEditorEn } from './catalogues/product-editor.en';
+import { ifcrenderEn } from './catalogues/ifcrender.en';
 import { pack01En } from './catalogues/pack-01.en';
 import { pack02En } from './catalogues/pack-02.en';
 import { pack03En } from './catalogues/pack-03.en';
@@ -71,6 +73,8 @@ import { unboundedStreamingEn } from './catalogues/unbounded-streaming.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
+  ...productEditorEn,
+  ...ifcrenderEn,
   ...pack01En,
   ...pack02En,
   'reviewWorkspace.title': 'Review',

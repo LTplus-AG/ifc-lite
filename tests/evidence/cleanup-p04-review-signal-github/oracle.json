@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The PR read must name the resolved repository, or gh resolves one from the cwd remote and the rollup and the review reads can describe two different repositories.",
+  "key": "scripts/lib/review-signal-github.mjs",
+  "mutation": "tests/evidence/cleanup-p04-review-signal-github/pr-read-repo.oracle.patch",
+  "test": "scripts/check-pr-review-signal.test.mjs"
+}

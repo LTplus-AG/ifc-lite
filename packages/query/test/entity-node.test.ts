@@ -5,7 +5,6 @@
 import { EntityNode } from '../src/entity-node.js';
 import {
   createMockStore,
-  IfcTypeEnum,
   RelationshipType,
   PropertyValueType,
   QuantityType,

@@ -48,6 +48,7 @@ export interface PrState {
   /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
   checksIncomplete?: boolean;
   unresolvedThreads: number;
+  reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
   changesRequested?: boolean;
   reviewPostedAtHead: boolean;
@@ -104,6 +105,8 @@ export interface RunState {
   attempt: number;
   status: RunStatus;
   jobs: JobState[];
+  /** Its job list could not be read in full: `jobs` is empty and stands for nothing (`hasUnreadableRun`). */
+  unreadable?: true;
 }
 
 /** An unprocessed `/queue` comment. Parsed by `commands.ts` (C-6). */
@@ -350,10 +353,7 @@ export interface DoMemory {
 export interface GrokMemory {
   /** PRs on a budget hold: the reason, when it started. Re-applied while over budget. */
   budgetHolds: Record<string, { reason: string; since: Millis }>;
-  /**
-   * An unmarked `/queue release` by a writer on a budget-held PR: Grok commits
-   * up to this time no longer count for that PR.
-   */
+  /** An unmarked `/queue release` by a writer on a budget-held PR: Grok commits up to this time no longer count for it. */
   budgetAcks: Record<string, Millis>;
   /** Marker-carrying `/queue retry` per PR head, limited by `max_attempts_per_finding`. */
   retries: Record<string, { headSha: string; count: number }>;

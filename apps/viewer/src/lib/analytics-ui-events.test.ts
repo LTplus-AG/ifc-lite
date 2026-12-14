@@ -91,7 +91,7 @@ describe('scrubUiEvent (#5618)', () => {
 
   it('keeps the first-run surfaces and actions, and only a registry id as panel_id', () => {
     for (const surface of ['welcome_card', 'panel_empty_state'] as const) {
-      for (const action of ['shown', 'load_sample', 'open_file'] as const) {
+      for (const action of ['shown', 'load_sample', 'open_file', 'open_setup'] as const) {
         const sent = beforeSend({ event: 'onboarding_surface', properties: { ...SDK_PROPS, surface, action } });
         assert.deepEqual(sent?.properties, { ...SDK_PROPS, surface, action }, `${surface}/${action}`);
       }

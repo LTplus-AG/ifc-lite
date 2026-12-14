@@ -122,7 +122,7 @@ function optText(value: string | null | undefined): string {
  * as `$` does not satisfy `NotClosed : Closed = FALSE`, and an empty `Flags`
  * violates `LIST [1:?]`. Neither shows up as a parse error downstream.
  */
-export function emitTerrainSurface(params: TerrainSurfaceParams, ctx: TerrainContext): TerrainSurfaceResult {
+function emitTerrainSurface(params: TerrainSurfaceParams, ctx: TerrainContext): TerrainSurfaceResult {
   ctx.assertSchema('addIfcTerrainSurface');
   const vertexCount = params.Coordinates.length;
   if (vertexCount === 0) {
@@ -194,7 +194,7 @@ export function emitTerrainSurface(params: TerrainSurfaceParams, ctx: TerrainCon
  * something produced outside this repo, and it keeps one authoritative
  * location per point instead of two that can disagree.
  */
-export function emitSurveyPoint(params: SurveyPointParams, ctx: TerrainContext): number {
+function emitSurveyPoint(params: SurveyPointParams, ctx: TerrainContext): number {
   ctx.assertSchema('addIfcSurveyPoint');
   assertFiniteTriple(params.Location, 'addIfcSurveyPoint');
 
@@ -224,7 +224,7 @@ export function emitSurveyPoint(params: SurveyPointParams, ctx: TerrainContext):
  * promoting `'00123'` to a number would lose a leading zero that identifies
  * the point.
  */
-export function emitSurveyPropertySet(
+function emitSurveyPropertySet(
   productId: number, params: SurveyPropertySetParams, ctx: TerrainContext,
 ): number {
   if (params.Properties.length === 0) {
@@ -254,7 +254,7 @@ export function emitSurveyPropertySet(
  * emit this only where the source actually declares a coordinate system —
  * §4.2 forbids a placeholder CRS, because a wrong CRS is worse than none.
  */
-export function emitGeoreferencing(params: GeoreferencingParams, ctx: TerrainContext): { crsId: number; mapConversionId: number } {
+function emitGeoreferencing(params: GeoreferencingParams, ctx: TerrainContext): { crsId: number; mapConversionId: number } {
   ctx.assertSchema('setGeoreferencing');
   if (params.Name === '') {
     throw new Error('setGeoreferencing: Name is empty — IfcCoordinateReferenceSystem.NameOrWKT requires a Name when there is no WellKnownText');

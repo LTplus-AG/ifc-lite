@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit destroying depthTexture and objectIdTexture on resize in PipelineAttachments.resize so pipeline-resources.test.ts observes leaked textures.",
+  "key": "packages/renderer/src/pipeline-attachments.ts",
+  "mutation": "tests/evidence/renderer-pipeline-attachments/leak-resized-attachments.oracle.patch",
+  "test": "packages/renderer/src/pipeline-resources.test.ts"
+}

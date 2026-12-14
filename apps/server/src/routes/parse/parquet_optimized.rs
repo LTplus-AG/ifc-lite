@@ -16,10 +16,12 @@ use super::parquet_optimized_replay::{
 use super::{
     admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
 };
+use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
 use crate::services::{
-    baked_basis_zup, extract_data_model_with, serialize_data_model_to_parquet, DataModelExtraction,
-    DataModelOptions, serialize_to_parquet_optimized_with_stats, VERTEX_MULTIPLIER,
+    baked_basis_zup, extract_data_model_with, serialize_data_model_to_parquet,
+    serialize_to_parquet_optimized_with_stats, DataModelExtraction, DataModelOptions, OptimizedStats,
+    VERTEX_MULTIPLIER,
 };
 use crate::types::{with_finishes, CollectedFinishes};
 use crate::AppState;
@@ -28,7 +30,8 @@ use axum::{
     response::Response,
 };
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, ProcessingRequest,
+    extract_symbolic_data_with_provenance_in_frame, process, ProcessingRequest, ProcessingResult,
+    SymbolicDataWithProvenance, TessellationQuality,
 };
 
 /// POST /api/v1/parse/parquet/optimized - Full parse with ara3d BOS-optimized Parquet format.
@@ -101,115 +104,44 @@ pub async fn parse_parquet_optimized(
         "Optimized Parquet cache MISS - processing file (ara3d BOS format)"
     );
 
-    // Parse content
-    let content = data;
-    let opening_filter = query.opening_filter;
-
-    // The geometry parse, the data model extraction (#5129: this route now
-    // produces one the way the flat route does), the 2D symbol stream
-    // (IfcAnnotation + IfcGrid, endpoint parity, issue #900) and both
-    // serializations all run in this one blocking task, so none of it
-    // occupies an async worker. Guard rides the blocking task (see
-    // parse_full).
-    let cache_key_for_log = cache_key.clone();
-    let (result, dm_stats, symbolic_data, parquet_data, dm_parquet, opt_stats, admission) =
-        tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
-            // First: geometry and the data model in parallel, mirroring
-            // `parse_parquet` -- independent extractions over the same bytes,
-            // each on its own rayon thread.
-            // #5984: the pass joins each mesh's finish itself (`with_finishes`).
-            let mut finishes = CollectedFinishes::default();
-            let (mut result, DataModelExtraction { model: data_model, total_entities, .. }) = rayon::join(
-                || process(&content, &with_finishes(ProcessingRequest::full_pass().opening_filter(opening_filter).quality(tessellation_quality).layer_slicing(query.layer_slicing)), &mut finishes),
-                || extract_data_model_with(&content, DataModelOptions::for_entities(data_model_entities)),
-            );
-            let meshes = finishes.attach(std::mem::take(&mut result.meshes));
-            // The stats describe the MODEL (#6034), so the header both
-            // variants share carries `total_entities`, not the served
-            // variant's row count (#9582).
-            let dm_stats = DataModelStats {
-                entity_count: total_entities,
-                property_set_count: data_model.property_sets.len(),
-                relationship_count: data_model.relationships.len(),
-                spatial_node_count: data_model.spatial_hierarchy.nodes.len(),
-            };
-            // Don't include normals by default - client can compute them
-            // The frame `result`'s vertices were baked in (#4118): the
-            // collator's emitted `rel` is consumed directly by this route, so
-            // without it a site-rotated model's repeated shapes fail the
-            // residual check and fall back to content-hash dedup.
-            let basis = baked_basis_zup(
-                Some(result.mesh_coordinate_space),
-                result.site_transform.as_deref(),
-                result.metadata.coordinate_info.origin_shift,
-            );
-            // The symbol stream used to run in a `rayon::join` BESIDE the
-            // parse. It cannot: it needs the frame the parse selected, or a
-            // site-local model's symbols keep the site translation and
-            // rotation its meshes dropped (#4706). Joined with both
-            // serializations instead, so it still overlaps other work. The
-            // upload therefore stays resident until the join ends rather than
-            // being freed before the serialization; admission reserves the
-            // upload size for the request's whole lifetime either way.
-            let (symbolic_data, (serialized, dm_parquet)) = rayon::join(
-                || extract_symbolic_data_with_provenance_in_frame(&content, result.frame),
-                || {
-                    rayon::join(
-                        || serialize_to_parquet_optimized_with_stats(&meshes, false, Some(&basis)),
-                        || serialize_data_model_to_parquet(&data_model),
-                    )
-                },
-            );
-            drop(content);
-            let (parquet_data, opt_stats) = serialized?;
-            let dm_parquet = dm_parquet?;
-            // Nothing after this reads the meshes; free them here rather than
-            // hold the model across the cache writes below.
-            drop(meshes);
-            tracing::info!(
-                cache_key = %cache_key_for_log,
-                input_meshes = opt_stats.input_meshes,
-                unique_meshes = opt_stats.unique_meshes,
-                unique_materials = opt_stats.unique_materials,
-                mesh_reuse_ratio = opt_stats.mesh_reuse_ratio,
-                payload_size = parquet_data.len(),
-                "Optimized Parquet serialization complete"
-            );
-            Ok((
-                result,
-                dm_stats,
-                symbolic_data?,
-                parquet_data,
-                dm_parquet,
-                opt_stats,
-                admission_guard,
-            ))
-        })
-        .await??;
+    let parsed = run_optimized_parse_blocking(
+        &cache_key,
+        data,
+        &query,
+        tessellation_quality,
+        admission_guard,
+    )
+    .await?;
 
     // Cache the data model FIRST (#5129), so it can never sit missing behind
     // a geometry/metadata pair the replay gate would treat as current -- the
     // same ordering `parse_parquet` uses and the same #3869 reasoning: written
     // synchronously, before the response, not in a background task, because a
     // background write races the client's very next request.
-    cache_data_model(&state, &cache_key, data_model_entities, &dm_parquet).await;
+    cache_data_model(&state, &cache_key, data_model_entities, &parsed.dm_parquet).await;
 
     // Cache the symbolic stream so the client can fetch it via
     // `GET /api/v1/parse/symbolic/{cache_key}`.
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
-    cache_symbolic_data_off_runtime(state.cache.clone(), symbolic_fill, cache_key.clone(), symbolic_data).await;
+    cache_symbolic_data_off_runtime(
+        state.cache.clone(),
+        symbolic_fill,
+        cache_key.clone(),
+        parsed.symbolic_data,
+    )
+    .await;
 
     // Create metadata header
     let metadata_header = OptimizedParquetMetadataHeader {
         cache_key: cache_key.clone(),
-        metadata: result.metadata,
-        stats: result.stats,
-        mesh_coordinate_space: Some(result.mesh_coordinate_space),
-        site_transform: result.site_transform,
-        building_transform: result.building_transform,
-        optimization_stats: opt_stats,
+        metadata: parsed.result.metadata,
+        stats: parsed.result.stats,
+        mesh_coordinate_space: Some(parsed.result.mesh_coordinate_space),
+        site_transform: parsed.result.site_transform,
+        building_transform: parsed.result.building_transform,
+        optimization_stats: parsed.opt_stats,
         vertex_multiplier: VERTEX_MULTIPLIER,
-        data_model_stats: Some(dm_stats),
+        data_model_stats: Some(parsed.dm_stats),
     };
 
     let metadata_json = serde_json::to_string(&metadata_header)?;
@@ -223,16 +155,141 @@ pub async fn parse_parquet_optimized(
     // the metadata presence as "this cache_key is fully replayable" (#3869,
     // #5129). A write failure is logged and the response still goes out: the
     // parse succeeded, only the replay is lost.
-    if let Err(e) = cache_optimized_response(&state, &cache_key, &parquet_data, &metadata_json).await
+    if let Err(e) =
+        cache_optimized_response(&state, &cache_key, &parsed.parquet_data, &metadata_json).await
     {
         tracing::error!(error = %e, cache_key = %cache_key, "Failed to cache optimized Parquet response");
     } else {
         tracing::info!(
             cache_key = %cache_key,
-            payload_size = parquet_data.len(),
+            payload_size = parsed.parquet_data.len(),
             "Cached optimized Parquet response"
         );
     }
 
-    optimized_parquet_response(metadata_json, parquet_data, admission.into_resident())
+    optimized_parquet_response(
+        metadata_json,
+        parsed.parquet_data,
+        parsed.admission.into_resident(),
+    )
+}
+
+struct OptimizedParseOutput {
+    result: ProcessingResult,
+    dm_stats: DataModelStats,
+    symbolic_data: SymbolicDataWithProvenance,
+    parquet_data: bytes::Bytes,
+    dm_parquet: Vec<u8>,
+    opt_stats: OptimizedStats,
+    admission: AdmissionGuard,
+}
+
+async fn run_optimized_parse_blocking(
+    cache_key: &str,
+    content: bytes::Bytes,
+    query: &ParseQuery,
+    tessellation_quality: TessellationQuality,
+    admission_guard: AdmissionGuard,
+) -> Result<OptimizedParseOutput, ApiError> {
+    let opening_filter = query.opening_filter;
+    let data_model_entities = query.data_model_entities;
+    let layer_slicing = query.layer_slicing;
+    let cache_key_for_log = cache_key.to_string();
+
+    // The geometry parse, the data model extraction (#5129: this route now
+    // produces one the way the flat route does), the 2D symbol stream
+    // (IfcAnnotation + IfcGrid, endpoint parity, issue #900) and both
+    // serializations all run in this one blocking task, so none of it
+    // occupies an async worker. Guard rides the blocking task (see
+    // parse_full).
+    tokio::task::spawn_blocking(move || -> Result<OptimizedParseOutput, ApiError> {
+        // First: geometry and the data model in parallel, mirroring
+        // `parse_parquet` -- independent extractions over the same bytes,
+        // each on its own rayon thread.
+        // #5984: the pass joins each mesh's finish itself (`with_finishes`).
+        let mut finishes = CollectedFinishes::default();
+        let (mut result, DataModelExtraction { model: data_model, total_entities, .. }) =
+            rayon::join(
+                || {
+                    process(
+                        &content,
+                        &with_finishes(
+                            ProcessingRequest::full_pass()
+                                .opening_filter(opening_filter)
+                                .quality(tessellation_quality)
+                                .layer_slicing(layer_slicing),
+                        ),
+                        &mut finishes,
+                    )
+                },
+                || {
+                    extract_data_model_with(
+                        &content,
+                        DataModelOptions::for_entities(data_model_entities),
+                    )
+                },
+            );
+        let meshes = finishes.attach(std::mem::take(&mut result.meshes));
+        // The stats describe the MODEL (#6034), so the header both
+        // variants share carries `total_entities`, not the served
+        // variant's row count (#9582).
+        let dm_stats = DataModelStats {
+            entity_count: total_entities,
+            property_set_count: data_model.property_sets.len(),
+            relationship_count: data_model.relationships.len(),
+            spatial_node_count: data_model.spatial_hierarchy.nodes.len(),
+        };
+        // Don't include normals by default - client can compute them.
+        // The frame `result`'s vertices were baked in (#4118): the
+        // collator's emitted `rel` is consumed directly by this route, so
+        // without it a site-rotated model's repeated shapes fail the
+        // residual check and fall back to content-hash dedup.
+        let basis = baked_basis_zup(
+            Some(result.mesh_coordinate_space),
+            result.site_transform.as_deref(),
+            result.metadata.coordinate_info.origin_shift,
+        );
+        // The symbol stream used to run in a `rayon::join` BESIDE the
+        // parse. It cannot: it needs the frame the parse selected, or a
+        // site-local model's symbols keep the site translation and
+        // rotation its meshes dropped (#4706). Joined with both
+        // serializations instead, so it still overlaps other work. The
+        // upload therefore stays resident until the join ends rather than
+        // being freed before the serialization; admission reserves the
+        // upload size for the request's whole lifetime either way.
+        let (symbolic_data, (serialized, dm_parquet)) = rayon::join(
+            || extract_symbolic_data_with_provenance_in_frame(&content, result.frame),
+            || {
+                rayon::join(
+                    || serialize_to_parquet_optimized_with_stats(&meshes, false, Some(&basis)),
+                    || serialize_data_model_to_parquet(&data_model),
+                )
+            },
+        );
+        drop(content);
+        let (parquet_data, opt_stats) = serialized?;
+        let dm_parquet = dm_parquet?;
+        // Nothing after this reads the meshes; free them here rather than
+        // hold the model across the cache writes below.
+        drop(meshes);
+        tracing::info!(
+            cache_key = %cache_key_for_log,
+            input_meshes = opt_stats.input_meshes,
+            unique_meshes = opt_stats.unique_meshes,
+            unique_materials = opt_stats.unique_materials,
+            mesh_reuse_ratio = opt_stats.mesh_reuse_ratio,
+            payload_size = parquet_data.len(),
+            "Optimized Parquet serialization complete"
+        );
+        Ok(OptimizedParseOutput {
+            result,
+            dm_stats,
+            symbolic_data: symbolic_data?,
+            parquet_data,
+            dm_parquet,
+            opt_stats,
+            admission: admission_guard,
+        })
+    })
+    .await?
 }

@@ -272,5 +272,9 @@ describe('writeIdsXml round-trips the buildingSMART IDS corpus (#6915)', () => {
     expect(reread.specifications[0].requirements[0].instructions).toBe('Line one\nLine two\r\n\tindented');
     expect(() => writeIdsXml(spec({ name: 'Walls\u0001' }))).toThrow(/specification "name" contains control character U\+0001/);
     expect(() => writeIdsXml({ ...spec({}), info: { title: 'T\u001b' } })).toThrow(/title contains control character U\+001B/);
+    // A lone surrogate has no UTF-8 form; a pair is one character and passes.
+    expect(() => writeIdsXml({ ...spec({}), info: { title: 'T\uD800' } })).toThrow(/title contains control character U\+D800/);
+    expect(() => writeIdsXml({ ...spec({}), info: { title: 'T\uDC00x' } })).toThrow(/U\+DC00/);
+    expect(writeIdsXml({ ...spec({}), info: { title: 'T\u{1F600}' } })).toContain('T\u{1F600}');
   });
 });

@@ -143,7 +143,7 @@ function getTranslatePipeline(device: GPUDevice): TranslatePipeline | null {
 }
 
 /** Shift vertex positions of one entity's GPU-tessellated spans in place without CPU readback. */
-export function translateGpuVertexSpans(
+function translateGpuVertexSpans(
   device: GPUDevice,
   vertexBuffer: GPUBuffer,
   spans: readonly GpuBatchSpanRange[],

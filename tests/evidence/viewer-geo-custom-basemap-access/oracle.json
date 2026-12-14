@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Using mode: 'no-cors' in probeTileAccess lets CORS-blocked tile servers resolve opaquely as 'ok' instead of exposing browser access refusal, failing custom-basemap.test.ts (#13379).",
+  "key": "apps/viewer/src/lib/geo/custom-basemap-access.ts",
+  "mutation": "tests/evidence/viewer-geo-custom-basemap-access/probe-no-cors.oracle.patch",
+  "test": "apps/viewer/src/lib/geo/custom-basemap.test.ts"
+}

@@ -38,9 +38,11 @@
 import { directCurrentTypeRelationships } from './direct-type-relationships.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { getReference } from './attribute-helpers.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { strictRef } from './attribute-helpers.js';
+import { effectiveMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
+import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 
 /**
@@ -65,7 +67,7 @@ const LOADING_ROW_LIMIT = 65_536;
 
 export class CurrentQuantityRefusal extends Error {}
 
-export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false): number[] {
+export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void, allowTokens = true): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {
         if (required) throw new CurrentQuantityRefusal('Native required quantity references are unreadable');
         return [];
@@ -74,12 +76,11 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
     if (!Array.isArray(value)) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
     const ids: number[] = [];
     for (const valueId of value) {
-        // Only schema reference lists admit public StoreEditor '#id' tokens.
-        // Reject partial tokens before the shared reference decoder is called.
-        const id = typeof valueId === 'number' ? valueId
-            : typeof valueId === 'string' && /^#\d+$/.test(valueId) ? getReference(valueId) : undefined;
-        if (id === undefined || !Number.isSafeInteger(id) || id <= 0) {
-            throw new CurrentQuantityRefusal('Native quantity references are unreadable');
+        const id = strictRef(valueId, allowTokens);
+        if (id === null) {
+            if (!onInvalid) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
+            onInvalid();
+            continue;
         }
         ids.push(id);
     }
@@ -88,6 +89,45 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
 
 /** One relationship as this reader needs it: null when it holds nothing usable. */
 export type RelationRead = { byType: boolean; members: number[]; targets: number[] } | null;
+
+function appendUnreadableDefinitions(
+    store: IfcDataStore,
+    relId: number,
+    target: unknown,
+    view: MetadataReadView,
+    targets: number[],
+): number[] {
+    if (!Array.isArray(target)) return targets;
+    const seen = new Set(targets);
+    const merged = [...targets];
+    let sourceRefs: Set<number> | null | undefined;
+    const isSourceRef = (id: number): boolean => {
+        if (sourceRefs === undefined) {
+            if (!store.source?.length || hasDefinitionTargetEdit(store, relId, view)) {
+                sourceRefs = null;
+            } else {
+                const ref = getEntityRefFromStore(store, relId);
+                const parsed = ref ? readSourcePropertyDefinitionValue(store.source, ref) : null;
+                sourceRefs = parsed ? new Set(parsed.ids) : null;
+            }
+        }
+        return sourceRefs === null || sourceRefs.has(id);
+    };
+    for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
+        if (seen.has(id) || view.isDeleted(id)) continue;
+        const type = retypedSourceType(store, id, view);
+        if (type) {
+            if (type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
+        } else if (!isSourceRef(id)) {
+            continue;
+        }
+        if (!effectiveMetadataRecord(store, id, view)) {
+            seen.add(id);
+            merged.push(id);
+        }
+    }
+    return merged;
+}
 
 export function readRelation(store: IfcDataStore, expressId: number, view: MetadataReadView, sourceRecord?: Parameters<typeof effectiveMetadataRecord>[3]): RelationRead {
     const record = effectiveMetadataRecord(store, expressId, view, sourceRecord);
@@ -98,7 +138,7 @@ export function readRelation(store: IfcDataStore, expressId: number, view: Metad
     // RelatingPropertyDefinition may be a set of definitions (#7681); a type is always one.
     const targets = byType
         ? (typeof target === 'number' && Number.isSafeInteger(target) && target > 0 ? [target] : [])
-        : propertyDefinitionsInModel(store, target, view);
+        : appendUnreadableDefinitions(store, expressId, target, view, propertyDefinitionsInModel(store, target, view));
     // A non-empty set none of whose members is a property definition holds
     // no definition for this reader to use; it is not an unreadable record.
     if (targets.length === 0 && !byType && Array.isArray(target) && target.length > 0) return null;

@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
+import { FLOW_FILE_INPUT } from '../flow-button';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { parseDocumentFile } from '@/lib/document/persistence';
 import type { DocumentSpec } from '@/lib/document/types';
@@ -33,12 +36,12 @@ export function DocumentMappingEditor({ value, onChange, jobIds, scopeKey }: {
   };
   return <div className="space-y-2">
     {error && <output className="text-destructive">{error}</output>}
-    <input className={automationInput} aria-label={t('automationEditor.documentName')} value={config.name ?? ''} onChange={(event) => onChange({ ...config, name: event.target.value })} />
-    <label>{t('automationEditor.importTemplate')}<input className={automationInput} type="file" aria-label={t('automationEditor.importTemplate')} accept=".json"
+    <Input className={automationInput} aria-label={t('automationEditor.documentName')} value={config.name ?? ''} onChange={(event) => onChange({ ...config, name: event.target.value })} />
+    <label>{t('automationEditor.importTemplate')}<Input className={`${automationInput} ${FLOW_FILE_INPUT}`} type="file" aria-label={t('automationEditor.importTemplate')} accept=".json"
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importTemplate(file); }} /></label>
     {config.template && <>
       <p>{config.template.name}</p>
-      <button className={automationButton} type="button" onClick={() => onChange({ name: config.name })}>{t('automationEditor.removeTemplate')}</button>
+      <Button variant="ghost" className={automationButton} type="button" onClick={() => onChange({ name: config.name })}>{t('automationEditor.removeTemplate')}</Button>
     </>}
     <p>{t('automationEditor.mappingHint')}</p>
     {mappings.map((mapping, index) => <fieldset key={mapping.blockId} className="border border-border p-2">
@@ -47,7 +50,7 @@ export function DocumentMappingEditor({ value, onChange, jobIds, scopeKey }: {
         mappings: mappings.map((value, i) => i === index ? { ...value, jobId: event.target.value } : value) })}>
         <option value="">{t('automationEditor.chooseJob')}</option>{jobIds.map((id) => <option key={id}>{id}</option>)}
       </select>
-      <input className={automationInput} aria-label={t('automationEditor.mappingResult', { id: mapping.blockId })} value={mapping.resultId ?? ''} onChange={(event) => onChange({ ...config,
+      <Input className={automationInput} aria-label={t('automationEditor.mappingResult', { id: mapping.blockId })} value={mapping.resultId ?? ''} onChange={(event) => onChange({ ...config,
         mappings: mappings.map((value, i) => i === index ? { ...value, resultId: event.target.value || undefined } : value) })} />
     </fieldset>)}
   </div>;

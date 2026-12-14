@@ -136,10 +136,13 @@ export function bboxIntersects(a: BBox, b: BBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 }
 
-function ringArea(ring: Position[]): number {
+/** Planar area of one ring, about its first position so LV95 magnitudes do not swamp a small area. */
+export function ringArea(ring: Position[]): number {
+  if (ring.length === 0) return 0;
+  const oy2 = 2 * ring[0][1];
   let s = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    s += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
+    s += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1] - oy2);
   }
   return Math.abs(s) / 2;
 }
@@ -228,43 +231,37 @@ function pointInRings(x: number, y: number, rings: Position[][]): boolean {
   return inside;
 }
 
-function pointOnRings(p: Position, rings: Position[][]): boolean {
-  for (const ring of rings) {
-    for (let j = 1; j < ring.length; j++) {
-      if (orient(ring[j - 1], ring[j], p) === 0 && onSegment(ring[j - 1], ring[j], p)) return true;
-    }
-  }
-  return false;
-}
-
 function orient(a: Position, b: Position, c: Position): number {
   const v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   return v > 0 ? 1 : v < 0 ? -1 : 0;
 }
 
-function onSegment(a: Position, b: Position, p: Position): boolean {
-  return (
-    p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0]) &&
-    p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1])
-  );
+/**
+ * Feature segment `ab` and query-ring segment `cd` cross, or an end of `cd` lies within `ON_EDGE`
+ * of `ab`. An end of `ab` touching `cd` is left to the callers, which test every feature vertex
+ * with `pointInArea` first, so both directions take the same tolerance (#13372).
+ */
+function featureEdgeHitsQueryEdge(a: Position, b: Position, c: Position, d: Position): boolean {
+  if (orient(a, b, c) !== orient(a, b, d) && orient(c, d, a) !== orient(c, d, b)) return true;
+  // The box test first: most pairs are far apart, and it is cheaper than the projection.
+  const onAb = (p: Position): boolean =>
+    p[0] >= Math.min(a[0], b[0]) - ON_EDGE && p[0] <= Math.max(a[0], b[0]) + ON_EDGE &&
+    p[1] >= Math.min(a[1], b[1]) - ON_EDGE && p[1] <= Math.max(a[1], b[1]) + ON_EDGE && nearSegment(p, a, b);
+  return onAb(c) || onAb(d);
 }
 
-/** Closed segments `ab` and `cd` share a point (touching counts). */
-function segmentsIntersect(a: Position, b: Position, c: Position, d: Position): boolean {
-  const o1 = orient(a, b, c);
-  const o2 = orient(a, b, d);
-  const o3 = orient(c, d, a);
-  const o4 = orient(c, d, b);
-  if (o1 !== o2 && o3 !== o4) return true;
-  return (o1 === 0 && onSegment(a, b, c)) || (o2 === 0 && onSegment(a, b, d)) ||
-    (o3 === 0 && onSegment(c, d, a)) || (o4 === 0 && onSegment(c, d, b));
-}
-
-function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
-  for (let i = 1; i < path.length; i++) {
+function pathCrossesRings(path: Position[], rings: Position[][], closed = false): boolean {
+  if (path.length < 2) return false;
+  const pathStart = closed ? 0 : 1;
+  for (let i = pathStart; i < path.length; i++) {
+    const a = path[i === 0 ? path.length - 1 : i - 1];
+    const b = path[i];
+    if (i === 0 && samePoint(a, b)) continue;
     for (const ring of rings) {
-      for (let j = 1; j < ring.length; j++) {
-        if (segmentsIntersect(path[i - 1], path[i], ring[j - 1], ring[j])) return true;
+      if (ring.length < 2) continue;
+      for (let j = 0, k = ring.length - 1; j < ring.length; k = j++) {
+        if (j === 0 && samePoint(ring[k], ring[j])) continue;
+        if (featureEdgeHitsQueryEdge(a, b, ring[k], ring[j])) return true;
       }
     }
   }
@@ -279,12 +276,13 @@ function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
 export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): boolean {
   const gb = geometryBBox(g);
   const pb = geometryBBox(poly);
-  if (gb.maxX < pb.minX || gb.minX > pb.maxX || gb.maxY < pb.minY || gb.minY > pb.maxY) return false;
+  // Padded by ON_EDGE, so a point or vertex within ON_EDGE of an edge reaches the tolerant test below.
+  if (gb.maxX < pb.minX - ON_EDGE || gb.minX > pb.maxX + ON_EDGE || gb.maxY < pb.minY - ON_EDGE || gb.minY > pb.maxY + ON_EDGE) return false;
   const rings = poly.coordinates;
-  const pointIn = (p: Position): boolean => pointInRings(p[0], p[1], rings) || pointOnRings(p, rings);
-  const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings);
+  const pointIn = (p: Position): boolean => pointInArea(p[0], p[1], poly);
+  const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings, false);
   const polygonHits = (fr: Position[][]): boolean =>
-    fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);
+    fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings, true)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);
   switch (g.type) {
     case 'Point':
       return pointIn(g.coordinates);
@@ -299,4 +297,37 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
     case 'MultiPolygon':
       return g.coordinates.some(polygonHits);
   }
+}
+
+/** How close to a ring edge, in metres, a point counts as on it: far below survey precision. */
+const ON_EDGE = 1e-6;
+
+/**
+ * Point p within `ON_EDGE` of segment ab. Measured from the point, so the large LV95 values cancel
+ * before rounding: an exact orientation test misses points on a shared edge between survey vertices.
+ */
+function nearSegment(p: Position, a: Position, b: Position): boolean {
+  const ax = a[0] - p[0];
+  const ay = a[1] - p[1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+  return (ax + t * dx) ** 2 + (ay + t * dy) ** 2 <= ON_EDGE * ON_EDGE;
+}
+
+/** Point within `ON_EDGE` of a ring segment. */
+function pointNearRings(x: number, y: number, rings: Position[][]): boolean {
+  const p: Position = [x, y];
+  for (const ring of rings) {
+    // Wraps like pointInRings, so an unclosed ring's last-to-first edge counts too.
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if (nearSegment(p, ring[j], ring[i])) return true;
+  }
+  return false;
+}
+
+/** Point inside or on the boundary (within `ON_EDGE`) of a polygon or any member of a multipolygon. */
+export function pointInArea(x: number, y: number, g: PolygonGeometry | MultiPolygonGeometry): boolean {
+  const members = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  return members.some((rings) => pointInRings(x, y, rings) || pointNearRings(x, y, rings));
 }

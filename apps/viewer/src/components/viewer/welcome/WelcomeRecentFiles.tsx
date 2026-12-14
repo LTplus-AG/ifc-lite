@@ -12,12 +12,12 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { formatFileSize, getCachedFileNames, type RecentFileEntry } from '@/lib/recent-files';
 import { formatBadge, recentWhen } from './recent-when';
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
-const MUTED = 'text-zinc-500 dark:text-[#9aa3c7]';
+const MUTED = 'text-muted-foreground';
 
 export interface WelcomeRecentFilesProps {
   files: RecentFileEntry[];
@@ -45,24 +45,25 @@ export function WelcomeRecentFiles({ files, disabled, onOpen }: WelcomeRecentFil
       <h3 className={`mb-2 text-xs font-medium ${MUTED}`}>
         {t('viewportLighting.container.emptyState.recentFiles.heading')}
       </h3>
-      <ul className="max-h-[13.5rem] overflow-y-auto overscroll-contain rounded-lg border border-zinc-200 bg-white/70 [scrollbar-width:thin] dark:border-[#262a3d] dark:bg-[#16161e]/70">
+      <ul className="max-h-54 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card/70 scrollbar-thin">
         {files.map((file) => {
           const cached = cachedNames.has(file.name);
           const badge = formatBadge(file.name);
           return (
-            <li key={`${file.name}-${file.timestamp}`} className="border-b border-zinc-200 last:border-b-0 dark:border-[#262a3d]">
-              <button
+            <li key={`${file.name}-${file.timestamp}`} className="border-b border-border last:border-b-0">
+              <Button
+                variant="ghost"
                 type="button"
                 onClick={() => onOpen(file)}
                 disabled={disabled}
                 title={cached ? undefined : t('viewportLighting.container.emptyState.recentFiles.locateHint')}
-                className={`group grid w-full grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:bg-[#1f2335] ${FOCUS}`}
+                className="group grid h-auto w-full grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center justify-start gap-3 rounded-none px-3 py-2.5 text-left font-normal whitespace-normal hover:bg-muted disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <span className="rounded bg-zinc-100 py-1 text-center font-mono text-2xs font-semibold text-zinc-600 dark:bg-[#1f2335] dark:text-[#a9b1d6]">
+                <span className="rounded bg-muted py-1 text-center font-mono text-2xs font-semibold text-muted-foreground">
                   {badge}
                 </span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-zinc-900 group-enabled:group-hover:text-primary dark:text-[#c0caf5]">
+                  <span className="block truncate text-sm font-semibold text-foreground group-enabled:group-hover:text-primary">
                     {file.name}
                   </span>
                   <span className={`block text-xs tabular-nums ${MUTED}`}>
@@ -70,17 +71,17 @@ export function WelcomeRecentFiles({ files, disabled, onOpen }: WelcomeRecentFil
                   </span>
                 </span>
                 <span
-                  className={`min-w-[4.5rem] rounded border px-1.5 py-0.5 text-center text-2xs ${
+                  className={`min-w-18 rounded border px-1.5 py-0.5 text-center text-2xs ${
                     cached
-                      ? 'border-zinc-300 text-zinc-700 dark:border-[#3b4261] dark:text-[#a9b1d6]'
-                      : 'border-dashed border-zinc-300 text-zinc-500 dark:border-[#3b4261] dark:text-[#9aa3c7]'
+                      ? 'border-line-strong text-foreground'
+                      : 'border-dashed border-line-strong text-muted-foreground'
                   }`}
                 >
                   {cached
                     ? t('viewportLighting.container.emptyState.recentFiles.reopen')
                     : t('viewportLighting.container.emptyState.recentFiles.locate')}
                 </span>
-              </button>
+              </Button>
             </li>
           );
         })}

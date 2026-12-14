@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Pure refactor decomposing decoder.rs into submodules; witness verifies case-insensitive IfcFaceOuterBound recognition in fast_read.rs via decoder_tests.rs.",
+  "key": "rust/core/src/decoder/fast_read.rs",
+  "mutation": "tests/evidence/cleanup-p02-core-decoder/face-bound-case-insensitive.oracle.patch",
+  "test": "rust/core/src/decoder/decoder_tests.rs"
+}

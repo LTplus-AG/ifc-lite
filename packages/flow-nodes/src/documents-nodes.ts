@@ -58,7 +58,7 @@ function documentIds(input: unknown, param: unknown): string[] {
   return raw.map((v) => String(v ?? '').trim()).filter((v) => v.length > 0);
 }
 
-export const VERSION_COLUMNS: readonly Column[] = [
+const VERSION_COLUMNS: readonly Column[] = [
   { name: 'document_id', type: 'identifier' },
   { name: 'version_number', type: 'label' },
   { name: 'version_index', type: 'integer' },

@@ -85,12 +85,15 @@ fn fast_leaf(bytes: &[u8], keyword: &[u8]) -> Option<[f64; 3]> {
 
 /// The rule applied to a decoded entity (the fast-path miss).
 fn slow_leaf(entity: &DecodedEntity, ifc_type: IfcType) -> Option<[f64; 3]> {
-    if entity.ifc_type != ifc_type || entity.get(1).is_some() {
+    if entity.ifc_type != ifc_type || entity.attributes.len() > 1 {
         return None;
     }
-    let AttributeValue::List(items) = entity.get(0)? else {
-        return None;
+    let slot = match ifc_type {
+        IfcType::IfcCartesianPoint => crate::slot::IfcCartesianPoint::COORDINATES,
+        IfcType::IfcDirection => crate::slot::IfcDirection::DIRECTION_RATIOS,
+        _ => return None,
     };
+    let items = entity.list_at(slot)?;
     if !(2..=3).contains(&items.len()) {
         return None;
     }

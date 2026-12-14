@@ -9,6 +9,7 @@ import { parsedWriteValue } from './property-value-parser.js';
 import { resolveOwnMaterialDefIds } from './material-associations.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
+import { cacheableReadView, SOURCE_ONLY_VIEW } from './effective-metadata-record.js';
 import { selectionRelationshipIds, selectionRelationshipCacheKey } from './selection-relationship-ids.js';
 import { selectionRelationshipOverlay, selectedRelationshipMembers } from './selection-relationship-overlay.js';
 
@@ -34,12 +35,17 @@ function writtenMarker(value: unknown): unknown {
 /** Source-empty accessors may retain closures over bytes the transport did not supply. */
 export function materialRecordReader(store: IfcDataStore, view?: MaterialReadView | null): MaterialRecordReader {
   const extractor = new EntityExtractor(store.source);
-  const revision = view?.getMutationRevision?.();
-  let model = records.get(store);
-  if (!model) { model = new WeakMap(); records.set(store, model); }
-  let memo = view && revision !== undefined ? model.get(view) : undefined;
-  if (view && revision !== undefined && memo?.revision !== revision) {
-    memo = { revision, rows: new Map() }; model.set(view, memo);
+  const cacheableView = cacheableReadView(view);
+  const revision = cacheableView?.getMutationRevision?.();
+  let memo: { revision: number; rows: Map<number, EffectiveEntityRecord | null> } | undefined;
+  if (cacheableView && revision !== undefined) {
+    let model = records.get(store);
+    if (!model) { model = new WeakMap(); records.set(store, model); }
+    memo = model.get(cacheableView);
+    if (memo?.revision !== revision) {
+      memo = { revision, rows: new Map() };
+      model.set(cacheableView, memo);
+    }
   }
   return id => {
     if (view?.isDeleted(id)) return null;
@@ -67,8 +73,9 @@ interface Edges { own: Map<number, number[]>; types: Map<number, number[]>; unav
 const edgesCache = new WeakMap<IfcDataStore, WeakMap<MaterialReadView, { revision: number; data: Map<number, Edges> }>>();
 const relTypes = ['IFCRELASSOCIATESMATERIAL', 'IFCRELDEFINESBYTYPE'];
 function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: number, primaryId = entityId): Edges {
-  const revision = view.getMutationRevision?.();
-  const cached = edgesCache.get(store)?.get(view);
+  const cacheableView = cacheableReadView(view);
+  const revision = cacheableView?.getMutationRevision?.();
+  const cached = cacheableView ? edgesCache.get(store)?.get(cacheableView) : undefined;
   const cacheKey = selectionRelationshipCacheKey(store, view, entityId, cached && cached.revision === revision ? cached.data : undefined, primaryId);
   if (revision !== undefined && cached?.revision === revision && cached.data.has(cacheKey)) return cached.data.get(cacheKey)!;
   // Source relationship records feed the canonical schema-derived endpoint reader.
@@ -105,11 +112,11 @@ function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: nu
   const unavailable = !sourceAvailable && (view.getEffectiveChanges?.().some(edit => relevant.has(edit.entityId))
     ?? ids.some(id => view.isDeleted(id) || Boolean(view.getAttributeMutationsForEntity?.(id).length) || Boolean(view.getPositionalMutationsForEntity?.(id)?.size)));
   const data = { own, types, unavailable };
-  if (revision !== undefined) {
+  if (cacheableView && revision !== undefined) {
     let model = edgesCache.get(store); if (!model) { model = new WeakMap(); edgesCache.set(store, model); }
     const rows = cached?.revision === revision ? cached.data : new Map<number, Edges>();
     rows.set(cacheKey, data);
-    model.set(view, { revision, data: rows });
+    model.set(cacheableView, { revision, data: rows });
   }
   return data;
 }
@@ -118,13 +125,19 @@ function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: nu
 export function materialAssignmentState(store: IfcDataStore, entityId: number, view?: MaterialReadView | null) {
   const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
   const subjects = [...new Set([baseId, entityId])];
-  let unavailable = false;
   const hasSource = Boolean(store.source?.length);
+  // SOURCE_ONLY_VIEW carries no edits; when selectionRelationshipCacheKey falls back
+  // to a full inventory (-1), use the original graph path instead of scanning byType.
+  const skipOverlay = view === SOURCE_ONLY_VIEW
+    && selectionRelationshipCacheKey(store, view, 0, undefined, 0) === -1;
+  // The graph is partial while relationships are pending, so it cannot prove membership.
+  let unavailable = skipOverlay && Boolean(store.relationshipsPending);
   const original = (id: number, kind: 'own' | 'types'): number[] => {
     return kind === 'own' ? resolveOwnMaterialDefIds(store, id)
       : store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];
   };
   const read = (id: number, kind: 'own' | 'types') => {
+    if (skipOverlay) return original(id, kind);
     const current = view ? materialEdges(store, view, id, entityId) : null;
     unavailable ||= current?.unavailable ?? false;
     const edited = current?.[kind].get(id) ?? [];
@@ -133,13 +146,15 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
   };
   let ownerId = baseId, defIds = [...new Set(subjects.flatMap(id => read(id, 'own')))];
   if (!defIds.length) {
-    for (const typeId of subjects.flatMap(id => read(id, 'types'))) {
+    const current = read(entityId, 'types');
+    const types = current.length || entityId === baseId ? current : read(baseId, 'types');
+    for (const typeId of types) {
       const associated = read(typeId, 'own');
       if (associated.length) { ownerId = typeId; defIds = associated; break; }
     }
   }
   const known = Boolean(store.relationships) || subjects.some(id => (store.onDemandMaterialMap?.get(id)?.length ?? 0) > 0)
-    || Boolean(view && hasSource);
+    || Boolean(view && !skipOverlay && hasSource);
   return { ownerId, defIds, complete: known && !unavailable };
 }
 

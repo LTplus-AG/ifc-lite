@@ -14,7 +14,7 @@ import type { DiffEntry, FacetContext, RequirementField, SpecField } from './typ
 
 const INFO_FIELDS: readonly InfoField[] = ['title', 'copyright', 'version', 'description', 'author', 'date', 'purpose', 'milestone'];
 
-export const SPEC_FIELDS: readonly SpecField[] = [
+const SPEC_FIELDS: readonly SpecField[] = [
   'name',
   'description',
   'instructions',
@@ -28,7 +28,7 @@ export const SPEC_FIELDS: readonly SpecField[] = [
 
 const REQUIREMENT_FIELDS: readonly RequirementField[] = ['optionality', 'cardinalityRaw', 'description', 'instructions'];
 
-export function same(x: unknown, y: unknown): boolean {
+function same(x: unknown, y: unknown): boolean {
   return canonical(x) === canonical(y);
 }
 
@@ -67,12 +67,12 @@ export function customEntries(a: StudioDocument, b: StudioDocument): DiffEntry[]
   return out;
 }
 
-export function specField(spec: IDSSpecification, field: SpecField): unknown {
+function specField(spec: IDSSpecification, field: SpecField): unknown {
   return field === 'applicabilityCardinality' ? spec.applicability.cardinality : spec[field];
 }
 
 /** required / optional / prohibited, as IDS reads minOccurs and maxOccurs. */
-export function specCardinality(spec: IDSSpecification): SpecCardinality {
+function specCardinality(spec: IDSSpecification): SpecCardinality {
   if (spec.maxOccurs === 0) return 'prohibited';
   return (spec.minOccurs ?? 0) >= 1 ? 'required' : 'optional';
 }
@@ -138,8 +138,13 @@ export function facetEntries(
     });
   }
   if (aSite.facet.type === 'partOf' && bSite.facet.type === 'partOf') {
-    const o = { relation: aSite.facet.relation, ...(aSite.facet.rawRelation !== undefined ? { rawRelation: aSite.facet.rawRelation } : {}) };
-    const n = { relation: bSite.facet.relation, ...(bSite.facet.rawRelation !== undefined ? { rawRelation: bSite.facet.rawRelation } : {}) };
+    const relationOf = (f: typeof aSite.facet & { type: 'partOf' }) => ({
+      relation: f.relation,
+      ...(f.rawRelation !== undefined ? { rawRelation: f.rawRelation } : {}),
+      ...(f.anyRelation ? { anyRelation: true as const } : {}),
+    });
+    const o = relationOf(aSite.facet);
+    const n = relationOf(bSite.facet);
     if (!same(o, n)) out.push({ ...ctx, kind: 'facet.relationChanged', old: o, new: n });
   }
   const oldUri = 'uri' in aSite.facet ? aSite.facet.uri : undefined;

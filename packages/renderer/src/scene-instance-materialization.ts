@@ -8,13 +8,13 @@ interface Occurrence { templateIndex: number; byteOffset: number; originalColor:
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
 
 /** Read-only occurrence entry exposed by `Scene.getInstancedClashSnapshot()`. */
-export interface InstancedClashOccurrence {
+interface InstancedClashOccurrence {
   readonly templateIndex: number;
   readonly byteOffset: number;
 }
 
 /** Read-only CPU template exposed by `Scene.getInstancedClashSnapshot()`. */
-export interface InstancedClashTemplate {
+interface InstancedClashTemplate {
   readonly modelIndex: number;
   readonly positions: Float32Array;
   readonly indices: Uint32Array;

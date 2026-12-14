@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Settled missing lanes must fail the verdict, or a PR whose test lanes never ran prints MISSING_LANES and still exits green.",
+  "key": "scripts/lib/review-signal-evaluate.mjs",
+  "mutation": "tests/evidence/cleanup-p04-review-signal-evaluate/missing-lanes-fail.oracle.patch",
+  "test": "scripts/check-pr-review-signal.test.mjs"
+}

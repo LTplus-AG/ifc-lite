@@ -11,7 +11,7 @@ name: Base-stale signal
 #
 # WHEN. An open PR is not re-run when main moves, so its verdict is re-judged:
 #   - on every push to main, for every open non-draft PR labelled
-#     `mergify-trial` (the PRs about to enter the queue);
+#     `queue` (the PRs about to enter the queue);
 #   - when that label is added (the moment a PR asks for the queue);
 #   - in the PR's own Test run (test.yml, last step of `perf-ratchet`).
 # An unlabelled PR is judged against the main of its last run until one of
@@ -61,9 +61,9 @@ concurrency:
   # timeout) so its verdicts are uploaded; a newer main push waits, and a
   # still newer one replaces that pending run. Any OTHER label's event gets
   # a group of its own (its job is skipped below): it must neither cancel a
-  # `mergify-trial` judge in flight nor replace one pending in the PR's group.
-  group: base-stale-${{ github.event_name == 'pull_request_target' && (github.event.label.name == 'mergify-trial' && format('pr-{0}', github.event.pull_request.number) || format('other-label-{0}', github.run_id)) || inputs.pr && format('pr-{0}', inputs.pr) || 'sweep' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.label.name == 'mergify-trial' || inputs.pr != '' && inputs.pr != null }}
+  # `queue` judge in flight nor replace one pending in the PR's group.
+  group: base-stale-${{ github.event_name == 'pull_request_target' && (github.event.label.name == 'queue' && format('pr-{0}', github.event.pull_request.number) || format('other-label-{0}', github.run_id)) || inputs.pr && format('pr-{0}', inputs.pr) || 'sweep' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.label.name == 'queue' || inputs.pr != '' && inputs.pr != null }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -71,7 +71,7 @@ env:
 jobs:
   judge:
     name: Base-stale signal
-    if: github.event_name != 'pull_request_target' || github.event.label.name == 'mergify-trial'
+    if: github.event_name != 'pull_request_target' || github.event.label.name == 'queue'
     env:
       PR: ${{ github.event.pull_request.number || inputs.pr }}
     runs-on: ubuntu-latest

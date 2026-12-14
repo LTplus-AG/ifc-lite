@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A helper written `const f = ((x) => …)` has the parenthesis, not the declaration, as its arrow's parent. functionName must climb through wrappers to find the name, or the helper is anonymous and its call sites taint nothing.",
+  "key": "scripts/source-text-assertion-ast.mjs",
+  "mutation": "tests/evidence/cleanup-p04-source-text-assertion-ast/function-name-through-wrappers.oracle.patch",
+  "test": "scripts/check-source-text-assertions.test.mjs"
+}

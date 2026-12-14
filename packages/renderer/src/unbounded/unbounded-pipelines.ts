@@ -5,14 +5,13 @@
 /** WebGPU render pipelines & bind-group layouts for `UnboundedTileLayer`. */
 
 import { rasterSceneShader } from '../shaders/color-transfer.wgsl.js';
-import { UNBOUNDED_UNIFORM_BYTES, UNBOUNDED_UNIFORM_STRIDE } from './unbounded-clip.js';
+import { UNBOUNDED_UNIFORM_BYTES } from './unbounded-clip.js';
 import {
   UNBOUNDED_FLAT_WGSL,
   UNBOUNDED_HLOD_BOX_WGSL,
   UNBOUNDED_INSTANCED_WGSL,
 } from './unbounded-shaders.js';
 
-export { UNBOUNDED_UNIFORM_BYTES, UNBOUNDED_UNIFORM_STRIDE };
 export const UNBOUNDED_INSTANCE_STRIDE = 56;
 export const UNBOUNDED_PRODUCT_ENTRY_BYTES = 16; // expressId + rgba8 + flags + _pad
 

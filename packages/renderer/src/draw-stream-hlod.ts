@@ -30,7 +30,7 @@ import type { RelativeToEyeFrame } from './relative-to-eye.js';
 type Finish = MeshData['material'];
 import { growAabb, type Vec3 } from './draw-stream-types.js';
 
-export interface ProxyDraw { vertexBuffer: GPUBuffer; baseVertex: number; count: number; record: number }
+interface ProxyDraw { vertexBuffer: GPUBuffer; baseVertex: number; count: number; record: number }
 
 const PROXY_CHUNK_BYTES = 64 * 1024 * 1024;
 
@@ -296,6 +296,6 @@ export function proxySlotKey(color: readonly number[], finish: Finish | undefine
   return `${color[0]},${color[1]},${color[2]},${color[3]}|${finish?.metallic ?? ''},${finish?.roughness ?? ''}`;
 }
 
-export function centre(n: { min: Vec3; max: Vec3 }): Vec3 {
+function centre(n: { min: Vec3; max: Vec3 }): Vec3 {
   return [(n.min[0] + n.max[0]) / 2, (n.min[1] + n.max[1]) / 2, (n.min[2] + n.max[2]) / 2];
 }

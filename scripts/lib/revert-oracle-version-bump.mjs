@@ -40,7 +40,7 @@
 
 const NPM_MANIFEST_RE = /(^|\/)package\.json$/;
 const CARGO_MANIFEST_RE = /(^|\/)Cargo\.toml$/;
-const RUST_MAJOR_OFFSET_PATH = 'rust-major-offset.json';
+export const RUST_MAJOR_OFFSET_PATH = 'rust-major-offset.json';
 const LEGACY_RUST_MAJOR_OFFSET_KEYS = ['$comment', 'majorOffset', 'reason', 'refs'];
 const RUST_MAJOR_OFFSET_KEYS = ['$comment', 'majorOffset', 'reason', 'latestBreak', 'refs'];
 

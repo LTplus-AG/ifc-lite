@@ -1,0 +1,10 @@
+--- a/scripts/lib/pr-review-signal-error.mjs
++++ b/scripts/lib/pr-review-signal-error.mjs
+@@ -17,6 +17,6 @@
+   constructor(reason, message) {
+     super(message);
+     this.name = 'ReviewSignalError';
+-    void reason;
++    this.reason = reason;
+   }
+ }

@@ -125,7 +125,7 @@ export function snapshotCrc32(bytes: Uint8Array): number {
 
 export type PayloadRef = [offset: number, length: number];
 
-export interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'pieceIndexCounts' | 'vertexData' | 'indices' | 'lod1Indices'> {
+interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'pieceIndexCounts' | 'vertexData' | 'indices' | 'lod1Indices'> {
   expressIds: PayloadRef;
   laneIds?: PayloadRef;
   ordinals: PayloadRef;
@@ -135,7 +135,7 @@ export interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | '
   lod1Indices?: PayloadRef;
 }
 
-export interface CompactPageTableRow extends Omit<SceneSnapshotCompactPage, 'expressIds' | 'vertexData' | 'indices' | 'lod1Indices' | 'lod1VertexData'> {
+interface CompactPageTableRow extends Omit<SceneSnapshotCompactPage, 'expressIds' | 'vertexData' | 'indices' | 'lod1Indices' | 'lod1VertexData'> {
   expressIds: PayloadRef;
   vertexData: PayloadRef;
   indices: PayloadRef;

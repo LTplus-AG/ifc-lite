@@ -7,7 +7,7 @@
  * Only the paid provider answer and the SPARQL endpoint are intercepted; every
  * card is checked against the loaded models, not against canned data.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 
@@ -35,6 +35,14 @@ const ANSWERS: Record<string, unknown> = {
     { resource: 'https://example.org/ifc-lite/pilot/installation/1', field: 'fireRating', policy: 'overwrite' },
     { resource: 'https://example.org/missing', field: 'fireRating' }] },
 };
+
+// #13468: intercept the answer while keeping the real model selection and Send guard.
+async function sendPrompt(assistant: Locator, prompt: string) {
+  await assistant.getByLabel('Ask about these results').fill(prompt);
+  const send = assistant.getByRole('button', { name: 'Send', exact: true });
+  await expect(send, 'Build the viewer with VITE_LLM_FREE_MODELS=openai/gpt-4o-mini as in CI').toBeEnabled();
+  await send.click();
+}
 
 async function openPanel(page: Page, id: string) {
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
@@ -113,17 +121,11 @@ test('linked-records assistant: spans, grants, revision pins and reviewed apply 
     const key = Object.keys(ANSWERS).find(candidate => prompt.includes(candidate)) ?? 'REQUIREMENTS';
     await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(ANSWERS[key]) } }] })}\n\ndata: [DONE]\n\n` });
   });
-  // #7000: recorded provider answers also run in builds without a configured default model.
-  await page.evaluate(key => (globalThis as unknown as Record<string, { setState(next: object): void }>)[key].setState({ chatActiveModel: 'openai/gpt-free' }), STORE);
   await panel.getByRole('button', { name: 'Discuss with AI', exact: true }).click();
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });
-  const ask = async (prompt: string) => {
-    await assistant.getByLabel('Ask about these results').fill(prompt);
-    await assistant.getByRole('button', { name: 'Send', exact: true }).click();
-  };
 
   // Requirements: exact spans verified, a paraphrase flagged, the ambiguous statement retained.
-  await ask('REQUIREMENTS: extract the requirements with their source passages');
+  await sendPrompt(assistant, 'REQUIREMENTS: extract the requirements with their source passages');
   const requirements = assistant.getByRole('region', { name: 'Review extracted requirements', exact: true });
   await expect(requirements).toContainText('1 of 2 source quotes match the attached text exactly');
   await expect(requirements.getByText('Quote matches', { exact: true })).toHaveCount(2);
@@ -135,7 +137,7 @@ test('linked-records assistant: spans, grants, revision pins and reviewed apply 
   await expect(requirements).toContainText('Saved to your library.');
 
   // Mapping: the unknown term cannot be approved; the saved mapping carries its revision pin.
-  await ask('MAPPING: map the door fire rating');
+  await sendPrompt(assistant, 'MAPPING: map the door fire rating');
   const mapping = assistant.getByRole('region', { name: 'Review semantic mappings', exact: true });
   await expect(mapping).toContainText('3 elements in that model');
   const boxes = mapping.getByRole('checkbox');
@@ -147,7 +149,7 @@ test('linked-records assistant: spans, grants, revision pins and reviewed apply 
   await expect(mapping).toContainText('Saved to your library.');
 
   // Query: the grant is shown without its credential; the run happens only on click and rows resolve per revision.
-  await ask('QUERY: list the installed doors');
+  await sendPrompt(assistant, 'QUERY: list the installed doors');
   const query = assistant.getByRole('region', { name: 'Review linked-records query', exact: true });
   const grant = query.getByRole('group', { name: 'Endpoint and grant' }).or(query.locator('dl[aria-label="Endpoint and grant"]'));
   await expect(grant).toContainText(ENDPOINT);
@@ -195,12 +197,9 @@ test('linked-records assistant: projections apply through the native service as 
   await page.route('**/api/chat', async route => route.fulfill({ contentType: 'text/event-stream',
     body: `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(ANSWERS.PROJECTION) } }] })}\n\ndata: [DONE]\n\n` }));
   await openPanel(page, 'semantic');
-  // #7000: recorded provider answers also run in builds without a configured default model.
-  await page.evaluate(key => (globalThis as unknown as Record<string, { setState(next: object): void }>)[key].setState({ chatActiveModel: 'openai/gpt-free' }), STORE);
   await panel.getByRole('button', { name: 'Discuss with AI', exact: true }).click();
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });
-  await assistant.getByLabel('Ask about these results').fill('Which fields could be projected?');
-  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  await sendPrompt(assistant, 'Which fields could be projected?');
   const review = assistant.getByRole('region', { name: 'Review record projections', exact: true });
   await expect(review).toContainText('not in the loaded records');
   const written = () => page.evaluate(key => {

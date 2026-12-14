@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/store/slices/modelSlice.lifecycle.ts
++++ b/apps/viewer/src/store/slices/modelSlice.lifecycle.ts
+@@ -149,6 +149,7 @@
+     compareCross.compareResult &&
+     (compareCross.compareResult.baseModelId === modelId || compareCross.compareResult.headModelId === modelId)
+   ) {
++    compareCross.clearCompare?.();
+   }
+ 
+   // Unregister from the federation registry. This used to sit INSIDE the

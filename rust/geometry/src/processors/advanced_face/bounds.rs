@@ -5,7 +5,7 @@
 //! Canonical face-bound extraction shared by advanced and standalone face surfaces.
 
 use crate::{Error, Point3, Result, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::super::helpers::read_loop_points_by_id;
 use super::curves::Refused;
@@ -80,8 +80,10 @@ fn resolve_bound_loop_unnoted(
         Error::geometry(format!("face #{} has a bound that is not a reference (D14)", face.id))
     })?;
     let bound_entity = decoder.decode_by_id(bound_id)?;
+    // File references can resolve to unrelated types. Use named indices
+    // until the target is known, without asserting the slot owner in debug.
     let loop_attr = bound_entity
-        .get(0)
+        .get(slot::IfcFaceBound::BOUND.index())
         .ok_or_else(|| Error::geometry("FaceBound missing Bound".to_string()))?;
     let loop_entity = decoder
         .resolve_ref(loop_attr)?
@@ -338,7 +340,7 @@ pub(super) fn read_bounds(
     quality: TessellationQuality,
 ) -> Result<Vec<(bool, Vec<Point3<f64>>)>> {
     let bounds = face
-        .get(0)
+        .get(slot::IfcFace::BOUNDS.index())
         .ok_or_else(|| Error::geometry("FaceSurface missing Bounds".to_string()))?
         .as_list()
         .ok_or_else(|| Error::geometry("Expected bounds list".to_string()))?;
@@ -356,7 +358,7 @@ pub(super) fn read_bounds(
         if points.len() < 3 {
             continue;
         }
-        if !bound_entity.get_bool(1).unwrap_or(true) {
+        if !bound_entity.get_bool(slot::IfcFaceBound::ORIENTATION.index()).unwrap_or(true) {
             points.reverse();
         }
         out.push((bound_entity.ifc_type == IfcType::IfcFaceOuterBound, points));

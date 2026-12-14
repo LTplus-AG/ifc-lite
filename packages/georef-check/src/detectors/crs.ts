@@ -14,7 +14,7 @@ import type { GeorefFinding } from '../types.js';
  * countries (ETRS89 / UTM 32N spans Norway to Italy) gets no example rather
  * than a wrong one.
  */
-export const VERTICAL_DATUM_EXAMPLES: Readonly<Record<number, string>> = {
+const VERTICAL_DATUM_EXAMPLES: Readonly<Record<number, string>> = {
   2056: '"EPSG:5728" (LN02) or "EPSG:5729" (LHN95)',
   21781: '"EPSG:5728" (LN02) or "EPSG:5729" (LHN95)',
   4647: '"EPSG:7837" (DHHN2016)',

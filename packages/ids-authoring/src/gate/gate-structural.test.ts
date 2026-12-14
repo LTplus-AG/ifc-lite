@@ -125,6 +125,9 @@ describe('value well-formedness (GATE-VAL-00x)', () => {
     ['VAL-005 minLength above maxLength', { kind: 'length', min: 5, max: 2 }, 'GATE-VAL-005'],
     ['VAL-005 fraction above total digits', { kind: 'digits', total: 2, fraction: 3 }, 'GATE-VAL-005'],
     ['VAL-006 non-numeric literal for numeric base', { kind: 'oneOf', values: ['1.5', 'abc'], base: 'xs:double' }, 'GATE-VAL-006'],
+    ['VAL-006 date literal off the calendar (#13369)', { kind: 'oneOf', values: ['0000-01-01', '2024-01-01'], base: 'xs:date' }, 'GATE-VAL-006'],
+    // The IDS audit (upstream XmlRegex) takes infinity as `+INF` or `-INF`, not a bare `INF`.
+    ['VAL-006 bare INF under xs:double (#13369)', { kind: 'oneOf', values: ['INF', '1.5'], base: 'xs:double' }, 'GATE-VAL-006'],
     ['VAL-002 inside a conjunction', { kind: 'raw', constraint: { type: 'pattern', pattern: '[0-9]+', and: [{ type: 'bounds', minInclusive: 9, maxInclusive: 1 }] } }, 'GATE-VAL-002'],
   ])('%s', (_label, value, code) => {
     expect(codes(withValue(value), fixture)).toEqual([code]);
@@ -138,6 +141,12 @@ describe('value well-formedness (GATE-VAL-00x)', () => {
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'author', value: 'Jane' } }])).toEqual(['GATE-VAL-007']);
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value: '08.10.2026' } }])).toEqual(['GATE-VAL-007']);
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value: '2026-10-08' } }])).toEqual([]);
+    // On the calendar: no 31 February, and 29 February only in a leap year.
+    const date = (value: string) => codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value } }]);
+    expect(['2025-02-31', '2025-04-31', '2025-02-29', '1900-02-29'].map(date)).toEqual([['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007']]);
+    expect(['2024-02-29', '2000-02-29', '2025-12-31'].map(date)).toEqual([[], [], []]);
+    // Signed and five-digit years are xs:date; year zero is not (#13369).
+    expect(['10000-01-01', '-0001-01-01', '0000-01-01'].map(date)).toEqual([[], [], ['GATE-VAL-007']]);
   });
 
   it('GATE-VAL-008: enumeration edits need an enumeration', () => {

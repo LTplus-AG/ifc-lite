@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
+import { productEditorDe } from './de/product-editor';
+import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
 import { pack02De } from './de/pack-02';
 import { appearanceWorkflowsDe } from './de/appearance-workflows';
@@ -53,6 +55,8 @@ import { viewportLightingDe } from './de/viewport-lighting';
 import { pack43De } from './de/pack-43';
 
 export default {
+  ...productEditorDe,
+  ...ifcrenderDe,
   ...pack01De,
   ...pack02De,
   ...appearanceWorkflowsDe,

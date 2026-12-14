@@ -32,3 +32,8 @@ export function zoneColorForIndex(index: number): [number, number, number] {
   const hue = PALETTE_HUES[index % PALETTE_HUES.length];
   return hslToRgb01(hue, 0.65, 0.55);
 }
+
+/** Format a 0..1 RGB zone colour tuple as a CSS `rgba(...)` string for SVG/canvas styling. */
+export function zoneColorToCss([r, g, b]: readonly [number, number, number], alpha = 1): string {
+  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+}

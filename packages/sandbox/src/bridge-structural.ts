@@ -135,7 +135,7 @@ function buildReturnType(fields: FieldSpec[], extra: string = ''): string {
 const LOAD_RETURN = 'BimStructuralLoad';
 
 /** Named ambient declarations are required to describe recursively nested configurations. */
-export const STRUCTURAL_AMBIENT_DECLARATIONS = [
+const STRUCTURAL_AMBIENT_DECLARATIONS = [
   'interface BimStructuralLoad {',
   '  ExpressId: number; Type: string; Name?: string;',
   '  Components: Record<string, number>;',
@@ -255,34 +255,6 @@ function translateData(d: StructuralDataInput): Record<string, unknown> {
     ResultGroups: (d.resultGroups ?? []).map(translateResultGroup),
   };
 }
-
-// Exposed for tests — lets us assert TS return shape stays byte-identical
-// when we refactor the schema-to-type builder.
-export const __structural_schema_testing = {
-  ANALYSIS_MODEL_FIELDS,
-  MEMBER_FIELDS,
-  CONNECTION_FIELDS,
-  ACTIVITY_FIELDS,
-  LOAD_GROUP_FIELDS,
-  RESULT_GROUP_FIELDS,
-  ANALYSIS_MODEL_RETURN,
-  MEMBER_RETURN,
-  CONNECTION_RETURN,
-  ACTIVITY_RETURN,
-  LOAD_GROUP_RETURN,
-  RESULT_GROUP_RETURN,
-  DATA_RETURN,
-  translateAnalysisModel,
-  translateMember,
-  translateConnection,
-  translateActivity,
-  translateLoadGroup,
-  translateResultGroup,
-  translateLoad,
-  translateConfiguration,
-  translateBoundaryCondition,
-  translateData,
-};
 
 export function buildStructuralNamespace(): NamespaceSchema {
   return {

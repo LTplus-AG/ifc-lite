@@ -1135,7 +1135,8 @@ export const operationContracts: readonly OperationContract[] = [
         next_offset: s99(),
         page_revision: str(),
         groups: { type: "array", nullable: true },
-        summary: { type: "object", nullable: true }
+        summary: { type: "object", nullable: true },
+        incompleteMaterials: bool()
       },
       required: [
         "columns",

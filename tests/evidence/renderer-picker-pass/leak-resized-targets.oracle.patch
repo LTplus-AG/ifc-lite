@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/picker-pass.ts
++++ b/packages/renderer/src/picker-pass.ts
+@@ -354,6 +354,8 @@ export class PickerPass {
+   private ensureTargets(width: number, height: number): { color: GPUTexture; depth: GPUTexture } {
+     const current = this.targets;
+     if (current && current.color.width === width && current.color.height === height) return current;
++    current?.color.destroy();
++    current?.depth.destroy();
+     this.targets = {
+       color: this.device.createTexture({ label: 'pick-id', size: { width, height }, format: 'r32uint', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }),
+       depth: this.device.createTexture({ label: 'pick-depth', size: { width, height }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }),

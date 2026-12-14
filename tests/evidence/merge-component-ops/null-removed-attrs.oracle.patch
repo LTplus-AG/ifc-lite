@@ -1,0 +1,15 @@
+--- a/packages/merge/src/component-ops.ts
++++ b/packages/merge/src/component-ops.ts
+@@ -43,10 +43,10 @@ export function opsForComponentChange(
+   }
+   const attributes: ComponentAttributes = {};
+   for (const attr of Object.keys(ancestor ?? {})) {
+-    if (!(attr in next)) continue;
++    if (!(attr in next)) attributes[attr] = null;
+   }
+   for (const attr of Object.keys(oursVisible ?? {})) {
+-    if (!(attr in next)) continue;
++    if (!(attr in next)) attributes[attr] = null;
+   }
+   Object.assign(attributes, next);
+   return [{ op: 'set-component', path, componentKey, attributes }];

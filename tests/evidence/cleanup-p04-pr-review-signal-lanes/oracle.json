@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "rollupSettled must require every present lane to be terminal, or one finished lane beside a running one reads as a settled rollup and absent lanes are reported as never coming.",
+  "key": "scripts/lib/pr-review-signal-lanes.mjs",
+  "mutation": "tests/evidence/cleanup-p04-pr-review-signal-lanes/rollup-settled.oracle.patch",
+  "test": "scripts/lib/pr-review-signal.test.mjs"
+}

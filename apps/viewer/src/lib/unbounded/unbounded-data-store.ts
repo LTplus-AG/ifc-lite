@@ -173,6 +173,14 @@ export class UnboundedDataStore implements IfcDataStore {
     this.notifyHydrationListeners({ kind: 'invalidated' });
   }
 
+  /** Settle pending GUID queries when the owner abandons an unfinished scan. */
+  endSession(): void {
+    this.indexReady = false;
+    this.indexReadyResolve?.();
+    this.indexReadyResolve = null;
+    this.clearHydrationCache();
+  }
+
   isIndexReady(): boolean { return this.indexReady; }
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
@@ -293,6 +301,7 @@ export class UnboundedDataStore implements IfcDataStore {
   async findByGlobalIdAsync(guid: string): Promise<number | null> {
     if (!guid || guid.length !== 22) return null;
     await this.whenIndexReady();
+    if (!this.indexReady) return null;
     const { hi, lo } = fnv1a64Ascii(guid);
     const candidates = await this.opfs.lookupGuid(hi, lo);
     for (const id of candidates) {

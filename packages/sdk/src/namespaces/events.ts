@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { BimBackend, BimEventType, BimEventHandler, BimEventData } from '../types.js';
+import type { BimBackend, BimEventType, BimEventHandler } from '../types.js';
 
 /** bim.events — Subscribe to viewer state changes */
 export class EventsNamespace {
@@ -32,4 +32,4 @@ export class EventsNamespace {
 }
 
 // Re-export event types for convenience
-export type { BimEventType, BimEventHandler, BimEventData };
+export type { BimEventType, BimEventHandler };

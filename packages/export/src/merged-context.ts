@@ -142,7 +142,7 @@ function firstContextId(dataStore: IfcDataStore): number | undefined {
 }
 
 /** `resolveContextWcsMetres` for a model's first `IfcGeometricRepresentationContext`, or null if it has none. */
-export function resolveModelContextWcs(dataStore: IfcDataStore, lengthUnitScale: number): WcsSignature | null {
+function resolveModelContextWcs(dataStore: IfcDataStore, lengthUnitScale: number): WcsSignature | null {
   const contextId = firstContextId(dataStore);
   return contextId === undefined ? null : resolveContextWcsMetres(dataStore, contextId, lengthUnitScale);
 }
@@ -160,7 +160,7 @@ export function unitScalesEqual(a: number, b: number): boolean {
  * A context's georeference as the values that place it on the map: `placement` the operation and CRS, `unitScale`
  * the map unit in metres, null when the parser cannot resolve it (then it matches no other).
  */
-export interface GeorefSignature { placement: string; unitScale: number | null }
+interface GeorefSignature { placement: string; unitScale: number | null }
 
 /**
  * The {@link GeorefSignature} of `dataStore`'s first representation context, or null when no coordinate operation
@@ -170,7 +170,7 @@ export interface GeorefSignature { placement: string; unitScale: number | null }
  * height unit it does not read), match no other. Two contexts in one frame with different georeferences
  * place the same coordinates at two places on the map, so they must not be unified (#10798).
  */
-export function resolveModelContextGeorefSignature(dataStore: IfcDataStore, lengthUnitScale: number): GeorefSignature | null {
+function resolveModelContextGeorefSignature(dataStore: IfcDataStore, lengthUnitScale: number): GeorefSignature | null {
   const contextId = firstContextId(dataStore);
   if (contextId === undefined || contextOperation(dataStore, contextId) === null) return null;
   const { mapConversion: op, projectedCRS: crs } = extractGeoreferencingOnDemand(dataStore) ?? {};
@@ -187,7 +187,7 @@ export function resolveModelContextGeorefSignature(dataStore: IfcDataStore, leng
  * A context's coordinate operation, its target CRS (null for no CRS, or a CRS with an operation of its own, which is
  * not compared) and its WKT ids, and `record`, all by value; two merge only when every attribute is equal (#10873).
  */
-export interface ContextOperation { operation: number; crs: number | null; wkt: number[]; record: string }
+interface ContextOperation { operation: number; crs: number | null; wkt: number[]; record: string }
 
 /** A value equal to nothing else, for a record that cannot be compared (unreadable, dangling, past the depth cut). */
 let incomparable = 0;

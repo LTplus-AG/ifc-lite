@@ -220,6 +220,7 @@ impl SweptDiskSolidProcessor {
 
     /// Resolve the existing directrix sampling and admission into owned raw-file
     /// construction inputs. No router scale or occurrence placement is applied.
+    #[inline(never)]
     pub(crate) fn lower(
         &self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: TessellationQuality,

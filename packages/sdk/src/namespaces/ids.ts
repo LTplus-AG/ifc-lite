@@ -41,7 +41,7 @@ export interface IDSValidationSummary {
 export type IDSSupportedLocale = 'en' | 'de' | 'fr';
 
 /** Progress shape emitted by the @ifc-lite/ids validator. */
-export interface IDSValidationProgress {
+interface IDSValidationProgress {
   phase: 'filtering' | 'validating' | 'complete';
   specificationIndex: number;
   totalSpecifications: number;

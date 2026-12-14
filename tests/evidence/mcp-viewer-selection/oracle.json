@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop Name projection in viewer-selection.ts so EXPRESS selection payloads lose entity.Name and fail viewer.test.ts (#13375).",
+  "key": "packages/mcp/src/tools/viewer-selection.ts",
+  "mutation": "tests/evidence/mcp-viewer-selection/drop-projected-name.oracle.patch",
+  "test": "packages/mcp/src/tools/viewer.test.ts"
+}

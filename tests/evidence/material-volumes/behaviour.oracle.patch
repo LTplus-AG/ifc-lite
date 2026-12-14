@@ -1,0 +1,11 @@
+--- a/packages/parser/src/material-volumes.ts
++++ b/packages/parser/src/material-volumes.ts
+@@ -263,7 +263,7 @@
+         const { members, unresolved, widthRefused } = weightMaterialMembers(definition, lengthScale, collector?.widths);
+         refused ||= widthRefused;
+         const shares = members.map(member => ({
+-            ...member, volume: elementVolume === null ? null : elementVolume,
++            ...member, volume: elementVolume === null ? null : elementVolume * member.fraction,
+         }));
+         return { definitionId: state.defIds[index], shares, unresolved };
+     });

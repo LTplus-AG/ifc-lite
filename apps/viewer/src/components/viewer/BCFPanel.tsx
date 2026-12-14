@@ -13,7 +13,7 @@
  * - Import/export BCF files
  */
 
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Download,
   MessageSquare,
@@ -22,21 +22,12 @@ import {
   MapPin,
   FolderX,
 } from 'lucide-react';
-import { useDialogs } from '@/components/ui/confirm-dialog';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { Badge } from '@/components/ui/badge';
 import { useViewerStore } from '@/store';
-import { useChanged } from '@/hooks/useChanged';
-import { posthog } from '@/lib/analytics';
-import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
-import type { BCFTopic, BCFViewpoint } from '@ifc-lite/bcf';
-import {
-  createBCFProject,
-  createBCFTopic,
-  createBCFComment,
-} from '@ifc-lite/bcf';
-import { getGlobalRenderer, useBCF } from '@/hooks/useBCF';
+import { useBCF } from '@/hooks/useBCF';
+import { useSectionViewpointCapture } from '@/hooks/bcf/useSectionViewpointCapture';
 import { BCFAuthorDialog } from './bcf/BCFAuthorDialog';
 import { BcfAutosaveNotice } from './bcf/BcfAutosaveNotice';
 import { BCFTopicList } from './bcf/BCFTopicList';
@@ -46,33 +37,14 @@ import { useBcfServerActions } from './bcf/BCFServerControl';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { useBcfArchiveActions } from './bcf/useBcfArchiveActions';
 import { useTopicViewpointCapture } from './bcf/useTopicViewpointCapture';
-import { finishCreatedTopic } from './bcf/created-topic-followups';
-import { useSectionViewpointCapture } from '@/hooks/bcf/useSectionViewpointCapture';
-import { useAsyncRun } from '@/hooks/useAsyncRun';
-import { captureViewpointForCreate } from '@/hooks/bcf/capture-viewpoint-for-create';
-// ============================================================================
-// Main BCF Panel Component
-// ============================================================================
+import { countSelectedEntities, useBcfTopicLifecycle } from './bcf/useBcfTopicLifecycle';
+
 interface BCFPanelProps {
   onClose: () => void;
 }
 
 export function BCFPanel({ onClose }: BCFPanelProps) {
   const { t } = useTranslation();
-  const { confirmDialog } = useDialogs();
-  // Store state
-  const bcfProject = useViewerStore((s) => s.bcfProject);
-  const setBcfProject = useViewerStore((s) => s.setBcfProject);
-  const activeTopicId = useViewerStore((s) => s.activeTopicId);
-  const setActiveTopic = useViewerStore((s) => s.setActiveTopic);
-  const addTopic = useViewerStore((s) => s.addTopic);
-  const updateTopic = useViewerStore((s) => s.updateTopic);
-  const deleteTopic = useViewerStore((s) => s.deleteTopic);
-  const addComment = useViewerStore((s) => s.addComment);
-  const addViewpoint = useViewerStore((s) => s.addViewpoint);
-  const deleteViewpoint = useViewerStore((s) => s.deleteViewpoint);
-  const bcfAuthor = useViewerStore((s) => s.bcfAuthor);
-  const setBcfAuthor = useViewerStore((s) => s.setBcfAuthor);
   const bcfOverlayVisible = useViewerStore((s) => s.bcfOverlayVisible);
   const toggleBcfOverlay = useViewerStore((s) => s.toggleBcfOverlay);
   const bcfServer = useBcfServerActions();
@@ -82,241 +54,61 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
   const selectedEntityIds = useViewerStore((s) => s.selectedEntityIds);
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
-
-  // Computed capture state info
-  const selectionCount = useMemo(() => {
-    let count = selectedEntityId !== null ? 1 : 0;
-    count += selectedEntityIds.size;
-    if (selectedEntityId !== null && selectedEntityIds.has(selectedEntityId)) {
-      count--; // Avoid double-counting
-    }
-    return count;
-  }, [selectedEntityId, selectedEntityIds]);
-  // `isolatedEntities` is meaningfully nullable (`Set<number> | null`):
-  // `null` means no isolation channel is active, while a non-null Set --
-  // EMPTY included -- means one is and currently matches nothing (the
-  // convention `packages/renderer/src/entity-visibility.ts`'s
-  // `isEntityVisible` already enforces). A `.size > 0` check would read an
-  // active-but-empty isolate (reachable via `pinboardSlice.ts`'s
-  // `addToBasket`/`removeFromBasket` aliasing two `EntityRef`s onto one
-  // globalId, #4509) as "no isolation" and show "Hidden objects" -- or
-  // nothing at all -- instead of correctly reflecting that isolation is
-  // active. `useBCF.ts`'s `createViewpointFromState` has the same guard.
-  const hasIsolation = isolatedEntities !== null;
-  const hasHiddenEntities = hiddenEntities.size > 0;
   const setBcfError = useViewerStore((s) => s.setBcfError);
   const bcfError = useViewerStore((s) => s.bcfError);
-  const bcfLoading = useViewerStore((s) => s.bcfLoading);
-  const models = useViewerStore((s) => s.models);
+
+  const selectionCount = countSelectedEntities(selectedEntityId, selectedEntityIds);
+  // `isolatedEntities` is meaningfully nullable (`Set<number> | null`):
+  // `null` means no isolation channel is active, while a non-null Set --
+  // EMPTY included -- means one is and currently matches nothing (#4509).
+  const hasIsolation = isolatedEntities !== null;
+  const hasHiddenEntities = hiddenEntities.size > 0;
 
   const { createViewpointFromState, headerFilesForViewpoints, applyViewpoint, zoomToTopic, canZoomToTopic } = useBCF({ restoreSectionOnUnmount: true });
   const sectionCapture = useSectionViewpointCapture(createViewpointFromState);
-  // Local state
+  const {
+    bcfProject,
+    activeTopicId,
+    setActiveTopic,
+    bcfAuthor,
+    setBcfAuthor,
+    bcfLoading,
+    topics,
+    activeTopic,
+    getDefaultProjectName,
+    showCreateForm,
+    setShowCreateForm,
+    showEditForm,
+    setShowEditForm,
+    createViewpoint,
+    captureCreateViewpoint,
+    canCaptureSnapshot,
+    capturingCreateSnapshot,
+    creatingTopic,
+    handleCreateTopic,
+    handleEditTopic,
+    handleAddComment,
+    handleActivateViewpoint,
+    handleZoomToTopic,
+    handleDeleteViewpoint,
+    handleUpdateStatus,
+    handleDeleteTopic,
+    closeProject,
+  } = useBcfTopicLifecycle({
+    createViewpointFromState,
+    headerFilesForViewpoints,
+    applyViewpoint,
+    zoomToTopic,
+  });
+
   const [statusFilter, setStatusFilter] = useState('all');
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  // Editing the active topic's fields in place (reuses the create form). (#1461)
-  const [showEditForm, setShowEditForm] = useState(false);
   const [showAuthorDialog, setShowAuthorDialog] = useState(false);
   const [tempAuthor, setTempAuthor] = useState(bcfAuthor);
-  // Viewpoint previewed in the create form and attached to the new topic.
-  const [createViewpoint, setCreateViewpoint] = useState<BCFViewpoint | null>(null);
-  // C-2: each opening of the create form owns its capture and its submit; a
-  // second submit is refused and an earlier opening's capture is discarded.
-  const captureFlight = useAsyncRun();
-  const createFlight = useAsyncRun();
-  // Add Viewpoint (3D) and Capture 2D append to the active topic, one capture at a time.
-  const topicCapture = useTopicViewpointCapture(activeTopicId, createViewpointFromState);
-
-  // Get topics list
-  const topics = useMemo(() => {
-    if (!bcfProject) return [];
-    return Array.from(bcfProject.topics.values());
-  }, [bcfProject]);
-
-  // Get active topic
-  const activeTopic = useMemo(() => {
-    if (!bcfProject || !activeTopicId) return null;
-    return bcfProject.topics.get(activeTopicId) || null;
-  }, [bcfProject, activeTopicId]);
-
-  // Get a default project name from loaded models
-  const getDefaultProjectName = useCallback(() => {
-    if (models.size === 0) {
-      // No models loaded, use date-based name
-      const date = new Date().toISOString().split('T')[0];
-      return `BCF_Topics_${date}`;
-    }
-    // Use first model's name (without extension) + "_Topics"
-    const firstModel = models.values().next().value;
-    if (firstModel?.name) {
-      const baseName = firstModel.name.replace(/\.(ifc|ifczip)$/i, '');
-      return `${baseName}_Topics`;
-    }
-    return `BCF_Topics_${new Date().toISOString().split('T')[0]}`;
-  }, [models]);
-
-  // Initialize project if needed
-  const ensureProject = useCallback(() => {
-    if (!bcfProject) {
-      setBcfProject(createBCFProject({ name: getDefaultProjectName() }));
-    }
-  }, [bcfProject, setBcfProject, getDefaultProjectName]);
 
   // Import / export the BCF archive (C-2: import latest-wins, export single-flight).
   const { fileInputRef, handleImport, handleImportClick, handleExport, exporting } = useBcfArchiveActions(bcfProject, getDefaultProjectName);
-
-  // Capture the current view (camera + snapshot + selection) for the create
-  // form's preview and the new topic's attached viewpoint.
-  const runCapture = captureFlight.start;
-  const captureCreateViewpoint = useCallback(() => runCapture(async ({ isCurrent }) => {
-    try {
-      const vp = await createViewpointFromState({
-        includeSnapshot: true,
-        includeSelection: true,
-        includeHidden: true,
-      });
-      if (isCurrent()) setCreateViewpoint(vp);
-    } catch (err) {
-      console.error('[BCFPanel] failed to capture viewpoint for new topic', err);
-    }
-  }), [runCapture, createViewpointFromState]);
-
-  // A snapshot is offered only while a viewport can capture one: with no model
-  // loaded the viewport is not mounted, and a topic is created without one.
-  const canCaptureSnapshot = getGlobalRenderer() !== null;
-  if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
-
-  // Grab a viewpoint when the form opens and cancel pending work on close.
-  useEffect(() => {
-    if (showCreateForm) {
-      void captureCreateViewpoint();
-    } else {
-      captureFlight.reset();
-      createFlight.reset();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCreateForm]);
-
-  // Close the edit form whenever the active topic changes (back, delete, or
-  // selecting another topic) so it never reopens onto a different topic. (#1461)
-  if (useChanged([activeTopicId])) setShowEditForm(false);
-
-  const runCreate = createFlight.start;
-  const handleCreateTopic = useCallback(
-    (data: Partial<BCFTopic>, options?: { includeSnapshot: boolean }) => runCreate(async ({ isCurrent }) => {
-      try {
-        // Resolve the viewpoint first so the topic's source-file Header can be
-        // derived from the models its selection references before it is stored.
-        let viewpoint = options?.includeSnapshot === false ? null : createViewpoint;
-        if (options?.includeSnapshot !== false && !viewpoint) {
-          const captured = await captureViewpointForCreate(
-            () => createViewpointFromState({ includeSnapshot: true, includeSelection: true, includeHidden: true }),
-            isCurrent, t('bcf.panel.captureViewpointFailed'), 'BCFPanel');
-          if (!captured.ok) return;
-          viewpoint = captured.viewpoint;
-        }
-        // The form was closed while the viewpoint was resolving: create nothing,
-        // not even the empty project.
-        if (!isCurrent()) return;
-        ensureProject();
-        const topic = createBCFTopic({
-          title: data.title || t('bcf.panel.untitledTopic'),
-          description: data.description,
-          author: bcfAuthor,
-          topicType: data.topicType,
-          topicStatus: data.topicStatus ?? 'Open',
-          priority: data.priority,
-          assignedTo: data.assignedTo,
-          dueDate: data.dueDate,
-          labels: data.labels,
-        });
-        // Record the distinct source model(s) this topic touches (#1591 federation).
-        const header = headerFilesForViewpoints(viewpoint ? [viewpoint] : [], topic.creationDate);
-        if (header.length > 0) topic.header = header;
-        addTopic(topic);
-        // The topic exists now: the create is done, and the form closes so a
-        // second press cannot create it again, whatever follows.
-        setShowCreateForm(false);
-        finishCreatedTopic(topic, viewpoint, { addViewpoint, isCurrent, viewpointFailed: message => t('bcf.panel.addViewpointFailed', { message }) });
-      } catch (error) {
-        // useAsyncRun does not rethrow: without this the failure would only reach the console.
-        console.error('[BCFPanel] Creating the topic failed', error);
-        if (isCurrent()) toast.error(t('bcf.panel.createTopicFailed', { message: error instanceof Error ? error.message : String(error) }));
-      }
-    }),
-    [runCreate, ensureProject, bcfAuthor, addTopic, addViewpoint, createViewpoint, createViewpointFromState, headerFilesForViewpoints]
-  );
-
-  // Add comment to topic (optionally associated with a viewpoint)
-  const handleAddComment = useCallback(
-    (text: string, viewpointGuid?: string) => {
-      if (!activeTopicId) return;
-      const comment = createBCFComment({
-        author: bcfAuthor,
-        comment: text,
-        viewpointGuid, // Associate with viewpoint if provided
-      });
-      addComment(activeTopicId, comment);
-    },
-    [activeTopicId, bcfAuthor, addComment]
-  );
-
-  // Activate viewpoint - apply camera and state to viewer
-  const handleActivateViewpoint = useCallback((viewpoint: BCFViewpoint) => {
-    applyViewpoint(viewpoint, true); // Animate to viewpoint
-  }, [applyViewpoint]);
-
-  const handleZoomToTopic = useCallback(() => {
-    if (!activeTopic) return;
-    zoomToTopic(activeTopic);
-  }, [activeTopic, zoomToTopic]);
-
-  // Delete viewpoint
-  const handleDeleteViewpoint = useCallback(
-    (viewpointGuid: string) => {
-      if (!activeTopicId) return;
-      deleteViewpoint(activeTopicId, viewpointGuid);
-    },
-    [activeTopicId, deleteViewpoint]
-  );
-
-  // Update topic status
-  const handleUpdateStatus = useCallback(
-    (status: string) => {
-      if (!activeTopicId) return;
-      updateTopic(activeTopicId, { topicStatus: status, modifiedAuthor: bcfAuthor });
-    },
-    [activeTopicId, updateTopic, bcfAuthor]
-  );
-
-  // Edit the active topic's fields in place. Empty optional fields come back as
-  // `undefined` from the form, which clears them on merge. (#1461)
-  const handleEditTopic = useCallback(
-    (data: Partial<BCFTopic>) => {
-      if (!activeTopicId) return;
-      updateTopic(activeTopicId, {
-        title: data.title?.trim() || activeTopic?.title || t('bcf.panel.untitledTopic'),
-        description: data.description,
-        topicType: data.topicType,
-        topicStatus: data.topicStatus,
-        priority: data.priority,
-        assignedTo: data.assignedTo,
-        dueDate: data.dueDate,
-        labels: data.labels,
-        modifiedAuthor: bcfAuthor,
-      });
-      setShowEditForm(false);
-      posthog.capture('bcf_topic_edited', { topic_type: data.topicType });
-    },
-    [activeTopicId, activeTopic, updateTopic, bcfAuthor]
-  );
-
-  // Delete topic
-  const handleDeleteTopic = useCallback(() => {
-    if (!activeTopicId) return;
-    deleteTopic(activeTopicId);
-    setActiveTopic(null);
-  }, [activeTopicId, deleteTopic, setActiveTopic]);
+  // Add Viewpoint (3D) and Capture 2D append to the active topic, one capture at a time.
+  const topicCapture = useTopicViewpointCapture(activeTopicId, createViewpointFromState);
 
   const handleSaveAuthor = useCallback(() => {
     if (tempAuthor.trim()) {
@@ -324,18 +116,6 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
     }
     setShowAuthorDialog(false);
   }, [tempAuthor, setBcfAuthor]);
-
-  const closeProject = async () => {
-    if (!await confirmDialog({
-      description: t('bcf.autosave.closeConfirm'), confirmLabel: t('bcf.autosave.close'), destructive: true,
-    })) return;
-    const state = useViewerStore.getState();
-    if (state.bcfProject !== bcfProject || state.bcfLoading) return;
-    if (!await state.clearBcfProject() || useViewerStore.getState().bcfProject) return;
-    captureFlight.reset();
-    createFlight.reset();
-    setShowCreateForm(false);
-  };
 
   return (
     <AnalysisPanel
@@ -394,8 +174,8 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
               author={bcfAuthor}
               snapshot={createViewpoint?.snapshot ?? null}
               onCaptureSnapshot={canCaptureSnapshot ? () => void captureCreateViewpoint() : undefined}
-              capturingSnapshot={captureFlight.busy}
-              submitting={createFlight.busy}
+              capturingSnapshot={capturingCreateSnapshot}
+              submitting={creatingTopic}
             />
           </div>
         ) : showEditForm && activeTopic ? (

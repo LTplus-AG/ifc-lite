@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omitting drawCutPolygonsPdf(doc, cutPolygons) in createDrawingPdfArtifact leaves non-sheet section PDFs without filled cut polygons, failing useDrawingExport.pdfFills.test.tsx (#13379).",
+  "key": "apps/viewer/src/hooks/drawingExportPdf.ts",
+  "mutation": "tests/evidence/viewer-hooks-drawing-export-pdf/skip-pdf-cut-polygons.oracle.patch",
+  "test": "apps/viewer/src/hooks/useDrawingExport.pdfFills.test.tsx"
+}

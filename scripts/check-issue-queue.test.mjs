@@ -27,7 +27,8 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, normalisePullRequest, normaliseLogin } from './check-issue-queue.mjs';
+import { normaliseLogin } from './lib/issue-queue-inputs.mjs';
+import { evaluate, normalisePullRequest } from './lib/issue-queue-verdict.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
@@ -317,7 +318,7 @@ test('ADVISORY does not suppress a REFUSAL', () => {
 
 test('a MISSING mode is refused, not defaulted to the lenient one', () => {
   const path = join(TMP, 'cfg-no-mode.json');
-  const { mode, ...withoutMode } = SHIPPED;
+  const { mode: _mode, ...withoutMode } = SHIPPED;
   writeFileSync(path, JSON.stringify(withoutMode));
   const r = run(prPayload({ issues: [issue(3525, [])] }), ['--config', path]);
   assert.equal(r.code, 1, r.output);

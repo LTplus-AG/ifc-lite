@@ -43,7 +43,7 @@ export {
 
 export { serializeZoneSets, parseZoneSetFile, type ParseZoneSetFileResult } from './persistence.js';
 
-export { zoneColorForIndex } from './colors.js';
+export { zoneColorForIndex, zoneColorToCss } from './colors.js';
 
 export {
   apportionElementVolume,

@@ -28,7 +28,7 @@ export interface MockWorld {
   documents: Record<string, MockDocument[]>;
 }
 
-export interface MockCall { url: URL; method: string; headers: Headers; body: string }
+interface MockCall { url: URL; method: string; headers: Headers; body: string }
 
 const API = 'https://openapi.buildagil.com';
 

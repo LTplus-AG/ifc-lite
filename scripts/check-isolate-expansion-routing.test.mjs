@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Tests for `check-isolate-expansion-routing.mjs`'s pure `classifyFile`,
- * exercised against synthetic fixture strings (never the repo's own source
+ * Tests for the isolate-expansion gate: its `walk`, over temp directories,
+ * and its pure classifier (`classifyFile` in
+ * `lib/presentation-channel-classify.mjs`), exercised against synthetic
+ * fixture strings (never the repo's own source
  * text -- `scripts/*.test.mjs` is explicitly out of
  * `check-source-text-assertions.mjs`'s scope for exactly this reason: this
  * file tests the GATE's classification logic on fabricated inputs, not an
@@ -30,23 +32,24 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { walk } from './check-isolate-expansion-routing.mjs';
 import {
   classifyFile,
   CALL_PATTERN,
   SET_ISOLATED_CALL_PATTERN,
-  ROUTING_MARKERS,
   ALIAS_DESTRUCTURE_PATTERN,
   PROPERTY_ALIAS_PATTERN,
-  REQUIRES_ROUTING_MARKER,
-  NO_MARKER_REQUIRED,
   MIN_ALLOWLIST_REASON_LENGTH,
   isSufficientAllowlistReason,
   stripCommentsAndStrings,
-  walk,
-  unroutedCallSites,
+} from './lib/presentation-channel-classify.mjs';
+import { ROUTING_MARKERS, unroutedCallSites } from './lib/presentation-channel-call-sites.mjs';
+import {
+  REQUIRES_ROUTING_MARKER,
+  NO_MARKER_REQUIRED,
   POLICED_ACTIONS,
   EXEMPT_ACTIONS,
-} from './check-isolate-expansion-routing.mjs';
+} from './lib/presentation-channel-allowlist.mjs';
 
 describe('check-isolate-expansion-routing: classifyFile', () => {
   it('a file with no isolateEntities( call is not a candidate at all', () => {
@@ -71,7 +74,7 @@ describe('check-isolate-expansion-routing: classifyFile', () => {
   });
 
   it('RED: a REQUIRES_ROUTING_MARKER file that lost its resolver call fails', () => {
-    // Take the first routed file from the gate's own allowlist and simulate
+    // Take the first routed file from REQUIRES_ROUTING_MARKER and simulate
     // the LensPanel.tsx regression tested by hand: the resolver call
     // replaced by a bare pass-through, `isolateEntities(` left intact.
     const relPath = [...REQUIRES_ROUTING_MARKER][0];
@@ -111,7 +114,7 @@ describe('check-isolate-expansion-routing: classifyFile', () => {
   });
 
   it('GREEN: the embed bridge routes via the optional-call form (state.isolateEntities(resolved))', () => {
-    const relPath = 'apps/viewer-embed/src/bridge/handler.ts';
+    const relPath = 'apps/viewer-embed/src/bridge/commands.ts';
     assert.equal(REQUIRES_ROUTING_MARKER.has(relPath), true, 'this fix depends on the embed bridge staying routed');
     const compliant = `
       const resolved = state.cameraCallbacks.resolveHighlightIds?.(payload.ids) ?? payload.ids;
@@ -799,7 +802,7 @@ describe('check-isolate-expansion-routing: the hide / show / colour channels are
 
   it('a listed file whose hide call routes is accepted', () => {
     const verdict = classifyFile(
-      'apps/viewer-embed/src/bridge/handler.ts',
+      'apps/viewer-embed/src/bridge/commands.ts',
       'state.hideEntities(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, payload.ids));',
     );
     assert.equal(verdict.ok, true);
@@ -807,7 +810,7 @@ describe('check-isolate-expansion-routing: the hide / show / colour channels are
 
   it('resolvePresentationColorMap counts as routing for the colour channel', () => {
     const verdict = classifyFile(
-      'apps/viewer-embed/src/bridge/handler.ts',
+      'apps/viewer-embed/src/bridge/commands.ts',
       'const updates = resolvePresentationColorMap(state.cameraCallbacks.resolveHighlightIds, entries);\n' +
       'state.updateMeshColors(updates, { override: true });',
     );

@@ -21,6 +21,7 @@ export async function prepareListTable(list: ListDefinition, pairs: readonly Mod
   });
   options.signal?.throwIfAborted();
   return { status: 'ok', model: buildExportModel({
+    incompleteMaterials: result.incompleteMaterials,
     title: list.name, columns: result.columns, rows: result.rows, grouping: list.grouping,
     numericCols: detectNumericColumns(result.columns, result.rows), columnWidths: [],
     generatedAt: (options.today ?? new Date()).toLocaleString(), modelUnits,

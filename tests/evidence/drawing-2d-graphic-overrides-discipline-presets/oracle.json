@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Change the Load-bearing Walls fill color in discipline-presets.ts so STRUCTURAL_PRESET no longer produces #BBDEFB and fails useDrawingExport.propertyOverride.test.tsx (#13375).",
+  "key": "packages/drawing-2d/src/graphic-overrides/discipline-presets.ts",
+  "mutation": "tests/evidence/drawing-2d-graphic-overrides-discipline-presets/break-load-bearing-fill.oracle.patch",
+  "test": "apps/viewer/src/hooks/useDrawingExport.propertyOverride.test.tsx"
+}

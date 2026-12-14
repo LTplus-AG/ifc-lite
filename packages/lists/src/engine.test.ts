@@ -1226,3 +1226,49 @@ describe('LIST_PRESETS', () => {
     }
   });
 });
+
+describe('material layer schedules', () => {
+  const definition: ListDefinition = {
+    id: 'layers', name: 'Layers', createdAt: 0, updatedAt: 0, groups: [],
+    entityTypes: [IfcTypeEnum.IfcWall], materialLayers: true,
+    columns: [
+      { id: 'guid', source: 'attribute', propertyName: 'GlobalId' },
+      { id: 'mat', source: 'material', propertyName: 'Material' },
+      { id: 'i', source: 'material', propertyName: 'LayerIndex' },
+      { id: 't', source: 'material', propertyName: 'LayerThickness' },
+      { id: 'area', source: 'quantity', psetName: 'Qto_WallBaseQuantities', propertyName: 'NetSideArea' },
+    ],
+    grouping: { columnId: 'mat', sumColumnIds: ['t', 'area'] },
+  };
+
+  it('preserves repeated materials, distinct sets, zero vs missing and the parent identity', () => {
+    const provider = createMockProvider();
+    provider.getMaterialLayerSets = id => id === 1 ? [
+      { layers: [{ materialName: 'A', thickness: 0 }, { materialName: 'A' }] },
+      { layers: [{ materialName: 'A', thickness: 0.2 }] },
+    ] : [];
+    const result = executeList(definition, provider, 'model');
+    expect(result.rows.map(r => [r.modelId, r.entityId, r.layer, ...r.values])).toEqual([
+      ['model', 1, { set: 1, index: 1 }, '0abc', 'A', 1, 0, null],
+      ['model', 1, { set: 1, index: 2 }, '0abc', 'A', 2, null, null],
+      ['model', 1, { set: 2, index: 1 }, '0abc', 'A', 1, 0.2, null],
+    ]);
+    expect(result.groups?.[0]).toMatchObject({ label: 'A', count: 3, sums: { t: 0.2 } });
+    expect(executeList({ ...definition, materialLayers: false }, provider).rows).toHaveLength(2);
+  });
+
+  it('reports an unreadable layer set even when no readable layer survives', () => {
+    const provider = createMockProvider();
+    provider.getMaterialLayerSets = () => [{ unresolved: true, layers: [] }];
+    expect(executeList(definition, provider)).toMatchObject({ incompleteMaterials: true, rows: [], totalCount: 0 });
+    provider.getMaterialLayerSets = () => [];
+    expect(executeList(definition, provider).incompleteMaterials).toBeUndefined();
+  });
+
+  it('refuses unsupported providers and excessive expansion instead of reporting a partial total', () => {
+    const provider = createMockProvider();
+    expect(() => executeList(definition, provider)).toThrow(/cannot read material layers/);
+    provider.getMaterialLayerSets = () => [{ layers: new Array(1_000_001) }];
+    expect(() => executeList(definition, provider)).toThrow(/too large/);
+  });
+});

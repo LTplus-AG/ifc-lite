@@ -327,6 +327,33 @@ describe('the native read path keeps its walk from before #7547', () => {
     const units = extractProjectUnits(source, entityIndex, undefined, read);
     expect(units.resolvedForUnitType('LINEARVELOCITYUNIT')).toEqual({ symbol: 'm', siScale: 1 });
   });
+
+  it('a unit type filter skips other units but still refuses a member that is not a unit', () => {
+    const lengths = new Set(['LENGTHUNIT']);
+    const time = nativeReader([PROJECT, METRE(2), SECOND(4), '#3=IFCUNITASSIGNMENT((#2,#4));']);
+    const units = extractProjectUnits(time.source, time.entityIndex, undefined, time.read, lengths);
+    expect(units.resolvedForUnitType('LENGTHUNIT')).toEqual({ symbol: 'm', siScale: 1 });
+    expect(units.resolvedForUnitType('TIMEUNIT')).toBeUndefined();
+    const bogus = nativeReader([PROJECT, METRE(2), "#4=IFCPROPERTYSINGLEVALUE('W','foo',$,$);", '#3=IFCUNITASSIGNMENT((#2,#4));']);
+    expect(() => extractProjectUnits(bogus.source, bogus.entityIndex, undefined, bogus.read, lengths)).toThrow(ProjectUnitReadError);
+  });
+});
+
+describe('context-dependent project units on the non-strict source path (#13363)', () => {
+  it('#13363 keeps a context-dependent project volume unit declared without an SI default', () => {
+    const { source, entityIndex } = indexed([
+      PROJECT,
+      METRE(2),
+      "#4=IFCCONTEXTDEPENDENTUNIT(#5,.VOLUMEUNIT.,'local volume');",
+      '#5=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);',
+      '#3=IFCUNITASSIGNMENT((#2,#4));',
+    ]);
+    const units = extractProjectUnits(source, entityIndex);
+    expect(units.declaredCount).toBe(2);
+    expect(units.unitForMeasure('IfcVolumeMeasure')).toBeNull();
+    expect(units.resolvedForUnitType('VOLUMEUNIT')).toBeUndefined();
+    expect(units.unitForMeasure('IfcLengthMeasure')).toEqual({ symbol: 'm', siScale: 1 });
+  });
 });
 
 describe('a flat derived unit resolves at any width, as before the bound (#7547)', () => {

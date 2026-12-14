@@ -44,7 +44,7 @@ interface IfcxNodeOutputLike {
 }
 
 /** Standard IFC5 schema package URIs, keyed by the attribute prefix they provide. */
-export const IFCX_SCHEMA_IMPORTS = {
+const IFCX_SCHEMA_IMPORTS = {
   /** Core IFC: bsi::ifc::class, bsi::ifc::presentation::*, bsi::ifc::material, bsi::ifc::spaceBoundary */
   IFC_CORE: 'https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx',
   /** IFC properties: bsi::ifc::prop::* */

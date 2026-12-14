@@ -88,6 +88,93 @@ fn index_instance_materials<'a>(
         .collect()
 }
 
+/// Collect sorted template prototype ids and their fallback mesh origins.
+fn collect_prototypes(
+    instances: &[InstanceRecord],
+    meshes_by_id: &HashMap<u32, Vec<(&MeshData, MaterialKey)>>,
+) -> (Vec<u32>, HashMap<u32, [f64; 3]>) {
+    let mut template_origin: HashMap<u32, [f64; 3]> = HashMap::new();
+    let mut proto_ids: Vec<u32> = Vec::new();
+    let mut seen: HashSet<u32> = HashSet::new();
+    for r in instances {
+        let tid = r.template_express_id;
+        if seen.insert(tid) {
+            proto_ids.push(tid);
+            if let Some((m, _)) = meshes_by_id.get(&tid).and_then(|v| v.first()) {
+                template_origin.insert(tid, m.origin);
+            }
+        }
+    }
+    proto_ids.sort_unstable();
+    (proto_ids, template_origin)
+}
+
+/// Build `(display-name, ifc-type)` metadata per id from model rows, project,
+/// and mesh/instance fallbacks so geometry-only elements still get typed prims.
+fn build_entity_info(
+    content: &[u8],
+    entities: &[EntityRow],
+    mesh_order: &[u32],
+    meshes_by_id: &HashMap<u32, Vec<(&MeshData, MaterialKey)>>,
+    instances: &[InstanceRecord],
+    project: Option<u32>,
+) -> HashMap<u32, (String, String)> {
+    let mut info: HashMap<u32, (String, String)> = HashMap::new();
+    for e in entities {
+        info.insert(e.express_id, (e.name.clone().unwrap_or_default(), e.ifc_type.clone()));
+    }
+    if let Some(pid) = project {
+        info.entry(pid)
+            .or_insert_with(|| (project_name(content, pid), "IfcProject".to_string()));
+    }
+    for id in mesh_order {
+        if !info.contains_key(id) {
+            if let Some((m, _)) = meshes_by_id.get(id).and_then(|v| v.first()) {
+                info.insert(*id, (m.name.clone().unwrap_or_default(), m.ifc_type.clone()));
+            }
+        }
+    }
+    for r in instances {
+        info.entry(r.express_id)
+            .or_insert_with(|| (r.name.clone().unwrap_or_default(), r.ifc_type.clone()));
+    }
+    info
+}
+
+/// Emit geometry-bearing ids the spatial tree walk did not reach under `/World/Unassigned`
+/// (or directly under `/World` when the model has no project root).
+fn emit_leftovers(
+    out: &mut String,
+    ctx: &Ctx<'_>,
+    project: Option<u32>,
+    all_ids: &[u32],
+    emitted: &mut HashSet<u32>,
+    world_names: &mut Namer,
+) {
+    let leftover: Vec<u32> = all_ids.iter().copied().filter(|id| !emitted.contains(id)).collect();
+    if leftover.is_empty() {
+        return;
+    }
+    if project.is_some() {
+        // Park them under a synthetic sibling so the project tree stays clean.
+        world_names.reserve("Unassigned");
+        out.push_str("\n    def Xform \"Unassigned\"\n    {\n");
+        // A leftover id may itself have spatial children; `emit_prim` recurses, so
+        // that subtree lands under Unassigned. Later `leftover` iterations for those
+        // same ids no-op via the `emitted` guard — no drop, no double-emit.
+        let mut un_names = Namer::new();
+        for id in &leftover {
+            emit_prim(out, ctx, *id, 2, 0, emitted, &mut un_names);
+        }
+        out.push_str("    }\n");
+    } else {
+        // No project at all → emit meshed elements directly under /World.
+        for id in &leftover {
+            emit_prim(out, ctx, *id, 1, 0, emitted, world_names);
+        }
+    }
+}
+
 /// Export the model in `content` (raw IFC/STEP bytes) as a `.usda` (ASCII USD) string.
 ///
 /// Fail-closed like the GLB exporters: a model with no emittable mesh and no
@@ -132,21 +219,7 @@ pub fn export_usd(content: &[u8], opts: &UsdOptions) -> Result<String, ExportErr
 
     // One prototype per referenced template (sorted); its origin composes each occurrence's
     // local→world transform. Same mesh backs the prototype geometry AND its origin.
-    let mut template_origin: HashMap<u32, [f64; 3]> = HashMap::new();
-    let mut proto_ids: Vec<u32> = Vec::new();
-    {
-        let mut seen: HashSet<u32> = HashSet::new();
-        for r in instances {
-            let tid = r.template_express_id;
-            if seen.insert(tid) {
-                proto_ids.push(tid);
-                if let Some((m, _)) = meshes_by_id.get(&tid).and_then(|v| v.first()) {
-                    template_origin.insert(tid, m.origin);
-                }
-            }
-        }
-    }
-    proto_ids.sort_unstable();
+    let (proto_ids, template_origin) = collect_prototypes(instances, &meshes_by_id);
 
     // Ordered union of every geometry-bearing id (full meshes + instances) for the info
     // fallback and the leftover/Unassigned join — nothing with geometry is dropped.
@@ -170,26 +243,8 @@ pub fn export_usd(content: &[u8], opts: &UsdOptions) -> Result<String, ExportErr
     // (display-name, ifc-type) per id: rows first, then the IfcProject (not an IfcProduct →
     // not in the model), then meshed/instanced ids lacking a row (fall back to the mesh's or
     // instance record's own metadata so a geometry-only element still gets a typed prim).
-    let mut info: HashMap<u32, (String, String)> = HashMap::new();
-    for e in &model.entities {
-        info.insert(e.express_id, (e.name.clone().unwrap_or_default(), e.ifc_type.clone()));
-    }
     let (children, project) = spatial_children(content);
-    if let Some(pid) = project {
-        info.entry(pid)
-            .or_insert_with(|| (project_name(content, pid), "IfcProject".to_string()));
-    }
-    for id in &mesh_order {
-        if !info.contains_key(id) {
-            if let Some((m, _)) = meshes_by_id.get(id).and_then(|v| v.first()) {
-                info.insert(*id, (m.name.clone().unwrap_or_default(), m.ifc_type.clone()));
-            }
-        }
-    }
-    for r in instances {
-        info.entry(r.express_id)
-            .or_insert_with(|| (r.name.clone().unwrap_or_default(), r.ifc_type.clone()));
-    }
+    let info = build_entity_info(content, &model.entities, &mesh_order, &meshes_by_id, instances, project);
 
     let ctx = Ctx {
         children: &children,
@@ -248,28 +303,7 @@ pub fn export_usd(content: &[u8], opts: &UsdOptions) -> Result<String, ExportErr
 
     // Leftover geometry-bearing ids the spatial walk never reached (type-product meshes,
     // instances/elements outside the spatial tree). NEVER silently dropped.
-    let leftover: Vec<u32> =
-        all_ids.iter().copied().filter(|id| !emitted.contains(id)).collect();
-    if !leftover.is_empty() {
-        if project.is_some() {
-            // Park them under a synthetic sibling so the project tree stays clean.
-            world_names.reserve("Unassigned");
-            out.push_str("\n    def Xform \"Unassigned\"\n    {\n");
-            // A leftover id may itself have spatial children; `emit_prim` recurses, so
-            // that subtree lands under Unassigned. Later `leftover` iterations for those
-            // same ids no-op via the `emitted` guard — no drop, no double-emit.
-            let mut un_names = Namer::new();
-            for id in &leftover {
-                emit_prim(&mut out, &ctx, *id, 2, 0, &mut emitted, &mut un_names);
-            }
-            out.push_str("    }\n");
-        } else {
-            // No project at all → emit meshed elements directly under /World.
-            for id in &leftover {
-                emit_prim(&mut out, &ctx, *id, 1, 0, &mut emitted, &mut world_names);
-            }
-        }
-    }
+    emit_leftovers(&mut out, &ctx, project, &all_ids, &mut emitted, &mut world_names);
 
     out.push_str("}\n");
     Ok(out)

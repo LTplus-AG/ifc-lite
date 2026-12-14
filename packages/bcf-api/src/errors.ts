@@ -48,5 +48,3 @@ export class BcfAuthenticationError extends FoundationAuthenticationError {
     return value instanceof FoundationAuthenticationError && value.name === 'BcfAuthenticationError';
   }
 }
-
-export { extractErrorDetail } from '@ifc-lite/opencde-foundation';

@@ -66,10 +66,6 @@ export function registerSchemaMigration(migration: SchemaMigration): void {
   }
 }
 
-export function listSchemaMigrations(): readonly SchemaMigration[] {
-  return REGISTRY;
-}
-
 /**
  * Run a single migration in a transaction tagged with our migration
  * origin. Returns true when applied, false if the doc isn't at `from`
@@ -87,4 +83,4 @@ export function migrateSchema(doc: Y.Doc, from: SchemaVersion, to: SchemaVersion
 }
 
 /** Origin tag used by migration transactions so observers can filter them. */
-export const MIGRATION_ORIGIN = Symbol.for('@ifc-lite/collab/schema-migration');
+const MIGRATION_ORIGIN = Symbol.for('@ifc-lite/collab/schema-migration');

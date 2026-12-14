@@ -4,7 +4,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { addedLineRanges } from './build-review-input.mjs';
+import { addedLineRanges } from './lib/patch-lines.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 
 export function patchForRange(base, head, path, { exec = execFileSync } = {}) {

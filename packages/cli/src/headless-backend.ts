@@ -7,8 +7,6 @@ import type { BimBackend, BimEventType, EntityRef, SpacesBackendMethods, StoreBa
 import { resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { HeadlessBackend as SharedHeadlessBackend, createQueryAdapter } from '@ifc-lite/sdk/headless';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { expandTypes, isQueryableObjectType } from '@ifc-lite/parser';
-import { normalizeBooleanValue } from '@ifc-lite/query';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { TableAccess } from '@ifc-lite/flow-nodes';
 import { addDoorToStore, addWindowToStore, resolveSpatialAnchor, generateSpaces, listStoreys, removeProductRecorded,
@@ -19,11 +17,9 @@ import { createStructuralAdapter } from './headless-backend-structural.js';
 import { createScheduleAdapter } from './headless-backend-schedule.js';
 import { exportHbjson, exportDfjson } from './energy-export.js';
 
-export { expandTypes, normalizeBooleanValue };
-export const isProductType = isQueryableObjectType;
 const MODEL_ID = 'default';
 
-export function normalizePropertyValue(value: unknown): string | number | boolean | null {
+function normalizePropertyValue(value: unknown): string | number | boolean | null {
   if (value == null) return null;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return value;

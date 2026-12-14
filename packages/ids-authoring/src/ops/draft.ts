@@ -246,10 +246,14 @@ export function facetFromDraft(draft: FacetDraft): IDSFacet {
     case 'material':
       return { type: 'material', ...optional('value', draft.value, 'material.value'), ...uriOf(draft.uri) };
     case 'partOf': {
-      if (!draft.entity) return { type: 'partOf', relation: draft.relation };
+      // Without a relation the facet holds the containment default and `anyRelation`, as the parser reads it.
+      const relation = draft.relation
+        ? { relation: draft.relation }
+        : { relation: 'IfcRelContainedInSpatialStructure' as const, anyRelation: true };
+      if (!draft.entity) return { type: 'partOf', ...relation };
       return {
         type: 'partOf',
-        relation: draft.relation,
+        ...relation,
         entity: {
           type: 'entity',
           name: required(draft.entity.name, 'partOf.entity.name'),

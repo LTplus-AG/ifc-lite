@@ -238,7 +238,7 @@ The class toggles (spaces, spatial zones, openings, virtual elements, site and t
 - A reopen that adopts a snapshot draws before its meshes decode, so the snapshot also stores the type index's buckets (`typeIndex` in its host data). Adoption installs them (`snapshot-type-index.ts`), waits until the viewport has committed the ids they hide under the toggles at reopen, and only then adopts and paints. The stored index stops answering when the meshes are published or the load ends. A snapshot without one is not adopted; the hit streams.
 - The camera fit leaves type-hidden meshes out of framing, evaluated at each fit, so a class shown during streaming frames again. Clipping and section ranges (`full`) cover every mesh, shown or not.
 
-`useGeometryStreaming.meshlessModel.test.tsx` pins that a toggle creates no GPU buffer, appends no mesh and clears no batch, before and after `Scene.releaseGeometryData()`. `tests/e2e/gpu-type-visibility.e2e.spec.ts` checks on a real adapter that the type-hidden frame equals the frame of the visible pieces alone (shadows on, one model and two federated), that a toggle keeps every batch and vertex buffer object, that picks never return a type-hidden entity, and that after the test-only release, spaces and openings hidden from the start appear and hide again.
+`tests/e2e/gpu-type-visibility.e2e.spec.ts` checks on a real adapter that the type-hidden frame equals the frame of the visible pieces alone (shadows on, one model and two federated), that a toggle keeps every batch and vertex buffer object, that picks never return a type-hidden entity, and that after the test-only release, spaces and openings hidden from the start appear and hide again.
 
 What this does not change:
 

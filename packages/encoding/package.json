@@ -20,7 +20,6 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@ifc-lite/timing-ladder": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

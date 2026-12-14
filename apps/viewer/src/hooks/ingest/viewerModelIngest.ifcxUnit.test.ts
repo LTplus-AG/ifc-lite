@@ -10,6 +10,7 @@
 
 import { describe, it, afterEach, mock } from 'node:test';
 import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { iterateEffectiveEntities } from '@ifc-lite/data';
@@ -27,6 +28,21 @@ async function helloWallStore() {
 
 describe('the viewer IFCX store reads hello-wall.ifcx like hello-wall.ifc', () => {
   afterEach(() => mock.restoreAll());
+
+  it('#13347 loads a real IFCX payload outside Vite', () => {
+    // Run without the viewer test loader, which supplies import.meta.env.
+    execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      import { parseIfcx } from '@ifc-lite/parser';
+      import { ifcxViewerPayload } from './viewerModelIngest.ts';
+      const buffer = Uint8Array.from(readFileSync(process.argv[1])).buffer;
+      const payload = ifcxViewerPayload(await parseIfcx(buffer), buffer);
+      assert.equal(payload.schemaVersion, 'IFC5');
+      assert.ok(payload.geometryResult.meshes.length > 0);
+      assert.ok(!('productPaths' in payload.dataStore));
+    `, SAMPLE], { cwd: new URL('.', import.meta.url) });
+  });
 
   it('answers the unit from source + entityIndex without the "No IFCPROJECT" warning', async () => {
     const warn = mock.method(console, 'warn', () => undefined);

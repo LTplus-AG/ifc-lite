@@ -116,7 +116,7 @@ export const LV03_EXTENT: ProjectedExtent = { minE: 480_000, maxE: 840_000, minN
  * of a zone up to about one degree past its edge. Northings: 0-9 400 000 in the
  * north (84°N), 1 000 000-10 000 000 in the south (80°S).
  */
-export function utmExtent(zone: UtmZone): ProjectedExtent {
+function utmExtent(zone: UtmZone): ProjectedExtent {
   const offset = zone.zonePrefixed ? zone.zone * 1_000_000 : 0;
   return {
     minE: 100_000 + offset,

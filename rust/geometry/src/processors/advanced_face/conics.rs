@@ -7,7 +7,7 @@
 
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 use super::curves::{resolve_present, Refused};
 use crate::placement::Axis2Placement;
@@ -47,13 +47,12 @@ pub(super) fn sample_circle_edge_curve(
 ) -> Result<Vec<Point3<f64>>, Refused> {
     use std::f64::consts::TAU;
 
-    // IfcCircle: 0=Position(IfcAxis2Placement3D|2D), 1=Radius
-    let radius = match curve.get(1).and_then(|v| v.as_float()) {
+    let radius = match curve.real_at(slot::IfcCircle::RADIUS) {
         Some(r) if r > 0.0 => r,
         _ => return Ok(vec![*start]),
     };
 
-    let Some(placement) = resolve_present(curve.get(0), decoder)? else {
+    let Some(placement) = resolve_present(curve.attr(slot::IfcCircle::POSITION), decoder)? else {
         return Ok(vec![*start]);
     };
 
@@ -118,17 +117,16 @@ pub(super) fn sample_ellipse_edge_curve(
 ) -> Result<Vec<Point3<f64>>, Refused> {
     use std::f64::consts::TAU;
 
-    // IfcEllipse: 0=Position(IfcAxis2Placement3D|2D), 1=SemiAxis1, 2=SemiAxis2
-    let r1 = match curve.get(1).and_then(|v| v.as_float()) {
+    let r1 = match curve.real_at(slot::IfcEllipse::SEMI_AXIS1) {
         Some(r) if r > 0.0 => r,
         _ => return Ok(vec![*start]),
     };
-    let r2 = match curve.get(2).and_then(|v| v.as_float()) {
+    let r2 = match curve.real_at(slot::IfcEllipse::SEMI_AXIS2) {
         Some(r) if r > 0.0 => r,
         _ => return Ok(vec![*start]),
     };
 
-    let Some(placement) = resolve_present(curve.get(0), decoder)? else {
+    let Some(placement) = resolve_present(curve.attr(slot::IfcEllipse::POSITION), decoder)? else {
         return Ok(vec![*start]);
     };
 

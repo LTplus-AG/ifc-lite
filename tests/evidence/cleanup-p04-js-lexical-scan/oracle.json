@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "findMatchingParen must return the index just past the matching paren, or every vitest call's argument list is cut one character short.",
+  "key": "scripts/lib/js-lexical-scan.mjs",
+  "mutation": "tests/evidence/cleanup-p04-js-lexical-scan/find-matching-paren.oracle.patch",
+  "test": "scripts/lib/vitest-timeout-audit.test.mjs"
+}

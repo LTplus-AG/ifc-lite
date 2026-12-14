@@ -55,7 +55,7 @@ import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity } from '@ifc-lite
  * listed here by hand and are now covered by that walk, which also catches
  * the subtraction classes the list had never heard of.
  */
-export const NON_CLASHABLE_TAGS: ReadonlySet<string> = new Set([
+const NON_CLASHABLE_TAGS: ReadonlySet<string> = new Set([
   'IfcVirtualElement',
   'IfcGrid',
   'IfcGridAxis',
@@ -85,7 +85,7 @@ const spatialContainerByTag = new Map<string, boolean>();
  * `IfcProduct` there. This subsumes the IfcSpace / IfcSpatialZone entries
  * that #1464 listed by hand.
  */
-export function isSpatialContainerTag(tag: string): boolean {
+function isSpatialContainerTag(tag: string): boolean {
   const cached = spatialContainerByTag.get(tag);
   if (cached !== undefined) return cached;
   const chain = getInheritanceChainAcrossSchemas(tag);
@@ -116,7 +116,7 @@ const voidFeatureByTag = new Map<string, boolean>();
  * `IfcSurfaceFeature` are physical material that occupies space, so a clash
  * against them is a real coordination problem and must keep being reported.
  */
-export function isVoidFeatureTag(tag: string): boolean {
+function isVoidFeatureTag(tag: string): boolean {
   const cached = voidFeatureByTag.get(tag);
   if (cached !== undefined) return cached;
   const isVoid = getInheritanceChainAcrossSchemas(tag).includes('IfcFeatureElementSubtraction');

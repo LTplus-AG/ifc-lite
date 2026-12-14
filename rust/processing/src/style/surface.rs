@@ -7,7 +7,14 @@
 //! surface-style rendering semantics — the coordinate/colour analogue of the
 //! single default-colour table (#913).
 
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+
+const _: () = assert!(
+    slot::IfcSurfaceStyleShading::SURFACE_COLOUR.index()
+        == slot::IfcSurfaceStyleRendering::SURFACE_COLOUR.index()
+        && slot::IfcSurfaceStyleShading::TRANSPARENCY.index()
+            == slot::IfcSurfaceStyleRendering::TRANSPARENCY.index()
+);
 
 /// Read an `IfcColourRgb` as linear `[r, g, b, 1.0]` (alpha is filled by the
 /// caller from the rendering's transparency). Missing components default to 0.8
@@ -18,9 +25,9 @@ pub(super) fn read_colour_rgb(color_id: u32, decoder: &mut EntityDecoder) -> Opt
         return None;
     }
     // IfcColourRgb: Name(0), Red(1), Green(2), Blue(3) — same in IFC2x3 and IFC4.
-    let r = color.get_float(1).unwrap_or(0.8) as f32;
-    let g = color.get_float(2).unwrap_or(0.8) as f32;
-    let b = color.get_float(3).unwrap_or(0.8) as f32;
+    let r = color.get_float(slot::IfcColourRgb::RED.index()).unwrap_or(0.8) as f32;
+    let g = color.get_float(slot::IfcColourRgb::GREEN.index()).unwrap_or(0.8) as f32;
+    let b = color.get_float(slot::IfcColourRgb::BLUE.index()).unwrap_or(0.8) as f32;
     Some([r, g, b, 1.0])
 }
 
@@ -50,10 +57,10 @@ fn rendering_colours(
             // Attr 0: SurfaceColour, Attr 1: Transparency (0=opaque, 1=transparent),
             // Attr 2: DiffuseColour — SELECT(IfcColourRgb, IfcNormalisedRatioMeasure),
             // only present on IfcSurfaceStyleRendering.
-            let color_ref = rendering.get_ref(0)?;
+            let color_ref = rendering.get_ref(slot::IfcSurfaceStyleShading::SURFACE_COLOUR.index())?;
             let [sr, sg, sb, _] = read_colour_rgb(color_ref, decoder)?;
 
-            let transparency = rendering.get_float(1).unwrap_or(0.0);
+            let transparency = rendering.get_float(slot::IfcSurfaceStyleShading::TRANSPARENCY.index()).unwrap_or(0.0);
             let alpha = (1.0 - transparency as f32).clamp(0.0, 1.0);
             let surface_rgba = [sr, sg, sb, alpha];
 
@@ -61,7 +68,7 @@ fn rendering_colours(
             let mut shading: Option<[f32; 4]> = None;
 
             if rendering.ifc_type == IfcType::IfcSurfaceStyleRendering {
-                if let Some(diffuse_id) = rendering.get_ref(2) {
+                if let Some(diffuse_id) = rendering.get_ref(slot::IfcSurfaceStyleRendering::DIFFUSE_COLOUR.index()) {
                     if let Some([dr, dg, db, _]) = read_colour_rgb(diffuse_id, decoder) {
                         let diffuse_rgba = [dr, dg, db, alpha];
                         // Surface the diffuse override only when it actually
@@ -70,7 +77,7 @@ fn rendering_colours(
                             shading = Some(diffuse_rgba);
                         }
                     }
-                } else if let Some(factor) = rendering.get_float(2) {
+                } else if let Some(factor) = rendering.get_float(slot::IfcSurfaceStyleRendering::DIFFUSE_COLOUR.index()) {
                     let f = (factor as f32).clamp(0.0, 1.0);
                     apparent = [sr * f, sg * f, sb * f, alpha];
                 }
@@ -98,7 +105,7 @@ pub fn extract_surface_style_colors(
         return None;
     }
     // IfcSurfaceStyle: Name(0), Side(1), Styles(2: list of surface-style elements).
-    for element_id in style.get_refs(2)? {
+    for element_id in style.get_refs(slot::IfcSurfaceStyle::STYLES.index())? {
         if let Some(pair) = rendering_colours(element_id, decoder) {
             return Some(pair);
         }
@@ -230,7 +237,7 @@ pub(super) fn read_colour_or_factor(
 /// conversion below — `exponent.max(0.0)` alone does not reliably reject it
 /// (review of #5582).
 fn read_specular_highlight(rendering: &DecodedEntity) -> Option<(bool, f32)> {
-    let attr = rendering.get(7)?;
+    let attr = rendering.get(slot::IfcSurfaceStyleRendering::SPECULAR_HIGHLIGHT.index())?;
     let (is_roughness, value) = if let Some((name, value_attr)) = attr.as_typed() {
         (name.eq_ignore_ascii_case("IFCSPECULARROUGHNESS"), value_attr.as_float()? as f32)
     } else {
@@ -262,8 +269,8 @@ fn rendering_specular_material(
         return None;
     }
 
-    let method = rendering.get(8).and_then(AttributeValue::as_enum);
-    let specular_colour = read_colour_or_factor(rendering, 6, decoder);
+    let method = rendering.get(slot::IfcSurfaceStyleRendering::REFLECTANCE_METHOD.index()).and_then(AttributeValue::as_enum);
+    let specular_colour = read_colour_or_factor(rendering, slot::IfcSurfaceStyleRendering::SPECULAR_COLOUR.index(), decoder);
     let highlight = read_specular_highlight(rendering);
 
     if method == Some("PHYSICAL") {
@@ -329,7 +336,7 @@ pub fn extract_surface_style_specular(
     if style.ifc_type != IfcType::IfcSurfaceStyle {
         return None;
     }
-    for element_id in style.get_refs(2)? {
+    for element_id in style.get_refs(slot::IfcSurfaceStyle::STYLES.index())? {
         let Ok(rendering) = decoder.decode_by_id(element_id) else {
             continue;
         };

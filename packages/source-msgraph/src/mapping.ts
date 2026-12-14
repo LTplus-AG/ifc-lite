@@ -25,7 +25,7 @@ import type { GraphDecoder, GraphDriveItem, GraphDriveItemVersion } from './msgr
  * root (not inside any folder) has no `SourceContainer` to be addressed
  * through and is not currently listed by this provider.
  */
-export const ROOT_CONTAINER_ID = 'root';
+const ROOT_CONTAINER_ID = 'root';
 
 /** The `/children` (or `/search`) endpoint path for a given container id. */
 export function childrenEndpoint(containerId: string | undefined): string {
@@ -35,10 +35,6 @@ export function childrenEndpoint(containerId: string | undefined): string {
 
 export function enc(segment: string): string {
   return encodeURIComponent(segment);
-}
-
-export function orUndefined<T>(value: T | null | undefined): T | undefined {
-  return value ?? undefined;
 }
 
 /**
@@ -130,7 +126,7 @@ export function toSourceRevision(version: GraphDriveItemVersion): SourceRevision
  * `convertListLenient`: one malformed row in a large drive listing
  * shouldn't cost the user every other row that decoded fine.
  */
-export function convertListLenient<T>(ctx: PluginContext, items: readonly unknown[], decode: GraphDecoder<T>, typeName: string): T[] {
+function convertListLenient<T>(ctx: PluginContext, items: readonly unknown[], decode: GraphDecoder<T>, typeName: string): T[] {
   const results: T[] = [];
   for (const item of items) {
     try {

@@ -36,7 +36,7 @@
  * rather than being quietly absorbed.
  */
 
-import { newFileLines } from '../build-review-input.mjs';
+import { newFileLines } from './patch-lines.mjs';
 import { applicabilityRow } from '../run-reviewer.mjs';
 
 /** Every added line of a patch, with its new-file line number. */

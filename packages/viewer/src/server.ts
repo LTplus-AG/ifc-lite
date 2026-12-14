@@ -10,7 +10,7 @@
  * and stdin interaction.
  */
 
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, relative, resolve } from 'node:path';
@@ -18,14 +18,9 @@ import { fileURLToPath } from 'node:url';
 import { getViewerHtml } from './viewer-html.js';
 import { checkRequest, PAGE_FRAME_ANCESTORS } from './request-guard.js';
 import { VIEWER_HOST, viewerUrl } from './url.js';
+import { handleApiRoute, type CreateHandler } from './server-api.js';
 
-/** Valid command actions that the viewer understands */
-export const VALID_ACTIONS = new Set([
-  'colorize', 'isolate', 'xray', 'flyto', 'highlight',
-  'colorizeEntities', 'isolateEntities', 'hideEntities', 'showEntities', 'resetColorEntities',
-  'section', 'clearSection', 'colorByStorey', 'addGeometry',
-  'showall', 'reset', 'picked', 'selectEntities', 'setView', 'removeCreated', 'camera',
-]);
+export { VALID_ACTIONS, type CreateHandler, type CreateResult } from './server-api.js';
 
 /** MIME types for served files */
 const MIME: Record<string, string> = {
@@ -35,21 +30,6 @@ const MIME: Record<string, string> = {
   '.ifc': 'application/octet-stream',
   '.json': 'application/json; charset=utf-8',
 };
-
-/** Result from the create handler */
-export interface CreateResult {
-  content: string;
-  entities: unknown[];
-  stats: { fileSize: number };
-}
-
-/** Handler for /api/create — injected by the CLI to avoid circular deps */
-export type CreateHandler = (elements: Array<{
-  type: string;
-  params?: Record<string, unknown>;
-  storey?: string;
-  project?: string;
-}>) => Promise<CreateResult>;
 
 export interface ViewerServerOptions {
   /** Path to IFC file to serve (null for empty mode) */
@@ -117,16 +97,6 @@ async function resolveWasmDir(): Promise<string> {
     // reported there.
     return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm');
   }
-}
-
-/** Read full request body as string */
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString()));
-    req.on('error', reject);
-  });
 }
 
 export async function startViewerServer(opts: ViewerServerOptions): Promise<ViewerServer> {
@@ -257,103 +227,13 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
       return;
     }
 
-    // Command API
-    if (path === '/api/command' && req.method === 'POST') {
-      try {
-        const body = await readBody(req);
-        const command = JSON.parse(body);
-        if (!command.action || !VALID_ACTIONS.has(command.action)) {
-          res.writeHead(400, { 'Content-Type': MIME['.json'] });
-          res.end(JSON.stringify({
-            ok: false,
-            error: `Unknown action: ${command.action ?? '(none)'}`,
-            validActions: [...VALID_ACTIONS],
-          }));
-          return;
-        }
-        broadcast(command);
-        res.writeHead(200, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({ ok: true, action: command.action, clients: sseClients.size }));
-      } catch (e: unknown) {
-        res.writeHead(400, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({ ok: false, error: (e as Error).message }));
-      }
-      return;
-    }
-
-    // Create element API
-    if (path === '/api/create' && req.method === 'POST') {
-      if (!createHandler) {
-        res.writeHead(501, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({ ok: false, error: 'Create handler not configured' }));
-        return;
-      }
-      try {
-        const body = await readBody(req);
-        const parsed = JSON.parse(body);
-        const elements = Array.isArray(parsed) ? parsed : [parsed];
-
-        if (elements.length === 0 || !elements[0].type) {
-          res.writeHead(400, { 'Content-Type': MIME['.json'] });
-          res.end(JSON.stringify({ ok: false, error: 'Missing "type" field' }));
-          return;
-        }
-
-        const result = await createHandler(elements);
-
-        broadcast({ action: 'addGeometry', ifcContent: result.content });
-        createdSegments.push(result.content);
-
-        res.writeHead(200, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({
-          ok: true,
-          count: elements.length,
-          entities: result.entities,
-          ifcSize: result.stats.fileSize,
-        }));
-      } catch (e: unknown) {
-        res.writeHead(400, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({ ok: false, error: (e as Error).message }));
-      }
-      return;
-    }
-
-    // Clear created geometry
-    if (path === '/api/clear-created' && req.method === 'POST') {
-      const count = createdSegments.length;
-      createdSegments.length = 0;
-      broadcast({ action: 'removeCreated' });
-      res.writeHead(200, { 'Content-Type': MIME['.json'] });
-      res.end(JSON.stringify({ ok: true, cleared: count }));
-      return;
-    }
-
-    // Export created geometry
-    if (path === '/api/export' && req.method === 'GET') {
-      if (createdSegments.length === 0) {
-        res.writeHead(200, { 'Content-Type': MIME['.json'] });
-        res.end(JSON.stringify({ ok: false, error: 'No geometry has been created yet' }));
-        return;
-      }
-      const combined = createdSegments.join('\n');
-      res.writeHead(200, {
-        'Content-Type': MIME['.ifc'],
-        'Content-Disposition': `attachment; filename="created-${fileName}"`,
-        'Content-Length': Buffer.byteLength(combined).toString(),
-      });
-      res.end(combined);
-      return;
-    }
-
-    // Status
-    if (path === '/api/status' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': MIME['.json'] });
-      res.end(JSON.stringify({
-        ok: true,
-        model: fileName,
-        clients: sseClients.size,
-        createdSegments: createdSegments.length,
-      }));
+    if (await handleApiRoute(req, res, path, {
+      fileName,
+      createHandler,
+      sseClients,
+      createdSegments,
+      broadcast,
+    })) {
       return;
     }
 

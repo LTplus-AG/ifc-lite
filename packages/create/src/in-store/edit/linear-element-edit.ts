@@ -265,7 +265,7 @@ export function readLinearBodyMeasures(
   };
 }
 
-export interface LinearSplitGeometry {
+interface LinearSplitGeometry {
   /** Length the source's extrusion shrinks to (= split distance from start). */
   leftDepth: number;
   /** Cut point in storey-local space. */
@@ -353,27 +353,3 @@ export function projectOntoLinearAxis(
   const t = (ux * dx + uy * dy + uz * dz) / denom;
   return Math.max(0, Math.min(chain.depth, t));
 }
-
-/**
- * Shrink the source linear element's extrusion to `newDepth`. Used
- * by the split action's "left half" branch — the source's
- * placement, axis, profile, and Pset relationships all stay; only
- * the IfcExtrudedAreaSolid.Depth changes.
- *
- * Coerce-only: this is the equivalent of `setPositionalAttribute`
- * for a known slot; we expose it via the helper module for
- * symmetry with the other split helpers.
- */
-export function shrinkLinearElementDepth(
-  editor: StoreEditor,
-  chain: LinearElementEditChain,
-  newDepth: number,
-): void {
-  // `newDepth` is metres like the chain; the slot is native units.
-  editor.setPositionalAttribute(chain.extrudedSolidId, 3, newDepth / chain.lengthUnitScale);
-}
-
-// Re-export the asCoordinateTriple helper so callers that import
-// linear-element-edit don't have to reach into placement-core too.
-// Keeps the import surface tight for the slice action.
-export { asCoordinateTriple };

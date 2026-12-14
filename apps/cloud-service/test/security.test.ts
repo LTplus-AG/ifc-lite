@@ -19,7 +19,7 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
   const app = createCloudHandler({ ...config, ...extra, fetch: async (input, init) => {
     if (!String(input).endsWith('/oauth2/token')) { counts.identity++; return Response.json({ account_id: 'fixture-user' }); }
     counts.token++; signals.push(init?.signal ?? undefined); for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
-    await new Promise<void>((resolve, reject) => { const held = gate; void held.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
+    await new Promise<void>((resolve, reject) => { void gate.then(resolve); init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }); });
     return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
   } });
   const handle = (path: string, init?: RequestInit) => app.handle(new Request(`${origin}/api/cloud/dropbox/${path}`, init));
@@ -165,8 +165,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     try {
       expect(redirect(await (await h.pendingSignIn()).callback()).connected).toBe('1');
       const refused = await h.beforeExchange(2, (await h.pendingSignIn()).callback());
-      expect(refused).toMatchObject({ connected: null, error: 'access_denied', session: false });
-      expect(typeof refused === 'string' ? '' : refused.cookie).toContain('=oauth.');
+      expect(refused).toMatchObject({ connected: null, error: 'access_denied', session: false, cookie: expect.stringContaining('=oauth.') });
       expect(h.counts.token).toBe(1);
     } finally { await h.app.close(); }
   });
@@ -177,8 +176,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       h.hold(); const [held, refused] = [await h.pendingSignIn(), await h.pendingSignIn()];
       const heldCallback = held.callback(); await h.exchanges(2);
       const outcome = await h.beforeExchange(3, refused.callback());
-      expect(outcome).toMatchObject({ connected: null, error: 'access_denied', session: false });
-      expect(typeof outcome === 'string' ? '' : outcome.cookie).toContain('=oauth.');
+      expect(outcome).toMatchObject({ connected: null, error: 'access_denied', session: false, cookie: expect.stringContaining('=oauth.') });
       h.release(); expect(redirect(await heldCallback).connected).toBe('1');
     } finally { h.release(); await h.app.close(); }
   });

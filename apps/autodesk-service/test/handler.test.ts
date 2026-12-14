@@ -100,8 +100,7 @@ describe('Autodesk session gateway', () => {
     const signedIn = redirect(await h.handler((await h.pendingSignIn()).callback())); expect(signedIn.connected).toBe('1');
     const waiting = await h.pendingSignIn();
     const refused = await h.beforeExchange(2, waiting.callback());
-    expect(refused).toMatchObject({ connected: null, error: 'session-capacity', session: false });
-    expect(typeof refused === 'string' ? '' : refused.cookie).toContain('=oauth.');
+    expect(refused).toMatchObject({ connected: null, error: 'session-capacity', session: false, cookie: expect.stringContaining('=oauth.') });
     expect(h.counts.token).toBe(1);
   });
   it('counts exchanges in flight and stored sessions together against maxSessions (#13665)', async () => {
@@ -110,8 +109,7 @@ describe('Autodesk session gateway', () => {
     h.hold(); const [held, refused] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const heldCallback = h.handler(held.callback()); await h.exchanges(2);
     const outcome = await h.beforeExchange(3, refused.callback());
-    expect(outcome).toMatchObject({ connected: null, error: 'session-capacity', session: false });
-    expect(typeof outcome === 'string' ? '' : outcome.cookie).toContain('=oauth.');
+    expect(outcome).toMatchObject({ connected: null, error: 'session-capacity', session: false, cookie: expect.stringContaining('=oauth.') });
     h.release(); expect(redirect(await heldCallback).connected).toBe('1');
   });
   it('lets an anonymous viewer start sign-in again after cancelling, with the same CSRF token (#13665)', async () => {

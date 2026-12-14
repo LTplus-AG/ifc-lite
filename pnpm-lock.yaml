@@ -2169,6 +2169,10 @@ importers:
         version: 6.0.3
 
   packages/lca:
+    dependencies:
+      '@ifc-lite/ai':
+        specifier: workspace:^
+        version: link:../ai
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

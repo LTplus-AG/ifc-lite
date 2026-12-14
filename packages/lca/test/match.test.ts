@@ -8,7 +8,7 @@ import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
-import { groupHintsFor } from '../src/hints.js';
+import { hintedGroups } from '../src/hints.js';
 import { expandSynonyms, nameAffirms, nameImplies, nameNegations, negated } from '../src/normalize.js';
 import { tokens } from '../src/words.js';
 import { numbers, valueGroups } from '../src/numbers.js';
@@ -241,10 +241,13 @@ describe('lexicalMatch', () => {
   });
 
   it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {
-    expect(groupHintsFor('IFCWALLSTANDARDCASE')).toEqual(groupHintsFor('IfcWall'));
-    expect(groupHintsFor('IfcStairFlight')).toEqual(groupHintsFor('IfcStair'));
-    expect(groupHintsFor('IfcWall')).not.toEqual([]);
-    expect(groupHintsFor('constructor')).toEqual([]);
+    const wall = hintedGroups('IFCWALLSTANDARDCASE');
+    expect(wall?.('01.002')).toBe(hintedGroups('IfcWall')?.('01.002'));
+    expect(wall?.('01.002')).toBe(true);
+    expect(hintedGroups('IfcStairFlight')?.('01.002')).toBe(hintedGroups('IfcStair')?.('01.002'));
+    expect(hintedGroups('constructor')).toBeUndefined();
+    // A group is a code prefix up to its dot: `06.` holds 06.001, not 060.001.
+    expect(hintedGroups('IfcRailing')?.('060.001')).toBe(false);
   });
 
   it('rejects a negative or fractional topK (#13361 review)', async () => {

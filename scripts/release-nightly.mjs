@@ -349,7 +349,6 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       rmSync(path);
       console.log(`  held back ${file}: names ${hits.join(', ')}`);
     }
-    outputs.count = String(kept);
     line = `nightly: ${kept} of ${files.length} changeset(s) kept; ${files.length - kept} held back so no package create-ifc-lite 1.16.2 pins gets a nightly`;
   } else if (mode === 'vet') {
     const sha = argValue(argv, '--sha');

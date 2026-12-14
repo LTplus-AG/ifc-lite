@@ -62,46 +62,34 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
 });
 
 /**
- * A fake `gh api` over one repo's CI state that serves the endpoints the way
- * GitHub does: run listings honour their query filters, and check runs can be
- * read per check suite or commit-wide. Each entry of `runs` is a test.yml
- * run whose check suite holds the gate's check runs (oldest first).
+ * A fake `gh api` serving only the endpoints readTarget should call, the way
+ * GitHub does: the run listing honours its query filters, and a check suite's
+ * check runs default to the latest one. Any other endpoint (the commit-wide
+ * check runs, say) throws. Each `runs` entry is a test.yml run whose check
+ * suite holds the gate's check runs, oldest first.
  */
 function fakeGitHub({ main, runs }) {
-  const calls = [];
-  const api = (args) => {
-    calls.push(args.join(' '));
+  return (args) => {
     const url = new URL(args[0], 'https://api.github.test/');
-    const field = (k) => args.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1) ?? url.searchParams.get(k);
-    let m;
-    if (url.pathname === '/repos/o/r/commits' && field('sha') === 'main') {
+    const q = (k) => url.searchParams.get(k);
+    if (url.pathname === '/repos/o/r/commits' && q('sha') === 'main') {
       return JSON.stringify(main.map((sha, i) => ({ sha, parent: main[i + 1] ?? null })));
     }
     if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
-      const hit = runs.filter((r) => ['head_sha', 'event', 'branch'].every((k) => field(k) == null || field(k) === { head_sha: r.sha, event: r.event, branch: r.branch }[k]));
+      const hit = runs.filter((r) => (q('head_sha') ?? r.sha) === r.sha && (q('event') ?? r.event) === r.event && (q('branch') ?? r.branch) === r.branch);
       return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.id, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
     }
-    const gates = (list) => list.filter((g) => g.name === field('check_name'));
-    if ((m = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname))) {
-      // GitHub's `filter` defaults to `latest`: the newest check run per name.
-      const own = gates(runs.find((r) => r.id === Number(m[1]))?.gate ?? []);
-      return JSON.stringify((field('filter') === 'all' ? own : own.slice(-1)).map(({ status, conclusion }) => ({ status, conclusion })));
-    }
-    if ((m = /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/.exec(url.pathname))) {
-      // Commit-wide: every suite's gate on that commit, queue and PR runs included.
-      const all = runs.filter((r) => r.sha === m[1]).flatMap((r) => gates(r.gate));
-      return JSON.stringify(all.map(({ status, conclusion }) => ({ status, conclusion })));
-    }
+    const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
+    if (suite) return JSON.stringify((runs.find((r) => r.id === Number(suite))?.gate ?? []).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
-  return { api, calls };
 }
 
 const gate = (conclusion) => [{ name: CI_GATE, status: 'completed', conclusion }];
 const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
 
 test('readTarget: main\'s red push run decides, though a newer queue and PR run of the same commit are green', () => {
-  const { api, calls } = fakeGitHub({
+  const api = fakeGitHub({
     main: [SHA, OTHER],
     runs: [
       fakeRun(11, SHA, 'pull_request', 'feature', 'success', '09:00'),
@@ -114,15 +102,14 @@ test('readTarget: main\'s red push run decides, though a newer queue and PR run 
   const got = readTarget({ REPO: 'o/r' }, api);
   assert.deepEqual(got.tip, { sha: SHA, verdict: 'failure' });
   assert.equal(got.sha, OTHER);
-  assert.ok(calls.some((c) => c.includes('check-suites/12/check-runs')), calls.join('\n'));
 });
 
 test('readTarget: a re-run of main\'s push run that failed after a success is red', () => {
   const rerun = { ...fakeRun(12, SHA, 'push', 'main', 'failure', '10:00'), gate: [...gate('success'), ...gate('failure')] };
-  const { api } = fakeGitHub({ main: [SHA], runs: [rerun, fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00')] });
+  const api = fakeGitHub({ main: [SHA], runs: [rerun, fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00')] });
   assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'failure' });
   const green = fakeGitHub({ main: [SHA], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00')] });
-  assert.deepEqual(readTarget({ REPO: 'o/r' }, green.api), { tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] });
+  assert.deepEqual(readTarget({ REPO: 'o/r' }, green), { tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] });
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -313,7 +300,6 @@ test('CLI prune: deletes the changesets that name a held-back package, keeps the
   writeFileSync(join(dir, 'README.md'), '# not a changeset\n');
   const r = await run(['prune'], { env: w.env, cwd: w.root });
   assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md']);
-  assert.equal(w.output(), 'count=1\n');
   assert.match(r.line, /1 of 3 changeset\(s\) kept; 2 held back/);
 });
 

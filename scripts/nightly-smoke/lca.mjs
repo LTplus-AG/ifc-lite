@@ -35,5 +35,5 @@ const dataset = parseDataset({
 const result = calculate([{ elementId: 1, materialName: 'smoke', quantities: { m3: 2 } }], dataset, new Map([['smoke', { code: 'SMOKE.1' }]]));
 const gwp = result.totals?.gwp?.total;
 if (typeof modelMatcher !== 'function') throw new Error('@ifc-lite/lca/model-matcher has no modelMatcher');
-if (gwp !== 600) throw new Error(`calculate gave GWP ${gwp} for 2 m3 at 300 per m3, expected 600`);
+if (gwp !== 600) throw new Error(`calculate gave GWP ${gwp} for 2 m3 at 300 per m3, expected 600 (row issue: ${result.rows?.[0]?.issue ?? 'none'})`);
 console.log(`lca smoke: GWP ${gwp} for 2 m3 of a synthetic material`);

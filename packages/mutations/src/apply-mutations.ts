@@ -93,16 +93,6 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
 ): void {
-  if (!target.renameProperty) {
-    const renameMutation = mutations.find(
-      m => Boolean(m.renameRemoval) || Boolean(m.renamedPath) || m.propertyRename === true,
-    );
-    if (renameMutation) {
-      throw new Error(
-        `Incomplete rename history for ${formatRenameMutationPath(renameMutation)}: target cannot replay rename history`,
-      );
-    }
-  }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a
   // matching DELETE_ENTITY in the same batch doesn't tombstone an
@@ -127,10 +117,25 @@ export function applyMutationsBatch(
     }
   }
 
-  const skipped = new SkippedRenames();
   // Dependent edits on a skipped CREATE_ENTITY are skipped unless the caller
   // restored its payload via restoreNewEntity before replaying the batch.
   const orphaned = (id: number) => skippedCreateIds.has(id) && !hasNewEntity(id);
+
+  if (!target.renameProperty) {
+    const renameMutation = mutations.find(
+      m =>
+        m.type !== 'CREATE_ENTITY' &&
+        !orphaned(m.entityId) &&
+        (Boolean(m.renameRemoval) || Boolean(m.renamedPath) || m.propertyRename === true),
+    );
+    if (renameMutation) {
+      throw new Error(
+        `Incomplete rename history for ${formatRenameMutationPath(renameMutation)}: target cannot replay rename history`,
+      );
+    }
+  }
+
+  const skipped = new SkippedRenames();
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {

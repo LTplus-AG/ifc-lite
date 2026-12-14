@@ -2948,3 +2948,78 @@ it('rejects any rename history upfront without applying earlier rows when applyM
   applyMutationsBatch(targetControl, [{ ...plainSet, propertyRename: false }], () => false, () => {}, vi.fn());
   expect(targetControl.setProperty).toHaveBeenCalledTimes(1);
 });
+
+it('skips orphaned CREATE_ENTITY rename rows when applyMutationsBatch target lacks renameProperty (#13362 code review round 23 nit 1)', () => {
+  const makeTargetWithoutRename = () => {
+    const target: MutationApplyTarget = {
+      setProperty: vi.fn(),
+      deleteProperty: vi.fn(),
+      deletePropertySet: vi.fn(),
+      deleteQuantitySet: vi.fn(),
+      deleteQuantity: vi.fn(() => null),
+      setQuantity: vi.fn(),
+      createQuantitySet: vi.fn(),
+      setPositionalAttribute: vi.fn(),
+      setEntityType: vi.fn(),
+      setAttribute: vi.fn(),
+      createPropertySet: vi.fn(),
+      deleteEntity: vi.fn(),
+    };
+    return target;
+  };
+
+  const create50 = {
+    id: 'c50',
+    type: 'CREATE_ENTITY' as const,
+    timestamp: 1,
+    modelId: 'm',
+    entityId: 50,
+  };
+  const orphanRenameDel50 = {
+    id: 'd50',
+    type: 'DELETE_PROPERTY' as const,
+    timestamp: 2,
+    modelId: 'm',
+    entityId: 50,
+    psetName: 'P',
+    propName: 'A',
+    renameRemoval: 'member' as const,
+  };
+  const update1 = {
+    id: 'u1',
+    type: 'UPDATE_PROPERTY' as const,
+    timestamp: 3,
+    modelId: 'm',
+    entityId: 1,
+    psetName: 'Other',
+    propName: 'Code',
+    newValue: 'after',
+    valueType: PropertyValueType.String,
+  };
+
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    // 1. Exact case: CREATE_ENTITY #50 + orphaned DELETE_PROPERTY{entityId:50, renameRemoval:'member'} + UPDATE_PROPERTY #1 with hasNewEntity(50) === false.
+    const targetWithoutRename = makeTargetWithoutRename();
+    applyMutationsBatch(targetWithoutRename, [create50, orphanRenameDel50, update1], () => false, () => {}, vi.fn());
+    expect(targetWithoutRename.setProperty).toHaveBeenCalledTimes(1);
+    expect(targetWithoutRename.setProperty).toHaveBeenCalledWith(1, 'Other', 'Code', 'after', PropertyValueType.String);
+    expect(targetWithoutRename.deleteProperty).toHaveBeenCalledTimes(0);
+
+    // 2. Order independence: CREATE_ENTITY #50 appearing after the orphaned rename row still skips it.
+    const targetReordered = makeTargetWithoutRename();
+    applyMutationsBatch(targetReordered, [orphanRenameDel50, update1, create50], () => false, () => {}, vi.fn());
+    expect(targetReordered.setProperty).toHaveBeenCalledTimes(1);
+    expect(targetReordered.deleteProperty).toHaveBeenCalledTimes(0);
+
+    // 3. Restored entity control: when hasNewEntity(50) is true, the row is NOT orphaned and throws upfront.
+    const targetRestored = makeTargetWithoutRename();
+    expect(() =>
+      applyMutationsBatch(targetRestored, [create50, orphanRenameDel50, update1], id => id === 50, () => {}, vi.fn()),
+    ).toThrow(/Incomplete rename history for P\.A: target cannot replay rename history/);
+    expect(targetRestored.setProperty).toHaveBeenCalledTimes(0);
+    expect(targetRestored.deleteProperty).toHaveBeenCalledTimes(0);
+  } finally {
+    warnSpy.mockRestore();
+  }
+});

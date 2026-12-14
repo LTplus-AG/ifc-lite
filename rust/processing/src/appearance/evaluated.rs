@@ -8,7 +8,7 @@ use super::{evaluated_source, source::Source, *};
 // cloned Body or layer carries file-supplied attributes, so a `*` there must
 // serialize rather than reach a panic arm.
 use super::authored::wire;
-use ifc_lite_core::{AttributeValue as A, DecodedEntity};
+use ifc_lite_core::{slot, AttributeValue as A, DecodedEntity};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -205,10 +205,10 @@ fn evaluate_candidate(
     // difference, with or without opening edits.
     let rounding_bounds=Some(super::evaluated_precision::local_cast_bounds(
         &points,source.decoder.length_unit_scale())?);
-    let fingerprint=super::evaluated_mask::fingerprint(product.get_string(0).ok_or("Product has no GlobalId")?,
+    let fingerprint=super::evaluated_mask::fingerprint(product.get_string(slot::IfcProduct::GLOBAL_ID.index()).ok_or("Product has no GlobalId")?,
         &points,source.decoder.length_unit_scale(),&mesh.indices)?;
     let partition=ctx.masks.get(&product_id).map(|mask|super::evaluated_mask::partition(mask,&fingerprint,&mesh.indices)).transpose()?.flatten();
-    Ok(Candidate {old_items:source::refs(body.get(3))?,body:body.clone(),points,mesh,old_item,surface,opening_edits,layers,rounding_bounds,removed,fingerprint,partition})
+    Ok(Candidate {old_items:source::refs(body.get(slot::IfcShapeRepresentation::ITEMS.index()))?,body:body.clone(),points,mesh,old_item,surface,opening_edits,layers,rounding_bounds,removed,fingerprint,partition})
 }
 
 fn verify_replacement_geometry(

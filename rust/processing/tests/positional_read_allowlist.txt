@@ -39,12 +39,6 @@
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
 1 rust/geometry/src/void_index.rs
-12 rust/processing/src/appearance/atlas_plan.rs
-5 rust/processing/src/appearance/authored.rs
-3 rust/processing/src/appearance/catalog.rs
-2 rust/processing/src/appearance/evaluated.rs
-8 rust/processing/src/appearance/source.rs
-5 rust/processing/src/appearance/texture_budget.rs
 9 rust/processing/src/data_model/materials.rs
 5 rust/processing/src/element/element_color.rs
 2 rust/processing/src/prepass_styled.rs

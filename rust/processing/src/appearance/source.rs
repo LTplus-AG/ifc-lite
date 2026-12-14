@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-use ifc_lite_core::{keyword_eq, AttributeValue as A, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{keyword_eq, slot, AttributeValue as A, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use ifc_lite_geometry::{representation::Select, ResolvedTextureMap};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,17 +108,17 @@ impl<'a> Source<'a> {
             if keyword_eq(name, "IFCPRESENTATIONSTYLEASSIGNMENT") { source.style_assignments.insert(id); }
             match entity.ifc_type {
                 IfcType::IfcIndexedTriangleTextureMap => {
-                    if let Some(item) = entity.get_ref(1) {
+                    if let Some(item) = entity.get_ref(slot::IfcIndexedTriangleTextureMap::MAPPED_TO.index()) {
                         source.texture_maps.entry(item).or_default().push(id);
                     }
                 }
                 IfcType::IfcStyledItem => {
-                    if let Some(item) = entity.get_ref(0) {
+                    if let Some(item) = entity.get_ref(slot::IfcStyledItem::ITEM.index()) {
                         source.styled_items.entry(item).or_default().push(id);
                     }
                 }
                 IfcType::IfcRelVoidsElement => {
-                    if let Some(product) = entity.get_ref(4) {
+                    if let Some(product) = entity.get_ref(slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index()) {
                         source.voided.insert(product);
                     }
                 }
@@ -141,7 +141,7 @@ impl<'a> Source<'a> {
             planar_relative: true,
             strict_spatial: false,
         };
-        let id = match product.get(5) {
+        let id = match product.get(slot::IfcProduct::OBJECT_PLACEMENT.index()) {
             None | Some(A::Null) => return Ok(()),
             value => value.and_then(A::as_entity_ref).ok_or("Invalid ObjectPlacement")?,
         };
@@ -175,7 +175,7 @@ impl<'a> Source<'a> {
             return Err("Target is not an IfcProduct".into());
         }
         let pds_id = entity
-            .get_ref(6)
+            .get_ref(slot::IfcProduct::REPRESENTATION.index())
             .ok_or("Product has no direct representation")?;
         let pds = self.entity(pds_id)?;
         if pds.ifc_type != IfcType::IfcProductDefinitionShape
@@ -191,12 +191,12 @@ impl<'a> Source<'a> {
             .map(|shape| shape.select(&entity, Select::Meshed).map(|rep| rep.id).collect())
             .unwrap_or_default();
         let mut items = BTreeSet::new();
-        for rep_id in refs(pds.get(2))? {
+        for rep_id in refs(pds.get(slot::IfcProductDefinitionShape::REPRESENTATIONS.index()))? {
             let rep = self.entity(rep_id)?;
             if rep.ifc_type != IfcType::IfcShapeRepresentation {
                 return Err("Unsupported representation".into());
             }
-            let identifier = rep.get(1).and_then(A::as_string).unwrap_or("").trim();
+            let identifier = rep.get(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER.index()).and_then(A::as_string).unwrap_or("").trim();
             let body = identifier.eq_ignore_ascii_case("Body") || identifier.eq_ignore_ascii_case("Body-FallBack");
             if !body || !drawn.contains(&rep_id) {
                 continue;
@@ -204,7 +204,7 @@ impl<'a> Source<'a> {
             if !self.single_geometry_owner(rep_id, pds_id) {
                 return Err("Shared/mapped representation is unsupported".into());
             }
-            for item in refs(rep.get(3))? {
+            for item in refs(rep.get(slot::IfcShapeRepresentation::ITEMS.index()))? {
                 // IfcTriangulatedIrregularNetwork (a terrain TIN, #5942) is a
                 // subtype that only APPENDS `Flags`: Coordinates, Normals,
                 // Closed, CoordIndex and PnIndex keep positions 0-4, the only

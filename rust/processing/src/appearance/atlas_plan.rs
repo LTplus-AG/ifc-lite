@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use super::{page_atlas::{self, AtlasInput}, page_raster::Raster, source::Source, *};
+use ifc_lite_core::slot;
 use ifc_lite_geometry::TextureSource;
 use std::collections::{BTreeMap, BTreeSet};
 use crate::fingerprint::sha256_hex;
@@ -70,9 +71,9 @@ pub(super) fn plan_sampled_appearance(bytes: &[u8], spec: &AppearanceRequest, so
                 return Err("Page appearance does not yet preserve presentation-layer style overrides".into());
             }
             let entity = source.entity(item.geometry_item_id)?;
-            let coordinates = source.entity(entity.get_ref(0).ok_or("Missing source coordinates")?)?;
-            let points = mapping::rows::<3>(coordinates.get(0))?;
-            let triangles = mapping::triangles(entity.get(3), points.len())?;
+            let coordinates = source.entity(entity.get_ref(slot::IfcTriangulatedFaceSet::COORDINATES.index()).ok_or("Missing source coordinates")?)?;
+            let points = mapping::rows::<3>(coordinates.get(slot::IfcCartesianPointList3D::COORD_LIST.index()))?;
+            let triangles = mapping::triangles(entity.get(slot::IfcTriangulatedFaceSet::COORD_INDEX.index()), points.len())?;
             let old = textures.get(&item.geometry_item_id);
             if old.is_none() && mesh.color[3] > 0. && mesh.color[3] < 1. {
                 return Err("Page projection cannot yet preserve a translucent untextured surface".into());
@@ -146,7 +147,7 @@ fn bind_images(plan: &mut AppearancePlan, images: &[AppearanceItemImage], source
     let master_textures = plan.created.iter().find(|e| e.r#type == "IfcSurfaceStyleWithTextures").ok_or("Missing planned textures")?.clone();
     let master_style = plan.created.iter().find(|e| e.r#type == "IfcSurfaceStyle").ok_or("Missing planned style")?.clone();
     for (index, image) in images.iter().enumerate() {
-        let mut attributes = master_image.attributes.clone(); attributes[5] = json!(image.image_uri);
+        let mut attributes = master_image.attributes.clone(); attributes[slot::IfcImageTexture::URL_REFERENCE.index()] = json!(image.image_uri);
         let (image_id, style_id) = if index == 0 {
             plan.created.iter_mut().find(|e| e.express_id == master_image.express_id).unwrap().attributes = attributes;
             (master_image.express_id, master_style.express_id)
@@ -154,27 +155,27 @@ fn bind_images(plan: &mut AppearancePlan, images: &[AppearanceItemImage], source
             let image_id = add(plan, "IfcImageTexture", attributes);
             let texture_id = add(plan, "IfcSurfaceStyleWithTextures", vec![json!([reference(image_id)])]);
             let mut attributes = master_style.attributes.clone();
-            let list = attributes[2].as_array_mut().ok_or("Invalid style wire values")?;
+            let list = attributes[slot::IfcSurfaceStyle::STYLES.index()].as_array_mut().ok_or("Invalid style wire values")?;
             for value in list { if *value == reference(master_textures.express_id) { *value = reference(texture_id); } }
             (image_id, add(plan, "IfcSurfaceStyle", attributes))
         };
         let product = plan.items.iter().find(|i| i.geometry_item_id == image.geometry_item_id).ok_or("Missing planned item")?.product_id;
         page_material::preserve(plan, source, image.geometry_item_id, style_id, styles.element_to_material.contains_key(&product))?;
         let item = plan.items.iter().find(|i| i.geometry_item_id == image.geometry_item_id).ok_or("Missing planned item")?;
-        let map = plan.created.iter_mut().find(|e| e.r#type == "IfcIndexedTriangleTextureMap" && e.attributes[1] == reference(image.geometry_item_id)).ok_or("Missing planned UV map")?;
-        map.attributes[0] = json!([reference(image_id)]); map.attributes[3] = json!(item.tex_coord_index);
-        let list_ref = map.attributes[2].clone();
+        let map = plan.created.iter_mut().find(|e| e.r#type == "IfcIndexedTriangleTextureMap" && e.attributes[slot::IfcIndexedTriangleTextureMap::MAPPED_TO.index()] == reference(image.geometry_item_id)).ok_or("Missing planned UV map")?;
+        map.attributes[slot::IfcIndexedTriangleTextureMap::MAPS.index()] = json!([reference(image_id)]); map.attributes[slot::IfcIndexedTriangleTextureMap::TEX_COORD_INDEX.index()] = json!(item.tex_coord_index);
+        let list_ref = map.attributes[slot::IfcIndexedTriangleTextureMap::TEX_COORDS.index()].clone();
         let list = plan.created.iter_mut().find(|e| reference(e.express_id) == list_ref).ok_or("Missing planned UV list")?;
-        list.attributes[0] = json!(item.tex_coords);
+        list.attributes[slot::IfcTextureVertexList::TEX_COORDS_LIST.index()] = json!(item.tex_coords);
         let old_styled = source.styled_items.get(&image.geometry_item_id).and_then(|ids| ids.first());
         for edit in &mut plan.edits {
-            if Some(&edit.express_id) == old_styled && edit.index == 1 {
+            if Some(&edit.express_id) == old_styled && edit.index == slot::IfcStyledItem::STYLES.index() {
                 replace_style(&mut edit.value, master_style.express_id, style_id)?;
             }
         }
         for entity in &mut plan.created {
-            if entity.r#type == "IfcStyledItem" && entity.attributes[0] == reference(image.geometry_item_id) {
-                replace_style(&mut entity.attributes[1], master_style.express_id, style_id)?;
+            if entity.r#type == "IfcStyledItem" && entity.attributes[slot::IfcStyledItem::ITEM.index()] == reference(image.geometry_item_id) {
+                replace_style(&mut entity.attributes[slot::IfcStyledItem::STYLES.index()], master_style.express_id, style_id)?;
             }
         }
     }

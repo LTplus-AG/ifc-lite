@@ -23,7 +23,7 @@ import { words } from '../gate/rank.js';
 import { AUTHOR } from '../gate/structural.js';
 import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
-import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
+import type { ConstraintDraft, FacetDraft, ValueInput } from '../ops/types.js';
 import {
   IDS_LIGHT_DEFS,
   IDS_LIGHT_SCHEMA,
@@ -36,26 +36,10 @@ import {
   type IdsLightPresence,
   type IdsLightRequirement,
   type IdsLightRule,
+  BOOLEAN,
+  XSD_BASE,
 } from './ids-light-schema.js';
-import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
-
-const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
-  boolean: 'xs:boolean',
-  integer: 'xs:integer',
-  number: 'xs:double',
-  length: 'xs:double',
-  area: 'xs:double',
-  volume: 'xs:double',
-  // IFCCOUNTMEASURE is an xs:integer in IDS.
-  count: 'xs:integer',
-  thermaltransmittance: 'xs:double',
-  volumetricflowrate: 'xs:double',
-  power: 'xs:double',
-  electricvoltage: 'xs:double',
-  date: 'xs:date',
-  datetime: 'xs:dateTime',
-  time: 'xs:time',
-};
+import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, splitPsetName, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 
 const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> = {
   IFCRELAGGREGATES: 'IfcRelAggregates',
@@ -82,9 +66,6 @@ const MEASURED = new Map<string, IdsLightDatatype>([
 function guessQuantity(base: string): IdsLightDatatype | undefined {
   return MEASURED.get(words(base).at(-1) ?? '');
 }
-
-/** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
-const BOOLEAN = new Map([['true', 'true'], ['false', 'false'], ['1', 'true'], ['0', 'false']]);
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
@@ -168,13 +149,12 @@ const isNumber = (v: string | number | boolean): boolean => {
 };
 
 function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
-  const dot = r.name.indexOf('.');
-  if (dot <= 0 || dot === r.name.length - 1) {
+  const split = splitPsetName(r.name);
+  if (!split) {
     notes.push({ ref, message: `"${r.name}" is not written PropertySet.Name; left out` });
     return undefined;
   }
-  const pset = r.name.slice(0, dot);
-  const base = r.name.slice(dot + 1);
+  const [pset, base] = split;
   const typed = r.datatype ?? typeByName(base, quantity);
   // An unguessed quantity with numbers for values still compares them as numbers.
   const numeric = quantity && !typed && !!r.allowed_values?.every(isNumber);

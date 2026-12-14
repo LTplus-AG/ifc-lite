@@ -1,0 +1,11 @@
+--- a/packages/sandbox/src/bridge-create-semantics.ts
++++ b/packages/sandbox/src/bridge-create-semantics.ts
+@@ -82,7 +82,7 @@
+   },
+   addIfcWall: {
+     taskTags: ['create', 'repair'],
+-    placement: 'wall-local',
++    placement: 'storey-relative',
+     requiredKeys: ['Start', 'End', 'Thickness', 'Height'],
+     positiveKeys: ['Thickness', 'Height'],
+     pointArity: { Start: 3, End: 3 },

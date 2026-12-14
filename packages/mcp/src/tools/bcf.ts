@@ -193,10 +193,10 @@ const bcfViewpointCreate: Tool = {
     const viewpoint = {
       guid: cryptoRandomUuid(),
       components: {
-        selection: selection.map((g) => ({ ifcGuid: g, OriginatingSystem: 'ifc-lite-mcp' })),
+        selection: selection.map((g) => ({ ifcGuid: g, originatingSystem: 'ifc-lite-mcp' })),
       },
     };
-    addViewpointToTopic(topic, viewpoint as unknown as Parameters<typeof addViewpointToTopic>[1]);
+    addViewpointToTopic(topic, viewpoint);
     return okResult(`Viewpoint added (${selection.length} selected).`, { viewpointGuid: viewpoint.guid, selection: selection.length });
   },
 };
@@ -214,7 +214,7 @@ const bcfExport: Tool = {
   async handler(input, ctx) {
     const project = getProject(ctx.registry);
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-    const blob = (await writeBCF(project)) as unknown as Blob;
+    const blob = await writeBCF(project);
     const buffer = Buffer.from(await blob.arrayBuffer());
     await writeFile(filePath, buffer);
     return okResult(`Wrote BCF (${fmtInt(buffer.length)} bytes, ${project.topics.size} topic(s)) to ${filePath}.`, {

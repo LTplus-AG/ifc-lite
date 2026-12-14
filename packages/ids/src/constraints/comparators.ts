@@ -54,7 +54,7 @@ export function isBooleanLiteral(value: string): boolean {
  */
 const RELATIVE_TOLERANCE = 1e-6;
 
-export function numericEpsilon(castValue: number, actual?: number): number {
+function numericEpsilon(castValue: number, actual?: number): number {
   const relative = RELATIVE_TOLERANCE * (1 + Math.abs(castValue));
   const ulp =
     16 * Number.EPSILON *

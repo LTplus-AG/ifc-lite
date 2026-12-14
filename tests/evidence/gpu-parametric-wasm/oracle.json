@@ -1,0 +1,6 @@
+{
+  "issue": 7955,
+  "why": "Keep the new Rust gpu_parametric modules and batch_element signatures compiling while disabling GPU parametric emission in try_extract_gpu_parametric_element and try_emit_gpu_parametric so both geometry and wasm-bindings unit tests go red.",
+  "key": "rust/geometry/src/gpu_parametric.rs",
+  "mutation": "tests/evidence/gpu-parametric-wasm/behaviour.oracle.patch"
+}

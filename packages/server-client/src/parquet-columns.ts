@@ -14,7 +14,7 @@
  * `apps/server/src/services/parquet_schema.rs`.
  */
 
-import type { MeshData } from './types.js';
+import type { MeshData } from './core-types.js';
 import type { ArrowTableLike } from './parquet-tables.js';
 
 /**
@@ -42,7 +42,7 @@ import type { ArrowTableLike } from './parquet-tables.js';
  * reason. That is pre-existing and out of scope here, but it is the same
  * assumption and should be corrected there too.
  */
-export const ABSENT_SOURCE_ID = 0xffffffff;
+const ABSENT_SOURCE_ID = 0xffffffff;
 
 /** Read a numeric column, or `undefined` when the table does not carry it. */
 export function numericColumn(table: ArrowTableLike, name: string): ArrayLike<number> | undefined {
@@ -55,7 +55,7 @@ export function numericColumn(table: ArrowTableLike, name: string): ArrayLike<nu
  * instead of `(column, hasColumn)` pairs. A short column is a truncated
  * payload, and trusting it hands one row's value to another.
  */
-export function usableColumn(
+function usableColumn(
   table: ArrowTableLike,
   name: string,
   rowCount: number

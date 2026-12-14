@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/hooks/drawingExportPdf.ts
++++ b/apps/viewer/src/hooks/drawingExportPdf.ts
+@@ -251,6 +251,7 @@ export async function createDrawingPdfArtifact(
+ 
+       doc.setLineCap('round');
+ 
++      drawCutPolygonsPdf(doc, cutPolygons);
+ 
+       // Entities whose cut polygons are all `fillable` (see its doc). Loop
+       // reconstruction (`PolygonBuilder.buildLoops`) can fail for short,

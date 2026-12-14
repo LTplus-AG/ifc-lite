@@ -9,8 +9,12 @@ import * as nativeParser from '@ifc-lite/parser';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { editedModelBytes } from '@/lib/export/edited-model-bytes';
-import { cleanup } from '@/test/render';
+import { cleanup, render } from '@/test/render';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
+import { parseStep, seedModel } from '@/test/properties-panel-harness';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { zoneQuantitySources } from '@/lib/assistant/adapters/zone-volume-bases';
 
 // #7353 published API contract: the native reader must be exported and execute
 // the exact status/reason scenarios below. Namespace access survives complete
@@ -156,6 +160,51 @@ test('#7353 optional native IfcTypeObject.HasPropertySets null remains verified 
  assert.equal(net(extractTypeQuantitiesOnDemand(exported, f.id)?.quantities ?? []), undefined);
  const current = readCurrentTypeQuantities(store, f.id, view);
  assert.equal(current.status, 'available'); assert.equal(current.value, null);
+});
+
+test('#13363 flat readCurrentTypeQuantities returns null value on dangling DefinesByProperties target and PropertiesPanel hides partial card', async () => {
+ const step = [
+  'ISO-10303-21;',
+  'HEADER;',
+  "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+  "FILE_NAME('t.ifc','2026-12-13T00:00:00',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4X3'));",
+  'ENDSEC;',
+  'DATA;',
+  "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);",
+  '#2=IFCUNITASSIGNMENT((#3,#4));',
+  '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+  '#4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+  "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+  "#20=IFCWALLTYPE('0000000000000000000020',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+  "#21=IFCELEMENTQUANTITY('0000000000000000000021',$,'Qto_WallBaseQuantities',$,$,(#22));",
+  "#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);",
+  "#30=IFCRELDEFINESBYTYPE('0000000000000000000030',$,$,$,(#10),#20);",
+  "#31=IFCRELDEFINESBYPROPERTIES('0000000000000000000031',$,$,$,(#20),(#999,#21));",
+  'ENDSEC;',
+  'END-ISO-10303-21;',
+ ].join('\n');
+ const store = await parseStep(step);
+ seedModel('m', 0, store, 10);
+ useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map(), propertiesActiveTab: 'quantities' });
+ const view = getOrCreateMutationView(useViewerStore, 'm');
+ assert.ok(view);
+
+ assert.deepEqual(readCurrentTypeQuantities(store, 10, view), {
+  status: 'unavailable',
+  reason: 'Native type quantity definition is unreadable',
+  value: null,
+ });
+ assert.equal(extractTypeQuantitiesOnDemand(store, 10, view), null);
+
+ const ui = render(<PropertiesPanel />);
+ assert.match(ui.textContent ?? '', /Inherited type quantities are unavailable/);
+ assert.equal(ui.querySelector('section[aria-label="Inherited type quantities"]'), null);
+ assert.doesNotMatch(ui.textContent ?? '', /Qto_WallBaseQuantities/);
+
+ const evidence = zoneQuantitySources(useViewerStore.getState())({ modelId: 'm', expressId: 10 });
+ assert.equal(evidence.status, 'unavailable');
+ assert.equal(evidence.quantities.length, 0);
 });
 
 import { prepareExplicitQuantityUnit, prepareQuantityRefusal, prepareProjectRefusal, prepareQuantityUnitRefusal, prepareNewProjectContext, prepareImplicitProjectUnit } from '@/test/inherited-quantities-native-fixture';

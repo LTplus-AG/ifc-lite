@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the Object.prototype.hasOwnProperty guard in emitted getEntityMetadata inside typescript-schema-registry.ts so prototype keys like constructor and __proto__ resolve as entities (#13382).",
+  "key": "packages/codegen/src/typescript-schema-registry.ts",
+  "mutation": "tests/evidence/codegen-typescript-schema-registry/drop-own-property-guard.oracle.patch",
+  "test": "packages/codegen/test/typescript-generator-mapping.test.ts"
+}

@@ -67,7 +67,7 @@ function classSet(groupClass: string, schemaVersion: string | undefined): Readon
  * narrowed to `groupClass` when given. The exact declared class is read,
  * not the coalesced one, so a subclass check is a real subclass check.
  */
-export function assignedGroupIds(store: IfcDataStore, expressId: number, groupClass?: string): number[] {
+function assignedGroupIds(store: IfcDataStore, expressId: number, groupClass?: string): number[] {
   if (!store.relationships) return [];
   const ids = store.relationships.getRelated(expressId, RelationshipType.AssignsToGroup, 'inverse');
   const wanted = groupClass?.trim();

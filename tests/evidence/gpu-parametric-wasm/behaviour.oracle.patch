@@ -1,0 +1,26 @@
+diff --git b/rust/geometry/src/gpu_parametric.rs a/rust/geometry/src/gpu_parametric.rs
+index 3ad769259..a154e027a 100644
+--- b/rust/geometry/src/gpu_parametric.rs
++++ a/rust/geometry/src/gpu_parametric.rs
+@@ -157,8 +157,6 @@ impl GeometryRouter {
+         is_item_blocked: &dyn Fn(u32) -> bool,
+         writer: &mut GpuParametricWriter,
+     ) -> bool {
+-        let _ = (element, decoder, color_for_item, is_item_blocked, writer); return false;
+-        #[allow(unreachable_code)]
+         let admitted = admit_product(element, decoder, MAX_WALK_LEVELS, self);
+         if admitted.refusal.is_some()
+             || admitted.shape_error.is_some()
+diff --git b/rust/wasm-bindings/src/api/gpu_meshes/batch_element.rs a/rust/wasm-bindings/src/api/gpu_meshes/batch_element.rs
+index fd241156b..03d9061d1 100644
+--- b/rust/wasm-bindings/src/api/gpu_meshes/batch_element.rs
++++ a/rust/wasm-bindings/src/api/gpu_meshes/batch_element.rs
+@@ -174,8 +174,6 @@ impl IfcAPI {
+         state: &mut BatchState,
+     ) -> bool {
+         use ifc_lite_core::IfcType;
+-        return false;
+-        #[allow(unreachable_code)]
+         if !state.allow_gpu_parametric
+             || !self.gpu_parametric.load(std::sync::atomic::Ordering::Relaxed)
+             || setup.opts.geometry_hash.is_some()

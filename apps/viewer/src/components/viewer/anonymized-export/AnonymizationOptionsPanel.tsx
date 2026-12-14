@@ -120,11 +120,11 @@ export function AnonymizationOptionsPanel({ toggles, onTogglesChange, disabled }
           {t('anonymizedExport.options.heading')}
         </div>
         <div className="text-2xs text-muted-foreground">
-          <span className="text-emerald-700/70 dark:text-emerald-400/70 font-medium">
+          <span className="text-ok/70 font-medium">
             {t('anonymizedExport.options.keepLabel')}
           </span>
           {' / '}
-          <span className="text-red-600 dark:text-red-400 font-medium">
+          <span className="text-danger font-medium">
             {t('anonymizedExport.options.anonymizeLabel')}
           </span>
         </div>
@@ -154,7 +154,7 @@ export function AnonymizationOptionsPanel({ toggles, onTogglesChange, disabled }
               <span
                 className={cn(
                   'text-2xs font-medium w-16 text-right',
-                  on ? 'text-red-600 dark:text-red-400' : 'text-emerald-700/70 dark:text-emerald-400/70',
+                  on ? 'text-danger' : 'text-ok/70',
                 )}
               >
                 {on ? t('anonymizedExport.options.anonymizeLabel') : t('anonymizedExport.options.keepLabel')}

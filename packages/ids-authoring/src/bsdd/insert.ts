@@ -61,7 +61,7 @@ export function standardDataType(pset: string, name: string, gate: GateContext, 
 }
 
 /** What the mapping table needs of a class property. */
-export function snapshotBsddProperty(p: BsddClassProperty, gate?: GateContext, versions?: readonly IFCVersion[]): BsddPropertySnapshot {
+function snapshotBsddProperty(p: BsddClassProperty, gate?: GateContext, versions?: readonly IFCVersion[]): BsddPropertySnapshot {
   const out: BsddPropertySnapshot = { code: p.code };
   if (p.name !== p.code) out.name = p.name;
   for (const key of ['uri', 'propertySet', 'dataType', 'propertyValueKind', 'dimension', 'pattern'] as const) {

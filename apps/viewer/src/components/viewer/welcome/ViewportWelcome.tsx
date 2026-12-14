@@ -99,7 +99,8 @@ export function ViewportWelcome(props: Omit<ViewportWelcomeCardProps, 'recentFil
       <div className={wide ? 'grid grid-cols-[minmax(0,500px)_minmax(0,1fr)] items-center gap-8' : 'flex flex-col items-center'}>
         {!wide && <div className="w-full max-w-125 pb-6" data-welcome-flat-mark=""><BrandMark className="h-6 w-auto" /></div>}
         <ViewportWelcomeCard {...props} recentFiles={recentFiles} />
-        <div className={wide ? '@container relative h-[min(560px,64vh)] min-h-[320px]' : 'w-full max-w-125'}
+        <div className={wide ? '@container relative min-h-80' : 'w-full max-w-125'}
+          style={wide ? { height: 'min(560px, 64vh)' } : undefined}
           data-welcome-mark={wide ? (idle ? 'mounted' : 'deferred') : undefined}>
           {wide && idle && (
             <Suspense fallback={null}>

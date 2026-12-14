@@ -20,13 +20,64 @@ Drafts live in this browser's user-content library and are included when you exp
 a library backup. Import that backup to recover drafts in another browser or
 profile. Clearing site data can remove local drafts.
 
-## Opening IDS-Light files
+## Opening IDS-Light and requirement sheets
 
-IDS Studio also opens **IDS-Light** (`.yaml`, `.yml`, `.json`), a compact
-format that is not IDS: one `rule` per specification. The rule's `entity`,
-`partOf`, `classifications` and `materials` are the applicability;
-`attributes`, `properties`, `quantities` and the `required*` lists are the
-requirements. Properties are written `PropertySet.Name`.
+IDS Studio also opens two formats that are not IDS:
+
+- **IDS-Light** (`.yaml`, `.yml`, `.json`): one `rule` per specification. The
+  rule's `entity`, `partOf`, `classifications` and `materials` are the
+  applicability; `attributes`, `properties`, `quantities` and the
+  `required*` lists are the requirements. Properties are written
+  `PropertySet.Name`.
+- **Requirement sheets** (`.xlsx` first worksheet, `.csv`): one row per
+  requirement, columns recognised by header (`Entity`, `PropertySet`,
+  `Property`, `DataType`, `Value`, `Cardinality`, and optionally
+  `Specification`, `Facet`, `System`, `URI`, `Instructions`, `IFC Version`).
+  Rows group into specifications by the specification column, or by entity;
+  a name shared by several entities or predefined types gives one
+  specification each. A
+  specification takes the first IFC version its rows give, IFC4 when none.
+  With no `PropertySet` cell, a `Property` cell may hold `Set.Name`. It is
+  split on a `property` row, or on a row with no `Facet` cell; there, beside a
+  system, only when both parts start with a letter, so a code like `C02.01`
+  stays whole. With no `Facet` cell, or a word it does not know (which splits
+  nothing), a row with a property set is a property, else one with a system a
+  classification, else an attribute. A placeholder (`-`, `?`, `n/a`,
+  `TBD`) counts as blank, except that in the `Property`, `Specification`,
+  description and instructions cells only a no-value mark (`-`, `.`, `n/a`,
+  `TBD`, ...) or bare punctuation does, so a name like `NA` is kept; a
+  `Value` cell reads each value's no-value marks, keeping `?` or `NA`, except
+  on a row that names only its entity, where bare punctuation is no value too. Cardinality
+  reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
+  the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
+  is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
+  URI that `xs:anyURI` accepts (no space, stray `%`, second `#` or bracket
+  outside an IPv6 host).
+  Rows that name the same requirement merge (prohibited rows apart from the
+  others, required and optional ones as required, keeping the required rows'
+  data type, URI and instructions; a blank cardinality never reads as
+  prohibited), and their values decide its constraint (one value, a range, a list
+  or a pattern), read under the data type. Numbers listed several to a
+  cell are taken as that list, never a range; prohibited values, or values
+  where no row gives a single example, are that list, never a range or
+  pattern. List several values in one cell
+  with `;` or a line break; a comma stays part of the value, since numbers
+  may use a decimal comma. A title or legend above the header row is skipped.
+  Only the first worksheet listed is read (a chart sheet before it is
+  passed over, one stored under an unusual name such as `sheet1.xml.bak`
+  refused); the others are not opened. An `.xlsx` that unpacks to more
+  than 32 MB, holds more than 1,000 parts, 250,000 cells, 200,000 merged
+  cells, 2,000 merged ranges or 8,000,000 characters of cell text, is
+  refused, as is a part whose local header and directory give different
+  names, a part name with a `.`, `..` or empty segment, any entry
+  with a Unicode path field or a name that is not UTF-8, a file entry
+  marked as a Unix directory, a row or cell past `XFD1048576`, more than 65,490
+  number formats or 65,490 cell formats, 1,000 relationships, an element with more
+  than 100 attributes, or more than 400,000 elements read (rows, cells,
+  values, strings, formats) and merged cells together. A filled cell costs
+  at least two of those (the cell and its value, more for strings and rich
+  text), so a filled sheet stops well before 250,000 cells. Only cell
+  values, merges and number formats are read.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

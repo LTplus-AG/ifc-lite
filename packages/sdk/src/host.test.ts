@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { BimHost } from './host.js';
 import { dispatchToBackend } from './types.js';
-import type { BimBackend } from './types.js';
+import type { BimBackend, SdkRequest } from './types.js';
 
 /**
  * Minimal mock backend: a real `query` namespace object plus a `subscribe`
@@ -31,6 +31,27 @@ describe('dispatchToBackend', () => {
 
     expect(result).toEqual(['entity-1', 'entity-2']);
     expect(query.entities).toHaveBeenCalledWith('model-1');
+  });
+
+  it('treats missing or null args as an empty argument list', () => {
+    const { backend, query } = createMockBackend();
+    const host = new BimHost(backend);
+
+    expect(dispatchToBackend(backend, 'query', 'entities', undefined as unknown as unknown[])).toEqual([
+      'entity-1',
+      'entity-2',
+    ]);
+    expect(dispatchToBackend(backend, 'query', 'entities', null as unknown as unknown[])).toEqual([
+      'entity-1',
+      'entity-2',
+    ]);
+    expect(
+      host.dispatch({ id: 'req-no-args', namespace: 'query', method: 'entities' } as unknown as SdkRequest),
+    ).toEqual({ id: 'req-no-args', result: ['entity-1', 'entity-2'] });
+    expect(query.entities).toHaveBeenCalledTimes(3);
+    expect(query.entities).toHaveBeenNthCalledWith(1);
+    expect(query.entities).toHaveBeenNthCalledWith(2);
+    expect(query.entities).toHaveBeenNthCalledWith(3);
   });
 
   it('rejects an unknown namespace', () => {

@@ -54,7 +54,7 @@ const HINTS: Partial<Record<BridgeCallFailure, string>> = {
 };
 
 /** Turn a bridge failure into the tool-result error envelope the agent reads. */
-export function bridgeFailureResult(err: BridgeCallError): CallToolResult {
+function bridgeFailureResult(err: BridgeCallError): CallToolResult {
   return toolError({
     code: FAILURE_CODE[err.reason],
     message: err.message,
@@ -84,7 +84,7 @@ function servable(tools: readonly BridgeToolDescriptor[]): BridgeToolDescriptor[
 async function forward(bridge: TabBridge, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<CallToolResult> {
   try {
     // The tab's CallToolResult passes through unchanged, `isError` included.
-    return (await bridge.call(name, input, signal)) as unknown as CallToolResult;
+    return await bridge.call(name, input, signal);
   } catch (err) {
     if (!(err instanceof BridgeCallError)) throw err;
     // The session names the tab-side tool; the agent knows it by its MCP name.
@@ -106,7 +106,7 @@ function renamer(tools: readonly BridgeToolDescriptor[]): (text: string) => stri
   if (!rename) {
     // Punctuated names are recognizable without an invocation verb.
     const advertised = new Set(servable(tools).map((tool) => tool.name));
-    const names = [...advertised].filter((n) => /[_.]/.test(n)).sort((a, b) => b.length - a.length).map((n) => n.replace(/[.\-]/g, '\\$&'));
+    const names = [...advertised].filter((n) => /[_.]/.test(n)).sort((a, b) => b.length - a.length).map((n) => n.replace(/[.-]/g, '\\$&'));
     // The trailing guard mirrors the leading one: a name followed by `.word` is part of a longer dotted name.
     const pattern = names.length ? new RegExp(`(?<![A-Za-z0-9_.-])(${names.join('|')})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, 'g') : null;
     rename = (text) => {

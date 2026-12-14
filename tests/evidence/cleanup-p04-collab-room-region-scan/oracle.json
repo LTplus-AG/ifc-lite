@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "exceptOn must excuse only the named receiver as a whole identifier, or oldpayload.geometryResult passes as if it were the parse payload.",
+  "key": "scripts/lib/collab-room-region-scan.mjs",
+  "mutation": "tests/evidence/cleanup-p04-collab-room-region-scan/whole-identifier-receiver.oracle.patch",
+  "test": "scripts/lib/collab-room-region-scan.test.mjs"
+}

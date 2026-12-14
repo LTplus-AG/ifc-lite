@@ -202,11 +202,20 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
     }
 
     let maxR = 0;
+    let minSide = 0, maxSide = 0;
     const [ax, ay, az] = inp.axisLocation;
     for (let j = 0; j < outerCount; j++) {
-      const d = Math.hypot(outer[j * 2]! - ax, outer[j * 2 + 1]! - ay, -az);
-      if (d > maxR) maxR = d;
+      const dx = outer[j * 2]! - ax, dy = outer[j * 2 + 1]! - ay;
+      maxR = Math.max(maxR, Math.hypot(dx, dy, az));
+      const side = axisDir[0] * dy - axisDir[1] * dx;
+      minSide = Math.min(minSide, side);
+      maxSide = Math.max(maxSide, side);
     }
+    // The shader assigns one winding to the entire profile. Across the axis
+    // the orbital velocity reverses, so that winding cannot orient both sides.
+    const axisTol = 8 * maxR * Number.EPSILON;
+    if (minSide < -axisTol && maxSide > axisTol) { fallbackIndices.push(i); continue; }
+
     const [bMin, bMax] = transformAabb(m, ax - maxR, ay - maxR, az - maxR, ax + maxR, ay + maxR, az + maxR);
     if (!bMin.every(f32Finite) || !bMax.every(f32Finite) || farWorldExceedsF32Tolerance(bMin, bMax)) {
       fallbackIndices.push(i); continue;

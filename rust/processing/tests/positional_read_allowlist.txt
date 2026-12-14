@@ -70,7 +70,4 @@
 3 rust/processing/src/processor/opening_filter.rs
 16 rust/processing/src/processor/properties.rs
 1 rust/processing/src/processor/quick_metadata.rs
-3 rust/wasm-bindings/src/api/grid_lines.rs
-2 rust/wasm-bindings/src/api/scan_outline.rs
-1 rust/wasm-bindings/src/utils.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

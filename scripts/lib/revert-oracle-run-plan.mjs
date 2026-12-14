@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parseRunnerOutput } from './revert-oracle.mjs';
+import { parseRunnerOutput } from './revert-oracle-runner-output.mjs';
 import { runTypecheckPlan } from './revert-oracle-type-only.mjs';
 import { preparePythonWheel } from './revert-oracle-python-wheel.mjs';
 import { pythonRunner } from './revert-oracle-python.mjs';

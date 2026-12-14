@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/llm/script-diagnostics-root-cause.ts
++++ b/apps/viewer/src/lib/llm/script-diagnostics-root-cause.ts
+@@ -69,7 +69,7 @@ export function defaultRepairScope(rootCauseKey: string, code: string): RepairScope {
+     case 'creator_lifecycle_violation':
+       return 'structural';
+     case 'placement_context_mismatch':
+-      return 'local';
++      return 'block';
+     case 'api_contract_mismatch':
+     case 'unknown_api_reference':
+     case 'metadata_access_pattern':

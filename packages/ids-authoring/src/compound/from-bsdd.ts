@@ -18,7 +18,7 @@ import { OpApplyError } from '../reducer/edit.js';
 import { deriveId, type Uuid } from '../uuid.js';
 
 /** `equals` for one value, `oneOf` for several. */
-export function oneOrMany(values: readonly string[]): ConstraintDraft {
+function oneOrMany(values: readonly string[]): ConstraintDraft {
   return values.length === 1 ? { kind: 'equals', value: values[0] } : { kind: 'oneOf', values: [...values] };
 }
 
@@ -60,7 +60,7 @@ function classificationDraft(classes: readonly BsddClassSnapshot[], withUri: boo
 }
 
 /** Ids of the facets `bulk.fromBsddClass` creates, derived from its op id. */
-export function bsddFacetId(opId: Uuid, role: string): Uuid {
+function bsddFacetId(opId: Uuid, role: string): Uuid {
   return deriveId(opId, `bsdd:${role}`);
 }
 

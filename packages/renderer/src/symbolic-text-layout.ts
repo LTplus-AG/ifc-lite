@@ -12,7 +12,7 @@ import { haloGlyphQuad, type SymbolicTextAtlas } from './symbolic-text-atlas.js'
 import type { WorldPoint } from './relative-to-eye.js';
 import { parseBoxAlignment } from './symbolic-overlay-geometry.js';
 
-export const TEXT_INSTANCE_FLOATS = 3 + 3 + 3 + 4 + 4 + 3 + 1 + 1 + 4 + 1;
+const TEXT_INSTANCE_FLOATS = 3 + 3 + 3 + 4 + 4 + 3 + 1 + 1 + 4 + 1;
 export const TEXT_INSTANCE_STRIDE_BYTES = TEXT_INSTANCE_FLOATS * 4;
 // Static glyph fields: origin, axes, UV/color, label anchor, cap height,
 // billboard, glyph offset/size and target override (108 B/glyph). A separate

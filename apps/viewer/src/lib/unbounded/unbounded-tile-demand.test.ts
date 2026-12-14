@@ -1,0 +1,121 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+import { DEFAULT_MAX_RESIDENT_TILES } from './unbounded-demand-scheduler.js';
+
+function meta(tileId: number, x: number): UnboundedTileMeta {
+  return { tileId, min: [x, 0, 0], max: [x + 2, 2, 2], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
+}
+
+function encoded(tileId: number) {
+  return encodeTilePayload({
+    tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+    productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
+    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+  });
+}
+
+function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBuffer | null>, missing = 0) {
+  const visible = new Set([0]);
+  const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
+  const controller = new AbortController();
+  let peak = 0;
+  const demand = new TileDemand(tiles, {
+    signal: controller.signal,
+    cache: {
+      readCachedTile: read,
+      async readTileProducts(id) { return Uint32Array.of(id + 200); },
+      async writeCachedTile(id) { saved.push(id); return true; },
+    },
+    layer: {
+      hasTile(id) { return visible.has(id); },
+      evictTile(id) { visible.delete(id); },
+      uploadTile(tile) { visible.add(tile.tileId); return true; },
+    },
+    meshers: {
+      async mesh({ tileId, productIds }) {
+        assert.equal(productIds[0], tileId + 200);
+        meshed.push(tileId);
+        return { buffer: encoded(tileId), missingDependencies: missing,
+          missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+      },
+    },
+    onWarning: err => warnings.push(err),
+    onUpload(tile) { uploaded.push(tile.tileId); peak = Math.max(peak, visible.size); },
+  });
+  return { demand, controller, visible, meshed, saved, uploaded, warnings, peak: () => peak };
+}
+
+describe('streaming demand (#13165)', () => {
+  it('lets a new view displace tiles at capacity and leaves a stationary view stable', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES;
+    const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 0));
+    tiles.push(meta(n + 1, 10_000));
+    const s = setup(tiles, async id => encoded(id));
+    s.demand.update([0, 0, 0], 800, 0);
+    await setImmediate();
+    assert.equal(s.visible.size, n);
+    assert.equal(s.visible.has(0), false);
+    assert.ok(!s.visible.has(n + 1));
+    s.demand.update([10_000, 0, 0], 800, 200);
+    await setImmediate();
+    assert.ok(s.visible.has(n + 1));
+    assert.equal(s.peak(), n);
+    s.demand.update([10_000, 0, 0], 800, 400);
+    await setImmediate();
+    assert.equal(s.uploaded.length, n + 1);
+    assert.deepEqual(s.meshed, []);
+    assert.deepEqual(s.warnings, []);
+  });
+
+  it('reprioritizes a stationary eye when the camera turns', async () => {
+    const tiles = Array.from({ length: DEFAULT_MAX_RESIDENT_TILES }, (_, i) => meta(i + 1, 20));
+    const behind = tiles.length + 1;
+    tiles.push(meta(behind, -22));
+    const s = setup(tiles, async id => encoded(id));
+    s.demand.update([0, 1, 1], 800, 0, [1, 0, 0]);
+    await setImmediate();
+    assert.equal(s.visible.has(behind), false);
+    s.demand.update([0, 1, 1], 800, 200, [-1, 0, 0]);
+    await setImmediate();
+    assert.equal(s.visible.has(behind), true);
+    assert.equal(s.visible.size, DEFAULT_MAX_RESIDENT_TILES);
+  });
+
+  it('allows only two concurrent reads and drops obsolete or cancelled results', async () => {
+    const resume: Array<() => void> = [];
+    const s = setup([meta(1, 1), meta(2, 2), meta(3, 3), meta(4, 10_000)], id =>
+      new Promise(resolve => resume.push(() => resolve(encoded(id)))));
+    s.demand.update([0, 0, 0], 800, 0);
+    assert.equal(resume.length, 2);
+    s.demand.update([10_000, 0, 0], 800, 200);
+    resume[0]!();
+    resume[1]!();
+    await setImmediate();
+    assert.equal(resume.length, 3);
+    s.controller.abort();
+    resume[2]!();
+    await setImmediate();
+    assert.deepEqual([...s.visible], [0]);
+    assert.deepEqual(s.uploaded, []);
+    assert.deepEqual(s.warnings, []);
+  });
+
+  it('rejects a wrong-ID cache entry and never persists incomplete geometry', async () => {
+    for (const missing of [0, 1]) {
+      const s = setup([meta(1, 0)], async () => encoded(2), missing);
+      s.demand.update([1, 1, 1], 800);
+      await setImmediate();
+      assert.deepEqual(s.meshed, [1]);
+      assert.deepEqual(s.uploaded, [1]);
+      assert.deepEqual(s.saved, missing ? [] : [1]);
+      assert.equal(s.warnings.length, missing);
+    }
+  });
+});

@@ -60,7 +60,8 @@ const [
   { runScanOutlineContracts },
   pipelineContracts,
   { runCoreMeshContracts, runScanErrorAndResetContracts },
-  { runSourceBatchContracts },
+  { runSourceBatchContracts, runGpuParametricContract },
+  { decodeGpuParametricBlob },
   { runExportAndGltfContracts },
   { runPrepassAndRtcContracts },
   { runMetadataAndSourceContracts },
@@ -79,6 +80,7 @@ const [
   import('./lib/wasm-pipeline-diagnostics-contracts.mjs'),
   import('./wasm-contract/core-mesh-contracts.mjs'),
   import('./wasm-contract/source-batch-contracts.mjs'),
+  import('../packages/renderer/dist/gpu-tessellation/decode-ifgp.js'),
   import('./wasm-contract/export-gltf-contracts.mjs'),
   import('./wasm-contract/prepass-rtc-contracts.mjs'),
   import('./wasm-contract/metadata-source-contracts.mjs'),
@@ -113,6 +115,7 @@ const columnContent = COLUMN_AVAILABLE ? readFileSync(COLUMN_IFC, 'utf-8') : '';
 const api = new IfcAPI();
 const { test, skip, drainAndFinish } = createContractRunner();
 
+runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob });
 runSkipVoidsContracts({ test, skip, IfcAPI });
 assert.equal(typeof pipelineContracts.runBudgetRefusalContract, 'function', '#9268 budget WASM contract exists');
 pipelineContracts.runBudgetRefusalContract({ IfcAPI, test });

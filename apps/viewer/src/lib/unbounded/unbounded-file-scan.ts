@@ -6,7 +6,7 @@ import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm'
 import { EntityBlockIndex } from './entity-block-index.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
-import type { ScanCompletePayload, ScanFrame, ScanReply, ScoutResult } from './unbounded-scan-protocol.js';
+import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
 import { SpatialTileBinner } from './unbounded-tile-binning.js';
@@ -15,12 +15,6 @@ const WINDOW = 8 * 1024 * 1024;
 const SCOUT_HEAD = 2 * WINDOW;
 const SCOUT_TAIL = WINDOW / 2;
 const FIRST_PRODUCTS = 1024;
-
-// The hot tables live in OPFS. Bound the remaining resident metadata too,
-// including adversarial input with a decreasing ID on every record.
-const MAX_BLOCKS = 2 ** 21;
-const MAX_MAPS = 2 ** 18;
-const MAX_TILES = 2 ** 19;
 
 type FileSource = Pick<Blob, 'size' | 'slice'>;
 type Batch = Extract<ScanReply, { kind: 'scanBatch' }>;

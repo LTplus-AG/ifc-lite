@@ -3,31 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
+import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
 import { expandSynonyms, nameNegations } from '../src/normalize.js';
 import { conceptCoverage, keysNamed } from '../src/score.js';
 import { tokens } from '../src/words.js';
 import { FAMILY, SYNONYMS } from '../src/synonyms.js';
+import { scoreBenchmark, type BenchmarkCase } from './fixtures/score-benchmark.mjs';
 import { material, readJson } from './helpers.js';
 
 const kbob = parseDataset(readJson('../datasets/kbob-2009-1-2022-v9.0.json'));
-interface Case {
-  query: string;
-  ifcType: string;
-  accept: string[];
-}
-const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: Case[]; holdout: Case[] };
+const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: BenchmarkCase[]; holdout: BenchmarkCase[] };
 
 const indexedTokens = (code: string) => {
   const { name } = material(kbob, code);
   return [...tokens(name.de), ...tokens(name.fr)];
 };
 const codes = (name: string, k = 10) => lexicalMatch({ name }, kbob, k).map((c) => c.code);
-
-const accepted = (code: string, accept: string[]) =>
-  accept.some((a) => (a.endsWith('.') ? code.startsWith(a) : code === a || code.startsWith(`${a}.`)));
 
 describe('bundled KBOB 9.0 dataset', () => {
   it('parses under the dataset contract', () => {
@@ -302,22 +295,40 @@ describe('lexical matcher benchmark', () => {
     expect(bench.dataset).toBe(kbob.version);
   });
 
+  it('stops the other workers and aborts in-flight matches on the first failure (Neon r1, #13356)', async () => {
+    let calls = 0;
+    const signals: (AbortSignal | undefined)[] = [];
+    // Whether each in-flight call's signal was aborted when its own work ended.
+    const abortedWhenDone: boolean[] = [];
+    const failing: Matcher = {
+      match: (_query, _dataset, _topK, signal) => {
+        const call = calls++;
+        signals.push(signal);
+        return new Promise((resolve, reject) => setTimeout(() => {
+          if (call === 0) return reject(new Error('provider down'));
+          abortedWhenDone.push(signal?.aborted === true);
+          resolve([]);
+        }, call === 0 ? 5 : 10));
+      },
+    };
+    await expect(scoreBenchmark(failing, kbob, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(calls).toBe(4);
+    // Every call, the failing one too, got the signal the failure aborted.
+    expect(signals.map((s) => (s?.reason as Error | undefined)?.message)).toEqual(Array(4).fill('provider down'));
+    expect(abortedWhenDone).toEqual([true, true, true]);
+  });
+
+  it('scores with at least one worker and at most one per case (#13356)', async () => {
+    for (const concurrency of [0, Infinity]) expect((await scoreBenchmark(lexicalMatcher, kbob, bench.cases.slice(0, 2), concurrency)).n).toBe(2);
+  });
+
   // `cases` were tuned on, so their floor guards regressions; `holdout` measures generalisation.
   it.each([
     ['cases', { top1: 0.95, top3: 0.98 }],
     ['holdout', { top1: 0.5, top3: 0.6 }],
   ] as const)('keeps %s accuracy above the floor', async (set, floor) => {
-    const cases = bench[set];
-    let top1 = 0;
-    let top3 = 0;
-    const misses: string[] = [];
-    for (const c of cases) {
-      const got = await lexicalMatcher.match({ name: c.query, ifcType: c.ifcType }, kbob, 3);
-      if (got[0] && accepted(got[0].code, c.accept)) top1++;
-      else misses.push(`${c.query} -> ${got[0]?.code ?? 'none'}`);
-      if (got.some((g) => accepted(g.code, c.accept))) top3++;
-    }
-    const n = cases.length;
+    const { top1, top3, n, misses } = await scoreBenchmark(lexicalMatcher, kbob, bench[set]);
     console.log(`${set}: top-1 ${top1}/${n}, top-3 ${top3}/${n}${misses.map((m) => `\n  ${m}`).join('')}`);
     expect(top1 / n).toBeGreaterThanOrEqual(floor.top1);
     expect(top3 / n).toBeGreaterThanOrEqual(floor.top3);

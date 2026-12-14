@@ -136,10 +136,17 @@ const valueProblem = (facet: IDSFacet): string | undefined =>
 /** A literal value. */
 export const eq = (value: string): ValueInput => ({ kind: 'equals', value });
 
+/** `Pset_WallCommon.FireRating` → `['Pset_WallCommon', 'FireRating']`, split at the first dot; undefined without one. */
+export function splitPsetName(name: string): [string, string] | undefined {
+  const dot = name.indexOf('.');
+  return dot > 0 && dot < name.length - 1 ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
+}
+
 export interface ImportSpec {
   ref: string;
   name: string;
   ifcVersions: IFCVersion[];
+  description?: string;
   applicability: ImportFacet[];
   requirements: ImportFacet[];
   /** Requirements the source asked for, counting any the planner already dropped; default `requirements.length`. */
@@ -152,7 +159,7 @@ export interface ImportPlan {
   notes: ImportNote[];
 }
 
-export type ImportFormat = Extract<HistorySource, { by: 'import' }>['format'];
+type ImportFormat = Extract<HistorySource, { by: 'import' }>['format'];
 
 export interface BuildImportOptions {
   format: ImportFormat;
@@ -198,6 +205,7 @@ function specOps(s: ImportSpec, newId: () => Uuid, provenance: ImportProvenance)
       specId,
       name: s.name,
       ifcVersions: s.ifcVersions,
+      ...(s.description ? { description: s.description } : {}),
     },
   }];
   for (const f of s.applicability) ops.push(facetOp(specId, 'applicability', f, newId));
@@ -224,7 +232,9 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   let title = plan.info.title;
   if (!title?.trim()) {
     // IDS needs a title: the file name stands in.
-    title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'Untitled';
+    const stem = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').trim();
+    // A file name XML cannot carry (a control character) would break the written IDS.
+    title = stem && !notXmlAt(stem) ? stem : 'Untitled';
     notes.push({ ref: 'title', message: `no title; using "${title}"` });
   }
   const base = createStudioDocument({ newId, title });

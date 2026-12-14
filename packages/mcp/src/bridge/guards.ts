@@ -45,7 +45,7 @@ export function hostAllowed(host: string | undefined, port: number): boolean {
 }
 
 /** `localhost`, any 127.0.0.0/8 address, or `[::1]`, as `URL.hostname` spells them. */
-export function isLoopbackHostname(hostname: string): boolean {
+function isLoopbackHostname(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (h === 'localhost' || h === '[::1]') return true;
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) && h.split('.').every((p) => Number(p) <= 255);

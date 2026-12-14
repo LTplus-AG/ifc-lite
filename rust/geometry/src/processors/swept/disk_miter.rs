@@ -185,6 +185,7 @@ impl Joint {
 }
 
 impl MiterSections {
+    #[inline(never)]
     pub(super) fn build(
         input: &[Point3<f64>],
         radius: f64,

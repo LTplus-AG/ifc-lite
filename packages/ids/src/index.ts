@@ -185,6 +185,7 @@ export {
 export { translateXsdRegex, type TranslateResult } from './constraints/xsd-regex.js';
 export { isValidXsdDateTimeLiteral } from './constraints/xsd-datetime.js';
 export { isValidLexicalForXsType } from './constraints/xsd-lexical.js';
+export { ifcMeasureToXsdTypes } from './constraints/xsd-cast.js';
 
 // Matching and non-matching example strings for an XSD pattern, verified
 // against `matchConstraint` (pattern explanations, synthetic test fixtures).

@@ -100,17 +100,17 @@ export default function WelcomeLayerScene() {
           <svg className="absolute inset-0 h-full w-full overflow-visible">
             <line ref={lineRef} className="stroke-primary" strokeWidth={1} />
           </svg>
-          <div ref={dotRef} className="absolute left-0 top-0 h-[7px] w-[7px] rounded-full bg-primary" />
+          <div ref={dotRef} className="absolute left-0 top-0 size-1.75 rounded-full bg-primary" />
           <div
             ref={cardRef}
             style={{ width: CARD_W }}
-            className="absolute left-0 top-0 rounded-md border border-zinc-300 bg-white text-xs shadow-lg dark:border-[#3b4261] dark:bg-[#16161e]"
+            className="absolute left-0 top-0 rounded-md border border-line-strong bg-card text-xs shadow-lg"
           >
-            <div className="border-b border-zinc-200 px-3 pb-2 pt-2.5 dark:border-[#262a3d]">
-              <div className="text-sm font-semibold text-zinc-900 dark:text-[#c0caf5]">
+            <div className="border-b border-border px-3 pb-2 pt-2.5">
+              <div className="text-sm font-semibold text-foreground">
                 {IFC_CLASS} · {tag.name}
               </div>
-              <div className="text-zinc-500 dark:text-[#9aa3c7]">
+              <div className="text-muted-foreground">
                 {t('viewportLighting.container.emptyState.scene.layerOf', {
                   index: tag.layer + 1,
                   count: tag.layerCount,
@@ -119,12 +119,12 @@ export default function WelcomeLayerScene() {
               </div>
             </div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 py-2">
-              <dt className="text-zinc-500 dark:text-[#9aa3c7]">{ATTR_GLOBAL_ID}</dt>
-              <dd className="text-right font-mono text-2xs text-zinc-900 dark:text-[#c0caf5]">{tag.globalId}</dd>
-              <dt className="text-zinc-500 dark:text-[#9aa3c7]">{ATTR_HEIGHT}</dt>
-              <dd className="text-right tabular-nums text-zinc-900 dark:text-[#c0caf5]">{metres(tag.columnHeight)}</dd>
-              <dt className="text-zinc-500 dark:text-[#9aa3c7]">{ATTR_LOAD_BEARING}</dt>
-              <dd className="text-right text-zinc-900 dark:text-[#c0caf5]">{LOAD_BEARING_VALUE}</dd>
+              <dt className="text-muted-foreground">{ATTR_GLOBAL_ID}</dt>
+              <dd className="text-right font-mono text-2xs text-foreground">{tag.globalId}</dd>
+              <dt className="text-muted-foreground">{ATTR_HEIGHT}</dt>
+              <dd className="text-right tabular-nums text-foreground">{metres(tag.columnHeight)}</dd>
+              <dt className="text-muted-foreground">{ATTR_LOAD_BEARING}</dt>
+              <dd className="text-right text-foreground">{LOAD_BEARING_VALUE}</dd>
             </dl>
           </div>
         </div>

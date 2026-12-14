@@ -10,7 +10,7 @@ import { readE57LogicalRange, throwIfAborted } from './e57-logical-range.js';
 import type { PointSourceSpatialMetadata } from './types.js';
 
 /** XML is control-plane metadata; a larger section is rejected before allocation. */
-export const MAX_E57_XML_METADATA_BYTES = 16 << 20;
+const MAX_E57_XML_METADATA_BYTES = 16 << 20;
 
 export function spatialMetadataFromE57Xml(xml: string): PointSourceSpatialMetadata | undefined {
   const text = /<\s*(?:\w+:)?coordinateMetadata\b[^>]*>([\s\S]*?)<\/\s*(?:\w+:)?coordinateMetadata\s*>/i.exec(xml)?.[1];

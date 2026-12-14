@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop materialFallbackName(mat) in materialsList in query-inspect.ts so query.test.ts fails (#13375).",
+  "key": "packages/mcp/src/tools/query-inspect.ts",
+  "mutation": "tests/evidence/mcp-query-inspect/break-material-name.oracle.patch",
+  "test": "packages/mcp/src/tools/query.test.ts"
+}

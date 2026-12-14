@@ -14,7 +14,7 @@
  * ReDoS guard.
  */
 
-export type XsdTokenKind =
+type XsdTokenKind =
   | 'char'
   | 'escape'
   | 'classEscape'

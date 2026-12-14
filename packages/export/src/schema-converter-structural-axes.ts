@@ -25,6 +25,7 @@
 import { firstProjAxis, formatStepReal, walkPlacementChain } from '@ifc-lite/data';
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { readStepSlots } from './step-argument-parser.js';
+import { stepRecordId, stepRecordType } from './step-record-frame.js';
 import { EPS, OBJECT_PLACEMENT, type Vec3 } from './schema-ifc2x3-records.js';
 import { parseStepNumber, skipStepTrivia } from './step-slot-grammar.js';
 // A cycle with the source module, which reads lists here; only functions cross it, called after load.
@@ -243,11 +244,12 @@ export class StructuralAxes {
    * orientations stay unknown; a tangent does not give a section axis.
    */
   axis(line: string): string | undefined {
-    if (!/^\s*#\d+\s*=\s*IFCSTRUCTURALCURVEMEMBER(?:VARYING)?\s*\(/i.test(line)) return undefined;
-    const id = Number(/^\s*#(\d+)/.exec(line)?.[1]);
+    if (!MEMBERS.has(stepRecordType(line) ?? '')) return undefined;
+    const id = stepRecordId(line);
+    if (!id) return undefined;
     if (this.filled.has(id)) return this.filled.get(id);
     const rec = readStepSlots(line);
-    if (!rec || !id || !MEMBERS.has(rec.type) || rec.slots.length !== 8) return undefined;
+    if (!rec || rec.slots.length !== 8) return undefined;
     const orientation = this.axes.get(id);
     const world = orientation == null ? undefined : this.directions.get(orientation);
     // Without the source store (`note` alone) only an unplaced member reads.

@@ -4,7 +4,7 @@
 
 import type { PageFrameItem } from '@/lib/document/compose-page-frame';
 import { DOCUMENT_FONT_FAMILIES } from '@/lib/document/text-typography';
-import { previewTextPaint } from './preview-theme';
+import { DOCUMENT_PREVIEW_MUTED_TEXT_CLASS, previewTextPaint } from './preview-theme';
 import type { PreviewImageSize } from './useDocumentLayout';
 
 /** Only paints the canonical frame; it never measures or paginates. */
@@ -13,7 +13,7 @@ export function ComposedPageFrame({ items, scale, pending, preparing, imageError
     onImageSize: (url: string, size: PreviewImageSize) => void; onImageError: (url: string) => void }) {
   return <>{items.map((item, index) => {
     if (item.kind === 'image' && failures.has(item.dataUrl)) return <span key={index} data-page-logo={item.band}
-      className="flex items-center justify-center border border-dashed border-neutral-300 text-xs text-neutral-500"
+      className={`flex items-center justify-center border border-dashed border-line-strong text-xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}
       style={{ position: 'absolute', left: item.x * scale, top: item.y * scale, width: item.w * scale, height: item.h * scale }}>
       {imageError}</span>;
     if (item.kind === 'image') return <img key={`${index}:${item.dataUrl}`} src={item.dataUrl} alt="" data-page-logo={item.band}

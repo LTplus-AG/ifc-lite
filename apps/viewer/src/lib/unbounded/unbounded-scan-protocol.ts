@@ -48,6 +48,12 @@ export interface ScanCompletePayload {
   spatialTree: UnboundedSpatialTreeData;
 }
 
+// The hot tables live in OPFS. Bound the remaining resident metadata too,
+// including adversarial input with a decreasing ID on every record.
+export const MAX_BLOCKS = 2 ** 21;
+export const MAX_MAPS = 2 ** 18;
+export const MAX_TILES = 2 ** 19;
+
 export const SCAN_CREDITS = 4;
 export type ScanRequest =
   | { kind: 'scout'; file: File; wasmModule: WebAssembly.Module | null }

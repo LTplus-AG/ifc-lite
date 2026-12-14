@@ -1,0 +1,11 @@
+--- a/packages/data/src/property-table-value.ts
++++ b/packages/data/src/property-table-value.ts
+@@ -64,7 +64,7 @@
+       // as `[]` — an empty list is a value, and the silent catch below made
+       // that indistinguishable from a real one.
+       const si = table.valueString[idx];
+-      if (!(si >= 0 && si < strings.count)) return [];
++      if (!(si >= 0 && si < strings.count)) return null;
+       const listStr = strings.get(si);
+       if (listStr === '') return null;
+       try {

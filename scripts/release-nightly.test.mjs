@@ -155,6 +155,15 @@ const writePlan = (root, plan) => {
   return file;
 };
 
+/** Everything `fn` printed with console.log. */
+async function logsOf(fn) {
+  const lines = [];
+  const log = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  try { await fn(); } finally { console.log = log; }
+  return lines;
+}
+
 test('CLI target: writes the sha only when the run\'s commit is main\'s green tip; none green fails', async () => {
   const w = workspace('target');
   const env = { ...w.env, GITHUB_SHA: SHA };
@@ -176,14 +185,13 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   assert.equal(superseded.code, 0);
   assert.ok(superseded.line.includes(skipLine(SHA, 'success')), superseded.line);
   // A red tip warns, so a main that stays red is not a string of quiet skips.
-  const logged = [];
-  const log = console.log;
-  console.log = (m) => logged.push(String(m));
-  try {
+  const logged = await logsOf(async () => {
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'failure' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'failure' }] }) });
     await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: OTHER, skipped: [busy(SHA)] }) });
-  } finally { console.log = log; }
-  assert.equal(logged.filter((m) => m.startsWith('::warning title=Nightly waits for a green main::')).length, 1, logged.join('\n'));
+  });
+  assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [
+    `::warning title=Nightly waits for a green main::main's tip ${SHA.slice(0, 9)} has '${CI_GATE}' failure; no nightly until main is green again`,
+  ]);
   const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);

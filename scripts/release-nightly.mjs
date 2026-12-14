@@ -79,14 +79,16 @@ export function latestVerdict(runs) {
  */
 export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
   const skipped = [];
+  let first = { sha: tip, verdict: 'absent' };
   let sha = tip;
   for (let i = 0; i < max && sha; i++) {
     const verdict = verdictOf(sha);
-    if (verdict === 'success') return { tip: skipped[0] ?? { sha, verdict }, sha, skipped };
+    if (i === 0) first = { sha, verdict };
+    if (verdict === 'success') return { tip: first, sha, skipped };
     skipped.push({ sha, verdict });
     sha = parentOf(sha);
   }
-  return { tip: skipped[0] ?? { sha: tip, verdict: 'absent' }, sha: null, skipped };
+  return { tip: first, sha: null, skipped };
 }
 
 /** The snapshot suffix Changesets writes for `sha` (`{commit-short}` is the first 7 characters). */

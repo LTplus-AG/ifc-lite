@@ -112,8 +112,6 @@
    686 apps/viewer/src/store/types.ts
    422 apps/viewer/src/utils/spatialHierarchy.ts
    573 apps/viewer/src/utils/viewportUtils.ts
-   507 packages/cli/src/commands/ask.ts
-   501 packages/cli/src/commands/query.ts
    573 packages/codegen/src/typescript-generator.ts
    691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts

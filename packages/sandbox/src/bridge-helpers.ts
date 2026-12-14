@@ -48,21 +48,28 @@ function isValidExpressId(id: unknown): id is number {
   return typeof id === 'number' && Number.isInteger(id) && id > 0;
 }
 
+function isEntityRef(value: unknown): value is EntityRef {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'modelId' in value &&
+    'expressId' in value &&
+    typeof value.modelId === 'string' &&
+    isValidExpressId(value.expressId)
+  );
+}
+
 /**
  * Extract an EntityRef from a dumped entity object.
  * Accepts both { ref: { modelId, expressId } } and { modelId, expressId }.
  */
 export function toRef(raw: unknown): EntityRef | null {
-  const obj = raw as Record<string, unknown> | null;
-  if (!obj) return null;
-  if (obj.ref && typeof obj.ref === 'object') {
-    const ref = obj.ref as Record<string, unknown>;
-    if (typeof ref.modelId === 'string' && isValidExpressId(ref.expressId)) {
-      return ref as unknown as EntityRef;
-    }
+  if (typeof raw !== 'object' || raw === null) return null;
+  if ('ref' in raw && isEntityRef(raw.ref)) {
+    return raw.ref;
   }
-  if (typeof obj.modelId === 'string' && isValidExpressId(obj.expressId)) {
-    return obj as unknown as EntityRef;
+  if (isEntityRef(raw)) {
+    return raw;
   }
   return null;
 }

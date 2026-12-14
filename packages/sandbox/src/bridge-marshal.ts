@@ -40,6 +40,18 @@ function disposeOrphan(handle: QuickJSHandle): void {
   }
 }
 
+function isNumericTypedArray(value: unknown): value is ArrayLike<number> {
+  if (!ArrayBuffer.isView(value)) return false;
+  // The tag test rather than `instanceof` so a view from another realm
+  // (a worker's structured clone) is classified the same as a local one.
+  const viewTag = Object.prototype.toString.call(value);
+  return (
+    viewTag !== '[object DataView]' &&
+    viewTag !== '[object BigInt64Array]' &&
+    viewTag !== '[object BigUint64Array]'
+  );
+}
+
 /** Recursively convert a native JS value to a QuickJS handle */
 export function marshalValue(vm: QuickJSContext, value: unknown): QuickJSHandle {
   return marshalValueWithGuard(vm, value, 0, new WeakSet());
@@ -87,18 +99,10 @@ function marshalValueWithGuard(
     //    `.length`, `Array.isArray` true, indistinguishable from a genuine
     //    array of nulls. `{ "0": null, "1": null }` loses exactly as much but
     //    cannot be mistaken for a sequence of numbers the script can use.
-    // The tag test rather than `instanceof` so a view from another realm
-    // (a worker's structured clone) is classified the same as a local one.
-    const viewTag = ArrayBuffer.isView(value) ? Object.prototype.toString.call(value) : '';
-    const isElementView =
-      viewTag !== '' &&
-      viewTag !== '[object DataView]' &&
-      viewTag !== '[object BigInt64Array]' &&
-      viewTag !== '[object BigUint64Array]';
     let arrayLikeValue: unknown[] | undefined;
-    if (isElementView) {
+    if (isNumericTypedArray(value)) {
       try {
-        arrayLikeValue = Array.from(value as unknown as ArrayLike<number>);
+        arrayLikeValue = Array.from(value);
       } catch {
         // Every element read on a view whose `ArrayBuffer` has been detached
         // throws, `Array.from` included — and detaching is what transferring

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isMapWebglInitFailureMessage } from './geo/map-webgl-support.js';
+import { isLoopbackHostname } from './loopback.js';
 
 // ── Noise filter ───────────────────────────────────────────────────────────
 // Every matcher here decides whether to DELETE an event — irreversibly and
@@ -199,22 +200,16 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // still reaches us. WebKit's wording carries no URL, so it is never matched.
 //
 // Whole value: the engine's sentence, then exactly one URL. The URL must parse,
-// and its hostname must be loopback, so `localhost.example.com` stays.
+// and its hostname must be loopback, so `localhost.example.com` stays. The
+// engine wordings are those of MODULE_LOAD_FAILURE in ./chunk-load-error.ts.
 const LOOPBACK_CHUNK_FAILURE =
   /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/;
-
-const isLoopbackHostname = (hostname: string): boolean =>
-  hostname === 'localhost'
-  || hostname.endsWith('.localhost')
-  || hostname === '[::1]'
-  || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
 const isLoopbackChunkFailure = (value: string): boolean => {
   const match = LOOPBACK_CHUNK_FAILURE.exec(value.trim());
   if (!match) return false;
   try {
-    const url = new URL(match[1]);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && isLoopbackHostname(url.hostname);
+    return isLoopbackHostname(new URL(match[1]).hostname);
   } catch {
     return false;
   }

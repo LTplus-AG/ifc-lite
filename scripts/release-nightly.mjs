@@ -46,7 +46,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { ghApiWithRetry } from './ci-release-cadence.mjs';
+import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
@@ -91,8 +91,11 @@ export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
   return { tip: first, sha: null, skipped };
 }
 
-/** Check-run states that are not a verdict yet. */
-const STILL_RUNNING = ['queued', 'in_progress', 'waiting', 'requested', 'pending'];
+/**
+ * Gate conclusions that hold the nightly until main changes. Not `absent`:
+ * the gate's check run only appears once the lanes it needs have finished.
+ */
+const SETTLED_NOT_GREEN = [...RED_CONCLUSIONS, 'skipped', 'neutral', 'stale'];
 
 /** The snapshot suffix Changesets writes for `sha` (`{commit-short}` is the first 7 characters). */
 export const commitSuffix = (sha) => `.g${sha.slice(0, 7)}`;
@@ -253,11 +256,10 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       line = `nightly target: ${self} (main's tip, with a green '${CI_GATE}')`;
     } else if (sha) {
       if (tip.verdict === 'success') {
-        line = `nightly skipped: main moved on from ${String(self).slice(0, 9)} to ${tip.sha.slice(0, 9)}, which is green; a later run publishes it`;
+        line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)}, which is green; a later run publishes it`;
       } else {
-        // Anything settled and not green (failure, skipped, neutral, ...) holds
-        // every run until main changes, so say so; a tip still in CI is routine.
-        if (!STILL_RUNNING.includes(tip.verdict)) {
+        // A tip still in CI is routine; a settled non-green one holds every run.
+        if (SETTLED_NOT_GREEN.includes(tip.verdict)) {
           console.log(`::warning title=Nightly waits for a green main::main's tip ${tip.sha.slice(0, 9)} has '${CI_GATE}' ${tip.verdict}; no nightly until main is green again`);
         }
         line = `nightly skipped: main's tip ${tip.sha.slice(0, 9)} is not green ('${CI_GATE}' ${tip.verdict}; this run is for ${String(self).slice(0, 9)}); a later run retries`;

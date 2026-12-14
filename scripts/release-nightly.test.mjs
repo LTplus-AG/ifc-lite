@@ -183,19 +183,21 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   // Main has moved on to a tip that is already green: a later run publishes that tip, not this one.
   const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(superseded.code, 0);
-  assert.ok(superseded.line.includes(`to ${SHA.slice(0, 9)}, which is green`), superseded.line);
+  assert.ok(superseded.line.includes(`main's tip is ${SHA.slice(0, 9)}, which is green`), superseded.line);
   // A red tip warns, so a main that stays red is not a string of quiet skips.
   const logged = await logsOf(async () => {
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'failure' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'failure' }] }) });
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'skipped' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'skipped' }] }) });
+    // Still in CI, or the gate's check run not created yet: routine, no warning.
     await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: OTHER, skipped: [busy(SHA)] }) });
+    await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'absent' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'absent' }] }) });
   });
   const warning = (verdict) => `::warning title=Nightly waits for a green main::main's tip ${SHA.slice(0, 9)} has '${CI_GATE}' ${verdict}; no nightly until main is green again`;
   assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [warning('failure'), warning('skipped')]);
   const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\n`);
+  assert.equal(w.output(), `sha=${SHA}\n${'sha=\n'.repeat(8)}`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {

@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/unbounded/unbounded-tile-demand.ts b/apps/viewer/src/lib/unbounded/unbounded-tile-demand.ts
+--- a/apps/viewer/src/lib/unbounded/unbounded-tile-demand.ts
++++ b/apps/viewer/src/lib/unbounded/unbounded-tile-demand.ts
+@@ -116,7 +116,7 @@
+       if (!this.wanted(id)) return;
+       payload = decodeTilePayload(result.buffer);
+       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
+-      if (result.buffer.byteLength) save = result.buffer;
++      if (completeTile(result)) save = result.buffer;
+       else onWarning(new Error('Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
+         ' missing references, ' + result.missingProducts.length + ' missing products, ' +
+         result.failedProducts.length + ' failed products)'));

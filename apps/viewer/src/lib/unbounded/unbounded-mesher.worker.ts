@@ -8,6 +8,7 @@ import { scoutLookup, type SideData, type TileSource } from './sparse-tile-closu
 import { encodeTilePayload } from './tile-codec.js';
 import type { MeshReply, MeshRequest } from './unbounded-mesher-pool.js';
 import { meshSparseTile, type TileFrame } from './unbounded-sparse-tile.js';
+import { scanTransfers } from './unbounded-scan-protocol.js';
 import { postWorkerMessage } from './worker-post.js';
 
 let session: { source: TileSource; frame: TileFrame; memory: WebAssembly.Memory } | undefined;
@@ -46,7 +47,7 @@ async function handle(request: MeshRequest): Promise<void> {
   const buffer = encodeTilePayload(tile);
   busy = false;
   send({ kind: 'tile', result: { ...diagnostics, buffer }, heapBytes: session.memory.buffer.byteLength },
-    [buffer, diagnostics.missingProducts.buffer, diagnostics.failedProducts.buffer]);
+    [buffer, ...scanTransfers(diagnostics)]);
 }
 
 self.onmessage = ({ data }: MessageEvent<MeshRequest>) => {

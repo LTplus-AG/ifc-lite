@@ -338,7 +338,7 @@ export function subscribeViewportHealth(
       const idle = !recovery && !store.loading && !cancelStream && !store.activeLoadCanceller;
       if (info.reason === 'destroyed' && idle && retirePrewarm?.()) {
         retired = true;
-        captureDeviceLoss(info, lossContext);
+        if (!reported) captureDeviceLoss(info, lossContext);
         return;
       }
       if (cancelStream) {

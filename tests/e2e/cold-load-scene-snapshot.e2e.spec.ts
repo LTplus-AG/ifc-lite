@@ -338,6 +338,8 @@ for (const scenario of ['after', 'during', 'active', 'destroyed']) test(
   await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
   if (scenario === 'destroyed') {
     await expect(canvas).toHaveCount(0);
+    // A negative assertion passes on its first poll; give a late remount time to request a device.
+    await page.waitForTimeout(1_000);
     await expect(page.locator('html')).not.toHaveAttribute('data-requested-after-loss', 'true');
   } else {
     await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');

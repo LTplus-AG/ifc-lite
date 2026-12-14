@@ -150,7 +150,7 @@ export interface PropertyMutation {
   removedId?: number;
   /** Native member ids hidden when multiple distinct members are rename-removed at one key. */
   removedIds?: number[];
-  /** Plain delete at a key with rename-removed ids (carried onto subsequent SET rows): hides every base member at the key while preserving removed ids. */
+  /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
   deleteAll?: true;
   /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
   renameDestination?: true;

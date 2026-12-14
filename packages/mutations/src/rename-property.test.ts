@@ -3557,6 +3557,16 @@ it('reports no effective change for round-trip property renames while preserving
   idless.renameProperty([1], member('P', 'Y'), member('P', 'X'));
   expect(idless.getEffectiveChanges()).toEqual([]);
 
+  // 3b. A round trip that changed only the unit is still an effective change.
+  const unitTrip = new MutablePropertyView(null, 'model');
+  unitTrip.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  unitTrip.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  unitTrip.setProperty(1, 'P', 'Y', 'x', PropertyValueType.String, 'MILLIMETRE');
+  unitTrip.renameProperty([1], member('P', 'Y'), member('P', 'X'));
+  expect(unitTrip.getEffectiveChanges()).toMatchObject([{ kind: 'property', setName: 'P', name: 'X' }]);
+
   // 4. Control: cross-set move into a deleted same-value slot still reports the move.
   const sameValMove = new MutablePropertyView(null, 'model');
   sameValMove.setOnDemandExtractor(() => [

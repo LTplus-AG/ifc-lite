@@ -366,12 +366,20 @@ export function editedSourceMemberUnits(
  * edit, and the copy would then name a line nobody wrote.
  */
 export function retainReusedSourceMembers(pass: ExportPass): void {
-  for (const { sourceMembers } of pass.newPropertySets) {
-    for (const members of sourceMembers?.values() ?? []) {
-      for (const [name, rows] of members) {
-        // A renamed copy references its own new id. retainSharedAtoms still
-        // protects the original when another surviving set references it.
-        for (const row of rows) if (row?.name === name) pass.skipPropertySetIds.delete(row.id);
+  for (const { psets, sourceMembers } of pass.newPropertySets) {
+    if (!sourceMembers) continue;
+    for (const pset of psets) {
+      const members = sourceMembers.get(pset.name);
+      if (!members) continue;
+      const occurrences = new Map<string, number>();
+      for (const prop of pset.properties) {
+        const rows = members.get(prop.name);
+        if (!rows) continue;
+        const index = occurrences.get(prop.name) ?? 0;
+        occurrences.set(prop.name, index + 1);
+        // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
+        const row = rows[index];
+        if (row?.name === prop.name) pass.skipPropertySetIds.delete(row.id);
       }
     }
   }

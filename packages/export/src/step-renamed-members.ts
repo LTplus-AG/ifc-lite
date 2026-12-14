@@ -92,7 +92,7 @@ export function collectRenameSources(
       metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
     }
   }
-  return { destination, memberDestination, moved, reused, metadata };
+  return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata };
 }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */

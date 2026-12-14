@@ -197,7 +197,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
-        if (memberDestination(sourceName) === psetName) {
+        if (!renames?.renamedDestinations.has(psetName) && memberDestination(sourceName) === psetName) {
           const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, live.get(sourceName) ?? []);
           for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
           sourceMembers.set(psetName, untouched);
@@ -218,7 +218,7 @@ export function collectPropertyAndQuantitySetMutations(
       sourceEnums.set(set.name, editedSourceEnumerations(ctx, mutationView, entityId, set.name, members));
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
-    refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
+    refuseUnwritableMembers(mutationView, entityId, relevantPsets, unwritable, sourceMembers,
       pass.willBeEmitted(entityId), options.deltaOnly === true, memberDestination, renames?.moved);
     if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
   }

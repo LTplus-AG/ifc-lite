@@ -117,7 +117,7 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
 export function refuseUnwritableMembers(
   view: MutablePropertyView,
   entityId: number,
-  regeneratedPsetNames: ReadonlySet<string>,
+  regeneratedPsets: ReadonlyArray<PropertySet & { readonly renamedFrom?: string }>,
   unwritable: ReadonlyMap<string, readonly UnwritableMember[]>,
   sourceMembers: SourceMembers,
   hostWillBeEmitted: boolean,
@@ -126,6 +126,16 @@ export function refuseUnwritableMembers(
   moved?: ReadonlyMap<number, string>,
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
+  const regeneratedPsetNames = new Set(regeneratedPsets.map((pset) => pset.name));
+  const renamedDestByName = new Map<string, { renamedFrom: string; propNames: Set<string> }>();
+  for (const pset of regeneratedPsets) {
+    if (pset.renamedFrom !== undefined) {
+      renamedDestByName.set(pset.name, {
+        renamedFrom: pset.renamedFrom,
+        propNames: new Set(pset.properties.map((prop) => prop.name)),
+      });
+    }
+  }
   const reused = new Map<string, Set<number>>();
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   for (const [sourceName, entries] of unwritable) {
@@ -136,6 +146,8 @@ export function refuseUnwritableMembers(
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       const removal = name ? view.getPropertyMutation(entityId, setName, name) : undefined;
       if (!movedTo) {
+        const renamedDest = renamedDestByName.get(setName);
+        if (renamedDest && renamedDest.renamedFrom === sourceName && name !== '' && !renamedDest.propNames.has(name)) continue;
         if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
         if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
         if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;

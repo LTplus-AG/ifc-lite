@@ -155,7 +155,7 @@ function missingMessage(rule: Pick<CustomGroupingRule, 'grouping'>, modelId: str
 }
 
 /** Refuse up front, like `listCondition`, a run with a `customGrouping` rule on a model without definitions. */
-export function assertCustomGroupingsAnswerable(
+function assertCustomGroupingsAnswerable(
   rules: readonly { kind: string }[],
   models: readonly { id: string; customGroupings?: readonly CustomGroupingDefinition[]; store?: unknown }[],
 ): void {

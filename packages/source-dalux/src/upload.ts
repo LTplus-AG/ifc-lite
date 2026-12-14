@@ -34,7 +34,7 @@ import {
 } from './mapping.js';
 
 /** Largest part the Dalux upload endpoint accepts (spec: 104857600 bytes). */
-export const DALUX_MAX_PART_BYTES = 104_857_600;
+const DALUX_MAX_PART_BYTES = 104_857_600;
 
 /**
  * Part size actually sent. In the browser every call goes through the

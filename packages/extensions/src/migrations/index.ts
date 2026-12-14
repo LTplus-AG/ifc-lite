@@ -16,9 +16,8 @@
  */
 
 import type { ValidationResult } from '../types.js';
-import { migrateV1 } from './v1.js';
 
-export interface MigrationEntry {
+interface MigrationEntry {
   /** The schema version this migration consumes (input). */
   fromVersion: number;
   /** Produces this schema version on success (output). */
@@ -107,6 +106,3 @@ export function migrateManifest(
 
   return { ok: true, value: current };
 }
-
-// Re-export individual migrations for tests / future chain composition.
-export { migrateV1 };

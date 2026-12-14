@@ -51,7 +51,7 @@ export function splitRelatedEntity(name: string, gate?: GateContext, versions: r
 }
 
 /** EXPRESS data type of a standard property (`Pset_WallCommon.IsExternal` → `IFCBOOLEAN`), from the first version that has it. */
-export function standardDataType(pset: string, name: string, gate: GateContext, versions: readonly IFCVersion[] = ALL_VERSIONS): string | undefined {
+function standardDataType(pset: string, name: string, gate: GateContext, versions: readonly IFCVersion[] = ALL_VERSIONS): string | undefined {
   for (const v of versions) {
     const prop = gate.tables[v].psets.get(pset)?.properties.find((p) => p.name === name);
     const type = prop?.dataType ?? (prop?.kind === 'enumeration' ? 'IfcLabel' : undefined);
@@ -61,7 +61,7 @@ export function standardDataType(pset: string, name: string, gate: GateContext, 
 }
 
 /** What the mapping table needs of a class property. */
-export function snapshotBsddProperty(p: BsddClassProperty, gate?: GateContext, versions?: readonly IFCVersion[]): BsddPropertySnapshot {
+function snapshotBsddProperty(p: BsddClassProperty, gate?: GateContext, versions?: readonly IFCVersion[]): BsddPropertySnapshot {
   const out: BsddPropertySnapshot = { code: p.code };
   if (p.name !== p.code) out.name = p.name;
   for (const key of ['uri', 'propertySet', 'dataType', 'propertyValueKind', 'dimension', 'pattern'] as const) {

@@ -59,4 +59,3 @@ export function installIfc4ToIfc4x3Migration(): SchemaMigration {
   return ifc4ToIfc4x3;
 }
 
-export { ifc4ToIfc4x3 };

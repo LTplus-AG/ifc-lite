@@ -18,7 +18,6 @@ import type { Bundle, Capability } from '../types.js';
 import type { ExtensionRuntime } from './runtime.js';
 import { runBundleTests, type RegexEvaluator, type TestRunSummary } from '../testing/runner.js';
 import {
-  evaluateCompatibility,
   findAffected,
   type CompatibilityResult,
   type InstalledForCompatCheck,
@@ -144,4 +143,3 @@ export async function revalidateAgainstSdk(
   return { sdk: opts.sdk, items, needsRepair };
 }
 
-export { evaluateCompatibility };

@@ -6,7 +6,7 @@ import type JSZip from 'jszip';
 import { BCFArchiveFormatError } from './archive-errors.js';
 import type { ReportWarning } from './reader-warning.js';
 
-export function isMacOsxShadowPath(path: string): boolean {
+function isMacOsxShadowPath(path: string): boolean {
   return /(?:^|\/)__MACOSX(?:\/|$)/i.test(path);
 }
 

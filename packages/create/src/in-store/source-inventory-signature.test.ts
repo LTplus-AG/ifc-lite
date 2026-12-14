@@ -25,6 +25,7 @@ FILE_NAME('joins.ifc','',(''),(''),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
+#4=IFCPROJECT('0proj00000000000000001',$,'Wall joins',$,$,$,$,$,$);
 #1=IFCWALL('0wall00000000000000001',$,'A',$,$,$,$,$,.STANDARD.);
 #2=IFCWALL('0wall00000000000000002',$,'B',$,$,$,$,$,.STANDARD.);
 #3=IFCWALL('0wall00000000000000003',$,'C',$,$,$,$,$,.STANDARD.);

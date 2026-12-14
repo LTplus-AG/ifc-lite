@@ -38,6 +38,18 @@ function forgeCentralUncompressedSize(buffer: ArrayBuffer, size: number): ArrayB
   throw new Error('test ZIP has no central-directory entry');
 }
 
+function forgeEndRecord(buffer: ArrayBuffer, mutate: (view: DataView, offset: number) => void): ArrayBuffer {
+  const bytes = new Uint8Array(buffer.slice(0));
+  const view = new DataView(bytes.buffer);
+  for (let offset = bytes.byteLength - 22; offset >= 0; offset--) {
+    if (view.getUint32(offset, true) === 0x06054b50) {
+      mutate(view, offset);
+      return bytes.buffer;
+    }
+  }
+  throw new Error('test ZIP has no end-of-central-directory record');
+}
+
 function toArrayBuffer(text: string): ArrayBuffer {
   const bytes = new TextEncoder().encode(text);
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -161,6 +173,31 @@ describe('unwrapIfcZip', () => {
     // STEP_HEADER is ~60 bytes; a 10-byte limit forces the guard to fire
     // without needing a real multi-gigabyte fixture.
     await expect(unwrapIfcZipWithLimit(zip, 10)).rejects.toThrow(/refusing to decompress/);
+  });
+
+  // Security regression acf_698f0db9e665ce8b5aea92f5b38fda0e: generic
+  // callers must not materialize unbounded archive metadata or model output.
+  it('caps generic extraction at 512 MiB before inflation', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeCentralUncompressedSize(zip, 512 * 1024 * 1024 + 1);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/over the 0\.5 GiB limit/);
+  });
+
+  it('rejects excessive archive entry counts before JSZip materializes them', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeEndRecord(zip, (view, offset) => {
+      view.setUint16(offset + 8, 4097, true);
+      view.setUint16(offset + 10, 4097, true);
+    });
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/more than 4096 entries/);
+  });
+
+  it('rejects oversized central-directory metadata before JSZip loads it', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeEndRecord(zip, (view, offset) => {
+      view.setUint32(offset + 12, 16 * 1024 * 1024 + 1, true);
+    });
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/central directory exceeds the 16 MiB limit/);
   });
 
   it('aborts inflation when forged metadata understates the actual model size', async () => {

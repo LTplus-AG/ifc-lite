@@ -4,48 +4,64 @@
 
 /**
  * Authored names from apps/viewer/public/samples (building-architecture.ifc,
- * infra-bridge.ifc) that the lexical matcher used to assign wrong (#13669).
- * The fixture holds only the KBOB codes and names these cases need, with
- * invented factors.
+ * infra-bridge.ifc) that the lexical matcher used to assign wrong (#13669),
+ * and the near misses review found around the fix. The fixture holds only the
+ * KBOB codes and names these cases need, with invented factors.
  */
 
 import { describe, expect, it } from 'vitest';
 import { matchMaterials, parseDataset } from '../src/index.js';
+import { lexicalMatch } from '../src/match.js';
 import { readJson } from './helpers.js';
 
 const dataset = parseDataset(readJson('./fixtures/synthetic-matcher.json'));
 const match = (name: string) => matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], dataset);
 const assigned = async (name: string) => (await match(name)).assignments.get(name)?.code;
+const scoreOf = (name: string, code: string) => lexicalMatch({ name }, dataset, 50).find((c) => c.code === code)?.score;
 
 describe('sample material names (#13669)', () => {
-  it('reads sand-lime as Kalksandstein, not Sand', async () => {
+  it('reads sand-lime masonry as Kalksandstein, not Sand', async () => {
     for (const name of ['stone_sand-lime', 'Sand-lime brick', 'Sandlime', 'Sandlime block', 'Calcium silicate brick']) expect(await assigned(name), name).toBe('02.002');
   });
 
-  it('assigns no masonry block to granite masonry, and natural stone to granite', async () => {
-    const { matches, assignments } = await match('stone_granite_masonry');
-    expect(assignments.has('stone_granite_masonry')).toBe(false);
-    // Still listed for the user to pick.
-    expect(matches[0].candidates.map((c) => c.code)).toContain('02.002');
-    expect(await assigned('Granite')).toBe('11.015');
-    // Natural stone is any of the entries `Naturstein` ranks.
-    expect(await assigned('Natural stone')).toMatch(/^(?:11\.015|03\.009)$/);
-  });
-
-  it('ranks the product a word names over its family: MDF, not Brettschichtholz', async () => {
-    expect(await assigned('wood_mdf_plate')).toBe('07.012');
-    // A repeated word is charged once.
-    const { matches } = await match('wood wood mdf mdf');
-    expect(matches[0].candidates.find((c) => c.code === '07.002')?.score).toBe((await match('wood mdf')).matches[0].candidates.find((c) => c.code === '07.002')?.score);
+  it('leaves sand-lime mortar, render and plaster unassigned', async () => {
+    for (const name of ['Sand lime mortar', 'Sand-lime mortar', 'Sand/lime render', 'Sand lime plaster', 'Sandlime mortar']) expect(await assigned(name), name).toBeUndefined();
   });
 
   it('keeps calcium silicate boards and sand limestone off Kalksandstein', async () => {
     for (const name of ['Calcium silicate board', 'Sand limestone']) expect(await assigned(name), name).not.toBe('02.002');
   });
 
+  it('assigns no masonry block to granite masonry', async () => {
+    const { matches, assignments } = await match('stone_granite_masonry');
+    expect(assignments.has('stone_granite_masonry')).toBe(false);
+    // Still listed for the user to pick.
+    expect(matches[0].candidates.map((c) => c.code)).toContain('02.002');
+  });
+
+  it('reads granite and natural stone as a slab only when named as one', async () => {
+    for (const name of ['Granite slab', 'Granite tiles', 'Granite paving', 'Natural stone cladding']) expect(await assigned(name), name).toBe('11.015');
+    // Bare or as aggregate, no KBOB entry fits.
+    for (const name of ['Granite', 'Natural stone', 'Granite aggregate', 'crushed granite', 'Granite chippings', 'Granite gravel', 'Natural stone gravel']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    expect(await assigned('Granite sand')).toBe('03.013');
+    // Whole words only.
+    for (const name of ['Natural stoneware tiles', 'Granitersatz', 'Graniteware']) expect(await assigned(name), name).toBeUndefined();
+    // Stoneware is no natural stone: the brick key alone decides, as on main.
+    expect(await assigned('Natural stoneware brick')).toBe('02.001');
+  });
+
+  it('ranks the product a word names over its family: MDF, not Brettschichtholz', async () => {
+    for (const name of ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF']) expect(await assigned(name), name).toBe('07.012');
+    // A repeated word is charged once.
+    expect(scoreOf('wood wood mdf mdf', '07.002')).toBe(scoreOf('wood mdf', '07.002'));
+  });
+
   it('charges a word only an entry has whole, not a compound part', async () => {
-    // `fibre` is inside MDF's `fibres`, `fenster` inside Fensterrahmen: neither asks for a more specific product.
-    expect(await assigned('Wood fibre board')).toBe('07.002');
+    // `fibre` is inside MDF's `fibres`: it costs what a word no entry names costs.
+    expect(scoreOf('Wood fibre board', '07.002')).toBe(scoreOf('Wood zzz board', '07.002'));
+    // `fenster` is inside Fensterrahmen: glazing keeps its rank.
     expect(await assigned('Glas Fenster')).toBe('05.001');
   });
 

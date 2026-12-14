@@ -185,6 +185,51 @@
    }
   },
   {
+   "code": "03.011",
+   "uuid": "00000000-0000-4000-8000-000000000020",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Kies gebrochen",
+    "fr": "Gravier concassé"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
    "code": "03.013",
    "uuid": "00000000-0000-4000-8000-000000000005",
    "group": {
@@ -581,6 +626,51 @@
      "total": 0.684,
      "production": 0.547,
      "disposal": 0.137
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.005",
+   "uuid": "00000000-0000-4000-8000-000000000021",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Holzwolle-Leichtbauplatte, zementgebunden",
+    "fr": "Panneau de bois léger à paille de bois liée par du ciment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
     }
    },
    "biogenicCarbon": 0,

@@ -17,7 +17,18 @@ const GLASS = ['Isolierverglasung'];
 const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
-const NATURAL_STONE = ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'];
+/**
+ * No KBOB term: the key explains its words without naming an entry, so a
+ * name it explains in full stays unassigned (`Sand lime mortar`, `Granite`),
+ * and beside another key it makes a second concept (`granite masonry`).
+ */
+const NO_ENTRY: readonly string[] = [];
+// Mortar and plaster made with sand and lime: no brick, and no KBOB entry of their own.
+const SAND_LIME_BINDERS = Object.fromEntries(['sand lime', 'sandlime'].flatMap((k) => ['mortar', 'render', 'plaster'].map((use) => [`${k} ${use}`, NO_ENTRY])));
+// Stone as a slab is the generic natural stone slab; as aggregate (`crushed granite`, `Natural stone gravel`) it is not.
+const STONE_SLABS = Object.fromEntries(
+  ['granite', 'natural stone'].flatMap((stone) => ['slab', 'tile', 'paving', 'cladding', 'floor'].map((use) => [`${stone} ${use}`, ['Natursteinplatte']])),
+);
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -47,7 +58,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -132,8 +143,10 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   'calcium silicate brick': ['Kalksandstein'],
   'calcium silicate block': ['Kalksandstein'],
   'calcium silicate masonry': ['Kalksandstein'],
-  granite: ['Natursteinplatte'],
-  'natural stone': NATURAL_STONE,
+  ...SAND_LIME_BINDERS,
+  granite: NO_ENTRY,
+  'natural stone': NO_ENTRY,
+  ...STONE_SLABS,
   'concrete block': ['Zementstein'],
   plasterboard: ['Gipskartonplatte'],
   plywood: ['Sperrholz', 'Furniersperrholz'],
@@ -178,7 +191,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   trockenbau: PLASTERBOARD,
   rigips: ['Gipskartonplatte'],
   gipsplatte: ['Gipskartonplatte'],
-  naturstein: NATURAL_STONE,
+  naturstein: ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'],
   edelstahl: ['Chromnickelstahlblech', 'Chromstahlblech'],
   // The sheet, ahead of the sinks and worktops named after it.
   chromstahl: ['Chromstahlblech'],

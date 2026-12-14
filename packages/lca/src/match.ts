@@ -195,11 +195,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);
     const score = Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint);
-    return { e, directScore, viaSynonyms, sharedLengths, sharedGroups, score };
+    return { e, named: specific.length - unnamed, directScore, viaSynonyms, sharedLengths, sharedGroups, score };
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties: shared lengths, then the authored words (`Wärmedämmung, EPS`:
+    // Ties: shared lengths, then the specific words (`Bois MDF`: MDF over
+    // Brettschichtholz), then the authored words (`Wärmedämmung, EPS`:
     // EPS over Glaswolle), then the synonym keys (`prefabbeton gevel`:
     // Betonfertigteil over Magerbeton), then shared number groups (EPS 200
     // over a shorter EPS 100), then the shorter name, then fewer numbers
@@ -207,6 +208,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     .sort((a, b) =>
       b.score - a.score ||
       b.sharedLengths - a.sharedLengths ||
+      b.named - a.named ||
       b.directScore - a.directScore ||
       b.viaSynonyms - a.viaSynonyms ||
       b.sharedGroups - a.sharedGroups ||

@@ -195,10 +195,64 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/2 GiB or larger/);
   });
 
-  it('rejects a local file name whose length differs from its central entry', async () => {
+  it('resolves a per-entry ZIP64 local-header offset like JSZip', async () => {
     const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
-    new DataView(zip.buffer).setUint16(26, 0xffff, true);
-    await expect(unwrapIfcZip(zip.buffer)).rejects.toThrow(/local file header does not match/);
+    const view = new DataView(zip.buffer);
+    let central = -1;
+    for (let offset = 0; offset <= zip.byteLength - 46; offset++) {
+      if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
+    }
+    const nameLength = view.getUint16(central + 28, true);
+    // Re-emit the central record with the offset sentinel and a ZIP64 extra
+    // field holding the real offset (0).
+    const record = new Uint8Array(46 + nameLength + 12);
+    record.set(zip.subarray(central, central + 46 + nameLength));
+    const recordView = new DataView(record.buffer);
+    recordView.setUint16(30, 12, true);
+    recordView.setUint32(42, 0xffffffff, true);
+    recordView.setUint16(46 + nameLength, 0x0001, true);
+    recordView.setUint16(48 + nameLength, 8, true);
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(8, 1, true);
+    endView.setUint16(10, 1, true);
+    endView.setUint32(12, record.byteLength, true);
+    endView.setUint32(16, central, true);
+    const rebuilt = new Uint8Array(central + record.byteLength + end.byteLength);
+    rebuilt.set(zip.subarray(0, central));
+    rebuilt.set(record, central);
+    rebuilt.set(end, central + record.byteLength);
+    expect(new TextDecoder().decode(await unwrapIfcZip(rebuilt.buffer))).toBe(STEP_HEADER);
+  });
+
+  it('bounds local file names shared by many central entries', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const view = new DataView(zip.buffer);
+    let central = -1;
+    for (let offset = 0; offset <= zip.byteLength - 46; offset++) {
+      if (view.getUint32(offset, true) === 0x02014b50) { central = offset; break; }
+    }
+    const nameLength = view.getUint16(central + 28, true);
+    const record = zip.slice(central, central + 46 + nameLength);
+    // 300 central entries all naming one local header that claims a
+    // 65535-byte name: about 19 MiB of local names JSZip would decode.
+    const count = 300;
+    const directory = new Uint8Array(record.byteLength * count);
+    for (let i = 0; i < count; i++) directory.set(record, i * record.byteLength);
+    const end = new Uint8Array(22);
+    const endView = new DataView(end.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(8, count, true);
+    endView.setUint16(10, count, true);
+    endView.setUint32(12, directory.byteLength, true);
+    endView.setUint32(16, central, true);
+    const forged = new Uint8Array(central + directory.byteLength + end.byteLength);
+    forged.set(zip.subarray(0, central));
+    new DataView(forged.buffer).setUint16(26, 0xffff, true);
+    forged.set(directory, central);
+    forged.set(end, central + directory.byteLength);
+    await expect(unwrapIfcZip(forged.buffer)).rejects.toThrow(/local file names exceed the 16 MiB limit/);
   });
 
   it('rejects central-directory extra fields over the 1 MiB budget', async () => {

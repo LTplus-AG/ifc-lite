@@ -32,6 +32,27 @@ function findEndRecord(view: DataView): number {
   throw invalidStructure('the end-of-directory record is missing');
 }
 
+/** An entry's local-header offset, read from its ZIP64 extra field when the
+ * 32-bit field holds the sentinel, the way JSZip resolves it (last 0x0001
+ * field wins; the sizes it also overrides come first). Offsets of 4 GiB or
+ * more are unsupported. */
+function localHeaderOffset(view: DataView, cursor: number, entryEnd: number): number | undefined {
+  const offset = view.getUint32(cursor + 42, true);
+  if (offset !== 0xffffffff) return offset;
+  let value: number | undefined;
+  let valueEnd = 0;
+  for (let field = cursor + 46 + view.getUint16(cursor + 28, true); field + 4 < entryEnd;) {
+    const fieldEnd = field + 4 + view.getUint16(field + 2, true);
+    if (view.getUint16(field, true) === 0x0001) { value = field + 4; valueEnd = Math.min(fieldEnd, entryEnd); }
+    field = fieldEnd;
+  }
+  if (value === undefined) return undefined;
+  if (view.getUint32(cursor + 24, true) === 0xffffffff) value += 8;
+  if (view.getUint32(cursor + 20, true) === 0xffffffff) value += 8;
+  if (value + 8 > valueEnd || view.getUint32(value + 4, true) !== 0) return undefined;
+  return view.getUint32(value, true);
+}
+
 /**
  * Bound and validate the directory before JSZip creates an object per entry.
  * ZIP64 end-of-directory fields are rejected instead of letting
@@ -72,6 +93,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   // JSZip reads offsets as signed 32-bit integers.
   if (cursor > 0x7fffffff) throw invalidStructure('the central directory starts beyond the 2 GiB the reader can address');
   let extraFieldBytes = 0;
+  let localNameBytes = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {
       throw invalidStructure('a central-directory entry is missing or truncated');
@@ -84,12 +106,15 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
       throw invalidStructure('a central-directory entry exceeds the declared bounds');
     }
     // JSZip decodes each entry's LOCAL file name, and many central entries may
-    // share one local header; matching lengths keep that work within the
-    // already-bounded central directory.
-    const nameLength = view.getUint16(cursor + 28, true);
-    const local = view.getUint32(cursor + 42, true) + prepended;
-    if (local + 30 > view.byteLength || view.getUint16(local + 26, true) !== nameLength) {
-      throw invalidStructure('a local file header does not match its central-directory entry');
+    // share one local header, so those names get their own byte budget.
+    const offset = localHeaderOffset(view, cursor, next);
+    if (offset === undefined) throw invalidStructure('a central-directory entry has no readable local header offset');
+    const local = offset + prepended;
+    if (local > 0x7fffffff) throw invalidStructure('a local file header lies beyond the 2 GiB the reader can address');
+    if (local + 30 > view.byteLength) throw invalidStructure('a local file header lies outside the archive');
+    localNameBytes += view.getUint16(local + 26, true);
+    if (localNameBytes > MAX_CENTRAL_DIRECTORY_BYTES) {
+      throw invalidStructure('the local file names exceed the 16 MiB limit');
     }
     extraFieldBytes += view.getUint16(cursor + 30, true);
     if (extraFieldBytes > MAX_EXTRA_FIELD_BYTES) {

@@ -248,7 +248,9 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     output = new Uint8Array(declaredSize);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return Promise.reject(fail('could not be extracted: array buffer allocation failed'));
+    // No entry name here: names are file data and must not steer the
+    // viewer's out-of-memory classification.
+    return Promise.reject(new ZipEntryLimitError('This .ifcZIP archive entry could not be extracted: array buffer allocation failed.'));
   }
 
   return new Promise((resolve, reject) => {

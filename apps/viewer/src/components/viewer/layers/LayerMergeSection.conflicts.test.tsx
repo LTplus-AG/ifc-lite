@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render, settle, type } from '@/test/render.js';
@@ -14,6 +14,7 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { useLayerAutomationReview } from '@/lib/layers/automation-review';
 import { computeLayerId, setProvenance, type IfcxFile } from '@ifc-lite/ifcx';
+import type { MergeConflict } from '@ifc-lite/merge';
 import { LayerMergeSection } from './LayerMergeSection.js';
 
 function createCandidateLayer(intent: string): IfcxFile {
@@ -65,18 +66,20 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  mock.restoreAll();
   globalThis.fetch = originalFetch;
   localStorage.removeItem('ifc-lite:collab:server-url');
   useLayerAutomationReview.setState({ candidate: null });
   for (const item of getToasts()) dismiss(item.id);
 });
 
-async function mountPreview(conflicts: unknown[]) {
+async function mountPreview(conflicts: MergeConflict[]) {
   const store = await getBrowserLayerStore();
   const candidate = createCandidateLayer(`conflicts candidate ${reviewSeq}`);
   store.storeLayer(candidate);
 
   const merges: MergeRequest[] = [];
+  const warn = mock.method(console, 'warn', () => {});
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/refs')) {
@@ -93,7 +96,11 @@ async function mountPreview(conflicts: unknown[]) {
       }
       return jsonResponse({ status: 'merged', merge_layer: 'merged-layer-01' });
     }
-    return jsonResponse({ id: 'x' });
+    if (url.endsWith('/reviews') && init?.method === 'GET') {
+      return jsonResponse({ reviews: [] });
+    }
+    // pushLayer: the candidate is published before preview and merge.
+    return jsonResponse({ id: candidate.header.id });
   }) as typeof globalThis.fetch;
 
   const ui = render(<LayerMergeSection />);
@@ -122,6 +129,11 @@ async function mountPreview(conflicts: unknown[]) {
   assert.ok(previewButton, 'expected Preview button');
   click(previewButton);
   await settle();
+  // The review section lists reviews on mount, and a malformed listing only
+  // warns, so mounting and previewing must log no warnings at all. The stub
+  // once answered the listing with { id } (#13609 review).
+  assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [], 'the review listing loads');
+  warn.mock.restore();
 
   return { ui, merges, findButton };
 }
@@ -130,11 +142,11 @@ describe('LayerMergeSection: conflict row editing, bulk selection, and delete wa
   it('validates edited replacement JSON before enabling merge and submits parsed attributes', async () => {
     const { ui, merges, findButton } = await mountPreview([
       {
-        kind: 'modify-modify',
+        kind: 'concurrent-edit',
         path: '/model/wall-1',
         componentKey: 'pset:Pset_WallCommon',
-        ours: { attributes: { FireRating: '60' } },
-        theirs: { attributes: { FireRating: '90' } },
+        ours: { hash: 'h-ours', attributes: { FireRating: '60' } },
+        theirs: { hash: 'h-theirs', attributes: { FireRating: '90' } },
       },
     ]);
 
@@ -176,25 +188,25 @@ describe('LayerMergeSection: conflict row editing, bulk selection, and delete wa
   it('supports per-componentKey group selection and all-ours bulk actions', async () => {
     const { ui, findButton } = await mountPreview([
       {
-        kind: 'modify-modify',
+        kind: 'concurrent-edit',
         path: '/model/w1',
         componentKey: 'pset:Pset_WallCommon',
-        ours: { attributes: { A: 1 } },
-        theirs: { attributes: { A: 2 } },
+        ours: { hash: 'h-ours', attributes: { A: 1 } },
+        theirs: { hash: 'h-theirs', attributes: { A: 2 } },
       },
       {
-        kind: 'modify-modify',
+        kind: 'concurrent-edit',
         path: '/model/w2',
         componentKey: 'pset:Pset_WallCommon',
-        ours: { attributes: { B: 1 } },
-        theirs: { attributes: { B: 2 } },
+        ours: { hash: 'h-ours', attributes: { B: 1 } },
+        theirs: { hash: 'h-theirs', attributes: { B: 2 } },
       },
       {
-        kind: 'modify-modify',
+        kind: 'concurrent-edit',
         path: '/model/d1',
         componentKey: 'pset:Other',
-        ours: { attributes: { C: 1 } },
-        theirs: { attributes: { C: 2 } },
+        ours: { hash: 'h-ours', attributes: { C: 1 } },
+        theirs: { hash: 'h-theirs', attributes: { C: 2 } },
       },
     ]);
 
@@ -237,7 +249,7 @@ describe('LayerMergeSection: conflict row editing, bulk selection, and delete wa
         kind: 'modify-vs-delete',
         path: '/model/w2',
         subtree: ['/building/wall/sub1', '/building/wall/sub2'],
-        ours: { attributes: { Name: 'W2' } },
+        ours: { hash: 'h-ours', attributes: { Name: 'W2' } },
       },
     ]);
 

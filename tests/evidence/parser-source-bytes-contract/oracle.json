@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Treat +/-Infinity like NaN (!Number.isFinite) in source-bytes-contract.ts clampRange so decodeUtf8(2, Infinity) returns empty string instead of remainder and fails source-bytes.test.ts (#13382).",
+  "key": "packages/parser/src/source-bytes-contract.ts",
+  "mutation": "tests/evidence/parser-source-bytes-contract/reject-infinity-clamp.oracle.patch",
+  "test": "packages/parser/src/source-bytes.test.ts"
+}

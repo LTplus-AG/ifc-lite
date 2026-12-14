@@ -308,7 +308,9 @@ describe('matchMaterials', () => {
     // `gipsplatte` heads `Rigipsplatte`, so it needs no key of its own.
     expect(nameNegations('Wand ohne Rigipsplatte').excluded).toContain('gipskartonplatte');
     // `Trockenbau` affirms Gipskartonplatte, which spares it, as it did before r11 and does for `ohne Rigips`.
-    expect(nameNegations('Trockenbau ohne Rigipsplatte')).toEqual({ ...nameNegations('Trockenbau ohne Rigips'), excluded: ['rigipsplatte'] });
+    for (const [name, word] of [['Trockenbau ohne Rigipsplatte', 'rigipsplatte'], ['Trockenbau ohne Rigips', 'rigips']]) {
+      expect(nameNegations(name), name).toEqual({ excluded: [word], swallowed: [], unclear: false });
+    }
   });
 
   it('excludes only what the name lacks, in every spelling (Neon r3 on #13361)', async () => {

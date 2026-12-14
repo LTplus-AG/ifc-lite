@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Witnesses point-cloud render option defaults, stride/deviation clamping, and classMask snapshot isolation extracted into point-cloud-options.ts.",
+  "key": "packages/renderer/src/pointcloud/point-cloud-options.ts",
+  "mutation": "tests/evidence/point-cloud-options/preserve-deviation-range-clamp.oracle.patch",
+  "test": "packages/renderer/src/point-cloud-options.test.ts"
+}

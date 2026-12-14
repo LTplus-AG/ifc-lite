@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { groupHintsFor } from './hints.js';
+import { hintedGroups } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 import { ABBREVIATIONS } from './synonyms.js';
@@ -149,7 +149,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const synonyms = expandSynonyms(cleaned);
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
-  const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
+  const inHinted = hintedGroups(query.ifcType);
   const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
   const queryGroups = valueGroups(cleaned);
   // Shared groups break ties. An exact key counts double, so `C30/37` ranks
@@ -172,7 +172,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const name = synonyms.complete
       ? Math.max(viaSynonyms, WEIGHTS.explained * directScore)
       : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
-    const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
+    const hinted = inHinted?.(e.material.code) ?? true;
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);
     const score = Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint);

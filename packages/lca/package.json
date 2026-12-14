@@ -13,6 +13,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./model-matcher": {
+      "types": "./dist/model-matcher.d.ts",
+      "import": "./dist/model-matcher.js",
+      "default": "./dist/model-matcher.js"
+    },
     "./datasets/*.json": "./datasets/*.json"
   },
   "scripts": {
@@ -21,6 +26,9 @@
     "dev": "pnpm exec tsc --watch",
     "test": "vitest run",
     "dataset:kbob": "node scripts/kbob-to-dataset.mjs"
+  },
+  "dependencies": {
+    "@ifc-lite/ai": "workspace:^"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

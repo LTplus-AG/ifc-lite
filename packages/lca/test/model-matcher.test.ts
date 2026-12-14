@@ -1,0 +1,101 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { createRootBudget, type AiTransport, type TransportCall } from '@ifc-lite/ai';
+import { describe, expect, it } from 'vitest';
+import { matchMaterials } from '../src/index.js';
+import { ModelMatchError, modelMatcher } from '../src/model-matcher.js';
+import { synthetic } from './helpers.js';
+
+const ds = synthetic();
+
+/** The shortlist as the model saw it: line number to code. */
+function listed(call: TransportCall<string>): string[] {
+  return [...call.messages[0].matchAll(/^\d+\. (\S+) /gm)].map((m) => m[1]);
+}
+
+/** A transport that answers with `reply(shortlist)` and records each call. */
+function stub(reply: (codes: string[]) => string, calls: TransportCall<string>[] = []): AiTransport<string> {
+  return async (call) => {
+    calls.push(call);
+    const text = reply(listed(call));
+    call.onChunk(text);
+    call.onFinishReason('stop');
+    call.onComplete(text);
+  };
+}
+
+const budget = () => createRootBudget({ maxRequests: 10, maxOutputTokens: 10_000 });
+const rank = (...pairs: [number, number][]) => JSON.stringify({ ranking: pairs.map(([candidate, score]) => ({ candidate, score })) });
+
+describe('modelMatcher', () => {
+  it('reranks the retrieved shortlist by the model score and maps numbers back to codes', async () => {
+    const calls: TransportCall<string>[] = [];
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([2, 0.9], [1, 0.4]), calls) });
+    const got = await matcher.match({ name: 'Stahlbeton 2816491304', ifcType: 'IfcWall' }, ds, 5);
+    const shortlist = listed(calls[0]);
+    expect(got).toEqual([
+      { code: shortlist[1], score: 0.9 },
+      { code: shortlist[0], score: 0.4 },
+    ]);
+    expect(calls[0].messages[0]).toContain('IFC element type: IfcWall');
+    expect(calls[0].outputSchema?.name).toBe('kbob_ranking');
+  });
+
+  it('skips unknown numbers, repeats and bad scores, and clamps scores to 0..1', async () => {
+    const reply = JSON.stringify({ ranking: [
+      { candidate: 99, score: 0.99 }, { candidate: 1, score: 1.7 }, { candidate: 1, score: 0.2 },
+      { candidate: 2, score: 'high' }, { candidate: 3, score: -1 },
+    ] });
+    const calls: TransportCall<string>[] = [];
+    const got = await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => reply, calls) }).match({ name: 'Beton' }, ds, 5);
+    const shortlist = listed(calls[0]);
+    expect(got).toEqual([{ code: shortlist[0], score: 1 }, { code: shortlist[2], score: 0 }]);
+  });
+
+  it('widens a weak shortlist to the element type groups so the model still sees candidates', async () => {
+    const calls: TransportCall<string>[] = [];
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) }).match({ name: 'Xyzzy', ifcType: 'IfcRailing' }, ds, 5);
+    // IfcRailing hints group 06 only.
+    expect(listed(calls[0])).toEqual(ds.materials.filter((m) => m.code.startsWith('06.')).map((m) => m.code));
+  });
+
+  it.each([
+    ['not json', 'invalid-output'],
+    ['{"ranking": 3}', 'invalid-output'],
+  ] as const)('throws ModelMatchError on output %j', async (text, kind) => {
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => text) });
+    await expect(matcher.match({ name: 'Beton' }, ds, 5)).rejects.toMatchObject({ name: 'ModelMatchError', kind, materialName: 'Beton' });
+  });
+
+  it('throws instead of falling back when the budget is spent or the provider fails', async () => {
+    const spent = createRootBudget({ maxRequests: 1, maxOutputTokens: 10_000 });
+    const matcher = modelMatcher({ model: 'm', budget: spent, transport: stub(() => rank([1, 0.9])) });
+    await matcher.match({ name: 'Beton' }, ds, 5);
+    await expect(matcher.match({ name: 'Holz' }, ds, 5)).rejects.toMatchObject({ kind: 'refused' });
+
+    const failing: AiTransport<string> = () => Promise.reject(new Error('HTTP 429'));
+    const err = await modelMatcher({ model: 'm', budget: budget(), transport: failing }).match({ name: 'Beton' }, ds, 5).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelMatchError);
+    expect((err as ModelMatchError).kind).toBe('error');
+  });
+
+  it('stops a matchMaterials batch on the first model failure and keeps the caller cancellation reason', async () => {
+    const failing: AiTransport<string> = () => Promise.reject(new Error('HTTP 500'));
+    const shares = ['Beton', 'Holz'].map((materialName, elementId) => ({ elementId, materialName, quantities: { m3: 1 } }));
+    await expect(matchMaterials(shares, ds, { matcher: modelMatcher({ model: 'm', budget: budget(), transport: failing }) })).rejects.toBeInstanceOf(ModelMatchError);
+
+    const cancelled = new AbortController();
+    cancelled.abort(new Error('user left'));
+    const matcher = modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.9])) });
+    await expect(matcher.match({ name: 'Beton' }, ds, 5, cancelled.signal)).rejects.toThrow('user left');
+  });
+
+  it('records a usage receipt for every request', async () => {
+    const receipts: unknown[] = [];
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.9])), onReceipt: (r) => receipts.push(r) }).match({ name: 'Beton' }, ds, 5);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({ route: 'lca-match', model: 'm' });
+  });
+});

@@ -69,5 +69,42 @@ ran on them, 13/20 after later review fixes and 14/20 with the final
 negation reading, none tuned on them. Treat the holdout number as the
 realistic one.
 
+## Model reranking
+
+`@ifc-lite/lca/model-matcher` keeps the lexical matcher as stage one and lets
+a language model rank its shortlist for the element type. A weak shortlist
+widens to the element type's KBOB groups, so a name the lexical stage cannot
+read still reaches the model. Every model failure (spent budget, timeout,
+provider error, unreadable output) throws `ModelMatchError`; it never falls
+back to the lexical order silently.
+
+```ts
+import { createRootBudget } from '@ifc-lite/ai';
+import { chatCompletionsTransport } from '@ifc-lite/ai/chat-completions';
+import { matchMaterials, type LcaDataset, type MaterialQuantity } from '@ifc-lite/lca';
+import { modelMatcher } from '@ifc-lite/lca/model-matcher';
+
+declare const shares: MaterialQuantity[];
+declare const dataset: LcaDataset;
+declare const apiKey: string;
+
+const model = 'your-model-id';
+const matcher = modelMatcher({
+  model,
+  transport: chatCompletionsTransport({ model, apiKey, baseUrl: 'https://openrouter.ai/api/v1' }),
+  budget: createRootBudget({ maxRequests: 200, maxOutputTokens: 200_000 }),
+});
+const { assignments } = await matchMaterials(shares, dataset, { matcher, concurrency: 2 });
+```
+
+`node scripts/bench-matcher.mjs --model` scores it on the benchmark with the
+CLI's `IFC_LITE_AI_*` variables. Measured on 2026-12-13 through OpenRouter,
+`openai/gpt-6.2-sol` and `openai/gpt-6-luna` both score 56/56 on `cases` and
+15/20 top-1 on `holdout`, against a lexical shortlist that then scored 11/20.
+The lexical matcher now scores 14/20 and the model run has not been repeated
+on it. The five misses were the same for both models: the accepted code was
+not in the 15-entry shortlist, so better retrieval, not a stronger model, is
+the next gain.
+
 KBOB data: Koordinationskonferenz der Bau- und Liegenschaftsorgane der
 öffentlichen Bauherren. Credit `dataset.attribution` in reports.

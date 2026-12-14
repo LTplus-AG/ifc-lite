@@ -102,7 +102,7 @@ async function ensureWasmScanApi(): Promise<Pick<WasmScanApi, 'scanEntitiesFastB
   const wasmMod = cachedWasmMod ?? (cachedWasmMod = await import('@ifc-lite/wasm'));
   const api = new wasmMod.IfcAPI();
   cachedFullScanApi = {
-    // Bind so `parseColumnar` can call without needing the IfcAPI receiver.
+    // Bind so `scanAndBuildColumnarStore` can call without needing the IfcAPI receiver.
     scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api),
   };
   return cachedFullScanApi;
@@ -223,7 +223,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // We never transfer or clone it. The parser's UTF-8 reader also supports
     // runtimes that reject TextDecoder over SAB-backed views.
     //
-    // Initialise the WASM scanner. `parseColumnar` prefers the WASM scan when
+    // Initialise the WASM scanner. `scanAndBuildColumnarStore` prefers the WASM scan when
     // `wasmApi` is supplied (5–10× faster on huge files — a 14 M-entity, 986 MB
     // file goes from ~28 s of JS tokenising to ~5 s of Rust+SIMD).
     //
@@ -285,7 +285,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       preScanned = takeEntityIndex();
     }
 
-    // `undefined` when the handoff succeeded — parseColumnar then uses the
+    // `undefined` when the handoff succeeded — scanAndBuildColumnarStore then uses the
     // pre-scanned index and never touches the (uncompiled) wasm scanner. If the
     // index were somehow empty, the scanner falls through to the JS tokeniser.
     const wasmInit = wasmApiPromise;

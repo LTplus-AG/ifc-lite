@@ -319,7 +319,9 @@ export async function buildColumnarStore(
 /**
  * Scan and build a columnar store without attaching on-demand property/quantity
  * closures. Used by `parser.worker.ts`, which only transfers columnar buffers
- * and leaves main-thread accessors to `fromTransport`.
+ * and leaves main-thread accessors to `fromTransport`. Until those are attached,
+ * `getProperties` / `getQuantities` read only the (empty) property and quantity
+ * tables, so worker code must not rely on them.
  */
 export async function scanAndBuildColumnarStore(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,

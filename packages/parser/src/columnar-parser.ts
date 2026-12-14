@@ -131,19 +131,15 @@ export interface IfcDataStore extends IfcStoreBase {
 
 /** Attach main-thread on-demand property/quantity readers to a store built by `buildColumnarStore`. */
 export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
-    store.getProperties = function getProperties(this: IfcDataStore | undefined, expressId) {
-        const target = this ?? store;
-        if (target.onDemandPropertyMap && target.onDemandPropertyMap.size > 0) {
-            return extractPropertiesOnDemand(target, expressId) as PropertySet[];
-        }
-        return target.properties.getForEntity(expressId);
+    // Same contract as before the split: the maps captured here decide, reads go through `this`.
+    const { onDemandPropertyMap, onDemandQuantityMap } = store;
+    store.getProperties = function getProperties(this: IfcDataStore, expressId) {
+        if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
+        return this.properties.getForEntity(expressId);
     };
-    store.getQuantities = function getQuantities(this: IfcDataStore | undefined, expressId) {
-        const target = this ?? store;
-        if (target.onDemandQuantityMap && target.onDemandQuantityMap.size > 0) {
-            return extractQuantitiesOnDemand(target, expressId) as QuantitySet[];
-        }
-        return target.quantities.getForEntity(expressId);
+    store.getQuantities = function getQuantities(this: IfcDataStore, expressId) {
+        if (onDemandQuantityMap && onDemandQuantityMap.size > 0) return extractQuantitiesOnDemand(this, expressId) as QuantitySet[];
+        return this.quantities.getForEntity(expressId);
     };
     return store;
 }

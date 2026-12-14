@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -201,5 +204,64 @@ test('issue #13306: expanded cold-load-scene-snapshot isolates from heavy shard-
       false,
       `${sibling} should not share shard ${coldShard + 1} with cold-load-scene-snapshot.e2e.spec.ts`,
     );
+  }
+});
+
+function withConfigTree(testMatch, fn) {
+  const root = mkdtempSync(join(tmpdir(), 'ci-e2e-shards-'));
+  try {
+    mkdirSync(join(root, 'tests/e2e'), { recursive: true });
+    for (const f of ['alpha', 'beta', 'collab-one']) writeFileSync(join(root, `tests/e2e/${f}.e2e.spec.ts`), '');
+    writeFileSync(join(root, 'playwright.config.ts'), `projects: [{\n  name: 'viewer-e2e-ci',\n  testMatch: /${testMatch}/,\n}]\n`);
+    return fn(root);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test('#12921: a testMatch name that selects no spec file is refused, naming it', () => {
+  withConfigTree(String.raw`(alpha|beta)\.e2e\.spec\.ts`, (root) => {
+    assert.deepEqual(selectedFiles(root), ['tests/e2e/alpha.e2e.spec.ts', 'tests/e2e/beta.e2e.spec.ts']);
+  });
+  withConfigTree(String.raw`collab-(one|two)\.e2e\.spec\.ts`, (root) => {
+    assert.throws(() => selectedFiles(root), /no file under tests\/e2e matches the viewer-e2e-ci testMatch name\(s\) `two`\./);
+  });
+  withConfigTree(String.raw`e2e\/(alpha|gone)\.e2e\.spec\.ts`, (root) => {
+    assert.throws(() => selectedFiles(root), /name\(s\) `gone`\./);
+  });
+  withConfigTree(String.raw`(alpha|deleted|beta)\.e2e\.spec\.ts`, (root) => {
+    const cli = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/ci-e2e-shards.mjs'), '--plan', '--root', root], { encoding: 'utf8' });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stdout + cli.stderr, /::error::ci-e2e-shards: no file under tests\/e2e matches the viewer-e2e-ci testMatch name\(s\) `deleted`\./);
+  });
+});
+
+test('#12921: the real playwright.config.ts testMatch has the shape the name check reads', () => {
+  // Without this, reshaping the real testMatch would switch the check off silently.
+  const all = selectedFiles(REPO_ROOT);
+  const basename = (f) => f.split('/').pop();
+  // A spec whose basename no other selected path contains, so dropping it leaves its name stale.
+  const dropped = all.find((f) => all.every((g) => g === f || !g.includes(basename(f))));
+  const root = mkdtempSync(join(tmpdir(), 'ci-e2e-shards-real-'));
+  try {
+    writeFileSync(join(root, 'playwright.config.ts'), readFileSync(join(REPO_ROOT, 'playwright.config.ts')));
+    for (const f of all.filter((g) => g !== dropped)) {
+      mkdirSync(dirname(join(root, f)), { recursive: true });
+      writeFileSync(join(root, f), '');
+    }
+    const name = basename(dropped).replace(/\.e2e\.spec\.ts$/, '');
+    assert.throws(() => selectedFiles(root), (err) => err.message.includes(`name(s) \`${name}\`.`));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#12921: the name check leaves any testMatch shape but plain names alone, and never throws', () => {
+  for (const shape of [
+    String.raw`(alpha|(gone|beta))\.e2e\.spec\.ts`,
+    String.raw`(?:alpha|beta|gone)\.e2e\.spec\.ts`,
+    String.raw`(alpha|beta|[|]gone)\.e2e\.spec\.ts`,
+    String.raw`(alpha|beta|gone)?\.e2e\.spec\.ts`,
+  ]) {
+    // `gone` selects nothing, but none of these shapes is a plain name list, so it is not refused.
+    withConfigTree(shape, (root) => {
+      assert.ok(selectedFiles(root).includes('tests/e2e/beta.e2e.spec.ts'), shape);
+    });
   }
 });

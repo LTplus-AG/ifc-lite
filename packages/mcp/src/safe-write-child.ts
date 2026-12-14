@@ -42,7 +42,7 @@ function verifyExpected(config) {
     if (current) failure('SAFE_PATH_CHANGED', 'The output destination appeared after validation.');
     return undefined;
   }
-  if (!current || String(current.dev) !== expected.dev || String(current.ino) !== expected.ino) {
+  if (!current || !sameIdentity(current, expected)) {
     failure('SAFE_PATH_CHANGED', 'The output destination changed after validation.');
   }
   if (current.isSymbolicLink()) failure('SAFE_PATH_CHANGED', 'The output destination became a symbolic link.');
@@ -62,7 +62,7 @@ function invalidName(name) {
  */
 function enterParent(config, createMissing) {
   const anchor = fs.statSync('.', { bigint: true });
-  if (String(anchor.dev) !== config.anchorDev || String(anchor.ino) !== config.anchorIno) {
+  if (!sameIdentity(anchor, { dev: config.anchorDev, ino: config.anchorIno })) {
     failure('SAFE_PATH_CHANGED', 'The allowed-root directory changed before the write.');
   }
   if (invalidName(config.leaf)) failure('SAFE_PATH_CHANGED', 'The output filename is invalid.');

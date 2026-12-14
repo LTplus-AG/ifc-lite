@@ -116,20 +116,11 @@ export async function prepareSafeWritePath(
       // An absent configured root has no descriptor yet. Retain its closest
       // existing ancestor and let the child create only the exact downward
       // components that lead to the approved target.
-      const anchor = await closestExistingDirectory(dirname(root));
-      const anchorStat = await verifiedDirectoryStat(anchor);
-      return writePlan(canonical, anchor, anchorStat);
+      return writePlan(canonical, await closestExistingDirectory(dirname(root)));
     }
     if (rootStat.isSymbolicLink()) continue;
-    if (rootStat.isDirectory()) {
-      const anchorStat = await verifiedDirectoryStat(root);
-      return writePlan(canonical, root, anchorStat);
-    }
-    if (canonical === root && rootStat.isFile()) {
-      const anchor = dirname(root);
-      const anchorStat = await verifiedDirectoryStat(anchor);
-      return writePlan(canonical, anchor, anchorStat);
-    }
+    if (rootStat.isDirectory()) return writePlan(canonical, root);
+    if (canonical === root && rootStat.isFile()) return writePlan(canonical, dirname(root));
   }
 
   throw new ToolExecutionError({
@@ -219,21 +210,9 @@ async function resolveSafePathWithRoots(
   }
 }
 
-async function writePlan(
-  path: string,
-  anchor: string,
-  anchorStat: BigIntStats,
-): Promise<SafeWritePlan> {
+async function writePlan(path: string, anchor: string): Promise<SafeWritePlan> {
+  const anchorStat = await verifiedDirectoryStat(anchor);
   return buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
-}
-
-async function lstatIfPresent(path: string) {
-  try {
-    return await lstat(path, { bigint: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return undefined;
-  }
 }
 
 /** Loaded sources are read-only even inside an explicitly allowed directory. */
@@ -263,14 +242,16 @@ async function rejectLoadedModel(target: string, ctx: PathContext): Promise<void
 }
 
 /** Missing files have no identity; other filesystem failures must propagate. */
-async function statIfPresent(path: string) {
+async function entryIfPresent(path: string, follow: boolean) {
   try {
-    return await stat(path, { bigint: true });
+    return await (follow ? stat : lstat)(path, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return undefined;
   }
 }
+const statIfPresent = (path: string) => entryIfPresent(path, true);
+const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
   const raw = new Set<string>();

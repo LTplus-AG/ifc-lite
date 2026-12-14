@@ -93,8 +93,10 @@ export class SafeCheckpointStore implements CheckpointStore {
   }
 }
 
+let checkpointModuleUrl: string | undefined;
+/** Resolved once: the module location cannot change while the host runs. */
 function checkpointModule(): string {
-  return pathToFileURL(
+  return checkpointModuleUrl ??= pathToFileURL(
     createRequire(import.meta.url).resolve('@ifc-lite/flow/checkpoint-file'),
   ).href;
 }

@@ -10,9 +10,10 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CRITERIA } from './frame-ratchet-evidence.mjs';
 
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
-const { drivenFrameRows, FRAME_BUDGET_MS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
+const { drivenFrameRows, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
 
 function evidence() {
@@ -218,6 +219,16 @@ test('#13350 the timeout distinguishes unjoined presentations from a silent view
     /settled=true, collectedSlots=40, collectedPresented=40, joined=0, presented=0/);
 });
 
+test('#13694 artifacts from before the upload split still admit', () => {
+  const result = evidence();
+  result.rows = result.rows.filter(row => !row.metric.startsWith('gpu_write_') || row.metric === 'gpu_write_kib')
+    .filter(row => row.metric !== 'gpu_texture_write_kib');
+  assert.equal(result.rows.length, 96);
+  assert.doesNotThrow(() => requireFrameEvidence(result));
+  // The evidence keeps the same rows out of the ratchet.
+  assert.deepEqual(CRITERIA.diagnostic.metrics, [...UPLOAD_BREAKDOWN_METRICS]);
+});
+
 test('#13694 the upload breakdown sums per destination across frames and keeps the largest write', () => {
   const uploads = (vertex, uniform, texture, largest) => ({ vertex, index: 0, uniform, storage: 0, other: 0, texture, writes: 2, largest });
   const frame = (writeBytes, page) => ({ mainThreadMs: 1, scriptMs: 0, skippedSlots: 0,
@@ -229,7 +240,6 @@ test('#13694 the upload breakdown sums per destination across frames and keeps t
   ]);
   const value = Object.fromEntries(rows.map((row) => [row.metric, row.value]));
   assert.equal(value.gpu_write_kib, 5);
-  assert.equal(value.gpu_write_vertex_kib + value.gpu_write_uniform_kib, value.gpu_write_kib);
   assert.deepEqual([value.gpu_write_vertex_kib, value.gpu_write_uniform_kib, value.gpu_texture_write_kib], [3, 2, 4.5]);
   assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
 });

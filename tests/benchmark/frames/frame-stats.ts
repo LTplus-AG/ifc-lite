@@ -29,7 +29,14 @@ export const DETERMINISTIC_FRAME_METRICS = [
   'main_thread_ms_p50', 'main_thread_ms_p95', 'main_thread_ms_max',
   'script_ms_total', 'raf_js_ms_total', 'raf_js_ms_p95',
   'gpu_submits', 'gpu_draws', 'gpu_write_kib',
-  // #13694: informational split of the upload volume (never ratcheted).
+] as const;
+
+/**
+ * #13694: split of the upload volume, to explain a move in `gpu_write_kib`.
+ * Optional in admission, so artifacts from before it still admit, and never
+ * gated (`diagnostic` in scripts/perf/frame-ratchet-evidence.mjs).
+ */
+export const UPLOAD_BREAKDOWN_METRICS = [
   'gpu_write_vertex_kib', 'gpu_write_index_kib', 'gpu_write_uniform_kib',
   'gpu_write_storage_kib', 'gpu_write_other_kib', 'gpu_texture_write_kib',
   'gpu_write_calls', 'gpu_write_largest_kib',
@@ -68,7 +75,7 @@ export function drivenFrameRows(fixture: string, scenario: string, frames: reado
   const rendered = frames.filter((frame) => (frame.page?.presents ?? 0) > 0);
   const uploads = frames.flatMap((frame) => (frame.page?.uploads ? [frame.page.uploads] : []));
   const uploadKib = (kind: keyof UploadBreakdown) => round(sum(uploads.map((u) => u[kind])) / 1024, 1);
-  const metrics: Record<typeof DETERMINISTIC_FRAME_METRICS[number], number> = {
+  const metrics: Record<typeof DETERMINISTIC_FRAME_METRICS[number] | typeof UPLOAD_BREAKDOWN_METRICS[number], number> = {
     frames: frames.length,
     rendered_frames: rendered.length,
     idle_frames: frames.length - rendered.length,

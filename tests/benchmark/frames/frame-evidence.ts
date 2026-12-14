@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { DETERMINISTIC_FRAME_METRICS, FRAME_BUDGET_MS } from './frame-stats.js';
+import { DETERMINISTIC_FRAME_METRICS, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } from './frame-stats.js';
 import { metadataCompletionSpan } from '../metadata-render-readiness.js';
 
 export const FRAME_FIXTURES = [
@@ -75,13 +75,16 @@ export function requireFrameEvidence(input: unknown): void {
     }
   }
   if (refused.size) throw new Error(`refused attempts for no admitted sample: ${[...refused.keys()].join(', ')}`);
-  const expected = new Set(FRAME_FIXTURES.flatMap(fixture => FRAME_SCENARIOS.flatMap(scenario =>
-    DETERMINISTIC_FRAME_METRICS.map(metric => `${fixture.name}/${scenario}/${metric}`))));
+  const keys = (metrics: readonly string[]) => new Set(FRAME_FIXTURES.flatMap(fixture => FRAME_SCENARIOS.flatMap(scenario =>
+    metrics.map(metric => `${fixture.name}/${scenario}/${metric}`))));
+  const expected = keys(DETERMINISTIC_FRAME_METRICS);
+  // #13694: artifacts from before the upload split still admit without it.
+  const optional = keys(UPLOAD_BREAKDOWN_METRICS);
   const values = new Map<string, number>();
   if (!Array.isArray(result.rows)) throw new Error('missing frame rows');
   for (const value of result.rows) {
     const row = object(value), key = `${String(row.fixture)}/${String(row.scenario)}/${String(row.metric)}`;
-    if (!expected.delete(key)) throw new Error(`unexpected or duplicate frame metric: ${key}`);
+    if (!expected.delete(key) && !optional.delete(key)) throw new Error(`unexpected or duplicate frame metric: ${key}`);
     if (typeof row.value !== 'number' || !Number.isFinite(row.value) || row.value < 0) {
       throw new Error(`invalid frame metric value: ${key}`);
     }

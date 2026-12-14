@@ -150,8 +150,15 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   });
   patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
     const data = args[1] as { byteLength?: number } | undefined;
-    const layout = args[2] as { offset?: number } | undefined;
-    upload('texture', Math.max(0, (data?.byteLength ?? 0) - (layout?.offset ?? 0)));
+    const layout = args[2] as { offset?: number; bytesPerRow?: number; rowsPerImage?: number } | undefined;
+    const extent = args[3] as number[] | { height?: number; depthOrArrayLayers?: number } | undefined;
+    const [height, depth] = Array.isArray(extent) ? [extent[1] ?? 1, extent[2] ?? 1] : [extent?.height ?? 1, extent?.depthOrArrayLayers ?? 1];
+    // Bytes the copy reads: whole images, then the last one's rows. The
+    // source may be a larger shared buffer, so never count past the copy.
+    const available = Math.max(0, (data?.byteLength ?? 0) - (layout?.offset ?? 0));
+    const rowBytes = layout?.bytesPerRow;
+    const copied = rowBytes === undefined ? available : rowBytes * ((layout?.rowsPerImage ?? height) * (depth - 1) + height);
+    upload('texture', Math.min(available, copied));
   });
   for (const draw of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {
     patch(proto('GPURenderPassEncoder'), draw, () => bump('draws', 1));

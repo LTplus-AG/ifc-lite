@@ -12,6 +12,7 @@ import type { LcaDataset, Override } from '@ifc-lite/lca';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
+import { parseLocaleNumber } from '@/i18n/intlFormat';
 
 interface Props {
   materialName: string;
@@ -19,23 +20,23 @@ interface Props {
   current: Override | undefined;
   initialCode: string | null;
   onApply: (override: Override) => void;
-  onRemove: () => void;
+  onRemove: (materialName: string) => void;
   onDone: () => void;
 }
 
 export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, onApply, onRemove, onDone }: Props) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const [code, setCode] = useState(current?.code ?? initialCode ?? dataset.materials[0]?.code ?? '');
   const [factor, setFactor] = useState(String(current?.quantityFactor ?? 1));
-  const value = Number(factor);
-  const valid = factor.trim() !== '' && Number.isFinite(value) && value >= 0;
+  const value = parseLocaleNumber(locale, factor);
+  const valid = value !== null && Number.isFinite(value) && value >= 0;
   return (
     <form
       className="space-y-2 rounded border border-border p-2"
       aria-label={t('lcaPanel.whatIf.edit', { material: materialName })}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!valid || !code) return;
+        if (value === null || !valid || !code) return;
         onApply({ materialName, code, ...(value === 1 ? {} : { quantityFactor: value }) });
         onDone();
       }}
@@ -53,7 +54,7 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
       {!valid && <p className="text-xs text-destructive">{t('lcaPanel.whatIf.factorInvalid')}</p>}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!valid || !code}>{t('lcaPanel.whatIf.apply')}</Button>
-        {current && <Button type="button" size="sm" variant="outline" onClick={() => { onRemove(); onDone(); }}>{t('lcaPanel.whatIf.remove')}</Button>}
+        {current && <Button type="button" size="sm" variant="outline" onClick={() => { onRemove(materialName); onDone(); }}>{t('lcaPanel.whatIf.remove')}</Button>}
         <Button type="button" size="sm" variant="ghost" onClick={onDone}>{t('lcaPanel.whatIf.cancel')}</Button>
       </div>
     </form>

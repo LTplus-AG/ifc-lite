@@ -13,7 +13,8 @@ import { materialKey, type IndicatorKey, type LcaDataset, type LcaResult, type O
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
-import { selectLcaElements } from '@/lib/lca/select-elements';
+import { selectCostTargets } from '@/lib/cost/select-targets';
+import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { LcaWhatIfEditor } from './LcaWhatIfEditor';
 
 interface Props {
@@ -53,7 +54,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           return [
             <tr key={key} className="border-t border-border align-top">
               <td className="py-1 pr-1">
-                <button type="button" className="w-full truncate text-left hover:underline" title={t('lcaPanel.select', { material: label })} onClick={() => selectLcaElements(row.elementIds)}>
+                <button type="button" className="w-full truncate text-left hover:underline" title={t('lcaPanel.select', { material: label })} onClick={() => selectCostTargets(row.elementIds.map(resolveEntityRef))}>
                   {label}
                 </button>
                 <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
@@ -84,7 +85,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                     current={override}
                     initialCode={row.code}
                     onApply={setOverride}
-                    onRemove={() => removeOverride(row.materialName ?? '')}
+                    onRemove={removeOverride}
                     onDone={() => setEditing(null)}
                   />
                 </td>

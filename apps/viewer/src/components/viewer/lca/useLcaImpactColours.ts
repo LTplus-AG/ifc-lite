@@ -18,10 +18,8 @@ const LCA_OVERLAY_PRIORITY = 140;
 export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey, shown: boolean): number[] {
   const coloured = useMemo(() => (result && shown ? impactColours(result, indicator) : null), [result, indicator, shown]);
   useEffect(() => {
-    if (!coloured) {
-      useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
-      return;
-    }
+    // Turning colours off runs the previous cleanup, which removes the layer.
+    if (!coloured) return;
     useViewerStore.getState().registerOverlayLayer({ id: LCA_OVERLAY_LAYER_ID, priority: LCA_OVERLAY_PRIORITY, hiddenIds: null, colorOverrides: coloured.colours });
     return () => useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
   }, [coloured]);

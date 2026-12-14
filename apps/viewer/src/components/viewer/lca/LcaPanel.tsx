@@ -15,6 +15,7 @@ import type { IndicatorKey, LcaResult, RowIssue } from '@ifc-lite/lca';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useTranslation } from '@/i18n/useTranslation';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { CREDIT_COLOUR, IMPACT_RAMP, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
@@ -56,8 +57,7 @@ export function LcaPanel({ onClose }: { onClose?: () => void }) {
   const clear = useViewerStore((s) => s.clearLcaOverrides);
   const result = assessment.status === 'ready' ? assessment.result : null;
   const thresholds = useLcaImpactColours(result, indicator, shown);
-  const number = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 }), [locale]);
-  const format = (value: number) => number.format(value);
+  const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
   const gaps = useMemo(() => (result ? gapCounts(result) : []), [result]);
 
   return (

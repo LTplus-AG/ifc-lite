@@ -148,8 +148,8 @@ fn collate_refs_impl(
             continue;
         };
         let template = &meshes[t_idx];
-        // Compose in the post-RTC frame so the georeferenced offset cancels
-        // exactly regardless of each occurrence's rotation (see fn docs).
+        // `Frame::placement` composes in the post-RTC frame so the georeferenced
+        // offset cancels exactly regardless of each occurrence's rotation.
         let m_ref = frame.placement(template);
         // Computed BEFORE the threshold check: every refusal below needs it to
         // place the group's pose-only placeholders (see `fall_back`).
@@ -157,7 +157,7 @@ fn collate_refs_impl(
 
         // The template is the geometry EVERY occurrence in this group will be
         // drawn with, and it is the one member nothing checks: it pairs with
-        // itself trivially (the `i == t_idx` short-circuit below), while
+        // itself trivially (the template short-circuit in `Frame::verified_occurrences`), while
         // pose-only and rigid members are exempt by design. So a group of a
         // non-finite template plus placeholders had no member the reconstruction
         // check ever looked at, and substituted the NaN geometry once per

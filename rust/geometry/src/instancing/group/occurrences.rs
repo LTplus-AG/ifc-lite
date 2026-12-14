@@ -1,6 +1,15 @@
-// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Reconstruction and placement of occurrences in a representation group.
+//! The placement frame and exact-tier occurrence verification, split out of
+//! `group.rs` so `collate_refs_impl` stays within the function-length budget.
+//! `group.rs` keeps the grouping policy and the flat-path fallback.
+//!
+//! The same-shape guard below reads the position count and the index buffer and
+//! no per-vertex values; `crate::instancing`'s correctness contract says why
+//! normals are not among them and where a normals-only difference is kept
+//! apart instead (#8287).
 
 use super::super::collate::{
     compose_world, mat4_to_row_major_f32, to_post_rtc, InstanceMeshRef, InstanceOccurrence,
@@ -8,8 +17,9 @@ use super::super::collate::{
 use super::super::verify::verify_pairing;
 use nalgebra::Matrix4;
 
-/// Verify in the frame of the baked vertices. The compatibility entry point
-/// still emits native transforms, including when a group falls back.
+/// The post-RTC placement frame, plus the optional baked basis that
+/// occurrences are verified in. The compatibility entry point still emits
+/// native transforms, including when a group falls back.
 pub(super) struct Frame {
     rtc: [f64; 3],
     basis: Option<(Matrix4<f64>, Matrix4<f64>)>,

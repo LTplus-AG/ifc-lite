@@ -80,17 +80,7 @@ fn pointStrictlyInTri2d(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, 
 }
 `;
 
-/**
- * Streaming ear-clipper for extrusions: emits bottom & top cap triangles directly
- * into `outIndices` with ZERO `capTris` local-memory buffer.
- * Uses an O(N) convex fan fast path and checks each remaining vertex for
- * contact with an ear. Selects the quad diagonal with the larger minimum
- * signed area and refuses caps that collapse after placement.
- */
-export function buildWgslExtrudeCapEarClip(maxPoly: number, storagePts = false): string {
-  const ptsParam = storagePts ? `ptBase: u32,` : `pts: ptr<function, array<vec2<f32>, ${maxPoly}>>,`;
-  const readPt = (idxExpr: string) => storagePts ? `contourPts[ptBase + ${idxExpr}]` : `(*pts)[${idxExpr}]`;
-  return /* wgsl */ `
+export const wgslExtrusionTriangleCheck = /* wgsl */ `
 fn readExtrusionVertex(v: u32, lane: u32) -> vec3<f32> {
   let o = v * VERTEX_WORDS + lane;
   return vec3<f32>(bitcast<f32>(outVerts[o]), bitcast<f32>(outVerts[o + 1u]), bitcast<f32>(outVerts[o + 2u]));
@@ -105,6 +95,30 @@ fn extrusionTriangleFacesForward(a: u32, b: u32, c: u32, flip: bool) -> bool {
   // coordinates can collapse or invert a triangle that was valid in 2D.
   return alignedArea > 0.0 && alignedArea < 3.402823e38;
 }
+
+
+fn extrusionTrianglesFaceForward(first: u32, end: u32) -> bool {
+  for (var i = first; i + 2u < end; i += 3u) {
+    if (!extrusionTriangleFacesForward(outIndices[i], outIndices[i + 1u], outIndices[i + 2u], false)) {
+      return false;
+    }
+  }
+  return true;
+}
+`;
+
+/**
+ * Streaming ear-clipper for extrusions: emits bottom & top cap triangles directly
+ * into `outIndices` with ZERO `capTris` local-memory buffer.
+ * Uses an O(N) convex fan fast path and checks each remaining vertex for
+ * contact with an ear. Selects the quad diagonal with the larger minimum
+ * signed area and refuses caps that collapse after placement.
+ */
+export function buildWgslExtrudeCapEarClip(maxPoly: number, storagePts = false): string {
+  const ptsParam = storagePts ? `ptBase: u32,` : `pts: ptr<function, array<vec2<f32>, ${maxPoly}>>,`;
+  const readPt = (idxExpr: string) => storagePts ? `contourPts[ptBase + ${idxExpr}]` : `(*pts)[${idxExpr}]`;
+  return /* wgsl */ `
+${wgslExtrusionTriangleCheck}
 
 fn emitCapPair(i: u32, bot: u32, top: u32, a: u32, b: u32, c: u32, flip: bool) -> bool {
   if (!extrusionTriangleFacesForward(bot + a, bot + c, bot + b, flip)

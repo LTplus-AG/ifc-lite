@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::profiles::ParametricProfileSpec;
-use crate::gpu_parametric_wire::{is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
-use crate::math::{geom2d::segments_intersect, v2::point_in_polygon};
+use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
+use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
 use crate::profile::Profile2D;
 use nalgebra::{Matrix4, Vector3};
 
@@ -19,29 +19,69 @@ pub(super) fn precision_allows_extrusion(
     half_extents: Vector3<f64>,
     widths: Vector3<f64>,
     unit_scale: f64,
-) -> bool {
+) -> Option<Vector3<f64>> {
     // CPU extrusion transforms preserve index order under reflection. The
     // compute shader flips winding there, so this IFC element must use CPU.
     if !(placed.fixed_view::<3, 3>(0, 0).determinant() > 0.0)
         || !is_affine_invertible_f32(&mat4_to_affine3x4(placed))
     {
-        return false;
+        return None;
     }
-    let Some(profile_error) = local_rounding_bound(profile, half_extents, 1.0) else {
-        return false;
-    };
-    let Some(item_error) = local_rounding_bound(item, half_extents, 3.0) else {
-        return false;
-    };
-    let Some(placed_error) = local_rounding_bound(placed, half_extents, 1.0) else {
-        return false;
-    };
+    let profile_error = local_rounding_bound(profile, half_extents, 1.0)?;
+    let item_error = local_rounding_bound(item, half_extents, 3.0)?;
+    let placed_error = local_rounding_bound(placed, half_extents, 1.0)?;
+    let error = profile_error + item_error + placed_error;
     // Each dimension is the difference of two independently rounded points.
     // Leave margin within the 0.1% volume tolerance for the cross terms.
-    let relative_error = (profile_error + item_error + placed_error).component_div(&widths).sum();
-    2.0 * relative_error < 0.0009
-        && (unit_scale as f32).is_normal()
-        && ((unit_scale as f32 as f64 / unit_scale) - 1.0).abs() <= f32::EPSILON as f64
+    let relative_error = error.component_div(&widths).sum();
+    (2.0 * relative_error < 0.0009 && (unit_scale as f32).is_normal()).then_some(error)
+}
+
+/// Compare the actual rounding steps for translated, axis-aligned rectangles.
+/// The CPU may publish in a per-element local frame or round once more into the
+/// model frame. Require both answers to agree with the GPU's model-frame f32.
+pub(super) fn axis_aligned_rect_matches_cpu(
+    item: &Matrix4<f64>,
+    placed: &Matrix4<f64>,
+    hx: f64,
+    hy: f64,
+    depth: f64,
+    unit_scale: f64,
+) -> bool {
+    use nalgebra::Matrix3;
+    let scale = unit_scale as f32;
+    if !scale.is_normal()
+        || item.fixed_view::<3, 3>(0, 0) != Matrix3::identity()
+        || placed.fixed_view::<3, 3>(0, 0) != Matrix3::identity() * unit_scale
+    {
+        return false;
+    }
+    let affine = mat4_to_affine3x4(placed);
+    let lo = [-hx, -hy, 0.0];
+    let hi = [hx, hy, depth];
+    let gpu_lo = eval_placed_f32(&affine, lo[0], lo[1], lo[2]);
+    let gpu_hi = eval_placed_f32(&affine, hi[0], hi[1], hi[2]);
+    let bbox_tol = (2.0 * hx).max(2.0 * hy).max(depth) * 0.5e-6;
+    let mut volumes = [1.0f64; 3];
+    for axis in 0..3 {
+        let shift = item[(axis, 3)];
+        let world_shift = placed[(axis, 3)] - shift * unit_scale;
+        let cpu = |end: f64| f64::from(((end as f32 as f64 + shift) as f32) * scale) + world_shift;
+        let (cpu_lo, cpu_hi) = (cpu(lo[axis]), cpu(hi[axis]));
+        let (gpu_lo, gpu_hi) = (f64::from(gpu_lo[axis]), f64::from(gpu_hi[axis]));
+        let (abs_lo, abs_hi) = (cpu_lo as f32 as f64, cpu_hi as f32 as f64);
+        if [(cpu_lo, gpu_lo), (cpu_hi, gpu_hi), (abs_lo, gpu_lo), (abs_hi, gpu_hi)]
+            .iter().any(|(cpu, gpu)| !((cpu - gpu).abs() <= bbox_tol))
+        {
+            return false;
+        }
+        volumes[0] *= gpu_hi - gpu_lo;
+        volumes[1] *= cpu_hi - cpu_lo;
+        volumes[2] *= abs_hi - abs_lo;
+    }
+    volumes[0] > 0.0 && volumes[1..].iter().all(|&cpu| {
+        cpu > 0.0 && (volumes[0] / cpu - 1.0).abs() < 0.0009
+    })
 }
 
 fn local_rounding_bound(
@@ -65,10 +105,14 @@ fn local_rounding_bound(
 
 pub(super) fn parametric_widths(spec: &ParametricProfileSpec, depth: f64) -> Vector3<f64> {
     use GpuParametricKind::*;
-    let [_, p1, p2, p3, _, p5, ..] = spec.params.map(f64::from);
+    let [p0, p1, p2, p3, _, p5, ..] = spec.params.map(f64::from);
     let (x, y) = match spec.kind {
-        CircleHollow => (p1, p1),
-        RectangleHollow | LShape | CShape => (p2, p2),
+        CircleHollow => {
+            let width = p1.min(2.0 * (p0 - p1));
+            (width, width)
+        }
+        RectangleHollow => (p2.min(p0 - 2.0 * p2), p2.min(p1 - 2.0 * p2)),
+        LShape | CShape => (p2, p2),
         IShape | UShape | TShape => (p2, p3),
         AsymmetricIShape => (p2, p3.min(p5)),
         _ => (spec.hx * 2.0, spec.hy * 2.0),
@@ -82,39 +126,56 @@ fn ring_edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> +
     ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
 }
 
-fn simple_ring(ring: &[[f64; 2]]) -> bool {
+fn ring_clearance(ring: &[[f64; 2]]) -> Option<f64> {
+    let mut clearance = f64::INFINITY;
     for (i, (a, b)) in ring_edges(ring).enumerate() {
-        if a == b {
-            return false;
+        let edge_len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if edge_len == 0.0 {
+            return None;
         }
+        clearance = clearance.min(edge_len);
         let c = ring[(i + 2) % ring.len()];
         // Adjacent edges may only share their endpoint. Backtracking on a
         // collinear edge overlaps it even though the pair is adjacent.
-        if crate::math::geom2d::on_segment(a, b, c) || crate::math::geom2d::on_segment(b, c, a) {
-            return false;
+        if on_segment(a, b, c) || on_segment(b, c, a) {
+            return None;
         }
         let end = if i == 0 { ring.len() - 1 } else { ring.len() };
-        if ring_edges(ring).take(end).skip(i + 2).any(|(c, d)| segments_intersect(a, b, c, d)) {
-            return false;
+        for (c, d) in ring_edges(ring).take(end).skip(i + 2) {
+            clearance = edge_clearance(clearance, a, b, c, d)?;
         }
     }
-    true
+    Some(clearance)
+}
+
+fn edge_clearance(bound: f64, a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<f64> {
+    if (0..2).any(|i| a[i].min(b[i]) - c[i].max(d[i]) >= bound
+        || c[i].min(d[i]) - a[i].max(b[i]) >= bound) {
+        return Some(bound);
+    }
+    if segments_intersect(a, b, c, d) {
+        return None;
+    }
+    Some(bound
+        .min(point_segment_distance(a, c, d))
+        .min(point_segment_distance(b, c, d))
+        .min(point_segment_distance(c, a, b))
+        .min(point_segment_distance(d, a, b)))
 }
 
 /// Validate the actual f32 rings read by WGSL, including contacts created by
 /// quantization. Point containment alone misses a hole edge crossing a concave
 /// outer boundary and cannot detect holes crossing or nesting in other holes.
-pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<[f64; 2]> {
+pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<([f64; 2], f64)> {
     let rings: Vec<Ring> = std::iter::once(&profile.outer).chain(&profile.holes).map(|ring| {
         ring.iter().map(|p| [((p.x - cx) as f32) as f64, ((p.y - cy) as f32) as f64]).collect()
     }).collect();
     let [outer, holes @ ..] = rings.as_slice() else { return None; };
     let mut area = 0.0;
+    let mut clearance = f64::INFINITY;
     let (mut dx, mut dy) = (0.0, 0.0);
     for (i, ring) in rings.iter().enumerate() {
-        if !simple_ring(ring) {
-            return None;
-        }
+        clearance = clearance.min(ring_clearance(ring)?);
         let sign = if i == 0 { 1.0 } else { -1.0 };
         area += sign * crate::math::v2::polygon_area(ring).abs();
         for (a, b) in ring_edges(ring) {
@@ -123,20 +184,22 @@ pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<[f
         }
     }
     for (i, hole) in holes.iter().enumerate() {
-        if !point_in_polygon(hole[0], outer)
-            || rings[..=i].iter().enumerate().any(|(j, other)| {
-                (j != 0
-                    && (point_in_polygon(hole[0], other) || point_in_polygon(other[0], hole)))
-                    || ring_edges(hole).any(|(a, b)| {
-                        ring_edges(other).any(|(c, d)| segments_intersect(a, b, c, d))
-                    })
-            })
-        {
+        if !point_in_polygon(hole[0], outer) {
             return None;
+        }
+        for (j, other) in rings[..=i].iter().enumerate() {
+            if j != 0 && (point_in_polygon(hole[0], other) || point_in_polygon(other[0], hole)) {
+                return None;
+            }
+            for (a, b) in ring_edges(hole) {
+                for (c, d) in ring_edges(other) {
+                    clearance = edge_clearance(clearance, a, b, c, d)?;
+                }
+            }
         }
     }
     // Filled area divided by half the boundary's directional variation is the
     // rectangle width giving the same first-order area sensitivity. Including
     // every hole boundary accounts for thin webs and walls around voids.
-    (area > 0.0).then_some([2.0 * area / dy, 2.0 * area / dx])
+    (area > 0.0).then_some(([2.0 * area / dy, 2.0 * area / dx], clearance))
 }

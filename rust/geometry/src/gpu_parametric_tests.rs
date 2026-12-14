@@ -656,14 +656,16 @@ fn asymmetric_i_dimensions_follow_the_file_schema_13176() {
 }
 
 /// #12952: exercise the IFC product's actual descriptor admission and CPU mesh.
-fn extrusion_admission(profile: &str, item_z: f64, dz: f64, depth: f64, rtc_z: f64) -> (bool, crate::Mesh) {
+fn extrusion_admission(
+    profile: &str, [x, y]: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
+) -> (bool, crate::Mesh) {
     let dx = if dz.abs() == 1.0 { 0.0 } else { 0.6 };
     let ifc = format!("ISO-10303-21;
 HEADER;
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-#1=IFCCARTESIANPOINT((0.,0.,0.));
+#1=IFCCARTESIANPOINT(({x:?},{y:?},0.));
 #2=IFCAXIS2PLACEMENT3D(#1,$,$);
 #3=IFCLOCALPLACEMENT($,#2);
 #4=IFCCARTESIANPOINT((0.,0.,{item_z:?}));
@@ -679,6 +681,15 @@ DATA;
 #22=IFCCARTESIANPOINT((400.,200.));
 #23=IFCCARTESIANPOINT((0.,200.));
 #24=IFCPOLYLINE((#20,#21,#22,#23,#20));
+#30=IFCCARTESIANPOINT((-1000.,-1000.));
+#31=IFCCARTESIANPOINT((1000.,-1000.));
+#32=IFCCARTESIANPOINT((1000.,1000.));
+#33=IFCCARTESIANPOINT((0.01,1000.));
+#34=IFCCARTESIANPOINT((100.,0.));
+#35=IFCCARTESIANPOINT((-100.,0.));
+#36=IFCCARTESIANPOINT((-0.01,1000.));
+#37=IFCCARTESIANPOINT((-1000.,1000.));
+#38=IFCPOLYLINE((#30,#31,#32,#33,#34,#35,#36,#37,#30));
 ENDSEC;
 END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
@@ -698,15 +709,15 @@ fn gpu_extrusions_refuse_thin_translated_plates_when_cpu_unit_rounding_changes_v
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
         "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
     ] {
-        let (near, mesh) = extrusion_admission(profile, 0., 1., 7., 0.);
+        let (near, mesh) = extrusion_admission(profile, [0.; 2], 0., 1., 7., 0.);
         let reference = crate::mesh_check::signed_volume(&mesh);
         assert!(near);
         assert!((reference - 0.00056).abs() < 1e-9);
-        let (far, mesh) = extrusion_admission(profile, 200_000., 1., 7., 200.);
+        let (far, mesh) = extrusion_admission(profile, [0.; 2], 200_000., 1., 7., 200.);
         assert!(!far, "RTC cannot undo file-unit and metre rounding on the CPU");
         let relative_error = (crate::mesh_check::signed_volume(&mesh) / reference - 1.).abs();
         assert!(relative_error > 0.001, "test must reproduce a volume error, got {relative_error}");
-        let (thick, _) = extrusion_admission(profile, 200_000., 1., 5_000., 200.);
+        let (thick, _) = extrusion_admission(profile, [0.; 2], 200_000., 1., 5_000., 200.);
         assert!(thick, "resolved RTC still admits a well-conditioned translated extrusion");
     }
 }
@@ -718,7 +729,7 @@ fn gpu_extrusions_refuse_negative_determinant_shear_12952() {
         "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
     ] {
         for (dz, accepted) in [(-0.8, false), (0.8, true), (-1.0, true)] {
-            let (emitted, mesh) = extrusion_admission(profile, 0., dz, 200., 0.);
+            let (emitted, mesh) = extrusion_admission(profile, [0.; 2], 0., dz, 200., 0.);
             assert_eq!(emitted, accepted, "ExtrudedDirection z={dz}");
             assert_eq!(crate::mesh_check::signed_volume(&mesh).is_sign_positive(), accepted);
         }
@@ -750,4 +761,31 @@ fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {
     assert!(profile(backtrack, vec![]).is_none());
     let quantized_duplicate = ring(&[[0., 0.], [10., 0.], [10. + 1e-8, 1e-49], [10., 10.], [0., 10.]]);
     assert!(profile(quantized_duplicate, vec![]).is_none());
+}
+
+#[test]
+fn safely_rounded_translated_rectangle_stays_on_gpu_12952() {
+    let profile = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)";
+    let (near, mesh) = extrusion_admission(profile, [0.; 2], 0., 1., 7., 0.);
+    let (translated, shifted) = extrusion_admission(profile, [0.; 2], 16_000., 1., 7., 16.);
+    assert!(near && translated);
+    let relative = crate::mesh_check::signed_volume(&shifted) / crate::mesh_check::signed_volume(&mesh);
+    assert!((relative - 1.).abs() < 0.00001);
+}
+
+#[test]
+fn arbitrary_ring_that_rounds_shut_after_world_placement_falls_back_12952() {
+    let profile = "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#38)";
+    assert!(extrusion_admission(profile, [0.; 2], 0., 1., 1000., 0.).0);
+    assert!(!extrusion_admission(profile, [512_000., 0.], 0., 1., 1000., 0.).0);
+}
+
+#[test]
+fn analytic_profiles_with_collapsed_bores_or_omitted_caps_fall_back_12952() {
+    let pipe = "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,10000.,9999.8)";
+    assert!(!extrusion_admission(pipe, [8_192_000.; 2], 0., 1., 1000., 0.).0);
+    let strip = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,20000.,1.)";
+    let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
+    assert!(!admitted);
+    assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
 }

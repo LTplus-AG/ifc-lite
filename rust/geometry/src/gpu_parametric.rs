@@ -17,10 +17,10 @@ mod sweeps;
 
 use crate::extrusion_generic::{is_approximately_circular_profile, profile_has_extreme_aspect_ratio};
 use crate::gpu_parametric_wire::{
-    far_world_exceeds_f32_tolerance, is_f32_pos,
+    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
-    GpuParametricWriter, GPU_MAX_POLY_VERTS,
+    GpuParametricKind, GpuParametricWriter, GPU_MAX_POLY_VERTS,
 };
 use crate::processors::extrusion::{extrusion_local_transform, plan::ExtrusionPlan};
 use crate::processors::extrusion_params::ExtrusionParams;
@@ -31,8 +31,8 @@ use crate::processors::{
 use crate::representation::{product_budget::admit_product, MAX_WALK_LEVELS};
 use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use extrusion::{parametric_widths, precision_allows_extrusion, profile_widths};
-use nalgebra::{Matrix4, Translation3, Vector3};
+use extrusion::{axis_aligned_rect_matches_cpu, parametric_widths, precision_allows_extrusion, profile_widths};
+use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
 
@@ -78,18 +78,33 @@ fn emit_extrusion(
             return false;
         }
         let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
-        let profile = mat4_mul(&local, &spec.pos_2d);
-        let item = apply_extrusion_position(position.as_ref(), &profile);
+        let profile_frame = mat4_mul(&local, &spec.pos_2d);
+        let item = apply_extrusion_position(position.as_ref(), &profile_frame);
         let placed = mat4_mul(base_world, &item);
         let aff = mat4_to_affine3x4(&placed);
-        if !precision_allows_extrusion(
-            &profile,
+        let extent_corners = [
+            Point2::new(-spec.hx, -spec.hy), Point2::new(spec.hx, -spec.hy),
+            Point2::new(spec.hx, spec.hy), Point2::new(-spec.hx, spec.hy),
+        ];
+        if profile_has_extreme_aspect_ratio(&extent_corners) {
+            return false;
+        }
+        let within_bound = precision_allows_extrusion(
+            &profile_frame,
             &item,
             &placed,
             Vector3::new(spec.hx, spec.hy, depth),
             parametric_widths(&spec, depth),
             router.unit_scale(),
-        ) || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
+        ).is_some();
+        use slot::IfcRectangleProfileDef as Rect;
+        let exact_rect = || spec.kind == GpuParametricKind::Rectangle
+            && local == Matrix4::identity() && spec.pos_2d == Matrix4::identity()
+            && profile.real_at(Rect::X_DIM) == Some(spec.hx * 2.0)
+            && profile.real_at(Rect::Y_DIM) == Some(spec.hy * 2.0)
+            && axis_aligned_rect_matches_cpu(&item, &placed, spec.hx, spec.hy, depth, router.unit_scale());
+        if !(within_bound || (is_affine_invertible_f32(&aff) && exact_rect()))
+            || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
         {
             return false;
         }
@@ -112,21 +127,26 @@ fn emit_extrusion(
             return false;
         };
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
-        let Some([width, height]) = profile_widths(&sanitized, cx, cy) else {
+        let Some(([width, height], clearance)) = profile_widths(&sanitized, cx, cy) else {
             return false;
         };
         if profile_has_extreme_aspect_ratio(&region.outer) {
             return false;
         }
         let center = Translation3::new(cx, cy, 0.0).to_homogeneous();
-        if !precision_allows_extrusion(
+        let Some(error) = precision_allows_extrusion(
             &mat4_mul(&local, &center),
             &mat4_mul(&item, &center),
             &mat4_mul(&placed, &center),
             Vector3::new(ob[2] - cx, ob[3] - cy, depth),
             Vector3::new(width, height, depth),
             router.unit_scale(),
-        ) {
+        ) else {
+            return false;
+        };
+        // Disjoint edges can meet after independent endpoint rounding even
+        // when every triangle retains positive area after placement.
+        if clearance <= 2.0 * error.x.hypot(error.y) {
             return false;
         }
         let rebased = rebase_affine_translation_2d(&aff, cx, cy);

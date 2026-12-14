@@ -10,7 +10,7 @@
  */
 
 import { GPU_TESS_WORKGROUP, PARAMETRIC_EXTRUSION_STRIDE_WORDS } from './types.js';
-import { wgslCommonPrelude } from './wgsl-common.js';
+import { wgslCommonPrelude, wgslExtrusionTriangleCheck } from './wgsl-common.js';
 
 export const extrusionFastWgsl = /* wgsl */ `
 ${wgslCommonPrelude}
@@ -24,6 +24,8 @@ struct DispatchUniform { count: u32, wx: u32, baseIdx: u32, _p1: u32, }
 @group(0) @binding(4) var<storage, read_write> fallbackFlags: array<u32>;
 
 const STRIDE: u32 = ${PARAMETRIC_EXTRUSION_STRIDE_WORDS}u;
+
+${wgslExtrusionTriangleCheck}
 
 fn emitQuadSide(
   p0: vec2<f32>, p1: vec2<f32>, n0: vec3<f32>, n1: vec3<f32>,
@@ -162,6 +164,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     fallbackFlags[idx] = 1u;
   }
 
+  if (!extrusionTrianglesFaceForward(iStart, iCur)) {
+    fallbackFlags[idx] = 1u;
+    iCur = iStart;
+  }
   let iEnd = iStart + iBudget;
   while (iCur + 3u <= iEnd) { writeTri(iCur, vStart, vStart, vStart, false); iCur = iCur + 3u; }
   let vEnd = vStart + vBudget;

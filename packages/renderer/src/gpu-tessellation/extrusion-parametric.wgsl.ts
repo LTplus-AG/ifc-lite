@@ -244,6 +244,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     }
   }
 
+  if (!extrusionTrianglesFaceForward(iStart, iCur)) {
+    fallbackFlags[idx] = 1u;
+    iCur = iStart;
+  }
   let iEnd = iStart + iBudget;
   while (iCur + 3u <= iEnd) { writeTri(iCur, vStart, vStart, vStart, false); iCur = iCur + 3u; }
   let vEnd = vStart + vBudget;

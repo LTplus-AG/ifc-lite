@@ -319,6 +319,38 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZip(wide.buffer)).rejects.toThrow(/ZIP64 values of 4 GiB or more are unsupported/);
   });
 
+  // #13606: the validator must follow the same ZIP64 record JSZip does.
+  it('finds a ZIP64 end record behind prepended data, as JSZip does for `zip -fz` stubs', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const view = new DataView(zip.buffer);
+    const endRecord = zip.byteLength - 22;
+    const out = new Uint8Array(16 + endRecord + 56 + 20 + 22);
+    // The stub starts with a local-header signature so `isZipBuffer` admits it.
+    out.set([0x50, 0x4b, 0x03, 0x04]);
+    out.set(zip.subarray(0, endRecord), 16);
+    const o = new DataView(out.buffer);
+    const record = 16 + endRecord;
+    o.setUint32(record, 0x06064b50, true);
+    o.setUint32(record + 4, 44, true);
+    o.setUint32(record + 24, 1, true);
+    o.setUint32(record + 32, 1, true);
+    o.setUint32(record + 40, view.getUint32(endRecord + 12, true), true);
+    o.setUint32(record + 48, view.getUint32(endRecord + 16, true), true);
+    const locator = record + 56;
+    o.setUint32(locator, 0x07064b50, true);
+    // Unshifted, so it misses the record by the stub length; JSZip then
+    // falls back to the last ZIP64 end-record signature.
+    o.setUint32(locator + 8, endRecord, true);
+    o.setUint32(locator + 16, 1, true);
+    const end = locator + 20;
+    o.setUint32(end, 0x06054b50, true);
+    o.setUint16(end + 8, 0xffff, true);
+    o.setUint16(end + 10, 0xffff, true);
+    o.setUint32(end + 12, 0xffffffff, true);
+    o.setUint32(end + 16, 0xffffffff, true);
+    expect(new TextDecoder().decode(await unwrapIfcZip(out.buffer))).toBe(STEP_HEADER);
+  });
+
   it('bounds local file names shared by many central entries', async () => {
     const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
     const { central, record } = centralRecordOf(zip);
@@ -371,6 +403,38 @@ describe('unwrapIfcZip', () => {
     expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
     expect(result.resources.size).toBe(0);
     expect(result.resourcesIncomplete).toBe(true);
+  });
+
+  // #13606: JSZip reads an extra field's full length even past the entry's
+  // extra region and decodes a Unicode path field of up to 64 KiB, so those
+  // bytes count toward the extra-field budget.
+  it('charges extra fields that run past their extra-field region to the 1 MiB budget', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const { central, record } = centralRecordOf(zip);
+    const nameEnd = 46 + new DataView(record.buffer).getUint16(28, true);
+    const extended = new Uint8Array(nameEnd + 5);
+    extended.set(record.subarray(0, nameEnd));
+    const extendedView = new DataView(extended.buffer);
+    extendedView.setUint16(30, 5, true);
+    extendedView.setUint16(32, 0, true);
+    extendedView.setUint16(nameEnd, 0x7075, true);
+    extendedView.setUint16(nameEnd + 2, 0xffff, true);
+    extended[nameEnd + 4] = 1;
+    // Each entry declares 5 extra bytes but makes JSZip read 65539. A
+    // trailing comment gives JSZip those bytes, so 15 entries (983,085
+    // bytes) still load and 16 (1,048,624) pass the 1 MiB budget.
+    const copies = (n: number) => withDirectory(zip.subarray(0, central), extended, n, new Uint8Array(0xffff));
+    expect(new TextDecoder().decode(await unwrapIfcZip(copies(15)))).toBe(STEP_HEADER);
+    await expect(unwrapIfcZip(copies(16))).rejects.toThrow(/extra fields exceed the 1 MiB limit/);
+  });
+
+  // #13606: the entry cap is inclusive.
+  it('accepts exactly the central-entry cap', async () => {
+    const zip = new Uint8Array(await makeZip({ 'model.ifc': STEP_HEADER }));
+    const { central, record } = centralRecordOf(zip);
+    // 4096 copies of one entry pass the cap; JSZip keeps one per name.
+    const result = await unwrapIfcZip(withDirectory(zip.subarray(0, central), record, 4096));
+    expect(new TextDecoder().decode(result)).toBe(STEP_HEADER);
   });
 
   it('rejects more central entries than the cap before JSZip materializes them', async () => {
@@ -481,11 +545,44 @@ describe('unwrapIfcZip', () => {
     expect(result.resourcesIncomplete).toBe(true);
   });
 
+  // #13606: the per-image cap refuses before allocating, so an oversized
+  // image costs the aggregate budget nothing.
+  it('refuses an image over 256 MiB before allocating it', async () => {
+    const noise = new Uint8Array(300 * 1024);
+    let state = 0x9e3779b9;
+    for (let i = 0; i < noise.length; i++) {
+      state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+      noise[i] = state & 0xff;
+    }
+    const zip = new JSZip();
+    zip.file('model.ifc', STEP_HEADER);
+    zip.file('a.png', noise);
+    zip.file('b.png', noise);
+    zip.file('later.png', 'kept');
+    let archive = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+    archive = forgeCentralSizeOf(archive, 'a.png', 256 * 1024 * 1024 + 1);
+    archive = forgeCentralSizeOf(archive, 'b.png', 256 * 1024 * 1024 - 1);
+    const result = await unwrapIfcZipWithResources(archive);
+    // b.png allocates and fails, charging 256 MiB - 1. Without the cap a.png
+    // would also allocate, the two would exhaust the 512 MiB budget, and
+    // later.png would be skipped.
+    expect(result.resources.has('a.png')).toBe(false);
+    expect(result.resources.has('later.png')).toBe(true);
+    expect(result.resourcesIncomplete).toBe(true);
+  });
+
   it('aborts inflation when forged metadata understates the actual model size', async () => {
     const expanded = `${STEP_HEADER}\n${' '.repeat(1024 * 1024)}`;
     const zip = await makeDeflatedZip({ 'model.ifc': expanded });
     const forged = forgeCentralUncompressedSize(zip, 16);
     await expect(unwrapIfcZipWithLimit(forged, 4096)).rejects.toThrow(/extracted entry.*exceeds/);
+  });
+
+  // #13606: the model limit is inclusive.
+  it('allows a model entry exactly at the size limit', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const result = await unwrapIfcZipWithLimit(zip, STEP_HEADER.length);
+    expect(new TextDecoder().decode(result)).toBe(STEP_HEADER);
   });
 
   it('allows a model entry within the size limit', async () => {

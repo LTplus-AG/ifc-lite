@@ -13,8 +13,10 @@ const ZIP64_END_LOCATOR = 0x07064b50;
  * structures are not useful model containers and are unsafe to materialize. */
 const MAX_ARCHIVE_ENTRIES = 4096;
 const MAX_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024;
-/** JSZip builds an object per 4-byte extra-field header, so their total is
- * capped separately (real writers use tens of bytes per entry). */
+/** Bounds what JSZip reads from extra fields: an object per 4-byte header,
+ * and Unicode path or comment fields (0x7075, 0x6375) it decodes, including
+ * bytes a field reads past its declared region. Real writers use tens of
+ * bytes per entry. */
 const MAX_EXTRA_FIELD_BYTES = 1024 * 1024;
 
 function invalidStructure(detail: string): Error {
@@ -79,22 +81,27 @@ function readDirectoryBounds(view: DataView, endRecord: number): DirectoryBounds
   return { directoryOffset: offset, expectedEnd: offset + bytes + 20 + 12 + recordSize };
 }
 
-/** An entry's local-header offset, resolving its ZIP64 extra field the way
- * JSZip does: the last 0x0001 field inside the extra region, read in the
- * order uncompressed size, compressed size, offset for each sentinel field.
- * JSZip keeps only 32 bits of those values, so larger ones are refused. */
-function localHeaderOffset(view: DataView, cursor: number): number {
-  const fields = [cursor + 24, cursor + 20, cursor + 42];
-  if (fields.every((at) => view.getUint32(at, true) !== 0xffffffff)) return view.getUint32(cursor + 42, true);
+/** Walk an entry's extra fields the way JSZip does and return its
+ * local-header offset plus the extra bytes JSZip reads. A field that starts
+ * inside the extra region is read to its full length, even past the region,
+ * and a Unicode path or comment field (0x7075, 0x6375) is decoded, so those
+ * bytes count toward the extra-field budget. The offset resolves the last
+ * 0x0001 field, read in the order uncompressed size, compressed size, offset
+ * for each sentinel field; JSZip keeps only 32 bits, so larger ones are
+ * refused. */
+function readCentralExtras(view: DataView, cursor: number): { offset: number; extraBytes: number } {
   const extraStart = cursor + 46 + view.getUint16(cursor + 28, true);
   const extraEnd = extraStart + view.getUint16(cursor + 30, true);
   let value: number | undefined;
   let valueEnd = 0;
+  let readEnd = extraEnd;
   for (let field = extraStart; field + 4 < extraEnd;) {
     const fieldEnd = field + 4 + view.getUint16(field + 2, true);
     if (view.getUint16(field, true) === 0x0001) { value = field + 4; valueEnd = fieldEnd; }
+    readEnd = Math.max(readEnd, fieldEnd);
     field = fieldEnd;
   }
+  const fields = [cursor + 24, cursor + 20, cursor + 42];
   let offset = view.getUint32(cursor + 42, true);
   for (const at of fields) {
     if (view.getUint32(at, true) !== 0xffffffff) continue;
@@ -105,7 +112,7 @@ function localHeaderOffset(view: DataView, cursor: number): number {
     if (at === cursor + 42) offset = resolved;
     value += 8;
   }
-  return offset;
+  return { offset, extraBytes: readEnd - extraStart };
 }
 
 /**
@@ -152,7 +159,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
     }
     // JSZip decodes each entry's LOCAL file name, and many central entries may
     // share one local header, so those names get their own byte budget.
-    const offset = localHeaderOffset(view, cursor);
+    const { offset, extraBytes } = readCentralExtras(view, cursor);
     if (offset > 0x7fffffff) throw invalidStructure('a local file header lies beyond the 2 GiB the reader can address');
     const local = offset + prepended;
     if (local + 30 > view.byteLength) throw invalidStructure('a local file header lies outside the archive');
@@ -160,7 +167,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
     if (localNameBytes > MAX_CENTRAL_DIRECTORY_BYTES) {
       throw invalidStructure('the local file names exceed the 16 MiB limit');
     }
-    extraFieldBytes += view.getUint16(cursor + 30, true);
+    extraFieldBytes += extraBytes;
     if (extraFieldBytes > MAX_EXTRA_FIELD_BYTES) {
       throw invalidStructure('the central directory extra fields exceed the 1 MiB limit');
     }

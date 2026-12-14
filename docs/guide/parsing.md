@@ -389,11 +389,11 @@ for a `Uint8Array` or Node `Buffer` view. A non-zip view that spans its whole
 backing buffer is returned without a copy; a non-zip sub-range view is copied
 into a buffer of exactly its length. Generic extraction rejects models over
 4 GiB and, before loading ZIP metadata, refuses more than 4096 entries, a
-central directory over 16 MiB, extra fields or local file names over their
-1 MiB and 16 MiB totals, and ZIP64 sizes or offsets of 4 GiB or more. It also
-refuses entries whose declared size disagrees with their data, entries of
-2 GiB or more, offsets of 2 GiB or more, multi-volume archives and ZIP64
-extensible data, none of which the ZIP reader can extract.
+central directory over 16 MiB, central-directory extra fields or local file
+names over their 1 MiB and 16 MiB totals, and ZIP64 sizes or offsets of 4 GiB
+or more. It also refuses entries whose declared size disagrees with their
+data, entries of 2 GiB or more, offsets of 2 GiB or more, multi-volume ZIP64
+archives and ZIP64 extensible data, none of which the ZIP reader can extract.
 For textured archives, call `unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
 lowercased basename (first entry wins), while `originalResources` preserves
 each archive path using the same byte arrays. `modelPath` identifies the IFC

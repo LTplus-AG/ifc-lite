@@ -52,7 +52,7 @@ export interface StepUnmatchedStatement {
   /**
    * True from the parser's DATA section start through EOF (or from 0 when no
    * DATA marker exists), excluding well-formed DATA markers right after
-   * ENDSEC;. Joined exchange files with a second header after
+   * ENDSEC; whose literals hold no `/*` or `#`. Joined exchange files with a second header after
    * END-ISO-10303-21 are out of scope and stay refused.
    */
   inData: boolean;

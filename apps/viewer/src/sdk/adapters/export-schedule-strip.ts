@@ -158,7 +158,9 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * apostrophe position/close, incomplete records or unmatched DATA statements
  * containing an apostrophe outside comments, early stop on an unterminated
  * literal or unclosed comment, malformed unmatched/HEADER statements, or a
- * literal spanning a record boundary.
+ * literal spanning a record boundary. A late ed.3 DATA marker or no-DATA
+ * header statement whose literal holds `/*` or `#` is treated as data, since
+ * the parser's record scanner does not track quotes there.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
  * followed by any keyword/word in any case (`[A-Za-z]` or non-ASCII, optionally
  * `!`-prefixed, then `[A-Za-z0-9_]` / non-ASCII, as the parser reads keywords,

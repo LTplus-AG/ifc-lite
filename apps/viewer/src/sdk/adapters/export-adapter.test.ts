@@ -3580,6 +3580,22 @@ test('stripScheduleEntities allows well-formed subsequent ed.3 DATA markers afte
   expectUnmatchedRefusal('late DATA marker with comment opener inside a literal', commentOpener, "DATA('/*'");
   const phantomHead = lateMarkerWith("'#5=IFCTASK x',('IFC4')");
   expectUnmatchedRefusal('late DATA marker with record head inside a literal', phantomHead, "DATA('#5=");
+
+  // With no DATA marker the parser scans from offset 0, so a header literal holding '/*' refuses too.
+  const noDataHeaderComment = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('/*','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    "#10=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    "#11=IFCWALL('w2',$,'W2',$,$,$,$,$,$);",
+    '/* note */',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+  expectUnmatchedRefusal('no-DATA header literal with comment opener', noDataHeaderComment, "FILE_NAME('/*'");
 });
 
 test('findDataSectionStart applies header byte caps in UTF-8 bytes to match Rust data_section_start (#13370)', () => {

@@ -170,7 +170,6 @@
    408 packages/mcp/src/server.ts
    470 packages/mcp/src/tools/layer-review.ts
    648 packages/mcp/src/tools/query.ts
-   694 packages/mcp/src/tools/viewer.ts
    558 packages/mutations/src/csv-connector.ts
    856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts

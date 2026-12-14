@@ -12,7 +12,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { PropertySetInfo } from '../types.js';
 import { applyUnitConversion, type EntityMeasureScales } from './units.js';
 
-export type PredefinedKind = 'lining' | 'panel';
+type PredefinedKind = 'lining' | 'panel';
 
 /**
  * One predefined property-set entity (`IfcDoorLiningProperties`,

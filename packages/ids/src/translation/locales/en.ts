@@ -265,5 +265,3 @@ export const en = {
     clearResults: 'Clear results',
   },
 };
-
-export type TranslationKey = keyof typeof en;

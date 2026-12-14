@@ -5,6 +5,7 @@
 import { readStepSlots } from './step-argument-parser.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { ExportPass } from './step-export-types.js';
+import { stepRecordId, stepRecordType } from './step-record-frame.js';
 
 /** EGM2008 height: the global geoid model Cesium ion was observed to apply. */
 const EGM2008_HEIGHT = 'EPSG:3855';
@@ -40,8 +41,7 @@ export function normalizeVerticalDatumToEgm2008(pass: ExportPass): void {
   if (slot < 0) return;
   for (let index = 0; index < pass.entities.length; index++) {
     const line = pass.entities[index];
-    const prefix = /^#([0-9]+)\s*=\s*IFCPROJECTEDCRS\s*\(/i.exec(line);
-    if (!prefix) continue;
+    if (stepRecordType(line) !== 'IFCPROJECTEDCRS') continue;
     const record = readStepSlots(line);
     const token = record?.slots[slot]?.trim();
     const text = token && /^'.*'$/s.test(token) ? token.slice(1, -1) : undefined;
@@ -49,6 +49,6 @@ export function normalizeVerticalDatumToEgm2008(pass: ExportPass): void {
     const slots = record.slots.map(value => value.trim());
     slots[slot] = `'${EGM2008_HEIGHT}'`;
     pass.entities[index] = `${record.prefix}${slots.join(',')}${record.suffix}`;
-    recordGeoreferencingEdit(pass, Number(prefix[1]));
+    recordGeoreferencingEdit(pass, stepRecordId(line)!);
   }
 }

@@ -20,7 +20,7 @@
  */
 
 /** At most 64 MiB of f32/u32 per shared slab: few buffers per batch. An array larger than that gets a buffer of its own size. */
-export const DEFAULT_SLAB_ELEMENTS = 16 * 1024 * 1024;
+const DEFAULT_SLAB_ELEMENTS = 16 * 1024 * 1024;
 
 type SlabArray = Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
 

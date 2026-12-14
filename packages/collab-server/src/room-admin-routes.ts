@@ -21,7 +21,7 @@ import {
 
 // ── HTTP revoke route ────────────────────────────────────────────────────────
 
-export interface RevokeRequestBody {
+interface RevokeRequestBody {
   /** The share token to invalidate. */
   token: string;
 }
@@ -117,7 +117,7 @@ export async function handleRevokeRequest(
 
 // ── HTTP kick route ──────────────────────────────────────────────────────────
 
-export interface KickRequestBody {
+interface KickRequestBody {
   roomId: string;
   /** Awareness clientId of the peer to disconnect. */
   clientId: number;
@@ -206,7 +206,7 @@ export async function handleKickRequest(
 
 // ── HTTP release route (#6581) ──────────────────────────────────────────────
 
-export interface ReleaseRequestBody {
+interface ReleaseRequestBody {
   /** The room whose unused claim is handed back. */
   roomId: string;
 }

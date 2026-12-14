@@ -137,24 +137,32 @@ describe('priority / retry / decide', () => {
     expect(replies(actions)[0]).toMatch(/d-0001.*hold \(not today\)/);
   });
 
-  it('a late answer is logged and ignored: posted after the deadline, or after the default settled', () => {
-    const after = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { createdAt: T0 })] }));
-    expect(after.memory.decisions[0].answer).toBe('admit');
-    expect(replies(after.actions)[0]).toMatch(/late answer/);
-    const settled = step(world({ prs: [pr(1)], memory: after.memory, commands: [cmd('/queue decide d-0001 hold', { createdAt: T0 - 5_000 })] }));
-    expect(settled.memory.decisions[0].answer).toBe('admit');
-    expect(replies(settled.actions)[0]).toMatch(/late answer/);
+  it('a late answer is logged and ignored', () => {
+    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold')] }));
+    expect(after.decisions[0].answer).toBeNull();
+    expect(replies(actions)[0]).toMatch(/late answer/);
   });
 
-  // #13704 review: an unread control comment may be `/queue decide d-0001 hold`; the `admit` default must not overtake it.
-  it('the admit default waits while a control comment is unread, and an in-time answer read later still counts', () => {
-    const unread = step(world({ prs: [pr(1)], controlIncomplete: true, memory: pending(T0 - 1) }));
-    expect(unread.memory.decisions[0].answer).toBeNull();
-    expect(unread.memory.entries['1'].admitted).toBe(false);
-    const read = step(world({ prs: [pr(1)], memory: unread.memory, commands: [cmd('/queue decide d-0001 hold', { target: 'control' })] }));
-    expect(read.memory.decisions[0].answer).toBe('hold');
-    expect(read.memory.entries['1'].admitted).toBe(false);
-    expect(of(read.actions, 'buildBatch')).toEqual([]);
+  // A null deadline means no deadline, never one at time 0: no default applies and every answer is in time.
+  it('a decision with no deadline takes no default and accepts any answer', () => {
+    const open = step(world({ prs: [pr(1)], memory: pending(null) }));
+    expect(open.memory.entries['1'].admitted).toBe(false);
+    expect(of(open.actions, 'buildBatch')).toEqual([]);
+    expect(step(world({ prs: [pr(1)], memory: pending(null), commands: [cmd('/queue decide d-0001 hold')] })).memory.decisions[0].answer).toBe('hold');
+  });
+
+  // #13704 review: a PR read in part may hide its hold label, so `/queue release` must not answer "not on hold".
+  // Its commands wait, unapplied and unseen, and apply in order once it reads in full.
+  it('defers every command on a PR read in part, and applies them in order once it reads in full', () => {
+    const release = cmd('/queue release');
+    const hold = cmd('/queue hold', { createdAt: T0 });
+    const partial = step(world({ prs: [pr(1, { readIncomplete: true }), pr(2)], commands: [release, hold, cmd('/queue hold', { target: 2 })] }));
+    expect(partial.deferred).toEqual([release.commentId, hold.commentId]);
+    expect(replies(partial.actions).join('\n')).not.toMatch(/#1/);
+    expect(of(partial.actions, 'label')).toEqual([expect.objectContaining({ pr: 2, add: ['queue:hold'] })]);
+    const full = step(world({ prs: [pr(1, { labels: ['queue', 'queue:hold'] })], commands: [release, hold] }));
+    expect(full.deferred).toEqual([]);
+    expect(of(full.actions, 'label').map((a) => a.add)).toEqual([[], ['queue:hold']]);
   });
 
   it('a verdict the hook does not take is refused', () => {

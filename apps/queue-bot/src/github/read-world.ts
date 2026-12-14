@@ -51,9 +51,10 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
+import { readableComments } from './null-nodes.js';
 import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
 import { readRuns } from './read-runs.js';
-import { carryWorkflowApprovals, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
+import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -132,18 +133,15 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
   // Readiness returns on non-base, draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
-  const eligiblePrs = raws.prs.filter(
-    (raw) =>
-      batchPrs.has(raw.number) ||
-      ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
-        !raw.isDraft && !raw.labels.nodes.some((l) => l?.name === policy.labels.hold)),
-  );
+  const eligiblePrs = raws.prs.filter((raw) => batchPrs.has(raw.number) ||
+    ((raw.baseRefName === undefined || raw.baseRefName === policy.base) && !raw.isDraft && !raw.labels.nodes.some((l) => l?.name === policy.labels.hold)));
   await completeAllContexts(client, repo, eligiblePrs);
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
-    if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
+    // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
+    if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
@@ -156,10 +154,14 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
-  const unreadComments = new Set(raws.prs.filter((raw) => raw.comments.nodes.includes(null)).map((raw) => raw.number));
-  await carryWorkflowApprovals(workflowComparisonBudget(client, api), prs, policy, { prior: opts.cursor.heads, heads, unreadComments });
+  const compare = workflowComparisonBudget(client, api);
+  for (const pr of prs) {
+    const key = String(pr.number);
+    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
+  }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
-  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true } : {}), ...(raws.controlIncomplete ? { controlIncomplete: true } : {}), queueRefs, runs, commands, memory };
+  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true } : {}), queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }
 
@@ -190,7 +192,6 @@ async function readPolicy(client: GitHubClient, api: string, sha: string): Promi
 interface QueriedPrs {
   prs: RawPr[];
   incomplete: boolean; // a PR node came back null
-  controlIncomplete: boolean; // a control comment came back null. A target with one gives no commands (none may overtake it) while the null is in its last 50 comments (a PR: 30); none is lost, as only applied ones are marked seen
   /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
   comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
 }
@@ -204,7 +205,6 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;
   let incomplete = false;
-  let controlIncomplete = false;
   for (let page = 0; page < maxPages; page++) {
     const query = buildWorldQuery({ labels: policy.labels.queue, extraPrs: page === 0 ? batchPrs : [], controlIssue: policy.controlIssue, firstPage: page === 0, pageSize });
     const data: RawWorldPage = await client.graphql<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
@@ -217,18 +217,17 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
         const extra = r[`pr${n}`];
         if (extra && extra.state === 'OPEN') found.push(extra);
       }
-      controlIncomplete = r.control?.comments.nodes.includes(null) === true;
-      for (const c of controlIncomplete ? [] : r.control?.comments.nodes ?? []) if (c) comments.push({ target: 'control', comment: c, pr: null });
+      for (const c of readableComments(r.control?.comments.nodes ?? [], `control issue #${policy.controlIssue}`)) comments.push({ target: 'control', comment: c, pr: null });
     }
     for (const pr of found) {
       if (byNumber.has(pr.number)) continue;
       byNumber.set(pr.number, pr);
-      for (const c of pr.comments.nodes.includes(null) ? [] : pr.comments.nodes) if (c) comments.push({ target: pr.number, comment: c, pr });
+      for (const c of readableComments(pr.comments.nodes, `PR #${pr.number}`)) comments.push({ target: pr.number, comment: c, pr });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, controlIncomplete, comments };
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, comments };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */

@@ -45,8 +45,8 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
-  // A partial read may hide a block (a hold comment, a red check), so it holds the PR pending (#13700). A block
-  // it did read, a hold label or requested changes, still shows and still ejects.
+  // A partial read may hide a block (a red check, a hold label), so it holds the PR pending (#13700). A block
+  // it did read, a hold label or requested changes, still shows; its batch is frozen either way (plan-batches.ts).
   if (pr.readIncomplete) {
     return knownBlock(pr, policy) ?? blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
   }

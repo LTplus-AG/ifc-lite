@@ -43,6 +43,7 @@ export const HIGH_RISK_LABEL = 'risk:high';
 export interface StepResult {
   actions: Action[];
   memory: DoMemory;
+  deferred: number[]; // command comment ids left unseen: a later tick reads them again
 }
 
 type Display = { status: QueueCheckStatus; title: string };
@@ -106,7 +107,7 @@ export function step(world: World): StepResult {
 
   postChecks(ctx, display);
   cleanup(ctx);
-  return { actions: ctx.actions, memory: mem };
+  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred };
 }
 
 /**
@@ -247,7 +248,9 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
   }
   const d = mem.decisions.find((x) => x.id === e.admitDecisionId);
   if (!d) return hp.default;
-  return d.answer ?? ctx.dueDefault(d);
+  if (d.answer !== null) return d.answer;
+  if (d.deadline !== null && world.now >= d.deadline) return d.default;
+  return null;
 }
 
 /**
@@ -273,7 +276,7 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
  */
 function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
   const { mem, policy, world } = ctx;
-  if (activePause(mem) || world.controlIncomplete) return; // an unread control comment may be a pause (#13700)
+  if (activePause(mem)) return;
   const size = batchSize(mem, policy);
   const alone = (p: PrState) => isSingleton(p, policy) || isReleaseTrain(p);
   const shadow: BatchMemory[] = [];
@@ -336,8 +339,7 @@ function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number, pr: num
 function queuedDisplay(ctx: PlanContext, index: number, total: number): Display {
   const where = `position ${index + 1} of ${total}`;
   if (!ctx.enabled) return { status: 'queued', title: `Queued (report-only): ${where}` };
-  const unread = ctx.world.controlIncomplete && !activePause(ctx.mem) ? ' (no new batch starts: the control issue was not read in full)' : '';
-  return { status: 'queued', title: `Queued: ${where}${pauseNote(ctx.mem, false)}${unread}` };
+  return { status: 'queued', title: `Queued: ${where}${pauseNote(ctx.mem, false)}` };
 }
 
 /** Check-title suffix naming the governing pause. A manual pause still merges running batches. */
@@ -362,8 +364,7 @@ function postChecks(ctx: PlanContext, display: Map<number, Display>): void {
   }
   // PRs that left the queue get one closing check.
   for (const key of Object.keys(mem.lastCheck)) {
-    const unread = ctx.prs.get(Number(key))?.readIncomplete === true || (ctx.world.prsIncomplete && !ctx.prs.has(Number(key)));
-    if (display.has(Number(key)) || unread) continue;
+    if (display.has(Number(key)) || ctx.readInPart(Number(key))) continue;
     const last = mem.lastCheck[key];
     delete mem.lastCheck[key];
     const title = 'Not queued: removed from the queue';
@@ -379,15 +380,14 @@ function summaryFor(d: Display): string {
 function cleanup(ctx: PlanContext): void {
   const { mem } = ctx;
   const live = new Set<number>();
-  for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy) || pr.readIncomplete) live.add(pr.number);
+  for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy)) live.add(pr.number);
   for (const b of mem.batches) for (const e of b.entries) live.add(e.pr);
-  // A PR read as null may still be queued: keep the entries of unread PRs until a full read (#13700).
-  if (ctx.world.prsIncomplete) for (const key of Object.keys(mem.entries)) if (!ctx.prs.has(Number(key))) live.add(Number(key));
-  for (const key of Object.keys(mem.entries)) if (!live.has(Number(key))) delete mem.entries[key];
+  const keep = (key: string) => live.has(Number(key)) || ctx.readInPart(Number(key)); // a PR read in part may still be queued (#13700)
+  for (const key of Object.keys(mem.entries)) if (!keep(key)) delete mem.entries[key];
   const g = mem.grok;
   if (g) {
     for (const m of [g.budgetHolds, g.budgetAcks, g.retries]) {
-      for (const key of Object.keys(m)) if (!live.has(Number(key))) delete m[key];
+      for (const key of Object.keys(m)) if (!keep(key)) delete m[key];
     }
   }
   const referenced = new Set<string | null>([...Object.values(mem.entries).map((e) => e.admitDecisionId), ...pendingFailureDecisions(mem.batches)]);

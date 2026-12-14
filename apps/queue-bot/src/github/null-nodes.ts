@@ -14,15 +14,26 @@ export function labelNames(pr: RawPr): string[] {
 }
 
 /**
+ * Comments carry commands, decision answers and workflow approvals, whose order matters, so an unread one stops the
+ * tick (as an unguarded null did before #13700): no command, decision, batch, ejection or cursor move happens. The
+ * message names the comment, and the status page shows it on every failing tick until GitHub reads it in full.
+ */
+export function readableComments<T>(nodes: readonly (T | null)[], where: string): T[] {
+  const i = nodes.indexOf(null);
+  if (i >= 0) throw new Error(`GitHub returned comment ${i + 1} of the last ${nodes.length} on ${where} unread (null); the tick stops until it reads in full (#13700)`);
+  return nodes as T[];
+}
+
+/**
  * True when a connection read for the PR returned a null node (or a node with a null commit).
- * Readiness then holds the PR pending for the tick: it is not admitted, batched, merged or cleaned
- * up, and only a hold label or requested changes it did read still act (#13700). The label timeline is not counted here:
+ * The PR is held for the tick: not admitted, batched, merged, ejected or cleaned up, and its batch and commands wait
+ * (#13700). A hold label or requested changes it did read still show on its check. The label timeline is not counted here:
  * label provenance already sends a timeline with an unreadable event to REST (#13196).
  */
 export function readIncomplete(pr: RawPr): boolean {
   const head = pr.head.nodes[0]?.commit;
   return (
-    [pr.labels.nodes, pr.files.nodes, pr.comments.nodes, pr.reviewThreads.nodes, pr.commits.nodes, pr.head.nodes].some(hasNull) ||
+    [pr.labels.nodes, pr.files.nodes, pr.reviewThreads.nodes, pr.commits.nodes, pr.head.nodes].some(hasNull) ||
     pr.commits.nodes.some((n) => n?.commit === null) ||
     (pr.head.nodes.length > 0 && !head) ||
     hasNull(head?.checkSuites?.nodes ?? []) ||

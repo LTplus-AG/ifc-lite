@@ -1005,16 +1005,35 @@ describe('a partial read holds instead of acting (#13700)', () => {
     }
   });
 
-  it('still ejects a batch member read in part on requested changes, and leaves it on a hold label (#13704 review)', () => {
-    const cases: [Partial<PrState>, boolean][] = [[{ changesRequested: true }, true], [{ labels: ['queue', 'queue:hold'] }, false]];
-    for (const [extra, ejects] of cases) {
+  it('freezes a batch whose member is read in part: a known block ejects, discards and cancels nothing (#13704 review)', () => {
+    for (const extra of [{ changesRequested: true }, { labels: ['queue', 'queue:hold'] }]) {
       const member = pr(1, { readIncomplete: true, ...extra });
       const b = batch('b-0001', pr(1));
       const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) }));
-      expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
-      expect(ofKind(out.actions, 'eject')).toHaveLength(ejects ? 1 : 0);
-      expect(out.memory.batches.map((x) => x.id)).toEqual([]);
+      for (const kind of ['mergeEntry', 'eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+      expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
     }
+  });
+
+  it('still drops a frozen batch at its timeout, ejecting nobody, whether its tip is red, pending or green', () => {
+    const p1 = pr(1, { readIncomplete: true });
+    const b = { ...batch('b-0001', pr(1)), createdAt: T0, testingSince: T0 };
+    const late = T0 + (POLICY.queueRef.batchTimeoutMin + 16) * 60_000;
+    for (const runs of [[], [greenRun(b.refSha ?? '')]]) {
+      const out = step(world({ now: late, prs: [p1], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs }));
+      expect(out.memory.batches).toEqual([]);
+      expect(ofKind(out.actions, 'eject')).toEqual([]);
+      expect(out.memory.entries['1']).toMatchObject({ admitted: true });
+    }
+  });
+
+  it('still discards a frozen batch stacked on a discarded one', () => {
+    const below = batch('b-0001', pr(1));
+    const above = batch('b-0002', pr(2), { baseSha: below.refSha ?? '' });
+    // #1 lost its queue label, so b-0001 is discarded and b-0002 above it is broken.
+    const out = step(world({ prs: [pr(1, { labels: [] }), pr(2, { readIncomplete: true })], memory: memory((m) => { admitted(m, pr(1)); admitted(m, pr(2)); m.batches = [below, above]; }) }));
+    expect(out.memory.batches).toEqual([]);
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
   });
 
   it('holds a batch member read in part without a visible queue label, even with requested changes', () => {
@@ -1045,25 +1064,6 @@ describe('a partial read holds instead of acting (#13700)', () => {
     expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
     expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
     expect(out.memory.entries['1']).toBeDefined();
-  });
-
-  it('starts no new batch while a control-issue comment is unread, and says so on queued PRs', () => {
-    const p1 = pr(1);
-    const w = world({ prs: [p1], memory: memory((m) => admitted(m, p1, T0 - 20_000)) });
-    const held = step({ ...w, controlIncomplete: true });
-    expect(ofKind(held.actions, 'buildBatch')).toEqual([]);
-    expect(held.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, title: expect.stringContaining('control issue was not read in full') }));
-    expect(step(w).actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
-  });
-
-  it('still times out a running batch while a control-issue comment is unread', () => {
-    const p1 = pr(1);
-    const b = { ...batch('b-0001', p1), createdAt: T0, testingSince: T0 };
-    const out = step(world({
-      now: T0 + POLICY.queueRef.batchTimeoutMin * 60_000 + 30_000, controlIncomplete: true,
-      prs: [p1], memory: memory((m) => { admitted(m, p1); m.batches = [b]; }), queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs: [],
-    }));
-    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'alert', text: expect.stringContaining('timed out') }));
   });
 });
 
@@ -1129,6 +1129,15 @@ describe('unverified queue-label provenance (#13196)', () => {
     );
     expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready' }));
     expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+  });
+
+  it.each([[{}], [{ labels: [] }]])('neither ejects a conflict PR read in part nor discards its batch (#13704 review, %j)', (extra) => {
+    const p1 = pr(1, { readIncomplete: true, ...extra });
+    const b = batch('b-0001', pr(1), { status: 'building', refSha: null, testingSince: null, conflict: { pr: 1, detail: '409 merge conflict' } });
+    const out = step(world({ prs: [p1], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }) }));
+    for (const kind of ['eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    expect(out.memory.entries['1']).toMatchObject({ admitted: true, ejectedHead: null });
   });
 
   it('keeps deferring a speculative conflict while the label is unverified, without admitting it (#13196)', () => {

@@ -1270,16 +1270,6 @@ describe('readWorld with a null connection node (#13700)', () => {
     expect((await read(client2)).world.prsIncomplete).toBeUndefined();
   });
 
-  it('keeps the prior approval anchor, unbound, while a comment reads as null', async () => {
-    const { gh, client } = harness();
-    const raw = rawPr(1, { comments: { nodes: [null] } });
-    const anchor = { commentId: 9, atHeadSha: sha('old') };
-    scriptRepo(gh, { prs: [raw] });
-    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '1': { sha: raw.headRefOid, at: NOW - 60_000, workflowApproval: anchor } } } });
-    expect(r.world.prs[0].workflowApproval).toBeNull();
-    expect(r.heads?.['1'].workflowApproval).toEqual(anchor);
-  });
-
   it('holds a PR with a null file node, keeping the readable paths: no REST list replaces them', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: false }, nodes: [null, { path: '.github/workflows/x.yml' }] } })] });
@@ -1296,21 +1286,25 @@ describe('readWorld with a null connection node (#13700)', () => {
     expect(pr.readIncomplete).toBe(true);
   });
 
+  // Central's cut on #13704: comments carry commands, answers and approvals in order, so a null one stops the tick,
+  // as on main, but with a message that names it. Nothing after the read runs, so nothing settles or moves.
   it.each([
-    ['a PR', [null, comment(11, '/queue hold')], [comment(10, '/queue pause flaky runners')], [10, 12]],
-    ['the control issue', [comment(11, '/queue hold')], [null, comment(10, '/queue pause flaky runners')], [11, 12]],
-  ] as const)('reads no commands from %s with a null comment, so none runs ahead of it, and still reads the others', async (_, on1, control, ids) => {
+    ['PR #1', [comment(11, '/queue hold'), null], [], 'comment 2 of the last 2 on PR #1'],
+    ['the control issue', [], [null, comment(10, '/queue pause')], 'comment 1 of the last 2 on control issue #77'],
+  ] as const)('stops the tick on a null comment on %s, naming it', async (_, on1, control, where) => {
     const { gh, client } = harness();
-    const policy = POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77');
     scriptRepo(gh, {
-      policy: { status: 200, body: policy },
-      prs: [rawPr(1, { comments: { nodes: [...on1] } }), rawPr(2, { comments: { nodes: [comment(12, '/queue hold')] } })],
+      policy: { status: 200, body: POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77') },
+      prs: [rawPr(1, { comments: { nodes: [...on1] } })],
       control: [...control],
     });
-    gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
-    const r = await read(client);
-    expect(r.world.commands.map((c) => c.commentId).sort()).toEqual(ids);
-    expect(r.world.prs.find((p) => p.number === 1)?.readIncomplete).toBe(on1[0] === null ? true : undefined);
-    expect(r.world.controlIncomplete).toBe(control[0] === null ? true : undefined);
+    await expect(read(client)).rejects.toThrow(`GitHub returned ${where} unread (null)`);
+  });
+
+  it('adds a REST file list to the GraphQL paths, never replacing them (#13704 review)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: true }, nodes: [{ path: '.github/workflows/x.yml' }] } })] });
+    gh.on('GET', `${API}/pulls/1/files`, { status: 200, body: [{ filename: 'src/a.ts' }] });
+    expect((await read(client)).world.prs[0].changesFiles).toEqual(['.github/workflows/x.yml', 'src/a.ts']);
   });
 });

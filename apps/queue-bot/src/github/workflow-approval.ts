@@ -29,26 +29,6 @@ export function workflowComparisonBudget(client: GitHubClient, api: string): Com
   };
 }
 
-type Anchors = Record<string, { workflowApproval?: WorkflowApprovalAnchor }>;
-
-/**
- * Stores each PR's approval anchor in `heads`. A PR with a comment read as null keeps its prior
- * anchor without binding it: its approval is unknown this tick, not gone (#13700).
- */
-export async function carryWorkflowApprovals(
-  compare: CompareWorkflows,
-  prs: readonly PrState[],
-  policy: QueuePolicy,
-  o: { prior: Anchors | undefined; heads: Anchors; unreadComments: ReadonlySet<number> },
-): Promise<void> {
-  for (const pr of prs) {
-    const key = String(pr.number);
-    const prior = o.prior?.[key]?.workflowApproval;
-    const anchor = o.unreadComments.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
-    if (anchor) o.heads[key].workflowApproval = anchor;
-  }
-}
-
 /** Keep the original approved SHA while the same maintainer comment is visible. */
 export async function carryWorkflowApproval(
   compare: CompareWorkflows,

@@ -387,7 +387,7 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
   let latest: { c: RawComment; at: Millis } | null = null;
   for (const c of pr.comments.nodes) {
-    if (!c) return null; // an unreadable comment may be a newer approval that blocks, so none binds (#13700)
+    if (!c) return null; // unreachable: readWorld stops the tick on a null comment (null-nodes.ts); kept for the type
     if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
     const at = Date.parse(c.createdAt);
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };

@@ -44,6 +44,12 @@ function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
 /** Applies every unprocessed command, oldest first. Each gets at most one reply. */
 export function applyCommands(ctx: PlanContext): void {
   for (const cmd of orderCommands(ctx.world.commands)) {
+    // A PR read in part may hide the label a command acts on (`/queue release` would answer "not on hold"):
+    // its commands wait, unapplied and unseen, until it reads in full (#13704 review).
+    if (typeof cmd.target === 'number' && ctx.readInPart(cmd.target)) {
+      ctx.deferred.push(cmd.commentId);
+      continue;
+    }
     const auth = authorize(cmd, { policy: ctx.policy, killSwitchOn: !ctx.grokAvailable });
     if (auth.kind === 'ignore') continue;
     if (auth.kind !== 'accept') {
@@ -115,8 +121,7 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {
         return `\`${c.verdict}\` is not a valid answer to \`${d.hook}\`; use one of ${HOOK_VERDICTS[d.hook].join(', ')}.`;
       }
-      // Posted before the deadline and still open: in time, though read late (the default waits for unread comments).
-      if (d.answer !== null || (d.deadline !== null && cmd.createdAt >= d.deadline)) {
+      if (d.answer !== null || (d.deadline !== null && world.now >= d.deadline)) {
         return `Decision \`${d.id}\` is already settled; this late answer was logged and ignored.`;
       }
       d.answer = c.verdict;

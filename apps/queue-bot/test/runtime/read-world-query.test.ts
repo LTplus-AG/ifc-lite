@@ -182,7 +182,6 @@ describe('a null head or check-context node (#13700)', () => {
   it.each([
     ['labels', (p: RawPr) => p.labels.nodes.push(null)],
     ['files', (p: RawPr) => p.files.nodes.push(null)],
-    ['comments', (p: RawPr) => p.comments.nodes.push(null)],
     ['review threads', (p: RawPr) => p.reviewThreads.nodes.push(null)],
     ['commits', (p: RawPr) => p.commits.nodes.push(null)],
     ['a commit node', (p: RawPr) => p.commits.nodes.push({ commit: null })],

@@ -241,13 +241,10 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
   });
 
-  // #13704 review: the default must not overtake a `/queue decide` that GitHub returned unread.
-  it.each([
-    ['the control issue', { controlIncomplete: true }],
-    ['the batch PR', { prs: [pr(1, { readIncomplete: true })] }],
-    ['the batch PR, missing from a partial PR list', { prs: [], prsIncomplete: true }],
-  ])('deadline passed while a comment on %s is unread: the default waits', (_, over) => {
-    const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: asked(), now: T0 + 300_000, ...over }));
+  it('a decision with no deadline stays open: no default once a deadline would have passed (#13704 review)', () => {
+    const m = asked();
+    m.decisions[0].deadline = null;
+    const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: m, now: T0 + 600_000 })); // past the 300 s a deadline would be, inside the batch timeout
     expect(kinds(r.actions)).not.toContain('eject');
     expect(r.memory.decisions[0]).toMatchObject({ id: 'd-0001', answer: null });
   });
@@ -312,10 +309,6 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(rejected.actions).toContainEqual(expect.objectContaining({ kind: 'comment', target: 4, body: expect.stringContaining('not about this PR') }));
     expect(rejected.memory.decisions[0].answer).toBeNull();
 
-    // #13704 review: past the deadline with member #2 read in part, the default waits for its unread comment.
-    const unread = tick(world({ policy: size3Halves, prs: [p1, pr(2, { readIncomplete: true }), p3], runs: [red(unknownJob)], memory: r.memory, now: T0 + 300_000 }));
-    expect(unread.memory.decisions[0]).toMatchObject({ id: 'd-0001', answer: null });
-
     // Batch member #2 can answer `flake` -> rerun, and cleanup drops the settled batch decision.
     const rerunTick = tick(world({ policy: size3Halves, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: rejected.memory, commands: [decide(2, 'flake', 502)], now: T0 + 30_000 }));
     expect(rerunTick.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
@@ -328,6 +321,17 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(kinds(bisectTick.actions)).not.toContain('eject');
     expect(['1', '2', '3'].map((k) => bisectTick.memory.entries[k].group)).toEqual(['b-0001/0', 'b-0001/0', 'b-0001/1']);
     expect(bisectTick.memory.decisions).toEqual([]);
+  });
+});
+
+describe('a CI failure on a batch with a member read in part (#13704 review)', () => {
+  it.each([[{}], [{ labels: [] }]])('ejects, reruns, discards and cancels nothing until it reads in full (%j)', (extra) => {
+    for (const job of [realJob, flakeJob, unknownJob]) {
+      const r = tick(world({ prs: [pr(1, { readIncomplete: true, ...extra })], runs: [red(job)], memory: testing() }));
+      for (const kind of ['eject', 'rerunFailed', 'deleteRef', 'cancelRuns', 'requestDecision'] as const) expect(kinds(r.actions)).not.toContain(kind);
+      expect(r.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+    }
+    expect(tick(world({ prs: [p1], runs: [red(realJob)], memory: testing() })).actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1 }));
   });
 });
 

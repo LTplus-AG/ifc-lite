@@ -9,8 +9,8 @@ use nalgebra::Point3;
 
 pub(crate) struct SegmentPlacement<'a> {
     pub(crate) dimension: usize,
-    pub(crate) location: Option<u32>,
-    pub(crate) ref_direction: Option<&'a AttributeValue>,
+    placement: &'a DecodedEntity,
+    direction_slot: usize,
     pub(crate) axis: Option<&'a AttributeValue>,
 }
 
@@ -27,52 +27,36 @@ impl<'a> SegmentPlacement<'a> {
         };
         Some(Self {
             dimension,
-            location: placement.ref_at(slot::IfcPlacement::LOCATION),
-            ref_direction: placement.attr(direction),
+            placement,
+            direction_slot: direction.index(),
             axis,
         })
     }
 
-    /// The planar sampler reads XY heading and leaves tilt checks to validation.
+    pub(crate) fn location(&self) -> Option<u32> {
+        self.placement.ref_at(slot::IfcPlacement::LOCATION.index())
+    }
+
+    pub(crate) fn ref_direction(&self) -> Option<&'a AttributeValue> {
+        self.placement.attr(self.direction_slot)
+    }
+
+    /// The planar sampler uses the horizontal heading. An omitted reference
+    /// direction means +X. An invalid leaf invalidates the entire placement.
     pub(super) fn origin_and_heading(
         &self,
         decoder: &mut EntityDecoder,
     ) -> Option<(Point3<f64>, f64)> {
-        // The tolerant reader accepts lists from unchecked references. Use
-        // the generated indices without assuming that a leaf has the right type.
-        let loc = decoder.decode_by_id(self.location?).ok()?;
-        let mut coords = loc
-            .list_at(slot::IfcCartesianPoint::COORDINATES.index())?
-            .iter();
-        let origin = Point3::new(
-            coords.next()?.as_float()?,
-            coords
-                .next()
-                .and_then(AttributeValue::as_float)
-                .unwrap_or(0.0),
-            coords
-                .next()
-                .and_then(AttributeValue::as_float)
-                .unwrap_or(0.0),
-        );
-        let direction = self
-            .ref_direction
-            .and_then(AttributeValue::as_entity_ref)
-            .and_then(|id| decoder.decode_by_id(id).ok());
-        let heading = match direction {
-            Some(dir) => {
-                let mut ratios = dir
-                    .list_at(slot::IfcDirection::DIRECTION_RATIOS.index())?
-                    .iter();
-                let dx = ratios.next()?.as_float()?;
-                let dy = ratios
-                    .next()
-                    .and_then(AttributeValue::as_float)
-                    .unwrap_or(0.0);
-                dy.atan2(dx)
-            }
+        let origin = decoder
+            .point3_at(self.placement, slot::IfcPlacement::LOCATION.index())
+            .ok()??;
+        let heading = match decoder
+            .direction3_at(self.placement, self.direction_slot)
+            .ok()?
+        {
+            Some([dx, dy, _]) => dy.atan2(dx),
             None => 0.0,
         };
-        Some((origin, heading))
+        Some((Point3::from(origin), heading))
     }
 }

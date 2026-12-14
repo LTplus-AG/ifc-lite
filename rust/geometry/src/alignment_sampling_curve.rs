@@ -104,11 +104,11 @@ pub(super) fn validate_segment_placement(
         .ok_or_else(|| Error::geometry("CurveSegment Placement must be an axis placement"))?;
     let dimension = placement.dimension;
     let location = decoder.decode_by_id(
-        placement.location
+        placement.location()
             .ok_or_else(|| Error::geometry("CurveSegment placement missing Location"))?,
     )?;
     validate_primitive(&location, IfcType::IfcCartesianPoint, dimension)?;
-    if let Some(attr) = placement.ref_direction.filter(|a| !a.is_null()) {
+    if let Some(attr) = placement.ref_direction().filter(|a| !a.is_null()) {
         let direction = decoder.decode_by_id(
             attr.as_entity_ref()
                 .ok_or_else(|| Error::geometry("Curve direction must be a reference"))?,

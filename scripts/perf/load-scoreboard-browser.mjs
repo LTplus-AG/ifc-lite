@@ -248,6 +248,8 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   // Over CDP from WSL the fixture is copied to Windows' own temp dir first, untimed, so the cold open does not read it
   // through \\wsl.localhost (9P). Without a Windows temp dir (or off WSL) it is read where it is.
   let staged = null;
+  // Over CDP a stalled remote Chrome may never answer a GPU-health read or a screenshot: bounded, so the sample ends.
+  const cdpBound = (p, what) => (cdpUrl ? withTimeout(p, cdpTimeoutMs, what) : p);
   try {
     if (cdpUrl) staged = stageFile(fixture.path, cdpStageDir); // the run's stage dir (runLaunch); null: read where it is
     ({ browser, context } = await openProbeContext({ chromium, mode: cdpUrl ? 'cdp' : 'local', profileDir, env,
@@ -261,7 +263,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     page = await openViewerPage(context, `${baseUrl}/${query}`);
     lanes[coldLane] = { lane: coldLane, ok: true, ...(await measuredOpen('cold')) };
     meta.adapter = await page.evaluate(() => globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null);
-    meta.gpuHealthCold = await readGpuHealth(page, consoleLogs).catch((e) => ({ error: String(e) }));
+    meta.gpuHealthCold = await cdpBound(readGpuHealth(page, consoleLogs), 'CDP GPU health').catch((e) => ({ error: String(e) }));
     if (gpuUnhealthy(meta.gpuHealthCold) || meta.crashed) {
       throw new Error(meta.crashed ? 'renderer crashed' : gpuUnhealthy(meta.gpuHealthCold));
     }
@@ -315,15 +317,20 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     }
     // A loss seen only at the end cannot be placed in one reopen: it taints every warm open.
     phase = 'warm1';
-    meta.gpuHealth = await readGpuHealth(page, consoleLogs).catch((e) => ({ error: String(e) }));
+    meta.gpuHealth = await cdpBound(readGpuHealth(page, consoleLogs), 'CDP GPU health').catch((e) => ({ error: String(e) }));
     meta.vramMiB = cdpUrl ? null : vramOf(chromePids(profileDir));
     if (gpuUnhealthy(meta.gpuHealth)) throw new Error(gpuUnhealthy(meta.gpuHealth));
     if (meta.crashed) throw new Error('renderer crashed');
   } catch (err) {
     const error = `${phase}: ${String(err?.message ?? err).slice(0, 600)}`;
     log?.(`  ${tag} FAILED ${error}`);
-    if (page) await page.screenshot({ path: join(outDir, `FAILED-${tag}.png`) }).catch(() => {});
-    if (!meta.gpuHealth && page) meta.gpuHealth = await readGpuHealth(page, consoleLogs).catch((e) => ({ error: String(e) }));
+    if (page) {
+      await cdpBound(page.screenshot({ path: join(outDir, `FAILED-${tag}.png`) }), 'CDP screenshot')
+        .catch(() => { /* swallow-ok: the failure screenshot is a best-effort extra; the sample's error is recorded */ });
+    }
+    // A cold read that already failed (over CDP: timed out) is the answer; reading again would wait a second bound.
+    if (!meta.gpuHealth && meta.gpuHealthCold?.error) meta.gpuHealth = meta.gpuHealthCold;
+    if (!meta.gpuHealth && page) meta.gpuHealth = await cdpBound(readGpuHealth(page, consoleLogs), 'CDP GPU health').catch((e) => ({ error: String(e) }));
     // A failure taints every lane of this sample that had not already finished cleanly before it.
     // A failure taints the open it happened in and every later one; earlier clean opens keep their result.
     const failedOpen = failedOpenIndex(phase);
@@ -337,7 +344,8 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     }
     // A local close is unbounded as before (the profile is removed after it); a remote one may never answer.
     await closeProbeContext({ browser, context, mode: cdpUrl ? 'cdp' : 'local', timeoutMs: cdpTimeoutMs });
-    staged?.cleanup();
+    meta.stagedLeftover = staged?.cleanup() ?? null;
+    if (meta.stagedLeftover) log?.(`  ${tag} WARNING: staged fixture copy left behind: ${meta.stagedLeftover}`);
     if (profileDir) rmSync(profileDir, { recursive: true, force: true });
     writeFileSync(join(outDir, `${tag}.console.log`), consoleLogs.join('\n'));
     if (instructions && pass === 'timing') {

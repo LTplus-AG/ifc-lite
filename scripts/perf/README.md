@@ -1255,11 +1255,14 @@ parametric-objects PRs that touch ingest get a before and after.
   which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
   and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
   Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
-  `chromeArgs` and `fixturesStaged`, and the report names CDP rows and those that read their fixture through 9P.
-  `--resume` refuses to mix launch modes, and an A/A `report.json` floors only browser runs of its own launch mode (native-only runs are not checked; checked
-  before any sample, and by the IFCX wrapper before its plan lands); over CDP a staged and a 9P-read fixture count as different launches. The CDP connect, context, protocol sends,
-  detach and closes are bounded (30 s), since Playwright's CDP session has no timeout of its own; page evaluations keep
-  the probe's usual waits. From WSL the run resolves Windows' temp dir once and copies each fixture there before its
+  `chromeArgs`, `fixturesStaged` and `fixtureRead` (`staged`, `9p` from WSL with no Windows temp dir, or `direct` when
+  the harness runs on Chrome's own host), and the report names CDP rows and those that read their fixture through 9P.
+  `--resume` checks the earlier segments and rows and refuses to mix launches; an A/A `report.json` floors only browser
+  runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands, and by a standalone
+  `report` against the rows; native-only runs are not checked, a reference with no host record is refused). Over CDP a
+  staged, a 9P-read and a directly read fixture count as different launches. The CDP connect, context, protocol sends,
+  detach, closes, GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session
+  has no timeout of its own; other page-level calls keep the probe's usual waits. From WSL the run resolves Windows' temp dir once and copies each fixture there before its
   open, untimed, so Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe
   the WSL machine running the harness, not the Chrome host. Both IFCX probes use one launch
   (`load-scoreboard-launch.mjs`) and record the same launch modes.

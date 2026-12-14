@@ -10,12 +10,13 @@
  *   nothing here starts one). `browser-cold` rows are fully cold, OS file cache aside.
  * - `cdp` (`IFC_GPU_CDP_URL` set, the PC's Windows Chrome): a fresh browser context per sample in an already-running
  *   Chrome. Tabs, storage and IndexedDB are isolated, but the browser and GPU processes, shader caches and the driver
- *   are warm, so its `browser-cold` rows are NOT fully cold and never compare with `local` rows. Every CDP call is
- *   bounded: Playwright's CDPSession.send has no timeout of its own.
+ *   are warm, so its `browser-cold` rows are NOT fully cold and never compare with `local` rows. The raw CDPSession
+ *   calls (its send has no timeout of its own), the connect, the context, the detach, the closes, the GPU-health reads and a
+ *   failed sample's screenshot are bounded; other page-level calls keep the probe's usual waits, as in a local launch.
  */
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 export const CDP_TIMEOUT_MS = 30000;
@@ -38,25 +39,34 @@ export function launchProvenance(mode, env = process.env) {
 }
 
 /**
- * What a row's timings depend on in its launch: the mode, and over CDP whether the fixture was staged in Windows' temp
- * dir (`cdp+staged`) or read through 9P (`cdp`). A record from before launch modes were recorded was a local launch.
+ * What a row's timings depend on in its launch: the mode, and over CDP how Chrome read the fixture: a copy staged in
+ * Windows' temp dir (`cdp+staged`), through \\wsl.localhost from WSL with no stage dir (`cdp+9p`), or directly on its
+ * own host (`cdp`). A record from before launch modes were recorded was a local launch.
  */
 export const launchLabel = (rec) => {
   const mode = rec?.launchMode ?? 'local';
-  return mode === 'cdp' && rec?.fixturesStaged ? 'cdp+staged' : mode;
+  if (mode !== 'cdp') return mode;
+  return rec?.fixturesStaged ? 'cdp+staged' : rec?.fixtureRead === '9p' ? 'cdp+9p' : 'cdp';
 };
 
-/** A resumed run continues one launch (`launch`: this run's provenance). */
-export function checkResumeLaunchMode(segments, launch) {
-  const other = (segments ?? []).find((seg) => launchLabel(seg) !== launchLabel(launch));
+/** Segments, and the browser rows among sample rows (a boot or native row launches no attached Chrome). */
+const browserRecords = (records) => (records ?? []).filter((rec) => rec.lane === undefined || String(rec.lane).startsWith('browser'));
+
+/**
+ * A resumed run continues one launch (`launch`: this run's provenance). `records` are the earlier host segments and
+ * sample rows: rows count too, so an out dir with samples but no host.json cannot take rows of another launch.
+ */
+export function checkResumeLaunchMode(records, launch) {
+  const other = browserRecords(records).find((rec) => launchLabel(rec) !== launchLabel(launch));
   if (other) {
-    throw new Error(`--resume would mix launch modes: an earlier segment ran ${launchLabel(other)}, this one is ${launchLabel(launch)} `
+    throw new Error(`--resume would mix launch modes: an earlier segment or row ran ${launchLabel(other)}, this one is ${launchLabel(launch)} `
       + '(IFC_GPU_CDP_URL and the Windows temp dir decide). Their rows are not comparable; resume with the same launch or start a new --out.');
   }
 }
 
 /** An A/A reference only floors comparisons of its own launch (`launch`: this run's provenance). */
 export function checkReferenceLaunchMode(refHost, launch, refPath) {
+  if (!refHost) throw new Error(`--aa-reference has no host record, so its launch is unknown: ${refPath}`);
   const modes = new Set([refHost, ...(refHost?.segments ?? [])].map(launchLabel));
   if (modes.size !== 1 || !modes.has(launchLabel(launch))) {
     throw new Error(`--aa-reference was measured with launch mode ${[...modes].join('+')}, this run is ${launchLabel(launch)} `
@@ -66,11 +76,12 @@ export function checkReferenceLaunchMode(refHost, launch, refPath) {
 
 /**
  * True for an X display that is not the desktop: the display number parsed from `[host]:display[.screen]`
- * (`:97`, `unix:97.0`) must be above 1. `:0`, `:0.0`, `unix:0`, `:1.0`, an unset or unparsable value are refused.
+ * (`:97`, `unix:97.0`, `[::1]:97.0`) must be 2..65535. `:0`, `:0.0`, `unix:0`, `:1.0`, an unset or unparsable value
+ * are refused, and so is a number libxcb would wrap (`:4294967296` is display 0).
  */
 export function privateDisplay(display) {
-  const match = /^[^:]*:(\d+)(?:\.\d+)?$/.exec(String(display ?? ''));
-  return match !== null && Number(match[1]) > 1;
+  const match = /^(?:\[[0-9A-Fa-f:.]+\]|[^:[\]]*):(\d+)(?:\.\d+)?$/.exec(String(display ?? ''));
+  return match !== null && Number(match[1]) > 1 && Number(match[1]) <= 65535;
 }
 
 /** `promise`, or a rejection naming `what` once `ms` pass. */
@@ -98,18 +109,35 @@ export function windowsTempDir(env = process.env) {
 }
 
 /**
+ * The floors of the A/A report at `refPath` for already recorded `rows` (a standalone `report`): the rows' own launch
+ * decides, so floors of another launch are refused rather than applied. Rows of more than one launch are refused too.
+ */
+export function referenceFloors(refPath, rows) {
+  const ref = JSON.parse(readFileSync(refPath, 'utf8'));
+  const browserRows = browserRecords(rows);
+  const labels = new Set(browserRows.map(launchLabel));
+  if (labels.size > 1) throw new Error(`the rows mix launch modes (${[...labels].join(', ')}): no A/A floor applies to all of them`);
+  if (browserRows.length) checkReferenceLaunchMode(ref.host, browserRows[0], refPath);
+  return ref.floors;
+}
+
+/**
  * Copy `filePath` under `stageRoot` (outside any timer), so Windows Chrome reads it from its own disk instead of
  * through \\wsl.localhost (9P). No root: the file is used where it is. A failed copy removes its dir before it throws;
- * `cleanup()` removes the copy and never throws (Windows may still hold the file after a bounded close gave up).
+ * `cleanup()` removes the copy with a few bounded retries and never throws (Windows may still hold the file after a
+ * bounded close gave up): it returns the path it had to leave behind, else null.
  */
 export function stageFile(filePath, stageRoot) {
   if (!stageRoot) return { path: filePath, cleanup: () => {} };
   const dir = mkdtempSync(join(stageRoot, 'ifcx-stage-'));
   const remove = () => {
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* swallow-ok: a staged copy left in Windows' temp dir */ }
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); return null; } catch { return dir; }
   };
   const path = join(dir, basename(filePath));
-  try { copyFileSync(filePath, path); } catch (err) { remove(); throw err; }
+  try { copyFileSync(filePath, path); } catch (err) {
+    const left = remove();
+    throw left ? new Error(`${err.message} (staged dir left behind: ${left})`, { cause: err }) : err;
+  }
   return { path, cleanup: remove };
 }
 
@@ -122,8 +150,12 @@ export function stageFile(filePath, stageRoot) {
 export function runLaunch(browserRows, env = process.env, tempDir = windowsTempDir) {
   const mode = browserRows ? launchModeOf(env) : 'local';
   const handed = env.IFC_SCOREBOARD_STAGE_DIR;
-  const stageDir = mode !== 'cdp' ? null : handed !== undefined ? (handed && existsSync(handed) ? handed : null) : tempDir(env);
-  return { stageDir, provenance: { ...launchProvenance(mode, env), fixturesStaged: Boolean(stageDir) } };
+  // A handed dir that is gone would silently become another launch than the one the wrapper checked: refused.
+  if (mode === 'cdp' && handed && !existsSync(handed)) throw new Error(`IFC_SCOREBOARD_STAGE_DIR names a missing dir: ${handed}`);
+  const stageDir = mode !== 'cdp' ? null : handed !== undefined ? handed || null : tempDir(env);
+  // Unstaged is 9P only from WSL: a CDP harness on Chrome's own host hands it paths it reads directly.
+  const fixtureRead = stageDir ? 'staged' : mode === 'cdp' && env.WSL_DISTRO_NAME ? '9p' : 'direct';
+  return { stageDir, provenance: { ...launchProvenance(mode, env), fixturesStaged: Boolean(stageDir), fixtureRead } };
 }
 
 /**
@@ -157,8 +189,8 @@ export function launchSection(samples) {
   const cdpRows = rows.filter((row) => row.launchMode === 'cdp'), cdp = cdpRows.length;
   if (cdp === 0) return [];
   const mixed = cdp < rows.length ? ` ${rows.length - cdp} row(s) were local launches: the two modes are not comparable.` : '';
-  const unstaged = cdpRows.filter((row) => !row.fixturesStaged).length;
-  const viaNinep = unstaged ? ` ${unstaged} of the CDP rows read the fixture through \\\\wsl.localhost (9P): their opens include that read.` : '';
+  const ninep = cdpRows.filter((row) => row.fixtureRead === '9p').length;
+  const viaNinep = ninep ? ` ${ninep} of the CDP rows read the fixture through \\\\wsl.localhost (9P): their opens include that read.` : '';
   return ['', '## Launch mode', '',
     `${cdp} of ${rows.length} browser row(s) attached over IFC_GPU_CDP_URL: each open got a fresh context (empty storage and `
     + 'IndexedDB) in an already-running Chrome whose browser and GPU processes were warm. Their `browser-cold` values are not '

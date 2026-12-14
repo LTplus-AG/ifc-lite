@@ -35,7 +35,7 @@ import { nativeSample } from './load-scoreboard-native.mjs';
 import { BOOT_FIXTURE, BROWSER_LANES, DEFAULT_LANES, LANES, elementDiffVerdict, elementsFileFor, renderMarkdown, summarize } from './load-scoreboard-report.mjs';
 import { browserShares, diffElements, uiQuietValue } from './load-scoreboard-stats.mjs';
 import { identityRow, identityRowReopens, identityWanted } from './load-scoreboard-identity.mjs';
-import { checkReferenceLaunchMode, checkResumeLaunchMode, privateDisplay, runLaunch } from './load-scoreboard-launch.mjs';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, privateDisplay, referenceFloors, runLaunch } from './load-scoreboard-launch.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -192,23 +192,22 @@ async function run(opt) {
   const out = resolve(opt.out);
   mkdirSync(join(out, 'traces'), { recursive: true });
   const samplesPath = join(out, 'samples.jsonl');
-  let done = new Set();
+  let done = new Set(), earlier = [];
   if (existsSync(samplesPath)) {
     if (!opt.resume) throw new Error(`${samplesPath} exists; pass --resume to continue it, or choose a new --out`);
-    done = doneLaneKeys(readFileSync(samplesPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+    done = doneLaneKeys(earlier = readFileSync(samplesPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
   }
   const order = existsSync(join(out, 'order.json')) ? JSON.parse(readFileSync(join(out, 'order.json'), 'utf8')) : buildOrder(plan);
   const launch = runLaunch(Boolean(order.browser)), aaRef = opt['aa-reference'] ?? plan.aaReference; // once per run: every row stages alike
   if (aaRef && order.browser) checkReferenceLaunchMode(JSON.parse(readFileSync(aaRef, 'utf8')).host, launch.provenance, aaRef); // floors of another launch never apply
+  const hostPath = join(out, 'host.json'), previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
+  checkResumeLaunchMode([...(previous?.segments ?? []), ...earlier], launch.provenance); // rows too: host.json may be missing
   writeFileSync(join(out, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
   writeFileSync(join(out, 'order.json'), JSON.stringify(order, null, 2) + '\n');
   const host = { start: hostSnapshot(), workerKind: process.env.IFC_WORKER_KIND ?? null, workerJobId: process.env.IFC_WORKER_JOB_ID ?? null,
     node: process.version, resumed: Boolean(opt.resume), ...launch.provenance };
   host.timedEvidence = host.workerKind === 'benchmark';
   if (!host.timedEvidence) log('WARNING: not inside exclusive benchmark admission; timings are a dry run, not evidence');
-  const hostPath = join(out, 'host.json');
-  const previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
-  checkResumeLaunchMode(previous?.segments, launch.provenance);
   host.segments = [...(previous?.segments ?? []), { start: host.start, workerKind: host.workerKind, workerJobId: host.workerJobId, fixtures: opt.fixtures ?? 'all', ...launch.provenance }];
   host.timedEvidence = host.segments.every((seg) => seg.workerKind === 'benchmark');
   writeFileSync(hostPath, JSON.stringify(host, null, 2) + '\n');
@@ -371,7 +370,7 @@ function report(opt) {
     }
   }
   const aaPath = opt['aa-reference'] ?? plan.aaReference ?? null;
-  const floors = aaPath ? JSON.parse(readFileSync(aaPath, 'utf8')).floors : null;
+  const floors = aaPath ? referenceFloors(aaPath, samples) : null; // refused when the rows ran another launch
   const host = existsSync(join(out, 'host.json')) ? JSON.parse(readFileSync(join(out, 'host.json'), 'utf8')) : null;
   const summary = summarize(plan, samples, { floors });
   // Second and third measures never cost the wall report: their failure only makes them unavailable (review #10138).
@@ -396,5 +395,6 @@ if (isMainEntry(import.meta.url)) {
     console.error('usage: load-scoreboard.mjs run --plan plan.json --out DIR [--resume] [--aa-reference report.json]\n       load-scoreboard.mjs report --out DIR [--plan plan.json] [--aa-reference report.json]');
     process.exit(2);
   }
-  Promise.resolve(commands[opt.command](opt)).catch((err) => { console.error(err?.stack ?? err); process.exit(1); });
+  // On success an attached Chrome's socket that never closed must not keep the process alive (unref: no wait otherwise).
+  Promise.resolve(commands[opt.command](opt)).then(() => setTimeout(() => process.exit(0), 5000).unref(), (err) => { console.error(err?.stack ?? err); process.exit(1); });
 }

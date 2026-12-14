@@ -201,7 +201,9 @@ async function main() {
   } finally {
     server.close();
     // Windows may still hold a staged file after a bounded close gave up: the run's own outcome is what is reported.
-    try { rmSync(overlayDir, { recursive: true, force: true }); } catch { /* swallow-ok: a staged dir left in Windows' temp dir */ }
+    try { rmSync(overlayDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (err) {
+      console.error(`WARNING: staged overlays and fixtures left behind: ${overlayDir} (${err.code ?? err.message})`);
+    }
   }
   console.log(JSON.stringify({ ...report(), sessions: undefined }, null, 2));
 }

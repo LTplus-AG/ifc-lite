@@ -90,7 +90,8 @@ function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
   const out = resolve(opt.out);
   const planPath = join(out, 'ifcx-plan.json');
-  const launch = runLaunch(true); // once: the child gets its stage dir, so the check and the rows see one launch
+  // Once, ignoring any inherited hand-down: the child gets this stage dir, so the check and the rows see one launch.
+  const launch = runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: undefined });
   if (opt.resume) {
     // The run reuses its order.json, sides and floor: resume exactly the plan it started with.
     if (!existsSync(planPath)) throw new Error(`--resume needs ${planPath}; start a new run without --resume`);

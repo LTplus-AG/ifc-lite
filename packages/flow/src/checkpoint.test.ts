@@ -705,6 +705,26 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     }
   });
 
+  it('still reports a lock it could not release after commit (#13605)', async () => {
+    // A held owner entry would refuse every later write, so this must not pass silently.
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+        if (/\.lock[\\/][^\\/]+$/.test(String(path))) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        return actual.unlink(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EIO' });
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
   it('keeps the write error when temp cleanup also fails (#13605)', async () => {
     vi.resetModules();
     vi.doMock('node:fs/promises', async (original) => {

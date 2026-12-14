@@ -120,7 +120,8 @@ function writeNew(name, payload, mode, exact) {
     complete = true;
   } finally {
     if (!complete) {
-      try { fs.unlinkSync(name); } catch (error) { if (!missing(error)) throw error; }
+      // swallow-ok: runs only while the write's own error propagates; keep that cause.
+      try { fs.unlinkSync(name); } catch { /* swallow-ok */ }
     }
   }
 }
@@ -175,7 +176,8 @@ function replaceFile(config, payload) {
     }
   } catch (error) {
     if (created) {
-      try { fs.unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
+      // swallow-ok: keep the write or rename error as the cause.
+      try { fs.unlinkSync(temp); } catch { /* swallow-ok */ }
     }
     throw error;
   }

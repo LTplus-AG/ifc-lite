@@ -82,19 +82,24 @@ export class FileCheckpointStore implements CheckpointStore {
         }
       }
     } finally {
-      const released = this.release(lock, owner);
-      // swallow-ok: the new revision is on disk; a stale lock is reclaimed by the next writer.
-      await (committed ? released.catch(() => undefined) : released);
+      await this.release(lock, owner, committed);
     }
   }
 
-  private async release(lock: string, owner: string): Promise<void> {
+  /**
+   * committed: the write is already on disk. A failed rmdir then leaves only an
+   * empty lock, which reclaim() removes, so it must not fail the write. A failed
+   * owner unlink still throws: that lock stays held and the caller must know.
+   */
+  private async release(lock: string, owner: string, committed = false): Promise<void> {
     // Remove only OUR owner entry. A late competing reaper cannot unlink a
     // replacement's distinct owner entry, and rmdir cannot remove a nonempty dir.
     await unlink(`${lock}/${owner}`).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     });
     await rmdir(lock).catch((error: unknown) => {
+      // swallow-ok: after a commit an empty lock is reclaimed by the next writer.
+      if (committed) return;
       if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     });
   }

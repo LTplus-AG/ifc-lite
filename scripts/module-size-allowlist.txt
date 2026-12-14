@@ -90,7 +90,6 @@
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts
-   565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts
    805 packages/drawing-2d/src/types.ts
    613 packages/export/src/reference-collector.ts

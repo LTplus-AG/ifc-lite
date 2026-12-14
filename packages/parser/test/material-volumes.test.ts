@@ -1444,7 +1444,7 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         expect(extractMaterialVolumes(store, 10)).toEqual(emptyView);
     });
 
-    it.each(['#999', '#33,#999', '#60,#999'])('#13363 ignores missing members in a discarded related set (%s)', async refs => {
+    it.each(['#999', '#33,#999', '#60,#999'])('#13363 refuses missing members in a discarded related set on strict volume reads (%s)', async refs => {
         const store = await parse(`${model}
 #36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(${refs}));
 #37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);

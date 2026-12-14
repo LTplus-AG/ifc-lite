@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import '@/i18n/catalogues/render-panel.register';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { cleanup, render } from '@/test/render';

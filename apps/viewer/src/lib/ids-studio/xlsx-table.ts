@@ -127,9 +127,9 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);
     total += out.length;
     if (total > MAX_XLSX_INFLATED) throw tooBig();
+    if (dir) continue;
     // exceljs strips a leading `/`. A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) is refused, not
     // read once and counted once: which copy exceljs would read is not for this to guess.
-    if (dir) continue;
     const kept = name.replace(/^\//, '');
     names.add(kept);
     if (!neededPart(kept)) continue;

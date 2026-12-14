@@ -268,8 +268,9 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     // One in a part the zip holds, that exceljs reads and the table does not, is refused, not passed over; with no
     // such part, exceljs passes it over too.
     const odd = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target="worksheets/sheet1.xml.bak"'));
+    const oddParts = unzipSync(odd);
     assert.equal((await xlsxTable(odd.slice().buffer, 'odd')).headers[0], 'x');
-    const held = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': unzipSync(odd)['xl/worksheets/sheet1.xml'] });
+    const held = zipSync({ ...oddParts, 'xl/worksheets/sheet1.xml.bak': oddParts['xl/worksheets/sheet1.xml'] });
     await assert.rejects(xlsxTable(held.slice().buffer, 'held'), /its first sheet is in a part the table does not read/);
     // exceljs makes the same choice on the files as given.
     const first = async (bytes: Uint8Array) => {
@@ -280,21 +281,22 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal(await first(odd), 'x');
     assert.notEqual(await first(held), 'x');
     // A directory exceljs does not read, so the sheet is passed over; a name JSZip would rewrite is refused.
-    const asDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [unzipSync(odd)['xl/worksheets/sheet1.xml'], { attrs: 0x10 }] });
+    const asDir = zipSync({ ...oddParts, 'xl/worksheets/sheet1.xml.bak': [oddParts['xl/worksheets/sheet1.xml'], { attrs: 0x10 }] });
     assert.equal((await xlsxTable(asDir.slice().buffer, 'dir')).headers[0], 'x');
     assert.equal(await first(asDir), 'x');
-    const slashDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak/': new Uint8Array(0), 'xl/./': new Uint8Array(0) });
+    const slashDir = zipSync({ ...oddParts, 'xl/worksheets/sheet1.xml.bak/': new Uint8Array(0), 'xl/./': new Uint8Array(0) });
     assert.equal((await xlsxTable(slashDir.slice().buffer, 'slash')).headers[0], 'x');
     // A Unix directory mode on a file: JSZip fails to load it, and so is it refused.
-    const unixDir = zipSync({ ...unzipSync(odd), 'xl/worksheets/sheet1.xml.bak': [new Uint8Array(1), { os: 3, attrs: 0x41ed0000 }] });
+    const unixDir = zipSync({ ...oddParts, 'xl/worksheets/sheet1.xml.bak': [new Uint8Array(1), { os: 3, attrs: 0x41ed0000 }] });
     await assert.rejects(xlsxTable(unixDir.slice().buffer, 'unix'), /not a zip it can read/);
     await assert.rejects(first(unixDir));
     // A name that is not UTF-8 (a lone 0xC0, which JSZip in a browser may read as ASCII) is refused.
-    const bad = zipSync({ ...unzipSync(odd), 'xl/q.xml': new Uint8Array(1) });
-    for (let i = 0; i + 8 <= bad.length; i++) if (new TextDecoder().decode(bad.subarray(i, i + 8)) === 'xl/q.xml') bad[i + 3] = 0xc0;
+    const bad = zipSync({ ...oddParts, 'xl/q.xml': new Uint8Array(1) });
+    const named = new TextDecoder('latin1').decode(bad);
+    for (const at of [named.indexOf('xl/q.xml'), named.lastIndexOf('xl/q.xml')]) bad[at + 3] = 0xc0;
     await assert.rejects(xlsxTable(bad.slice().buffer, 'bad'), /names an entry in bytes that are not UTF-8/);
     // A BOM before a name is part of it, for JSZip as for the table: that copy of the relationships is not read.
-    const bom = zipSync({ ...unzipSync(odd), '\ufeffxl/_rels/workbook.xml.rels': unzipSync(held)['xl/_rels/workbook.xml.rels'] });
+    const bom = zipSync({ ...oddParts, '\ufeffxl/_rels/workbook.xml.rels': unzipSync(held)['xl/_rels/workbook.xml.rels'] });
     assert.equal((await xlsxTable(bom.slice().buffer, 'bom')).headers[0], await first(bom));
     const renames: Zippable[] = [
       { 'xl/worksheets/./sheet9.xml': new Uint8Array(1) },
@@ -303,10 +305,10 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       // A Unicode path on what reads as a directory: JSZip may make a file of it.
       { 'z/': [new Uint8Array(0), { extra: { 0x7075: new Uint8Array(5) } }] },
       // Two names for one part: JSZip reads them as one, the later winning.
-      { 'xl/./workbook.xml': unzipSync(odd)['xl/workbook.xml'] },
+      { 'xl/./workbook.xml': oddParts['xl/workbook.xml'] },
     ];
     for (const renamed of renames) {
-      const bytes = zipSync({ ...unzipSync(odd), ...renamed });
+      const bytes = zipSync({ ...oddParts, ...renamed });
       await assert.rejects(xlsxTable(bytes.slice().buffer, 'renamed'), /names an? (part|entry) .* in a way it does not read/);
     }
     // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.

@@ -104,7 +104,10 @@ type PartKind = keyof typeof TREES;
 const WORKSHEET = /^xl\/worksheets\/sheet\d+\.xml$/;
 /** The worksheet part names exceljs reads, which take in more than `WORKSHEET` does. */
 const EXCELJS_WORKSHEET = /xl\/worksheets\/sheet\d+[.]xml/;
-/** The parts other than the worksheet the table needs, and the tree each is rebuilt from. */
+/**
+ * The parts other than the worksheet the table needs, and the tree each is rebuilt from, in the order rebuilt: the
+ * workbook's relationships come before the workbook, whose sheets are chosen by them.
+ */
 const PARTS = {
   'xl/_rels/workbook.xml.rels': 'Relationships',
   'xl/workbook.xml': 'workbook',
@@ -244,10 +247,10 @@ function rebuiltPart(
     const name = local(node.name);
     if (parent === undefined && name !== kind) throw unreadable();
     const spec = parent !== null && (parent === undefined || tree[parent].kids?.includes(name)) ? tree[name] : undefined;
-    const keep = !!spec && (keepIf?.(name, node.attributes as Record<string, string>) ?? true);
+    const attributes = node.attributes as Record<string, string>;
+    const keep = !!spec && (keepIf?.(name, attributes) ?? true);
     open.push(keep ? name : null);
     if (!keep) return;
-    const attributes = node.attributes as Record<string, string>;
     const max = spec.max ?? MAX_XLSX_ENTRIES;
     const count = (budget.seen.get(spec) ?? 0) + 1;
     budget.seen.set(spec, count);

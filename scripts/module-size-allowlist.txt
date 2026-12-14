@@ -161,7 +161,6 @@
    421 packages/sandbox/src/bridge-query.ts
    649 packages/sandbox/src/sandbox.ts
    788 packages/server-client/src/data-model-decoder.ts
-   500 scripts/check-agents-md-size.mjs
    526 scripts/check-ci-path-coverage.mjs
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs

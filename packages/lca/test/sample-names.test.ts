@@ -27,14 +27,9 @@ describe('sample material names (#13669)', () => {
     expect(await assigned('Sand limestone')).not.toBe('02.002');
   });
 
-  it('assigns nothing to granite or natural stone masonry', async () => {
-    // Whatever else the name says: the other words do not pick an entry either.
-    for (const name of ['stone_granite_masonry', 'Granite masonry', 'Natural stone masonry', 'White granite masonry', 'Granite masonry Platte']) expect(await assigned(name), name).toBeNull();
-  });
-
   it('does not read a negation as emptying a key that has no KBOB term', () => {
-    // The negation rules out nothing granite masonry implies, so the name is not unclear.
-    expect(nameNegations('Kalksandstein, granite masonry ohne Zement').unclear).toBe(false);
+    // The negation rules out nothing the binder key implies, so the name is not unclear.
+    expect(nameNegations('Sand lime brick mortar ohne Zement').unclear).toBe(false);
   });
 
   it('reads MDF beside a wood word as MDF, not Brettschichtholz', async () => {

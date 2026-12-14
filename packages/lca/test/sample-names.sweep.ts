@@ -28,33 +28,24 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
   return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
 }
 
-/**
- * Names whose match the fix changes on purpose, and the code they get now
- * (`null`: unassigned). Masonry followed by its mortar, render, adhesive or
- * plaster stays unassigned, as main mostly left it.
- */
+const SAND_LIME = ['Sand lime', 'Sandlime', 'Calcium silicate'];
+
+/** Names whose match the fix changes on purpose, and the code they get now (`null`: unassigned). */
 export const INTENDED: Readonly<Record<string, string | null>> = {
+  // Sand-lime units: Kalksandstein, where main gave Sand, Backstein, Silikatputz or nothing.
   ...Object.fromEntries(
-    ['Sand lime', 'Sandlime', 'Calcium silicate'].flatMap((s) =>
-      ['block', 'blocks', 'brick', 'bricks', 'brickwork', 'blockwork', 'brick wall'].map((m) => [`${s} ${m}`, '02.002']),
-    ),
+    SAND_LIME.flatMap((s) => [...['block', 'blocks', 'blockwork', 'brick', 'bricks', 'brickwork', 'brick wall', 'stone', 'stones'].map((m) => `${s} ${m}`), `stone ${s}`]).map((n) => [n, '02.002']),
   ),
+  // Their mortar, render or plaster: no Kalksandstein, where main gave Backstein, Sand, Silikatputz or
+  // Kalksandstein. `Sandlime blocks …` and `Sandlime stone mortar` were already unassigned on main.
   ...Object.fromEntries(
-    ['Sand lime', 'Sandlime', 'Calcium silicate'].flatMap((s) => ['brick mortar', 'brick render', 'brick plaster', 'brick Mörtel', 'brick mortier', 'masonry mortar'].map((m) => [`${s} ${m}`, null])),
+    [
+      ...SAND_LIME.flatMap((s) => ['brick mortar', 'brick render', 'brick plaster', 'brick Mörtel', 'brick mortier', 'masonry mortar'].map((m) => `${s} ${m}`)),
+      ...['Sand lime', 'Calcium silicate'].flatMap((s) => ['blocks mortar', 'blocks adhesive', 'stone mortar'].map((m) => `${s} ${m}`)),
+    ].map((n) => [n, null]),
   ),
-  // Main left `Sandlime blocks …` unassigned already.
-  ...Object.fromEntries(['Sand lime', 'Calcium silicate'].flatMap((s) => ['blocks mortar', 'blocks mortar bed', 'blocks adhesive'].map((m) => [`${s} ${m}`, null]))),
-  'Sand lime stone mortar': null,
-  'Sand lime stone': '02.002',
-  'Sand lime stones': '02.002',
-  'stone Sand lime': '02.002',
+  // MDF beside a wood word: MDF, where main gave Brettschichtholz.
   ...Object.fromEntries(
-    ['Granite', 'Natural stone'].flatMap((s) =>
-      ['masonry', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade'].map((m) => [`${s} ${m}`, null]),
-    ),
+    [...['wood', 'Holz', 'bois'].flatMap((w) => [`MDF ${w}`, `${w} MDF`]), ...['Wood', 'Holz', 'Bois'].map((w) => `${w} MDF board`), 'composite bois MDF', 'composite de bois MDF'].map((n) => [n, '07.012']),
   ),
-  ...Object.fromEntries(['wood', 'Holz', 'bois'].flatMap((w) => [[`MDF ${w}`, '07.012'], [`${w} MDF`, '07.012']])),
-  ...Object.fromEntries(['Wood', 'Holz', 'Bois'].map((w) => [`${w} MDF board`, '07.012'])),
-  'composite bois MDF': '07.012',
-  'composite de bois MDF': '07.012',
 };

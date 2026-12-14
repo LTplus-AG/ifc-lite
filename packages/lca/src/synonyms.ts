@@ -17,27 +17,27 @@ const GLASS = ['Isolierverglasung'];
 const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
-// Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
-const SAND_LIME_UNITS = ['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`));
-// `stone_sand-lime`: the stone is the masonry unit.
-const SAND_LIME_ALL = [...SAND_LIME_UNITS, 'stone sand lime', 'sand lime stone', 'sand lime stones'];
-const BINDERS = ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters', 'moertel', 'putz', 'kleber', 'mortier', 'enduit', 'colle'];
+// Sand-lime and calcium silicate are Kalksandstein only as masonry units; as mortar, render or board they are not.
+// (`<stem> masonry` needs no key: main's `masonry` key already gives Kalksandstein.)
+const SAND_LIME_STEMS = ['sand lime', 'sandlime', 'calcium silicate'];
+const SAND_LIME_UNITS = SAND_LIME_STEMS.flatMap((k) => [
+  ...['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'stone', 'stones'].map((use) => `${k} ${use}`),
+  // `stone_sand-lime`: the stone is the masonry unit.
+  `stone ${k}`,
+]);
+const BINDERS = ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters', 'moertel', 'putz', 'putze', 'kleber', 'mortier', 'mortiers', 'enduit', 'enduits', 'colle', 'colles'];
 const SAND_LIME_MASONRY = Object.fromEntries([
-  ...SAND_LIME_ALL.map((key) => [key, ['Kalksandstein']]),
-  // What the units are laid or finished with is no unit (`Sandlime blocks mortar`): no KBOB term, so unassigned.
-  ...SAND_LIME_ALL.flatMap((unit) => BINDERS.map((binder) => [`${unit} ${binder}`, []])),
+  ...SAND_LIME_UNITS.map((key) => [key, ['Kalksandstein']]),
+  // What the units or masonry are laid or finished with is no unit (`Sandlime blocks mortar`): no KBOB term, so no Kalksandstein.
+  ...[...SAND_LIME_UNITS, ...SAND_LIME_STEMS.map((k) => `${k} masonry`)].flatMap((unit) => BINDERS.map((binder) => [`${unit} ${binder}`, []])),
 ]);
 // MDF is wood: beside a wood word it is still MDF, not Brettschichtholz (`wood_mdf_plate`).
 const WOOD_MDF = Object.fromEntries(['wood', 'bois', 'holz'].flatMap((w) => [`${w} mdf`, `mdf ${w}`]).map((key) => [key, ['Mitteldichte Faserplatte']]));
-/** No KBOB term: masonry of a stone KBOB lacks, so the name stays unassigned (`stone_granite_masonry`, `White granite masonry`). */
-const STONE_MASONRY = Object.fromEntries(['granite', 'natural stone'].map((stone) => [`${stone} masonry`, []]));
 
 /**
  * The German word a foreign key's material family shares, excluded with the
  * key's terms when the key is negated: `ohne aluminum` also rules out
- * `Fensterrahmen Aluminium`, which no leaf term names. A phrase key that
- * swallows a family word keeps its family, so a name negating it stays unclear
- * (`Wood MDF ohne Holz`), and negating the phrase rules out the family too.
+ * `Fensterrahmen Aluminium`, which no leaf term names.
  */
 export const FAMILY: Readonly<Record<string, string>> = {
   aluminum: 'aluminium',
@@ -52,8 +52,9 @@ export const FAMILY: Readonly<Record<string, string>> = {
   glass: 'glas',
   verre: 'glas',
   concrete: 'beton',
-  ...Object.fromEntries(Object.keys(WOOD_MDF).map((key) => [key, 'holz'])),
 };
+/** The family a phrase key swallows (`holz` in `wood mdf`): a name that also negates it is unclear (`Wood MDF ohne Holz`). */
+export const PHRASE_FAMILY: Readonly<Record<string, string>> = Object.fromEntries(Object.keys(WOOD_MDF).map((key) => [key, 'holz']));
 
 /**
  * Where a key may match. By default it starts a word, so `roofing` is no part
@@ -61,11 +62,11 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * WHOLE_WORD keys also end it: they occur at the start of unrelated
  * compounds (`holz` in `Holzfenster`, `ortbeton` in `Ortbetonbohrpfahl`).
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
- * `Stahlbetonbewehrung`). The sand-lime, stone masonry and wood MDF phrase
+ * `Stahlbetonbewehrung`). The sand-lime and wood MDF phrase
  * keys are whole words too, so `sand lime block` is no part of `Sand lime
  * blockboard`.
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_MASONRY), ...Object.keys(WOOD_MDF)]);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(WOOD_MDF)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -113,8 +114,8 @@ export const IMPLIES: Readonly<Record<string, readonly string[]>> = Object.fromE
 /**
  * Authored terms (folded) to the German KBOB 9.0 names they imply. The
  * terms of one key are alternatives; a name that hits several keys should
- * satisfy each of them. A key with no terms names a material KBOB lacks:
- * it takes its words and implies nothing, so the name stays unassigned.
+ * satisfy each of them. A key with no terms takes its words and implies
+ * nothing (`sand lime brick mortar` is no brick).
  */
 export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // Dutch
@@ -142,7 +143,6 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
   brick: ['Backstein'],
   ...SAND_LIME_MASONRY,
-  ...STONE_MASONRY,
   'concrete block': ['Zementstein'],
   plasterboard: ['Gipskartonplatte'],
   plywood: ['Sperrholz', 'Furniersperrholz'],

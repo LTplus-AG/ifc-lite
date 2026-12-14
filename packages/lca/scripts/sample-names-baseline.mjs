@@ -5,7 +5,8 @@
 /**
  * Rebuild test/fixtures/sample-names-main.json: what a ref's matcher (default
  * origin/main) assigns each name of test/sample-names.sweep.ts on
- * test/fixtures/synthetic-matcher.json. Run from packages/lca:
+ * test/fixtures/synthetic-matcher.json. Fetch first: it reads the local ref.
+ * Run from packages/lca:
  *
  *   pnpm exec tsx scripts/sample-names-baseline.mjs [ref]
  */
@@ -29,7 +30,8 @@ try {
   const assigned = await assignedAll(matchMaterials, dataset, SWEEP_NAMES);
   const lines = SWEEP_NAMES.map((name) => `${JSON.stringify(name)}:${JSON.stringify(assigned.get(name))}`);
   writeFileSync(new URL('test/fixtures/sample-names-main.json', root), `{\n${lines.join(',\n')}\n}\n`);
-  console.log(`${SWEEP_NAMES.length} names from ${ref}`);
+  const sha = execFileSync('git', ['rev-parse', '--short', ref], { cwd: top, encoding: 'utf8' }).trim();
+  console.log(`${SWEEP_NAMES.length} names from ${ref} (${sha})`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

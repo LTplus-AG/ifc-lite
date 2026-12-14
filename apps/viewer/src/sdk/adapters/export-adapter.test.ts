@@ -4774,3 +4774,42 @@ test('B2-B: digit- and underscore-led heads are unmatched while keywords and any
     }
   }
 });
+
+describe('resyncRecordHeadIdWith caches failed eq and afterEq offsets in linear time (#13370 Neon r4 blocker 2)', () => {
+  const n = 2_000;
+
+  it('caches failed afterEq type token across shared comment (long !AAAA... head)', () => {
+    const body = `#1=IFCWALL('a'b${'\n#9=/*'.repeat(n)}*/!${'A'.repeat(n)};);\n#2=IFCWALL($);`;
+    assertLinearAppendAndRefusal('shared comment to long !AAAA... afterEq', makeMinimalStep(body), '#10=IFCWORKSCHEDULE(');
+  });
+
+  it('caches failed eq across shared comment before spaced token', () => {
+    const body = `#1=IFCWALL('a'b${'\n#9/*'.repeat(n)}*/=${' '.repeat(n)}X;);\n#2=IFCWALL($);`;
+    assertLinearAppendAndRefusal('shared comment to spaced = X afterEq', makeMinimalStep(body), '#10=IFCWORKSCHEDULE(');
+  });
+
+  it('caches failed afterEq before spaced non-paren tail', () => {
+    const body = `#1=IFCWALL('a'b${'\n#9=/*'.repeat(n)}*/!${' '.repeat(n)}X;);\n#2=IFCWALL($);`;
+    assertLinearAppendAndRefusal('shared comment to ! + spaces + X afterEq', makeMinimalStep(body), '#10=IFCWORKSCHEDULE(');
+  });
+
+  it('preserves #9=/*...*/ENDSEC; resync behavior without poisoning ENDSEC;', () => {
+    const controls = [
+      {
+        label: 'single #9=/*c*/ before newline ENDSEC;',
+        body: "#1=IFCWALL('a'b\n#9=/*c*/\nENDSEC;\n#2=IFCWALL($);",
+      },
+      {
+        label: 'repeated #9=/* before */ENDSEC;',
+        body: `#1=IFCWALL('a'b${'\n#9=/*'.repeat(n)}*/ENDSEC;\n#2=IFCWALL($);`,
+      },
+      {
+        label: 'repeated #9=/* before */ newline ENDSEC;',
+        body: `#1=IFCWALL('a'b${'\n#9=/*'.repeat(n)}*/\nENDSEC;\n#2=IFCWALL($);`,
+      },
+    ];
+    for (const { label, body } of controls) {
+      assertLinearAppendAndRefusal(label, makeMinimalStep(body), '#10=IFCWORKSCHEDULE(');
+    }
+  });
+});

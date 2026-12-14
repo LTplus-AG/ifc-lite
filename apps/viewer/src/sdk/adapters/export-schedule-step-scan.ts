@@ -12,6 +12,7 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 import {
+  createResyncHeadCache,
   createTriviaSkipper,
   isValidExpressId,
   literalClosedCleanlyWith,
@@ -220,7 +221,7 @@ export function* stepDeclarations(
 ): Generator<StepStatement, StepScanStop | undefined> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
-  const failedHeads = new Set<number>();
+  const resyncCache = createResyncHeadCache();
   let i = 0;
   const dataStart = findDataSectionStart(text);
   let fallbackHeader: 0 | 1 | 2 = dataStart >= 0 ? 2 : 0;
@@ -277,7 +278,7 @@ export function* stepDeclarations(
           };
         }
         if (closed === 0) {
-          const resync = resyncStatement(text, quoteStart + 1, trivia, failedHeads);
+          const resync = resyncStatement(text, quoteStart + 1, trivia, resyncCache);
           resyncEnd = resync.end;
           i = resync.next;
           break;

@@ -132,32 +132,59 @@ export function literalClosedCleanlyWith(text: string, end: number, trivia: Triv
   return code === 0x2c || code === 0x29 ? 1 : 0;
 }
 
+export interface ResyncHeadCache {
+  /** Offsets already known not to start a valid resync target (`#digits = ...` or `ENDSEC;`). */
+  failedHeads: Set<number>;
+  /** `=` offsets already known not to lead into `(` or `<record-head-token> (`. */
+  failedEq: Set<number>;
+  /** Post-`=` non-trivia offsets already known not to start `<record-head-token> (`; separate from `failedHeads` so `ENDSEC;` remains matchable. */
+  failedHead: Set<number>;
+}
+
+export function createResyncHeadCache(): ResyncHeadCache {
+  return {
+    failedHeads: new Set<number>(),
+    failedEq: new Set<number>(),
+    failedHead: new Set<number>(),
+  };
+}
+
 /** Express id if `q` starts a record head (`#digits = (` or `#digits = TYPE (`), else undefined. */
-function resyncRecordHeadIdWith(text: string, q: number, trivia: TriviaSkipper): number | undefined {
+function resyncRecordHeadIdWith(
+  text: string,
+  q: number,
+  trivia: TriviaSkipper,
+  cache: Pick<ResyncHeadCache, 'failedEq' | 'failedHead'>,
+): number | undefined {
   if (text.charCodeAt(q) !== 0x23 /* # */) return undefined;
   let d = q + 1;
   while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
   if (d === q + 1) return undefined;
   const eq = trivia.skip(d);
-  if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return undefined;
+  if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */ || cache.failedEq.has(eq)) return undefined;
   const afterEq = trivia.skip(eq + 1);
-  if (afterEq < 0) return undefined;
-  const id = Number(text.slice(q + 1, d));
-  if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
-  const headEnd = scanRecordHeadEnd(text, afterEq);
-  if (headEnd < 0) return undefined;
-  const open = trivia.skip(headEnd);
-  return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
+  if (afterEq >= 0) {
+    if (text.charCodeAt(afterEq) === 0x28 /* ( */) return Number(text.slice(q + 1, d));
+    if (!cache.failedHead.has(afterEq)) {
+      const headEnd = scanRecordHeadEnd(text, afterEq);
+      const open = headEnd >= 0 ? trivia.skip(headEnd) : -1;
+      if (open >= 0 && text.charCodeAt(open) === 0x28 /* ( */) return Number(text.slice(q + 1, d));
+      cache.failedHead.add(afterEq);
+    }
+  }
+  cache.failedEq.add(eq);
+  return undefined;
 }
 
 export function maxReservedIdFrom(text: string, from: number, trivia: TriviaSkipper): number {
   let maxId = 0;
   const checkedHeads = new Set<number>();
+  const headCache = createResyncHeadCache();
   const reserveAfterTrivia = (offset: number): void => {
     const q = trivia.skip(offset, true);
     if (q < 0 || checkedHeads.has(q)) return;
     checkedHeads.add(q);
-    const id = resyncRecordHeadIdWith(text, q, trivia);
+    const id = resyncRecordHeadIdWith(text, q, trivia, headCache);
     if (id !== undefined && isValidExpressId(id) && id > maxId) maxId = id;
   };
 
@@ -214,20 +241,20 @@ function matchesResyncHeadWith(
   text: string,
   q: number,
   trivia: TriviaSkipper,
-  failedHeads: Set<number>,
+  cache: ResyncHeadCache,
 ): boolean {
-  if (failedHeads.has(q)) return false;
+  if (cache.failedHeads.has(q)) return false;
   const c = text.charCodeAt(q);
   if (c === 0x23 /* # */) {
-    if (resyncRecordHeadIdWith(text, q, trivia) !== undefined) return true;
-    failedHeads.add(q);
+    if (resyncRecordHeadIdWith(text, q, trivia, cache) !== undefined) return true;
+    cache.failedHeads.add(q);
     return false;
   }
   if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
     const semi = trivia.skip(q + 6);
     if (semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */) return true;
   }
-  failedHeads.add(q);
+  cache.failedHeads.add(q);
   return false;
 }
 
@@ -235,11 +262,11 @@ function resyncHeadAfterTriviaWith(
   text: string,
   from: number,
   trivia: TriviaSkipper,
-  failedHeads: Set<number>,
+  cache: ResyncHeadCache,
   monotonic = false,
 ): number {
   const q = trivia.skip(from, monotonic);
-  return q >= 0 && matchesResyncHeadWith(text, q, trivia, failedHeads) ? q : -1;
+  return q >= 0 && matchesResyncHeadWith(text, q, trivia, cache) ? q : -1;
 }
 
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
@@ -247,7 +274,7 @@ export function resyncStatement(
   text: string,
   from: number,
   trivia: TriviaSkipper,
-  failedHeads: Set<number>,
+  cache: ResyncHeadCache,
 ): { end: number; next: number } {
   let delimTargetSource: Map<number, number> | undefined;
   let p = from;
@@ -265,11 +292,11 @@ export function resyncStatement(
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
       while (p < text.length && isStepSpaceCode(text.charCodeAt(p))) p++;
-      const head = resyncHeadAfterTriviaWith(text, p, trivia, failedHeads, true);
+      const head = resyncHeadAfterTriviaWith(text, p, trivia, cache, true);
       if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {
       const afterSemi = p + 1;
-      const head = resyncHeadAfterTriviaWith(text, afterSemi, trivia, failedHeads, true);
+      const head = resyncHeadAfterTriviaWith(text, afterSemi, trivia, cache, true);
       if (head >= 0) return { end: afterSemi, next: head };
       p = afterSemi;
     } else if (c === 0x2c /* , */ || c === 0x28 /* ( */) {

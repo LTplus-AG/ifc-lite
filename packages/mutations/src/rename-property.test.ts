@@ -7,7 +7,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { applyMutationsBatch, type MutationApplyTarget } from './apply-mutations.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { MutablePropertyView, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
+import { MutablePropertyView, recordCompoundMutation, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
 import type { PropertyMutation } from './types.js';
 import * as mutationsApi from './index.js';
 
@@ -3388,4 +3388,45 @@ it('rejects conflicting rename pairs and mismatched roles before replay while ac
     expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
     expect(replayed.getPropertyValue(1, 'Target', 'Moved')).toBe(35);
   }
+});
+
+it('rejects a recorded draft that only reorders sparse collections without writing a journal entry (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpIuI)', () => {
+  const makeDeletedView = () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A', properties: [] },
+      { name: 'B', properties: [] },
+    ]);
+    const delA = view.deletePropertySet(1, 'A');
+    const delB = view.deletePropertySet(1, 'B');
+    return { view, delA, delB };
+  };
+
+  // Unmasking and re-masking 1:A when deletedPsets starts ['1:A', '1:B'] reorders to ['1:B', '1:A'] and must throw.
+  const { view, delA } = makeDeletedView();
+  expect([...cooperativeOverlay(view).capture().deletedPsets]).toEqual(['1:A', '1:B']);
+  expect(() => recordCompoundMutation(view, draft => {
+    draft.restoreSetOverlay(delA.setOverlay!.before);
+    draft.restoreSetOverlay(delA.setOverlay!.after);
+  })).toThrow(/A compound edit must record its mutations/);
+  expect([...cooperativeOverlay(view).capture().deletedPsets]).toEqual(['1:A', '1:B']);
+
+  // Unmasking and re-masking the last key 1:B leaves key order identical (no-op) and succeeds.
+  const { view: noopView, delB } = makeDeletedView();
+  recordCompoundMutation(noopView, draft => {
+    draft.restoreSetOverlay(delB.setOverlay!.before);
+    draft.restoreSetOverlay(delB.setOverlay!.after);
+  });
+  expect([...cooperativeOverlay(noopView).capture().deletedPsets]).toEqual(['1:A', '1:B']);
+
+  // Deleting and re-adding the first key in sparse propertyMutations across separate entities with skipHistory reorders keys and must throw.
+  const mapView = new MutablePropertyView(null, 'model');
+  mapView.setProperty(1, 'A', 'X', 'x');
+  mapView.setProperty(2, 'B', 'Y', 'y');
+  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual(['1:A:X', '2:B:Y']);
+  expect(() => recordCompoundMutation(mapView, draft => {
+    draft.deleteProperty(1, 'A', 'X', true);
+    draft.setProperty(1, 'A', 'X', 'x', PropertyValueType.String, undefined, true);
+  })).toThrow(/A compound edit must record its mutations/);
+  expect([...cooperativeOverlay(mapView).capture().propertyMutations.keys()]).toEqual(['1:A:X', '2:B:Y']);
 });

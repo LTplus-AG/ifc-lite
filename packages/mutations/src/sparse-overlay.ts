@@ -15,7 +15,7 @@ import type { NewEntity } from './types.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 import { cloneOverlay } from './clone-overlay.js';
 
-type Change = { before: unknown; after: unknown; removed: boolean; apply(): void };
+type Change = { before: unknown; after: unknown; removed: boolean; reordered?: boolean; apply(): void };
 const materializers = new WeakMap<object, () => object>();
 
 function materializeCollection(value: unknown): unknown {
@@ -178,7 +178,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       if (has(key)) after.set(key, structuredClone(next!));
     }
     const order = ordering ? [...keys()] as number[] : undefined;
-    return { before, after, removed: removed.size > 0, apply() {
+    return { before, after, removed: removed.size > 0, reordered: Boolean(keyOrder || ordering), apply() {
       for (const key of removed) base.delete(key);
       for (const [key, next] of after) base.set(key, structuredClone(next));
       if (base instanceof OrderedOverlayMap) keyOrder?.publish(base);
@@ -243,11 +243,23 @@ export function sparseOverlay(original: OverlaySnapshot) {
     // Sparse maps list touched rows in access order. Only a deletion can
     // disturb existing key order, and only the complete maps know that order.
     const orders = new Map<keyof OverlaySnapshot, ReturnType<typeof priorKeyOrder>>();
+    let orderChanged = false;
     if (record) for (const change of changes) {
       const base = original[change.key], next = after[change.key];
       if (next !== state[change.key]) continue;
-      orders.set(change.key, change.removed && (base instanceof Map || base instanceof Set)
-        && (next instanceof Map || next instanceof Set) ? priorKeyOrder(base, next) : undefined);
+      if (base instanceof NewEntityMap && next instanceof Map) {
+        if (change.removed || change.reordered) {
+          const keys = next.keys();
+          if (base.size !== next.size) orderChanged = true;
+          else for (const key of base.keys()) if (!Object.is(key, keys.next().value)) { orderChanged = true; break; }
+        }
+        orders.set(change.key, undefined);
+        continue;
+      }
+      const prior = (change.removed || change.reordered) && (base instanceof Map || base instanceof Set)
+        && (next instanceof Map || next instanceof Set) ? priorKeyOrder(base, next) : undefined;
+      orders.set(change.key, prior);
+      if (prior) orderChanged = true;
     }
     const inverse: CompoundInverse | undefined = record ? captureCompoundInverse(beforeSmall, afterSmall, orders) : undefined;
     if (inverse) for (const { field, entries } of inverse.maps) {
@@ -289,7 +301,10 @@ export function sparseOverlay(original: OverlaySnapshot) {
         }
       }
     }
-    return { inverse, written, changedIds, changed: after.nextAllocatedId !== original.nextAllocatedId || changes.some(c => !sameOverlayValue(c.before, c.after)) || (journal ? journal.changed : true),
+    return { inverse, written, changedIds, changed: after.nextAllocatedId !== original.nextAllocatedId
+      || orderChanged
+      || changes.some(c => !sameOverlayValue(beforeSmall[c.key], afterSmall[c.key]))
+      || (journal ? journal.changed : true),
       publish() {
         for (const change of changes) if (after[change.key] === state[change.key]) change.apply();
         for (const [key, value] of replacements) Object.assign(publication, { [key]: value });

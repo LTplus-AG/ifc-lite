@@ -124,7 +124,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       // The account was never loaded, and no session holds the one slot: a fresh sign-in still fits.
       expect(h.counts.identity).toBe(0);
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
-    } finally { await h.app.close(); }
+    } finally { h.release(); await h.app.close(); }
   });
   it('exchanges a pending sign-in once when its callback arrives twice', async () => {
     const h = gatedCloud();
@@ -135,7 +135,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       h.release();
       expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
       expect(h.counts.token).toBe(1);
-    } finally { await h.app.close(); }
+    } finally { h.release(); await h.app.close(); }
   });
   it('keeps a pending sign-in usable when its callback finds the service busy', async () => {
     // The smallest pool gives sign-ins before an account is known OPERATIONS_PER_ACCOUNT slots; hold all of them.
@@ -147,7 +147,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await retried.callback())).toMatchObject({ connected: null, error: 'access_denied' });
       h.release(); for (const response of await Promise.all(holding)) expect(redirect(response).connected).toBe('1');
       expect(redirect(await retried.callback())).toMatchObject({ connected: '1', session: true });
-    } finally { await h.app.close(); }
+    } finally { h.release(); await h.app.close(); }
   });
   it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins', async () => {
     const h = gatedCloud();
@@ -158,7 +158,8 @@ describe('hosted cloud security invariants (#6840)', () => {
     await closing;
     expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
     expect(h.counts.identity).toBe(0);
-    expect(redirect(await later.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
+    const refused = await Promise.race([later.callback().then(redirect), h.exchanges(2).then(() => 'exchange started after shutdown')]);
+    expect(refused).toEqual({ connected: null, error: 'access_denied', session: false });
     expect(h.counts.token).toBe(1);
     const discovery = await h.handle('session'); const { csrf } = await discovery.json() as { csrf: string };
     expect((await h.handle('authorize', { method: 'POST', headers: { cookie: discovery.headers.get('set-cookie')?.split(';')[0] ?? '', Origin: origin, 'x-ifclite-csrf': csrf } })).status).toBe(503);

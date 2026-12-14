@@ -98,7 +98,8 @@ describe('Autodesk session gateway', () => {
     await h.handler.close(); h.release();
     expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
     expect(h.counts.userinfo).toBe(0);
-    expect(redirect(await h.handler(later.callback()))).toEqual({ connected: null, error: 'service-stopping', session: false });
+    const refused = await Promise.race([h.handler(later.callback()).then(redirect), h.exchanges(2).then(() => 'exchange started after shutdown')]);
+    expect(refused).toEqual({ connected: null, error: 'service-stopping', session: false });
     expect(h.counts.token).toBe(1);
     const fresh = await bootstrap(h.handler);
     expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: fresh.cookie, origin, 'x-ifclite-csrf': fresh.csrf } }))).status).toBe(503);

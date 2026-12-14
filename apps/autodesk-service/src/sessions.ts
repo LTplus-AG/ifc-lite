@@ -53,15 +53,18 @@ export class Sessions {
   private cookieValue(request: Request): string | undefined {
     return (request.headers.get('cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
   }
+  private setCookie(value: string, maxAge: number): string {
+    return `${this.cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${maxAge}`;
+  }
   cookie(session?: Session): string {
-    return `${this.cookieName}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 8 * 3600 : 0}`;
+    return this.setCookie(session?.id ?? '', session ? 8 * 3600 : 0);
   }
   bootstrap(request: Request): string | undefined {
     return /^bootstrap\.([A-Za-z0-9_-]{43})$/.exec(this.cookieValue(request) ?? '')?.[1];
   }
   newBootstrap(): string { return randomBytes(32).toString('base64url'); }
   bootstrapCookie(csrf: string): string {
-    return `${this.cookieName}=bootstrap.${csrf}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+    return this.setCookie(`bootstrap.${csrf}`, 300);
   }
   pendingAuthorization(request: Request): PendingAuthorization | undefined {
     const match = /^oauth\.([A-Za-z0-9_-]{64,1024})$/.exec(this.cookieValue(request) ?? '');
@@ -85,7 +88,7 @@ export class Sessions {
     const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', this.transactionKey, iv); cipher.setAAD(transactionAad);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify(transaction), 'utf8'), cipher.final()]);
     const value = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
-    return `${this.cookieName}=oauth.${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+    return this.setCookie(`oauth.${value}`, 300);
   }
   get(request: Request): Session | undefined {
     this.prune();
@@ -135,24 +138,23 @@ export class Sessions {
     session.signInGeneration++;
     session.transaction = undefined;
   }
-  async authorize(session: Session): Promise<{ url: string; state: string }> {
-    const generation = session.signInGeneration;
-    const request = await createAuthorizationRequest({
+  private authorizationRequest() {
+    return createAuthorizationRequest({
       authorizationEndpoint: `${APS}/authentication/v2/authorize`, clientId: this.config.clientId,
       redirectUri: `${this.config.origin}/api/autodesk/callback`, scope: 'data:read user-profile:read',
     });
+  }
+  async authorize(session: Session): Promise<{ url: string; state: string }> {
+    const generation = session.signInGeneration;
+    const request = await this.authorizationRequest();
     if (!session.active || generation !== session.signInGeneration) throw new ServiceError(401, 'signed-out', 'Sign in with Autodesk again.');
     session.signInGeneration++;
     session.transaction = { state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 };
     return { url: request.url, state: request.state };
   }
   async authorizeBootstrap(csrf: string, previous?: PendingAuthorization): Promise<{ url: string; state: string; transaction: PendingAuthorization }> {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(csrf)) throw new ServiceError(403, 'csrf', 'Refresh the viewer before trying again.');
     if (previous) this.cancelPending(previous);
-    const request = await createAuthorizationRequest({
-      authorizationEndpoint: `${APS}/authentication/v2/authorize`, clientId: this.config.clientId,
-      redirectUri: `${this.config.origin}/api/autodesk/callback`, scope: 'data:read user-profile:read',
-    });
+    const request = await this.authorizationRequest();
     return { url: request.url, state: request.state, transaction: { csrf, state: request.state, verifier: request.codeVerifier, expiresAt: this.now() + 5 * 60_000 } };
   }
   cancelPending(transaction: PendingAuthorization): void { this.consumePending(transaction); }

@@ -4,7 +4,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { createAuthorizationRequest, parseAuthorizationCallback } from '@ifc-lite/oauth-pkce';
 import type { SourceIdentity } from '@ifc-lite/plugin-api';
-import { CloudError, endpoints, OPERATIONS_PER_ACCOUNT, type CloudConfig, type Vendor } from './config.js';
+import { CloudError, endpoints, OPERATIONS_PER_ACCOUNT, type AppCredentials, type CloudConfig, type Vendor } from './config.js';
 import { readJson } from './bounded.js';
 import { downloadStore } from './download-file.js';
 import { PrincipalSlots } from './principal-slots.js';
@@ -40,15 +40,18 @@ export class CloudSessions {
     const name = `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=`;
     return request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(name))?.slice(name.length);
   }
+  private setCookie(vendor: Vendor, value: string, maxAge: number): string {
+    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${maxAge}`;
+  }
   cookie(vendor: Vendor, session?: CloudSession): string {
-    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 28800 : 0}`;
+    return this.setCookie(vendor, session?.id ?? '', session ? 28800 : 0);
   }
   bootstrap(request: Request, vendor: Vendor): string | undefined {
     return /^bootstrap\.([A-Za-z0-9_-]{43})$/.exec(this.cookieValue(request, vendor) ?? '')?.[1];
   }
   newBootstrap(): string { return opaque(); }
   bootstrapCookie(vendor: Vendor, csrf: string): string {
-    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=bootstrap.${csrf}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+    return this.setCookie(vendor, `bootstrap.${csrf}`, 300);
   }
   pendingAuthorization(request: Request, vendor: Vendor): CloudPendingAuthorization | undefined {
     const match = /^oauth\.([A-Za-z0-9_-]{64,1024})$/.exec(this.cookieValue(request, vendor) ?? '');
@@ -72,7 +75,7 @@ export class CloudSessions {
     const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', this.transactionKey, iv); cipher.setAAD(transactionAad);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify(transaction), 'utf8'), cipher.final()]);
     const value = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
-    return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${transaction.vendor}=oauth.${value}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=300`;
+    return this.setCookie(transaction.vendor, `oauth.${value}`, 300);
   }
   get(request: Request, vendor: Vendor): CloudSession | undefined {
     for (const entry of this.entries.values()) if (entry.expiresAt <= this.now() || entry.lastSeen + 30 * 60_000 <= this.now()) this.discard(entry);
@@ -116,25 +119,24 @@ export class CloudSessions {
       this.pending.delete(pending); settled?.();
     } } };
   }
+  private authorizationRequest(vendor: Vendor, app: AppCredentials) {
+    const endpoint = endpoints(vendor, app);
+    return createAuthorizationRequest({ authorizationEndpoint: endpoint.authorize, clientId: app.clientId,
+      redirectUri: `${this.config.origin}/api/cloud/${vendor}/callback`, scope: endpoint.scope,
+      extraParams: vendor === 'msgraph' ? { prompt: 'select_account' } : undefined });
+  }
   async authorize(session: CloudSession): Promise<{ url: string; state: string }> {
     const app = this.config.apps[session.vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
     this.cancel(session); const generation = session.generation;
-    const endpoint = endpoints(session.vendor, app);
-    const auth = await createAuthorizationRequest({ authorizationEndpoint: endpoint.authorize, clientId: app.clientId,
-      redirectUri: `${this.config.origin}/api/cloud/${session.vendor}/callback`, scope: endpoint.scope,
-      extraParams: session.vendor === 'msgraph' ? { prompt: 'select_account' } : undefined });
+    const auth = await this.authorizationRequest(session.vendor, app);
     if (!session.active || generation !== session.generation) throw new CloudError(401, 'cancelled', 'Sign-in cancelled.');
     session.transaction = { state: auth.state, verifier: auth.codeVerifier, expires: this.now() + 5 * 60_000 };
     return { url: auth.url, state: auth.state };
   }
   async authorizeBootstrap(vendor: Vendor, csrf: string, previous?: CloudPendingAuthorization): Promise<{ url: string; state: string; transaction: CloudPendingAuthorization }> {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(csrf)) throw new CloudError(403, 'csrf', 'Cloud request verification failed.');
     if (previous) this.cancelPending(previous);
     const app = this.config.apps[vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');
-    const endpoint = endpoints(vendor, app);
-    const auth = await createAuthorizationRequest({ authorizationEndpoint: endpoint.authorize, clientId: app.clientId,
-      redirectUri: `${this.config.origin}/api/cloud/${vendor}/callback`, scope: endpoint.scope,
-      extraParams: vendor === 'msgraph' ? { prompt: 'select_account' } : undefined });
+    const auth = await this.authorizationRequest(vendor, app);
     return { url: auth.url, state: auth.state, transaction: { vendor, csrf, state: auth.state, verifier: auth.codeVerifier, expires: this.now() + 5 * 60_000 } };
   }
   cancelPending(transaction: CloudPendingAuthorization): void { this.consumePending(transaction); }

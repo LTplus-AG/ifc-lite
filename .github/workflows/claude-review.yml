@@ -770,9 +770,10 @@ jobs:
       # test.yml's `scripts/**` path filter, so a PR touching neither would
       # decide the stand-down with an untested predicate.
       #
-      # `review-poll-page` is the fourth, same rule again (#4018): `main`'s live
-      # poll loop pages the issueComments probe from `issueCommentsLastPage`
-      # alone now, not the three-surface union. A wrong page bound there does not
+      # `review-poll-page` is the fourth, same rule again (#4018): the live
+      # poll loop in scripts/lib/review-posted-github.mjs pages the
+      # issueComments probe from `issueCommentsLastPage` alone now, not the
+      # three-surface union. A wrong page bound there does not
       # print a wrong label -- it makes the probe read an empty page for the
       # whole wait, so a real marker is never seen and the verdict comes back
       # NOT_POSTED regardless of what the reviewer actually posted. That is the

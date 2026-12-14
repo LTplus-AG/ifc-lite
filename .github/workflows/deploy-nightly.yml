@@ -199,9 +199,10 @@ jobs:
               # the nightly would deploy an older commit or die claiming main
               # had been red. Counts are 24-43 today, which is exactly the kind
               # of headroom that disappears as lanes are added, and
-              # scripts/lib/pr-review-signal.mjs already pages this endpoint
-              # rather than trusting one read. `total_count` is asserted below
-              # so a future filter change cannot silently reintroduce it.
+              # fetchCheckRunDescriptions (scripts/lib/review-signal-github.mjs)
+              # already pages this endpoint rather than trusting one read.
+              # `total_count` is asserted below so a future filter change
+              # cannot silently reintroduce it.
               GATE_JSON="$(gh api --method GET "repos/$REPO/commits/$CAND/check-runs" \
                 -f "check_name=$CI_GATE" -F per_page=100)"
               if [ "$(printf '%s' "$GATE_JSON" | jq -r '.total_count')" -gt \

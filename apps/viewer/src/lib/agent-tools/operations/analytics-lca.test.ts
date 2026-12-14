@@ -158,9 +158,11 @@ describe('LCA operations (#13356)', () => {
     const indicator = { indicator: 'pe' };
     beforeCommit(() => Object.assign(indicator, { indicator: 'bogus' }));
     assert.equal((await run('lca.setIndicator', indicator)).indicator, 'pe');
-    const override = { materialName: 'Beton', code: '07.002', quantityFactor: 2 };
-    beforeCommit(() => Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 }));
-    await run('lca.setOverride', override);
+    // Edited while the match awaits the dataset, before the code and name checks.
+    const override = { materialName: ' Beton ', code: '07.002', quantityFactor: 2 };
+    const written = run('lca.setOverride', override);
+    Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 });
+    await written;
     assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.002', quantityFactor: 2 }]);
   });
 

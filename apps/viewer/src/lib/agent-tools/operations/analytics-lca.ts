@@ -27,7 +27,7 @@ type Indicator = (typeof PANEL_INDICATORS)[number];
  * makes it stale. Visibility, collapse and rename replace the models Map but
  * change none of them (as in the panel's `useLcaAssessment`).
  */
-const inputsOf = (s: ViewerState, models = lcaModelInputs(s)): unknown[] => [s.mutationVersion, ...models.flatMap(Object.values)];
+const inputsOf = (s: ViewerState, models = lcaModelInputs(s)): unknown[] => [s.mutationVersion, ...models.flatMap((m) => [m.modelId, m.store, m.idOffset, m.view])];
 
 /** Shares and their KBOB matches. Overrides, indicator and colours do not change them. */
 async function match(c: ViewerOperationContext) {

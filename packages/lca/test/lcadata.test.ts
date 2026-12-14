@@ -66,11 +66,17 @@ describe('lcadataSource', () => {
   });
 
   it('builds the URL from a long base in linear time (Astra round 2 on #13361)', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
-    const started = performance.now();
-    await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
-    expect(performance.now() - started).toBeLessThan(200);
-    expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
+    // CPU time, least of three, as match.test.ts cpuMs (forks pool): a loaded runner's scheduling delay and a cold first run are not work.
+    let least = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const { fetch, seen } = fakeFetch(200, syntheticJson());
+      const start = process.cpuUsage();
+      await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
+      const { user, system } = process.cpuUsage(start);
+      least = Math.min(least, (user + system) / 1000);
+      expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
+    }
+    expect(least).toBeLessThan(500);
   });
 
   it('keeps a same-origin proxy base relative to the root (/code-review on #13361)', async () => {

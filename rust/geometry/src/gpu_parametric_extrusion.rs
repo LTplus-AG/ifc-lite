@@ -65,6 +65,14 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
 /// GPU mesh is closed. Callers ask only when sanitizing changed a ring.
 pub(super) fn cpu_extrusion_closes(plan: &ExtrusionPlan, router: &GeometryRouter) -> bool {
     plan.evaluate().is_ok_and(|mut mesh| {
+        // Hygiene's sliver cut is absolute, so it must see metres, as the CPU
+        // item path scales before it. A far raw-coordinate item may also be
+        // rebased there, which this probe cannot repeat: it stays on the CPU.
+        crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), None);
+        let far = |p: &[f32]| crate::coord_is_large((f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
+        if router.has_rtc_offset() && mesh.positions.chunks_exact(3).any(far) {
+            return false;
+        }
         SourceHygiene::Watertight.for_router(router).apply(&mut mesh);
         crate::exact_topology::strict_closed_mesh(&mesh)
     })

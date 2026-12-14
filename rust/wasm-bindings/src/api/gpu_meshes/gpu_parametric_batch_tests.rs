@@ -158,3 +158,66 @@ fn gpu_parametric_single_material_uses_cpu_color_precedence() {
     let roughness = f32::from_le_bytes(ifgp[140..144].try_into().unwrap());
     assert_eq!((Some(metallic), Some(roughness)), (mesh.metallic(), mesh.roughness()));
 }
+
+/// Column #45 has no style on its body item; its Axis curve #42 carries the
+/// element style.
+const ELEMENT_STYLED_IFC: &str = "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('gp.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,1.);
+#11=IFCEXTRUDEDAREASOLID(#10,#4,#2,3.);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#40=IFCCARTESIANPOINT((0.,0.,3.));
+#42=IFCPOLYLINE((#1,#40));
+#43=IFCSHAPEREPRESENTATION($,'Axis','Curve3D',(#42));
+#44=IFCPRODUCTDEFINITIONSHAPE($,$,(#43,#12));
+#45=IFCCOLUMN('0004',$,'Col2',$,$,#5,#44,$);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn gpu_parametric_element_style_finish_follows_cpu_precedence() {
+    let bytes = ELEMENT_STYLED_IFC.as_bytes();
+    let jobs = jobs_for(ELEMENT_STYLED_IFC, &[45]);
+    let api = IfcAPI::new();
+    let element = [200, 40, 10, 255];
+    api.set_style_finishes(&[42], &[0.75, 0.125]);
+    let batch = |gpu, materials: &[u8]| {
+        api.set_gpu_parametric_enabled(gpu);
+        let (ids, counts) = if materials.is_empty() { (None, None) } else { (Some(vec![45]), Some(vec![1])) };
+        api.process_geometry_batch(
+            bytes, &jobs, 1.0, 0.0, 0.0, 0.0, false,
+            &[], &[], &[], &[42], &element, None,
+            ids, counts, (!materials.is_empty()).then(|| materials.to_vec()),
+        )
+    };
+    let read = |ifgp: &[u8], at: usize| f32::from_le_bytes(ifgp[at..at + 4].try_into().unwrap());
+    // The element style colours and finishes the body; a single material colour
+    // takes precedence over it and brings no finish.
+    for (materials, finished) in [(&[][..], true), (&[54, 97, 126, 152][..], false)] {
+        let cpu = batch(false, materials);
+        let mesh = cpu.get(0).expect("CPU extrusion");
+        assert_eq!(mesh.metallic().is_some(), finished, "the CPU must exercise this precedence");
+        let mut gpu = batch(true, materials);
+        assert_eq!(gpu.len(), 0, "the column goes to the GPU");
+        let ifgp = gpu.take_gpu_parametric();
+        let color: Vec<_> = (0..4).map(|i| read(&ifgp, 20 + 4 * i)).collect();
+        assert_eq!(color, mesh.color());
+        let kind = u32::from_le_bytes(ifgp[12..16].try_into().unwrap());
+        assert_eq!(kind & (1 << 31) != 0, finished);
+        if finished {
+            assert_eq!((Some(read(&ifgp, 136)), Some(read(&ifgp, 140))), (mesh.metallic(), mesh.roughness()));
+        }
+    }
+}

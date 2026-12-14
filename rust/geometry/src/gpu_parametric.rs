@@ -39,6 +39,8 @@ use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
 
+/// An item's RGBA colour and its optional (metallic, roughness) finish; a NaN
+/// lane is not authored.
 type ItemAppearance = ([f32; 4], Option<[f32; 2]>);
 
 fn is_supported_gpu_item(ifc_type: &IfcType) -> bool {
@@ -128,8 +130,9 @@ fn emit_extrusion(
     let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = &plan else {
         return false;
     };
-    let (direction, depth, mut cpu_closes) = (*direction, *depth, None);
-    if regions.is_empty() || !is_f32_pos(depth) {
+    let (direction, depth) = (*direction, *depth);
+    // Several regions are several records, which the product refuses.
+    if regions.len() != 1 || !is_f32_pos(depth) {
         return false;
     }
     let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
@@ -140,9 +143,6 @@ fn emit_extrusion(
         let Some((_, ob, sanitized)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
-        if !same_sampled_contours(region, &sanitized) && !*cpu_closes.get_or_insert_with(|| cpu_extrusion_closes(&plan, router)) {
-            return false;
-        }
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
         let Some(([width, height], clearance)) = profile_widths(&sanitized, cx, cy) else {
             return false;
@@ -187,19 +187,21 @@ fn emit_extrusion(
         {
             return false;
         }
-        let (mut mx, mut my) = (0.0f64, 0.0f64);
-        for pt in &region.outer {
-            mx += pt.x;
-            my += pt.y;
+        let smooth_radial = is_smooth_radial(&region.outer);
+        // Last, as it meshes the extrusion on the CPU.
+        if !same_sampled_contours(region, &sanitized) && !cpu_extrusion_closes(&plan, router) {
+            return false;
         }
-        let smooth_radial = is_approximately_circular_profile(
-            &region.outer,
-            mx / region.outer.len() as f64,
-            my / region.outer.len() as f64,
-        );
         writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, u32::from(smooth_radial), &sanitized);
     }
     true
+}
+
+/// The arbitrary record's smooth-radial flag: whether the outer ring
+/// approximates a circle about its vertex mean.
+fn is_smooth_radial(outer: &[Point2<f64>]) -> bool {
+    let (mx, my) = outer.iter().fold((0.0f64, 0.0f64), |(x, y), pt| (x + pt.x, y + pt.y));
+    is_approximately_circular_profile(outer, mx / outer.len() as f64, my / outer.len() as f64)
 }
 
 fn apply_extrusion_position(position: Option<&Matrix4<f64>>, local: &Matrix4<f64>) -> Matrix4<f64> {
@@ -268,7 +270,11 @@ impl GeometryRouter {
                 total_items += 1;
             }
         }
-        if total_items == 0 {
+        // Touching solids of one product weld into shared edges whose count
+        // depends on each path's own cap triangulation. One record per product
+        // keeps the CPU and GPU closure identical, so a product with several
+        // solid records or profile regions stays on the CPU.
+        if total_items != 1 {
             return false;
         }
         let Ok(placement) = self.resolve_object_placement(element, decoder) else {
@@ -329,10 +335,7 @@ impl GeometryRouter {
                 }
             }
         }
-        // Touching solids of one product weld into shared edges whose count
-        // depends on each path's own cap triangulation. One record per product
-        // keeps the CPU and GPU closure identical, so a product with several
-        // solid records or profile regions stays on the CPU.
+        // An item may still emit several records.
         if writer.checkpoint().1 != cp.1 + 1 {
             writer.rollback(cp);
             return false;

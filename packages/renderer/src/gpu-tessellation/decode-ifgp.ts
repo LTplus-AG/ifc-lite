@@ -87,8 +87,9 @@ export function decodeGpuParametricBlob(
   const entityIdBias = options.entityIdBias ?? 0;
   const buckets = new Map<string, DecodedGpuParametricBucket>();
   const getBucket = (color: [number, number, number, number], entityId: number, finish: DecodedGpuParametricBucket['finish']): DecodedGpuParametricBucket => {
-    // A finish is part of the batch material, so it is part of the key, as in
-    // `chunk-grid.ts`'s `colorKey`. An unfinished bucket keeps its colour key.
+    // A finish is part of the batch material, so it is part of the bucket key:
+    // items that differ only in finish never share a batch. The lanes are the
+    // exact f32 values the WASM wrote. An unfinished bucket keeps its colour key.
     const colorKey = finish
       ? `${makeColorKey(color[0], color[1], color[2], color[3])}_${finish.metallic ?? ''}_${finish.roughness ?? ''}`
       : makeColorKey(color[0], color[1], color[2], color[3]);

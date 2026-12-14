@@ -141,7 +141,7 @@ describe('ifc-lite flow', () => {
 
   it('refuses a --grant that would widen to hosts the operator did not name', async () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
-    for (const wider of ['network.fetch:*.example.com', 'network.fetch:*', 'network.fetch']) {
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:*', 'network.fetch']) {
       const c = capture();
       await expect(flowCommand(['validate', AUDIT_FLOW, '--grant', wider])).rejects.toThrow('exit');
       expect(exit).toHaveBeenLastCalledWith(1);

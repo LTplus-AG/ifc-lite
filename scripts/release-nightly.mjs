@@ -17,14 +17,14 @@
  *
  * The workflow orders the steps; this script makes the three decisions:
  *
- *   target   Whether this run's commit ships. The newest commit on main's
- *            first-parent line whose latest `Build + WASM + Rust + Node` run
- *            succeeded, modelled on deploy-nightly.yml's walk (40 commits, one
- *            named check per commit, so no page to fall off; unlike it, a
- *            queued re-run counts as the newest run). It must be the
- *            run's own GITHUB_SHA, because npm provenance names that commit;
- *            otherwise the run skips and a later one tonight retries. None
- *            green fails the run.
+ *   target   Whether this run's commit ships: it must be main's tip, and the
+ *            tip's latest `Build + WASM + Rust + Node` run must have
+ *            succeeded (a queued re-run counts as the newest run). npm
+ *            provenance names the run's GITHUB_SHA, so any other commit
+ *            skips and a later run tonight retries. The walk down main's
+ *            first parents, modelled on deploy-nightly.yml's (40 commits, one
+ *            named check per commit, so no page to fall off), only finds
+ *            whether anything is green: none green fails the run.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
@@ -86,7 +86,7 @@ export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
     skipped.push({ sha, verdict });
     sha = parentOf(sha);
   }
-  return { tip: skipped[0], sha: null, skipped };
+  return { tip: skipped[0] ?? { sha: tip, verdict: 'absent' }, sha: null, skipped };
 }
 
 /** The snapshot suffix Changesets writes for `sha` (`{commit-short}` is the first 7 characters). */

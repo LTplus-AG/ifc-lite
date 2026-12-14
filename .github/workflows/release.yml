@@ -976,9 +976,9 @@ jobs:
           persist-credentials: false
 
       # npm provenance names the run's commit (GITHUB_SHA), so the build must
-      # be that commit: `target` writes a sha only when the newest green
-      # commit on main is this run's own.
-      - name: Is this commit the newest green one on main
+      # be that commit: `target` writes a sha only when this run's commit is
+      # main's tip and its CI gate is green.
+      - name: Is this commit main's green tip
         id: target
         env:
           GH_TOKEN: ${{ github.token }}

@@ -66,6 +66,7 @@ test('pickGreenCommit: none green within the walk, or a root reached, is null', 
   assert.equal(deep.sha, null);
   assert.equal(reads, 5);
   assert.equal(pickGreenCommit({ tip: 'r', parentOf: () => null, verdictOf: () => 'absent' }).sha, null);
+  assert.deepEqual(pickGreenCommit({ tip: 'z', parentOf: () => null, verdictOf: () => 'success', max: 0 }).tip, { sha: 'z', verdict: 'absent' });
 });
 
 test('isNightlyOf: only a nightly of that exact commit', () => {
@@ -174,10 +175,19 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(superseded.code, 0);
   assert.ok(superseded.line.includes(skipLine(SHA, 'success')), superseded.line);
+  // A red tip warns, so a main that stays red is not a string of quiet skips.
+  const logged = [];
+  const log = console.log;
+  console.log = (m) => logged.push(String(m));
+  try {
+    await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'failure' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'failure' }] }) });
+    await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: OTHER, skipped: [busy(SHA)] }) });
+  } finally { console.log = log; }
+  assert.equal(logged.filter((m) => m.startsWith('::warning title=Nightly waits for a green main::')).length, 1, logged.join('\n'));
   const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\n`);
+  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\n`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {

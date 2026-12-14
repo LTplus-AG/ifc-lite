@@ -38,6 +38,9 @@ const isAsciiLetterCode = (code: number): boolean =>
 const isKeywordLeadCode = (code: number): boolean =>
   isAsciiLetterCode(code) || code >= 0x80;
 
+/** A keyword lead core's record-head check accepts after `=`: `[A-Za-z]`, `!` or non-ASCII (scanner.rs next_entity). */
+export const isRecordHeadLeadCode = (code: number): boolean => isKeywordLeadCode(code) || code === 0x21 /* ! */;
+
 const isStepKeywordContCode = (code: number): boolean =>
   isKeywordLeadCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
 
@@ -46,7 +49,9 @@ const isStepKeywordContCode = (code: number): boolean =>
  * `[from, end)`: lead `[A-Za-z]` or non-ASCII (`>= 0x80`, matching the Rust
  * `EntityScanner`), optionally prefixed with `!` for a user-defined keyword,
  * followed by `[A-Za-z0-9_]` or non-ASCII (`>= 0x80`). Returns -1 when `from`
- * does not start a valid keyword.
+ * does not start a valid keyword. Stricter than core on `!`: core's record-head
+ * check accepts any `!` lead, so callers deciding record heads must not refuse
+ * `!` followed by a digit, `_` or `(`.
  */
 export function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
   let i = from;

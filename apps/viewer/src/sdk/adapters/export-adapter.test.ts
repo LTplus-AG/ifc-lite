@@ -4686,29 +4686,24 @@ test('B2-B: non-keyword entity heads are treated as unmatched while valid keywor
     }
   }
 
-  const invalidBangHeads = [
+  // Core's record-head check accepts any `!` lead (scanner.rs next_entity), so these stay entities.
+  const bangHeads = [
     { label: 'bang + digits #1=!123', body: `#1=!123('/*');${tail}` },
     { label: 'bang + underscore #1=!_FOO', body: `#1=!_FOO('/*');${tail}` },
     { label: 'bare bang #1=!', body: `#1=!('/*');${tail}` },
   ];
-  for (const { label, body } of invalidBangHeads) {
+  for (const { label, body } of bangHeads) {
     const source = makeMinimalStep(body);
+    const coreIds = await scanCoreExpressIds(source);
+    if (coreIds !== null) assert.deepEqual(coreIds, [1, 5, 6, 7], `${label}: core indexes every record`);
     const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
       scheduleIsEdited: false,
     });
-    assert.match(appendOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, `${label}: unedited append omits #5 owner`);
-    assert.doesNotMatch(appendOut, /IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: must not reference #5`);
-
-    const offset = source.indexOf('#1');
-    assert.ok(offset >= 0);
-    const expectedRefusal = new RegExp(
-      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
-    );
+    assert.match(appendOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: unedited append keeps the #5 owner`);
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
-      assert.throws(
+      assert.doesNotThrow(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        expectedRefusal,
-        `${label}: edited strip refuses unmatched statement`,
+        `${label}: edited strip accepts the record`,
       );
     }
   }

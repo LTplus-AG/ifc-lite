@@ -24,6 +24,7 @@ import {
   isCleanHeaderStatement,
   isDataSectionMarker,
   isDigitCode,
+  isRecordHeadLeadCode,
   isSectionKeyword,
   normalizeExpressIdKey,
   scanStepKeywordEnd,
@@ -156,10 +157,9 @@ function extendRawRecordHead(
   let kwStart: number;
   let kwEnd: number;
   if (rawType.length === 0) {
-    const stepKwEnd = scanStepKeywordEnd(text, attrStart);
-    if (stepKwEnd < 0) return undefined;
+    if (attrStart >= text.length || !isRecordHeadLeadCode(text.charCodeAt(attrStart))) return undefined;
     kwStart = attrStart;
-    kwEnd = scanTypeTokenEnd(text, stepKwEnd);
+    kwEnd = scanTypeTokenEnd(text, attrStart + 1);
   } else {
     if (attrStart === 0 || text.charCodeAt(attrStart - 1) !== rawType.charCodeAt(rawType.length - 1)) {
       return undefined;
@@ -235,10 +235,9 @@ export function* stepDeclarations(
     let hasArgs = false;
     if (match) {
       const rawType = match[3];
-      // A head whose keyword is not a valid STEP keyword (digit or underscore lead, bare `!`) is unmatched.
-      const badKeyword = rawType.length > 0
-        ? scanStepKeywordEnd(rawType, 0) < 0
-        : text.charCodeAt(attrStart) === 0x21 /* ! */ && scanStepKeywordEnd(text, attrStart) < 0;
+      // A digit- or underscore-led keyword is not a record head in core, so the statement is unmatched.
+      // Any `!` lead is accepted, as core's next_entity does.
+      const badKeyword = rawType.length > 0 && scanStepKeywordEnd(rawType, 0) < 0;
       if (badKeyword) {
         match = null;
       } else {

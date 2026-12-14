@@ -963,8 +963,10 @@ jobs:
     environment: release-publish
     permissions:
       contents: read
-      # The green-commit walk reads main's test.yml push runs and their jobs.
+      # The green-commit walk reads main's test.yml push runs, then the gate's
+      # check run in that run's check suite.
       actions: read
+      checks: read
       # npm trusted publishing (OIDC) and provenance.
       id-token: write
     env:

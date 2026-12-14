@@ -41,7 +41,7 @@ const entry = (name, version, extra = {}) => ({ kind: 'publish', name, version, 
 
 // One test.yml run, as the Actions API lists it; main's push run by default.
 const ciRun = (id, conclusion, extra = {}) => ({ id, event: 'push', head_branch: 'main', head_sha: SHA, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
-const gateJobs = (byRun) => (id) => (id in byRun ? { status: 'completed', conclusion: byRun[id] } : null);
+const gateJobs = (byRun) => ({ id }) => (id in byRun ? { status: 'completed', conclusion: byRun[id] } : null);
 
 test('mainGateVerdict: only main\'s own push run counts, not a newer PR or queue run of the same commit', () => {
   const runs = [
@@ -291,7 +291,7 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   assert.deepEqual(release.on.push.branches, ['main']);
   // npm trusted publishing matches on this file and this environment.
   assert.equal(nightlyJob.environment, 'release-publish');
-  assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', 'id-token': 'write' });
+  assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "github.event_name != 'push' && github.ref == 'refs/heads/main'");
   // The stable job and its verifiers stay on push.
   assert.equal(release.jobs.release.if, "github.event_name == 'push'");

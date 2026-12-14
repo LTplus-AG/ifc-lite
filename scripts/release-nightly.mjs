@@ -70,9 +70,11 @@ export const CI_WORKFLOW = 'test.yml';
  * queue run must not hide a red main run. `absent` when main has no run yet
  * or its gate job has not been created; the run's own status while a run or
  * a re-run of it is still going, so a re-run of a green run is not green.
+ * The API query already filters on event, branch and commit; the filter here
+ * repeats it on purpose, so the rule does not rest on a query string.
  * @param {string} sha
- * @param {{id: number, event: string, head_branch: string, head_sha: string, status: string, conclusion: string|null, created_at: string}[]} runs
- * @param {(runId: number) => {status: string, conclusion: string|null}|null} gateJobOf
+ * @param {{id: number, check_suite_id: number, event: string, head_branch: string, head_sha: string, status: string, conclusion: string|null, created_at: string}[]} runs
+ * @param {(run: {check_suite_id: number}) => {status: string, conclusion: string|null}|null} gateJobOf
  */
 export function mainGateVerdict(sha, runs, gateJobOf) {
   const last = runs
@@ -81,7 +83,7 @@ export function mainGateVerdict(sha, runs, gateJobOf) {
     .at(-1);
   if (!last) return 'absent';
   if (last.status !== 'completed') return last.status;
-  const job = gateJobOf(last.id);
+  const job = gateJobOf(last);
   return job ? job.conclusion || job.status : 'absent';
 }
 
@@ -108,7 +110,7 @@ export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
 
 /**
  * Gate conclusions that hold the nightly until main changes. Not `absent`:
- * the gate's check run only appears once the lanes it needs have finished.
+ * main's push run, or its gate job, may simply not exist yet.
  */
 const SETTLED_NOT_GREEN = [...RED_CONCLUSIONS, 'skipped', 'neutral', 'stale'];
 
@@ -209,16 +211,13 @@ function readTarget(env) {
   const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
-    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, event, head_branch, head_sha, status, conclusion, created_at}]}']);
+    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, check_suite_id, event, head_branch, head_sha, status, conclusion, created_at}]}']);
     // A partial read cannot prove "green", and it must not read as "absent" either.
     if (page.total > page.runs.length) throw new Error(`more ${CI_WORKFLOW} push runs on ${sha.slice(0, 9)} than one page returned`);
     return mainGateVerdict(sha, page.runs, gateJobOf);
   };
-  // test.yml has more than 100 jobs, so every page is read.
-  const gateJobOf = (id) => {
-    const lines = ghApiWithRetry(['--paginate', `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`, '--jq', `.jobs[] | select(.name == ${JSON.stringify(CI_GATE)}) | {status, conclusion}`]);
-    return lines.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).at(-1) ?? null;
-  };
+  // The run's check suite holds its jobs' check runs: one small read for the gate.
+  const gateJobOf = (r) => ghJson([`repos/${repo}/check-suites/${r.check_suite_id}/check-runs`, '--method', 'GET', '-f', `check_name=${CI_GATE}`, '-f', 'filter=latest', '--jq', '[.check_runs[] | {status, conclusion}]']).at(-1) ?? null;
   return pickGreenCommit({ tip, parentOf, verdictOf });
 }
 

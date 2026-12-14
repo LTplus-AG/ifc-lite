@@ -126,27 +126,20 @@ function sourceTypeQuantities(
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) {
-                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
-                    ownSetIds.add(id);
-                } else {
-                    onMissingMember?.();
-                }
+                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
+                else onMissingMember?.();
+            }
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
+                seenQsetKeys.add(setIdentityKey(qset));
+                allQsets.push(qset);
             }
         } else if (hasPropertySets !== null) {
             onMissingMember?.();
         }
     }
 
-    const typeQsetIds = relatedQuantitySetIds(store, typeId);
-
-    if (ownSetIds.size > 0) {
-        for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
-            seenQsetKeys.add(setIdentityKey(qset));
-            allQsets.push(qset);
-        }
-    }
-
     if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
+    const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),

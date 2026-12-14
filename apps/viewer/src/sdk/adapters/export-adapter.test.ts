@@ -3844,6 +3844,26 @@ function makeMinimalStep(body: string): string {
   ].join('\n');
 }
 
+/** Under a linear scan budget: unedited export appends the schedule, edited export refuses `#1=IFCWALL`. */
+function assertLinearAppendAndRefusal(label: string, source: string, expectedScheduleId: string): void {
+  const budget = source.length * 24;
+  const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
+    injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+  );
+  assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
+
+  const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
+    try {
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+      return undefined;
+    } catch (e) {
+      return e;
+    }
+  });
+  assert.ok(err instanceof Error, `${label}: expected refusal`);
+  assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+}
+
 test('B1 A6: maxReservedIdFrom skips repeated newlines in linear time (#13370 Neon r2 B1 A6)', () => {
   const n = 2_000;
   const cases = [
@@ -3885,23 +3905,7 @@ test('B1 A4: resyncStatement skips repeated newlines in linear time (#13370 Neon
   ];
 
   for (const { label, body, expectedScheduleId } of cases) {
-    const source = makeMinimalStep(body);
-    const budget = source.length * 24;
-    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
-      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
-    );
-    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
-
-    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
-      try {
-        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-        return undefined;
-      } catch (e) {
-        return e;
-      }
-    });
-    assert.ok(err instanceof Error, `${label}: expected refusal`);
-    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
   }
 });
 
@@ -3921,23 +3925,7 @@ test('B1 A3: resyncStatement skips repeated newline-comment trivia in linear tim
   ];
 
   for (const { label, body, expectedScheduleId } of cases) {
-    const source = makeMinimalStep(body);
-    const budget = source.length * 24;
-    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
-      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
-    );
-    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
-
-    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
-      try {
-        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-        return undefined;
-      } catch (e) {
-        return e;
-      }
-    });
-    assert.ok(err instanceof Error, `${label}: expected refusal`);
-    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
   }
 });
 
@@ -3956,44 +3944,13 @@ test('B1 A5: resyncStatement skips repeated semicolon-comment-openers before dis
   ];
 
   for (const { label, body, expectedScheduleId } of cases) {
-    const source = makeMinimalStep(body);
-    const budget = source.length * 24;
-    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
-      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
-    );
-    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
-
-    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
-      try {
-        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-        return undefined;
-      } catch (e) {
-        return e;
-      }
-    });
-    assert.ok(err instanceof Error, `${label}: expected refusal`);
-    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
   }
 });
 
 test('B1 A1: resyncStatement advances cleanly past non-delimiter quotes in linear time (#13370 Neon r2 B1 A1)', () => {
   const source = makeMinimalStep(`#1=IFCWALL('a'b${"' /*c*/".repeat(2_000)});\n#2=IFCWALL($);`);
-  const budget = source.length * 24;
-  const { result: appendOut } = runWithLinearScanBudget('A1 (edited=false)', budget, () =>
-    injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
-  );
-  assert.ok(appendOut.includes('#3=IFCWORKSCHEDULE('), 'A1: expected #3=IFCWORKSCHEDULE(');
-
-  const { result: err } = runWithLinearScanBudget('A1 (edited=true)', budget, () => {
-    try {
-      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-      return undefined;
-    } catch (e) {
-      return e;
-    }
-  });
-  assert.ok(err instanceof Error, 'A1: expected refusal');
-  assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+  assertLinearAppendAndRefusal('A1', source, '#3=IFCWORKSCHEDULE(');
 });
 
 test('B1 A2: resyncStatement tracks delimiter targets without backward comment scans (#13370 Neon r2 B1 A2)', () => {
@@ -4011,23 +3968,7 @@ test('B1 A2: resyncStatement tracks delimiter targets without backward comment s
   ];
 
   for (const { label, body, expectedScheduleId } of cases) {
-    const source = makeMinimalStep(body);
-    const budget = source.length * 24;
-    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
-      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
-    );
-    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
-
-    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
-      try {
-        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-        return undefined;
-      } catch (e) {
-        return e;
-      }
-    });
-    assert.ok(err instanceof Error, `${label}: expected refusal`);
-    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
   }
 });
 

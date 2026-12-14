@@ -112,11 +112,17 @@ function createTriviaSkipper(
   return { skip };
 }
 
+/** Offset after any run of CR/LF characters starting at `from`. */
+function skipLineBreaks(text: string, from: number): number {
+  let p = from;
+  while (p < text.length && (text.charCodeAt(p) === 0x0a || text.charCodeAt(p) === 0x0d)) p++;
+  return p;
+}
+
 function literalClosedCleanlyWith(text: string, end: number, trivia: TriviaSkipper): -1 | 0 | 1 {
   const after = text.charCodeAt(end);
   if (after === 0x2c || after === 0x29) return 1;
-  let wrap = end;
-  while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+  const wrap = skipLineBreaks(text, end);
   if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
   const next = trivia.skip(end);
   if (next < 0) return -1;
@@ -177,8 +183,7 @@ export function maxReservedIdFrom(text: string, from: number, lastCloser: number
       if (afterDelim) {
         const end = stepStringLiteralEnd(text, p);
         if (end >= 0 && literalClosedCleanlyWith(text, end, trivia) === 1) {
-          let wrap = end;
-          while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+          const wrap = skipLineBreaks(text, end);
           if (wrap > end && text.charCodeAt(wrap) === 0x27) {
             p = wrap;
             afterDelim = true;

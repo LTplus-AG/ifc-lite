@@ -15,9 +15,11 @@ import { posthog } from '@/lib/analytics';
 import {
   describeMapInitFailure,
   getMapWebglVerdict,
+  mapConstructionAttemptsLeft,
   markMapWebglUnsupported,
   probeMapWebglSupport,
   reconstructMapInitFailure,
+  recordMapConstructionFailure,
   takeMapLoadFailureReportSlot,
   takeMapWebglReportSlot,
   watchContextCreationStatus,
@@ -77,10 +79,14 @@ export function useLocationMapInstance({
   // Seeded from the session latch, so a remount on a device already known to
   // refuse WebGL paints the fallback immediately — no probe, no construction,
   // no half-built canvas. This is what turns the accordion's collapse/expand
-  // cycle from "throw again" into "already answered".
+  // cycle from "throw again" into "already answered". Constructor bugs stay
+  // retryable, but only so often per session: each can keep a half-built map
+  // alive (see `MAP_CONSTRUCTION_ATTEMPTS`), so past the cap a remount starts
+  // on the fallback too, already reported.
   const [mapUnavailable, setMapUnavailable] = useState<MapUnavailableReason | null>(() => {
     const verdict = getMapWebglVerdict();
-    return verdict && !verdict.supported ? verdict.reason ?? 'probe_no_context' : null;
+    if (verdict && !verdict.supported) return verdict.reason ?? 'probe_no_context';
+    return mapConstructionAttemptsLeft() ? null : 'map_load_failed';
   });
 
   /**
@@ -223,6 +229,8 @@ export function useLocationMapInstance({
         // Anything else, even from inside its GPU setup, degrades this mount
         // without latching and keeps its own identity in error tracking. The
         // next mount retries, so release what the half-built map holds first.
+        // Counted first, so nothing in the teardown can let it escape the cap.
+        recordMapConstructionFailure();
         releaseFailedMap(built.partial, container);
         purgeMapContainer(container);
         console.warn('[location-map] map initialisation failed:', err);

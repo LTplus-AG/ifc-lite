@@ -143,13 +143,13 @@ function failAfterTakingContext(
     if (modelLoadStarts) useViewerStore.setState({ loading: true });
     throw error;
   };
-  mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
+  const setupPainter = mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
     const gl = this.getCanvas().getContext('webgl2');
     if (where === 'inside _setupPainter') fail();
     Reflect.set(this, 'painter', { destroy: () => { paintersDestroyed += 1; }, context: { gl } });
   });
   mock.method(maplibre.Map.prototype, 'resize', fail);
-  return { error, paintersDestroyed: () => paintersDestroyed };
+  return { error, paintersDestroyed: () => paintersDestroyed, constructions: () => setupPainter.mock.callCount() };
 }
 
 it('a constructor error outside GPU setup does not latch the WebGL gate and releases the half-built map', async () => {
@@ -183,6 +183,27 @@ it('failed mounts that retry leave no MapLibre listeners behind, and are reporte
     'each failed map releases its window, document and worker-pool listeners');
   assert.deepEqual(captures(), [{ reason: 'map_load_failed', error: failure.error }], 'three failures, one report');
   assert.deepEqual(uncaught, []);
+});
+
+/** `MAP_CONSTRUCTION_ATTEMPTS` (#13699), spelled out so this file still loads, and fails, without the cap. */
+const SESSION_CONSTRUCTION_CAP = 3;
+
+it('failures before a painter exists, which keep a half-built map, stop retrying at the session cap (#13699)', async () => {
+  stubWebgl2({ refuseMapCanvas: false });
+  const captures = trackCaptures();
+  const live = trackMapListeners();
+  const failure = failAfterTakingContext('inside _setupPainter');
+
+  for (let mount = 0; mount < SESSION_CONSTRUCTION_CAP + 2; mount += 1) {
+    await mountUntilFallback('properties.locationMap.mapLoadFailed');
+    cleanup();
+  }
+  await settleTasks();
+
+  assert.equal(failure.constructions(), SESSION_CONSTRUCTION_CAP, 'no construction after the cap');
+  assert.equal(live().restart, SESSION_CONSTRUCTION_CAP, 'at most one kept worker-pool listener per allowed attempt');
+  assert.deepEqual(captures(), [{ reason: 'map_load_failed', error: failure.error }], 'still one report');
+  assert.deepEqual(getMapWebglVerdict(), { supported: true }, 'the cap is not a device verdict');
 });
 
 it('a constructor bug does not use up the report a later device failure needs', async () => {

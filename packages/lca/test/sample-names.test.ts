@@ -75,7 +75,7 @@ describe('sample material names (#13669, #13691)', () => {
     const shares = [{ elementId: 1, materialName: 'Granite sand', quantities: { kg: 1 } }];
     expect((await matchMaterials(shares, dataset, { matcher: sand })).assignments.get('Granite sand')).toEqual({ code: '03.013' });
     expect((await matchMaterials(shares, dataset)).assignments.has('Granite sand')).toBe(false);
-    // The binder rule vetoes only the unit itself: a mortar entry for a unit beside a binder stands.
+    // The vetoes read the lexical matcher's pick: another matcher's mortar for a unit beside a binder stands.
     const mortar: Matcher = { match: async () => [{ code: '04.008', score: 0.9 }] };
     const klebe = [{ elementId: 1, materialName: 'Sandlime blocks Klebemörtel', quantities: { kg: 1 } }];
     expect((await matchMaterials(klebe, dataset, { matcher: mortar })).assignments.get('Sandlime blocks Klebemörtel')).toEqual({ code: '04.008' });
@@ -89,6 +89,44 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(negated)).toEqual(all(negated, null));
     // Another material beside MDF leaves it undecided, also a wood product that shares the family (`plywood`).
     expect(await assigned(['MDF Sand', 'MDF plywood'])).toEqual({ 'MDF Sand': null, 'MDF plywood': null });
+  });
+
+  it('leaves sealers, German binder compounds and MDF adhesives unassigned (Astra on 92d046a3af)', async () => {
+    const binders = [
+      'Sealing compound for granite tiles', 'Versiegelung für Granit-Platten', 'Sandlime blocks Dünnbettmörtelmischung', 'Adhesive for wood MDF',
+      'Sandlime blocks colle', 'Granit dalle crépi', 'Kalksandstein colle', 'Sand lime masonry Steinwolle', 'Sand lime masonry Sand', 'Pierre naturelle',
+    ];
+    expect(await assigned(binders)).toEqual(all(binders, null));
+    // A qualifier that names nothing keeps the masonry; one that names the entry itself, or only resembles one (`weiss`), too.
+    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Sand lime brick weiss'];
+    expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
+  });
+
+  it('reads stone slabs in German compounds and French phrases, and a stone look as no stone (Opus on 92d046a3af)', async () => {
+    expect(await assigned(['Granitplatte', 'Granitfliese', 'Granitarbeitsplatte', 'carrelage granit', 'revêtement granit', 'dalles en pierre naturelle'])).toEqual({
+      Granitplatte: '11.015', Granitfliese: '11.015', Granitarbeitsplatte: '21.007',
+      'carrelage granit': '11.015', 'revêtement granit': '11.015', 'dalles en pierre naturelle': '11.015',
+    });
+    const looks = [
+      'Ceramic tiles granite', 'Steinzeug Platte Granit', 'Kunstharz Arbeitsplatte Granit', 'Arbeitsplatte Granit Dekor',
+      'Vinyl floor granite', 'Laminate flooring granite', 'granite worktop laminate', 'Laminate worktop granite', 'Granitoptik Fliesen',
+    ];
+    const picks = await assigned(looks);
+    expect(looks.filter((n) => picks[n] === '11.015' || picks[n] === '21.007')).toEqual([]);
+    // Read without the stone, as main reads it.
+    expect(picks['Kunstharz Arbeitsplatte Granit']).toEqual((await assigned(['Kunstharz Arbeitsplatte']))['Kunstharz Arbeitsplatte']);
+  });
+
+  it('never vetoes another matcher\'s pick (Astra and Opus on 92d046a3af)', async () => {
+    const picks: [string, string][] = [
+      ['Sandlime blocks mortar white', '04.008'], ['Sand lime brick mortar Platte', '04.008'], ['Kalksandstein Mörtel', '02.002'],
+      ['Brick mortar', '02.001'], ['MDF Tür', '07.012'], ['Granite tiles white', '11.015'], ['Granit Platte Mörtelbett', '11.015'],
+    ];
+    for (const [materialName, code] of picks) {
+      const model: Matcher = { match: async () => [{ code, score: 0.95 }] };
+      const { assignments } = await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], dataset, { matcher: model });
+      expect(assignments.get(materialName), materialName).toEqual({ code });
+    }
   });
 
   it('moves no sweep name from main except as the fix allows', async () => {

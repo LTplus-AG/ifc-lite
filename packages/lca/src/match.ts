@@ -11,11 +11,11 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName } from './clean.js';
+import { cleanMaterialName, withoutImitatedStone } from './clean.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, headedBy, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, UNIT_KEYS } from './synonyms.js';
+import { ABBREVIATIONS, BINDER_STEMS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY } from './synonyms.js';
 import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -116,8 +116,8 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
   return false;
 }
 
-/** A binder word, or a compound it heads or a bed of it (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
-const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b) || t === `${b}bett`);
+/** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
+const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => t.includes(b));
 
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 
@@ -145,9 +145,9 @@ function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined
 function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: number): boolean {
   const words = tokens(name);
   const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
-  // Only the unit itself: another matcher's mortar entry for `Sandlime blocks Klebemörtel` stands.
-  const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => UNIT_KEYS.has(c.key) && keysNamed([c], e.nameTokens) > 0);
-  if (unit && words.some(isBinder)) return true;
+  // A binder the entry's own name lacks (not `colle` of `Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
+  const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
+  if (unit && words.some((w) => isBinder(w) && !e.nameTokens.includes(w))) return true;
   if (units.length === 0) return false;
   // The words the unit keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = units.flatMap((c) => c.words);
@@ -162,10 +162,7 @@ function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: numb
   // Nor is the head of the entry's own compound (`Platte` of Faserplatte, `Stein` of Kalksandstein), but `sand` there is.
   const other = rest.filter((w) => !ofFamily(w) && !e.nameTokens.some((t) => headedBy(t, w)));
   // Each word on its own, scoring as a synonym would or better: `plate` only resembles `plat` (Flachglas, verre plat).
-  return other.some((w) => {
-    const named = outright(w, dataset);
-    return named !== undefined && named.score >= minScore && named.code !== e.material.code;
-  });
+  return other.map((w) => outright(w, dataset)).some((n) => n !== undefined && n.score >= minScore && n.code !== e.material.code);
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -201,20 +198,23 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
-  const cleaned = cleanMaterialName(query.name);
+  const cleaned = withoutImitatedStone(cleanMaterialName(query.name));
   const { excluded, swallowed } = nameNegations(query.name);
   const expanded = expandSynonyms(cleaned);
   // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
   // and its own words name none, so the other words cannot pick a product (`Granite façade`,
   // `Pierre naturelle steel`). Other matchers may still know better.
-  // Unless the name names the family itself (a gloss: `Natursteinplatte Granit poliert`), the entry must
-  // also name every other word whole: `sand` in Kalksandstein is no `Sandlime sand steel`.
+  // A word that names another entry outright must be in the entry's name whole: `sand` in Kalksandstein
+  // is no `Sandlime sand steel`, while `grey` or `115` in `Sand lime grey masonry` names nothing.
   const noEntry = expanded.concepts.filter((c) => c.terms.length === 0);
   const families = noEntry.map((c) => NO_ENTRY_FAMILY[c.key]);
   const stemWords = new Set(noEntry.flatMap((c) => c.words));
-  const authored = tokens(cleaned).filter((w) => !stemWords.has(w));
-  const glossed = families.every((f) => authored.some((w) => w.includes(f)));
-  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) && (glossed || authored.every((w) => e.nameTokens.includes(w)));
+  // Beside a stem, only words that name an entry count (`plancher` may not pick a worktop by resembling `plan`),
+  // unless the name names the family itself and ranks as main does (`Naturstein - Granit grau`).
+  const glossed = families.every((f) => tokens(cleaned).some((w) => w.includes(f)));
+  const authored = tokens(cleaned).filter((w) => !stemWords.has(w) && (glossed || outright(w, dataset) !== undefined));
+  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) &&
+    (glossed || authored.every((w) => e.nameTokens.includes(w) || outright(w, dataset)?.code === e.material.code));
   const direct = [...authored, ...swallowed];
   // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF (but `MDF plywood` names two boards).
   const subsumed = expanded.concepts.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
@@ -391,7 +391,7 @@ export async function matchMaterials(
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName)) &&
-      !undecided(cleanMaterialName(m.materialName), top, dataset, minScore)
+      (matcher !== lexicalMatcher || !undecided(withoutImitatedStone(cleanMaterialName(m.materialName)), top, dataset, minScore))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

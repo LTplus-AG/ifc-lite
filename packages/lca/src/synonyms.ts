@@ -31,7 +31,7 @@ const SAND_LIME_UNITS = paired(
   ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'brique', 'briques', 'bloc', 'blocs'],
   ['Kalksandstein'],
 );
-// Their masonry decides as main's `masonry` key does, a qualifier and all (`Sand lime masonry Platte`).
+// Their masonry is Kalksandstein too, unless the rest names another material (`Sand lime masonry Steinwolle`).
 const SAND_LIME_MASONRY = paired(SAND_LIMES, ['masonry', 'mauerwerk', 'maconnerie'], ['Kalksandstein']);
 // A slab, tile or paving of a rock is KBOB's natural stone slab (`Granite tiles`).
 const STONE_SLABS = paired(
@@ -39,7 +39,14 @@ const STONE_SLABS = paired(
   ['slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'bodenbelag', 'belag'],
   ['Natursteinplatte'],
 );
+// German writes the slab as one word (`Granitplatte`, which `platte` alone ranks as OSB).
+for (const key of ['granitplatte', 'granitplatten', 'granitfliese', 'granitfliesen']) STONE_SLABS[key] = ['Natursteinplatte'];
+// French joins them (`dalles en pierre naturelle`, `plaque de granit`).
+for (const form of ['dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement']) {
+  for (const stone of STONES) for (const joint of ['en', 'de']) STONE_SLABS[`${form} ${joint} ${stone}`] = ['Natursteinplatte'];
+}
 const STONE_WORKTOPS = paired(STONES, ['worktop', 'countertop', 'arbeitsplatte', 'plan de travail'], ['Arbeitsplatte Naturstein']);
+STONE_WORKTOPS.granitarbeitsplatte = ['Arbeitsplatte Naturstein'];
 /** The word KBOB names a no-entry key's material by: beside it the key is a gloss (`Natursteinplatte (granite)`). */
 export const NO_ENTRY_FAMILY: Readonly<Record<string, string>> = Object.fromEntries([
   ...STONES.map((key) => [key, 'naturstein']),
@@ -48,12 +55,22 @@ export const NO_ENTRY_FAMILY: Readonly<Record<string, string>> = Object.fromEntr
 const NO_ENTRY = Object.fromEntries(Object.keys(NO_ENTRY_FAMILY).map((key) => [key, []]));
 /** KBOB's masonry units (Mauersteine), by code prefix as hints.ts reads groups. */
 export const MASONRY_GROUP = '02.';
-/** Keys that name a masonry unit or stone product: a binder anywhere leaves the name undecided (`Sandlime blocks thin bed mortar`). */
-export const UNIT_KEYS = new Set([...Object.keys(SAND_LIME_UNITS), ...Object.keys(STONE_SLABS), ...Object.keys(STONE_WORKTOPS)]);
-/** Keys that decide only when the rest of the name names no other material (`Sand lime brick Steinwolle`, `MDF Sand`). */
-export const DECISIVE_KEYS = new Set([...UNIT_KEYS, 'mdf']);
-/** Folded words for what units are laid, finished or sealed with, alone or in a compound (`klebemoertel`, `moertelbett`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'moertel', 'putz', 'kleber', 'leim', 'mortier', 'enduit', 'colle', 'crepi'];
+/**
+ * Keys that name a product only when the rest of the name names no other
+ * material (`Sand lime brick Steinwolle`, `MDF Sand`) and no binder
+ * (`Sandlime blocks thin bed mortar`, `Adhesive for wood MDF`).
+ */
+export const DECISIVE_KEYS = new Set(
+  [SAND_LIME_UNITS, SAND_LIME_MASONRY, STONE_SLABS, STONE_WORKTOPS].flatMap((keys) => Object.keys(keys)).concat('mdf'),
+);
+/** A stone's name, wherever it stands (`Granit`, `natural-stone`). */
+export const STONE_WORDS = new RegExp(`(?<!\\p{L})(?:${STONES.map((s) => s.replace(' ', '[\\s_-]+')).join('|')})(?!\\p{L})`, 'giu');
+/** Folded words of a product that only looks like stone, alone or in a compound (`Granitoptik`, `Kunstharz`). */
+export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'faux', 'laminat', 'vinyl', 'ceramic', 'ceramique', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'kunstharz', 'kunststein', 'melamin'];
+/** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'putz', 'leim', 'mortier', 'enduit', 'colle'];
+/** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`). */
+export const BINDER_STEMS = ['moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff'];
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -86,7 +103,7 @@ export const PHRASE_FAMILY: Readonly<Record<string, string>> = { mdf: 'holz' };
  * `Stahlbetonbewehrung`). The sand-lime, stone and MDF keys are whole
  * words too, so `sand lime block` is no part of `Sand lime blockboard`.
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...DECISIVE_KEYS, ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(NO_ENTRY)]);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...DECISIVE_KEYS, ...Object.keys(NO_ENTRY)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**

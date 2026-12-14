@@ -4,7 +4,7 @@
 
 /** Cleanup of authored material names: case and accent folding, authoring-tool noise, `:` wrappers. */
 
-import { ABBREVIATIONS } from './synonyms.js';
+import { ABBREVIATIONS, IMITATIONS, STONE_WORDS } from './synonyms.js';
 
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 function fold(text: string): string {
@@ -155,4 +155,10 @@ export function cleaning(name: string): Cleaned {
   if (kept !== -1) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
   return { text: q || name, parts, kept };
+}
+
+/** A stone-look product (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`) is read without the stone it imitates. */
+export function withoutImitatedStone(name: string): string {
+  const flat = folded(name);
+  return IMITATIONS.some((i) => flat.includes(i)) ? name.replace(STONE_WORDS, ' ').trim() : name;
 }

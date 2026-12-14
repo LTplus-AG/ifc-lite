@@ -71,6 +71,9 @@ struct BoundedTrivia<'a> {
     outer_idx: usize,
     trivia_memo: HashMap<usize, Option<usize>>,
     failed_heads: HashSet<usize>,
+    failed_eq: HashSet<usize>,
+    /// Kept strictly separate from `failed_heads` so a `#id=...` head landed on after `=` stays matchable after `;`.
+    failed_after_eq: HashSet<usize>,
 }
 
 impl<'a> BoundedTrivia<'a> {
@@ -82,6 +85,8 @@ impl<'a> BoundedTrivia<'a> {
             outer_idx: 0,
             trivia_memo: HashMap::new(),
             failed_heads: HashSet::new(),
+            failed_eq: HashSet::new(),
+            failed_after_eq: HashSet::new(),
         }
     }
 
@@ -192,31 +197,40 @@ impl<'a> BoundedTrivia<'a> {
         let Some(eq) = self.skip_trivia(p, false) else {
             return false;
         };
-        if self.body.get(eq) != Some(&b'=') {
+        if self.body.get(eq) != Some(&b'=') || self.failed_eq.contains(&eq) {
             return false;
         }
-        let Some(after_eq) = self.skip_trivia(eq + 1, false) else {
-            return false;
-        };
-        let Some(&lead) = self.body.get(after_eq) else {
-            return false;
-        };
-        if lead == b'(' {
-            return true;
-        }
-        if !is_type_lead_byte(lead) {
-            return false;
-        }
-        let mut kw = after_eq + 1;
-        while let Some(&c) = self.body.get(kw) {
-            bump_boundary_steps(1);
-            if !is_type_token_byte(c) || (c == b'/' && self.body.get(kw + 1) == Some(&b'*')) {
-                break;
+        if let Some((after_eq, &lead)) = self
+            .skip_trivia(eq + 1, false)
+            .and_then(|after_eq| self.body.get(after_eq).map(|lead| (after_eq, lead)))
+        {
+            if lead == b'(' {
+                return true;
             }
-            kw += 1;
+            if !self.failed_after_eq.contains(&after_eq) {
+                if is_type_lead_byte(lead) {
+                    let mut kw = after_eq + 1;
+                    while let Some(&c) = self.body.get(kw) {
+                        bump_boundary_steps(1);
+                        if !is_type_token_byte(c)
+                            || (c == b'/' && self.body.get(kw + 1) == Some(&b'*'))
+                        {
+                            break;
+                        }
+                        kw += 1;
+                    }
+                    if self
+                        .skip_trivia(kw, false)
+                        .is_some_and(|open| self.body.get(open) == Some(&b'('))
+                    {
+                        return true;
+                    }
+                }
+                self.failed_after_eq.insert(after_eq);
+            }
         }
-        self.skip_trivia(kw, false)
-            .is_some_and(|open| self.body.get(open) == Some(&b'('))
+        self.failed_eq.insert(eq);
+        false
     }
 
     fn has_record_boundary_at(&mut self, from: usize) -> bool {

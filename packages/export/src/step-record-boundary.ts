@@ -55,6 +55,9 @@ export function hasEmbeddedRecordBoundary(text: string, start: number, close: nu
   let outerIdx = 0;
   let triviaMemo: Map<number, number> | undefined;
   let failedHeads: Set<number> | undefined;
+  let failedEq: Set<number> | undefined;
+  // Kept strictly separate from failedHeads so a #id=... head landed on after '=' stays matchable after ';'.
+  let failedAfterEq: Set<number> | undefined;
 
   const ensureCloser = (search: number): boolean => {
     while (closerScanned < close && (closers.length === 0 || closers[closers.length - 1] < search)) {
@@ -140,20 +143,27 @@ export function hasEmbeddedRecordBoundary(text: string, start: number, close: nu
     while (p < close && isDigitCode(text.charCodeAt(p))) p++;
     if (p === digits) return false;
     const eq = skipTriviaToClose(p);
-    if (eq === -1 || eq >= close || text.charCodeAt(eq) !== 0x3d /* = */) return false;
+    if (eq === -1 || eq >= close || text.charCodeAt(eq) !== 0x3d /* = */ || failedEq?.has(eq)) return false;
     const afterEq = skipTriviaToClose(eq + 1);
-    if (afterEq === -1 || afterEq >= close) return false;
-    const lead = text.charCodeAt(afterEq);
-    if (lead === 0x28 /* ( */) return true;
-    if (!isTypeLeadCode(lead)) return false;
-    let kw = afterEq + 1;
-    while (
-      kw < close
-      && isTypeTokenCode(text.charCodeAt(kw))
-      && !(text.charCodeAt(kw) === 0x2f && kw + 1 < close && text.charCodeAt(kw + 1) === 0x2a)
-    ) kw++;
-    const open = skipTriviaToClose(kw);
-    return open !== -1 && open < close && text.charCodeAt(open) === 0x28 /* ( */;
+    if (afterEq !== -1 && afterEq < close) {
+      const lead = text.charCodeAt(afterEq);
+      if (lead === 0x28 /* ( */) return true;
+      if (!failedAfterEq?.has(afterEq)) {
+        if (isTypeLeadCode(lead)) {
+          let kw = afterEq + 1;
+          while (
+            kw < close
+            && isTypeTokenCode(text.charCodeAt(kw))
+            && !(text.charCodeAt(kw) === 0x2f && kw + 1 < close && text.charCodeAt(kw + 1) === 0x2a)
+          ) kw++;
+          const open = skipTriviaToClose(kw);
+          if (open !== -1 && open < close && text.charCodeAt(open) === 0x28 /* ( */) return true;
+        }
+        (failedAfterEq ??= new Set()).add(afterEq);
+      }
+    }
+    (failedEq ??= new Set()).add(eq);
+    return false;
   };
 
   const hasRecordBoundaryAt = (from: number): boolean => {

@@ -6,38 +6,54 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } fr
 import type { LightingEnvironment, Renderer } from '@ifc-lite/renderer';
 import { getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
 
+import { beginRenderTransition, sampleLiveFrames } from '@/lib/analytics-render';
 import { manualSunDirection } from '@/lib/photoreal/photoreal-settings';
-import { photorealPanelShown, publishLiveStatus, readLiveStatus, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
+import { photorealPanelShown, photorealRequested, publishLiveStatus, readLiveStatus, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
-export function useLiveRendering(ref: RefObject<Renderer | null>, ready: boolean, blocked: boolean) {
+type LiveRenderer = Pick<Renderer, 'setLiveRendering' | 'getFrameStats'>;
+
+export function useLiveRendering(ref: RefObject<LiveRenderer | null>, ready: boolean, blocked: boolean, recoveryEpoch = 0) {
   const shown = useSyncExternalStore(subscribePhotoreal, photorealPanelShown);
   const status = useSyncExternalStore(subscribePhotoreal, readLiveStatus);
   useEffect(() => {
     const renderer = ref.current;
     if (!shown || !ready || !renderer) return;
+    const finish = beginRenderTransition('live');
     if (blocked) {
+      finish('blocked');
       publishLiveStatus('unsupported');
       return () => publishLiveStatus('off');
     }
     let current = true;
     publishLiveStatus('preparing');
     void renderer.setLiveRendering(true).then(ok => {
+      finish(ok ? 'started' : 'unsupported');
       if (current) publishLiveStatus(ok ? 'ready' : 'unsupported');
     }).catch(error => {
+      finish('failed');
       console.warn('[Live rendering]', error);
       if (current) publishLiveStatus('unsupported');
     });
     return () => {
       current = false;
+      finish('cancelled');
       void renderer.setLiveRendering(false);
       publishLiveStatus('off');
     };
-  }, [ref, shown, ready, blocked]);
+  }, [ref, shown, ready, blocked, recoveryEpoch]);
+  const tracing = useSyncExternalStore(subscribePhotoreal, photorealRequested);
+  const realTime = shown && !blocked && status === 'ready';
+  useEffect(() => {
+    if (realTime && !tracing && ref.current) return sampleLiveFrames(ref.current);
+  }, [realTime, tracing, ref]);
   const quality = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings).quality;
-  return { realTime: shown && !blocked && status === 'ready', draft: quality === 'draft' };
+  return { realTime, draft: quality === 'draft' };
 }
 
-export function useRasterLighting(ref: RefObject<Renderer | null>, realTime: boolean, base: LightingEnvironment) {
+export function useRasterLighting(
+  ref: RefObject<Pick<Renderer, 'setRasterResolveOptions'> | null>,
+  realTime: boolean, base: LightingEnvironment, recoveryEpoch = 0,
+) {
   const settings = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings);
   const hdri = useSyncExternalStore(subscribePhotorealSettings, getPhotorealHdri);
   useEffect(() => {
@@ -69,7 +85,7 @@ export function useRasterLighting(ref: RefObject<Renderer | null>, realTime: boo
       temporalAA: quality === 'high' || quality === 'final',
       reflections: quality === 'final',
       exposureEv, toneMapping: toneMapping === 'linear' ? 'none' : toneMapping });
-  }, [ref, realTime, quality, exposureEv, toneMapping]);
+  }, [ref, realTime, quality, exposureEv, toneMapping, recoveryEpoch]);
   const { sunSource, sunElevationDeg, sunAzimuthDeg } = settings;
   return useMemo(() => {
     if (!realTime) return base;

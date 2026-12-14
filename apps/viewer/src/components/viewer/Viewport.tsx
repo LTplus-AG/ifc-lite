@@ -303,7 +303,7 @@ export function Viewport({
   // Theme-aware clear color ref (updated when theme changes); starts on the
   // dark canvas shell token until the theme effect runs.
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
-  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile);
+  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile || !!pointClouds?.length, gpuRecoveryEpoch);
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
     enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {
@@ -393,7 +393,7 @@ export function Viewport({
     sunTimeEnabled,
     sunTime,
   ]);
-  const lighting = useRasterLighting(rendererRef, realTime, baseEnvironment);
+  const lighting = useRasterLighting(rendererRef, realTime, baseEnvironment, gpuRecoveryEpoch);
   const volume = useDaylight(rendererRef, realTime && isInitialized && !cesiumActive && !sectionPlane.enabled,
     hiddenEntities, isolatedEntities);
   const environment = useMemo(() => volume ? { ...lighting, daylightVolume: volume } : lighting, [lighting, volume]);

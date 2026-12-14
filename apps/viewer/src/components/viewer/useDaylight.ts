@@ -13,7 +13,27 @@ export function useDaylight(ref: RefObject<Renderer | null>, enabled: boolean,
   const [revision, changed] = useState(0);
   const [result, publish] = useState<{ token: symbol; volume: Volume }>();
   const scene = enabled ? ref.current?.getScene() : undefined;
-  useEffect(() => scene?.onGeometryChange?.(() => changed(n => n + 1)), [scene]);
+  useEffect(() => {
+    if (!scene) return;
+    const unsubscribe = scene.onGeometryChange?.(() => changed(n => n + 1));
+    // The scene replaces its override map on write. Neither colours nor
+    // material edits necessarily trigger a geometry event.
+    let colors = scene.getColorOverrides();
+    let disposed = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    void import('@/lib/photoreal/photoreal-viewer-lookups.js').then(({ PhotorealEditWatch }) => {
+      if (disposed) return;
+      const edits = new PhotorealEditWatch();
+      timer = setInterval(() => {
+        const next = scene.getColorOverrides();
+        if (edits.changed() || colors !== next) {
+          colors = next;
+          changed(n => n + 1);
+        }
+      }, 250);
+    }).catch(error => console.warn('[Daylight] Material watch unavailable', error));
+    return () => { disposed = true; clearInterval(timer); unsubscribe?.(); };
+  }, [scene]);
   const job = useMemo(() => scene && { scene, hiddenIds, isolatedIds, revision, token: Symbol() },
     [scene, hiddenIds, isolatedIds, revision]);
   useEffect(() => {
@@ -29,8 +49,12 @@ export function useDaylight(ref: RefObject<Renderer | null>, enabled: boolean,
       for (const n of counts.values()) total += n;
       if (total > 750000) return;
       const { collectPhotorealSceneAsync } = await import('@/lib/photoreal/photoreal-scene.js');
+      const { createPhotorealPresetLookup } = await import('@/lib/photoreal/photoreal-viewer-lookups.js');
       const { viewerEntityType } = await import('./walk/walkEntityType.js');
-      const data = await collectPhotorealSceneAsync(job.scene, { ...job, ownerType: viewerEntityType }, { signal });
+      const data = await collectPhotorealSceneAsync(job.scene, {
+        ...job, ownerType: viewerEntityType, colorOverrides: job.scene.getColorOverrides(),
+        materialPreset: createPhotorealPresetLookup(),
+      }, { signal });
       if (!data?.bounds || signal.aborted) return;
       const { daylightFinishes } = await import('./daylight-finishes.js');
       const finishes = await daylightFinishes(counts.keys(), signal);

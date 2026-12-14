@@ -363,6 +363,7 @@ function makeHarness(rasterHdr = false, maxSampleCount = 4): Harness {
         {
             get(_t, prop) {
                 switch (prop) {
+                    case 'selectionColorUniform': return { update: () => undefined };
                     case 'visibility': return visibility;
                     case 'needsResize': return () => false;
                     case 'getSampleCount': return () => 1;
@@ -3329,6 +3330,20 @@ describe('sun shadow pass (#2670 review)', () => {
             1,
             'enabling shadows must encode the depth pre-pass exactly once',
         );
+    });
+
+    it('detaches the SDR shadow view before parking the pipeline for Live', () => {
+        const h = makeHarness();
+        seedBatches(h);
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        h.render({ sunShadows: { enabled: true } });
+        assert.ok(h.renderer['shadowsWired']);
+        const next = makeHarness().renderer['pipeline'];
+        assert.ok(next);
+        h.renderer['activateRasterPipeline'](next);
+        assert.equal(h.renderer['shadowsWired'], false);
+        assert.equal(h.renderer['shadowScratch'][17], 0);
+        assert.ok(h.stats.destroyedTextures.includes('shadow-depth'));
     });
 
     it('frees the depth texture and stops encoding the pass on toggle-off', () => {

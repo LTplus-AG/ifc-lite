@@ -48,7 +48,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
 
   'view.lens': { label: 'Linsen', description: 'Der Bereich Linsen: Elemente nach Regeln einfärben und filtern.' },
   'view.environment': { label: 'Umgebung', description: 'Der Bereich Umgebung: Himmel, Lichtvorgaben und Sonnenstand.' },
-  'view.render': { label: 'Fotorealistisches Rendern', description: 'Der experimentelle Render-Modus mit Pfadverfolgung.' },
+  'view.render': { label: 'Fotorealistisches Rendern', description: 'Das Modell in Live erkunden oder ein Standbild mit Trace verfeinern.' },
   'view.appearance': { label: 'Erscheinungsbild', description: 'Der Bereich Erscheinungsbild: Bilder und Texturen auf Modelloberflächen.' },
   'view.drawings': { label: '2D-Pläne', description: 'Der Bereich Zeichnung: 2D-Grundrisse und -Schnitte, die aus dem Modell erzeugt werden.' },
   'view.presentation': { label: 'Gespeicherte Ansichten und Präsentation', description: 'Der Bereich Präsentation und die Befehle, die eine Ansicht darin speichern.' },

@@ -549,7 +549,7 @@ export class Renderer {
         this.device = new WebGPUDevice(); this.camera = new Camera();
         this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true);
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
-        this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
+        this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.parkedPipeline ? null : this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
         this._recoveryHost = Renderer.createRecoveryHost(this);
@@ -739,7 +739,7 @@ export class Renderer {
         // matches what the user actually sees on screen.
         this.pickingManager.setPointPickProvider((filter) => {
             const pcr = this.pointCloudRenderer;
-            if (!pcr || !pcr.hasAssets()) return null;
+            if (this.parkedPipeline || !pcr || !pcr.hasAssets()) return null;
             const opts = pcr.getOptions();
             const sizeMode = opts.sizeMode === 'fixed-px' ? 0 : opts.sizeMode === 'adaptive-world' ? 1 : 2;
             return {
@@ -756,7 +756,7 @@ export class Renderer {
         // point-cloud asset's spatial index (#1860) — a separate concern
         // from the GPU click-pick provider above, since raycastScene* is
         // synchronous CPU code while pick() is an async GPU readback.
-        this.raycastEngine.setPointCloudProvider(() => this.pointCloudRenderer?.getRayQuerySources() ?? []);
+        this.raycastEngine.setPointCloudProvider(() => this.parkedPipeline ? [] : this.pointCloudRenderer?.getRayQuerySources() ?? []);
 
         if (options.publishReady !== false) this.markReady(generation);
     }
@@ -1601,6 +1601,12 @@ export class Renderer {
         next.selectionColorUniform.update(this.overlayTheme.selection);
         this.drawStream.destroy();
         this.skyPass?.destroy(); this.skyPass = null;
+        if (this.shadowsWired && this.pipeline) {
+            this.shadowScratch[17] = 0;
+            this.pipeline.updateShadowUniform(this.shadowScratch);
+            this.pipeline.setShadowDepthView(null);
+            this.shadowsWired = false;
+        }
         this.shadowPass?.destroy(); this.shadowPass = null;
         this.postPasses?.destroy(); this.postPasses = null;
         this.depthProbe?.destroy();

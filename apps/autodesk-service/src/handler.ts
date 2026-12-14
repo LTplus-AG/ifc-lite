@@ -170,7 +170,7 @@ function ownedStream(response: Response, session: Session, controller: AbortCont
   };
   // Sign-out, disconnect and deadlines release ownership even when the body is never read, and drop
   // the source so its bytes are not retained after the slot is returned.
-  const abandon = () => { settle(); reader.cancel().catch(() => {}); };
+  const abandon = () => { settle(); reader.cancel().catch(() => { /* swallow-ok: the source is already abandoned and its slot released */ }); };
   controller.signal.addEventListener('abort', abandon, { once: true });
   if (controller.signal.aborted) abandon();
   return new Response(new ReadableStream<Uint8Array>({
@@ -178,6 +178,7 @@ function ownedStream(response: Response, session: Session, controller: AbortCont
       try {
         const chunk = await reader.read();
         // Check before `done`: an abandoned source reads as done and must not look like a complete body.
+        if (controller.signal.reason instanceof ServiceError) throw controller.signal.reason;
         if (!session.active || controller.signal.aborted) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.');
         if (chunk.done) { settle(); output.close(); } else output.enqueue(chunk.value);
       } catch (error) { settle(); controller.abort(); output.error(error); }

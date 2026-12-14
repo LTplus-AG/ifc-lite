@@ -99,7 +99,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     expect(() => validateConfig({ origin, apps: {}, maxOperations: 3 })).toThrow('reserve space');
     expect(() => validateConfig({ origin, apps: {}, maxOperations: 4 })).not.toThrow();
   });
-  it('reserves operation capacity by provider account and holds cancelled work until settlement', () => {
+  it('reserves operation capacity by provider account and holds cancelled work until settlement (#13608)', () => {
     const sessions = new CloudSessions({ ...config, maxOperations: 4 });
     const session = sessions.create('dropbox'); session.identity = { id: 'account-a' };
     const samePrincipal = sessions.create('dropbox'); samePrincipal.identity = { id: 'account-a' };
@@ -115,7 +115,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     operation.done(); const next = sessions.operation(waiting);
     refresh.done(); for (const op of otherOperations) op.done(); next.done(); sessions.close();
   });
-  it('shares one reservation across providers for login work before an account is known', () => {
+  it('shares one reservation across providers for login work before an account is known (#13608)', () => {
     const sessions = new CloudSessions({ ...config, maxOperations: 4 });
     const dropbox = sessions.operation(sessions.create('dropbox'));
     const microsoft = sessions.operation(sessions.create('msgraph'));

@@ -38,7 +38,7 @@ it('returns a job before a download exceeds the 120-second edge limit, then clai
     expect(await response.text()).toBe(model); expect(await readdir(f.root)).toEqual([]);
   } finally { await f.sessions.close(); }
 });
-it('reserves one global slot when the same cloud account signs in through another session', async () => {
+it('reserves one global slot when the same cloud account signs in through another session (#13608)', async () => {
   const f = await fixture(async () => new Response(model));
   try {
     const samePrincipal = signedOwner(f.sessions, 'user');

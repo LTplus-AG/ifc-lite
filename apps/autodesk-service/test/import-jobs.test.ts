@@ -86,7 +86,7 @@ describe('session-owned asynchronous native imports', () => {
     expect((await start()).status).toBe(429);
     await h.handler(request(`imports/${next}/cancel`, a, 'POST'));
   });
-  it('reserves import capacity across sessions belonging to the same Autodesk account', async () => {
+  it('reserves import capacity across sessions belonging to the same Autodesk account (#13608)', async () => {
     const d = deferred();
     const h = harness({ adapters: [d.adapter], maxConcurrentImports: 2,
       identities: ['account-a', 'account-a', 'account-a', 'account-a', 'account-b', 'account-b'] });

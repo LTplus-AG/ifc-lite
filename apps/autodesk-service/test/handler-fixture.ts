@@ -4,7 +4,7 @@
 import { createAutodeskHandler } from '../src/handler.js';
 import type { AutodeskServiceConfig } from '../src/config.js';
 export const origin = 'https://viewer.example';
-type HarnessOptions = Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports' | 'maxConcurrentStorageStreams'> & {
+type HarnessOptions = Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports' | 'maxConcurrentStorageStreams' | 'maxArtifactBytes'> & {
   identities?: readonly string[];
   /** Signed-URL download response; defaults to a small IFC body. */
   storageResponse?: () => Response;

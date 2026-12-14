@@ -1,34 +1,37 @@
 # Server operations: admission control and memory
 
-The parse endpoints buffer the whole upload (default cap 500 MB) and spawn
+The parse endpoints buffer the whole upload (configured cap 500 MB) and spawn
 blocking decode/mesh work whose peak working set is a multiple of the file
-size. Admission control bounds how much of that runs at once so concurrent
-large uploads return `503 Retry-After` instead of OOM-killing the (single)
-replica.
+size. Admission control derives an effective per-route upload cap from that
+peak, bounds buffering by that cap, and reserves the predicted working set
+before parsing, so no modeled parse can exceed the active memory budget.
 
 ## Knobs (environment variables)
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` (= cores) | Parse jobs running at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted upload bytes at once; `0` is an explicit opt-out that disables the byte gate |
+| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total predicted working-set bytes admitted at once; `0` is an explicit opt-out that disables the byte gate |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 * WORKER_THREADS` | Requests allowed to wait for a slot before immediate 503 |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits before 503 |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress for this long; `0` disables |
 | `IFC_MEM_SHED_PCT` | `85` | RSS percentage of the budget above which new work is shed |
 | `IFC_METRICS_ENABLED` | off | Expose `GET /api/v1/metrics` (Prometheus text; behind the bearer token when one is set) |
 
-Each admitted parse reserves the full `MAX_FILE_SIZE_MB` against the byte
-budget (multipart rarely declares a length up front), so the budget divided by
-the max file size is the number of large parses that can run concurrently. The
-reservation is held until the decode, hash and parse work has actually ended,
-even if the client disconnects or the request times out first. It is not
-shrunk to the upload's size once the file arrives: a parse's measured peak is
-20-33x its upload (53.7 MiB model: `parquet-stream` 22.5x, `parquet` 33x,
-`parse` 20x), so a smaller charge would admit more work than the box holds.
-Sizing it per route is deferred to L-server (#7676, SERVER-24). The streaming
-route's data-model fill runs under its stream's reservation rather than a
-second one.
+Each upload route uses its measured peak multiplier: `parse`/JSON routes 20x,
+`parquet-stream` 23x (the measured 22.5x rounded up), and Parquet routes 33x.
+Before reading multipart bytes, the server lowers that route's effective cap
+to `min(MAX_FILE_SIZE_MB, IFC_MEM_BUDGET_MB / multiplier)` and reserves two
+copies of that cap while compressed and decoded bytes can coexist. Once
+decoding reveals the actual source size, the guard is resized to
+`actual size * multiplier` before parsing; an impossible growth
+is rejected instead of clamped. The reservation is held until decode, hash and
+parse work has actually ended, even if the client disconnects or the request
+times out first. Uploads above the effective cap receive `413 FILE_TOO_LARGE`;
+files at or below it retain the existing parse behavior. With
+`IFC_MEM_BUDGET_MB=0`, the configured cap is unchanged and only the CPU gate
+applies. The streaming route's data-model fill runs under its stream's
+reservation rather than a second one.
 
 Cache reads are admitted as well (#7676). A route that hands back a stored
 model reserves the entry's stored size against the byte budget, without a
@@ -64,9 +67,10 @@ a parse slot for the whole `REQUEST_TIMEOUT_SECS`.
 
 ## Sizing rule
 
-Budget roughly `file_size x (1x upload buffer + 3-6x decode/mesh working set)`
-for geometry-heavy models; the multiplier is workload-dependent, re-measure on
-your corpus. Concretely for a single-replica box:
+The active upload ceiling is derived from the measured route multipliers above.
+The multiplier remains workload-dependent, so re-measure on your corpus and
+leave additional headroom when models exceed those observed peaks. Concretely
+for a single-replica box:
 
 - `IFC_MEM_BUDGET_MB` defaults to 70% of the tightest readable memory ceiling:
   the cgroup limit inside containers, or physical RAM on a bare VM, so the
@@ -79,8 +83,8 @@ your corpus. Concretely for a single-replica box:
   RAM, so set `IFC_MEM_BUDGET_MB` explicitly (or give the container a memory
   limit) in that case,
 - keep `IFC_MAX_CONCURRENT_PARSES` at the core count,
-- lower `MAX_FILE_SIZE_MB` below 500 unless the box has multiple GB of
-  headroom per concurrent slot,
+- treat `MAX_FILE_SIZE_MB` as an upper bound: the active memory budget may
+  lower it per route, and raising it alone cannot bypass that safety bound,
 - front the deployment with an edge rate limiter when it is internet-facing
   and unauthenticated (see the startup warning).
 

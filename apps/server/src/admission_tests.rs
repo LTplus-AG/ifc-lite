@@ -72,14 +72,26 @@ async fn byte_budget_bounds_total_admitted_bytes() {
 }
 
 #[tokio::test]
-async fn oversized_request_is_clamped_to_run_alone() {
+async fn oversized_request_is_rejected_without_consuming_the_budget() {
     let a = Arc::new(Admission::new(cfg(8, 100, 4)));
-    let g = a.acquire(500 * 1024 * 1024).await.expect("clamped to budget");
-    // While the clamped job holds the whole budget, nothing else fits.
-    let err = a.acquire(1024 * 1024).await.expect_err("budget exhausted");
+    let err = a.acquire(500 * 1024 * 1024).await.expect_err("predicted peak exceeds budget");
     assert!(matches!(err, ApiError::Overloaded { .. }));
-    drop(g);
-    let _g2 = a.acquire(1024 * 1024).await.expect("budget released");
+    assert_eq!(rejected(&a, "overloaded"), 1);
+    let _g = a.acquire(100 * 1024 * 1024).await.expect("an exact-budget job remains valid");
+}
+
+#[test]
+fn upload_limit_accounts_for_peak_working_set() {
+    let bounded = Admission::new(cfg(1, 3300, 0));
+    assert_eq!(bounded.upload_limit_bytes(500, 33), 100 * MIB, "Parquet peak must fit the budget");
+    assert_eq!(bounded.upload_limit_bytes(500, 20), 165 * MIB, "JSON peak must fit the budget");
+    assert_eq!(bounded.upload_limit_bytes(42, 33), 42 * MIB, "a safe configured cap stays unchanged");
+
+    let small = Admission::new(cfg(1, 10, 0));
+    assert_eq!(small.upload_limit_bytes(4, 20), MIB / 2, "safe sub-MiB uploads remain usable");
+
+    let opted_out = Admission::new(cfg(1, 0, 0));
+    assert_eq!(opted_out.upload_limit_bytes(500, 33), 500 * MIB, "zero preserves the documented opt-out");
 }
 
 #[tokio::test]

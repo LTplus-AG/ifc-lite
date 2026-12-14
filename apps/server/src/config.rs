@@ -37,9 +37,9 @@ pub struct Config {
     /// Parse jobs allowed to run at once (`IFC_MAX_CONCURRENT_PARSES`,
     /// default = `worker_threads`). The admission CPU gate.
     pub max_concurrent_parses: usize,
-    /// Total upload bytes (in MB) allowed to be admitted at once
-    /// (`IFC_MEM_BUDGET_MB`). Default: auto-detected from the cgroup memory
-    /// limit (70% of it) when readable, else 0 = memory gate disabled.
+    /// Total predicted working-set bytes (in MB) allowed to be admitted at
+    /// once (`IFC_MEM_BUDGET_MB`). Default: auto-detected from the cgroup
+    /// memory limit (70% of it) when readable, else 0 = memory gate disabled.
     pub mem_budget_mb: usize,
     /// Requests allowed to wait for an admission permit before immediate
     /// rejection (`IFC_ADMISSION_QUEUE_DEPTH`, default = 2 * worker_threads).

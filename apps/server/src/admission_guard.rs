@@ -12,11 +12,9 @@ use crate::error::ApiError;
 impl AdmissionGuard {
     /// Give back every reserved byte above `bytes`.
     ///
-    /// Never grows the reservation, and never drops below one permit. Not
-    /// used by the upload routes: a parse's measured peak is 20-33x its
-    /// upload, so no fixed multiplier makes a smaller charge safe (#7676,
-    /// SERVER-24, deferred to L-server). It is for a caller whose real size is
-    /// known up front, such as a cache read.
+    /// Never grows the reservation, and never drops below one permit. Upload
+    /// routes use this after the body reveals its actual size; cache reads use
+    /// it when their resident size becomes known.
     pub fn shrink_to(&mut self, bytes: u64) {
         if let Some(mem) = self.mem.as_mut() {
             let keep = bytes.div_ceil(BYTES_PER_PERMIT).max(1) as usize;
@@ -45,7 +43,7 @@ impl AdmissionGuard {
     /// `503` on timeout, with everything already held kept meanwhile.
     pub async fn grow_to(&mut self, bytes: u64) -> Result<u64, ApiError> {
         let before = self.reserved();
-        let want = self.admission.permits_for(bytes) as usize;
+        let want = self.admission.permits_for(bytes)? as usize;
         let held = self.mem.as_ref().map_or(usize::MAX, |mem| mem.num_permits());
         if held < want {
             let extra = self.admission.acquire_more((want - held) as u32).await?;

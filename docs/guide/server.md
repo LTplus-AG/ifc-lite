@@ -928,7 +928,7 @@ plus network transfer, so repeat loads are much faster than the first load.
 |----------|---------|-------------|
 | `PORT` | 8080 | Server port |
 | `RUST_LOG` | info (+ debug for server/http spans) | Log filter (error, warn, info, debug, trace) |
-| `MAX_FILE_SIZE_MB` | 500 | Maximum upload size in MB |
+| `MAX_FILE_SIZE_MB` | 500 | Configured upload ceiling in MB; the active memory budget can lower it per parse route |
 | `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Parallel processing threads |
 | `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory path |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout in seconds |
@@ -939,11 +939,20 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `CORS_ORIGINS` | localhost dev origins | Allowed CORS origins (comma-separated, `*` for all) |
 | `IFC_SERVER_API_TOKEN` | unset | Optional bearer token for parse/cache routes (falls back to `API_TOKEN`) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs admitted at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Upload bytes admitted at once; `0` disables the memory gate |
+| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Predicted parse working-set bytes admitted at once; `0` disables the memory gate |
 | `IFC_ADMISSION_QUEUE_DEPTH` | 2 x `WORKER_THREADS` | Requests allowed to queue for an admission permit |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | 5 | Longest a queued request waits for a permit |
 | `IFC_MEM_SHED_PCT` | 85 | RSS percentage of the budget above which new parses are shed |
 | `IFC_METRICS_ENABLED` | false | Expose `GET /api/v1/metrics` |
+
+With memory admission enabled, the effective upload ceiling is the smaller of
+`MAX_FILE_SIZE_MB` and the budget divided by the route's measured peak: 20x
+for JSON routes, 23x for streamed Parquet, and 33x for Parquet routes. The
+server reserves the bounded upload/decode buffers while reading, then resizes
+the reservation to the decoded file's predicted peak before parsing. Any
+over-budget resize is rejected instead of clamped. A file above the effective
+ceiling receives `FILE_TOO_LARGE`; setting `IFC_MEM_BUDGET_MB=0` preserves the
+configured upload ceiling but disables this memory protection.
 
 ### Docker Compose
 
@@ -1237,7 +1246,7 @@ Before #5750 those used a `text/plain` body or no body at all.
 | `NOT_FOUND` | 404 | Nothing cached for this key, or no such route |
 | `METHOD_NOT_ALLOWED` | 405 | Route exists, method does not (`Allow` lists the valid ones) |
 | `REQUEST_TIMEOUT` | 408 | The request ran past `REQUEST_TIMEOUT_SECS`, or its upload went 30 s without a byte or fell below 8 KiB/s on average after its first 15 s |
-| `FILE_TOO_LARGE` | 413 | Upload above `MAX_FILE_SIZE_MB` |
+| `FILE_TOO_LARGE` | 413 | Upload above the configured or memory-derived route ceiling |
 | `OVERLOADED` | 503 | Admission queue full or memory breaker shedding; retry after `Retry-After` seconds |
 | `PROCESSING_ERROR`, `PARQUET_ERROR`, `CACHE_ERROR`, `TASK_ERROR`, `INTERNAL_ERROR` | 500 | Server-side failure |
 
@@ -1259,7 +1268,7 @@ try {
 } catch (error) {
   if (error instanceof IfcServerError) {
     if (error.code === 'FILE_TOO_LARGE') {
-      console.error('File too large - increase MAX_FILE_SIZE_MB');
+      console.error('File too large - check MAX_FILE_SIZE_MB and IFC_MEM_BUDGET_MB');
     } else if (error.code === 'REQUEST_TIMEOUT') {
       console.error('Timeout - try streaming for large files');
     } else if (error.code === 'OVERLOADED') {

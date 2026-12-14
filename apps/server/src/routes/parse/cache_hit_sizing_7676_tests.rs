@@ -52,7 +52,7 @@ async fn pad(state: &AppState, key: &str, extra: u64, fill: u8) {
 }
 
 /// A warm cache whose entries are big next to a tiny upload, and an admission
-/// whose budget is `10 MiB` with `MAX_FILE_SIZE_MB` at 4, so the upload's
+/// whose budget is `15 MiB` with `MAX_FILE_SIZE_MB` at 4, so the upload's
 /// own charge (one permit) says nothing about what a hit holds.
 async fn big_entries(label: &str) -> (AppState, String) {
     let mut state = test_state(label).await;
@@ -67,7 +67,7 @@ async fn big_entries(label: &str) -> (AppState, String) {
     state.config = Arc::new(Config { max_file_size_mb: 4, ..(*state.config).clone() });
     state.admission = Arc::new(Admission::new(AdmissionCfg {
         max_concurrent_parses: 4,
-        mem_budget_bytes: 10 * MIB,
+        mem_budget_bytes: 15 * MIB,
         queue_depth: 0,
         queue_timeout: Duration::from_millis(50),
         shed_pct: 0,

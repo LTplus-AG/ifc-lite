@@ -10,8 +10,8 @@
 //! and spawn blocking decode/mesh work whose working set is a multiple of the
 //! file size; nothing bounds N, so the container is OOM-killed (a full outage
 //! on the single-replica deployment). The byte-weighted semaphore is the
-//! load-bearing bound: total admitted upload bytes can never exceed the
-//! configured budget. The CPU semaphore keeps the blocking pool from
+//! load-bearing bound: total admitted predicted working sets can never exceed
+//! the configured budget. The CPU semaphore keeps the blocking pool from
 //! thrashing, and the RSS breaker sheds load before the kernel does.
 //!
 //! Explicit semaphores were chosen over `tower::limit::GlobalConcurrencyLimit`:
@@ -30,8 +30,8 @@ use crate::error::ApiError;
 pub struct AdmissionCfg {
     /// Parse jobs allowed to run at once (CPU gate).
     pub max_concurrent_parses: usize,
-    /// Total upload bytes allowed to be admitted at once. `0` disables the
-    /// memory gate (the CPU gate still applies).
+    /// Total predicted working-set bytes allowed to be admitted at once. `0`
+    /// disables the memory gate (the CPU gate still applies).
     pub mem_budget_bytes: u64,
     /// Requests allowed to WAIT for a permit before immediate rejection.
     pub queue_depth: usize,
@@ -43,7 +43,7 @@ pub struct AdmissionCfg {
     pub shed_pct: u8,
 }
 
-/// One memory-budget permit spans this many upload bytes, so the semaphore's
+/// One memory-budget permit spans this many resident bytes, so the semaphore's
 /// permit count stays far below `Semaphore::MAX_PERMITS` even for multi-GB
 /// budgets.
 const BYTES_PER_PERMIT: u64 = 1024 * 1024;
@@ -133,20 +133,30 @@ impl Admission {
         }
     }
 
+    /// Configured upload ceiling reduced to what one measured parse peak can
+    /// fit. With the memory gate disabled, preserve the configured ceiling.
+    pub(crate) fn upload_limit_bytes(&self, configured_mb: usize, peak_multiplier: usize) -> u64 {
+        let configured = (configured_mb as u64).saturating_mul(BYTES_PER_PERMIT);
+        if self.mem.is_none() {
+            return configured;
+        }
+        configured.min(self.cfg.mem_budget_bytes / peak_multiplier.max(1) as u64)
+    }
+
     /// Admit one parse job that will buffer up to `reserve_bytes` of upload.
     ///
-    /// Multipart rarely declares a length up front, so upload routes reserve
-    /// the configured max file size, a conservative reservation that
-    /// guarantees the byte bound holds. A caller that learns the real size
-    /// afterwards can give the excess back ([`AdmissionGuard::shrink_to`]);
-    /// the upload routes do not (see there). Cache reads reserve the stored
-    /// entry's size, which the index knows up front.
+    /// Callers reserve conservative memory before buffering or compute. A
+    /// caller that learns the real size can give excess back with
+    /// [`AdmissionGuard::shrink_to`]; cache reads use their known stored size.
     pub async fn acquire(
         self: &Arc<Self>,
         reserve_bytes: u64,
     ) -> Result<AdmissionGuard, ApiError> {
         // 1. RSS circuit breaker: shed before the kernel OOM-killer does.
         self.check_shed()?;
+        // Reject an impossible reservation before taking a CPU slot. Clamping
+        // it would admit a job whose predicted peak exceeds the whole budget.
+        let memory_permits = self.permits_for(reserve_bytes)?;
 
         // 2. CPU slot: non-blocking first - a free slot admits regardless of
         // queue configuration. Only WAITERS are subject to the bounded queue:
@@ -168,9 +178,7 @@ impl Admission {
             }
         };
 
-        // 4. Byte-weighted memory permits (bounded wait). A request larger
-        // than the whole budget is clamped to it, so the largest allowed
-        // upload can always run - alone.
+        // 3. Byte-weighted memory permits (bounded wait).
         //
         // Ordering is deliberate: CPU first, THEN memory. Memory-first would
         // let up to queue_depth waiters pin budget BYTES while queueing for a
@@ -180,7 +188,7 @@ impl Admission {
         let mem = if let Some(mem) = &self.mem {
             match tokio::time::timeout(
                 self.cfg.queue_timeout,
-                Arc::clone(mem).acquire_many_owned(self.permits_for(reserve_bytes)),
+                Arc::clone(mem).acquire_many_owned(memory_permits),
             )
             .await
             {
@@ -211,7 +219,7 @@ impl Admission {
         let Some(mem) = &self.mem else {
             return Ok(ResidentBytes { _mem: None });
         };
-        let want = self.permits_for(bytes);
+        let want = self.permits_for(bytes)?;
         if let Ok(permit) = Arc::clone(mem).try_acquire_many_owned(want) {
             return Ok(ResidentBytes { _mem: Some(permit) });
         }
@@ -277,11 +285,18 @@ impl Admission {
         }
     }
 
-    /// Memory permits for `bytes`, clamped to the whole budget so the
-    /// largest allowed request can always run, alone.
-    fn permits_for(&self, bytes: u64) -> u32 {
+    /// Memory permits for `bytes`. An over-budget working set is impossible to
+    /// reserve and must be rejected rather than silently undercharged.
+    fn permits_for(&self, bytes: u64) -> Result<u32, ApiError> {
+        if self.mem.is_none() {
+            return Ok(1);
+        }
         let budget_permits = (self.cfg.mem_budget_bytes / BYTES_PER_PERMIT).max(1);
-        bytes.div_ceil(BYTES_PER_PERMIT).max(1).min(budget_permits) as u32
+        let want = bytes.div_ceil(BYTES_PER_PERMIT).max(1);
+        if want > budget_permits {
+            return Err(self.overloaded());
+        }
+        Ok(want as u32)
     }
 
     /// Current sampled resident set size in bytes (0 = unknown/not sampled).

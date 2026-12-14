@@ -14,7 +14,8 @@ use super::parquet_optimized_replay::{
     replay_optimized_by_client_hash, try_cached_optimized_parquet, OptimizedParquetMetadataHeader,
 };
 use super::{
-    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
+    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime,
+    ParseMemoryProfile, ParseQuery,
 };
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
@@ -82,7 +83,8 @@ pub async fn parse_parquet_optimized(
     // buffered; see `admit_upload`. Held for the
     // request's whole lifetime so a disconnected-but-still-running job keeps
     // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (admission_guard, data) =
+        admit_upload(&state, &mut multipart, ParseMemoryProfile::Parquet).await?;
 
     // Generate cache key (include opening filter so different modes get different cache entries)
     let (cache_key, mut admission_guard) =

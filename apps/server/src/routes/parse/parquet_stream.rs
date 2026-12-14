@@ -8,7 +8,9 @@ mod live;
 
 use super::cache_keys::data_model_cache_key;
 use super::cache_read::Replay;
-use super::{admit_upload, begin_symbolic_fill, request_cache_key_off_runtime, ParseQuery};
+use super::{
+    admit_upload, begin_symbolic_fill, request_cache_key_off_runtime, ParseMemoryProfile, ParseQuery,
+};
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
 use crate::services::{process_streaming, DataModelEntities, DataModelOptions};
@@ -85,7 +87,8 @@ pub async fn parse_parquet_stream(
     // buffered; see `admit_upload`. Held for the
     // request's whole lifetime so a disconnected-but-still-running job keeps
     // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (admission_guard, data) =
+        admit_upload(&state, &mut multipart, ParseMemoryProfile::ParquetStream).await?;
 
     // Generate cache key before processing (include opening filter + quality).
     // From the RECEIVED BYTES, always: a `sha256` parameter that arrived

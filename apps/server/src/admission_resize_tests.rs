@@ -48,11 +48,12 @@ async fn grow_to_waits_for_bytes_a_bounded_time_and_keeps_what_it_holds() {
 }
 
 #[tokio::test]
-async fn grow_to_is_clamped_to_the_budget_and_inert_without_a_byte_gate() {
+async fn grow_to_rejects_over_budget_and_is_inert_without_a_byte_gate() {
     let a = Arc::new(Admission::new(cfg(4)));
     let mut guard = a.acquire(MIB).await.expect("admit");
-    guard.grow_to(100 * MIB).await.expect("a request larger than the budget runs alone");
-    assert_eq!(guard.reserved(), 4 * MIB);
+    let refused = guard.grow_to(100 * MIB).await;
+    assert!(matches!(refused, Err(ApiError::Overloaded { .. })));
+    assert_eq!(guard.reserved(), MIB, "a refused resize keeps its original charge");
 
     let ungated = Arc::new(Admission::new(cfg(0)));
     let mut guard = ungated.acquire(MIB).await.expect("admit");

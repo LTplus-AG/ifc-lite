@@ -48,7 +48,7 @@ npx @ifc-lite/server-bin
 |----------|---------|-------------|
 | `PORT` | `8080` | Server port |
 | `RUST_LOG` | `info,tower_http=debug,ifc_lite_server=debug` | Log filter — e.g. `error` / `warn` / `info` / `debug` |
-| `MAX_FILE_SIZE_MB` | `500` | Max upload size |
+| `MAX_FILE_SIZE_MB` | `500` | Configured upload ceiling; the active memory budget can lower it per parse route |
 | `WORKER_THREADS` | CPU cores | Parallel parse threads |
 | `CACHE_DIR` | `/app/cache` in Docker (when `/.dockerenv` exists), else `.cache` under the current working directory | Where to persist parsed-file cache |
 | `REQUEST_TIMEOUT_SECS` | `300` | Per-request timeout |
@@ -59,11 +59,18 @@ npx @ifc-lite/server-bin
 | `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) | unset | Bearer token required on the parse and cache routes; unset leaves them open and logs a warning. Health stays open |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress this long (`0` disables) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs allowed to run at once |
-| `IFC_MEM_BUDGET_MB` | 70% of the tighter of the cgroup memory limit and physical RAM; `0` (off) only when neither is readable | Total upload MB admitted at once; an explicit `0` turns memory admission off |
+| `IFC_MEM_BUDGET_MB` | 70% of the tighter of the cgroup memory limit and physical RAM; `0` (off) only when neither is readable | Predicted parse working-set MB admitted at once; an explicit `0` turns memory admission off |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 × WORKER_THREADS` | Requests that may wait for an admission slot before rejection |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits for a slot |
 | `IFC_MEM_SHED_PCT` | `85` | Shed new parse jobs above this RSS share of the memory budget |
 | `IFC_METRICS_ENABLED` | `false` | Expose `GET /api/v1/metrics` (behind the bearer token when one is set) |
+
+When memory admission is active, the server derives a safe per-route upload
+ceiling from measured parse peaks (20x JSON, 23x streamed Parquet, 33x
+Parquet), bounds upload/decode buffering by that ceiling, and reserves the
+decoded file's predicted peak before parsing. It returns `FILE_TOO_LARGE`
+above the effective ceiling, and raising `MAX_FILE_SIZE_MB` alone cannot
+exceed the active memory budget.
 
 ## Programmatic usage
 

@@ -25,7 +25,7 @@ pub use json::{parse_full, parse_metadata, parse_stream};
 pub use parquet::parse_parquet;
 pub use parquet_optimized::parse_parquet_optimized;
 pub use parquet_stream::parse_parquet_stream;
-use upload::{admit_upload, request_cache_key_off_runtime};
+use upload::{admit_upload, request_cache_key_off_runtime, ParseMemoryProfile};
 
 use crate::error::ApiError;
 use crate::services::cache::DiskCache;

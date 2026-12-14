@@ -18,26 +18,64 @@ use std::io::Read;
 use std::time::Duration;
 use tokio::time::Instant;
 
+/// Compressed input and its decoded IFC can coexist during upload decoding.
+const UPLOAD_DECODE_COPIES: u64 = 2;
+
+/// Measured peak working-set profiles. The Parquet stream's measured 22.5x is
+/// rounded up so every reservation covers the observed peak.
+pub(crate) enum ParseMemoryProfile {
+    Json,
+    ParquetStream,
+    Parquet,
+}
+
+impl ParseMemoryProfile {
+    const fn peak_multiplier(self) -> usize {
+        match self {
+            Self::Json => 20,
+            Self::ParquetStream => 23,
+            Self::Parquet => 33,
+        }
+    }
+}
+
 /// Admit an upload, read it and refuse it unless it is IFC-SPF: the one
 /// sequence every upload route runs (#7676).
 ///
 /// Admission comes BEFORE the body is buffered: N concurrent large uploads
 /// each buffering the whole file is the outage it exists to prevent. Multipart
-/// rarely declares a length, so the reservation is `MAX_FILE_SIZE_MB`, and it
-/// is held for the request's whole lifetime. (Shrinking it to the upload's
-/// size was tried and withdrawn: measured parse peaks are 20-33x the upload,
-/// far above any multiplier that would make a smaller charge safe. That half
-/// of SERVER-24 is deferred to L-server.)
+/// rarely declares a length, so the route derives an effective ceiling from
+/// `memory budget / peak multiplier` and reserves that bounded upload buffer.
+/// Once the decoded size is known, the guard is resized to that size times the
+/// measured multiplier before parsing starts.
 ///
 /// The guard rides the blocking decode (see [`extract_file_holding`]), so a
 /// cancelled handler cannot free the slot while the inflate still runs.
 pub(crate) async fn admit_upload(
     state: &AppState,
     multipart: &mut Multipart,
+    profile: ParseMemoryProfile,
 ) -> Result<(AdmissionGuard, bytes::Bytes), ApiError> {
-    let max_file_size_mb = state.config.max_file_size_mb;
-    let admission = state.admission.acquire(max_file_size_mb as u64 * 1024 * 1024).await?;
-    let (file, admission) = extract_file_holding(multipart, max_file_size_mb, admission).await?;
+    let multiplier = profile.peak_multiplier();
+    let max_file_size_bytes = state
+        .admission
+        .upload_limit_bytes(state.config.max_file_size_mb, multiplier);
+    let max_file_size_mb = (max_file_size_bytes / (1024 * 1024)) as usize;
+    let max_bytes = usize::try_from(max_file_size_bytes).unwrap_or(usize::MAX);
+    let admission = state
+        .admission
+        .acquire(max_file_size_bytes.saturating_mul(UPLOAD_DECODE_COPIES))
+        .await?;
+    let (file, mut admission) = extract_file_holding(
+        multipart,
+        max_bytes,
+        max_file_size_mb,
+        admission,
+    )
+    .await?;
+    let predicted_peak = (file.len() as u64).saturating_mul(multiplier as u64);
+    admission.grow_to(predicted_peak).await?;
+    admission.shrink_to(predicted_peak);
     refuse_non_step(&file)?;
     Ok((admission, file))
 }
@@ -119,19 +157,20 @@ pub(crate) async fn extract_file(
     multipart: &mut Multipart,
     max_file_size_mb: usize,
 ) -> Result<bytes::Bytes, ApiError> {
-    Ok(extract_file_holding(multipart, max_file_size_mb, ()).await?.0)
+    let max_bytes = max_file_size_mb.saturating_mul(1024 * 1024);
+    Ok(extract_file_holding(multipart, max_bytes, max_file_size_mb, ()).await?.0)
 }
 
 /// Extract file data from multipart request.
 /// Automatically decompresses gzip-compressed files and unwraps `.ifcZIP`
 /// containers, refusing inputs whose decompressed size would exceed
-/// `max_file_size_mb`.
+/// `max_bytes`.
 ///
 /// Reads the `file` field one chunk at a time (rather than buffering the
 /// whole field via `Field::bytes()`) so an oversized upload is caught and
 /// rejected — with a clean `FileTooLarge` -> 413, logged in
 /// `ApiError::into_response` — as soon as the running total crosses
-/// `max_file_size_mb`, instead of only after the entire body has been
+/// `max_bytes`, instead of only after the entire body has been
 /// received. This also means the raw framework body limit
 /// (`DefaultBodyLimit`, set well above this ceiling in `main.rs`) is a
 /// defense-in-depth backstop, not the thing actually enforcing the limit.
@@ -148,10 +187,10 @@ pub(crate) async fn extract_file(
 /// it actually exits, so a replacement is never admitted on top of it (#7676).
 pub(crate) async fn extract_file_holding<H: Send + 'static>(
     multipart: &mut Multipart,
+    max_bytes: usize,
     max_file_size_mb: usize,
     held: H,
 ) -> Result<(bytes::Bytes, H), ApiError> {
-    let max_bytes = max_file_size_mb.saturating_mul(1024 * 1024);
     let started = Instant::now();
 
     while let Some(mut field) = next_piece(started, 0, multipart.next_field()).await? {

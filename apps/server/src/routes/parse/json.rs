@@ -8,7 +8,8 @@ use super::cache_keys::json_response_cache_key;
 use super::cache_read::resident_body;
 use crate::routes::cache::DECODE_COPIES;
 use super::{
-    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
+    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime,
+    ParseMemoryProfile, ParseQuery,
 };
 use crate::admission::ResidentBytes;
 use crate::error::ApiError;
@@ -45,7 +46,8 @@ pub async fn parse_full(
     // buffered; see `admit_upload`. Held for the
     // request's whole lifetime so a disconnected-but-still-running job keeps
     // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (admission_guard, data) =
+        admit_upload(&state, &mut multipart, ParseMemoryProfile::Json).await?;
 
     // Generate cache key (include opening filter so different modes get different cache entries)
     let tessellation_quality = query.resolved_tessellation_quality()?;
@@ -207,7 +209,8 @@ pub async fn parse_stream(
     // buffered; see `admit_upload`. Held for the
     // request's whole lifetime so a disconnected-but-still-running job keeps
     // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (admission_guard, data) =
+        admit_upload(&state, &mut multipart, ParseMemoryProfile::Json).await?;
 
     let content = data;
     let initial_batch_size = state.config.initial_batch_size;
@@ -257,7 +260,8 @@ pub async fn parse_metadata(
     // buffered; see `admit_upload`. Held for the
     // request's whole lifetime so a disconnected-but-still-running job keeps
     // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (admission_guard, data) =
+        admit_upload(&state, &mut multipart, ParseMemoryProfile::Json).await?;
 
     let file_size = data.len();
     let content = data;

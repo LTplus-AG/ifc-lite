@@ -563,7 +563,7 @@ try {
   if (error instanceof IfcServerError && error.code === 'REQUEST_TIMEOUT') {
     console.error('Server timeout - try streaming for large files');
   } else if (error instanceof IfcServerError && error.code === 'FILE_TOO_LARGE') {
-    console.error('File too large - increase MAX_FILE_SIZE_MB on server');
+    console.error('File too large - check MAX_FILE_SIZE_MB and IFC_MEM_BUDGET_MB');
   } else {
     throw error;
   }

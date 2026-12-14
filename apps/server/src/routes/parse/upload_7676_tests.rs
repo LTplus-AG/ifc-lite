@@ -22,6 +22,13 @@ use std::time::Duration;
 
 const BOUNDARY: &str = "upload7676boundary";
 
+#[test]
+fn route_memory_profiles_cover_measured_parse_peaks() {
+    assert_eq!(ParseMemoryProfile::Json.peak_multiplier(), 20);
+    assert_eq!(ParseMemoryProfile::ParquetStream.peak_multiplier(), 23);
+    assert_eq!(ParseMemoryProfile::Parquet.peak_multiplier(), 33);
+}
+
 fn preamble() -> bytes::Bytes {
     bytes::Bytes::from(format!(
         "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"model.ifc\"\r\nContent-Type: application/octet-stream\r\n\r\n"

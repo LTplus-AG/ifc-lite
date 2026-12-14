@@ -203,7 +203,7 @@ npx @ifc-lite/server-bin
 |----------|---------|-------------|
 | `PORT` | 8080 | Server port |
 | `RUST_LOG` | info | Log level (error, warn, info, debug) |
-| `MAX_FILE_SIZE_MB` | 500 | Maximum upload size |
+| `MAX_FILE_SIZE_MB` | 500 | Configured upload ceiling; the active memory budget may lower it per route |
 | `WORKER_THREADS` | CPU cores (4 in the Docker image) | Parallel processing threads |
 | `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout |

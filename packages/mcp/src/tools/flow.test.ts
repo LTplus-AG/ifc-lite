@@ -309,6 +309,29 @@ describe('run_flow — table.joinByKey over MCP (#5167)', () => {
 
 
 describe('run_flow — secrets (#5167 phase 3.5)', () => {
+  it('runs the canonical Player inputs it authorized, whatever key order the caller sent', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    // An unused external request makes the run depend on a digest-bound grant.
+    const doc = {
+      flowVersion: 1, id: 'order', name: 'order', capabilities: ['network.fetch:api.example.com'],
+      inputs: [{ nodeId: 'list', param: 'items', label: 'Items', kind: 'scalar' }],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [],
+    };
+    authorizeFlow(ctx, doc, { 'list.items': [{ a: 1, b: 2 }] });
+    const keys = async (items: unknown[]) => {
+      const summary = structured(await runFlow.handler({ flow: doc, model_id: 'sample', inputs: { 'list.items': items } }, ctx)) as
+        { ok: boolean; outputs: Array<{ key: string; data: unknown }> };
+      expect(summary.ok).toBe(true);
+      const data = summary.outputs.find((output) => output.key === 'list.items')?.data as Array<Record<string, unknown>>;
+      return Object.keys(data[0]);
+    };
+    expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
+    // Same digest, so the same grant: the run must also be the same.
+    expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
+  });
+
   it('describe_flow reports a secret available only when the host granted it for this exact graph', async () => {
     if (!describeFlow) throw new Error('describe_flow not registered');
     const ctx = await contextWithModel();

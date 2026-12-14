@@ -5,11 +5,20 @@
 /** Host-controlled authorization for Flow capabilities that cross process boundaries. */
 
 import { graphDigest } from '@ifc-lite/flow/checkpoint';
-import type { FlowDocument, NodeRegistry } from '@ifc-lite/flow';
+import { canonicalJson, type FlowDocument, type NodeRegistry } from '@ifc-lite/flow';
 import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import { isExternalCapability, missingExternalGrants, type FlowHost } from '@ifc-lite/flow-nodes';
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
+
+/**
+ * The key-sorted form of a document or Player inputs. `graphDigest` hashes
+ * this form, so running it too keeps one grant from covering two runs that
+ * differ only in key order (a record's key order can reach the output).
+ */
+export function canonicalFlowValue<T>(value: T): T {
+  return JSON.parse(canonicalJson(value)) as T;
+}
 
 /** The host's grants for the exact document and Player inputs, without checking what the graph requests. */
 export function configuredFlowGrants(

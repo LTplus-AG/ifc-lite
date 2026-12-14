@@ -88,7 +88,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import type { ToolContext } from '../context.js';
 import { EDIT_NETWORK, FLOW_RUN, READ_ONLY } from './annotations.js';
-import { authorizedExternalCapabilities, configuredFlowGrants } from './flow-authorization.js';
+import { authorizedExternalCapabilities, canonicalFlowValue, configuredFlowGrants } from './flow-authorization.js';
 
 const flowInputSchema = {
   flow: { description: 'Inline flow document (the parsed *.flow.json object). Provide this or flow_path.' },
@@ -239,7 +239,8 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       });
     }
     const registry = createStandardRegistry().registerAll(aiNodes);
-    const doc = parsed.doc;
+    // Run exactly what the grant digest names (see `canonicalFlowValue`).
+    const doc = canonicalFlowValue(parsed.doc);
     const wiring = validateFlowWiring(doc, registry);
     if (wiring.length > 0) {
       throw new ToolExecutionError({
@@ -257,7 +258,7 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       })) throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'propose_flow accepts only native read/AI nodes with model.read and network.ai; use authorized run_flow for effects' });
     }
 
-    const rawInputs = (input.inputs as Record<string, unknown> | undefined) ?? {};
+    const rawInputs = canonicalFlowValue((input.inputs as Record<string, unknown> | undefined) ?? {});
     // The CLI bug this guards against: an `--input` key naming no declared
     // parameter (e.g. missing the node id) used to be dropped silently, so
     // the graph ran on its defaults and reported success anyway (#5167).

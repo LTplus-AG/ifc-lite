@@ -65,6 +65,8 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
   // A finished run that never created its gate job (startup failure, cancel) is settled, not pending.
   assert.equal(mainGateVerdict(SHA, [ciRun(1, 'startup_failure')], gateJobs({})), 'startup_failure');
   assert.equal(mainGateVerdict(SHA, [ciRun(1, 'cancelled')], gateJobs({})), 'cancelled');
+  // A green run with no gate job: the gate was renamed or removed, never green.
+  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success')], gateJobs({})), 'no-gate');
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -205,16 +207,17 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   const logged = await logsOf(async () => {
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'failure' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'failure' }] }) });
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'skipped' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'skipped' }] }) });
+    await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'no-gate' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'no-gate' }] }) });
     // Still in CI, or the gate's check run not created yet: routine, no warning.
     await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: OTHER, skipped: [busy(SHA)] }) });
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'absent' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'absent' }] }) });
   });
   const warning = (verdict) => `::warning title=Nightly waits for a green main::main's tip ${SHA.slice(0, 9)} has '${CI_GATE}' ${verdict}; no nightly until main is green again`;
-  assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [warning('failure'), warning('skipped')]);
+  assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [warning('failure'), warning('skipped'), warning('no-gate')]);
   const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\n${'sha=\n'.repeat(8)}`);
+  assert.equal(w.output(), `sha=${SHA}\n${'sha=\n'.repeat(9)}`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {

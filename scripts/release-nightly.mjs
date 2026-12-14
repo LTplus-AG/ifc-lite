@@ -72,8 +72,9 @@ export const CI_WORKFLOW = 'test.yml';
  * push; only the publish needs the tip's verdict, the walk below it only
  * proves that something is green). The run's own status while a run or a
  * re-run of it is still going, so a re-run of a green run is not green. A
- * finished run with no gate job (a startup failure, a cancel) gives its own
- * conclusion.
+ * finished run with no gate job gives its own conclusion (a startup failure,
+ * a cancel), or `no-gate` when that conclusion is green: the gate was
+ * renamed or removed, which must warn rather than read as pending.
  * The API query already filters on event, branch and commit; the filter here
  * repeats it on purpose, so the rule does not rest on a query string.
  * @param {string} sha
@@ -89,7 +90,7 @@ export function mainGateVerdict(sha, runs, gateJobOf) {
   if (last.status !== 'completed') return last.status;
   const job = gateJobOf(last);
   if (job) return job.conclusion || job.status;
-  return last.conclusion === 'success' ? 'absent' : last.conclusion || 'absent';
+  return last.conclusion && last.conclusion !== 'success' ? last.conclusion : 'no-gate';
 }
 
 /**
@@ -115,9 +116,9 @@ export function pickGreenCommit({ tip, parentOf, verdictOf, max = MAX_WALK }) {
 
 /**
  * Gate conclusions that hold the nightly until main changes. Not `absent`:
- * main's push run, or its gate job, may simply not exist yet.
+ * main's push run for the commit may simply not exist yet.
  */
-const SETTLED_NOT_GREEN = [...RED_CONCLUSIONS, 'skipped', 'neutral', 'stale'];
+const SETTLED_NOT_GREEN = [...RED_CONCLUSIONS, 'skipped', 'neutral', 'stale', 'no-gate'];
 
 /** The snapshot suffix Changesets writes for `sha` (`{commit-short}` is the first 7 characters). */
 export const commitSuffix = (sha) => `.g${sha.slice(0, 7)}`;

@@ -147,6 +147,9 @@ if (args.includes('--expect-lazy')) {
     '/packages/drawing-2d/src/level-markers.ts',
     '/packages/drawing-2d/src/grid-symbols.ts',
     '/packages/drawing-2d/src/drawing-pen.ts',
+    // Overlay write runtime and rename/replay helpers load on first authoring or edit use.
+    '/packages/mutations/src/mutable-property-view.ts',
+    '/packages/mutations/src/store-editor.ts',
   ]) {
     if (![...chunks].some(chunk => chunk.modules.some(module => module.id.endsWith(suffix)))) {
       throw new Error(`Expected lazy feature missing from output: ${suffix}`);

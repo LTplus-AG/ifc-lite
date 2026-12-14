@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveReferencers } from '@ifc-lite/export';
 import { AnchorEntityReader } from './resolve-anchor.js';
@@ -26,14 +26,13 @@ export function orderedWallJoinCandidates(
   store: IfcDataStore, view: MutablePropertyView | null | undefined,
   walls: ReadonlySet<number> | undefined, reader: AnchorEntityReader, type = TYPE,
 ): Iterable<number> {
-  if (!walls) return reader.ids(type);
-  if (view && (typeof view.getNewEntityCreationOrder !== 'function'
+  if (!walls || !view
+    || typeof view.getNewEntityCreationOrder !== 'function'
     || typeof view.getNewEntitiesReferencing !== 'function'
-    || typeof view.getAttributeOverrideReferenceCandidates !== 'function')) return reader.ids(type);
-  const overlay = view ?? new MutablePropertyView(null, 'wall-join-read');
-  const referencing = effectiveReferencers(store, overlay);
+    || typeof view.getAttributeOverrideReferenceCandidates !== 'function') return reader.ids(type);
+  const referencing = effectiveReferencers(store, view);
   const candidates = [...new Set([...walls].flatMap(id => referencing(id)))];
-  return orderEntityCandidates(store, overlay, reader, type, candidates) ?? reader.ids(type);
+  return orderEntityCandidates(store, view, reader, type, candidates) ?? reader.ids(type);
 }
 
 /** Preserve effective class order when a caller already has a bounded ID set.

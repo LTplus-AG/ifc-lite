@@ -14,9 +14,9 @@ export {
   type QuantityBaseRevision,
   type AttributeExtractor,
 } from './mutable-property-view.js';
+export { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 export {
   StoreEditor,
-  OVERLAY_BYTE_OFFSET,
   setEntityTypeNormalizer,
   type EntityTypeNormalizer,
 } from './store-editor.js';

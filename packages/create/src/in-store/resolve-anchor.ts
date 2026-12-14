@@ -13,7 +13,8 @@
  */
 
 import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVersion, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore, type SchemaEntityNameSnapshot } from '@ifc-lite/parser';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
+import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
 import { projectMeasureScales } from './project-measure-scales.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
@@ -84,19 +85,27 @@ export function resolveBodyContextId(store: IfcDataStore, view?: MutableProperty
   return reader.contextId('body', reader.rootContextId());
 }
 
+export interface AnchorOverlayView extends EffectiveEntityOverlay {
+  readNewEntity?(expressId: number): { expressId: number; type: string; attributes: IfcAttributeValue[] } | null;
+  getNewEntity(expressId: number): { expressId: number; type: string; attributes: IfcAttributeValue[] } | null;
+  getEntityTypeMutation(expressId: number): { readonly newType: string } | null | undefined;
+  getAttributeMutationsForEntity(entityId: number): Array<{ name: string; value: string }>;
+  getPositionalMutationsForEntity(expressId: number): ReadonlyMap<number, IfcAttributeValue> | null;
+}
+
 export class AnchorEntityReader {
   private readonly extractor: EntityExtractor | null;
 
   constructor(
     private readonly store: IfcDataStore | null,
-    private readonly view: MutablePropertyView | null | undefined,
+    private readonly view: AnchorOverlayView | null | undefined,
     private schemaNames?: SchemaEntityNameSnapshot,
   ) {
     this.extractor = store && store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
   }
 
   *ids(type: string): IterableIterator<number> {
-    for (const { expressId } of iterateEffectiveEntityIds(this.store ?? { entityIndex: { byType: new Map(), byId: new Map() } }, this.view, [type])) {
+    for (const { expressId } of iterateEffectiveEntities(this.store ?? { entityIndex: { byType: new Map(), byId: new Map() } }, this.view, [type])) {
       yield expressId;
     }
   }

@@ -13,5 +13,8 @@ it('#10420 source inventories tolerate a missing columnar entities table', async
   const reader = new AnchorEntityReader(store, view);
   expect.soft(() => [...hostOpeningCandidates(store, storeyId, view)]).not.toThrow();
   expect.soft(() => [...orderedWallJoinCandidates(store, view, new Set([storeyId]), reader)]).not.toThrow();
+  expect([...orderedWallJoinCandidates(store, null, new Set([storeyId]), reader)]).toEqual([
+    ...reader.ids('IFCRELCONNECTSPATHELEMENTS'),
+  ]);
   expect(readStoreyInventory(store, view).storeys.map(row => row.expressId)).toContain(storeyId);
 });

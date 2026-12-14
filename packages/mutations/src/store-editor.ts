@@ -17,6 +17,7 @@
  * `CompactEntityIndex` whose backing typed arrays are immutable.
  */
 
+import { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 import { prepareEntityOperations } from './prepare-entity-operations.js';
 import { highestExistingExpressId, rescanHighestExpressId } from './express-id-watermark.js';
 import { sourceEntityData, sourceEntityRef, storeHasSourceEntity } from './source-entity-index.js';
@@ -30,8 +31,7 @@ import type {
   NewEntity,
 } from './types.js';
 
-/** Sentinel byteOffset that flags an `EntityRef` as overlay-only (no source bytes). */
-export const OVERLAY_BYTE_OFFSET = -1;
+export { OVERLAY_BYTE_OFFSET };
 
 /** Quantity kinds accepted by {@link StoreEditor.addQuantitySet}. */
 export type QuantityKind = 'LENGTH' | 'AREA' | 'VOLUME' | 'COUNT' | 'WEIGHT' | 'TIME';

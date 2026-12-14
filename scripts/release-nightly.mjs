@@ -17,19 +17,16 @@
  *
  * The workflow orders the steps; this script makes the three decisions:
  *
- *   target   Whether this run's commit ships: it must be main's tip, and the
- *            `Build + WASM + Rust + Node` job of the tip's latest test.yml
- *            push run on main must have succeeded (PR and queue runs of the
- *            same commit do not count; a re-run in progress is not green).
- *            npm provenance names the run's GITHUB_SHA, so any other commit
- *            skips and the next scheduled run retries. The job runs it twice:
- *            before the build, and again right before publishing, so a
- *            merge during the ~30 minute build skips the publish. The walk
- *            down main's first parents, modelled on deploy-nightly.yml's (40
- *            commits), only finds whether anything is green: none green
- *            fails the run.
+ *   target   Whether this run's commit ships: main's tip, with a green gate
+ *            on main's own CI (see `mainGateVerdict`), because npm provenance
+ *            names GITHUB_SHA. Run before the build and again (`--recheck`)
+ *            right before publishing. The 40-commit first-parent walk, as in
+ *            deploy-nightly.yml, only proves something is green: none fails.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
+ *   prune    Deletes, on the runner only, the changesets that would give a
+ *            SCAFFOLD_PINNED package a nightly (see `heldBack`), before
+ *            `changeset version --snapshot` reads them.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
  *            after `changeset version --snapshot nightly`, drops what cannot
  *            ship as a nightly (see `vetPlan`) and writes the rest retagged
@@ -37,17 +34,21 @@
  *            `nightly` tag already names this commit (a re-run, or no green
  *            commit since the last nightly).
  *
- *   node scripts/release-nightly.mjs target
+ *   node scripts/release-nightly.mjs target [--recheck]
  *   node scripts/release-nightly.mjs pending
+ *   node scripts/release-nightly.mjs prune
  *   node scripts/release-nightly.mjs vet --plan <publish-plan.json> --out <vetted.json> --sha <commit>
  *
  * Results go to $GITHUB_OUTPUT (`sha`, `count`, `publish`) and a line to
  * $GITHUB_STEP_SUMMARY. Inputs for `target`: REPO, GH_TOKEN.
  */
 
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
+
+import parseChangeset from '@changesets/parse';
 
 import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
@@ -64,26 +65,18 @@ export const NIGHTLY_TAG = 'nightly';
 export const CI_WORKFLOW = 'test.yml';
 
 /**
- * The gate's verdict for one commit, read from main's own CI only: the
- * LATEST `push` run of test.yml on `main` for that commit. The aggregate also
- * runs on PRs and queue branches with the same commit and name, so a green
- * queue run must not hide a red main run. `absent` when main has no push run
- * for the commit: not yet, or never (the inner commits of a multi-commit
- * push; only the publish needs the tip's verdict, the walk below it only
- * proves that something is green). The run's own status while a run or a
- * re-run of it is still going, so a re-run of a green run is not green. A
- * finished run with no gate job gives its own conclusion (a startup failure,
- * a cancel), or `no-gate` when that conclusion is green: the gate was
- * renamed or removed, which must warn rather than read as pending.
- * The API query already filters on event, branch and commit; the filter here
- * repeats it on purpose, so the rule does not rest on a query string.
- * @param {string} sha
- * @param {{id: number, check_suite_id: number, event: string, head_branch: string, head_sha: string, status: string, conclusion: string|null, created_at: string}[]} runs
+ * The gate's verdict for one commit from main's own CI: the gate job of the
+ * LATEST test.yml `push` run on `main` (readTarget's query selects `runs`),
+ * so a green queue or PR run of the same commit cannot hide a red main run.
+ * `absent`: no such run (yet, or ever for the inner commits of a multi-commit
+ * push). A run still going, a re-run included, gives its status. A finished
+ * run with no gate job gives its conclusion, or `no-gate` if that is green
+ * (the gate was renamed), so it warns rather than reads as pending.
+ * @param {{id: number, check_suite_id: number, status: string, conclusion: string|null, created_at: string}[]} runs
  * @param {(run: {check_suite_id: number}) => {status: string, conclusion: string|null}|null} gateJobOf
  */
-export function mainGateVerdict(sha, runs, gateJobOf) {
-  const last = runs
-    .filter((r) => r.event === 'push' && r.head_branch === 'main' && r.head_sha === sha)
+export function mainGateVerdict(runs, gateJobOf) {
+  const last = [...runs]
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
     .at(-1);
   if (!last) return 'absent';
@@ -129,12 +122,39 @@ export function isNightlyOf(version, sha) {
   return m !== null && m[1] === commitSuffix(sha);
 }
 
+/**
+ * What create-ifc-lite <= 1.16.2 pins into a scaffold: the newest entry of
+ * npm's `versions` list, prereleases included, so a nightly would reach
+ * stable users. REMOVE once a newer create-ifc-lite (which skips
+ * prereleases) is `latest`; keep server-bin's own NIGHTLY_EXCLUDED entry.
+ */
+export const SCAFFOLD_PINNED = ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client'];
+const SCAFFOLD_REASON = 'create-ifc-lite 1.16.2 pins the newest npm version of it, nightlies included, into stable scaffolds';
+
 /** Packages a nightly cannot serve, and why. */
 export const NIGHTLY_EXCLUDED = new Map([
+  ...SCAFFOLD_PINNED.map((name) => [name, SCAFFOLD_REASON]),
   // Its install downloads the binary from the `server-v<own version>` GitHub
   // release, which only the stable release creates (packages/server-bin/src/binary.ts).
   ['@ifc-lite/server-bin', 'its binary comes from the server-v<version> GitHub release, which only the stable release creates'],
 ]);
+
+/**
+ * What a nightly must not bump: SCAFFOLD_PINNED and all they depend on. Any
+ * bump cascades to dependents (`updateInternalDependencies`), so only a
+ * changeset naming none of these cannot reach them.
+ * @param {(name: string) => string[]} depsOf
+ */
+export function heldBack(depsOf) {
+  const held = new Set();
+  for (const queue = [...SCAFFOLD_PINNED]; queue.length > 0; ) {
+    const name = queue.pop();
+    if (held.has(name)) continue;
+    held.add(name);
+    queue.push(...depsOf(name));
+  }
+  return held;
+}
 
 /** Any nightly snapshot version, of any commit. */
 const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
@@ -203,10 +223,22 @@ export function alreadyPublished({ releases, sha, nightlyOf }) {
 
 // ------------------------------------------------------------------ the CLI
 
-const execFileAsync = promisify(execFile);
-const ghJson = (args) => JSON.parse(ghApiWithRetry(args));
+/** Internal (workspace) dependencies of each package, from the manifests. */
+function manifestsOf(cwd) {
+  const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, m.json]));
+  const depsOf = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(manifests.get(name)?.[k] ?? {})).filter((d) => manifests.has(d));
+  return { manifests, depsOf };
+}
 
-function readTarget(env) {
+const execFileAsync = promisify(execFile);
+/**
+ * The GitHub reads behind `target`: main's first parents, main's own test.yml
+ * push runs of each commit, and the gate's check run in that run's check suite.
+ * @param {Record<string, string|undefined>} env
+ * @param {(args: string[]) => string} [api] `gh api` with these arguments, returning stdout
+ */
+export function readTarget(env, api = ghApiWithRetry) {
+  const ghJson = (args) => JSON.parse(api(args));
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
   // The listing starts at main's tip and usually covers the walk; a commit
@@ -217,10 +249,10 @@ function readTarget(env) {
   const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
-    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, check_suite_id, event, head_branch, head_sha, status, conclusion, created_at}]}']);
+    const page = ghJson([`repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&branch=main&per_page=100`, '--jq', '{total: .total_count, runs: [.workflow_runs[] | {id, check_suite_id, status, conclusion, created_at}]}']);
     // A partial read cannot prove "green", and it must not read as "absent" either.
     if (page.total > page.runs.length) throw new Error(`more ${CI_WORKFLOW} push runs on ${sha.slice(0, 9)} than one page returned`);
-    return mainGateVerdict(sha, page.runs, gateJobOf);
+    return mainGateVerdict(page.runs, gateJobOf);
   };
   // The run's check suite holds its jobs' check runs: one small read for the gate.
   const gateJobOf = (r) => ghJson([`repos/${repo}/check-suites/${r.check_suite_id}/check-runs`, '--method', 'GET', '-f', `check_name=${CI_GATE}`, '-f', 'filter=latest', '--jq', '[.check_runs[] | {status, conclusion}]']).at(-1) ?? null;
@@ -274,20 +306,20 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     for (const s of skipped) console.log(`  skipping ${s.sha.slice(0, 9)}: '${CI_GATE}' is ${s.verdict}`);
     const self = env.GITHUB_SHA;
     // Only main's tip, once it is green. A run whose commit main has moved
-    // past skips, even when that commit is green; a later run takes the tip.
+    // past skips, even when that commit is green.
     const publish = tip.sha === self && tip.verdict === 'success';
     outputs.sha = publish ? self : '';
     if (publish) {
       line = `nightly target: ${self} (main's tip, with a green '${CI_GATE}')`;
     } else if (sha) {
       if (tip.verdict === 'success') {
-        line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)}, which is green; the next scheduled run publishes it`;
+        line = `nightly skipped: this run is for ${String(self).slice(0, 9)}, but main's tip is ${tip.sha.slice(0, 9)}, which is green; this run publishes nothing`;
       } else {
         // A tip still in CI is routine; a settled non-green one holds every run.
         if (SETTLED_NOT_GREEN.includes(tip.verdict)) {
           console.log(`::warning title=Nightly waits for a green main::main's tip ${tip.sha.slice(0, 9)} has '${CI_GATE}' ${tip.verdict}; no nightly until main is green again`);
         }
-        line = `nightly skipped: main's tip ${tip.sha.slice(0, 9)} is not green ('${CI_GATE}' ${tip.verdict}; this run is for ${String(self).slice(0, 9)}); the next scheduled run retries`;
+        line = `nightly skipped: main's tip ${tip.sha.slice(0, 9)} is not green ('${CI_GATE}' ${tip.verdict}; this run is for ${String(self).slice(0, 9)}); this run publishes nothing`;
       }
     } else {
       // None green in 40 commits is main red for a day, or a renamed gate that
@@ -297,18 +329,35 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       console.log(`::error title=No green commit for the nightly::${line}`);
       code = 1;
     }
+    // The recheck runs after the build: a skip there is a built nightly that
+    // never shipped, and a run that ends green must still say so.
+    if (!publish && argv.includes('--recheck')) {
+      console.log(`::warning title=Nightly built but not published::main moved or went red during the build; ${line}`);
+    }
   } else if (mode === 'pending') {
     const count = await pending(cwd);
     outputs.count = String(count);
     line = count === 0 ? 'nightly skipped: no pending changesets, nothing to snapshot' : `nightly: ${count} pending changeset(s)`;
+  } else if (mode === 'prune') {
+    const held = heldBack(manifestsOf(cwd).depsOf);
+    const files = pendingChangesets(cwd);
+    let kept = 0;
+    for (const file of files) {
+      const path = join(cwd, '.changeset', file);
+      const hits = parseChangeset(readFileSync(path, 'utf8')).releases.map((r) => r.name).filter((n) => held.has(n));
+      if (hits.length === 0) { kept++; continue; }
+      rmSync(path);
+      console.log(`  held back ${file}: names ${hits.join(', ')}`);
+    }
+    outputs.count = String(kept);
+    line = `nightly: ${kept} of ${files.length} changeset(s) kept; ${files.length - kept} held back so no package create-ifc-lite 1.16.2 pins gets a nightly`;
   } else if (mode === 'vet') {
     const sha = argValue(argv, '--sha');
     const out = argValue(argv, '--out');
     const file = JSON.parse(readFileSync(argValue(argv, '--plan'), 'utf8'));
     if (file?.version !== 1 || !Array.isArray(file.plan)) throw new Error('not a version 1 publish plan');
-    const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, m.json]));
+    const { manifests, depsOf } = manifestsOf(cwd);
     const privateNames = new Set([...manifests.values()].filter((m) => m.private === true).map((m) => m.name));
-    const depsOf = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(manifests.get(name)?.[k] ?? {}));
     const tags = await readDistTags(file.plan.flat().filter((e) => e.kind === 'publish').map((e) => e.name), distTags);
     const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf });
     for (const d of dropped) console.log(`::warning title=Left out of the nightly::${d}`);
@@ -331,7 +380,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       line = `nightly: ${releases.length} package(s) to publish to "${NIGHTLY_TAG}" from ${sha.slice(0, 9)}\n\n\`\`\`\n${list.join('\n')}\n\`\`\``;
     }
   } else {
-    throw new Error('usage: release-nightly.mjs target | pending | vet --plan <file> --out <file> --sha <commit>');
+    throw new Error('usage: release-nightly.mjs target [--recheck] | pending | prune | vet --plan <file> --out <file> --sha <commit>');
   }
   console.log(line);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, Object.entries(outputs).map(([k, v]) => `${k}=${v}\n`).join(''));

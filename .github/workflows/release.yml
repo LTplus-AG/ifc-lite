@@ -1023,6 +1023,7 @@ jobs:
         env:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
+          node scripts/release-nightly.mjs prune
           pnpm changeset version --snapshot nightly
           pnpm changeset publish-plan --output "${RUNNER_TEMP}/nightly/plan.json"
           node scripts/release-nightly.mjs vet \
@@ -1085,7 +1086,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: node scripts/release-nightly.mjs target
+        run: node scripts/release-nightly.mjs target --recheck
 
       - name: Publish to the nightly dist-tag
         if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true && steps.recheck.outputs.sha == steps.target.outputs.sha

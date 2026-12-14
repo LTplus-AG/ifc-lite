@@ -12,7 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,10 @@ import {
   CI_GATE,
   alreadyPublished,
   isNightlyOf,
+  SCAFFOLD_PINNED,
+  heldBack,
   mainGateVerdict,
+  readTarget,
   pickGreenCommit,
   run,
   vetPlan,
@@ -39,34 +42,87 @@ const OTHER = 'abcdef0123456789abcdef0123456789abcdef01';
 const nightly = (v, sha = SHA) => `${v}-nightly-20261214135630.g${sha.slice(0, 7)}`;
 const entry = (name, version, extra = {}) => ({ kind: 'publish', name, version, access: 'public', tag: 'latest', ...extra });
 
-// One test.yml run, as the Actions API lists it; main's push run by default.
-const ciRun = (id, conclusion, extra = {}) => ({ id, event: 'push', head_branch: 'main', head_sha: SHA, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
+// One of main's test.yml push runs, as readTarget's query returns it.
+const ciRun = (id, conclusion, extra = {}) => ({ id, check_suite_id: id, status: 'completed', conclusion, created_at: `2026-12-14T1${id}:00:00Z`, ...extra });
 const gateJobs = (byRun) => ({ id }) => (id in byRun ? { status: 'completed', conclusion: byRun[id] } : null);
 
-test('mainGateVerdict: only main\'s own push run counts, not a newer PR or queue run of the same commit', () => {
-  const runs = [
-    ciRun(1, 'failure'),
-    ciRun(2, 'success', { event: 'push', head_branch: 'gh-readonly-queue/main/pr-1-abc' }),
-    ciRun(3, 'success', { event: 'pull_request', head_branch: 'feature' }),
-    ciRun(4, 'success', { head_sha: OTHER }),
-  ];
-  assert.equal(mainGateVerdict(SHA, runs, gateJobs({ 1: 'failure', 2: 'success', 3: 'success', 4: 'success' })), 'failure');
-  assert.equal(mainGateVerdict(SHA, [ciRun(3, 'success', { event: 'pull_request', head_branch: 'feature' })], gateJobs({ 3: 'success' })), 'absent');
+test('mainGateVerdict: the latest main run decides, by its gate job; a run in progress is not green', () => {
+  assert.equal(mainGateVerdict([], gateJobs({})), 'absent');
+  assert.equal(mainGateVerdict([ciRun(1, 'failure'), ciRun(2, 'success')], gateJobs({ 1: 'failure', 2: 'success' })), 'success');
+  assert.equal(mainGateVerdict([ciRun(2, 'failure'), ciRun(1, 'success')], gateJobs({ 1: 'success', 2: 'failure' })), 'failure');
+  // A re-run of a green run is in progress again.
+  assert.equal(mainGateVerdict([ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' })), 'in_progress');
+  // The run decides only through its gate job: a green run whose gate was skipped is not green.
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({ 1: 'skipped' })), 'skipped');
+  // A finished run that never created its gate job (startup failure, cancel) is settled, not pending.
+  assert.equal(mainGateVerdict([ciRun(1, 'startup_failure')], gateJobs({})), 'startup_failure');
+  assert.equal(mainGateVerdict([ciRun(1, 'cancelled')], gateJobs({})), 'cancelled');
+  // A green run with no gate job: the gate was renamed or removed, never green.
+  assert.equal(mainGateVerdict([ciRun(1, 'success')], gateJobs({})), 'no-gate');
 });
 
-test('mainGateVerdict: the latest main run decides, by its gate job; a run in progress is not green', () => {
-  assert.equal(mainGateVerdict(SHA, [], gateJobs({})), 'absent');
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'failure'), ciRun(2, 'success')], gateJobs({ 1: 'failure', 2: 'success' })), 'success');
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success'), ciRun(2, 'failure')], gateJobs({ 1: 'success', 2: 'failure' })), 'failure');
-  // A re-run of a green run is in progress again.
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, null, { status: 'in_progress' })], gateJobs({ 1: 'success' })), 'in_progress');
-  // The run decides only through its gate job: a green run whose gate was skipped is not green.
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success')], gateJobs({ 1: 'skipped' })), 'skipped');
-  // A finished run that never created its gate job (startup failure, cancel) is settled, not pending.
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'startup_failure')], gateJobs({})), 'startup_failure');
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'cancelled')], gateJobs({})), 'cancelled');
-  // A green run with no gate job: the gate was renamed or removed, never green.
-  assert.equal(mainGateVerdict(SHA, [ciRun(1, 'success')], gateJobs({})), 'no-gate');
+/**
+ * A fake `gh api` over one repo's CI state that serves the endpoints the way
+ * GitHub does: run listings honour their query filters, and check runs can be
+ * read per check suite or commit-wide. Each entry of `runs` is a test.yml
+ * run whose check suite holds the gate's check runs (oldest first).
+ */
+function fakeGitHub({ main, runs }) {
+  const calls = [];
+  const api = (args) => {
+    calls.push(args.join(' '));
+    const url = new URL(args[0], 'https://api.github.test/');
+    const field = (k) => args.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1) ?? url.searchParams.get(k);
+    let m;
+    if (url.pathname === '/repos/o/r/commits' && field('sha') === 'main') {
+      return JSON.stringify(main.map((sha, i) => ({ sha, parent: main[i + 1] ?? null })));
+    }
+    if (url.pathname === '/repos/o/r/actions/workflows/test.yml/runs') {
+      const hit = runs.filter((r) => ['head_sha', 'event', 'branch'].every((k) => field(k) == null || field(k) === { head_sha: r.sha, event: r.event, branch: r.branch }[k]));
+      return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.id, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
+    }
+    const gates = (list) => list.filter((g) => g.name === field('check_name'));
+    if ((m = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname))) {
+      // GitHub's `filter` defaults to `latest`: the newest check run per name.
+      const own = gates(runs.find((r) => r.id === Number(m[1]))?.gate ?? []);
+      return JSON.stringify((field('filter') === 'all' ? own : own.slice(-1)).map(({ status, conclusion }) => ({ status, conclusion })));
+    }
+    if ((m = /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/.exec(url.pathname))) {
+      // Commit-wide: every suite's gate on that commit, queue and PR runs included.
+      const all = runs.filter((r) => r.sha === m[1]).flatMap((r) => gates(r.gate));
+      return JSON.stringify(all.map(({ status, conclusion }) => ({ status, conclusion })));
+    }
+    throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
+  };
+  return { api, calls };
+}
+
+const gate = (conclusion) => [{ name: CI_GATE, status: 'completed', conclusion }];
+const fakeRun = (id, sha, event, branch, conclusion, at) => ({ id, sha, event, branch, conclusion, created_at: `2026-12-14T${at}:00Z`, gate: gate(conclusion) });
+
+test('readTarget: main\'s red push run decides, though a newer queue and PR run of the same commit are green', () => {
+  const { api, calls } = fakeGitHub({
+    main: [SHA, OTHER],
+    runs: [
+      fakeRun(11, SHA, 'pull_request', 'feature', 'success', '09:00'),
+      fakeRun(12, SHA, 'push', 'main', 'failure', '10:00'),
+      fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00'),
+      fakeRun(14, SHA, 'pull_request', 'feature', 'success', '12:00'),
+      fakeRun(21, OTHER, 'push', 'main', 'success', '08:00'),
+    ],
+  });
+  const got = readTarget({ REPO: 'o/r' }, api);
+  assert.deepEqual(got.tip, { sha: SHA, verdict: 'failure' });
+  assert.equal(got.sha, OTHER);
+  assert.ok(calls.some((c) => c.includes('check-suites/12/check-runs')), calls.join('\n'));
+});
+
+test('readTarget: a re-run of main\'s push run that failed after a success is red', () => {
+  const rerun = { ...fakeRun(12, SHA, 'push', 'main', 'failure', '10:00'), gate: [...gate('success'), ...gate('failure')] };
+  const { api } = fakeGitHub({ main: [SHA], runs: [rerun, fakeRun(13, SHA, 'push', 'gh-readonly-queue/main/pr-1-abc', 'success', '11:00')] });
+  assert.deepEqual(readTarget({ REPO: 'o/r' }, api).tip, { sha: SHA, verdict: 'failure' });
+  const green = fakeGitHub({ main: [SHA], runs: [fakeRun(12, SHA, 'push', 'main', 'success', '10:00')] });
+  assert.deepEqual(readTarget({ REPO: 'o/r' }, green.api), { tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] });
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -101,11 +157,11 @@ const onNpm = () => ({ latest: '1.0.0' });
 const noDeps = () => [];
 
 test('vetPlan: retags every entry to nightly and keeps the dependency chunks', () => {
-  const plan = [[entry('@ifc-lite/data', nightly('7.2.1'))], [entry('@ifc-lite/geo', nightly('0.2.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
+  const plan = [[entry('@ifc-lite/base', nightly('7.2.1'))], [entry('@ifc-lite/geo', nightly('0.2.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
   const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: noDeps });
   assert.deepEqual(got.problems, []);
   assert.deepEqual(got.dropped, []);
-  assert.deepEqual(got.plan.map((c) => c.map((e) => `${e.name}:${e.tag}`)), [['@ifc-lite/data:nightly'], ['@ifc-lite/geo:nightly', '@ifc-lite/lca:nightly']]);
+  assert.deepEqual(got.plan.map((c) => c.map((e) => `${e.name}:${e.tag}`)), [['@ifc-lite/base:nightly'], ['@ifc-lite/geo:nightly', '@ifc-lite/lca:nightly']]);
   assert.equal(got.releases.length, 3);
   // The input plan is not mutated.
   assert.equal(plan[0][0].tag, 'latest');
@@ -113,16 +169,16 @@ test('vetPlan: retags every entry to nightly and keeps the dependency chunks', (
 
 test('vetPlan: drops a stable version and a first publish, with every dependent, and keeps the rest', () => {
   const plan = [
-    [entry('@ifc-lite/stable', '1.2.3'), entry('@ifc-lite/fresh', nightly('0.1.1')), entry('@ifc-lite/data', nightly('7.2.1'))],
+    [entry('@ifc-lite/stable', '1.2.3'), entry('@ifc-lite/fresh', nightly('0.1.1')), entry('@ifc-lite/base', nightly('7.2.1'))],
     [entry('@ifc-lite/uses-stable', nightly('2.0.1'))],
     [entry('@ifc-lite/uses-dependent', nightly('3.0.1')), entry('@ifc-lite/geo', nightly('0.2.1'))],
   ];
-  const deps = { '@ifc-lite/uses-stable': ['@ifc-lite/stable'], '@ifc-lite/uses-dependent': ['@ifc-lite/uses-stable'], '@ifc-lite/geo': ['@ifc-lite/data'] };
+  const deps = { '@ifc-lite/uses-stable': ['@ifc-lite/stable'], '@ifc-lite/uses-dependent': ['@ifc-lite/uses-stable'], '@ifc-lite/geo': ['@ifc-lite/base'] };
   // lca today: only a staged placeholder on npm, but `latest` exists, so it is not a first publish.
-  const tags = { '@ifc-lite/fresh': null, '@ifc-lite/data': { latest: '0.0.0-stage' } };
+  const tags = { '@ifc-lite/fresh': null, '@ifc-lite/base': { latest: '0.0.0-stage' } };
   const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: (n) => (n in tags ? tags[n] : onNpm()), depsOf: (n) => deps[n] ?? [] });
   assert.deepEqual(got.problems, []);
-  assert.deepEqual(got.plan.map((c) => c.map((e) => e.name)), [['@ifc-lite/data'], ['@ifc-lite/geo']]);
+  assert.deepEqual(got.plan.map((c) => c.map((e) => e.name)), [['@ifc-lite/base'], ['@ifc-lite/geo']]);
   assert.equal(got.dropped.length, 4);
   assert.match(got.dropped.join('\n'), /stable@1\.2\.3: a stable version/);
   assert.match(got.dropped.join('\n'), /fresh@.*not on npm yet/);
@@ -133,6 +189,24 @@ test('vetPlan: leaves out server-bin, whose binary only the stable release build
   const got = vetPlan({ plan: [[entry('@ifc-lite/server-bin', nightly('4.2.3')), entry('@ifc-lite/geo', nightly('0.2.1'))]], sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: noDeps });
   assert.deepEqual(got.plan.flat().map((e) => e.name), ['@ifc-lite/geo']);
   assert.match(got.dropped[0], /server-v<version> GitHub release/);
+});
+
+test('vetPlan: leaves out what create-ifc-lite 1.16.2 pins, with its dependents', () => {
+  const plan = [[entry('@ifc-lite/server-client', nightly('6.3.0')), entry('@ifc-lite/geometry', nightly('7.0.0'))], [entry('@ifc-lite/ai', nightly('2.0.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
+  const deps = { '@ifc-lite/ai': ['@ifc-lite/geometry'] };
+  const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: (n) => deps[n] ?? [] });
+  assert.deepEqual(got.plan.flat().map((e) => e.name), ['@ifc-lite/lca']);
+  assert.equal(got.dropped.filter((d) => /create-ifc-lite 1\.16\.2/.test(d)).length, 2);
+});
+
+test('heldBack: the scaffold-pinned packages and everything they depend on, not their dependents', () => {
+  const deps = { '@ifc-lite/geometry': ['@ifc-lite/wasm'], '@ifc-lite/wasm': ['@ifc-lite/wasm-lifecycle'], '@ifc-lite/ai': ['@ifc-lite/geometry'], '@ifc-lite/lca': ['@ifc-lite/ai'] };
+  const held = heldBack((n) => deps[n] ?? []);
+  for (const name of [...SCAFFOLD_PINNED, '@ifc-lite/wasm', '@ifc-lite/wasm-lifecycle']) assert.ok(held.has(name), name);
+  assert.equal(held.has('@ifc-lite/ai'), false);
+  assert.equal(held.has('@ifc-lite/lca'), false);
+  // The six create-ifc-lite 1.16.2 resolves (templates/*.js, getPinnedPackageVersion).
+  assert.deepEqual([...SCAFFOLD_PINNED].sort(), ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client']);
 });
 
 test('vetPlan: refuses another commit, a private package and a git-tag entry', () => {
@@ -218,6 +292,40 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
   assert.equal(w.output(), `sha=${SHA}\n${'sha=\n'.repeat(9)}`);
+});
+
+test('CLI prune: deletes the changesets that name a held-back package, keeps the rest', async () => {
+  const w = workspace('prune');
+  const pkg = (dir, json) => {
+    mkdirSync(join(w.root, 'packages', dir), { recursive: true });
+    writeFileSync(join(w.root, 'packages', dir, 'package.json'), JSON.stringify(json));
+  };
+  pkg('geometry', { name: '@ifc-lite/geometry', version: '7.0.0', dependencies: { '@ifc-lite/wasm': 'workspace:^' } });
+  pkg('wasm', { name: '@ifc-lite/wasm', version: '3.0.0' });
+  pkg('ai', { name: '@ifc-lite/ai', version: '2.0.0', dependencies: { '@ifc-lite/geometry': 'workspace:^' } });
+  pkg('lca', { name: '@ifc-lite/lca', version: '0.1.0', dependencies: { '@ifc-lite/ai': 'workspace:^' } });
+  const dir = join(w.root, '.changeset');
+  mkdirSync(dir, { recursive: true });
+  const changeset = (file, names) => writeFileSync(join(dir, file), `---\n${names.map((n) => `"${n}": minor`).join('\n')}\n---\n\nx\n`);
+  changeset('lca.md', ['@ifc-lite/lca', '@ifc-lite/ai']);
+  changeset('wasm.md', ['@ifc-lite/wasm']);
+  changeset('mixed.md', ['@ifc-lite/lca', '@ifc-lite/geometry']);
+  writeFileSync(join(dir, 'README.md'), '# not a changeset\n');
+  const r = await run(['prune'], { env: w.env, cwd: w.root });
+  assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md']);
+  assert.equal(w.output(), 'count=1\n');
+  assert.match(r.line, /1 of 3 changeset\(s\) kept; 2 held back/);
+});
+
+test('CLI target --recheck: a built nightly that does not ship warns', async () => {
+  const w = workspace('recheck');
+  const env = { ...w.env, GITHUB_SHA: SHA };
+  const moved = () => ({ tip: { sha: OTHER, verdict: 'in_progress' }, sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] });
+  const warned = (lines) => lines.filter((l) => l.startsWith('::warning title=Nightly built but not published::'));
+  assert.equal(warned(await logsOf(() => run(['target', '--recheck'], { env, target: moved }))).length, 1);
+  // The first check skipping is routine, and a recheck that passes is quiet.
+  assert.equal(warned(await logsOf(() => run(['target'], { env, target: moved }))).length, 0);
+  assert.equal(warned(await logsOf(() => run(['target', '--recheck'], { env, target: () => ({ tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] }) }))).length, 0);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {
@@ -306,7 +414,8 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
 test('WIRING: the nightly publishes the vetted pack to nightly, with provenance, and never pushes or tags', () => {
   const runs = nightlyJob.steps.map((s) => s.run ?? '').join('\n');
   const vet = step('Version, plan and vet the snapshot').run;
-  assert.match(vet, /^pnpm changeset version --snapshot nightly\n/);
+  // The held-back changesets are gone before Changesets reads any.
+  assert.match(vet, /^node scripts\/release-nightly\.mjs prune\npnpm changeset version --snapshot nightly\n/);
   assert.match(vet, /node scripts\/release-nightly\.mjs vet/);
   // Provenance names GITHUB_SHA, so the job builds the commit it checked out: no second checkout.
   assert.equal(nightlyJob.steps.filter((s) => s.uses?.startsWith('actions/checkout')).length, 1);
@@ -333,7 +442,7 @@ test('WIRING: main\'s tip is checked again after the build, right before publish
   const names = nightlyJob.steps.map((s) => s.name);
   const recheck = step('Is this commit still main\'s green tip');
   assert.equal(recheck.id, 'recheck');
-  assert.equal(recheck.run, step('Is this commit main\'s green tip').run);
+  assert.equal(recheck.run, `${step('Is this commit main\'s green tip').run} --recheck`);
   assert.deepEqual(recheck.env, step('Is this commit main\'s green tip').env);
   // After everything slow, and the last step before the publish.
   assert.ok(names.indexOf('Build Packages') < names.indexOf(recheck.name));

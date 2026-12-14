@@ -74,3 +74,23 @@ fn with_args_keeps_every_other_byte() {
     let frame = record_frame(text).unwrap();
     assert_eq!(frame.with_args(text, "'b',#1"), "#5 = IFCWALL ('b',#1) /* c */ ;");
 }
+
+#[test]
+fn embedded_boundary_scan_is_linear_on_repeated_comment_semicolons() {
+    let cases = [
+        ("repeated /*;/*/", format!("'a'b{}X", "/*;/*/".repeat(2_000))),
+        (
+            "combined ;/*, /*;/*/, and #111...X",
+            format!("'a'b{}*/{}#{}X", ";/*".repeat(1_000), "/*;/*/".repeat(1_000), "1".repeat(1_000)),
+        ),
+    ];
+    for (label, payload) in cases {
+        let text = format!("#1=IFCWALL({payload});");
+        let budget = text.len() * 20;
+        reset_boundary_steps();
+        let frame = record_frame(&text).unwrap_or_else(|| panic!("{label}: expected frame"));
+        let steps = boundary_steps();
+        assert_eq!(frame.args(&text), payload, "{label}");
+        assert!(steps <= budget, "{label}: expected linear steps <= {budget}, got {steps}");
+    }
+}

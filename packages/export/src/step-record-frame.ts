@@ -27,6 +27,9 @@
  */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isStepSpaceCode, skipStepTrivia } from './step-slot-grammar.js';
+import { hasEmbeddedRecordBoundary, literalClosedCleanly } from './step-record-boundary.js';
+
+export { literalClosedCleanly };
 
 /** `#id=TYPE(`: everything a record's head says, as string offsets. */
 export interface StepRecordHead {
@@ -69,124 +72,6 @@ function recordEq(text: string, from = 0): number {
   if (i === digits) return -1;
   const eq = skipStepTrivia(text, i);
   return eq !== -1 && text[eq] === '=' ? eq : -1;
-}
-
-const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
-
-function isTypeLeadCode(code: number): boolean {
-  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
-    || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
-}
-
-function isTypeTokenCode(code: number): boolean {
-  return !isStepSpaceCode(code) && code !== 0x28 /* ( */ && code !== 0x29 /* ) */
-    && code !== 0x27 /* ' */ && code !== 0x2c /* , */ && code !== 0x3b /* ; */
-    && code !== 0x3d /* = */;
-}
-
-/**
- * Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=` +
- * trivia + record head (`TYPE (` or complex `(`). Clean literals and comments
- * are skipped only until the first unclosed comment, unclean literal, or
- * apostrophe not following `,` or `(` (modulo trivia, or a wrapped literal
- * continuation); from that point onward the scan switches to raw and treats
- * every boundary as real.
- */
-function hasEmbeddedRecordBoundary(text: string, start: number, close: number): boolean {
-  let cacheFrom = close;
-  let cacheCloser = -1;
-
-  const skipCommentToClose = (from: number): number => {
-    const search = from + 2;
-    let end: number;
-    if (search >= cacheFrom && (cacheCloser === -1 || search <= cacheCloser)) {
-      end = cacheCloser;
-    } else {
-      const hit = text.indexOf('*/', search);
-      end = hit !== -1 && hit + 2 <= close ? hit : -1;
-      cacheFrom = search;
-      cacheCloser = end;
-    }
-    return end === -1 ? -1 : end + 2;
-  };
-
-  const skipTriviaToClose = (from: number): number => {
-    let p = from;
-    for (;;) {
-      while (p < close && isStepSpaceCode(text.charCodeAt(p))) p++;
-      if (p + 1 >= close || text.charCodeAt(p) !== 0x2f /* / */ || text.charCodeAt(p + 1) !== 0x2a /* * */) {
-        return p;
-      }
-      const next = skipCommentToClose(p);
-      if (next === -1) return -1;
-      p = next;
-    }
-  };
-
-  const hasRecordBoundaryAt = (from: number): boolean => {
-    let p = skipTriviaToClose(from);
-    if (p === -1 || p >= close || text.charCodeAt(p) !== 0x23 /* # */) return false;
-    p++;
-    const digits = p;
-    while (p < close && isDigitCode(text.charCodeAt(p))) p++;
-    if (p === digits) return false;
-    const eq = skipTriviaToClose(p);
-    if (eq === -1 || eq >= close || text.charCodeAt(eq) !== 0x3d /* = */) return false;
-    const afterEq = skipTriviaToClose(eq + 1);
-    if (afterEq === -1 || afterEq >= close) return false;
-    const lead = text.charCodeAt(afterEq);
-    if (lead === 0x28 /* ( */) return true;
-    if (!isTypeLeadCode(lead)) return false;
-    let kw = afterEq + 1;
-    while (
-      kw < close
-      && isTypeTokenCode(text.charCodeAt(kw))
-      && !(text.charCodeAt(kw) === 0x2f && kw + 1 < close && text.charCodeAt(kw + 1) === 0x2a)
-    ) kw++;
-    const open = skipTriviaToClose(kw);
-    return open !== -1 && open < close && text.charCodeAt(open) === 0x28 /* ( */;
-  };
-
-  let i = start;
-  let afterDelim = true;
-  while (i < close) {
-    const c = text.charCodeAt(i);
-    if (isStepSpaceCode(c)) {
-      i++;
-    } else if (c === 0x2f /* / */ && i + 1 < close && text.charCodeAt(i + 1) === 0x2a /* * */) {
-      const end = skipCommentToClose(i);
-      if (end === -1) {
-        i++;
-        break;
-      }
-      i = end;
-    } else if (c === 0x27 /* ' */) {
-      if (afterDelim) {
-        const end = stepStringLiteralEnd(text, i);
-        if (end >= 0 && end <= close && literalClosedCleanly(text, end) === 1) {
-          i = end;
-          let wrap = end;
-          while (wrap < close && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
-          afterDelim = wrap > end && wrap < close && text.charCodeAt(wrap) === 0x27;
-          continue;
-        }
-      }
-      i++;
-      break;
-    } else if (c === 0x3b /* ; */) {
-      if (hasRecordBoundaryAt(i + 1)) return true;
-      afterDelim = false;
-      i++;
-    } else {
-      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
-      i++;
-    }
-  }
-  while (i < close) {
-    if (text.charCodeAt(i) === 0x3b /* ; */ && hasRecordBoundaryAt(i + 1)) return true;
-    i++;
-  }
-  return false;
 }
 
 function isKeywordChar(c: string | undefined): boolean {
@@ -237,24 +122,6 @@ export function stepRecordId(text: string): number | null {
 export function stepRecordType(text: string): string | null {
   const head = stepRecordHead(text);
   return head === null ? null : text.slice(head.typeStart, head.typeEnd).toUpperCase();
-}
-
-/**
- * Whether a string literal closing at `end` is followed by a parameter
- * separator (`,` or `)` after trivia) or a wrapped doubled-quote continuation
- * per ISO 10303-21 clause 5.6. Returns -1 when trivia hits an unterminated
- * comment (not a stray apostrophe).
- */
-export function literalClosedCleanly(text: string, end: number): -1 | 0 | 1 {
-  const after = text.charCodeAt(end);
-  if (after === 0x2c || after === 0x29) return 1;
-  let wrap = end;
-  while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
-  if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
-  const next = skipStepTrivia(text, end);
-  if (next < 0) return -1;
-  const code = text.charCodeAt(next);
-  return code === 0x2c || code === 0x29 ? 1 : 0;
 }
 
 /** Which comment opener a backward trivia walk pairs with a closer. */

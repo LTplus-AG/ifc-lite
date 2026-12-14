@@ -8,7 +8,7 @@ import { MIN_CONTAINED, within, type SynonymConcept } from './normalize.js';
 
 /**
  * Lexical scoring weights. They are tuned together with `minScore` in
- * {@link matchMaterials}; change them as a set and re-run the benchmark.
+ * `matchMaterials` (match.ts); change them as a set and re-run the benchmark.
  */
 export const WEIGHTS = {
   /** The candidate token is a compound of the query token (`beton` in `hochbaubeton`). */

@@ -79,7 +79,7 @@
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
    638 apps/viewer/src/services/extensions/host.ts
-   992 apps/viewer/src/store/slices/clashSlice.ts
+   700 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts

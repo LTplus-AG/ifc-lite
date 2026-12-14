@@ -6323,6 +6323,7 @@
     "serializeSubset: function",
     "skipStepTrivia: function",
     "sourceReferencers: function",
+    "stepArgumentListOpenInBytes: function",
     "stepRecordFrame: function",
     "stripNodePathPrefix: function",
     "tableToCsv: function",

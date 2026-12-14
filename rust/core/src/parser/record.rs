@@ -116,6 +116,11 @@ impl<'a> StepRecord<'a> {
         (record[before - 1] != b'=').then_some(Self { bytes: record, head, open, commented })
     }
 
+    /// Offset of the `(` that opens the attribute list.
+    pub fn open(&self) -> usize {
+        self.open
+    }
+
     /// The instance name, `n` of `#n`. `None` when the head is not
     /// `#digits` then `=` (or the id is past `u32::MAX`).
     pub fn id(&self) -> Option<u32> {

@@ -22,6 +22,7 @@ import type { EntityRef } from './types.js';
 import { EntityTypeByteInterner } from './entity-type-byte-interner.js';
 import type { CompactEntityIndexColumns } from './compact-entity-index-transport.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import { opensComment, skipComment, skipGap } from './step-lexing.js';
 
 /** Scan-time type IDs retain every spelling before compact-index narrowing. */
 export type ScannedEntityColumns = Omit<CompactEntityIndexColumns, 'typeIndices'> & {
@@ -42,6 +43,7 @@ const CR = 0x0d;
 // correctly -- same rule, two byte sets, one wrong answer.
 const FORM_FEED = 0x0c;
 const VTAB = 0x0b;
+const SLASH = 0x2f;
 /** First prefix a blocked source reads to find a record's type token; grown 4x while the token runs past it. */
 const BLOCKED_TYPE_PREFIX_BYTES = 256;
 
@@ -104,15 +106,28 @@ function visitEntityIndex(
       record = contiguous ?? bytes.slice(start, start + take);
       limit = contiguous ? start + len : record.length;
 
-      // Skip past `#<digits>=` to find the type token.
+      // Skip past `#<digits>=` to find the type token. A comment may sit
+      // anywhere in the head and hold a `=` or `(` (#13707): the scan steps
+      // over it whole, and trivia after the `=` is skipped by the shared rule.
+      // A comment that runs past a blocked prefix leaves `p` at `limit`, so
+      // the prefix grows.
       p = contiguous ? start : 0;
-      while (p < limit && record[p] !== EQ) p++;
+      while (p < limit && record[p] !== EQ) {
+        if (record[p] === SLASH && opensComment(record, p, limit)) {
+          p = skipComment(record, p, limit);
+          if (p < 0) p = limit;
+        } else p++;
+      }
       p++;
       while (
         p < limit
         && (record[p] === SPACE || record[p] === TAB || record[p] === LF || record[p] === CR
           || record[p] === FORM_FEED || record[p] === VTAB)
       ) p++;
+      if (record[p] === SLASH) {
+        p = skipGap(record, p, limit);
+        if (p < 0) p = limit;
+      }
       typeStart = p;
       typeHash = 0x811c9dc5;
       while (
@@ -124,13 +139,15 @@ function visitEntityIndex(
         && record[p] !== CR
         && record[p] !== FORM_FEED
         && record[p] !== VTAB
+        && record[p] !== SLASH
       ) {
         const byte = record[p];
         const upper = byte >= 0x61 && byte <= 0x7a ? byte - 0x20 : byte;
         typeHash = Math.imul(typeHash ^ upper, 0x01000193);
         p++;
       }
-      if (contiguous || p < limit || take === len) break;
+      // A `/` on the prefix's last byte may open a comment the prefix cuts.
+      if (contiguous || take === len || p < limit - 1 || (p === limit - 1 && record[p] !== SLASH)) break;
     }
     const typeEnd = p;
     const interned = intern.intern(record, typeStart, typeEnd, typeHash);

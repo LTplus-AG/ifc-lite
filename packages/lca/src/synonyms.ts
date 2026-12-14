@@ -25,7 +25,7 @@ const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 const NO_ENTRY: readonly string[] = [];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
 const SAND_LIME_MASONRY = Object.fromEntries([
-  ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'block', 'blocks', 'masonry'].map((use) => `${k} ${use}`)),
+  ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`)),
   // `stone_sand-lime`: the stone is the masonry unit.
   'stone sand lime',
   'sand lime stone',
@@ -33,11 +33,13 @@ const SAND_LIME_MASONRY = Object.fromEntries([
 ].map((key) => [key, ['Kalksandstein']]));
 // Stone as a slab is the generic natural stone slab; as aggregate (`crushed granite`, `Natural stone gravel`) it is not.
 const STONES = ['granite', 'natural stone'];
-const SLAB_USES = ['slab', 'slabs', 'tile', 'tiles', 'paving', 'cladding', 'floor', 'floors', 'flooring'];
+const SLAB_USES = ['slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'cladding', 'claddings', 'floor', 'floors', 'flooring'];
 const STONE_SLABS = Object.fromEntries([
   ...STONES.flatMap((stone) => SLAB_USES.map((use) => [`${stone} ${use}`, ['Natursteinplatte']])),
-  // The adhesive or mortar a slab is laid in is no slab, and KBOB names it in German only.
-  ...STONES.flatMap((stone) => SLAB_USES.flatMap((use) => ['adhesive', 'mortar'].map((product) => [`${stone} ${use} ${product}`, NO_ENTRY]))),
+  // What a slab is laid in is no slab: `Granite tile adhesive`, `Granite paving sand`.
+  ...STONES.flatMap((stone) =>
+    SLAB_USES.flatMap((use) => ['adhesive', 'adhesives', 'mortar', 'mortars', 'grout', 'sand'].map((product) => [`${stone} ${use} ${product}`, NO_ENTRY])),
+  ),
 ]);
 // Whole words, so `Granite floorboards` and `Sand lime stoneware` are no slab or brick.
 const PHRASES = [...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_SLABS)];

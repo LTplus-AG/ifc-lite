@@ -22,7 +22,7 @@ const scoreOf = (name: string, code: string) => lexicalMatch({ name }, dataset, 
 
 describe('sample material names (#13669)', () => {
   it('reads sand-lime masonry as Kalksandstein, not Sand', async () => {
-    for (const name of ['stone_sand-lime', 'Sand-lime brick', 'Sand lime bricks', 'Sandlime block', 'Sand lime masonry', 'Sand lime stones', 'Calcium silicate brick']) {
+    for (const name of ['stone_sand-lime', 'Sand-lime brick', 'Sand lime bricks', 'Sandlime block', 'Sand lime masonry', 'Sand lime stones', 'Sand-lime brickwork', 'Calcium silicate brick']) {
       expect(await assigned(name), name).toBe('02.002');
     }
   });
@@ -36,16 +36,29 @@ describe('sample material names (#13669)', () => {
     expect(await assigned('Calcium silicate board')).not.toBe('02.002');
   });
 
-  it('reads a negation beside a key that names no entry as usual', () => {
-    // A key with no terms is not emptied by the negation, so the name is not unclear.
-    for (const name of ['Granite sand ohne Zement', 'Granite sand without cement']) expect(nameNegations(name).unclear, name).toBe(false);
+  it('reads a negation beside a key that names no entry as usual', async () => {
+    // A key with no terms is not emptied by the negation, so the name is not unclear and Sand stays.
+    for (const name of ['Granite sand ohne Zement', 'Granite sand without cement']) {
+      expect(nameNegations(name).unclear, name).toBe(false);
+      expect(await assigned(name), name).toBe('03.013');
+    }
   });
 
-  it('assigns nothing on the other words of a name built on a material KBOB lacks', async () => {
-    // The granite or sand-lime counts as a concept no candidate names, so `composite`, `White` or `sand` alone decides nothing.
-    for (const name of ['Granite composite', 'Granite White', 'Sand lime composite', 'Granite sand']) expect(await assigned(name), name).toBeUndefined();
-    // A product word KBOB names in German only is a second concept beside the slab.
-    for (const name of ['Granite tile adhesive', 'Granite tile mortar']) expect(await assigned(name), name).toBeUndefined();
+  it('reads a key that names no entry as a gloss beside an entry word, else as a concept no candidate names', async () => {
+    // Beside an entry's own word: the German term decides, as on main.
+    expect(await assigned('Natursteinplatte (granite)')).toBe('11.015');
+    expect(await assigned('Kalksandstein (sand-lime)')).toBe('02.002');
+    // The stone word still counts against the other words: less than `composite` alone.
+    expect(scoreOf('Granite composite', '03.023.01')).toBeLessThan(scoreOf('composite', '03.023.01') ?? 0);
+    expect(await assigned('Granite sand')).toBe('03.013');
+    // Beside no entry word, nothing assigns: `Sand lime wall` (above), `Granite dust`.
+    expect(await assigned('Granite dust')).toBeUndefined();
+    // What a slab is laid in is no slab.
+    for (const name of ['Granite tile adhesive', 'Granite tile mortar', 'Granite tile mortars', 'Granite tile adhesives', 'Granite paving sand']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // An unexplained word that is another group's entry name costs nothing: sand-blasted steel stays steel.
+    expect(await assigned('Steel sand blasted')).toBe('06.012');
     // Only beside a stone: `EPS mortar` keeps its EPS.
     for (const name of ['EPS mortar', 'Adhesive EPS']) expect(await assigned(name), name).toBe('10.004.03');
   });
@@ -58,13 +71,13 @@ describe('sample material names (#13669)', () => {
   });
 
   it('reads granite and natural stone as a slab only when named as one', async () => {
-    for (const name of ['Granite slab', 'Granite slabs', 'Granite tiles', 'Granite paving', 'Granite floors', 'Natural stone cladding']) expect(await assigned(name), name).toBe('11.015');
+    for (const name of ['Granite slab', 'Granite slabs', 'Granite tiles', 'Granite paving', 'Granite floors', 'Natural stone cladding', 'Natural stone claddings', 'Natural stone pavers']) {
+      expect(await assigned(name), name).toBe('11.015');
+    }
     // Bare or as aggregate, no KBOB entry fits.
     for (const name of ['Granite', 'Natural stone', 'Granite aggregate', 'crushed granite', 'Granite chippings', 'Granite gravel', 'Natural stone gravel']) {
       expect(await assigned(name), name).toBeUndefined();
     }
-    // A word that is a whole entry's name asks for that entry: paving sand is Sand.
-    expect(await assigned('Granite paving sand')).toBe('03.013');
     // Whole words only.
     for (const name of ['Natural stoneware tiles', 'Granitersatz', 'Graniteware', 'Granite floorboards']) expect(await assigned(name), name).toBeUndefined();
     // Stoneware is no natural stone, graniteware no granite: the brick key alone decides, as on main.

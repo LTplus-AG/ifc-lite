@@ -995,6 +995,51 @@
    }
   },
   {
+   "code": "11.001",
+   "uuid": "00000000-0000-4000-8000-000000000026",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "2K-Fliessbelag Industrie (Epoxidharz), 2.25 mm",
+    "fr": "Revêtement coulé à 2 comp., industrie (résine époxy), 2,25 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
    "code": "11.015",
    "uuid": "00000000-0000-4000-8000-000000000013",
    "group": {

@@ -1,0 +1,380 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Pure dialog calculations and async export runner extracted from
+ * `ExportDialog.tsx` (`ExportDialog` retains UI state, subscriptions, and JSX).
+ */
+
+import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
+import { trackExportCompleted } from '@/lib/analytics';
+import { lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { exportableModels } from '@/lib/export/capture-export';
+import { downloadFile, modelExportFilename } from '@/lib/export/download';
+import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
+import { exportFailureMessage, exportModelStep } from '@/lib/export/model-step-export';
+import { assertPortableMergeSupported, packagePortableIfcAsync } from '@/lib/export/portable-ifc';
+import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export-summary';
+import { stepExportProgress } from '@/lib/export/step-progress.js';
+import { sectionMergeInputs } from '@/lib/export/section-export';
+import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
+import type { UseTranslationResult } from '@/i18n';
+import { ensureModelExportReady } from '@/services/desktop-export';
+import type { ExtensionHostService } from '@/services/extensions/host.js';
+import { hasScheduleChangesForModel } from '@/sdk/adapters/export-schedule-splice';
+import { countGeneratedTasks, useViewerStore } from '@/store';
+import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { toast } from '@/components/ui/toast';
+import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
+import { activeChangesJsonMutations, exportChangesJson } from './export-changes-json.js';
+import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
+import type { resolveExportModel } from './export-model-selection';
+import type { ExportOutputInfo } from './export-output-format.js';
+import { stepExportResult } from './export-step-result';
+import { hasGeorefEdits } from './step-export-source';
+import type { ExportDialogShellResult } from './ExportDialogShell';
+
+export type ExportScope = 'single' | 'merged';
+export type SchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+export type UnitReconciliationMode = 'auto' | 'normalize' | 'assume-shared';
+
+export interface ExportProgressState {
+  phase: string;
+  percent: number;
+  entitiesProcessed: number;
+  entitiesTotal: number;
+  currentModel?: string;
+}
+
+type ViewerState = ReturnType<typeof useViewerStore.getState>;
+
+/** Determine whether targeting `targetSchema` upgrades or downgrades `sourceSchema`. */
+export function getSchemaConversionDirection(
+  sourceSchema: SchemaVersion | '',
+  targetSchema: SchemaVersion | '',
+  isLandXmlCovered: boolean,
+): 'upgrade' | 'downgrade' | null {
+  // A covered LandXML source has no IFC schema of origin, so an "upgraded
+  // from" banner would describe a fiction.
+  if (!sourceSchema || !targetSchema || isLandXmlCovered) return null;
+  const order: Record<string, number> = { IFC2X3: 1, IFC4: 2, IFC4X3: 3, IFC5: 4 };
+  const src = order[sourceSchema] ?? 0;
+  const dst = order[targetSchema] ?? 0;
+  if (src === dst) return null;
+  return src < dst ? 'upgrade' : 'downgrade';
+}
+
+/** Parameter bag for `countExportModifications`. */
+export interface CountExportModificationsParams {
+  exportScope: ExportScope;
+  selectedModelId: string;
+  schema: SchemaVersion | '';
+  models: ViewerState['models'];
+  getMutationView: ViewerState['getMutationView'];
+  georefMutations: ViewerState['georefMutations'];
+  scheduleData: ViewerState['scheduleData'] | null;
+  scheduleIsEdited: boolean;
+  scheduleSourceModelId: string | null;
+}
+
+/** Count property, georeferencing, and schedule edits included in the selected export scope. */
+export function countExportModifications(p: CountExportModificationsParams): number {
+  // A single-model export writes only the selected model, so the pending
+  // changes banner and the "N modifications" file header must reflect that
+  // one model's count — not every loaded model's (getModifiedEntityCount).
+  // A merged export writes all models, so it keeps the aggregate count.
+  if (p.exportScope === 'single') {
+    let count = p.getMutationView(p.selectedModelId)?.getModifiedEntityCount() ?? 0;
+    // The single-model STEP export also applies the selected model's
+    // georeferencing edits, so count them (+1) when present.
+    if (hasGeorefEdits(p.georefMutations.get(p.selectedModelId))) count += 1;
+    if (hasScheduleChangesForModel(p.selectedModelId, { scheduleData: p.scheduleData, scheduleIsEdited: p.scheduleIsEdited, scheduleSourceModelId: p.scheduleSourceModelId, loadedModelCount: p.models.size })) {
+      const generated = countGeneratedTasks(p.scheduleData);
+      count += generated > 0 ? generated : 1;
+    }
+    return count;
+  }
+  // A merged export writes only the models `buildMergeInputs` keeps: their overlay edits, and their georeferencing
+  // edits unless an IFC2X3 target cannot hold them. It splices no schedule (#10669).
+  return mergedModels(p.models).reduce((count, model) => count + (p.getMutationView(model.id)?.getModifiedEntityCount() ?? 0)
+    + (p.schema !== 'IFC2X3' && hasGeorefEdits(p.georefMutations.get(model.id)) ? 1 : 0), 0);
+}
+
+/** Format merged STEP exporter progress ticks for the dialog progress bar. */
+export function formatMergedExportProgress(p: ExportProgress): ExportProgressState {
+  return {
+    phase: p.phase === 'preparing' ? 'Preparing models...'
+      : p.phase === 'entities' ? `Processing entities${p.currentModel ? ` (${p.currentModel})` : ''}...`
+      : 'Assembling file...',
+    percent: p.percent,
+    entitiesProcessed: p.entitiesProcessed,
+    entitiesTotal: p.entitiesTotal,
+    currentModel: p.currentModel,
+  };
+}
+
+export interface ExecuteExportDialogParams {
+  selectedModel: ReturnType<typeof resolveExportModel>;
+  selectedModelId: string;
+  schema: SchemaVersion | '';
+  isIfc5: boolean;
+  exportScope: ExportScope;
+  includeGeometry: boolean;
+  applyMutations: boolean;
+  changesOnly: boolean;
+  visibleOnly: boolean;
+  unitReconciliation: UnitReconciliationMode;
+  onlyKnownProperties: boolean;
+  getMutationView: ViewerState['getMutationView'];
+  getLocalHiddenIds: (modelId: string) => Set<number>;
+  getLocalIsolatedIds: (modelId: string) => Set<number> | null;
+  modifiedCount: number;
+  models: ViewerState['models'];
+  extensionHost: ExtensionHostService | null;
+  outputInfo: ExportOutputInfo;
+  exportAllowed: boolean;
+  canExportIfc: boolean;
+  landXmlSource: LandXmlIfcDownloadInput | null;
+  t: UseTranslationResult['t'];
+  surface: ExportSurface;
+  sectionOptions: (modelId?: string) => SectionExportOptions | undefined;
+  setExportProgress: (progress: ExportProgressState | null) => void;
+}
+
+/** Execute the selected ExportDialog export workflow (LandXML, merged STEP, JSON delta, IFC5, or STEP). */
+export async function executeExportDialog(params: ExecuteExportDialogParams): Promise<ExportDialogShellResult> {
+  const {
+    selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations,
+    changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView,
+    getLocalHiddenIds, getLocalIsolatedIds, modifiedCount, models, extensionHost, outputInfo,
+    exportAllowed, canExportIfc, landXmlSource, t, surface, sectionOptions, setExportProgress,
+  } = params;
+  if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+    return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+  }
+  if (!isIfc5 && !changesOnly && visibleOnly && includeGeometry && hasRetainedSectionExport(useViewerStore.getState(), exportScope === 'merged' ? models.keys() : [selectedModelId])) {
+    return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
+  }
+  if (!schema || (exportScope === 'single' && !selectedModel)) {
+    return { success: false, message: t('exportDialog.notReadyError') };
+  }
+  if (!exportAllowed) {
+    const message = t(canExportIfc ? 'exportDialog.noStepRecords.error' : 'exportDialog.landXml.error');
+    toast.error(message);
+    return { success: false, message };
+  }
+
+  // Action log: content-free emit so the miner can spot
+  // "load → export" patterns. Format label only — no path / data.
+  extensionHost?.emitAction('export.run', { format: outputInfo.ext.replace(/^\./, '') });
+
+  setExportProgress(null);
+
+  // LandXML has no IfcDataStore to re-serialise: it is DERIVED into IFC4X3
+  // through the mapping, never converted to the selector's schema.
+  if (landXmlSource && !changesOnly) {
+    const outcome = await landXmlIfcExportOutcome(landXmlSource, t);
+    if (outcome.success) {
+      trackExportCompleted({ format: 'ifc', surface });
+    }
+    return outcome;
+  }
+
+  // Set per success branch; captured once in `finally` so a thrown export
+  // never counts. Format reflects what was actually written (the IFC5 vs
+  // STEP vs changes-JSON branch), not just the schema-derived extension.
+  let exportedFormat: ExportFormat | null = null;
+  try {
+    if (!isIfc5 && exportScope === 'merged' && !changesOnly) {
+      const mergeModels = exportableModels(models), mergeModelIds = mergeModels.map(model => model.id);
+      assertPortableMergeSupported(mergeModelIds);
+      const hydratedModels = await Promise.all(mergeModels.map(async (model) => ({
+        model,
+        dataStore: await ensureModelExportReady(model.id),
+      })));
+      const { inputs: mergeInputs, portableByModel, skipped } = buildMergeInputs(hydratedModels, {
+        // georefMutations read at export time: this callback does not re-memoize on georef edits.
+        applyMutations, getMutationView, georefMutations: useViewerStore.getState().georefMutations,
+      });
+      const refusal = emptyMergeRefusal(mergeInputs, t);
+      if (refusal) { toast.error(refusal); return { success: false, message: refusal }; }
+
+      const visibility = visibleOnly
+        ? roomMergeVisibility(mergeModelIds, portableByModel, getLocalHiddenIds, getLocalIsolatedIds)
+        : { hidden: new Map<string, Set<number>>(), isolated: new Map<string, Set<number> | null>() };
+
+      const prepared = await sectionMergeInputs(mergeInputs, visibility, schema, sectionOptions);
+      // Loaded on use: the merged export is its own lazy chunk, off the startup bundle.
+      const { MergedExporter } = await import('@ifc-lite/export/merged-exporter');
+      const mergedExporter = new MergedExporter(prepared.inputs);
+      // Assemble the merged download off-heap so it does not materialise as
+      // one contiguous Uint8Array on the JS heap.
+      const result = await mergedExporter.exportBlobAsync({
+        schema,
+        projectStrategy: 'keep-first',
+        unitReconciliation,
+        visibleOnly,
+        hiddenEntityIdsByModel: prepared.visibility.hidden,
+        isolatedEntityIdsByModel: prepared.visibility.isolated,
+        description: `Merged export of ${mergeInputs.length} models from IFClite`,
+        application: 'IFClite',
+        onProgress: (p: ExportProgress) => setExportProgress(formatMergedExportProgress(p)),
+      });
+
+      setExportProgress(null);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+
+      // Named for the first model: `keep-first` makes its IfcProject the merged file's.
+      downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
+
+      const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
+      exportedFormat = 'ifc';
+      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings], t);
+    }
+
+    if (!selectedModel) {
+      return { success: false, message: t('exportDialog.notReadyError') };
+    }
+    const mutationView = getMutationView(selectedModelId);
+
+    // ── Changes only (pre-IFC5) → JSON ───────────────────────────────
+    // Built from the mutation view alone, which is why it runs BEFORE the
+    // data-store guard: a LandXML model has no data store, and this delta
+    // never needed one (#5310 review).
+    if (changesOnly && !isIfc5) {
+      const jsonMsg = exportChangesJson(selectedModelId, selectedModel.name,
+        activeChangesJsonMutations(selectedModelId, mutationView?.getMutations() || [], useViewerStore));
+      exportedFormat = 'json';
+      toast.success(jsonMsg);
+      return { success: true, message: jsonMsg };
+    }
+
+    // Every remaining branch needs a parsed data store + geometry.
+    // Native-metadata models don't carry these, so bail with a descriptive
+    // error rather than passing nulls through.
+    if (!selectedModel.ifcDataStore) {
+      throw new Error('Selected model has no parsed IFC data store available for export');
+    }
+
+    // ── IFC5 → always IFCX ──────────────────────────────────────────
+    if (isIfc5) {
+      // IFC5 carries the meshes the viewer holds; a retained model that is incomplete or shape-only would export
+      // them as if they were the model (the same guard the GLB/KMZ/USD ribbon commands use).
+      const federatedModel = models.get(selectedModelId);
+      if (includeGeometry && !changesOnly && federatedModel && hasRetainedShapeOnlyModel(new Map([[selectedModelId, federatedModel]]))) {
+        return { success: false, message: t(RETAINED_SHAPE_ONLY_REASON) };
+      }
+      const idOffset = federatedModel?.idOffset ?? 0;
+
+      // When changesOnly, restrict to mutated entities and force applyMutations
+      let localHidden: Set<number> | undefined;
+      let localIsolated: Set<number> | undefined;
+      let effectiveVisibleOnly = visibleOnly;
+      let effectiveApplyMutations = applyMutations;
+
+      if (changesOnly && mutationView) {
+        // Compute the set of entity IDs that have mutations
+        const mutations = mutationView.getMutations();
+        const mutatedEntityIds = new Set<number>();
+        for (const m of mutations) {
+          mutatedEntityIds.add(m.entityId);
+        }
+        // Use isolatedEntityIds as an allowlist to export only mutated entities
+        localIsolated = mutatedEntityIds;
+        effectiveVisibleOnly = true;
+        effectiveApplyMutations = true;
+      } else if (visibleOnly) {
+        localHidden = getLocalHiddenIds(selectedModelId);
+        localIsolated = getLocalIsolatedIds(selectedModelId) ?? undefined;
+        effectiveVisibleOnly = true;
+      }
+
+      const { exportModelIfcx } = await import('@/lib/export/model-ifcx-export');
+      const result = await exportModelIfcx({
+        modelId: selectedModelId, dataStore: selectedModel.ifcDataStore,
+        geometryResult: selectedModel.geometryResult, mutationView: mutationView ?? undefined,
+        idOffset, maxExpressId: federatedModel ? federatedModel.maxExpressId ?? 0 : undefined, models: useViewerStore.getState().models, options: {
+          includeGeometry: changesOnly ? false : includeGeometry,
+          includeProperties: true,
+          applyMutations: effectiveApplyMutations,
+          visibleOnly: effectiveVisibleOnly,
+          hiddenEntityIds: localHidden,
+          isolatedEntityIds: localIsolated,
+          onlyKnownProperties,
+          author: 'IFClite',
+          stripPathPrefix: roomExportPathPrefix(useViewerStore.getState(), selectedModelId), // room path -> file path, #4444
+        },
+      });
+
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
+      downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
+
+      const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
+      const ifcxMsg = `Exported IFCX: ${result.stats.nodeCount} nodes, ${result.stats.meshCount} meshes, ${result.stats.propertyCount} properties${losses}`;
+      if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
+      else toast.success(ifcxMsg);
+      exportedFormat = 'ifcx';
+      return { success: true, message: ifcxMsg };
+
+    // ── Pre-IFC5 full export → STEP ──────────────────────────────────
+    } else {
+      const exportDataStore = await ensureModelExportReady(selectedModelId);
+      if (!exportDataStore) {
+        throw new Error('Model data is unavailable for export');
+      }
+
+      const state = useViewerStore.getState();
+      const section = sectionOptions(selectedModelId);
+      const preserveSource = includeGeometry && !visibleOnly && !section ? 'prefer' : false;
+      const result = await exportModelStep({
+        modelId: selectedModelId,
+        section,
+        dataStore: exportDataStore,
+        mutationView: mutationView ?? undefined,
+        options: {
+          schema,
+          includeGeometry,
+          applyMutations,
+          visibleOnly,
+          hiddenEntityIds: visibleOnly ? getLocalHiddenIds(selectedModelId) : undefined,
+          isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
+          georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
+          preserveSource,
+          description: `Exported from IFClite with ${applyMutations ? modifiedCount : 0} modifications`,
+          application: 'IFClite',
+          onProgress: p => setExportProgress(stepExportProgress(p)),
+        },
+        scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: state.scheduleSourceModelId ?? null, loadedModelCount: state.models.size },
+      });
+      setExportProgress(null);
+
+      const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);
+
+      const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });
+      exportedFormat = artifact.ext;
+      return stepExportResult(stepMsg, result.stats.warnings, t);
+    }
+  } catch (error) {
+    console.error('Export failed:', error);
+    const errMsg = exportFailureMessage(error, t, selectedModel?.name);
+    toast.error(errMsg);
+    return { success: false, message: errMsg };
+  } finally {
+    if (exportedFormat) {
+      trackExportCompleted({
+        surface,
+        format: exportedFormat,
+        scope: exportScope,
+        changes_only: changesOnly,
+        visible_only: visibleOnly,
+        include_geometry: includeGeometry,
+      });
+    }
+  }
+}

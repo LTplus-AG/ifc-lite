@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop mesh.origin X offset in calculateBoundsFiltered so coordinate-bounds.test.ts detects collapsed local bounds.",
+  "key": "packages/geometry/src/coordinate-bounds.ts",
+  "mutation": "tests/evidence/geometry-coordinate-bounds/omit-origin-in-filtered-bounds.oracle.patch",
+  "test": "packages/geometry/src/coordinate-bounds.test.ts"
+}

@@ -27,7 +27,9 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import { boundsMap, entityBoundsMap, sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
+import {
+  boundsMap, entityBoundsMap, fragmentArray, fragments, fragmentSet, sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost,
+} from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
@@ -48,11 +50,11 @@ class ReplayTransaction {
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
     const { host } = this, translations = host.modelTranslations;
-    const before = host.streamingFragmentSet(), boxes = host.boundingBoxes, groups = translations.releasedEntities;
+    const before = fragmentSet(host.streamingFragments), boxes = host.boundingBoxes, groups = translations.releasedEntities;
     host.boundingBoxes = this.boxes; translations.releasedEntities = this.groups;
     try { append(); } finally {
       host.boundingBoxes = boxes; translations.releasedEntities = groups;
-      for (const fragment of host.streamingFragments) if (!before.has(fragment)) this.fragments.add(fragment);
+      for (const fragment of fragments(host.streamingFragments)) if (!before.has(fragment)) this.fragments.add(fragment);
     }
   }
 
@@ -73,11 +75,11 @@ class ReplayTransaction {
   /** Not complete: destroy its fragments still in the scene and drop its staged bounds; idempotent. */
   rollBack(): void {
     const { host } = this;
-    const gone = new Set([...this.fragments].filter((f) => host.batchedMeshes.includes(f) || host.streamingFragments.includes(f)));
+    const gone = new Set([...this.fragments].filter((f) => fragmentArray(host.batchedMeshes).includes(f) || fragmentArray(host.streamingFragments).includes(f)));
     for (const fragment of gone) destroyGpuResources(fragment);
     if (gone.size > 0) {
-      host.streamingFragments = host.streamingFragments.filter((fragment) => !gone.has(fragment));
-      host.batchedMeshes = host.batchedMeshes.filter((fragment) => !gone.has(fragment));
+      host.streamingFragments = fragmentArray(host.streamingFragments).filter((fragment) => !gone.has(fragment));
+      host.batchedMeshes = fragmentArray(host.batchedMeshes).filter((fragment) => !gone.has(fragment));
     }
     this.fragments.clear(); this.boxes.clear(); this.groups.clear();
   }

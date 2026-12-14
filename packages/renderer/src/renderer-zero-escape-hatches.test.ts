@@ -461,6 +461,7 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
   for (const [missing, local] of [
     ['boundingBoxes', () => ({ modelTranslations: { releasedEntities: new Map() } })],
     ['modelTranslations.releasedEntities', () => ({ boundingBoxes: new Map(), modelTranslations: {} })],
+    ['an array streamingFragments (a Set instead)', () => ({ streamingFragments: new Set(), boundingBoxes: new Map(), modelTranslations: { releasedEntities: new Map() } })],
   ] as const) {
     it(`completes a partial-state adapter over a real Scene that lacks ${missing}, as the cast did`, async () => {
       const h = makeReplayHarness();
@@ -468,9 +469,9 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
       h.scene.releaseGeometryData();
       h.scene.resetReleasedForRebuild();
       const real = h.renderer.getScene();
-      // `boundingBoxes` and `modelTranslations` are served from a local object; everything else is the Scene's, methods bound to it.
+      // `boundingBoxes`, `modelTranslations` (and any other key of `own`) are served from a local object; everything else is the Scene's, methods bound to it.
       const own: Record<string, unknown> = local();
-      const served = new Set(['boundingBoxes', 'modelTranslations']);
+      const served = new Set(['boundingBoxes', 'modelTranslations', ...Object.keys(own)]);
       const partial = new Proxy(real, {
         get: (target, key) => {
           if (typeof key === 'string' && served.has(key)) return own[key];

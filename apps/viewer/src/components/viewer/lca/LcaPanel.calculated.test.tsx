@@ -13,7 +13,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
-import { LCA_OVERLAY_LAYER_ID } from './useLcaImpactColours';
+import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
 import { LcaPanel } from './LcaPanel.js';
 
 // The wall is all concrete; the slab has concrete without a volume and some glulam.

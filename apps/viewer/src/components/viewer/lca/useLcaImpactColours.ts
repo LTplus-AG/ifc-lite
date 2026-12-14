@@ -5,11 +5,7 @@
 import { useEffect, useMemo } from 'react';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
 import { useViewerStore } from '@/store';
-import { impactColours } from '@/lib/lca/impact-colours';
-
-export const LCA_OVERLAY_LAYER_ID = 'lca-impact';
-/** Above lens colouring (50) and animation (100), below the flood check (150) and Gantt selection (200). */
-const LCA_OVERLAY_PRIORITY = 140;
+import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 
 /**
  * Colours elements by impact while the panel shows them, and removes the
@@ -20,7 +16,7 @@ export function useLcaImpactColours(result: LcaResult | null, indicator: Indicat
   useEffect(() => {
     // Turning colours off runs the previous cleanup, which removes the layer.
     if (!coloured) return;
-    useViewerStore.getState().registerOverlayLayer({ id: LCA_OVERLAY_LAYER_ID, priority: LCA_OVERLAY_PRIORITY, hiddenIds: null, colorOverrides: coloured.colours });
+    useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(coloured.colours));
     return () => useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
   }, [coloured]);
   return coloured?.thresholds ?? [];

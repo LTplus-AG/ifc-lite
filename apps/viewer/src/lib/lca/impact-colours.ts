@@ -9,7 +9,15 @@
  */
 
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
-import type { RGBA } from '@/store/slices/overlaySlice';
+import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
+
+export const LCA_OVERLAY_LAYER_ID = 'lca-impact';
+/** Above lens colouring (50) and animation (100), below the flood check (150) and Gantt selection (200). */
+const LCA_OVERLAY_PRIORITY = 140;
+
+/** The impact-colour layer, published by the panel while it shows colours and by `lca.setColours`. */
+export const lcaOverlayLayer = (colours: Map<number, RGBA>): OverlayLayer =>
+  ({ id: LCA_OVERLAY_LAYER_ID, priority: LCA_OVERLAY_PRIORITY, hiddenIds: null, colorOverrides: colours });
 
 /** Low to high, colour-blind safe (viridis stops). */
 export const IMPACT_RAMP: readonly RGBA[] = [

@@ -11,7 +11,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
 import { UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
-import { LCA_OVERLAY_LAYER_ID } from './useLcaImpactColours';
+import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
 import { LcaPanel } from './LcaPanel.js';
 
 const entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'IfcSlab' }];

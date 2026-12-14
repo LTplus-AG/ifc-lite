@@ -32,6 +32,8 @@ export function sampleLiveFrames(renderer: Pick<Renderer, 'getFrameStats'>) {
   let since = performance.now();
   let remaining = 12;
   const timer = setInterval(() => {
+    // A callback already queued at cancellation must respect the cap too.
+    if (remaining <= 0) return;
     const previous = since;
     since = performance.now();
     if (document.hidden || isAnalyticsOptedOut()) return;
@@ -44,5 +46,5 @@ export function sampleLiveFrames(renderer: Pick<Renderer, 'getFrameStats'>) {
     });
     if (--remaining === 0) clearInterval(timer);
   }, 10_000);
-  return () => clearInterval(timer);
+  return () => { remaining = 0; clearInterval(timer); };
 }

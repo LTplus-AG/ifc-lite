@@ -135,7 +135,6 @@
    421 packages/drawing-2d/src/edge-extractor.ts
    565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts
-   436 packages/drawing-2d/src/line-merger.ts
    417 packages/drawing-2d/src/object-styles.ts
    489 packages/drawing-2d/src/styles.ts
    805 packages/drawing-2d/src/types.ts

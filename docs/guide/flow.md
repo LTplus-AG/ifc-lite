@@ -531,8 +531,10 @@ digest from the reviewed file with `ifc-lite flow digest <graph.flow.json>
 includes the graph and Player inputs, so changing script code, a request
 destination, or an input invalidates the approval. Grants are exact: a
 `network.fetch` grant names one host, with no `*` or `*.example.com`
-pattern, and covers only an identical request. `run_flow` runs the graph and
-inputs with object keys sorted, which is the form the digest names.
+pattern, and covers only an identical request. For a graph that requests a
+`secret.read` or `network.fetch` capability, `run_flow` runs the graph and
+inputs with object keys sorted, the form the digest names; other graphs, and
+`ifc-lite flow run`, keep the authored key order.
 
 Every secret value at least 6 characters long is redacted — as
 `<secret:NAME>` — from run logs, node outputs, error messages, and

@@ -153,7 +153,9 @@ const describeFlow: Tool = {
     const io = describeFlowIO(doc, registry);
     // Grants are bound to the graph plus Player inputs; describe_flow has no
     // inputs, so it reports what a run_flow without inputs would see.
-    const { grants } = configuredFlowGrants(doc, {}, registry, ctx);
+    const declared = parseCapabilities(doc.capabilities);
+    const { grants } = declared.ok && declared.value.some(isExternalCapability)
+      ? configuredFlowGrants(doc, {}, registry, ctx) : { grants: [] };
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
     const ok = diagnostics.length === 0 && unavailable.length === 0;

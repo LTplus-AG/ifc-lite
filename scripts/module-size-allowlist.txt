@@ -185,7 +185,7 @@
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs
    560 scripts/check-isolate-expansion-routing.mjs
-   957 scripts/check-issue-queue.mjs
+   682 scripts/check-issue-queue.mjs
    512 scripts/check-module-size.mjs
    855 scripts/check-review-posted.mjs
    425 scripts/check-source-text-assertions.mjs

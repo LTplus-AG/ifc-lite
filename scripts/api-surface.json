@@ -5406,6 +5406,7 @@
     "roomFrameToModelWorld: function",
     "roomOutline: function",
     "setElementSizeInStore: function",
+    "setMaterialColorInStore: function",
     "setTopConstraintInStore: function",
     "shiftBox: function",
     "spaceMeshTriangles: function",
@@ -6326,6 +6327,12 @@
     "MergeExportResult: interface",
     "MergeModelInput: interface",
     "MergedExporter: class"
+  ],
+  "@ifc-lite/export/step-records": [
+    "effectiveCreatedRecord: function",
+    "effectiveReferencers: function",
+    "effectiveSourceRecord: function",
+    "serializeStepValue: function"
   ],
   "@ifc-lite/extensions": [
     "ACTION_INTENTS: const",
@@ -10127,6 +10134,7 @@
     "measureUnit: function",
     "mergeInheritedPropertySets: function",
     "mergeInheritedQuantitySets: function",
+    "namedMetadataValue: function",
     "normalizeIfcTypeName: function",
     "normalizeMapUnitName: function",
     "parseAuthoredKeySpec: function",
@@ -10138,6 +10146,7 @@
     "parsePath: function",
     "parseSourceHeader: function",
     "parseStepValue: function",
+    "positionalMetadataValue: function",
     "propertyDefinitionRefsOfValue: function",
     "propertyDefinitionsInModel: function",
     "quantitySiScale: function",

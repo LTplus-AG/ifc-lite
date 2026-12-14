@@ -42,6 +42,15 @@ const headerCell = (label: string) => {
   assert.ok(span, `a header for ${label} renders`);
   return span!.closest('div')!;
 };
+/** The header's sort arrow: 'up', 'down' or null. Primitive, so a failure prints a short diff. */
+const sortArrow = (label: string) => {
+  const cell = headerCell(label);
+  if (cell.querySelector('svg.lucide-arrow-up')) return 'up';
+  return cell.querySelector('svg.lucide-arrow-down') ? 'down' : null;
+};
+/** The header's grouping-level marker label, or null. */
+const levelMarker = (label: string) =>
+  headerCell(label).querySelector('[aria-label^="grouping level"]')?.getAttribute('aria-label') ?? null;
 /** Whether the header is highlighted as the colour-lens column. */
 const isColoured = (label: string) => headerCell(label).className.includes('bg-primary/10');
 const sortButton = (label: string) => headerCell(label).querySelector('button')!;
@@ -61,15 +70,15 @@ describe('ListResultsTable — column header row', () => {
     // The test store has no models, so show all rows instead of only the visible ones.
     click(document.body.querySelector<HTMLElement>('[aria-label="Showing visible objects only"]')!);
     assert.deepEqual(typeColumn(), ['Slab', 'Wall', 'Door'], 'result order at first');
-    assert.equal(headerCell('Type').querySelector('svg.lucide-arrow-up, svg.lucide-arrow-down'), null, 'unsorted at first');
+    assert.equal(sortArrow('Type'), null, 'unsorted at first');
 
     click(sortButton('Type'));
-    assert.ok(headerCell('Type').querySelector('svg.lucide-arrow-up'), 'first click sorts ascending');
-    assert.equal(headerCell('Storey').querySelector('svg.lucide-arrow-up, svg.lucide-arrow-down'), null);
+    assert.equal(sortArrow('Type'), 'up', 'first click sorts ascending');
+    assert.equal(sortArrow('Storey'), null, 'only the clicked column shows a sort arrow');
     assert.deepEqual(typeColumn(), ['Door', 'Slab', 'Wall'], 'rows sorted by Type, ascending');
 
     click(sortButton('Type'));
-    assert.ok(headerCell('Type').querySelector('svg.lucide-arrow-down'), 'second click flips to descending');
+    assert.equal(sortArrow('Type'), 'down', 'second click flips to descending');
     assert.deepEqual(typeColumn(), ['Wall', 'Slab', 'Door'], 'rows sorted by Type, descending');
   });
 
@@ -77,9 +86,9 @@ describe('ListResultsTable — column header row', () => {
     const grouping: ListGrouping = { columnId: 'storey', columnIds: ['storey', 'type'], sumColumnIds: ['area'] };
     render(<ListResultsTable result={result} modelUnits={new Map()} grouping={grouping} onGroupingChange={() => {}} />);
 
-    assert.ok(headerCell('Storey').querySelector('[aria-label="grouping level 1"]'));
-    assert.ok(headerCell('Type').querySelector('[aria-label="grouping level 2"]'));
-    assert.equal(headerCell('Area').querySelector('[aria-label^="grouping level"]'), null);
+    assert.equal(levelMarker('Storey'), 'grouping level 1', 'the first grouped column shows level 1');
+    assert.equal(levelMarker('Type'), 'grouping level 2', 'the second grouped column shows level 2');
+    assert.equal(levelMarker('Area'), null, 'an ungrouped column shows no level');
     const marks = (label: string) => [...headerCell(label).querySelectorAll('button span')].map((s) => s.textContent);
     assert.ok(marks('Area').includes('Σ'), 'the summed column carries the sum marker');
     assert.ok(!marks('Type').includes('Σ'), 'an unsummed column does not');
@@ -92,7 +101,7 @@ describe('ListResultsTable — column header row', () => {
 
     render(<ListResultsTable result={result} modelUnits={new Map()} />);
     assert.equal(document.body.querySelectorAll('[aria-label="Column options"]').length, 0, 'read-only tables have no column menu');
-    assert.match(headerCell('Area').querySelector('[title]')?.getAttribute('title') ?? '', /^Area: Drag to resize/);
+    assert.match(headerCell('Area').querySelector('[title]')?.getAttribute('title') ?? '', /^Area: Drag to resize/, 'read-only tables keep the resize handle');
   });
 
   it('highlights the column chosen from its menu to drive the colour lens', () => {

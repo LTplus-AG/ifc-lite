@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/cdt/constraints.rs b/rust/geometry/src/cdt/constraints.rs
+--- a/rust/geometry/src/cdt/constraints.rs
++++ b/rust/geometry/src/cdt/constraints.rs
+@@ -196,3 +196,3 @@
+
+-        depth.iter().map(|&d| d == 1).collect()
++        depth.iter().map(|&d| d > 0 && d % 2 == 1).collect()
+     }

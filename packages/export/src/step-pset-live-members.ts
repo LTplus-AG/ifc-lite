@@ -291,11 +291,9 @@ export function liveSetMembers(
     }
     if (touched) {
       const current = base ?? sourceBase ?? readBase();
-      if (!current) {
-        // Nothing to rebuild (empty or deleted set): skip. Otherwise refuse rather than rewrite untouched members lossily.
-        if (members.length === 0 || view.isPropertySetDeleted?.(entityId, setName) === true) continue;
-        throw new Error(`Cannot rebuild edited property set "${setName}" on #${entityId}: the view returned no base property rows`);
-      }
+      // Without base rows a touched set cannot be rebuilt or withheld safely (renames and entity deletions hide
+      // members the caller would re-add), so refuse rather than rewrite members lossily.
+      if (!current) throw new Error(`Cannot rebuild edited property set "${setName}" on #${entityId}: the view returned no base property rows`);
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       const present = at >= 0;
       if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;

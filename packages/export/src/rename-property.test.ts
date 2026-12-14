@@ -2469,27 +2469,32 @@ it('refuses a touched set on a partial view without getBasePropertiesForEntity i
   const touched = await setup(pSetExtra);
   touched.view.setPositionalAttribute(9, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
   touched.view.setProperty(1, 'P', 'Height', 120, PropertyValueType.Real);
-  const noBase = new Proxy(touched.view, {
+  const withoutBase = (view: MutablePropertyView): MutablePropertyView => new Proxy(view, {
     get(target, key) {
       if (key === 'getBasePropertiesForEntity') return undefined;
       const value: unknown = Reflect.get(target, key, target);
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  expect(() => touched.writeView(noBase)).toThrow('Cannot rebuild edited property set "P" on #1');
+  expect(() => touched.writeView(withoutBase(touched.view))).toThrow('Cannot rebuild edited property set "P" on #1');
 
-  // A touched set the session deleted has nothing to rebuild, so the same partial view exports and withholds it.
+  // Deleted and renamed sets refuse too: without base rows the caller would re-add or lose hidden members.
   const deletedSet = await setup(pSetExtra);
   deletedSet.view.setPositionalAttribute(9, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
   deletedSet.view.deletePropertySet(1, 'P');
-  const noBaseDeleted = new Proxy(deletedSet.view, {
-    get(target, key) {
-      if (key === 'getBasePropertiesForEntity') return undefined;
-      const value: unknown = Reflect.get(target, key, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  expect(deletedSet.writeView(noBaseDeleted)).not.toMatch(/IFCPROPERTYSET\([^;]*'P'/);
+  expect(() => deletedSet.writeView(withoutBase(deletedSet.view))).toThrow('Cannot rebuild edited property set "P" on #1');
+  const renamedSet = await setup(pSetExtra);
+  renamedSet.view.setPositionalAttribute(12, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
+  renamedSet.view.renameProperty([1], path('P'), path('Q'));
+  expect(() => renamedSet.writeView(withoutBase(renamedSet.view))).toThrow('Cannot rebuild edited property set "P" on #1');
+
+  // An entity-deleted member stays out: P keeps only the edited #12.
+  const memberDeleted = await setup(pSetExtra);
+  memberDeleted.view.setPositionalAttribute(12, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 50 } });
+  memberDeleted.view.deleteEntity(9);
+  const memberDeletedOut = memberDeleted.writeView(withoutBase(memberDeleted.view));
+  expect(memberDeletedOut).not.toMatch(/^#9=/m);
+  expect(memberDeletedOut).toContain("#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#12));");
 });
 
 it('keeps one unit slot per live occurrence when a rename is pinned to another source id (#13362 code review r12 finding 2)', () => {

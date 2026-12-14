@@ -41,6 +41,41 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     await assert.rejects(xlsxTable(zip.slice().buffer, 'forged'), /unpacks to more than 32 MB/);
   });
 
+  it('refuses a part whose local header names it otherwise than the directory, as JSZip reads the local name', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Requirements').addRow(['Entity']);
+    wb.addWorksheet('Other').addRow(['x']);
+    const parts = unzipSync(new Uint8Array(await bytesOf(wb)));
+    // A second copy of sheet2 under a name of sheet1's length, so either header can be renamed to the other.
+    const zip = zipSync({ ...parts, 'xl/worksheets/junk01.xml': parts['xl/worksheets/sheet2.xml'] });
+    const latin = new TextDecoder('latin1').decode(zip);
+    const name = 'xl/worksheets/sheet1.xml';
+    const junk = 'xl/worksheets/junk01.xml';
+    assert.equal(name.length, junk.length);
+    // The first copy of a name is in its local header, the last in the directory.
+    const cases = [
+      ['cd sheet1, lfh junk', latin.indexOf(name), junk],
+      ['cd junk, lfh sheet1', latin.indexOf(junk), name],
+      ['junk part: cd sheet1, lfh junk', latin.lastIndexOf(junk), name],
+    ] as const;
+    for (const [label, at, text] of cases) {
+      const forged = zip.slice();
+      forged.set(new TextEncoder().encode(text), at);
+      await assert.rejects(xlsxTable(forged.slice().buffer, label), /not a zip it can read/, label);
+    }
+    // A local name of another length is refused too (stored, so the shifted data still reads as some part).
+    const stored = zipSync(parts, { level: 0 });
+    const short = stored.slice();
+    // The part's own local header (signature, 26 bytes, then its name), not the name quoted in another part's text.
+    const plain = new TextDecoder('latin1').decode(stored);
+    let lfh = -1;
+    for (let at = plain.indexOf(name); at >= 0 && lfh < 0; at = plain.indexOf(name, at + 1)) if (plain.startsWith('PK\x03\x04', at - 30)) lfh = at - 30;
+    assert.ok(lfh >= 0);
+    short[lfh + 26] -= 1;
+    await assert.rejects(boundedXlsx(short), /not a zip it can read/);
+    assert.equal((await xlsxTable(zip.slice().buffer, 'same')).headers[0], 'Entity');
+  });
+
   it('stops inflating at the limit instead of inflating the whole part first', async () => {
     // 200 MB of zeros, deflated a megabyte at a time so building it allocates little.
     const out: Uint8Array[] = [];
@@ -250,6 +285,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const rid = /<sheet [^>]*r:id="([^"]*)"/.exec(text(base['xl/workbook.xml']))?.[1] ?? '';
     const rooted = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target="/xl/worksheets/sheet2.xml"'));
     assert.equal((await xlsxTable(rooted.slice().buffer, 'rooted')).headers[0], 'x');
+    // Spaces and `/xl/` in any mix are stripped, millions of them without overflowing the stack.
+    const mixed = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target=" \t/xl/ /xl/worksheets/sheet2.xml"'));
+    assert.equal((await xlsxTable(mixed.slice().buffer, 'mixed')).headers[0], 'x');
+    const deep = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, `Target="${' '.repeat(4_000_000)}${'/xl/'.repeat(1_000_000)}worksheets/sheet2.xml"`));
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(deep))).filter((n) => n.startsWith('xl/worksheets/')), ['xl/worksheets/sheet2.xml']);
     const twice = edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `<Relationship Id="${rid}" Type="t" Target="worksheets/sheet2.xml"/></Relationships>`));
     assert.equal((await xlsxTable(twice.slice().buffer, 'twice')).headers[0], 'x');
     // A part the table never reads may be named twice: it is not read either way.
@@ -486,6 +526,29 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     await assert.rejects(xlsxTable(bytes, 'strings'), /more than 8,000,000 characters/);
   });
 
+  it('reads one shared rich text once, however many cells or merged cells show it', { timeout: 30_000 }, async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Requirements').getCell('A1').value = 'x';
+    const base = unzipSync(new Uint8Array(await bytesOf(wb)));
+    const enc = (xml: string) => new TextEncoder().encode(xml);
+    const sheetXml = new TextDecoder().decode(base['xl/worksheets/sheet1.xml']);
+    // One string of 100,000 empty runs: no text to count, but every cell showing it used to read every run.
+    const sst = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si>${'<r><t></t></r>'.repeat(100_000)}</si></sst>`;
+    const withData = (data: string, after = '') =>
+      zipSync({ ...base, 'xl/sharedStrings.xml': enc(sst), 'xl/worksheets/sheet1.xml': enc(sheetXml.replace(/<sheetData>[\s\S]*<\/sheetData>/, `<sheetData>${data}</sheetData>${after}`)) });
+    const col = (i: number) => String.fromCharCode(65 + i);
+    const cells = Array.from({ length: 15_000 }, (_, r) => `<row r="${r + 1}">${[0, 1, 2, 3].map((c) => `<c r="${col(c)}${r + 1}" t="s"><v>0</v></c>`).join('')}</row>`).join('');
+    const merged = withData('<row r="1"><c r="A1" t="s"><v>0</v></c></row>', '<mergeCells count="1"><mergeCell ref="A1:XFD12"/></mergeCells>');
+    for (const [label, bytes] of [['60,000 cells', withData(cells)], ['196,608 merged cells', merged]] as const) {
+      assert.ok(bytes.length < 1024 * 1024, label);
+      const started = performance.now();
+      const table = await xlsxTable(bytes.slice().buffer, label);
+      // Empty runs are no text: the sheet reads as empty, and fast.
+      assert.deepEqual(table.headers, [], label);
+      assert.ok(performance.now() - started < 10_000, `${label}: ${Math.round(performance.now() - started)} ms`);
+    }
+  });
+
   it('keeps a row only as wide as its last cell, and refuses a sheet past the cell limit', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Requirements');
@@ -517,6 +580,15 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal(cellValueText({ sharedFormula: 'B2', result: 'EI60' }), 'EI60');
     assert.equal(cellValueText({ text: { richText: [{ text: 'a' }, { text: 'b' }] }, hyperlink: 'https://x' }), 'ab');
     assert.equal(cellValueText(null), '');
+    // Text read from an object is kept by the object and by its runs, whichever exceljs shares between cells.
+    let reads = 0;
+    const runs = [{ get text() { reads += 1; return 'a'; } }];
+    const seen = new WeakMap<object, string>();
+    for (let i = 0; i < 3; i++) assert.equal(cellValueText({ richText: runs }, seen), 'a');
+    assert.equal(reads, 1);
+    const fresh = { get richText() { return [...runs]; } };
+    for (let i = 0; i < 3; i++) assert.equal(cellValueText(fresh, seen), 'a');
+    assert.equal(reads, 2);
     // A year past 9999 takes more than ten characters.
     assert.equal(cellValueText(new Date(Date.UTC(10000, 0, 1))), '+010000-01-01');
   });

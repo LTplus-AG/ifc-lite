@@ -97,9 +97,10 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const next = at + 46 + nameLength + u16(bytes, at + 30) + u16(bytes, at + 32);
     // A record runs past the directory.
     if (next > dirEnd) throw broken();
+    const nameAt = at + 46;
     let name: string;
     try {
-      name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+      name = decoder.decode(bytes.subarray(nameAt, nameAt + nameLength));
     } catch (cause) {
       throw new Error('the xlsx file names an entry in bytes that are not UTF-8', { cause });
     }
@@ -121,6 +122,9 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
     if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
     if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50 || u16(bytes, local + 6) & 1) throw broken();
+    // JSZip takes a part's name from its local header, this from the directory: they must be the same bytes.
+    if (u16(bytes, local + 26) !== nameLength || local + 30 + nameLength > bytes.length) throw broken();
+    for (let k = 0; k < nameLength; k++) if (bytes[local + 30 + k] !== bytes[nameAt + k]) throw broken();
     const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
     if (from + size > bytes.length) throw broken();
     const data = bytes.subarray(from, from + size);
@@ -152,20 +156,36 @@ function isoDate(date: Date): string {
 /**
  * A cell value as text, read from exceljs's value rather than its `text`, which drops a formula's
  * `0` or `false` result, prints `[object Object]` for an error, and throws on some hyperlinks.
- * A formula gives its result; an error (`#DIV/0!`) or a missing result is no value.
+ * A formula gives its result; an error (`#DIV/0!`) or a missing result is no value. Text read from an object is
+ * kept in `seen` by that object and by its rich text, which exceljs shares between every cell that shows one shared
+ * string and every cell of a merge: each is then read once, not once per cell.
  */
-export function cellValueText(value: unknown): string {
+export function cellValueText(value: unknown, seen = new WeakMap<object, string>()): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (typeof value === 'boolean') return String(value);
   if (value instanceof Date) return isoDate(value);
   if (typeof value !== 'object') return '';
-  const v = value as Record<string, unknown>;
+  const known = seen.get(value);
+  if (known !== undefined) return known;
+  const text = objectText(value as Record<string, unknown>, seen);
+  seen.set(value, text);
+  return text;
+}
+
+function objectText(v: Record<string, unknown>, seen: WeakMap<object, string>): string {
   if ('error' in v) return '';
-  if ('formula' in v || 'sharedFormula' in v) return cellValueText(v.result);
-  if (Array.isArray(v.richText)) return v.richText.map((run: unknown) => cellValueText((run as { text?: unknown } | null)?.text)).join('');
-  if ('text' in v) return cellValueText(v.text); // a hyperlink: its text, plain or rich
+  if ('formula' in v || 'sharedFormula' in v) return cellValueText(v.result, seen);
+  const runs = v.richText;
+  if (Array.isArray(runs)) {
+    const known = seen.get(runs);
+    if (known !== undefined) return known;
+    const text = runs.map((run: unknown) => cellValueText((run as { text?: unknown } | null)?.text, seen)).join('');
+    seen.set(runs, text);
+    return text;
+  }
+  if ('text' in v) return cellValueText(v.text, seen); // a hyperlink: its text, plain or rich
   return '';
 }
 
@@ -191,11 +211,12 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   const numbers: number[] = [];
   let cells = 0;
   let text = 0;
+  const seen = new WeakMap<object, string>();
   ws.eachRow({ includeEmpty: false }, (row) => {
     // Only cells that exist (`getCell` would create every empty one), and a row only as wide as its last cell.
     const found: [number, string][] = [];
     row.eachCell({ includeEmpty: false }, (cell: CellLike, c) => {
-      const value = cellValueText(cell.isMerged && cell.master ? cell.master.value : cell.value);
+      const value = cellValueText(cell.isMerged && cell.master ? cell.master.value : cell.value, seen);
       if (value !== '') found.push([c, value]);
       text += value.length;
       // Per cell: one row may repeat one long shared string thousands of times.

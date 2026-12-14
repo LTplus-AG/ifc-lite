@@ -124,6 +124,19 @@ export const neededPart = (name: string): boolean => NEEDED.has(name) || WORKSHE
 
 /** What the workbook's parts have used so far: elements in all and by tree entry, merged cells, bytes. */
 interface Budget { elements: number; seen: Map<Kept, number>; mergedCells: number; bytes: number }
+/**
+ * A sheet's part as exceljs finds it: `xl/` and the target, less any leading space or `/xl/`. exceljs strips them with
+ * `/^(\s|\/xl\/)+/`, which overflows the stack on a few million of them; this walks them instead.
+ */
+function sheetPath(target: string): string {
+  let at = 0;
+  for (;;) {
+    if (/\s/.test(target.charAt(at))) at += 1;
+    else if (target.startsWith('/xl/', at)) at += 4;
+    else return `xl/${target.slice(at)}`;
+  }
+}
+
 /** Whether to keep an element its tree allows, asked before it is counted; one not kept is dropped with all in it. */
 type Keep = (name: string, attributes: Record<string, string>) => boolean;
 
@@ -156,7 +169,7 @@ export function rebuiltParts(
   const keeps: Partial<Record<keyof typeof PARTS, Keep>> = {
     'xl/_rels/workbook.xml.rels': (name, a) => {
       if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) {
-        const path = `xl/${a.Target.replace(/^(\s|\/xl\/)+/, '')}`;
+        const path = sheetPath(a.Target);
         worksheets.set(a.Id, WORKSHEET.test(path) ? path : EXCELJS_WORKSHEET.test(path) && names.has(path) ? null : undefined);
       }
       return true;

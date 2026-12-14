@@ -297,11 +297,13 @@ describe('lexical matcher benchmark', () => {
 
   it('stops the other workers and aborts in-flight matches on the first failure (Neon r1, #13356)', async () => {
     let calls = 0;
+    const signals: (AbortSignal | undefined)[] = [];
     // Whether each in-flight call's signal was aborted when its own work ended.
     const abortedWhenDone: boolean[] = [];
     const failing: Matcher = {
       match: (_query, _dataset, _topK, signal) => {
         const call = calls++;
+        signals.push(signal);
         return new Promise((resolve, reject) => setTimeout(() => {
           if (call === 0) return reject(new Error('provider down'));
           abortedWhenDone.push(signal?.aborted === true);
@@ -312,6 +314,8 @@ describe('lexical matcher benchmark', () => {
     await expect(scoreBenchmark(failing, kbob, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(calls).toBe(4);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals.every((s) => s === signals[0])).toBe(true);
     expect(abortedWhenDone).toEqual([true, true, true]);
   });
 

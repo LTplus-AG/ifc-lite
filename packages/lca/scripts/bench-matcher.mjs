@@ -14,17 +14,19 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { createRootBudget } from '@ifc-lite/ai';
-import { chatCompletionsTransport, flowAiConfig } from '@ifc-lite/ai/chat-completions';
-import { lexicalMatcher, parseDataset } from '../dist/index.js';
-import { modelMatcher } from '../dist/model-matcher.js';
-import { scoreBenchmark } from '../test/fixtures/score-benchmark.mjs';
 
 const unknown = process.argv.slice(2).filter((arg) => arg !== '--model');
 if (unknown.length > 0) {
   console.error(`unknown argument ${unknown.join(' ')}; usage: node scripts/bench-matcher.mjs [--model]`);
   process.exit(1);
 }
+
+// Imported after the argument check, so a bad argument fails even without a build.
+const { createRootBudget } = await import('@ifc-lite/ai');
+const { chatCompletionsTransport, flowAiConfig } = await import('@ifc-lite/ai/chat-completions');
+const { lexicalMatcher, parseDataset } = await import('../dist/index.js');
+const { modelMatcher } = await import('../dist/model-matcher.js');
+const { scoreBenchmark } = await import('../test/fixtures/score-benchmark.mjs');
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const kbob = parseDataset(read('../datasets/kbob-2009-1-2022-v9.0.json'));

@@ -13,9 +13,9 @@
 
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 
-import { joined, MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_INFLATED, newBudget, partKind, rebuiltPart, tooBig, unreadable } from './xlsx-parts';
+import { joined, MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_INFLATED, neededPart, rebuiltParts, tooBig, unreadable } from './xlsx-parts';
 
-export { MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS } from './xlsx-parts';
+export { MAX_XLSX_CELLS, MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS } from './xlsx-parts';
 
 /** Characters of cell text the table may hold: one shared string may fill many cells. */
 export const MAX_XLSX_TEXT = 8_000_000;
@@ -75,10 +75,9 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   if (dirEnd === undefined) throw broken();
   const count = u16(bytes, eocd + 10);
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
-  const parts: Record<string, Uint8Array> = {};
+  const raw = new Map<string, Uint8Array>();
   const decoder = new TextDecoder();
   let total = 0;
-  const budget = newBudget();
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
     if (at + 46 > bytes.length || u32(bytes, at) !== 0x02014b50) throw broken();
@@ -101,17 +100,17 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);
     total += out.length;
     if (total > MAX_XLSX_INFLATED) throw tooBig();
-    // exceljs strips a leading `/`. Only names `partKind` knows reach zipSync, so no `__proto__` part can.
+    // exceljs strips a leading `/`. A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) is refused, not
+    // read once and counted once: which copy exceljs would read is not for this to guess.
     const kept = name.replace(/^\//, '');
-    const kind = partKind(kept);
-    if (!kind) continue;
-    // A part named twice (`/xl/workbook.xml` and `xl/workbook.xml`) would be counted twice and read once.
-    if (parts[kept]) throw new Error(`the xlsx file holds "${kept.slice(0, 40)}" twice`);
-    parts[kept] = rebuiltPart(SaxesParser, decoder.decode(out), kind, budget);
+    if (!neededPart(kept)) continue;
+    if (raw.has(kept)) throw new Error(`the xlsx file holds "${kept.slice(0, 40)}" twice`);
+    raw.set(kept, out);
   }
   // The directory holds more records than the end record counts.
   if (at !== dirEnd) throw broken();
-  return zipSync(parts, { level: 0 });
+  // Only names `rebuiltParts` asks for reach zipSync, so no `__proto__` part can.
+  return zipSync(rebuiltParts(SaxesParser, raw), { level: 0 });
 }
 
 /** A date as an ISO date, or date-time when it has a time; an invalid date is no value. */

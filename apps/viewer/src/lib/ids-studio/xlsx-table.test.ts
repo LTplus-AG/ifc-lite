@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
-import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
+import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_CELLS, MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
 
 /** The smallest part the bound keeps and reads back: an empty relationships list. */
 const REL = new TextEncoder().encode('<Relationships/>');
@@ -167,7 +167,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     // A merge covering the sheet, or more merges than exceljs checks quickly, is refused.
     edit('xl/worksheets/sheet1.xml', 'ref="C1:D1"', 'ref="A1:XFD500"');
     assert.ok(16384 * 500 > MAX_XLSX_MERGED_CELLS);
-    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 2,000,000 cells/);
+    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 200,000 cells/);
+    // So is one merge of fewer cells than that once exceljs's objects for it are counted with the rest.
+    edit('xl/worksheets/sheet1.xml', 'ref="A1:XFD500"', 'ref="A1:B1000000"');
+    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 200,000 cells/);
+    edit('xl/worksheets/sheet1.xml', 'ref="A1:B1000000"', 'ref="A1:XFD500"');
     const many = Array.from({ length: 2001 }, (_, i) => `<mergeCell ref="E${i + 1}:F${i + 1}"/>`).join('');
     edit('xl/worksheets/sheet1.xml', /<mergeCells count="1">/, `<mergeCells count="2002">${many}`);
     edit('xl/worksheets/sheet1.xml', 'ref="A1:XFD500"', 'ref="C1:D1"');
@@ -199,11 +203,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       await assert.rejects(boundedXlsx(withPart(sheet, merge([ref]))), /which is not a cell range/, ref);
     }
     // An entity is read as exceljs reads it: `&#65;1` is A1.
-    await assert.rejects(boundedXlsx(withPart(sheet, merge(['&#65;1:XFD1048576']))), /merges more than 2,000,000 cells/);
-    // The merge budget spans sheets.
-    const many = (from: number) => Array.from({ length: 1200 }, (_, i) => `A${from + i}:B${from + i}`);
-    const both = { ...base, [sheet]: new TextEncoder().encode(merge(many(1))(text(base[sheet]))), 'xl/worksheets/sheet2.xml': new TextEncoder().encode(merge(many(1))(text(base['xl/worksheets/sheet2.xml']))) };
-    await assert.rejects(boundedXlsx(zipSync(both)), /more than 2,000 merged ranges/);
+    await assert.rejects(boundedXlsx(withPart(sheet, merge(['&#65;1:XFD1048576']))), /merges more than 200,000 cells/);
+    // A sheet the table does not read is not read at all: its merges neither count nor reach exceljs.
+    const many = Array.from({ length: 2001 }, (_, i) => `A${i + 1}:B${i + 1}`);
+    const other = unzipSync(await boundedXlsx(withPart('xl/worksheets/sheet2.xml', merge(many))));
+    assert.ok(!('xl/worksheets/sheet2.xml' in other));
+    await assert.rejects(boundedXlsx(withPart(sheet, merge(many))), /more than 2,000 merged ranges/);
     // Every defined-names block goes, and a merge reference is written back plainly.
     const named = withPart('xl/workbook.xml', (x) => x.replace('<sheets>', '<definedNames><definedName name="A">Requirements!$A$1:$XFD$1048576</definedName></definedNames><sheets>').replace('</sheets>', '</sheets><definedNames><definedName name="B">Other!$A:$XFD</definedName></definedNames>'));
     assert.ok(!text(unzipSync(await boundedXlsx(named))['xl/workbook.xml']).includes('definedName'));
@@ -235,10 +240,36 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     ]) {
       await assert.rejects(boundedXlsx(edited(sheet, edit)), /which is not a cell in the sheet/, edit.toString());
     }
-    // Sheets are numbered again in the order listed, however high their own numbers.
+    // Only the first sheet listed is kept, numbered 1 however high its own number.
     const book = edited('xl/workbook.xml', (x) => x.replace('sheetId="1"', 'sheetId="2000000000"').replace('sheetId="2"', 'sheetId="7"'));
-    assert.deepEqual([...text(unzipSync(await boundedXlsx(book))['xl/workbook.xml']).matchAll(/sheetId="(\d+)"/g)].map((m) => m[1]), ['1', '2']);
+    const renumbered = unzipSync(await boundedXlsx(book));
+    assert.deepEqual([...text(renumbered['xl/workbook.xml']).matchAll(/sheetId="(\d+)"/g)].map((m) => m[1]), ['1']);
+    assert.deepEqual(Object.keys(renumbered).filter((n) => n.startsWith('xl/worksheets/')), [sheet]);
     assert.equal((await xlsxTable(book.slice().buffer, 'renumbered')).headers[0], 'Entity');
+    // The first sheet is found as exceljs finds it, through its relationship: here it is sheet2.xml.
+    const swapped = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/worksheets\/sheet1\.xml/, 'TMP').replace(/worksheets\/sheet2\.xml/, '/xl/worksheets/sheet1.xml').replace('TMP', 'worksheets/sheet2.xml'));
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(swapped))).filter((n) => n.startsWith('xl/worksheets/')), ['xl/worksheets/sheet2.xml']);
+    assert.equal((await xlsxTable(swapped.slice().buffer, 'swapped')).headers[0], 'x');
+    // A target may start with `/xl/`, and of two relationships with one id exceljs takes the last.
+    const rid = /<sheet [^>]*r:id="([^"]*)"/.exec(text(base['xl/workbook.xml']))?.[1] ?? '';
+    const rooted = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, 'Target="/xl/worksheets/sheet2.xml"'));
+    assert.equal((await xlsxTable(rooted.slice().buffer, 'rooted')).headers[0], 'x');
+    const twice = edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `<Relationship Id="${rid}" Type="t" Target="worksheets/sheet2.xml"/></Relationships>`));
+    assert.equal((await xlsxTable(twice.slice().buffer, 'twice')).headers[0], 'x');
+    // A part the table never reads may be named twice: it is not read either way.
+    assert.equal((await xlsxTable(zipSync({ ...base, '/docProps/app.xml': base['docProps/app.xml'] }).slice().buffer, 'docProps')).headers[0], 'Entity');
+    // A first sheet whose relationship names no worksheet leaves none: the next sheet is not read in its place.
+    const lost = edited('xl/workbook.xml', (x) => x.replace(/r:id="[^"]*"/, 'r:id="rId99"'));
+    await assert.rejects(xlsxTable(lost.slice().buffer, 'lost'), /the workbook has no worksheet/);
+    // Five hundred sheets each with a cell in column XFD: exceljs would make 16,384 columns for every one.
+    const wide = new ExcelJS.Workbook();
+    for (let i = 0; i < 500; i++) wide.addWorksheet(`S${i}`).getCell('XFD1').value = 1;
+    const one = unzipSync(await boundedXlsx(new Uint8Array(await bytesOf(wide))));
+    assert.deepEqual(Object.keys(one).filter((n) => n.startsWith('xl/worksheets/')), ['xl/worksheets/sheet1.xml']);
+    // The root keeps its namespace declarations, but no element may give more than 100 attributes.
+    const spaces = Array.from({ length: 101 }, (_, i) => ` xmlns:n${i}="urn:n${i}"`).join('');
+    await assert.rejects(boundedXlsx(edited(sheet, (x) => x.replace('<worksheet ', `<worksheet${spaces} `))), /gives one element more than 100 attributes/);
+    await assert.rejects(boundedXlsx(edited(sheet, (x) => x.replace('<row r="1"', `<row r="1"${spaces.replace(/xmlns:/g, 'a')}`))), /gives one element more than 100 attributes/);
     // A prefixed copy of an attribute exceljs reads is not that attribute.
     const prefixed = unzipSync(await boundedXlsx(edited(sheet, (x) => x.replace('ref="C1:D1"', 'ref="C1:D1" x:ref="A1:XFD1048576" xmlns:x="urn:x"'))));
     assert.ok(!text(prefixed[sheet]).includes('XFD'), text(prefixed[sheet]));
@@ -246,22 +277,22 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const styles = text(unzipSync(await boundedXlsx(zipSync(base)))['xl/styles.xml']);
     assert.ok(!/<fonts|<fills|<borders|fontId/.test(styles) && styles.includes('<cellXfs>'), styles);
     await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs>${'<xf/>'.repeat(MAX_XLSX_FORMATS + 1)}`))), /more than 65,490 <xf> elements/);
-    // Every element kept is counted over the whole workbook, so splitting it over sheets does not help.
+    // Every element kept is counted, and all of them together: exceljs keeps several objects for each.
     const rows = (n: number) => (x: string) => x.replace('<sheetData>', `<sheetData>${'<row/>'.repeat(n)}`);
     const over = [
-      [edited(sheet, rows(1_048_577)), /more than 1,048,576 <row> elements/],
-      [zipSync({ ...base, [sheet]: new TextEncoder().encode(rows(600_000)(text(base[sheet]))), 'xl/worksheets/sheet2.xml': new TextEncoder().encode(rows(600_000)(text(base['xl/worksheets/sheet2.xml']))) }), /more than 1,048,576 <row> elements/],
-      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData><row>${'<c/>'.repeat(2_000_001)}</row>`)), /more than 2,000,000 <c> elements/],
-      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData><row><c t="inlineStr"><is>${'<r/>'.repeat(2_000_001)}</is></c></row>`)), /more than 2,000,000 <r> elements/],
-      [edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `<si>${'<r/>'.repeat(2_000_001)}</si><si>`)), /more than 2,000,000 <r> elements/],
-      [edited('xl/workbook.xml', (x) => x.replace('<sheets>', `<sheets>${'<sheet/>'.repeat(1000)}`)), /more than 1,000 <sheet> elements/],
+      [edited(sheet, rows(400_001)), /more than 400,000 elements the table reads/],
+      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData><row>${'<c/>'.repeat(MAX_XLSX_CELLS + 1)}</row>`)), /more than 250,000 <c> elements/],
+      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData>${`<row>${'<c s="1"/>'.repeat(16_384)}</row>`.repeat(16)}`)), /more than 250,000 <c> elements/],
+      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData><row><c t="inlineStr"><is>${'<r/>'.repeat(400_001)}</is></c></row>`)), /more than 400,000 elements the table reads/],
+      [edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `<si>${'<r/>'.repeat(400_001)}</si><si>`)), /more than 400,000 elements the table reads/],
       [edited('xl/styles.xml', (x) => x.replace('<cellXfs', `<numFmts>${'<numFmt/>'.repeat(MAX_XLSX_FORMATS + 1)}</numFmts><cellXfs`)), /more than 65,490 <numFmt> elements/],
-      // Each limit held alone fits; all of them at once do not.
-      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData>${'<row/>'.repeat(1_000_000)}<row>${'<c/>'.repeat(1_999_000)}<c t="inlineStr"><is>${'<r/>'.repeat(10_000)}</is></c></row>`)), /more than 3,000,000 elements the table reads/],
+      // Rows and cells each under their limit, and merged cells under theirs, still count together.
+      [edited(sheet, (x) => x.replace('<sheetData>', `<sheetData>${'<row/>'.repeat(200_000)}<row r="300000">${'<c/>'.repeat(200_000)}</row>`)), /more than 400,000 elements the table reads/],
+      [edited(sheet, (x) => rows(260_000)(x).replace('ref="C1:D1"', 'ref="A300000:A450000"')), /more than 400,000 elements the table reads/],
       // A `>` is written back as `&gt;`: the rebuilt parts are held to the same 32 MB as the zip.
       [edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `<si><t>${'>'.repeat(9_000_000)}</t></si><si>`)), /unpacks to more than 32 MB/],
     ] as const;
-    for (const [book, refusal] of over) await assert.rejects(boundedXlsx(book), refusal);
+    for (const [i, [book, refusal]] of over.entries()) await assert.rejects(boundedXlsx(book), refusal, `case ${i}`);
     // Long text and attributes are written back whole, even with a surrogate pair across the 64 KB pieces they are
     // escaped in. That pieces keep memory down is not tested here: under a 256 MB heap a 30 MB formatCode of `>` is
     // refused at about 314 MB RSS, where escaping it whole runs out of memory.
@@ -292,12 +323,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       const expected = read.includes(k) ? 'read Entity' : k === 'xl/_rels/workbook.xml.rels empty' ? 'the workbook has no worksheet' : 'the xlsx file is not a workbook it can read';
       assert.equal(v, expected, k);
     }
-    assert.deepEqual([...kept].sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']);
+    assert.deepEqual([...kept].sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml']);
     // Broken XML is a workbook it cannot read; an error exceljs names keeps its words.
     const sheet1 = 'xl/worksheets/sheet1.xml';
     assert.equal(await outcome(edited(sheet1, (x) => x.replace('</row>', '</sheetData>'))), 'the xlsx file is not a workbook it can read');
     assert.equal(await outcome(edited(sheet1, (x) => x.replace('<mergeCell ref="C1:D1"/>', '<mergeCell ref="C1:D1"/><mergeCell ref="D1:E1"/>'))), 'the xlsx file is not a workbook it can read: Cannot merge already merged cells');
-    await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(2_000_001)}<si>`))), /more than 2,000,000 <si> elements/);
+    await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(400_001)}<si>`))), /more than 400,000 elements the table reads/);
     await assert.rejects(boundedXlsx(edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `${'<Relationship/>'.repeat(1001)}</Relationships>`))), /more than 1,000 <Relationship> elements/);
   });
 
@@ -417,7 +448,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const dense = new ExcelJS.Workbook();
     const sheet = dense.addWorksheet('Requirements');
     for (let r = 1; r <= 200; r++) sheet.getCell(r, 16384).value = 'x';
-    await assert.rejects(xlsxTable(await bytesOf(dense), 'dense'), /more than 2,000,000 cells/);
+    await assert.rejects(xlsxTable(await bytesOf(dense), 'dense'), /more than 250,000 cells/);
   });
 
   it('reads formula results, errors, rich text, hyperlinks and dates from the cell value', async () => {

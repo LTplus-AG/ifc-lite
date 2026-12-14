@@ -13,23 +13,31 @@
 
 const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
 const MODIFIERS = [
-  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board',
+  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar bed', 'brick wall', 'masonry mortar', 'masonry wall', 'MDF board', 'Holzfenster',
   'Platte', 'Fassade', 'Kalk', 'Stein', 'Mauerwerk', 'Mauerstein', 'Stahl', 'Beton', 'Holz', 'Glas', 'Sand', 'Kies', 'Mörtel', 'Putz', 'Fliesen', 'Bodenbelag', 'Pflaster', 'Dach', 'Wand', 'Arbeitsplatte', 'Gipskarton', 'Dämmung', 'Splitt', 'Schotter', 'Fenster', 'Tür', 'Rahmen', 'Spanplatte', 'Faserplatte', 'ohne Mörtel',
-  'revêtement', 'dalle', 'dalles', 'carrelage', 'pavé', 'mur', 'toiture', 'façade ventilée', 'mortier', 'enduit', 'sable', 'gravier', 'acier', 'verre', 'bois', 'béton', 'brique', 'maçonnerie', 'plan de travail', 'panneau', 'plaque', 'composite bois', 'fenêtre', 'porte', 'cadre',
+  'revêtement', 'dalle', 'dalles', 'carrelage', 'pavé', 'mur', 'toiture', 'façade ventilée', 'mortier', 'enduit', 'sable', 'gravier', 'acier', 'verre', 'bois', 'béton', 'brique', 'maçonnerie', 'plan de travail', 'panneau', 'plaque', 'composite bois', 'composite de bois', 'fenêtre', 'porte', 'cadre',
 ];
 
 export const SWEEP_NAMES = [...new Set(STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])))];
 
 /** Names whose match the fix changes on purpose, and the code they get now (`null`: unassigned). */
+/**
+ * Names whose match the fix changes on purpose, and the code they get now
+ * (`null`: unassigned). A later word naming another product (`brick mortar`)
+ * is still ignored, as on main, where these were Backstein or Sand (#13691).
+ */
 export const INTENDED: Readonly<Record<string, string | null>> = {
   ...Object.fromEntries(
-    ['Sand lime', 'Sandlime', 'Calcium silicate'].flatMap((s) => ['block', 'blocks', 'brick', 'bricks', 'brickwork', 'blockwork'].map((m) => [`${s} ${m}`, '02.002'])),
+    ['Sand lime', 'Sandlime', 'Calcium silicate'].flatMap((s) =>
+      ['block', 'blocks', 'brick', 'bricks', 'brickwork', 'blockwork', 'brick mortar', 'blocks mortar bed', 'brick wall'].map((m) => [`${s} ${m}`, '02.002']),
+    ),
   ),
   'Sand lime stone': '02.002',
   'Sand lime stones': '02.002',
   'stone Sand lime': '02.002',
-  'Granite masonry': null,
-  'Natural stone masonry': null,
+  ...Object.fromEntries(['Granite', 'Natural stone'].flatMap((s) => ['masonry', 'masonry mortar', 'masonry wall'].map((m) => [`${s} ${m}`, null]))),
   ...Object.fromEntries(['wood', 'Holz', 'bois'].flatMap((w) => [[`MDF ${w}`, '07.012'], [`${w} MDF`, '07.012']])),
+  ...Object.fromEntries(['Wood', 'Holz', 'Bois'].map((w) => [`${w} MDF board`, '07.012'])),
   'composite bois MDF': '07.012',
+  'composite de bois MDF': '07.012',
 };

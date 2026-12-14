@@ -86,7 +86,7 @@ interface Reading extends Negated {
 
 /**
  * Words a text implies (`Stahlbeton`, `bewehrt`: rebar). A denial or a fibre
- * right before an implying word cancels it across spaces or one unspaced hyphen or dash only:
+ * right before an implying word cancels it across whitespace or one unspaced hyphen or dash only:
  * `nicht bewehrt` and `GFK-bewehrt`, never `nicht, bewehrt` or `nicht 200 bewehrt`.
  */
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {

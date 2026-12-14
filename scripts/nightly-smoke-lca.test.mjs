@@ -40,11 +40,13 @@ export const parseDataset = (json) => json;
 export const calculate = () => ({ totals: { gwp: { total: 600 } }, rows: [{}] });
 `;
 
-/** Runs the smoke against a fake lca whose model-matcher module is `matcher`. */
-function smokeWith(name, matcher) {
+// Refuses the limits the real createRootBudget refuses.
+const AI = 'export const createRootBudget = (l) => { if (!(l.maxRequests > 0 && l.maxOutputTokens > 0)) throw new RangeError("Root budget limits must be positive safe integers"); return {}; };\n';
+
+/** Runs the smoke against a fake lca whose model-matcher module is `matcher`, and a fake ai. */
+function smokeWith(name, matcher, ai = AI) {
   const dir = join(TMP, name);
-  // Refuses the limits the real createRootBudget refuses.
-  fakePackage(dir, '@ifc-lite/ai', { '.': 'export const createRootBudget = (l) => { if (!(l.maxRequests > 0 && l.maxOutputTokens > 0)) throw new RangeError("Root budget limits must be positive safe integers"); return {}; };\n' });
+  fakePackage(dir, '@ifc-lite/ai', { '.': ai });
   fakePackage(dir, '@ifc-lite/lca', { '.': LCA_INDEX, './model-matcher': matcher });
   const script = NIGHTLY_ALLOW.get('@ifc-lite/lca');
   const smoke = join(dir, basename(script));
@@ -79,4 +81,10 @@ test('lca smoke: fails when the model matcher never reaches the transport', () =
   const r = smokeWith('silent', 'export const modelMatcher = () => ({ match: async () => [] });\n');
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /^Error: modelMatcher gave \[\] after 0 request\(s\), expected SMOKE\.1 at 0\.9 after 1$/m);
+});
+
+test('lca smoke: fails when npm\'s ai refuses the budget the smoke builds', () => {
+  const r = smokeWith('budget', WORKING, 'export const createRootBudget = (l) => { if (l.maxTotalCost === undefined) throw new RangeError("maxTotalCost is required"); return {}; };\n');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /^RangeError: maxTotalCost is required$/m);
 });

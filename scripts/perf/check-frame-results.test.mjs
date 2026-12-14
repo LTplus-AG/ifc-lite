@@ -217,3 +217,19 @@ test('#13350 the timeout distinguishes unjoined presentations from a silent view
   await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 40 }),
     /settled=true, collectedSlots=40, collectedPresented=40, joined=0, presented=0/);
 });
+
+test('#13694 the upload breakdown sums per destination across frames and keeps the largest write', () => {
+  const uploads = (vertex, uniform, texture, largest) => ({ vertex, index: 0, uniform, storage: 0, other: 0, texture, writes: 2, largest });
+  const frame = (writeBytes, page) => ({ mainThreadMs: 1, scriptMs: 0, skippedSlots: 0,
+    page: { presents: 1, cbMs: 1, submits: 0, outsideSubmits: 0, draws: 0, writeBytes, outsideWriteBytes: 0, ...page } });
+  const rows = drivenFrameRows('F', 'streaming-load', [
+    frame(3072, { uploads: uploads(2048, 1024, 512, 2048) }),
+    frame(2048, { uploads: uploads(1024, 1024, 4096, 4096) }),
+    { mainThreadMs: 1, scriptMs: 0, skippedSlots: 0, page: null },
+  ]);
+  const value = Object.fromEntries(rows.map((row) => [row.metric, row.value]));
+  assert.equal(value.gpu_write_kib, 5);
+  assert.equal(value.gpu_write_vertex_kib + value.gpu_write_uniform_kib, value.gpu_write_kib);
+  assert.deepEqual([value.gpu_write_vertex_kib, value.gpu_write_uniform_kib, value.gpu_texture_write_kib], [3, 2, 4.5]);
+  assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
+});

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { CRITERIA, deriveEvidence, rowVerdict } from './frame-ratchet-evidence.mjs';
+import { computeRows, CRITERIA, deriveEvidence, rowVerdict } from './frame-ratchet-evidence.mjs';
 import { loadCeilingFile } from '../perf-ratchet/ceilings.mjs';
 import { frameMetricId, RATCHETED_FRAME_METRICS } from '../perf-ratchet/measure-browser-frames.mjs';
 
@@ -137,4 +137,13 @@ test('#6975 criteria: scripted and throttled orbit/hover rows never get a ceilin
     assert.equal(verdict(row, builds([5, 5, 5, 5, 5], [5, 5, 5, 5, 5])).kind, 'informational', metric);
   }
   assert.throws(() => verdict(load('gpu_draws'), builds([1, 1, 1, 1], [1, 1, 1, 1, 1])), /admitted runs/);
+});
+
+test('#13694 a row only newer artifacts report is judged on those builds alone, never on missing values', () => {
+  const art = (run, commit, values) => ({ run: String(run), commit, measuredAt: '2026-12-14T00:00:00Z', admitted: true, values });
+  const older = [1, 2, 3, 4, 5].map((i) => art(i, 'a', { 'F/streaming-load/gpu_write_kib': 100 }));
+  const newer = [6, 7, 8, 9, 10].map((i) => art(i, 'b', { 'F/streaming-load/gpu_write_kib': 100, 'F/streaming-load/gpu_write_calls': 7 + (i % 2) }));
+  const calls = computeRows([...older, ...newer], 'b').find((r) => r.metric === 'gpu_write_calls');
+  assert.deepEqual(Object.keys(calls.stats), ['b']);
+  assert.equal(calls.verdict.kind, 'informational');
 });

@@ -17,6 +17,10 @@
  *              with `presents > 0` is a RENDERED frame and one without is IDLE.
  *   submits    `GPUQueue.submit` calls; `draws` every draw* on a render pass.
  *   writeBytes `GPUQueue.writeBuffer` payload bytes (uploads, uniforms).
+ *   uploads    the same writes split by the target buffer's usage, plus
+ *              `GPUQueue.writeTexture` payload, call count and the largest
+ *              single write (#13694). Diagnostic only: it says which kind of
+ *              upload moved when `writeBytes` does.
  *
  * GPU work issued OUTSIDE any rAF callback (streaming uploads from a worker
  * message handler) is attributed to the next frame's `outside*` fields.
@@ -36,6 +40,21 @@ export interface FrameProbeConfig {
   workDone: boolean;
 }
 
+/** Upload bytes by destination (#13694). A buffer with several usages counts once, as the first of vertex, index, uniform, storage. */
+export interface UploadBreakdown {
+  vertex: number;
+  index: number;
+  uniform: number;
+  storage: number;
+  other: number;
+  /** `GPUQueue.writeTexture` payload bytes; not part of `writeBytes`. */
+  texture: number;
+  /** `writeBuffer` plus `writeTexture` calls. */
+  writes: number;
+  /** Largest single write, bytes. */
+  largest: number;
+}
+
 /** One rAF frame, as recorded in the page. */
 export interface FrameRecord {
   /** rAF timestamp (ms, the page's performance timeline). */
@@ -51,6 +70,8 @@ export interface FrameRecord {
   /** GPU calls made between the previous frame's callbacks and this frame's. */
   outsideSubmits: number;
   outsideWriteBytes: number;
+  /** This frame's uploads, including those made outside rAF since the previous frame. */
+  uploads: UploadBreakdown;
   /** `onSubmittedWorkDone` latency (ms) when measured and resolved, else null. */
   workDoneMs: number | null;
 }
@@ -78,6 +99,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   let current: FrameRecord | null = null;
   let inCallback = false;
   const outside = { submits: 0, writeBytes: 0 };
+  const noUploads = (): UploadBreakdown => ({ vertex: 0, index: 0, uniform: 0, storage: 0, other: 0, texture: 0, writes: 0, largest: 0 });
+  let outsideUploads = noUploads();
   let workDoneQueue: { onSubmittedWorkDone(): Promise<void> } | null = null;
   let timestampQuery = false;
   let foregroundInterruptions = 0;
@@ -91,6 +114,18 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   const bump = (field: keyof Counters, amount: number) => {
     if (inCallback && current) current[field] += amount;
     else if (field === 'submits' || field === 'writeBytes') outside[field] += amount;
+  };
+
+  const upload = (kind: 'vertex' | 'index' | 'uniform' | 'storage' | 'other' | 'texture', bytes: number) => {
+    const uploads = inCallback && current ? current.uploads : outsideUploads;
+    uploads[kind] += bytes;
+    uploads.writes += 1;
+    uploads.largest = Math.max(uploads.largest, bytes);
+  };
+  // GPUBufferUsage.VERTEX, INDEX, UNIFORM, STORAGE.
+  const bufferKind = (buffer: unknown) => {
+    const usage = (buffer as { usage?: number } | undefined)?.usage ?? 0;
+    return usage & 0x20 ? 'vertex' : usage & 0x10 ? 'index' : usage & 0x40 ? 'uniform' : usage & 0x80 ? 'storage' : 'other';
   };
 
   const patch = (proto: Record<string, unknown> | undefined, name: string, before: (self: unknown, args: unknown[]) => void) => {
@@ -112,6 +147,12 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     const data = args[2] as { byteLength?: number } | undefined;
     const size = typeof args[4] === 'number' ? args[4] : (data?.byteLength ?? 0);
     bump('writeBytes', size);
+    upload(bufferKind(args[0]), size);
+  });
+  patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
+    const data = args[1] as { byteLength?: number } | undefined;
+    const layout = args[2] as { offset?: number } | undefined;
+    upload('texture', Math.max(0, (data?.byteLength ?? 0) - (layout?.offset ?? 0)));
   });
   for (const draw of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {
     patch(proto('GPURenderPassEncoder'), draw, () => bump('draws', 1));
@@ -132,8 +173,9 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       finish();
       current = {
         ts, callbacks: 0, cbMs: 0, presents: 0, submits: 0, draws: 0, writeBytes: 0,
-        outsideSubmits: outside.submits, outsideWriteBytes: outside.writeBytes, workDoneMs: null,
+        outsideSubmits: outside.submits, outsideWriteBytes: outside.writeBytes, uploads: outsideUploads, workDoneMs: null,
       };
+      outsideUploads = noUploads();
       outside.submits = 0;
       outside.writeBytes = 0;
     }

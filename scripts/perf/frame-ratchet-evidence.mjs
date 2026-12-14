@@ -121,7 +121,8 @@ export function computeRows(artifacts, seed) {
   return keys.map((key) => {
     const [fixture, scenario, metric] = key.split('/');
     const builds = {};
-    for (const a of admitted) {
+    // A row the rig added later (#13694) is judged only on the builds that report it.
+    for (const a of admitted.filter((x) => key in x.values)) {
       const b = (builds[a.commit] ??= { runs: [], values: [] });
       b.runs.push(a.run);
       b.values.push(a.values[key]);

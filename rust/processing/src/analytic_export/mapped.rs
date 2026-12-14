@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::GeometryRouter;
 use nalgebra::Matrix4;
 
@@ -64,7 +64,7 @@ impl MappedSourceCache {
     fn source(
         &mut self, item: &DecodedEntity, decoder: &mut EntityDecoder,
     ) -> Result<MappedSource, String> {
-        let id = item.get_ref(0)
+        let id = item.ref_at(slot::IfcMappedItem::MAPPING_SOURCE)
             .ok_or_else(|| format!("entity #{} has missing or invalid MappingSource", item.id))?;
         if let Some(cached) = self.entries.get(&id) {
             #[cfg(test)]
@@ -111,7 +111,7 @@ fn load_source(item: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Mapp
     if !rep.ifc_type.is_subtype_of(IfcType::IfcRepresentation) {
         return Err(format!("MappedRepresentation #{} has wrong type {}", rep.id, rep.ifc_type.name()));
     }
-    let items_attr = rep.get(3)
+    let items_attr = rep.attr(slot::IfcRepresentation::ITEMS)
         .ok_or_else(|| format!("MappedRepresentation #{} has missing Items", rep.id))?;
     let refs = items_attr.as_list()
         .ok_or_else(|| format!("MappedRepresentation #{} has missing or malformed Items", rep.id))?;

@@ -64,10 +64,10 @@ export interface HttpTransportOptions extends SessionCapacityOptions {
   /** Maximum request body bytes. */
   maxBodyBytes?: number;
   /**
-   * Browser Origins allowed to read JSON-RPC responses cross-origin. Empty /
-   * undefined (the default) means NO browser cross-origin access — a page the
-   * user visits cannot read responses or invoke tools. Operators who genuinely
-   * need browser access opt in explicitly (CLI `--allow-origin`).
+   * Browser Origins allowed to make JSON-RPC requests and read responses
+   * cross-origin. Empty / undefined (the default) means NO browser cross-origin
+   * access — a page the user visits cannot invoke tools. Operators who
+   * genuinely need browser access opt in explicitly (CLI `--allow-origin`).
    */
   allowedOrigins?: string[];
 }
@@ -76,7 +76,7 @@ export class HttpTransport {
   private server: Server;
   private sessions: SessionTable;
   private opts: HttpTransportOptions;
-  /** Browser Origins permitted to read responses (empty = none). */
+  /** Browser Origins permitted to make requests and read responses (empty = none). */
   private allowedOrigins: Set<string>;
   /** Host header values accepted, to defeat DNS rebinding. */
   private allowedHosts: Set<string>;
@@ -150,9 +150,21 @@ export class HttpTransport {
       return;
     }
 
-    // Reflect CORS only for an explicitly allowlisted Origin — never `*` — so a
-    // visited web page cannot read JSON-RPC responses or invoke tools by default.
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    // A browser does not need to read a response for a request to consume a
+    // session or invoke a tool. Reject every present, malformed or untrusted
+    // Origin before authentication, body reads and session work. Origin-less
+    // native clients remain valid; browser access is an explicit opt-in.
+    const originHeader = req.headers.origin;
+    if (originHeader !== undefined && (
+      typeof originHeader !== 'string' ||
+      originHeader.length === 0 ||
+      !this.allowedOrigins.has(originHeader)
+    )) {
+      res.statusCode = 403;
+      res.end('Forbidden');
+      return;
+    }
+    const origin = typeof originHeader === 'string' ? originHeader : undefined;
     setCors(res, origin, this.allowedOrigins);
     if (req.method === 'OPTIONS') { res.statusCode = 204; res.end(); return; }
 

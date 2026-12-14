@@ -66,9 +66,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
     --bsdd <url>            Override bSDD endpoint.
     --allow <path>          Restrict file-system access to this directory or
                             file (repeatable). Applies to stdio and HTTP.
-    --allow-origin <origin> Permit a browser Origin to read HTTP responses
-                            cross-origin (repeatable). Default: none — visited
-                            web pages cannot read responses or invoke tools.
+    --allow-origin <origin> Permit a browser Origin to make HTTP requests and
+                            read responses cross-origin (repeatable). Default:
+                            none — visited web pages cannot invoke tools.
                             With --bridge: an extra Origin that may connect.
     --viewer                Auto-open the in-process WebGL viewer at startup.
     --viewer-port <n>       Preferred viewer port (0 = auto).

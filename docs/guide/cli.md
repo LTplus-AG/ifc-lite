@@ -1586,7 +1586,7 @@ ifc-lite mcp install --client claude-desktop ./model.ifc   # add it to a client'
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer and open the URL in the browser |
-| `--allow-origin <origin>` | Let a browser origin read HTTP responses (repeatable) |
+| `--allow-origin <origin>` | Let a browser origin make HTTP requests and read responses (repeatable) |
 | `--bridge`, `--bridge-port`, `--bridge-viewer-url`, `--channel` | Serve the model open in a browser tab; see the [MCP guide](mcp.md#bridge-to-a-browser-tab) |
 
 `ifc-lite mcp` and the standalone `ifc-lite-mcp` binary run the same code and take the same flags. Run `ifc-lite mcp --help` for the full list.

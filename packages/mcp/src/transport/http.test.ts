@@ -87,6 +87,89 @@ async function initSession(port: number, token: string): Promise<string> {
   return sid as string;
 }
 
+describe('HttpTransport origin boundary', () => {
+  let transport: HttpTransport | undefined;
+
+  afterEach(async () => {
+    await transport?.close();
+    transport = undefined;
+  });
+
+  async function start(counts: { authentications: number; builds: number }): Promise<number> {
+    const started = new HttpTransport({
+      port: 0,
+      host: '127.0.0.1',
+      maxSessions: 1,
+      allowedOrigins: ['https://trusted.example'],
+      authenticator: {
+        authenticate: () => {
+          counts.authentications++;
+          return ALICE;
+        },
+      },
+      sessionFactory: {
+        build: (scope, sessionId) => {
+          counts.builds++;
+          return createMCPServer({ version: VERSION, scope, sessionId });
+        },
+      },
+    });
+    transport = started;
+    await started.listen();
+    return started.port() as number;
+  }
+
+  // Security regression acf_a504fd8613c92489ac148351a78b9315: a page whose
+  // Origin is not allowlisted must not consume the only session slot blindly.
+  it('rejects a disallowed Origin before authentication or session allocation', async () => {
+    const counts = { authentications: 0, builds: 0 };
+    const port = await start(counts);
+
+    const denied = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      headers: { Origin: 'https://attacker.example', 'Content-Type': 'text/plain' },
+      body: INITIALIZE,
+    });
+    expect(denied.status).toBe(403);
+    expect(counts).toEqual({ authentications: 0, builds: 0 });
+
+    // The rejected request did not consume the one available slot, and native
+    // MCP clients that correctly omit Origin retain their existing behavior.
+    const native = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: INITIALIZE,
+    });
+    expect(native.status).toBe(200);
+    expect(native.headers.get('mcp-session-id')).toBeTruthy();
+    expect(counts).toEqual({ authentications: 1, builds: 1 });
+  });
+
+  it('allows configured browser origins and their preflight requests', async () => {
+    const counts = { authentications: 0, builds: 0 };
+    const port = await start(counts);
+    const headers = { Origin: 'https://trusted.example' };
+
+    const preflight = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'OPTIONS',
+      headers: { ...headers, 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(headers.Origin);
+    expect(counts).toEqual({ authentications: 0, builds: 0 });
+
+    const allowed = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: INITIALIZE,
+    });
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(headers.Origin);
+    expect(allowed.headers.get('mcp-session-id')).toBeTruthy();
+    expect(counts).toEqual({ authentications: 1, builds: 1 });
+  });
+});
+
 describe('HttpTransport session identity', () => {
   let transport: HttpTransport;
   let port: number;

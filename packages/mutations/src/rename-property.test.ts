@@ -2877,3 +2877,74 @@ it('keeps id-less base member deleted after rename + set + delete and leaves sam
   expect(sibling.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties))
     .toMatchObject([{ name: 'X', value: 'second' }]);
 });
+
+it('rejects any rename history upfront without applying earlier rows when applyMutationsBatch target lacks renameProperty (#13362 code review round 22 finding 4)', () => {
+  const makeTargetWithoutRename = () => {
+    const target: MutationApplyTarget = {
+      setProperty: vi.fn(),
+      deleteProperty: vi.fn(),
+      deletePropertySet: vi.fn(),
+      deleteQuantitySet: vi.fn(),
+      deleteQuantity: vi.fn(() => null),
+      setQuantity: vi.fn(),
+      createQuantitySet: vi.fn(),
+      setPositionalAttribute: vi.fn(),
+      setEntityType: vi.fn(),
+      setAttribute: vi.fn(),
+      createPropertySet: vi.fn(),
+      deleteEntity: vi.fn(),
+    };
+    return target;
+  };
+  const expectNoTargetCalls = (target: MutationApplyTarget) => {
+    for (const fn of Object.values(target)) {
+      expect(fn).toHaveBeenCalledTimes(0);
+    }
+  };
+
+  // 1. Whole-set rename P -> R preceded by an earlier plain setProperty: must throw upfront and apply nothing.
+  const source = new MutablePropertyView(null, 'm');
+  source.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ name: 'Width', value: 10, type: PropertyValueType.Real }] },
+    { name: 'Other', properties: [{ name: 'Code', value: 'orig', type: PropertyValueType.String }] },
+  ]);
+  const plainSet = source.setProperty(1, 'Other', 'Code', 'before');
+  source.renameProperty([1], set('P'), set('R'));
+  const targetWholeSet = makeTargetWithoutRename();
+  expect(() => applyMutationsBatch(targetWholeSet, source.getMutations(), () => false, () => {}, vi.fn()))
+    .toThrow(/Incomplete rename history for P -> R: target cannot replay rename history/);
+  expectNoTargetCalls(targetWholeSet);
+
+  // 2. Standalone renameRemoval preceded by an earlier plain setProperty: must throw upfront without applying plainSet.
+  const renameRemovalDelProp = {
+    id: 'm_del',
+    type: 'DELETE_PROPERTY' as const,
+    timestamp: 1,
+    modelId: 'm',
+    entityId: 1,
+    psetName: 'P',
+    propName: 'A',
+    renameRemoval: 'member' as const,
+  };
+  const targetRemoval = makeTargetWithoutRename();
+  expect(() => applyMutationsBatch(targetRemoval, [plainSet, renameRemovalDelProp], () => false, () => {}, vi.fn()))
+    .toThrow(/Incomplete rename history for P\.A: target cannot replay rename history/);
+  expectNoTargetCalls(targetRemoval);
+
+  // 3. UPDATE_PROPERTY with propertyRename: true and no renamedPath preceded by plainSet: must throw upfront and apply nothing.
+  const propRenameSource = fixture();
+  propRenameSource.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+  const propRenameEdit = propRenameSource.setProperty(1, 'Common', 'Size', 42, PropertyValueType.Real);
+  expect(propRenameEdit.type).toBe('UPDATE_PROPERTY');
+  expect(propRenameEdit.propertyRename).toBe(true);
+  expect(propRenameEdit.renamedPath).toBeUndefined();
+  const targetPropRename = makeTargetWithoutRename();
+  expect(() => applyMutationsBatch(targetPropRename, [plainSet, propRenameEdit], () => false, () => {}, vi.fn()))
+    .toThrow(/Incomplete rename history for Common\.Size: target cannot replay rename history/);
+  expectNoTargetCalls(targetPropRename);
+
+  // 4. Control: propertyRename: false without rename history still applies normally.
+  const targetControl = makeTargetWithoutRename();
+  applyMutationsBatch(targetControl, [{ ...plainSet, propertyRename: false }], () => false, () => {}, vi.fn());
+  expect(targetControl.setProperty).toHaveBeenCalledTimes(1);
+});

@@ -67,6 +67,14 @@ export interface MutationApplyTarget {
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
 
+function formatRenameMutationPath(mutation: Mutation): string {
+  if (mutation.renamedPath?.from && mutation.renamedPath?.to) {
+    const format = (p: PropertyPath) => (p.propName === undefined ? p.psetName : `${p.psetName}.${p.propName}`);
+    return `${format(mutation.renamedPath.from)} -> ${format(mutation.renamedPath.to)}`;
+  }
+  return mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
+}
+
 /**
  * Apply a batch of mutations (e.g., from imported change set) against
  * `target`. The callbacks give this function the narrow pieces of the view's
@@ -85,6 +93,16 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
 ): void {
+  if (!target.renameProperty) {
+    const renameMutation = mutations.find(
+      m => Boolean(m.renameRemoval) || Boolean(m.renamedPath) || m.propertyRename === true,
+    );
+    if (renameMutation) {
+      throw new Error(
+        `Incomplete rename history for ${formatRenameMutationPath(renameMutation)}: target cannot replay rename history`,
+      );
+    }
+  }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a
   // matching DELETE_ENTITY in the same batch doesn't tombstone an
@@ -170,10 +188,6 @@ export function applyMutationsBatch(
         break;
 
       case 'DELETE_PROPERTY':
-        if (mutation.renameRemoval) {
-          const path = mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
-          throw new Error(`Incomplete rename history for ${path}: target cannot replay rename removals`);
-        }
         if (mutation.psetName && mutation.propName) {
           target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
         }

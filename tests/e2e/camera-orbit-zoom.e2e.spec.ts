@@ -102,14 +102,6 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
-  await page.addInitScript(() => {
-    // True on the next animation frame, false after 100 ms without one, so a wait on
-    // frames still wakes, and can meet its deadline, while frames stall (#13673).
-    (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__ = () => new Promise((r) => {
-      const timer = setTimeout(() => r(false), 100);
-      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
-    });
-  });
   if (CPU_THROTTLE > 1) {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
@@ -132,12 +124,17 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
       && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
   }, undefined, { timeout: deadline === undefined ? 180_000 : Math.max(1, deadline - Date.now()) });
   await page.evaluate(async (deadline) => {
-    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__!;
+    // True on the next animation frame, false after 100 ms without one, so the wait still
+    // wakes, and can meet its deadline, while frames stall (#13673).
+    const nextFrame = () => new Promise<boolean>((r) => {
+      const timer = setTimeout(() => r(false), 100);
+      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
+    });
     for (let frames = 0; frames < 4; ) {
       if (await nextFrame()) frames++;
-      if (deadline !== null && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames seen after load before the test deadline`);
+      if (deadline !== undefined && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames seen after load before the test deadline`);
     }
-  }, deadline ?? null);
+  }, deadline);
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): {
       geometryResult?: { coordinateInfo?: { shiftedBounds?: { min: Vec3; max: Vec3 } } };
@@ -441,11 +438,15 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
-  // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later. Frames
-  // can stall for seconds after load (spare-worker prewarm), which is why each notch waits
-  // on the shared deadline rather than a fixed per-notch timeout.
+  // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later; frames
+  // can stall for seconds after load (spare-worker prewarm).
   const dispatchAndDrain = async (deltaY: number, notch: string) => page.evaluate(async ({ deltaY, x, y, deadline, notch }) => {
-    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__!;
+    // True on the next animation frame, false after 100 ms without one, so the wait still
+    // wakes, and can meet its deadline, while frames stall (#13673).
+    const nextFrame = () => new Promise<boolean>((r) => {
+      const timer = setTimeout(() => r(false), 100);
+      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
+    });
     let zoomed = false;
     const onInteracted = (event: Event) => {
       if ((event as CustomEvent<{ kind?: string }>).detail?.kind === 'zoom') zoomed = true;

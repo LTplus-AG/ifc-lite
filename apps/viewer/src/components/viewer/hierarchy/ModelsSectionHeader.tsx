@@ -82,7 +82,7 @@ export function ModelsSectionHeader({ count }: { count: number }) {
     <>
       <SectionHeader icon={FileBox} title={t('common.models')} count={count} />
       {(inUse.length > 0 || filterActive || view.groupByTag) && (
-        <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950" data-model-tag-controls>
+        <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/50 px-2 py-1" data-model-tag-controls>
           <Button
             variant="toggle"
             size="sm"
@@ -93,7 +93,7 @@ export function ModelsSectionHeader({ count }: { count: number }) {
           >
             <Tag className="mr-1 h-3 w-3" /> {t('hierarchy.modelsSection.byTag')}
           </Button>
-          <span className="mx-1 h-3 w-px bg-zinc-300 dark:bg-zinc-700" aria-hidden />
+          <span className="mx-1 h-3 w-px bg-border" aria-hidden />
           {chips.map((tag) => {
             const active = view.filterTagIds.includes(tag.id);
             return (
@@ -146,7 +146,7 @@ export function ModelsSectionHeader({ count }: { count: number }) {
               >
                 {t('common.clear')}
               </Button>
-              <span className="ml-auto text-2xs font-mono text-zinc-500" data-model-tag-filter-count>
+              <span className="ml-auto font-mono text-2xs text-muted-foreground" data-model-tag-filter-count>
                 {t('hierarchy.modelsSection.matchingCount', { matching: formatLocaleNumber(locale, matching.length), total: formatLocaleNumber(locale, models.size) })}
               </span>
             </>

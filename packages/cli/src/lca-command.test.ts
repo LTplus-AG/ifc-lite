@@ -395,7 +395,9 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(totalRow?.[10]).toBe('2');
     expect(totalRow?.[11]).toBe('partial');
     const uncalcRow = parsedRows.find((cols) => cols[0] === 'uncalculated');
-    expect(uncalcRow?.slice(0, 3)).toEqual(['uncalculated', 'No KBOB match', 'unassigned']);
+    // Code is reserved for KBOB codes; the reason goes in UncalculatedReasons.
+    expect(uncalcRow?.slice(0, 3)).toEqual(['uncalculated', 'No KBOB match', '']);
+    expect(uncalcRow?.[11]).toBe('unassigned');
     expect(uncalcRow?.[10]).toBe('2');
 
     // Custom semicolon separator and --out file write

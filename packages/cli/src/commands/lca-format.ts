@@ -155,7 +155,6 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
       ...EMPTY_CSV_ROW,
       RowType: 'uncalculated',
       Material: gap.label,
-      Code: gap.reason,
       UncalculatedShares: gap.count,
       UncalculatedReasons: gap.reason,
     });

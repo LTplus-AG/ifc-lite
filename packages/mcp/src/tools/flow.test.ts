@@ -343,7 +343,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     const echo = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
         new Response(JSON.stringify({ receivedAuthorization: new Headers(init?.headers).get('authorization') }), { status: 200 }));
     try {
-      const denied = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx).catch((error: unknown) => error);
+      const denied = await Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)).catch((error: unknown) => error);
       expect(denied).toMatchObject({ code: 'PERMISSION_DENIED', details: {
         missing_capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'],
       } });

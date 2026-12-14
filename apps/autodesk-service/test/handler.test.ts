@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createAutodeskHandler } from '../src/handler.js';
 import { harness, authorize, bootstrap, gatedHarness, login, origin, pendingSignIn, redirect } from './handler-fixture.js';
 import { boundedResponse, apsUrl, signedUrl } from '../src/upstream.js';
 describe('Autodesk session gateway', () => {
@@ -117,16 +118,21 @@ describe('Autodesk session gateway', () => {
       h.release(); expect(redirect(await heldCallback).connected).toBe('1');
     } finally { h.release(); }
   });
-  it('gives a cancelled exchange\'s capacity back before the provider answers (#13665)', async () => {
-    const h = gatedHarness({ maxSessions: 1 });
+  it('counts a sign-in once while its identity loads (#13665)', async () => {
+    let releaseIdentity!: () => void; const identityGate = new Promise<void>(resolve => { releaseIdentity = resolve; });
+    let identityRequested!: () => void; const identityStarted = new Promise<void>(resolve => { identityRequested = resolve; });
+    let tokens = 0;
+    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', maxSessions: 2, fetch: async input => {
+      if (String(input).endsWith('/token')) { tokens++; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }); }
+      identityRequested(); await identityGate; return Response.json({ sub: 'autodesk-user' });
+    } });
     try {
-      const [cancelled, next] = [await h.pendingSignIn(), await h.pendingSignIn()];
-      void h.handler(cancelled.callback()); await h.exchanges(1);
-      expect((await h.handler(new Request(`${origin}/api/autodesk/cancel-signin`, { method: 'POST', headers: { cookie: cancelled.cookie, origin, 'x-ifclite-csrf': cancelled.csrf } }))).status).toBe(200);
-      const nextCallback = h.handler(next.callback());
-      expect(await Promise.race([h.exchanges(2).then(() => 'exchange started'), nextCallback.then(response => redirect(response).error)])).toBe('exchange started');
-      h.release(); expect(redirect(await nextCallback).connected).toBe('1');
-    } finally { h.release(); }
+      const first = handler((await pendingSignIn(handler)).callback()); await identityStarted;
+      // One sign-in is mid identity lookup with maxSessions 2, so a second still fits and reaches its exchange.
+      void handler((await pendingSignIn(handler)).callback());
+      await vi.waitFor(() => expect(tokens).toBe(2));
+      releaseIdentity(); expect(redirect(await first).connected).toBe('1');
+    } finally { releaseIdentity(); }
   });
   it('lets an anonymous viewer start sign-in again after cancelling, with the same CSRF token (#13665)', async () => {
     const h = harness(); const signIn = await pendingSignIn(h.handler);

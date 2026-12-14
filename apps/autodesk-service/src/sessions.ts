@@ -35,6 +35,8 @@ export class Sessions {
   private readonly consumedTransactions = new Map<string, number>();
   /** Pending sign-ins whose callback is exchanging the code, so cancel and sign-out can still stop them. */
   private readonly exchanging = new Map<string, Session>();
+  /** Stored-session slots held for admitted exchanges until each creates its session or fails. */
+  private reservedForExchanges = 0;
   readonly cookieName: string;
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
@@ -127,7 +129,7 @@ export class Sessions {
   create(): Session {
     this.assertOpen();
     this.prune();
-    if (this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
+    if (this.sessions.size + this.reservedForExchanges >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     const session = this.makeSession();
     this.sessions.set(session.id, session);
     return session;
@@ -170,8 +172,8 @@ export class Sessions {
   }
   cancelPending(transaction: PendingAuthorization): void {
     this.consumePending(transaction);
-    // A cancelled exchange gives its capacity back now, not when the provider answers.
-    const exchanging = this.exchanging.get(transaction.state); if (exchanging) { this.cancelSignIn(exchanging); this.exchanging.delete(transaction.state); }
+    // The cancelled exchange keeps its slot until its token request settles: that request cannot be aborted.
+    const exchanging = this.exchanging.get(transaction.state); if (exchanging) this.cancelSignIn(exchanging);
   }
   private consumePending(transaction: PendingAuthorization): boolean {
     for (const [state, expires] of this.consumedTransactions) if (expires <= this.now()) this.consumedTransactions.delete(state);
@@ -182,7 +184,7 @@ export class Sessions {
     }
     this.consumedTransactions.set(transaction.state, transaction.expiresAt); return true;
   }
-  async callback(request: Request, session: Session): Promise<Session> {
+  async callback(request: Request, session: Session, beforeCreate?: () => void): Promise<Session> {
     const generation = session.signInGeneration;
     const transaction = session.transaction;
     session.transaction = undefined; // Single-use, even on denial or failed exchange.
@@ -203,7 +205,7 @@ export class Sessions {
     if (typeof value.access_token !== 'string' || typeof value.expires_in !== 'number' || value.expires_in <= 0) throw new ServiceError(502, 'invalid-token', 'Invalid Autodesk token response.');
     if (!session.active || generation !== session.signInGeneration) throw new ServiceError(401, 'signed-out', 'Autodesk sign-in was cancelled.');
     // Rotate the opaque session at login; tokens never enter browser cookies.
-    const signedIn = this.create();
+    beforeCreate?.(); const signedIn = this.create();
     await signedIn.tokens.setTokens({ accessToken: value.access_token, expiresAt: this.now() + value.expires_in * 1000,
       refreshToken: typeof value.refresh_token === 'string' ? value.refresh_token : undefined });
     try {
@@ -218,15 +220,17 @@ export class Sessions {
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
     this.assertOpen();
-    // Each exchange in flight will need a stored session, so both count against maxSessions, as they did when
-    // pending sign-ins were stored sessions; refusing here keeps the code unspent rather than failing in create().
+    // Each admitted exchange reserves the stored session it will create, as pending sign-ins did when they were
+    // stored sessions, so a full store refuses here with the code unspent rather than failing in create().
     this.prune();
-    if (this.exchanging.size + this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new RetryableSignIn(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
+    if (this.reservedForExchanges + this.sessions.size >= (this.config.maxSessions ?? 1000)) throw new RetryableSignIn(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
     const session = this.makeSession();
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expiresAt: transaction.expiresAt };
-    this.exchanging.set(transaction.state, session);
-    try { return await this.callback(request, session); } finally { this.exchanging.delete(transaction.state); }
+    this.exchanging.set(transaction.state, session); this.reservedForExchanges++;
+    let reserved = true; const unreserve = () => { if (reserved) { reserved = false; this.reservedForExchanges--; } };
+    // The reservation hands over to create(), so the sign-in never counts twice while its identity loads.
+    try { return await this.callback(request, session, unreserve); } finally { unreserve(); this.exchanging.delete(transaction.state); }
   }
   async identity(session: Session): Promise<SourceIdentity> {
     const response = await apsResponse(this.config.fetch ?? fetch, 'https://api.userprofile.autodesk.com/userinfo', await session.tokens.getValidAccessToken(), 'US');

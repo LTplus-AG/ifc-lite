@@ -70,7 +70,7 @@ export class ModelTranslations {
     yaw: ModelYaw | null;
   }>();
   private releasedBounds = new WeakMap<BoundingBox, Bounds>();
-  private releasedEntities = new Map<number, Map<number, BoundingBox>>();
+  releasedEntities = new Map<number, Map<number, BoundingBox>>();
 
   get(modelIndex = 0): Offset { return this.offsets.get(modelIndex) ?? ZERO; }
   isPlaced(modelIndex = 0): boolean { return this.yaws.has(modelIndex) || this.get(modelIndex).some((value) => value !== 0); } // moved or turned from its source frame

@@ -27,15 +27,9 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
+import { getSceneReplayHost, readSceneReplayEpoch, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
-
-type BatchedFragment = Parameters<typeof destroyGpuResources>[0];
-/** The scene's own fragment lists and bounds (friend access, as device recovery uses). */
-interface FragmentHost {
-  streamingFragments: BatchedFragment[]; batchedMeshes: BatchedFragment[]; readonly replayEpoch: number;
-  boundingBoxes: Map<number, BoundingBox>; modelTranslations: { releasedEntities: Map<number, Map<number, BoundingBox>> };
-}
 
 /** Per scene, the tail of its replay passes: the next one opens only after this settles. */
 const passes = new WeakMap<object, Promise<void>>();
@@ -46,7 +40,7 @@ class ReplayTransaction {
   private readonly boxes = new Map<number, BoundingBox>();
   private readonly groups = new Map<number, Map<number, BoundingBox>>();
   readonly epoch: number;
-  constructor(private readonly host: FragmentHost, epoch: number) { this.epoch = epoch; }
+  constructor(private readonly host: SceneReplayHost, epoch: number) { this.epoch = epoch; }
 
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
@@ -113,7 +107,7 @@ export async function replayReleasedGeometry(
   if (!pipeline) return { status: 'unavailable', reason: 'no-pipeline' };
   const scene = renderer.getScene();
   // The scene's replay epoch when this replay was CALLED: a clear() or recovery reset since voids it.
-  const calledAt = calledAtEpoch ?? (scene as unknown as FragmentHost).replayEpoch;
+  const calledAt = calledAtEpoch ?? readSceneReplayEpoch(scene);
   // One pass at a time per scene: wait for the previous replay to close its own pass.
   const prior = passes.get(scene) ?? Promise.resolve();
   let release!: () => void;
@@ -137,7 +131,7 @@ async function replayOwnPass(
   const startDevice = device;
   const current = () => (options.isCurrent?.() ?? true) && renderer.getGPUDevice() === startDevice;
   let count = 0, meshes = 0;
-  const host = scene as unknown as FragmentHost;
+  const host = getSceneReplayHost(scene);
   const tx = new ReplayTransaction(host, calledAt);
   const reason = (): 'cancelled' | 'superseded' | undefined =>
     options.signal?.aborted ? 'cancelled' : !current() || host.replayEpoch !== tx.epoch ? 'superseded' : undefined;

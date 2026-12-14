@@ -58,7 +58,10 @@ const canReadPage = (client: GitHubClient): boolean =>
 
 const FAILED = new Set(['failure', 'timed_out']);
 
-/** Rethrows unless GitHub is unavailable (a 5xx or no answer, from the GET after its retries or from the unretried token mint): that read degrades instead of aborting the tick (#13701). */
+/**
+ * Rethrows unless GitHub is unavailable: a 5xx or no answer from the GET after its retries, or from the
+ * unretried token mint. That read degrades instead of aborting the tick (#13701); any 4xx still aborts.
+ */
 function degradeOrThrow(error: unknown, what: string): void {
   if (!(error instanceof GitHubTransportError || (error instanceof GitHubApiError && error.status >= 500))) throw error;
   console.warn(`queue-bot: ${what} unreadable this tick: ${error.message}`);
@@ -81,18 +84,27 @@ export async function readRuns(
   failFast: readonly string[] = [],
 ): Promise<RunState[]> {
   const out: Array<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }> = [];
+  let budgetLow = false;
   for (let bi = 0; bi < memory.batches.length; bi++) {
     const b = memory.batches[bi];
     if (b.status !== 'testing' || b.refSha === null) continue;
-    if (!canReadPage(client)) {
+    // A tip whose runs are not listed reads as unreadable. Batches can share a SHA (an upper batch whose
+    // merges were all no-ops), so another tip's listing must not stand in for its runs (#13708 review).
+    const unlisted = { run: { runId: 0, headSha: b.refSha, ref: b.ref, attempt: 1, status: 'in_progress' as const, jobs: [], unreadable: true as const }, raws: [], bottom: bi === 0 };
+    if (!budgetLow && !canReadPage(client)) {
       console.warn(`queue-bot: request budget low (${client.remainingBudget} left); runs from ${b.ref} on are not read this tick`);
-      break;
+      budgetLow = true;
+    }
+    if (budgetLow) {
+      out.push(unlisted);
+      continue;
     }
     let runs: RawRun[];
     try {
       runs = (await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } })).data.workflow_runs;
     } catch (error) {
       degradeOrThrow(error, `runs of ${b.ref}`);
+      out.push(unlisted);
       continue;
     }
     for (const run of runs) {

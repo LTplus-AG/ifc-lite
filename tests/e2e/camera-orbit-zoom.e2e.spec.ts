@@ -103,11 +103,11 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
   await page.addInitScript(() => {
-    // The next animation frame's timestamp, or null after 100 ms without one, so a wait
-    // on frames still wakes, and can meet its deadline, while frames stall (#13673).
-    (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__ = () => new Promise((r) => {
-      const timer = setTimeout(() => r(null), 100);
-      requestAnimationFrame((t) => { clearTimeout(timer); r(t); });
+    // True on the next animation frame, false after 100 ms without one, so a wait on
+    // frames still wakes, and can meet its deadline, while frames stall (#13673).
+    (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__ = () => new Promise((r) => {
+      const timer = setTimeout(() => r(false), 100);
+      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
     });
   });
   if (CPU_THROTTLE > 1) {
@@ -132,10 +132,10 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
       && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
   }, undefined, { timeout: deadline === undefined ? 180_000 : Math.max(1, deadline - Date.now()) });
   await page.evaluate(async (deadline) => {
-    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
+    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__!;
     for (let frames = 0; frames < 4; ) {
-      if (await nextFrame() !== null) frames++;
-      if (deadline !== null && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames ran after load before the test deadline`);
+      if (await nextFrame()) frames++;
+      if (deadline !== null && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames seen after load before the test deadline`);
     }
   }, deadline ?? null);
   return page.evaluate(() => {
@@ -433,31 +433,19 @@ for (const model of MODELS) {
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
   const BUDGET_MS = 90_000;
   test.setTimeout(BUDGET_MS);
-  // The load settle and frame waits, the steady-frame wait and every notch share one
-  // deadline (epoch ms) 10 s inside the budget, checked in the page against Date.now(), so
-  // they fail with their own message, not Playwright's timeout (#13673). loadModel's goto
-  // and setInputFiles keep Playwright's own timeouts.
+  // The load settle, the post-load frame wait and every notch share one deadline (epoch ms)
+  // 10 s inside the budget, checked in the page against Date.now(), so they fail with their
+  // own message, not Playwright's timeout (#13673). loadModel's goto and setInputFiles keep
+  // Playwright's own timeouts.
   const deadline = Date.now() + BUDGET_MS - 10_000;
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
   // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later. Frames
-  // can stall for seconds after load (spare-worker prewarm), so wait for steady frames
-  // first, measured between real frame timestamps.
-  await page.evaluate(async (deadline) => {
-    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
-    let streak = 0, frames = 0, lastFrame: number | null = null;
-    while (streak < 10) {
-      const t = await nextFrame();
-      if (Date.now() > deadline) throw new Error(`No run of 10 animation frames under 100 ms apart before the test deadline (${frames} frames ran)`);
-      if (t === null) continue;
-      frames++;
-      streak = lastFrame !== null && t - lastFrame <= 100 ? streak + 1 : 0;
-      lastFrame = t;
-    }
-  }, deadline);
+  // can stall for seconds after load (spare-worker prewarm), which is why each notch waits
+  // on the shared deadline rather than a fixed per-notch timeout.
   const dispatchAndDrain = async (deltaY: number, notch: string) => page.evaluate(async ({ deltaY, x, y, deadline, notch }) => {
-    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<number | null> }).__nextFrameOr100ms__!;
+    const nextFrame = (globalThis as { __nextFrameOr100ms__?: () => Promise<boolean> }).__nextFrameOr100ms__!;
     let zoomed = false;
     const onInteracted = (event: Event) => {
       if ((event as CustomEvent<{ kind?: string }>).detail?.kind === 'zoom') zoomed = true;
@@ -470,12 +458,12 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
       // The deadline is checked after every wake, the one that sees the event included, so a late event fails too.
       let frames = 0;
       for (;;) {
-        const t = await nextFrame();
+        const drew = await nextFrame();
         if (Date.now() > deadline) {
-          throw new Error(`No zoom camera-interaction event for ${notch} before the test deadline (${frames} animation frames ran since the notch)`);
+          throw new Error(`No zoom camera-interaction event for ${notch} before the test deadline (${frames} animation frames seen since the notch)`);
         }
         if (zoomed) return;
-        if (t !== null) frames++;
+        if (drew) frames++;
       }
     } finally {
       window.removeEventListener('ifc-lite:camera-interacted', onInteracted);

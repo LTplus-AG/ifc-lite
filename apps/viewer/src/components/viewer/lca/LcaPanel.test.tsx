@@ -11,7 +11,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
 import { UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
-import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
+import { LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 import { LcaPanel } from './LcaPanel.js';
 
 const entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'IfcSlab' }];
@@ -82,6 +82,17 @@ describe('LcaPanel (#13356)', () => {
     await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
     cleanup();
     assert.ok(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID));
+  });
+
+  it('turns kept colours off before the assessment arrives (/code-review on faf8ed8f42)', () => {
+    useViewerStore.setState({ lcaColoursShown: true });
+    useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(new Map([[1, UNQUANTIFIED_COLOUR]])));
+    const container = render(<LcaPanel />);
+    const toggle = container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]');
+    assert.ok(toggle && !toggle.disabled);
+    click(toggle);
+    assert.equal(useViewerStore.getState().lcaColoursShown, false);
+    assert.equal(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), false);
   });
 
   it('keeps the table through a model edit while the rematch runs (/code-review on #13356)', async () => {

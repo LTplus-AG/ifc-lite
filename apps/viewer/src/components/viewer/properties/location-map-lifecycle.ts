@@ -16,6 +16,7 @@
 // See `loadMaplibre` below for why the worker URL is threaded in by hand.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
+import { classifyLoadError } from '@/lib/load-errors';
 
 // Lazy-load maplibre-gl to avoid bloating the initial bundle
 let maplibrePromise: Promise<typeof import('maplibre-gl')> | null = null;
@@ -117,13 +118,30 @@ export function constructMap(
   }
 }
 
-/** Lose `gl` now, logging rather than throwing: this runs from teardown. */
-function loseContext(gl: { getExtension(name: 'WEBGL_lose_context'): WEBGL_lose_context | null } | null | undefined) {
-  try {
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  } catch (err) {
-    console.warn('[location-map] could not release the failed map canvas context:', err);
-  }
+type ReleasableContext = Pick<WebGL2RenderingContext, 'getExtension' | 'isContextLost'>;
+
+/**
+ * Lose `gl` unless it is already lost. `isContextLost()` is the per-context
+ * released flag, and the browser sets it for every `loseContext()`, including
+ * the one inside MapLibre's own `remove()`, which a flag of ours never sees.
+ */
+function loseContext(gl: ReleasableContext | null | undefined) {
+  if (!gl || gl.isContextLost()) return;
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+/**
+ * Release behind any in-flight model load, and never throw: the release runs
+ * from a settle timer, where a throw reaches nothing of ours.
+ */
+function deferRelease(release: () => void) {
+  runOrDeferWebglRelease(() => {
+    try {
+      release();
+    } catch (err) {
+      console.warn('[location-map] could not release the failed map:', err);
+    }
+  });
 }
 
 /**
@@ -136,9 +154,15 @@ function loseContext(gl: { getExtension(name: 'WEBGL_lose_context'): WEBGL_lose_
  * - With a painter, `remove()` releases everything, its context included.
  *   Its ResizeObserver is cut at once, so a deferred release cannot see the
  *   purged container resize and re-run the step that threw. If `remove()`
- *   stops partway (the constructor threw before building its input handlers),
- *   the painter's context is lost directly; its worker-pool `restart`
- *   listener, image throttle and container `scroll` listener stay, as below.
+ *   stops partway (the constructor threw before building its input handlers,
+ *   or the painter's own teardown threw), MapLibre's context-lost listener is
+ *   detached first and the context lost only then: losing it under that
+ *   listener re-enters the teardown that just threw. If the listener cannot be
+ *   detached, the context is left for the browser to collect. What
+ *   `remove()` releases after the step that threw stays: up to the input
+ *   handlers' window and document listeners, the window `online` listener,
+ *   the image throttle and the worker-pool `restart` listener. The session
+ *   cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds how many such maps there can be.
  * - Without one, `remove()` throws at once, so the context is all there is to
  *   release, and only a canvas MapLibre took back out itself has one: its
  *   `_setupPainter` asked for the context and then threw, and MapLibre's own
@@ -151,21 +175,37 @@ export function releaseFailedMap(map: MapInstance | undefined, container: HTMLEl
   if (!map) return;
   if (map.painter) {
     map._resizeObserver?.disconnect();
-    runOrDeferWebglRelease(() => {
+    deferRelease(() => {
       try {
         map.remove();
+        return;
       } catch (err) {
         console.warn('[location-map] failed map teardown stopped partway; releasing its context:', err);
-        loseContext(map.painter.context.gl);
       }
+      const gl = map.painter.context.gl;
+      if (gl.isContextLost()) return;
+      map._cleanupContainer();
+      loseContext(gl);
     });
     return;
   }
   // Undefined when `_setupContainer` threw before building the canvas.
   const canvas: HTMLCanvasElement | undefined = map.getCanvas();
   if (canvas && !container.contains(canvas)) {
-    runOrDeferWebglRelease(() => loseContext(canvas.getContext('webgl2')));
+    deferRelease(() => loseContext(canvas.getContext('webgl2')));
   }
+}
+
+/**
+ * How a non-device map failure is filed in analytics: as classified, but never
+ * as `webgl_unavailable`. The scrub files anything that READS like a context
+ * refusal under that benign family (shared fingerprint, warning); only the
+ * gate's own verdict may be (#13699). Set explicitly, so the scrub does not
+ * re-tag it from the message.
+ */
+export function nonDeviceErrorKind(err: unknown): string {
+  const kind = classifyLoadError(err);
+  return kind === 'webgl_unavailable' ? 'unknown' : kind;
 }
 
 /**

@@ -21,6 +21,7 @@ import * as maplibre from 'maplibre-gl';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { resolve } from '@/i18n/registry';
 import { posthog } from '@/lib/analytics';
+import { scrubEvent } from '@/lib/analytics-scrub';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import { getMapWebglVerdict, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support.js';
 import { useViewerStore } from '@/store';
@@ -59,7 +60,7 @@ const settleTasks = () => new Promise<void>((done) => { setTimeout(done, 10); })
  * Losing a context fires `webglcontextlost` on its canvas a task later, as a
  * browser does.
  */
-function stubWebgl2({ refuseMapCanvas }: { refuseMapCanvas: boolean }) {
+function stubWebgl2({ refuseMapCanvas, reacquireThrows = false }: { refuseMapCanvas: boolean; reacquireThrows?: boolean }) {
   const counts = { created: 0, released: 0 };
   const contexts = new WeakMap<HTMLCanvasElement, object>();
   const probeContext = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => {} } : null) };
@@ -68,28 +69,49 @@ function stubWebgl2({ refuseMapCanvas }: { refuseMapCanvas: boolean }) {
     if (!this.classList.contains('maplibregl-canvas')) return probeContext;
     if (refuseMapCanvas) return null;
     const existing = contexts.get(this);
+    if (existing && reacquireThrows) throw new Error('GPU process gone');
     if (existing) return existing;
     counts.created += 1;
     const canvas = this;
+    let lost = false;
     const loseContext = { loseContext: () => {
       counts.released += 1;
+      lost = true;
       setTimeout(() => canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })), 0);
     } };
-    const gl = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? loseContext : null) };
+    const gl = {
+      getExtension: (name: string) => (name === 'WEBGL_lose_context' ? loseContext : null),
+      isContextLost: () => lost,
+    };
     contexts.set(this, gl);
     return gl;
   });
   return counts;
 }
 
-/** What the location map sent to error tracking: one entry per capture. */
+/**
+ * What the location map sent to error tracking: one entry per capture.
+ * `.filed()` is how the analytics scrub files each one (kind, shared
+ * fingerprint, severity), through the real `scrubEvent`.
+ */
 function trackCaptures() {
   const capture = mock.method(posthog, 'captureException', () => undefined);
-  return () => capture.mock.calls.map((call) => {
-    const props: unknown = call.arguments[1];
-    const reason = props && typeof props === 'object' ? Reflect.get(props, 'map_unavailable_reason') : undefined;
-    return { reason, error: call.arguments[0] };
+  const props = (call: { arguments: readonly unknown[] }): Record<string, unknown> => {
+    const value: unknown = call.arguments[1];
+    return value && typeof value === 'object' ? { ...value } : {};
+  };
+  const list = () => capture.mock.calls.map((call) => ({ reason: props(call).map_unavailable_reason, error: call.arguments[0] }));
+  const filed = () => capture.mock.calls.map((call) => {
+    const error = call.arguments[0];
+    const event = scrubEvent({ event: '$exception', properties: {
+      ...props(call),
+      $exception_list: [{ type: error instanceof Error ? error.name : 'Error', value: error instanceof Error ? error.message : String(error) }],
+      $exception_level: 'error',
+    } });
+    const out: Record<string, unknown> = event?.properties ?? {};
+    return { kind: out.error_kind ?? null, fingerprint: out.$exception_fingerprint ?? null, level: out.$exception_level };
   });
+  return Object.assign(list, { filed });
 }
 
 const GLOBAL_LISTENER_TYPES = ['online', 'blur', 'mousemove', 'mouseup'] as const;
@@ -135,7 +157,8 @@ async function mountUntilFallback(key: (typeof FALLBACKS)[number]) {
  */
 function failAfterTakingContext(
   where: 'inside _setupPainter' | 'after _setupPainter',
-  { modelLoadStarts = false, error = new TypeError("Cannot read properties of undefined (reading 'style')") }: { modelLoadStarts?: boolean; error?: Error } = {},
+  { modelLoadStarts = false, painterDestroyThrows = false, error = new TypeError("Cannot read properties of undefined (reading 'style')") }:
+    { modelLoadStarts?: boolean; painterDestroyThrows?: boolean; error?: Error } = {},
 ) {
   let paintersDestroyed = 0;
   const fail = () => {
@@ -146,7 +169,10 @@ function failAfterTakingContext(
   const setupPainter = mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
     const gl = this.getCanvas().getContext('webgl2');
     if (where === 'inside _setupPainter') fail();
-    Reflect.set(this, 'painter', { destroy: () => { paintersDestroyed += 1; }, context: { gl } });
+    Reflect.set(this, 'painter', { destroy: () => {
+      paintersDestroyed += 1;
+      if (painterDestroyThrows) throw new TypeError('painter teardown failed');
+    }, context: { gl } });
   });
   mock.method(maplibre.Map.prototype, 'resize', fail);
   return { error, paintersDestroyed: () => paintersDestroyed, constructions: () => setupPainter.mock.callCount() };
@@ -204,6 +230,58 @@ it('failures before a painter exists, which keep a half-built map, stop retrying
   assert.equal(live().restart, SESSION_CONSTRUCTION_CAP, 'at most one kept worker-pool listener per allowed attempt');
   assert.deepEqual(captures(), [{ reason: 'map_load_failed', error: failure.error }], 'still one report');
   assert.deepEqual(getMapWebglVerdict(), { supported: true }, 'the cap is not a device verdict');
+});
+
+it('a painter teardown that throws while its release runs reaches no DOM handler, and loses the context once (#13699)', async () => {
+  const contexts = stubWebgl2({ refuseMapCanvas: false });
+  failAfterTakingContext('after _setupPainter', { painterDestroyThrows: true });
+
+  await mountUntilFallback('properties.locationMap.mapLoadFailed');
+  await settleTasks();
+
+  assert.equal(contexts.released, 1, 'the context is lost once');
+  assert.deepEqual(uncaught, [], 'losing it does not re-enter MapLibre\'s context-lost teardown');
+});
+
+it('a teardown that throws after losing the context does not lose it again (#13699)', async () => {
+  const contexts = stubWebgl2({ refuseMapCanvas: false });
+  failAfterTakingContext('after _setupPainter');
+  mock.method(maplibre.Map.prototype, '_cleanupContainer', () => { throw new TypeError('container cleanup failed'); });
+
+  await mountUntilFallback('properties.locationMap.mapLoadFailed');
+  await settleTasks();
+
+  assert.equal(contexts.released, 1, 'remove() lost it; the fallback does not lose it a second time');
+  assert.deepEqual(uncaught, []);
+});
+
+it('a deferred release that throws stays inside it (#13699)', async () => {
+  const contexts = stubWebgl2({ refuseMapCanvas: false, reacquireThrows: true });
+  failAfterTakingContext('inside _setupPainter', { modelLoadStarts: true });
+
+  await mountUntilFallback('properties.locationMap.mapLoadFailed');
+  useViewerStore.setState({ loading: false });
+  await new Promise<void>((done) => { setTimeout(done, 120); });
+
+  assert.equal(contexts.released, 0, 'the context could not be reached, so nothing was released');
+  assert.deepEqual(uncaught, [], 'the throw does not escape the settle timer');
+});
+
+it('maps mounting together still stop at the session cap (#13699)', async () => {
+  stubWebgl2({ refuseMapCanvas: false });
+  const failure = failAfterTakingContext('inside _setupPainter');
+  const fallback = resolve('properties.locationMap.mapLoadFailed');
+
+  for (let pair = 0; pair < 2; pair += 1) {
+    const ui = render(<StrictMode>
+      <LocationMap mapConversion={conversion} projectedCRS={crs} />
+      <LocationMap mapConversion={conversion} projectedCRS={crs} />
+    </StrictMode>);
+    await waitFor(() => (ui.textContent ?? '').split(fallback).length - 1 === 2, 'both maps degrade');
+    cleanup();
+  }
+
+  assert.equal(failure.constructions(), SESSION_CONSTRUCTION_CAP, 'four mounts, three constructions');
 });
 
 it('a constructor bug does not use up the report a later device failure needs', async () => {
@@ -283,6 +361,8 @@ for (const [shape, error] of [
 
     assert.deepEqual(getMapWebglVerdict(), { supported: true }, 'the session gate is not latched');
     assert.deepEqual(captures(), [{ reason: 'map_load_failed', error }], 'reported as map_load_failed');
+    assert.deepEqual(captures.filed(), [{ kind: 'unknown', fingerprint: null, level: 'error' }],
+      'filed as an error of its own, not under the benign shared webgl_unavailable fingerprint (#13699)');
     assert.equal(contexts.released, 1, 'the context it took is handed back');
   });
 }
@@ -313,4 +393,6 @@ it('a genuine context refusal from the constructor still latches the WebGL gate'
 
   assert.deepEqual(getMapWebglVerdict(), { supported: false, reason: 'map_construction_failed' }, 'the session gate is latched');
   assert.equal(captures().length, 1, 'the device failure is reported once');
+  assert.deepEqual(captures.filed(), [{ kind: 'webgl_unavailable', fingerprint: 'ifc-lite:webgl_unavailable', level: 'warning' }],
+    'a genuine refusal is filed under the benign WebGL family');
 });

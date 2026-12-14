@@ -28,7 +28,7 @@ import {
 import { computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
-import { constructMap, disposeMap, loadMaplibre, purgeMapContainer, releaseFailedMap, updateOriginMarker } from './location-map-lifecycle';
+import { constructMap, disposeMap, loadMaplibre, nonDeviceErrorKind, purgeMapContainer, releaseFailedMap, updateOriginMarker } from './location-map-lifecycle';
 import { useLocationMapReady } from './use-location-map-ready.js';
 
 /**
@@ -128,6 +128,9 @@ export function useLocationMapInstance({
       // carries nothing about the model — so it is worth keeping intact.
       ...(detail.status ? { webgl_status: detail.status } : {}),
       ...(detail.eventType ? { webgl_event_type: detail.eventType } : {}),
+      // Only the gate's verdict may be filed as benign `webgl_unavailable`; an
+      // explicit kind stops the scrub re-tagging a lookalike from its message.
+      ...(device ? {} : { error_kind: nonDeviceErrorKind(err) }),
     });
   }, []);
 
@@ -186,6 +189,12 @@ export function useLocationMapInstance({
       // a broken map.
       if (!probeMapWebglSupport().supported) {
         degradeMap('probe_no_context', new Error('Failed to initialize WebGL (pre-flight probe)'));
+        return;
+      }
+      // Rechecked after the device verdict, as in the initial state: maps mounted
+      // together all pass that before any fails. Construction is synchronous.
+      if (!mapConstructionAttemptsLeft()) {
+        setMapUnavailable('map_load_failed');
         return;
       }
 

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { isQueueLabelled } from '../../src/core/order.js';
+import { evaluateRuns } from '../../src/core/plan-batches.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES, readRuns } from '../../src/github/read-runs.js';
@@ -699,6 +700,7 @@ describe('readWorld', () => {
     expect(contextCursors(gh)).toEqual(['a1', 'b1', 'a2', 'b2']);
   });
 
+  // #13643: job pages of 30 (GitHub 502s at 100), and never a pass on an incomplete job list.
   describe('runs with more jobs than one page', () => {
     /** The page size `readJobs` must ask for: GitHub answered 502 at 100 (b-0948). Pinned here, not imported. */
     const JOB_PAGE_SIZE = 30;
@@ -800,16 +802,61 @@ describe('readWorld', () => {
       expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2]);
     });
 
-    it('a job repeated across pages is counted once, so a reordered list falls short and is not evaluated', async () => {
-      const { gh, client } = setup();
+    it("an unreadable newer run keeps the tip pending: an older run's green required jobs do not stand in (#13643)", async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
+      const listed = (id: number) => ({ id, head_sha: sha('tip1'), head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [listed(30), listed(31)] } });
+      const required = POLICY.queueRef.requiredChecks;
+      // Run 30: every required job green.
+      serveJobs(gh, required.map((name) => ({ name, status: 'completed', conclusion: 'success' })), undefined, `${API}/actions/runs/30/attempts/1/jobs`);
+      // Run 31: page 1 holds a red required job; page 2 is short while total_count says 88.
+      const red = { id: 931, name: required[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] };
+      serveJobs(gh, [red, ...greens(49)], 88, `${API}/actions/runs/31/attempts/1/jobs`);
+      gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs.find((run) => run.runId === 31)).toMatchObject({ unreadable: true, jobs: [] });
+      expect(evaluateRuns(sha('tip1'), r.world.runs, required)).toEqual({ state: 'pending' });
+    });
+
+    /** 60 jobs, the last one red. After page 1 it swaps places with job 29: page 2 repeats job 29 and the red job is never read. */
+    const reorderedAfterPageOne = (() => {
       const before = [...Array.from({ length: 59 }, (_, i) => ({ ...green(i), id: 1000 + i })), { id: 999, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure' }];
-      // After page 1, the red last job swaps places with job 29: page 2 repeats job 29 and the red job is never read.
       const after = [...before];
       [after[29], after[59]] = [after[59], after[29]];
-      servePaged(gh, (page) => (page === 1 ? before : after));
+      return (page: number) => (page === 1 ? before : after);
+    })();
+
+    it('a job repeated across pages means the list reordered: not evaluated', async () => {
+      const { gh, client } = setup();
+      servePaged(gh, reorderedAfterPageOne);
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
-      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
-      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 3]);
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('without total_count, a job repeated across pages is not evaluated either, though the next page is short (#13643)', async () => {
+      const { gh, client } = setup();
+      servePaged(gh, reorderedAfterPageOne, () => null);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('a total_count that is not a count is not trusted: null on page one is read again, then not evaluated (#13643)', async () => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, { status: 200, body: { total_count: null, jobs: greens(30) } });
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 1]);
+    });
+
+    it('more jobs than total_count says is read again, then not evaluated: the total lags the list (#13643)', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(40), 35);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
     });
 
     it('a total_count that changes between pages is not complete: in progress, no jobs', async () => {
@@ -819,7 +866,18 @@ describe('readWorld', () => {
       servePaged(gh, (page) => (page === 1 ? all : [...all.slice(0, 5), ...all.slice(6)]));
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
       expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
-      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2]);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('a list that moved during one read is read once more, and counts when the second read holds still', async () => {
+      const { gh, client } = setup();
+      const all = greens(88);
+      let calls = 0;
+      // Only the second request (page 2 of the first read) sees a job dropped.
+      servePaged(gh, () => (++calls === 2 ? [...all.slice(0, 5), ...all.slice(6)] : all));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(88);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2, 3]);
     });
 
     it('a run longer than the page cap is not evaluated, and costs one request when total_count says so', async () => {

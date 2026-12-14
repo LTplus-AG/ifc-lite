@@ -83,6 +83,7 @@ export async function readRuns(
           // A run whose job list could not be read in full is not evaluated: still running, no jobs.
           status: raws === null ? 'in_progress' : runStatus(run.status),
           jobs: (raws ?? []).map(toJob),
+          ...(raws === null ? { unreadable: true as const } : {}),
         },
         raws: raws ?? [],
         bottom: bi === 0,
@@ -145,7 +146,8 @@ const JOB_PAGE_SIZE = 30;
  * Job pages read per run: 510 jobs at most (509 when GitHub leaves out `total_count`, since a
  * full last page then needs an empty page after it). Each run on a batch tip pays its own
  * pages; queue refs start one run today (Test, about 90 jobs: 3 pages), so at `parallel: 4`
- * the job reads cost 12 requests a tick, and at most 68.
+ * the job reads cost 12 requests a tick, and at most 68 (twice that when every list moves
+ * mid-read and `readJobs` reads it again).
  */
 export const MAX_JOB_PAGES = 17;
 
@@ -153,9 +155,20 @@ export const MAX_JOB_PAGES = 17;
  * Every job of the run attempt the listing reported, or null when the list could not be read
  * in full: a required job (or its red duplicate) past the pages read would
  * otherwise be missing or hidden behind a green one. `total_count`, when GitHub sends it,
- * decides completeness; only without it does a short page end the list.
+ * decides completeness and must match the jobs read exactly; only without it does a short
+ * page end the list.
  */
 async function readJobs(client: GitHubClient, api: string, runId: number, attempt: number): Promise<RawJob[] | null> {
+  // A list that moved mid-read (a running attempt still creating jobs) is read once more before giving up.
+  for (let pass = 0; pass < 2; pass++) {
+    const jobs = await readJobPages(client, api, runId, attempt);
+    if (jobs !== 'moved') return jobs;
+  }
+  return null;
+}
+
+/** One pass over the attempt's job pages: `readJobs`'s result, or `moved` when the list changed between page reads. */
+async function readJobPages(client: GitHubClient, api: string, runId: number, attempt: number): Promise<RawJob[] | null | 'moved'> {
   const jobs: RawJob[] = [];
   const ids = new Set<number>();
   let firstTotal: number | undefined;
@@ -165,11 +178,10 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
     const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/attempts/${attempt}/jobs`, {
       query: { per_page: JOB_PAGE_SIZE, page },
     });
-    // A job seen on an earlier page is not counted twice: if the list reordered between page
-    // reads, the job it displaced is missing and the count falls short of total_count.
     for (const job of res.data.jobs) {
+      // A job seen on an earlier page: the list reordered between page reads, and the job it displaced is missing.
       if (job.id !== undefined) {
-        if (ids.has(job.id)) continue;
+        if (ids.has(job.id)) return 'moved';
         ids.add(job.id);
       }
       jobs.push(job);
@@ -177,9 +189,15 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
     const total = res.data.total_count;
     // A job added or dropped between page reads shifts every later page: the pages no longer line up.
     if (page === 1) firstTotal = total;
-    else if (total !== firstTotal) return null;
+    else if (total !== firstTotal) return 'moved';
     const short = res.data.jobs.length < JOB_PAGE_SIZE;
-    if (total === undefined ? short : jobs.length >= total) return jobs;
+    if (total === undefined) {
+      if (short) return jobs;
+    } else if (jobs.length >= total) {
+      // Only an exact match is complete. More jobs than the total means the count lags a list
+      // that is still growing; a total that is not a count (null, say) never matches either.
+      return jobs.length === total ? jobs : 'moved';
+    }
     // A short page while jobs remain, or more jobs than the pages can hold: reading on cannot complete it.
     if (short || (total !== undefined && total > JOB_PAGE_SIZE * MAX_JOB_PAGES)) return null;
   }

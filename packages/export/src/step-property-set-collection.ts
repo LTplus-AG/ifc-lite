@@ -186,7 +186,7 @@ export function collectPropertyAndQuantitySetMutations(
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live) : undefined;
     const destination = renames?.destination ?? ((name: string) => name);
-    const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination);
+    const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination, relevantPsets);
     const sourceMembers = new Map<string, Map<string, Array<SourceMember | null>>>(Array.from(renames?.reused ?? [], ([k, v]) => [k, new Map(v)]));
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();

@@ -13,16 +13,25 @@ import { escapeStepString } from './step-serialization.js';
 /**
  * Destination set name for member/metadata reuse and unwritable validation:
  * a set's deleted state blocks reuse only when the set maps to itself (delete
- * then recreate under the same name), never when it is a whole-set rename source.
+ * then recreate under the same name), never when it is a whole-set rename
+ * source (including a round-trip rename P -> R -> P whose set carries
+ * `renamedFrom === name`).
  */
 export function memberReuseDestination(
   view: MutablePropertyView,
   entityId: number,
   destination: (name: string) => string | undefined,
+  sets?: ReadonlyArray<{ readonly name: string; readonly renamedFrom?: string }>,
 ): (name: string) => string | undefined {
+  const selfRenamed = new Set<string>();
+  for (const set of sets ?? []) {
+    if (set.renamedFrom === set.name) selfRenamed.add(set.name);
+  }
   return (name) => {
     const target = destination(name);
-    return target === name && view.isPropertySetDeleted?.(entityId, name) === true ? undefined : target;
+    return target === name && !selfRenamed.has(name) && view.isPropertySetDeleted?.(entityId, name) === true
+      ? undefined
+      : target;
   };
 }
 
@@ -40,7 +49,7 @@ export function collectRenameSources(
   // the rename source instead.
   const destinations = new Set(renamedSets.values());
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
-  const memberDestination = memberReuseDestination(view, entityId, destination);
+  const memberDestination = memberReuseDestination(view, entityId, destination, sets);
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();

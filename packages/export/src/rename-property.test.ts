@@ -1632,3 +1632,79 @@ it('refuses set-level unwritable edit on deleted native set when recreated or re
   movedIntoBadSet.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
   expect(movedIntoBadSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
+
+it('keeps native members, units, metadata base, and unwritable checks after whole-set rename round trip P -> R -> P (#13362 code review round 22 finding 5)', async () => {
+  const extra = [
+    "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
+    "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
+    "#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);",
+    "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));",
+    "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  ].join('\n');
+  const writeFixed = (store: Awaited<ReturnType<typeof setup>>['store'], view: MutablePropertyView) =>
+    new TextDecoder().decode(new StepExporter(store, view)
+      .export({ schema: 'IFC4', applyMutations: true, timeStamp: '2026-01-01T00:00:00' }).content);
+
+  // 1. P -> R -> P followed by setProperty P.Height with no unit matches a plain setProperty on P.
+  const roundTrip = await setup(extra);
+  roundTrip.view.renameProperty([1], path('P'), path('R'));
+  roundTrip.view.renameProperty([1], path('R'), path('P'));
+  roundTrip.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  const plain = await setup(extra);
+  plain.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  const roundTripOut = writeFixed(roundTrip.store, roundTrip.view);
+  const plainOut = writeFixed(plain.store, plain.view);
+  expect(roundTripOut).toBe(plainOut);
+  expect(roundTripOut).toContain("#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);");
+  expect(roundTripOut).toContain("#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);");
+  expect(roundTripOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Height',\$,IFCLENGTHMEASURE\(200\.?0*\),#3\)/);
+  expect(roundTripOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,");
+
+  // 2. Metadata base alongside edited renamed member: editing Status after P -> R -> P keeps its enumeration #5.
+  const roundTripMeta = await setup(extra);
+  roundTripMeta.view.renameProperty([1], path('P'), path('R'));
+  roundTripMeta.view.renameProperty([1], path('R'), path('P'));
+  roundTripMeta.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  roundTripMeta.view.deleteProperty(1, 'P', 'Status');
+  roundTripMeta.view.setProperty(1, 'P', 'Status', 'EXISTING');
+  const plainMeta = await setup(extra);
+  plainMeta.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  plainMeta.view.deleteProperty(1, 'P', 'Status');
+  plainMeta.view.setProperty(1, 'P', 'Status', 'EXISTING');
+  const roundTripMetaOut = writeFixed(roundTripMeta.store, roundTripMeta.view);
+  const plainMetaOut = writeFixed(plainMeta.store, plainMeta.view);
+  expect(roundTripMetaOut).toBe(plainMetaOut);
+  expect(roundTripMetaOut).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
+
+  // 3. Metadata fallback when Height loses renamedFrom (delete + set after P -> R -> P) keeps source unit #3.
+  const fallback = await setup(extra);
+  fallback.view.renameProperty([1], path('P'), path('R'));
+  fallback.view.renameProperty([1], path('R'), path('P'));
+  fallback.view.deleteProperty(1, 'P', 'Height');
+  fallback.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  const fallbackOut = fallback.write();
+  expect(fallbackOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Height',\$,IFCREAL\(200\.?0*\),#3\)/);
+  expect(fallbackOut).toContain("#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);");
+  expect(fallbackOut).toContain("#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);");
+  expect(fallbackOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',");
+
+  // 4. Unwritable native member edit on P (with moved empty after delete+set) still refuses export after P -> R -> P.
+  const unwritable = await setup(extra);
+  unwritable.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  unwritable.view.renameProperty([1], path('P'), path('R'));
+  unwritable.view.renameProperty([1], path('R'), path('P'));
+  unwritable.view.deleteProperty(1, 'P', 'Width');
+  unwritable.view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
+  expect(unwritable.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 5. Control: genuine deletePropertySet + createPropertySet followed by P -> R -> P still blocks deleted unit #3.
+  const recreated = await setup(extra);
+  recreated.view.deletePropertySet(1, 'P');
+  recreated.view.createPropertySet(1, 'P', [{ name: 'Height', value: 100, type: PropertyValueType.Real }]);
+  recreated.view.renameProperty([1], path('P'), path('R'));
+  recreated.view.renameProperty([1], path('R'), path('P'));
+  recreated.view.setProperty(1, 'P', 'Height', 200, PropertyValueType.Real);
+  const recreatedOut = recreated.write();
+  expect(recreatedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Height',\$,IFCREAL\(200\.?0*\),\$\)/);
+  expect(recreatedOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Height',[^;]*#3\)/);
+});

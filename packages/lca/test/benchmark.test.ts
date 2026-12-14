@@ -162,7 +162,7 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
     // A negated compound headed by a one-word key excludes what the key names.
     expect(nameNegations('Wand ohne Hartgipsplatte').excluded).toContain('gipskartonplatte');
     expect(nameNegations('Dach ohne Polymerbitumenbahn').excluded).toContain('dichtungsbahn bituminoes');
-    // What a key consumed inside a compound leaves starts no key: `Betonbewehrung` is rebar, not concrete too.
+    // What a key consumed inside a compound leaves forms no whole word: `Betonbewehrung` is rebar, not concrete too.
     expect(expandSynonyms('Betonbewehrung').concepts).toEqual(expandSynonyms('Bewehrung').concepts);
     for (const name of ['Betonbewehrung', 'Bewehrung']) expect(await assigned(name), name).toBe('06.003');
     // `Steel` only says how the concrete is reinforced.

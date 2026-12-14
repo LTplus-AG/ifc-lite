@@ -340,7 +340,8 @@ const padded = (name: string) => ` ${spaced(affirmed(name))} `;
  * Terms of the keys that start in the negated head word (`cast in situ`;
  * only `bewehrung`, which heads it, in `Stahlbetonbewehrung`), so a word the
  * negation only swallowed adds none (`ohne Putz / cast in situ`). A matched
- * key consumes its text, as in {@link matchConcepts}, here blanked to keep positions.
+ * key is blanked to keep positions, so its leftover (`beton` of `Betonbewehrung`)
+ * still reads as a word; only the `headedBy` check on one-word keys rejects it.
  */
 function headSynonyms(item: string, head: string): string[] {
   const text = padded(item);

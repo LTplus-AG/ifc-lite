@@ -94,8 +94,9 @@ function fakeGitHub({ main, runs, onGateRead = () => {} }) {
     }
     const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
     const checkName = args[args.indexOf(`check_name=${CI_GATE}`)] ? CI_GATE : null;
-    if (suite) onGateRead(runs.find((r) => r.suite === Number(suite)));
-    if (suite) return JSON.stringify((runs.find((r) => r.suite === Number(suite))?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
+    const run = suite && runs.find((r) => r.suite === Number(suite));
+    if (suite) onGateRead(run);
+    if (suite) return JSON.stringify((run?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
 }
@@ -419,9 +420,13 @@ test('CLI vet: skips when every package already has nightly on this commit, and 
   const again = await run(['vet', '--plan', plan, '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0', nightly: nightly('1.0.1') }) });
   assert.equal(again.code, 0);
   assert.match(again.line, /already names 1d07f1448/);
+  // An allowlisted package that failed its smoke test on this commit does not make every later run republish the rest.
+  const withLca = writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]]);
+  const lcaBehind = await run(['vet', '--plan', withLca, '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async (n) => ({ latest: '1.0.0', nightly: n === '@ifc-lite/lca' ? nightly('0.2.0', OTHER) : nightly('1.0.1') }) });
+  assert.match(lcaBehind.line, /already names 1d07f1448/);
   const empty = await run(['vet', '--plan', writePlan(w.root, []), '--held', heldFile(w.root), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.match(empty.line, /plan is empty/);
-  assert.equal(w.output(), 'publish=false\npublish=false\n');
+  assert.equal(w.output(), 'publish=false\npublish=false\npublish=false\n');
   assert.equal(existsSync(out), false);
 });
 
@@ -430,11 +435,7 @@ test('CLI verify: an allowlisted package that fails its smoke test is left out, 
   const plan = [[entry('@ifc-lite/pub', nightly('1.0.1'), { tag: 'nightly' })], [entry('@ifc-lite/lca', nightly('0.2.0'), { tag: 'nightly' })]];
   const file = writePlan(w.root, plan);
   const calls = [];
-  const fails = async () => {
-    const r = await run(['verify', '--plan', file, '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: (input) => { calls.push(input.names); return new Map([['@ifc-lite/lca', 'Cannot find export runModelRequest']]); } });
-    return r;
-  };
-  await fails();
+  await run(['verify', '--plan', file, '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: (input) => { calls.push(input.names); return new Map([['@ifc-lite/lca', 'Cannot find export runModelRequest']]); } });
   assert.deepEqual(calls, [['@ifc-lite/lca']]);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).plan, [plan[0]]);
   const passes = await run(['verify', '--plan', writePlan(w.root, plan), '--dir', join(w.root, 'v')], { env: w.env, cwd: w.root, verify: () => new Map() });

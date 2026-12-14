@@ -46,7 +46,7 @@
  */
 
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -168,12 +168,13 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new S
   const entries = plan.flat();
   for (const entry of entries) {
     const id = `${entry.name}@${entry.version}`;
+    const staleWhy = staleReason(entry.name, depsOf, stale);
     if (entry.kind !== 'publish') problems.push(`${id}: unexpected ${entry.kind} entry (nightlies create no git tags)`);
     else if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
     else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
     else if (NIGHTLY_EXCLUDED.has(entry.name)) why.set(entry.name, `${id}: ${NIGHTLY_EXCLUDED.get(entry.name)}`);
     else if (held.has(entry.name)) why.set(entry.name, `${id}: held back while create-ifc-lite 1.16.2 pins it or a package depending on it (SCAFFOLD_PINNED)`);
-    else if (staleReason(entry.name, depsOf, stale)) why.set(entry.name, `${id}: ${staleReason(entry.name, depsOf, stale)}`);
+    else if (staleWhy) why.set(entry.name, `${id}: ${staleWhy}`);
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
   }
@@ -182,7 +183,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new S
 }
 
 /** `plan` without the packages `why` names and, added to `why`, every planned package depending on one. */
-export function dropFromPlan(plan, why, depsOf) {
+function dropFromPlan(plan, why, depsOf) {
   for (let grew = true; grew; ) {
     grew = false;
     for (const entry of plan.flat()) {
@@ -244,7 +245,6 @@ export function readTarget(env, api = ghApiWithRetry) {
 }
 
 const countPending = (cwd) => pendingChangesets(cwd).length;
-const execQuiet = (cmd, args, { cwd }) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600_000 });
 
 /** A package's npm dist-tags, or null when npm has no such package. */
 async function npmDistTags(name) {
@@ -279,10 +279,10 @@ function argValue(argv, flag) {
 /**
  * @param {string[]} argv
  * @param {{ env?: Record<string, string|undefined>, cwd?: string, target?: typeof readTarget, pending?: typeof countPending,
- *   distTags?: typeof npmDistTags, verify?: typeof verifyAllowed, exec?: typeof execQuiet }} [deps]
+ *   distTags?: typeof npmDistTags, verify?: typeof verifyAllowed }} [deps]
  * @returns {Promise<{ code: number, outputs: Record<string, string>, line: string }>}
  */
-export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, distTags = npmDistTags, verify = verifyAllowed, exec = execQuiet } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, distTags = npmDistTags, verify = verifyAllowed } = {}) {
   const mode = argv[0];
   const outputs = {};
   let line;
@@ -362,7 +362,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     } else if (releases.length === 0) {
       outputs.publish = 'false';
       line = 'nightly skipped: the publish plan is empty';
-    } else if (alreadyPublished({ releases, sha, nightlyOf: (name) => tags.get(name)?.[NIGHTLY_TAG] })) {
+    } else if (alreadyPublished({ releases: releases.filter((r) => !NIGHTLY_ALLOW.has(r.name)), sha, nightlyOf: (name) => tags.get(name)?.[NIGHTLY_TAG] })) {
       outputs.publish = 'false';
       line = `nightly skipped: every package's "${NIGHTLY_TAG}" tag already names ${sha.slice(0, 9)}`;
     } else {
@@ -375,7 +375,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const { plan } = JSON.parse(readFileSync(planPath, 'utf8'));
     const { manifests, depsOf } = manifestsOf(cwd);
     const names = plan.flat().map((e) => e.name).filter((n) => NIGHTLY_ALLOW.has(n));
-    const failed = verify({ names, dirOf: (n) => manifests.get(n).dir, root: cwd, workDir: argValue(argv, '--dir'), exec });
+    const failed = verify({ names, dirOf: (n) => manifests.get(n).dir, root: cwd, workDir: argValue(argv, '--dir') });
     const why = new Map([...failed].map(([n, error]) => [n, `${n}: its smoke test failed against npm's published dependencies (${error})`]));
     const kept = dropFromPlan(plan, why, depsOf);
     for (const d of why.values()) console.log(`::warning title=Left out of the nightly::${d}`);

@@ -23,7 +23,8 @@
  * is `latest`.
  */
 
-import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const SCAFFOLD_PINNED = ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client'];
@@ -97,19 +98,17 @@ export function staleReason(name, depsOf, stale) {
  * comes from npm, at its published version), and run its smoke script
  * there. Returns the packages that failed, with the first line of why.
  * @param {{ names: string[], dirOf: (name: string) => string, root: string, workDir: string,
- *   exec: (cmd: string, args: string[], opts: {cwd: string}) => unknown }} input
+ *   exec?: (cmd: string, args: string[], opts: {cwd: string}) => unknown }} input
  */
-export function verifyAllowed({ names, dirOf, root, workDir, exec }) {
+export function verifyAllowed({ names, dirOf, root, workDir, exec = execQuiet }) {
   const failed = new Map();
   for (const name of names) {
     const dir = join(workDir, name.replace(/[@/]/g, '_'));
     try {
       mkdirSync(dir, { recursive: true });
-      exec('pnpm', ['pack', '--pack-destination', dir], { cwd: dirOf(name) });
-      const tarball = readdirSync(dir).find((f) => f.endsWith('.tgz'));
-      if (!tarball) throw new Error('pnpm pack wrote no tarball');
+      exec('pnpm', ['pack', '--out', join(dir, 'package.tgz')], { cwd: dirOf(name) });
       writeFileSync(join(dir, 'package.json'), '{ "private": true, "type": "module" }\n');
-      exec('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', `./${tarball}`], { cwd: dir });
+      exec('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', './package.tgz'], { cwd: dir });
       copyFileSync(join(root, NIGHTLY_ALLOW.get(name)), join(dir, 'smoke.mjs'));
       exec('node', ['smoke.mjs'], { cwd: dir });
     } catch (error) {
@@ -120,3 +119,5 @@ export function verifyAllowed({ names, dirOf, root, workDir, exec }) {
   }
   return failed;
 }
+
+const execQuiet = (cmd, args, { cwd }) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600_000 });

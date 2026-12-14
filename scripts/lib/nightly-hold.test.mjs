@@ -11,7 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -73,7 +73,6 @@ test('verifyAllowed: packs, installs outside the repo from npm, runs the smoke s
   const calls = [];
   const exec = (failAt) => (cmd, args, { cwd }) => {
     calls.push(`${cmd} ${args[0]} @ ${cwd.startsWith(TMP) ? cwd.slice(TMP.length) : cwd}`);
-    if (cmd === 'pnpm') writeFileSync(join(args[2], 'ifc-lite-lca-0.2.0.tgz'), '');
     if (cmd === failAt) throw Object.assign(new Error('Command failed'), { stderr: 'SyntaxError: The requested module does not provide an export named runModelRequest\n    at x' });
   };
   const input = { names: ['@ifc-lite/lca'], dirOf: () => '/repo/packages/lca', root: join(import.meta.dirname, '..', '..'), workDir: join(TMP, 'verify') };
@@ -82,7 +81,9 @@ test('verifyAllowed: packs, installs outside the repo from npm, runs the smoke s
   // The smoke script is copied in, so it resolves @ifc-lite/lca from that clean install only.
   assert.ok(existsSync(join(TMP, 'verify', '_ifc-lite_lca', 'smoke.mjs')));
   assert.deepEqual(verifyAllowed({ ...input, workDir: join(TMP, 'verify2'), exec: exec('node') }), new Map([['@ifc-lite/lca', 'SyntaxError: The requested module does not provide an export named runModelRequest']]));
-  // No tarball: fails without installing.
-  const failed = verifyAllowed({ ...input, workDir: join(TMP, 'verify3'), exec: () => {} });
-  assert.deepEqual(failed, new Map([['@ifc-lite/lca', 'pnpm pack wrote no tarball']]));
+  // pnpm reports on stdout; the pack failing stops before the install.
+  calls.length = 0;
+  const pnpmFails = () => { calls.push('pnpm'); throw Object.assign(new Error('Command failed'), { stdout: 'ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL x' }); };
+  assert.deepEqual(verifyAllowed({ ...input, workDir: join(TMP, 'verify3'), exec: pnpmFails }), new Map([['@ifc-lite/lca', 'ERR_PNPM_CANNOT_RESOLVE_WORKSPACE_PROTOCOL x']]));
+  assert.deepEqual(calls, ['pnpm']);
 });

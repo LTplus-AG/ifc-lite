@@ -1,6 +1,6 @@
 --- a/scripts/release-nightly.mjs
 +++ b/scripts/release-nightly.mjs
-@@ -178,5 +178,5 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new Set() }) {
+@@ -179,5 +179,5 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new Set() }) {
      else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
    }
 -  const kept = dropFromPlan(plan, why, depsOf).map((chunk) => chunk.map((e) => e));

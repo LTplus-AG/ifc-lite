@@ -11,8 +11,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
-import { lexicalName } from '../src/clean.js';
-import { isBinder } from '../src/decide.js';
 import { readJson } from './helpers.js';
 import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
@@ -119,10 +117,17 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(looks)).toEqual(all(looks, null));
     // Ranked without the stone, as main ranks it, but never assigned (Astra on 1e9915bcbf).
     const top = async (name: string) => (await lexicalMatcher.match({ name }, dataset, 1))[0]?.code;
-    expect(await top('Kunstharz Arbeitsplatte Granit')).toBe(await top('Kunstharz Arbeitsplatte'));
+    const plain = await top('Kunstharz Arbeitsplatte');
+    expect(plain).toBeDefined();
+    expect(await top('Kunstharz Arbeitsplatte Granit')).toBe(plain);
   });
 
   it('reads every look word and treatment as no stone, unless negated (Astra and Opus on 1e9915bcbf)', async () => {
+    // Loaded here, not at the top, so the revert oracle sees these assertions fail instead of the file failing to load.
+    const { lexicalName } = (await import('../src/clean.js')) as { lexicalName?: (name: string) => string };
+    const { isBinder } = (await import('../src/decide.js').catch(() => ({}))) as { isBinder?: (word: string) => boolean };
+    expect(lexicalName).toBeTypeOf('function');
+    expect(isBinder).toBeTypeOf('function');
     // Typed out rather than read from synonyms.ts, so dropping a word fails here.
     const lookWords = [
       'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'effet', 'aspect', 'façon', 'laminate', 'Schichtstoff', 'HPL', 'résine', 'vinyl', 'ceramic', 'céramique', 'cérame', 'keramik', 'steinzeug',
@@ -141,15 +146,15 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Kalksandstein mörtellos'])).toEqual({ 'Kalksandstein mörtellos': '02.002' });
     // Each word on its own, since a name like `Granite tiles faux` is also vetoed by `faux` naming Faux plafond.
     // Only the word after the keyword is negated (code-review on 60856a6ea6).
-    expect(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Granit Platte ohne Fase Dekor'].map(lexicalName)).toEqual(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Platte ohne Fase Dekor']);
-    for (const w of lookWords) expect(lexicalName(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
+    expect(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Granit Platte ohne Fase Dekor', 'Granit Platte ohne, Dekor'].map((n) => lexicalName!(n))).toEqual(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Platte ohne Fase Dekor', 'Platte ohne, Dekor']);
+    for (const w of lookWords) expect(lexicalName!(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
       'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofuge', 'impermeabilisant',
       'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugen', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
-    expect(binders.filter((w) => !isBinder(w))).toEqual([]);
-    expect(['mortarboard', 'rendering', 'moertelfrei', 'fugenlose'].filter(isBinder)).toEqual([]);
+    expect(binders.filter((w) => !isBinder!(w))).toEqual([]);
+    expect(['mortarboard', 'rendering', 'moertelfrei', 'fugenlose'].filter((w) => isBinder!(w))).toEqual([]);
     // A second material that scores as a compound does is another material too.
     const competing = ['Sand lime masonry Kunstharz', 'Sand lime masonry Steinzeug', 'Sand lime brick Kunstharz', 'Sand lime brick Porenbeton'];
     expect(await assigned(competing)).toEqual(all(competing, null));

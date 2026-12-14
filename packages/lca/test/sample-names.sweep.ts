@@ -62,6 +62,8 @@ const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imita
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|hydrofuge|imperméabilisant|imprägn\p{L}*|\p{L}*silikon\p{L}*|\p{L}*fugen?|primaire|[eé]tanch[eé]it[eé]|\p{L}*(?:grundier|beschicht|abdicht|anstrich|spachtel)\p{L}*)(?:\s|$)/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
+/** A look word right after a negation keyword, as the matcher reads it. */
+const NEGATED_LOOK = new RegExp(String.raw`(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+(?:${IMITATION.source})`, 'iu');
 
 /**
  * Whether a name may assign `now` where main assigned `main`: Kalksandstein
@@ -76,7 +78,7 @@ export function allowedChange(name: string, main: string | null, now: string | n
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
-  if (stone && IMITATION.test(name) && !NEGATION.test(name)) return false;
+  if (stone && IMITATION.test(name) && !NEGATED_LOOK.test(name)) return false;
   if (now === '11.015' || now === '21.007') return stone && STONE_FORM.test(name);
   return now === '07.012' && mdf;
 }

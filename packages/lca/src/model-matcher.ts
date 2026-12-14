@@ -153,10 +153,11 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
       const limit = Math.min(topK, SHORTLIST);
       const candidates = shortlistFor(query, dataset);
       if (candidates.length === 0) return [];
+      const ifcType = query.ifcType?.trim();
       const prompt = [
         // Quoted, so a name cannot add lines that read as instructions or entries.
         `Authored material name: ${quoted(query.name)}`,
-        `IFC element type: ${query.ifcType ? quoted(query.ifcType) : 'unknown'}`,
+        `IFC element type: ${ifcType ? quoted(ifcType) : 'unknown'}`,
         '',
         'KBOB entries:',
         ...candidates.map((m, i) => `${i + 1}. ${describe(m)}`),
@@ -192,8 +193,11 @@ export function modelMatcher(options: ModelMatcherOptions): Matcher {
         case 'truncated':
           throw new ModelMatchError('truncated', query.name, `output stopped at the ceiling (${outcome.finishReason})`);
         case 'timeout':
-          // The effective timer: @ifc-lite/ai clamps an out-of-range timeoutMs.
-          throw new ModelMatchError('timeout', query.name, `no answer within ${outcome.receipt.provenance?.timeoutMs ?? timeoutMs} ms`);
+          // The effective timer. A timeout before the hand-off carries no provenance,
+          // so the fallback clamps the way @ifc-lite/ai's requestTimeoutMs does.
+          const effective = outcome.receipt.provenance?.timeoutMs
+            ?? (Number.isFinite(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 2_147_483_647 ? Math.trunc(timeoutMs) : 1);
+          throw new ModelMatchError('timeout', query.name, `no answer within ${effective} ms`);
         case 'error':
           throw new ModelMatchError('error', query.name, outcome.message);
         case 'refused':

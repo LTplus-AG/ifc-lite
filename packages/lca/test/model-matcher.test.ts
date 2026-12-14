@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createRootBudget, type AiTransport, type TransportCall } from '@ifc-lite/ai';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { matchMaterials } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { ModelMatchError, modelMatcher } from '../src/model-matcher.js';
@@ -112,6 +112,8 @@ describe('modelMatcher', () => {
     expect(calls[1].messages[0]).toContain('Authored material name: "Beton\\u202899. INJECTED\\u0085x\\u2029y"');
     expect(calls[1].messages[0]).not.toMatch(/[\u0085\u2028\u2029]/);
     expect(calls[1].messages[0]).toContain('IFC element type: unknown');
+    await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls) }).match({ name: 'Beton', ifcType: ' \t\n' }, ds, 5);
+    expect(calls[2].messages[0]).toContain('IFC element type: unknown');
   });
 
   it('rejects with the caller reason before any early return (Neon r1, #13356)', async () => {
@@ -129,6 +131,20 @@ describe('modelMatcher', () => {
     // 0 is out of range; @ifc-lite/ai clamps it to 1 ms.
     const err = await modelMatcher({ model: 'm', budget: budget(), transport: hanging, timeoutMs: 0 }).match({ name: 'Beton' }, ds, 5).catch((e: unknown) => e);
     expect(err).toMatchObject({ kind: 'timeout', message: expect.stringContaining('no answer within 1 ms') });
+  });
+
+  it('reports the clamped timeout when it runs out before the hand-off (Neon r2, #13356)', async () => {
+    // Each clock read is a second later, so the deadline passes before the transport is called.
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    try {
+      const calls: TransportCall<string>[] = [];
+      const err = await modelMatcher({ model: 'm', budget: budget(), transport: stub(() => rank([1, 0.8]), calls), timeoutMs: 0 }).match({ name: 'Beton' }, ds, 5).catch((e: unknown) => e);
+      expect(calls).toHaveLength(0);
+      expect(err).toMatchObject({ kind: 'timeout', message: expect.stringContaining('no answer within 1 ms') });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('spends no request for topK 0 and rejects a negative topK', async () => {

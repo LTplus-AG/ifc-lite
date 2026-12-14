@@ -6,10 +6,10 @@ import { RelationshipType } from '@ifc-lite/data';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
+import { readCurrentTypeQuantities } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
+import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -69,21 +69,19 @@ export function extractTypeQuantitiesOnDemand(
     return readTypeQuantitiesForElement(store, entityId, view).quantities;
 }
 
-/** Also visit type-owned complex quantities, including sets with no flat measurements.
- * `refused` reports a current read that could not establish the type's quantities. */
+/** Read type-level quantities for an element; `refused` reports a read that could not establish the type's quantities. */
 export function readTypeQuantitiesForElement(
-    store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
+    store: IfcDataStore, entityId: number, view?: MetadataReadView,
 ): { quantities: TypeQuantityInfo | null; refused: boolean } {
     if (view && store.source?.length) {
-        const result = onComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
-            : readCurrentTypeQuantities(store, entityId, view);
+        const result = readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
     const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
     if (typeId === undefined) return { quantities: null, refused: false };
     let refused = false;
     try {
-        const quantities = sourceTypeQuantities(store, typeId, onComplex, () => { refused = true; });
+        const quantities = sourceTypeQuantities(store, typeId, () => { refused = true; });
         return { quantities, refused };
     } catch (error) {
         if (!(error instanceof MissingQuantityChild)) throw error;
@@ -102,7 +100,7 @@ export function extractTypeEntityOwnQuantities(
 }
 
 function sourceTypeQuantities(
-    store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
+    store: IfcDataStore, typeId: number, onMissingMember?: () => void,
 ): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
     if (!store.source?.length) return null;
@@ -114,7 +112,7 @@ function sourceTypeQuantities(
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
-    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex, Boolean(onMissingMember));
+    const { ownedGroups, visitOwn } = ownedGroupReader(undefined, Boolean(onMissingMember));
     const ownSetIds = new Set<number>();
     const context = sourceQuantityRead(onMissingMember);
 
@@ -143,7 +141,7 @@ function sourceTypeQuantities(
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),
-            onComplex, ownedGroups, onMissingMember);
+            undefined, ownedGroups, onMissingMember);
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

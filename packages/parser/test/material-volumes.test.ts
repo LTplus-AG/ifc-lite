@@ -1754,7 +1754,6 @@ ${quantities('#70')}`);
             reason: 'Native type quantity definition is unreadable',
             value: expected,
         });
-        expect(readTypeQuantitiesForElement(store, 10, view, () => {})).toEqual({ quantities: expected, refused: true });
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
             elementVolume: 8,
             volumeSource: 'NetVolume',
@@ -5972,6 +5971,35 @@ ${extraSets}
         expect(hasDanglingDefinedTarget(transientStore, 102)).toBe(true);
         expect(hasDanglingDefinedTarget(transientStore, 102)).toBe(false);
         expect(transientReads).toBe(2);
+    });
+
+    it('removes onComplex from readTypeQuantitiesForElement while preserving complex-child refusal (#13363)', async () => {
+        expect(readTypeQuantitiesForElement.length).toBe(3);
+
+        const store = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#999),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`);
+        const expected = {
+            typeName: 'Type',
+            typeId: 30,
+            quantities: [{
+                name: 'Qto_WallBaseQuantities',
+                globalId: 'qt',
+                quantities: [{
+                    name: 'NetVolume',
+                    type: QuantityType.Volume,
+                    value: 8,
+                    explicitUnit: 'm³',
+                    explicitUnitSiScale: 1,
+                }],
+            }],
+        };
+        expect(readTypeQuantitiesForElement(store, 10)).toEqual({ quantities: expected, refused: true });
+        expect(extractTypeQuantitiesOnDemand(store, 10)).toEqual(expected);
     });
 });
 

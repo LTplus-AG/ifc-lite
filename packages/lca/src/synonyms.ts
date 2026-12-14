@@ -18,16 +18,17 @@ const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
+const SAND_LIME_UNITS = ['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`));
 const SAND_LIME_MASONRY = Object.fromEntries([
-  ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`)),
+  ...SAND_LIME_UNITS.map((key) => [key, ['Kalksandstein']]),
   // `stone_sand-lime`: the stone is the masonry unit.
-  'stone sand lime',
-  'sand lime stone',
-  'sand lime stones',
-].map((key) => [key, ['Kalksandstein']]));
+  ...['stone sand lime', 'sand lime stone', 'sand lime stones'].map((key) => [key, ['Kalksandstein']]),
+  // What the units are laid or finished with is no unit (`Sandlime blocks mortar`): no KBOB term, so unassigned.
+  ...SAND_LIME_UNITS.flatMap((unit) => ['mortar', 'mortars', 'render', 'renders', 'adhesive', 'adhesives', 'plaster', 'plasters'].map((binder) => [`${unit} ${binder}`, []])),
+]);
 // MDF is wood: beside a wood word it is still MDF, not Brettschichtholz (`wood_mdf_plate`).
 const WOOD_MDF = Object.fromEntries(['wood', 'bois', 'holz'].flatMap((w) => [`${w} mdf`, `mdf ${w}`]).map((key) => [key, ['Mitteldichte Faserplatte']]));
-/** No KBOB term: masonry of a stone KBOB lacks, so the name stays unassigned (`stone_granite_masonry`). */
+/** No KBOB term: masonry of a stone KBOB lacks, so the name stays unassigned (`stone_granite_masonry`, `White granite masonry`). */
 const STONE_MASONRY = Object.fromEntries(['granite', 'natural stone'].map((stone) => [`${stone} masonry`, []]));
 
 /**
@@ -48,6 +49,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
   glass: 'glas',
   verre: 'glas',
   concrete: 'beton',
+  ...Object.fromEntries(Object.keys(WOOD_MDF).map((key) => [key, 'holz'])),
 };
 
 /**

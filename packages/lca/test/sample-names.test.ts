@@ -32,7 +32,8 @@ describe('sample material names (#13669)', () => {
   });
 
   it('assigns nothing to granite or natural stone masonry', async () => {
-    for (const name of ['stone_granite_masonry', 'Granite masonry', 'Natural stone masonry']) expect(await assigned(name), name).toBeNull();
+    // Whatever else the name says: the other words do not pick an entry either.
+    for (const name of ['stone_granite_masonry', 'Granite masonry', 'Natural stone masonry', 'White granite masonry', 'Granite masonry Platte']) expect(await assigned(name), name).toBeNull();
   });
 
   it('does not read a negation as emptying a key that has no KBOB term', () => {
@@ -42,6 +43,8 @@ describe('sample material names (#13669)', () => {
 
   it('reads MDF beside a wood word as MDF, not Brettschichtholz', async () => {
     for (const name of ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz']) expect(await assigned(name), name).toBe('07.012');
+    // The phrase still says wood: negating wood leaves the name unclear, as on main.
+    for (const name of ['Wood MDF ohne Holz', 'bois MDF without wood', 'MDF wood sans bois', 'Wood MDF without timber']) expect(await assigned(name), name).toBeNull();
   });
 
   it('matches every stem x modifier name as main did, except the intended changes', async () => {

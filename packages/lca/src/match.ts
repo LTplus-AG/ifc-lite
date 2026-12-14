@@ -116,6 +116,9 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
   return false;
 }
 
+/** A key with no KBOB term names a material KBOB lacks: whatever the other words match, it is no fit (`White granite masonry`). */
+const namesNoEntry = (name: string): boolean => expandSynonyms(cleanMaterialName(name)).concepts.some((c) => c.terms.length === 0);
+
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -307,7 +310,7 @@ export async function matchMaterials(
   // A cancelled batch never returns assignments, also when a matcher ignored
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
-  // Exclusions and unclear negations hold for every matcher, not only the lexical one.
+  // Exclusions, unclear negations and keys with no KBOB term (`granite masonry`) hold for every matcher, not only the lexical one.
   const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
@@ -320,7 +323,7 @@ export async function matchMaterials(
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
     if (
-      top && !unclear && best.score >= minScore &&
+      top && !unclear && best.score >= minScore && !namesNoEntry(m.materialName) &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName))
     ) {

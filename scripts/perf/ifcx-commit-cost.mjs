@@ -28,6 +28,7 @@ import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
 import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
+import { CHROME_ARGS, NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 /** The property the repository's own fire-rating overlay fixtures edit. */
@@ -63,26 +64,50 @@ function readCommit({ path, key }) {
     error: s.error };
 }
 
+function resolveOverlayRoot(cdpUrl) {
+  if (cdpUrl && process.env.WSL_DISTRO_NAME) {
+    try {
+      const winTemp = execFileSync('/mnt/c/Windows/System32/cmd.exe', ['/c', 'echo %TEMP%'], { cwd: '/mnt/c', encoding: 'utf8', timeout: 5000 }).trim();
+      if (winTemp) return execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8', timeout: 5000 }).trim();
+    } catch {
+      /* swallow-ok: fall back to OS tmpdir when Windows TEMP lookup is unavailable */
+    }
+  }
+  return tmpdir();
+}
+
 /** One fresh browser: the cold open, then `commits` commits. */
-async function session({ chromium, baseUrl, fixture, commits, overlayDir }) {
+async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, commits, overlayDir }) {
   const file = join(ROOT, fixture.path), path = fixture.editPath;
   const profile = mkdtempSync(join(tmpdir(), 'ifcx-commit-'));
-  let context;
+  let browser = null, context = null, upload = null;
   try {
-    context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, viewport: null,
-      args: ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'] });
+    if (cdpUrl) {
+      browser = await chromium.connectOverCDP(cdpUrl);
+      context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+    } else if (process.platform === 'linux') {
+      const env = existsSync(NVIDIA_ICD) ? { ...process.env, VK_ICD_FILENAMES: NVIDIA_ICD, VK_DRIVER_FILES: NVIDIA_ICD } : process.env;
+      context = await chromium.launchPersistentContext(profile, {
+        env, executablePath, headless: false,
+        viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: CHROME_ARGS,
+      });
+    } else {
+      context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, viewport: null,
+        args: ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'] });
+    }
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1`);
+    upload = cdpUrl ? await wrapPageForCdpUpload(context, page) : null;
     let quietTimeouts = 0; // picks armed while earlier work still ran
     const timed = async (files, overlayCommit) => {
       if ((await waitShellQuiet(page)).timedOut) quietTimeouts++;
-      const open = await openAndWaitInteractive(page, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
+      const open = await openAndWaitInteractive(upload ? upload.target : page, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
       if (open.clockFrom !== 'change event') throw new Error(`${fixture.name}: clock started at the ${open.clockFrom}`);
       return open;
     };
     const cold = await timed([file], false);
     const { meshes } = await page.evaluate(readCommit, { path, key: KEY });
-    const browser = await page.evaluate(() => ({ adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent }));
+    const pageInfo = await page.evaluate(() => ({ adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent }));
     if (!meshes) throw new Error(`${fixture.name}: the cold load holds no meshes`);
     const done = [];
     for (let i = 1; i <= commits; i++) {
@@ -93,9 +118,12 @@ async function session({ chromium, baseUrl, fixture, commits, overlayDir }) {
       }
       done.push({ ms: open.interactiveMs, publishMs: open.propsMs });
     }
-    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, quietTimeouts, ...browser };
+    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, quietTimeouts,
+      browserVersion: (browser ?? context.browser())?.version() ?? null, ...pageInfo };
   } finally {
-    await context?.close();
+    await upload?.detach();
+    await context?.close().catch(() => { /* swallow-ok: best-effort browser context close */ });
+    await browser?.close().catch(() => { /* swallow-ok: CDP disconnect only */ });
     rmSync(profile, { recursive: true, force: true });
   }
 }
@@ -127,6 +155,11 @@ async function main() {
   const dist = resolve(values.dist);
   if (values.out) mkdirSync(dirname(resolve(values.out)), { recursive: true });
   if (!existsSync(join(dist, 'index.html'))) throw new Error(`no built viewer at ${dist}: pnpm turbo build --filter=@ifc-lite/viewer...`);
+  const cdpUrl = process.env.IFC_GPU_CDP_URL || null;
+  const display = process.env.DISPLAY;
+  if (process.platform === 'linux' && !cdpUrl && (!display || display === ':0' || display === ':1')) {
+    throw new Error('Linux run needs a private Xvfb DISPLAY (e.g. :97) or IFC_GPU_CDP_URL');
+  }
   const plan = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
   const wanted = values.fixtures?.split(',') ?? plan.fixtures.map((f) => f.name);
   const fixtures = wanted.map((name) => {
@@ -136,15 +169,21 @@ async function main() {
     return { ...fixture, editPath: editTarget(join(ROOT, fixture.path)) };
   });
   const { chromium } = createRequire(join(ROOT, 'package.json'))('@playwright/test');
+  const executablePath = !cdpUrl && process.platform === 'linux' ? (process.env.CHROME ?? chromium.executablePath()) : null;
   const { server, baseUrl } = await startViewerServer(() => dist);
-  const overlayDir = mkdtempSync(join(tmpdir(), 'ifcx-overlays-'));
+  const overlayDir = mkdtempSync(join(resolveOverlayRoot(cdpUrl), 'ifcx-overlays-'));
   const sessions = Object.fromEntries(fixtures.map((f) => [f.name, []]));
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
+  const launchMode = cdpUrl ? 'cdp' : process.platform === 'linux' ? 'linux-xvfb' : 'local';
+  const chromeArgs = cdpUrl ? (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean)
+    : process.platform === 'linux' ? CHROME_ARGS : ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
   const provenance = {
     commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',
     // The build measured may not be this checkout's: index.html names its hashed bundles.
     distIndexSha256: createHash('sha256').update(readFileSync(join(dist, 'index.html'))).digest('hex'),
     machine: { cpu: cpus()[0].model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), platform: process.platform, release: release() },
+    workerKind: process.env.IFC_WORKER_KIND ?? null, workerJobId: process.env.IFC_WORKER_JOB_ID ?? null,
+    timedEvidence: process.env.IFC_WORKER_KIND === 'benchmark', launchMode, chromeArgs,
     rounds, commits,
   };
   const report = () => ({ ...provenance,
@@ -154,7 +193,7 @@ async function main() {
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
         const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
-        const result = await session({ chromium, baseUrl, fixture, commits, overlayDir });
+        const result = await session({ chromium, executablePath, cdpUrl, baseUrl, fixture, commits, overlayDir });
         sessions[fixture.name].push({ load1, ...result });
         // After every session, so a late failure keeps the finished ones.
         if (values.out) writeFileSync(resolve(values.out), JSON.stringify(report(), null, 2) + '\n');

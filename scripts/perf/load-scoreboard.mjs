@@ -264,7 +264,7 @@ async function run(opt) {
               const s = await browser.sample({ side: plan.sides[side], fixture, tag: sampleTag, warmOpens: plan.warmOpens, pass: 'timing', cpuTrace: plan.sides[side].cpuTrace ?? plan.cpuTrace ?? false, instructions: plan.sides[side].instructions ?? plan.instructions ?? false });
               settleHostLoad(host, { ownOutside: s.meta.browserOutside }); // the timed opens only, not the memory pass that follows
               // H3: peak memory comes from a separate pass with the sampler on, never from the timed opens.
-              const m = plan.memoryPass === false ? null : await browser.sample({ side: plan.sides[side], fixture, tag: `${sampleTag}-mem`, warmOpens: plan.warmOpens, pass: 'memory' });
+              const m = plan.memoryPass === false || process.env.IFC_GPU_CDP_URL ? null : await browser.sample({ side: plan.sides[side], fixture, tag: `${sampleTag}-mem`, warmOpens: plan.warmOpens, pass: 'memory' });
               const adapter = s.meta.adapter ? JSON.stringify(s.meta.adapter) : null;
               for (const [lane, r] of Object.entries(s.lanes)) {
                 // Only lanes still missing: a resumed cell must not get a second row for a lane it already has.
@@ -303,7 +303,7 @@ async function run(opt) {
 
 async function startBrowserLane(plan, out) {
   const display = process.env.DISPLAY;
-  if (!display || display === ':0' || display === ':1') throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop');
+  if (!process.env.IFC_GPU_CDP_URL && (!display || display === ':0' || display === ':1')) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
   const { CHROME_ARGS, NVIDIA_ICD, browserSample, loadPlaywright } = await import('./load-scoreboard-browser.mjs');
   const { COUNT_FRAMES, openViewerPage, startViewerServer } = await import('./viewer-load-probe.mjs');
   const { BOOT_OBSERVERS } = await import('./viewer-load-boot.mjs');

@@ -21,10 +21,11 @@
  * VmHWM is kept beside it as the OS high-water witness for short peaks.
  */
 
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { chromePids, memoryOf, vramOf } from './scenoptic-bench-sampling.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage, readOutputFingerprint, replacePage, waitCacheWrites, waitSceneSnapshots, webglAroundPick, framesBetween, presentTimes } from './viewer-load-probe.mjs';
 import { browserShares, browserStages, expectedCacheTier, failedOpenIndex, gpuUnhealthy, openIdentity, stageShares, uiQuietValue } from './load-scoreboard-stats.mjs';
@@ -44,6 +45,30 @@ export const CHROME_ARGS = ['--enable-gpu', '--enable-unsafe-webgpu', '--enable-
   '--use-angle=vulkan', '--ignore-gpu-blocklist', '--use-webgpu-power-preference=default-high-performance',
   '--hide-scrollbars', '--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
 export const NVIDIA_ICD = '/usr/share/vulkan/icd.d/nvidia_icd.json';
+
+/** Translate a local file path to the path Windows Chrome reads over CDP on WSL. */
+export function toCdpHostPath(filePath) {
+  const real = existsSync(filePath) ? realpathSync(filePath) : resolve(filePath);
+  return process.env.WSL_DISTRO_NAME ? execFileSync('wslpath', ['-w', real], { encoding: 'utf8' }).trim() : real;
+}
+
+/** Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. */
+export async function wrapPageForCdpUpload(context, page, toHostPath = toCdpHostPath) {
+  const cdp = await context.newCDPSession(page);
+  const target = {
+    evaluate: page.evaluate.bind(page),
+    waitForFunction: page.waitForFunction.bind(page),
+    locator: (selector) => ({
+      setInputFiles: async (files) => {
+        const list = (Array.isArray(files) ? files : [files]).map(toHostPath);
+        const { result } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+        if (!result?.objectId) throw new Error(`File input ${selector} not found for CDP upload`);
+        await cdp.send('DOM.setFileInputFiles', { files: list, objectId: result.objectId });
+      },
+    }),
+  };
+  return { target, detach: () => cdp.detach().catch(() => { /* swallow-ok: page or context may already be closed */ }) };
+}
 
 export function loadPlaywright(root) {
   const require = createRequire(join(process.env.LOAD_SCOREBOARD_DEPS ?? root, 'package.json'));
@@ -130,10 +155,11 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   const early = arm === 'first-paint';
   const coldLane = `browser-cold${suffix}`, warm1Lane = `browser-warm1${suffix}`, warmLane = `browser-warm${suffix}`;
   setRoot(side.dist);
+  const cdpUrl = process.env.IFC_GPU_CDP_URL || null;
   const profileDir = mkdtempSync(join(tmpdir(), 'load-scoreboard-'));
-  const env = { ...process.env, VK_ICD_FILENAMES: NVIDIA_ICD, VK_DRIVER_FILES: NVIDIA_ICD };
+  const env = cdpUrl ? process.env : { ...process.env, VK_ICD_FILENAMES: NVIDIA_ICD, VK_DRIVER_FILES: NVIDIA_ICD };
   // Opt-in instruction counting (load-scoreboard-instr.mjs): Chrome runs under the counting wrapper; timed pass only.
-  const instrOut = instructions && pass === 'timing' && process.platform === 'linux' ? `${profileDir}.instr.ndjson` : null;
+  const instrOut = !cdpUrl && instructions && pass === 'timing' && process.platform === 'linux' ? `${profileDir}.instr.ndjson` : null;
   if (instrOut) Object.assign(env, { LOAD_SCOREBOARD_INSTR_CHROME: executablePath, LOAD_SCOREBOARD_INSTR_OUT: instrOut });
   const instrWindows = [];
   const query = `?perfTrace=1${side.query ? `&${side.query}` : ''}${pass === 'identity' ? `&${IDENTITY_QUERY}` : ''}`;
@@ -141,14 +167,15 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
   const uncached = expectedCacheTier(statSync(fixture.path).size).startsWith('none');
   const timeoutMs = Math.max(15 * 60 * 1000, sizeMB * 12 * 1000);
   const consoleLogs = [];
-  const meta = { pass, query, executablePath, chromeArgs: CHROME_ARGS, pageErrors: [], crashed: false, identityOpens: [] };
+  const chromeArgs = cdpUrl ? (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean) : CHROME_ARGS;
+  const meta = { pass, query, executablePath: cdpUrl ? null : executablePath, chromeArgs, ...(cdpUrl ? { cdpUrl } : {}), pageErrors: [], crashed: false, identityOpens: [] };
   // Declared here, after meta (review #10138): a non-Linux host records why instead of throwing.
   if (instructions && pass === 'timing' && !instrOut) meta.instructionsUnavailable = `instruction counting supports x86 Linux PMUs cpu / cpu_core+cpu_atom; this host: ${process.platform}`;
   const lanes = { [coldLane]: { lane: coldLane, ok: false } };
   if (warmOpens > 1) lanes[warm1Lane] = { lane: warm1Lane, ok: false };
   if (warmOpens > 0) lanes[warmLane] = { lane: warmLane, ok: false };
   const result = { lanes, warmOpens: [], meta };
-  let context = null, page = null, phase = 'launch', coldFingerprint = null;
+  let browser = null, context = null, page = null, phase = 'launch', coldFingerprint = null;
   const watch = (p) => {
     p.on('console', (m) => { if (consoleLogs.length < 5000) consoleLogs.push(m.text()); });
     p.on('pageerror', (e) => meta.pageErrors.push(e.message.slice(0, 300)));
@@ -164,9 +191,13 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
       : arm === 'boot-settled' ? await armAfterBootSettled(page, { expectSignal: side.bootSignal !== false })
         : await waitShellQuiet(page);
     phase = label;
-    const sampler = pass === 'memory' ? startMemorySampler(profileDir) : null;
+    const sampler = pass === 'memory' && !cdpUrl ? startMemorySampler(profileDir) : null;
+    const upload = cdpUrl ? await wrapPageForCdpUpload(context, page) : null;
     let open;
-    try { open = await openAndWaitInteractive(page, [fixture.path], { timeoutMs }); } finally { if (sampler) meta[`${label}Memory`] = sampler.stop(); }
+    try { open = await openAndWaitInteractive(upload ? upload.target : page, [fixture.path], { timeoutMs }); } finally {
+      if (sampler) meta[`${label}Memory`] = sampler.stop();
+      await upload?.detach();
+    }
     // From in-page timestamps, at the measured boundaries (pick = originAbs .. interactive): canvas frames the viewer
     // rendered, and whether WebGL (the start screen's mark) drew around the pick. A counter that was never installed is null.
     const counters = await page.evaluate(() => ({ frames: globalThis.__benchFrameTimes ?? null, gl: globalThis.__benchGl ?? null }));
@@ -201,9 +232,15 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
       models: fingerprint.map(({ elements: _e, ...rest }) => rest) };
   };
   try {
-    context = await chromium.launchPersistentContext(profileDir, { env, executablePath: instrOut ? INSTR_WRAPPER : executablePath, headless: false,
-      viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: CHROME_ARGS });
-    meta.browserVersion = context.browser()?.version() ?? null;
+    if (cdpUrl) {
+      browser = await chromium.connectOverCDP(cdpUrl);
+      context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+      meta.browserVersion = browser.version() ?? null;
+    } else {
+      context = await chromium.launchPersistentContext(profileDir, { env, executablePath: instrOut ? INSTR_WRAPPER : executablePath, headless: false,
+        viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: CHROME_ARGS });
+      meta.browserVersion = context.browser()?.version() ?? null;
+    }
     await context.addInitScript(COUNT_FRAMES);
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     page = context.pages()[0] ?? await context.newPage();
@@ -267,7 +304,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     // A loss seen only at the end cannot be placed in one reopen: it taints every warm open.
     phase = 'warm1';
     meta.gpuHealth = await readGpuHealth(page, consoleLogs).catch((e) => ({ error: String(e) }));
-    meta.vramMiB = vramOf(chromePids(profileDir));
+    meta.vramMiB = cdpUrl ? null : vramOf(chromePids(profileDir));
     if (gpuUnhealthy(meta.gpuHealth)) throw new Error(gpuUnhealthy(meta.gpuHealth));
     if (meta.crashed) throw new Error('renderer crashed');
   } catch (err) {
@@ -282,8 +319,12 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     for (const [name, lane] of Object.entries(lanes)) if (index[name] >= failedOpen) lanes[name] = { ...lane, ok: false, error };
   } finally {
     // The browser process runs in its own systemd scope: its CPU is this sample's, not foreign (settleHostLoad).
-    try { meta.browserOutside = outsideOwnCgroup(chromePids(profileDir)); } catch (err) { meta.browserOutside = { cpuMs: null, pressureUs: null, error: String(err?.message ?? err).slice(0, 200) }; }
-    await context?.close().catch(() => {});
+    if (cdpUrl) meta.browserOutside = null;
+    else {
+      try { meta.browserOutside = outsideOwnCgroup(chromePids(profileDir)); } catch (err) { meta.browserOutside = { cpuMs: null, pressureUs: null, error: String(err?.message ?? err).slice(0, 200) }; }
+    }
+    await context?.close().catch(() => { /* swallow-ok: best-effort browser context close */ });
+    await browser?.close().catch(() => { /* swallow-ok: CDP disconnect only */ });
     rmSync(profileDir, { recursive: true, force: true });
     writeFileSync(join(outDir, `${tag}.console.log`), consoleLogs.join('\n'));
     if (instructions && pass === 'timing') {

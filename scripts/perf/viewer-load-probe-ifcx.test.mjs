@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import committedPlan from './ifcx-load-plan.json' with { type: 'json' };
 import { IFCX_LANES, ifcxPlan } from './load-scoreboard-ifcx.mjs';
+import { browserSample } from './load-scoreboard-browser.mjs';
 import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
 import { openAndWaitInteractive } from './viewer-load-probe.mjs';
 
@@ -213,9 +214,10 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'ifcx-subset-'));
-  // No DISPLAY: the child stops before any browser launch, even on a benchmark host.
+  // No DISPLAY or CDP URL: the child stops before any browser launch, even on a benchmark host.
   const env = { ...process.env };
   delete env.DISPLAY;
+  delete env.IFC_GPU_CDP_URL;
   const run = (...args) => spawnSync(process.execPath, [script, 'run', ...args], { encoding: 'utf8', env });
   try {
     const [dist, dist2] = ['dist', 'dist2'].map((name) => { const d = join(dir, name); mkdirSync(d); writeFileSync(join(d, 'index.html'), ''); return d; });
@@ -227,6 +229,203 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
     assert.doesNotMatch(subset.stderr, /floor/, 'the selected fixture has its floors');
     const all = run('--out', join(dir, 'cmp-all'), '--base-dist', dist, '--branch-dist', dist2, '--aa-reference', partial);
     assert.match(all.stderr, /no \w+ floor for /, 'the other fixture has none');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_CDP_URL is set (#13035)', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-cdp-sample-'));
+  const dist = join(dir, 'dist');
+  const outDir = join(dir, 'out');
+  const fixturePath = join(dir, 'model.ifcx');
+  mkdirSync(dist);
+  mkdirSync(outDir);
+  writeFileSync(join(dist, 'index.html'), '<html></html>');
+  writeFileSync(fixturePath, '{}');
+
+  const prevCdp = process.env.IFC_GPU_CDP_URL;
+  const prevArgs = process.env.IFC_GPU_CHROME_ARGS;
+  const prevWsl = process.env.WSL_DISTRO_NAME;
+  process.env.IFC_GPU_CDP_URL = 'http://127.0.0.1:19876';
+  process.env.IFC_GPU_CHROME_ARGS = '--enable-unsafe-webgpu --disable-gpu-vsync';
+  delete process.env.WSL_DISTRO_NAME;
+
+  const events = { cdpUrls: [], launchedPersistent: false, uploads: [], contextClosed: false, browserClosed: false, detached: false };
+  const fakePage = {
+    on: () => {},
+    goto: async () => {},
+    locator: () => ({ waitFor: async () => {} }),
+    waitForFunction: async (fn) => {
+      if (fn.name === 'interactiveProbeIfcx') {
+        return {
+          jsonValue: async () => ({
+            firstFrameMs: 12, completeFrameMs: 12, geometryMs: 12, propsMs: 9, storeSettledMs: 11,
+            settleQuantized: false, originAbs: 100, inputDelayMs: 1, clockFrom: 'change event',
+            publishPaintMs: 10, settlePaintMs: 12, interactiveMs: 12, interactiveMsOldGate: 12,
+            sceneSettledCheck: 'settled', sceneSettleHeldMs: 0, sceneSettleTimedOut: false, settledMs: 13,
+            loadPaths: ['ifcx'], cacheTiers: [null], cacheHit: [false], snapshotAdopted: [false],
+            spans: [[]], trace: [{ attrs: {}, startMs: 0, endMs: null, spans: [] }],
+          }),
+        };
+      }
+      return {};
+    },
+    evaluate: async (fn, arg) => {
+      if (fn.name === 'shellState') return { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
+      if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
+      if (fn.name === 'armLoadClock') return 100;
+      if (fn.name === 'readBenchLongTasks') return [];
+      const src = String(fn);
+      if (src.includes('__benchSettle')) return undefined;
+      if (src.includes('__benchFrameTimes')) return { frames: [115], gl: { draws: 0, times: [] } };
+      if (src.includes('__benchLongTasks')) return { now: 1000, tasks: [] };
+      if (src.includes('geometryResult')) return [{ name: 'm', identity: 'elements=1 hashed=0 bytes-hashed=1 unhashed=0 conflicts=0 sig=0000000100000001', elements: { 1: 'd1' }, unhashedIds: [], hashed: 0, dataHashed: 1, unhashed: 0, conflicts: 0, flat: { meshes: 1, triangles: 1, instancedElements: 0, signature: '1' }, entities: 1 }];
+      if (src.includes('__ifc_lite_render_stats__')) return { vendor: 'nvidia', architecture: 'blackwell' };
+      if (arg === '__IFC_LITE_LOAD_TRACE__') return { 'gpu.devices': 1, 'gpu.deviceLost': 0, 'gpu.deviceReplacements': 0, 'gpu.uncapturedErrors': 0 };
+      return null;
+    },
+  };
+  const fakeCdp = {
+    send: async (method, params) => {
+      if (method === 'Runtime.evaluate') return { result: { objectId: 'input-obj-1' } };
+      if (method === 'DOM.setFileInputFiles') events.uploads.push(params);
+      return {};
+    },
+    detach: async () => { events.detached = true; },
+  };
+  const fakeContext = {
+    addInitScript: async () => {},
+    pages: () => [],
+    newPage: async () => fakePage,
+    newCDPSession: async () => fakeCdp,
+    close: async () => { events.contextClosed = true; },
+  };
+  const fakeChromium = {
+    launchPersistentContext: async () => {
+      events.launchedPersistent = true;
+      throw new Error('unexpected launchPersistentContext in CDP mode');
+    },
+    connectOverCDP: async (url) => {
+      events.cdpUrls.push(url);
+      return {
+        version: () => 'Chrome/153.0.0.0',
+        newContext: async () => fakeContext,
+        close: async () => { events.browserClosed = true; },
+      };
+    },
+  };
+
+  try {
+    const sample = await browserSample({
+      chromium: fakeChromium,
+      executablePath: null,
+      baseUrl: 'http://127.0.0.1:4173',
+      setRoot: () => {},
+      side: { label: 'main-A', dist },
+      fixture: { name: 'dummy', path: fixturePath },
+      warmOpens: 0,
+      outDir,
+      tag: 'dummy-base-r0',
+      pass: 'timing',
+      arm: 'quiet',
+    });
+    assert.equal(events.launchedPersistent, false);
+    assert.deepEqual(events.cdpUrls, ['http://127.0.0.1:19876']);
+    assert.deepEqual(events.uploads, [{ files: [fixturePath], objectId: 'input-obj-1' }]);
+    assert.equal(events.detached, true);
+    assert.equal(events.contextClosed, true);
+    assert.equal(events.browserClosed, true);
+    assert.equal(sample.lanes['browser-cold'].ok, true);
+    assert.equal(sample.meta.cdpUrl, 'http://127.0.0.1:19876');
+    assert.deepEqual(sample.meta.chromeArgs, ['--enable-unsafe-webgpu', '--disable-gpu-vsync']);
+    assert.equal(sample.meta.browserOutside, null);
+    assert.equal(sample.meta.vramMiB, null);
+  } finally {
+    if (prevCdp === undefined) delete process.env.IFC_GPU_CDP_URL; else process.env.IFC_GPU_CDP_URL = prevCdp;
+    if (prevArgs === undefined) delete process.env.IFC_GPU_CHROME_ARGS; else process.env.IFC_GPU_CHROME_ARGS = prevArgs;
+    if (prevWsl === undefined) delete process.env.WSL_DISTRO_NAME; else process.env.WSL_DISTRO_NAME = prevWsl;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY (#13035)', async () => {
+  const { spawn, spawnSync } = await import('node:child_process');
+  const { createServer } = await import('node:http');
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-cdp-cli-'));
+  const dist = join(dir, 'dist');
+  const dummyIfcx = join(dir, 'dummy.ifcx');
+  const planPath = join(dir, 'plan.json');
+  mkdirSync(dist);
+  writeFileSync(join(dist, 'index.html'), '<html></html>');
+  writeFileSync(dummyIfcx, '{}');
+  writeFileSync(planPath, JSON.stringify({
+    name: 'ifcx-cdp-test',
+    lanes: ['browser-cold'],
+    rounds: 1,
+    seed: 1,
+    fixtures: [{ name: 'dummy', path: dummyIfcx, set: 'tuning' }],
+  }));
+  const srv = createServer((_req, res) => { res.writeHead(404).end(); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const cdpUrl = `http://127.0.0.1:${srv.address().port}`;
+  const runAsync = (args, env) => new Promise((resolveRun, rejectRun) => {
+    const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', rejectRun);
+    child.on('close', (status) => resolveRun({ status, stdout, stderr }));
+  });
+  try {
+    const baseEnv = { ...process.env, LOAD_SCOREBOARD_QUIET_WAIT_MS: '0' };
+    delete baseEnv.DISPLAY;
+    delete baseEnv.IFC_GPU_CDP_URL;
+    const noDisplay = spawnSync(process.execPath, [script, 'run', '--out', join(dir, 'out-no-cdp'),
+      '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { encoding: 'utf8', env: baseEnv });
+    assert.equal(noDisplay.status, 1);
+    assert.match(noDisplay.stderr, /set DISPLAY to a private Xvfb/);
+
+    const withCdp = await runAsync([script, 'run', '--out', join(dir, 'out-with-cdp'),
+      '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
+    assert.doesNotMatch(withCdp.stderr, /set DISPLAY to a private Xvfb/);
+    assert.equal(withCdp.status, 0);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ifcx-commit-cost requires private Xvfb DISPLAY or IFC_GPU_CDP_URL on Linux (#13035)', { skip: process.platform !== 'linux' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./ifcx-commit-cost.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-commit-display-'));
+  const dist = join(dir, 'dist');
+  mkdirSync(dist);
+  writeFileSync(join(dist, 'index.html'), '<html></html>');
+  try {
+    const envNoDisplay = { ...process.env };
+    delete envNoDisplay.DISPLAY;
+    delete envNoDisplay.IFC_GPU_CDP_URL;
+    const r1 = spawnSync(process.execPath, [script, '--dist', dist], { encoding: 'utf8', env: envNoDisplay });
+    assert.equal(r1.status, 1);
+    assert.match(r1.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
+
+    const r2 = spawnSync(process.execPath, [script, '--dist', dist], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: ':0' } });
+    assert.equal(r2.status, 1);
+    assert.match(r2.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -20,6 +20,7 @@
  * clickable and did nothing.
  */
 
+import { useHasLoadedModel } from '@/lib/model-load-history';
 import { isFeatureEnabled } from '@/lib/features';
 import { ArrowUpRight, Command } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -30,18 +31,20 @@ import { isTourIdAvailable } from '@/lib/tours/tour-availability';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded';
 const LINK = `inline-flex min-h-6 items-center gap-1.5 hover:text-primary transition-colors ${FOCUS}`;
 
-export function WelcomeFooterChips({ tourAvailable }: {
+export function WelcomeFooterChips({ tourAvailable, hasRecentFiles = false }: {
+  hasRecentFiles?: boolean;
   /** The tour loads a model, so it shares the WebGPU gate of the actions. */
   tourAvailable: boolean;
 }) {
   const { t } = useTranslation();
   // A host can switch the product links and the tours off (`lib/features`).
   const links = isFeatureEnabled('help.product-links');
-  const tour = tourAvailable && isTourIdAvailable('welcome');
+  const returning = useHasLoadedModel(hasRecentFiles);
+  const tour = !returning && tourAvailable && isTourIdAvailable('welcome');
   return (
     <div className="mt-12 flex w-full flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-muted-foreground">
       {links || tour ? <p data-welcome-learn-line="" className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-        {links && <span>{t('viewportLighting.container.emptyState.footer.discoverPrompt')}</span>}
+        {links && !returning && <span>{t('viewportLighting.container.emptyState.footer.discoverPrompt')}</span>}
         {links && <a href="https://ifclite.dev" target="_blank" rel="noopener noreferrer" className={`font-medium text-primary hover:underline underline-offset-2 ${FOCUS}`}>
           {t('viewportLighting.container.emptyState.footer.discoverLink')}
         </a>}

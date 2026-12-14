@@ -44,7 +44,7 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
  */
 export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView | null): (id: number) => readonly number[] {
   const baseline = sourceInverse(store);
-  if (!view) return (id) => baseline.get(id) ?? [];
+  if (!view) return (id) => [...(baseline.get(id) ?? [])];
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop switchFlavor (host-flavor-switch.ts) from reporting a refused clash-config write in unapplied, so the refusal is only console-logged and fails host.flavor-restore-refusal.test.ts.",
+  "key": "apps/viewer/src/services/extensions/host-flavor-switch.ts",
+  "mutation": "tests/evidence/viewer-services-extension-host-flavor-switch/drop-refused-clash-report.oracle.patch",
+  "test": "apps/viewer/src/services/extensions/host.flavor-restore-refusal.test.ts"
+}

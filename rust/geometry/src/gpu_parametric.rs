@@ -8,6 +8,8 @@
 //! Any unsupported profile, void, mapped item, boolean, texture, or limit overflow
 //! rolls back the writer checkpoint and returns `false` with zero records emitted.
 
+#[path = "gpu_parametric_extrusion.rs"]
+mod extrusion;
 #[path = "gpu_parametric_profiles.rs"]
 mod profiles;
 #[path = "gpu_parametric_sweeps.rs"]
@@ -15,7 +17,7 @@ mod sweeps;
 
 use crate::extrusion_generic::{is_approximately_circular_profile, profile_has_extreme_aspect_ratio};
 use crate::gpu_parametric_wire::{
-    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_pos,
+    far_world_exceeds_f32_tolerance, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
     GpuParametricWriter, GPU_MAX_POLY_VERTS,
@@ -29,7 +31,8 @@ use crate::processors::{
 use crate::representation::{product_budget::admit_product, MAX_WALK_LEVELS};
 use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use nalgebra::Matrix4;
+use extrusion::{parametric_widths, precision_allows_extrusion, profile_widths};
+use nalgebra::{Matrix4, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
 
@@ -74,14 +77,19 @@ fn emit_extrusion(
         if !is_f32_pos(depth) {
             return false;
         }
-        let mut m = if let Some(pos) = position { mat4_mul(base_world, &pos) } else { *base_world };
-        if let Some(local) = extrusion_local_transform(&direction, depth) {
-            m = mat4_mul(&m, &local);
-        }
-        m = mat4_mul(&m, &spec.pos_2d);
-        let aff = mat4_to_affine3x4(&m);
-        if !is_affine_invertible_f32(&aff)
-            || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
+        let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
+        let profile = mat4_mul(&local, &spec.pos_2d);
+        let item = apply_extrusion_position(position.as_ref(), &profile);
+        let placed = mat4_mul(base_world, &item);
+        let aff = mat4_to_affine3x4(&placed);
+        if !precision_allows_extrusion(
+            &profile,
+            &item,
+            &placed,
+            Vector3::new(spec.hx, spec.hy, depth),
+            parametric_widths(&spec, depth),
+            router.unit_scale(),
+        ) || !is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
         {
             return false;
         }
@@ -95,23 +103,33 @@ fn emit_extrusion(
     if regions.is_empty() || !is_f32_pos(depth) {
         return false;
     }
-    let mut m = if let Some(pos) = position { mat4_mul(base_world, &pos) } else { *base_world };
-    if let Some(local) = extrusion_local_transform(&direction, depth) {
-        m = mat4_mul(&m, &local);
-    }
-    let aff = mat4_to_affine3x4(&m);
-    if !is_affine_invertible_f32(&aff) {
-        return false;
-    }
+    let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
+    let item = apply_extrusion_position(position.as_ref(), &local);
+    let placed = mat4_mul(base_world, &item);
+    let aff = mat4_to_affine3x4(&placed);
     for region in &regions {
         let Some((_, ob, sanitized)) = validate_profile_2d(region, GPU_MAX_POLY_VERTS, GPU_MAX_POLY_VERTS, true, true) else {
             return false;
         };
         let (cx, cy) = ((ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5);
-        let rebased = rebase_affine_translation_2d(&aff, cx, cy);
-        if !rebased.iter().all(|&v| v.is_finite() && (v as f32).is_finite()) {
+        let Some([width, height]) = profile_widths(&sanitized, cx, cy) else {
+            return false;
+        };
+        if profile_has_extreme_aspect_ratio(&region.outer) {
             return false;
         }
+        let center = Translation3::new(cx, cy, 0.0).to_homogeneous();
+        if !precision_allows_extrusion(
+            &mat4_mul(&local, &center),
+            &mat4_mul(&item, &center),
+            &mat4_mul(&placed, &center),
+            Vector3::new(ob[2] - cx, ob[3] - cy, depth),
+            Vector3::new(width, height, depth),
+            router.unit_scale(),
+        ) {
+            return false;
+        }
+        let rebased = rebase_affine_translation_2d(&aff, cx, cy);
         let (lmn_x, lmx_x, lmn_y, lmx_y) = (ob[0] - cx, ob[2] - cx, ob[1] - cy, ob[3] - cy);
         let Some((bmin, bmax)) = transform_aabb_finite(&rebased, lmn_x, lmn_y, 0.0, lmx_x, lmx_y, depth) else {
             return false;
@@ -131,11 +149,16 @@ fn emit_extrusion(
             mx / region.outer.len() as f64,
             my / region.outer.len() as f64,
         );
-        let skip_caps = profile_has_extreme_aspect_ratio(&region.outer);
-        let flags = u32::from(smooth_radial) | (u32::from(skip_caps) << 1);
-        writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, flags, &sanitized);
+        writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, u32::from(smooth_radial), &sanitized);
     }
     true
+}
+
+fn apply_extrusion_position(position: Option<&Matrix4<f64>>, local: &Matrix4<f64>) -> Matrix4<f64> {
+    match position {
+        Some(position) => mat4_mul(position, local),
+        None => *local,
+    }
 }
 
 impl GeometryRouter {

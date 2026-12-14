@@ -654,3 +654,100 @@ fn asymmetric_i_dimensions_follow_the_file_schema_13176() {
         assert_eq!(&spec.params[..6], &[200., 300., 8., 12., 150., thickness], "{schema}");
     }
 }
+
+/// #12952: exercise the IFC product's actual descriptor admission and CPU mesh.
+fn extrusion_admission(profile: &str, item_z: f64, dz: f64, depth: f64, rtc_z: f64) -> (bool, crate::Mesh) {
+    let dx = if dz.abs() == 1.0 { 0.0 } else { 0.6 };
+    let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCCARTESIANPOINT((0.,0.,{item_z:?}));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCDIRECTION(({dx:?},0.,{dz:?}));
+#10={profile};
+#11=IFCEXTRUDEDAREASOLID(#10,#5,#6,{depth:?});
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCCOLUMN('0001',$,'Column',$,$,#3,#13,$);
+#20=IFCCARTESIANPOINT((0.,0.));
+#21=IFCCARTESIANPOINT((400.,0.));
+#22=IFCCARTESIANPOINT((400.,200.));
+#23=IFCCARTESIANPOINT((0.,200.));
+#24=IFCPOLYLINE((#20,#21,#22,#23,#20));
+ENDSEC;
+END-ISO-10303-21;");
+    let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
+    let mut decoder = EntityDecoder::new(&ifc);
+    let product = decoder.decode_by_id(14).unwrap();
+    let mut writer = GpuParametricWriter::new();
+    let accepted = router.try_extract_gpu_parametric_element(
+        &product, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
+    );
+    assert_eq!(writer.item_count(), usize::from(accepted));
+    (accepted, router.process_element(&product, &mut decoder).unwrap())
+}
+
+#[test]
+fn gpu_extrusions_refuse_thin_translated_plates_when_cpu_unit_rounding_changes_volume_12952() {
+    for profile in [
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
+        "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
+    ] {
+        let (near, mesh) = extrusion_admission(profile, 0., 1., 7., 0.);
+        let reference = crate::mesh_check::signed_volume(&mesh);
+        assert!(near);
+        assert!((reference - 0.00056).abs() < 1e-9);
+        let (far, mesh) = extrusion_admission(profile, 200_000., 1., 7., 200.);
+        assert!(!far, "RTC cannot undo file-unit and metre rounding on the CPU");
+        let relative_error = (crate::mesh_check::signed_volume(&mesh) / reference - 1.).abs();
+        assert!(relative_error > 0.001, "test must reproduce a volume error, got {relative_error}");
+        let (thick, _) = extrusion_admission(profile, 200_000., 1., 5_000., 200.);
+        assert!(thick, "resolved RTC still admits a well-conditioned translated extrusion");
+    }
+}
+
+#[test]
+fn gpu_extrusions_refuse_negative_determinant_shear_12952() {
+    for profile in [
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
+        "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
+    ] {
+        for (dz, accepted) in [(-0.8, false), (0.8, true), (-1.0, true)] {
+            let (emitted, mesh) = extrusion_admission(profile, 0., dz, 200., 0.);
+            assert_eq!(emitted, accepted, "ExtrudedDirection z={dz}");
+            assert_eq!(crate::mesh_check::signed_volume(&mesh).is_sign_positive(), accepted);
+        }
+    }
+}
+
+#[test]
+fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {
+    use crate::profile::Profile2D;
+    use nalgebra::Point2;
+    fn ring(points: &[[f64; 2]]) -> Vec<Point2<f64>> {
+        points.iter().map(|&[x, y]| Point2::new(x, y)).collect()
+    }
+    let rectangle = |a: f64, b: f64, c: f64, d: f64| ring(&[[a, b], [c, b], [c, d], [a, d]]);
+    let outer = rectangle(0., 0., 10., 10.);
+    let hole = rectangle(1., 1., 5., 5.);
+    let profile = |outer, holes| super::profile_widths(&Profile2D { outer, holes }, 0., 0.);
+    assert!(profile(outer.clone(), vec![hole.clone(), rectangle(6., 6., 8., 8.)]).is_some());
+    assert!(profile(outer.clone(), vec![hole.clone(), rectangle(4., 4., 8., 8.)]).is_none());
+    assert!(profile(outer.clone(), vec![hole.clone(), rectangle(2., 2., 3., 3.)]).is_none());
+    assert!(profile(outer.clone(), vec![hole, rectangle(6., 6., 10., 8.)]).is_none());
+    // Points inside a concave outline are insufficient: the hole's top edge
+    // crosses the notch despite having both endpoints inside.
+    let concave = ring(&[[0., 0.], [10., 0.], [10., 10.], [6., 10.], [6., 4.], [4., 4.], [4., 10.], [0., 10.]]);
+    assert!(profile(concave, vec![rectangle(3., 2., 7., 6.)]).is_none());
+    let self_touch = ring(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.], [5., 0.]]);
+    assert!(profile(self_touch, vec![]).is_none());
+    let backtrack = ring(&[[0., 0.], [10., 0.], [5., 0.], [10., 10.], [0., 10.]]);
+    assert!(profile(backtrack, vec![]).is_none());
+    let quantized_duplicate = ring(&[[0., 0.], [10., 0.], [10. + 1e-8, 1e-49], [10., 10.], [0., 10.]]);
+    assert!(profile(quantized_duplicate, vec![]).is_none());
+}

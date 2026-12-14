@@ -7,7 +7,7 @@
  * Reads pre-oriented 2D contours directly from L1-cached `contourPts` storage
  * (ZERO `pts` local-memory copy!) with streaming cap emission (ZERO `capTris`),
  * Eberly `locallyInside` hole bridging, O(N) convex fan fast path, and
- * non-sliver O(N*R) ear clipping.
+ * bounded ear clipping that refuses ambiguous or collapsed caps.
  */
 
 import {
@@ -52,7 +52,8 @@ function buildArbitraryShader(maxPoly: number, withHoles: boolean): string {
 
   const holeSides = withHoles ? /* wgsl */ `
     for (var h: u32 = 0u; h < hc; h = h + 1u) {
-      emitSideLoop(ptOffset + hStarts[h], hCounts[h], depth, m, flip, entityId, smoothRadial, true, &vCur, &iCur);
+      failed = !emitSideLoop(ptOffset + hStarts[h], hCounts[h], depth, m, flip, entityId, smoothRadial, true, &vCur, &iCur);
+      if (failed) { break; }
     }
 ` : '';
 
@@ -94,7 +95,7 @@ fn emitSideLoop(
   loopOff: u32, cnt: u32, depth: f32, m: Affine3x4, flip: bool, entityId: u32,
   smoothRadial: bool, isHole: bool,
   vCur: ptr<function, u32>, iCur: ptr<function, u32>,
-) {
+) -> bool {
   var cx: f32 = 0.0; var cy: f32 = 0.0;
   if (smoothRadial && cnt > 0u) {
     for (var i: u32 = 0u; i < cnt; i = i + 1u) {
@@ -125,15 +126,14 @@ fn emitSideLoop(
     writeVertex(vBase + 3u, transformPos(m, vec3<f32>(p0.x, p0.y, depth)), n0, entityId);
     *vCur = vBase + 4u;
     let iBase = *iCur;
-    if (elen > 1e-10) {
-      writeTri(iBase + 0u, vBase + 0u, vBase + 1u, vBase + 2u, flip);
-      writeTri(iBase + 3u, vBase + 0u, vBase + 2u, vBase + 3u, flip);
-    } else {
-      writeTri(iBase + 0u, vBase, vBase, vBase, false);
-      writeTri(iBase + 3u, vBase, vBase, vBase, false);
-    }
+    if (elen <= 1e-10
+        || !extrusionTriangleFacesForward(vBase, vBase + 1u, vBase + 2u, flip)
+        || !extrusionTriangleFacesForward(vBase, vBase + 2u, vBase + 3u, flip)) { return false; }
+    writeTri(iBase + 0u, vBase + 0u, vBase + 1u, vBase + 2u, flip);
+    writeTri(iBase + 3u, vBase + 0u, vBase + 2u, vBase + 3u, flip);
     *iCur = iBase + 6u;
   }
+  return true;
 }
 
 @compute @workgroup_size(${GPU_TESS_WORKGROUP})
@@ -196,12 +196,13 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       ${holeBridge}
     }
 
+    if (!failed) {
+      failed = !emitSideLoop(ptOffset, outerCount, depth, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
+    }
+    if (!failed) { ${holeSides} }
     if (failed) {
       fallbackFlags[idx] = 1u;
       iCur = iStart;
-    } else {
-      emitSideLoop(ptOffset, outerCount, depth, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
-      ${holeSides}
     }
   }
 

@@ -3023,3 +3023,107 @@ it('skips orphaned CREATE_ENTITY rename rows when applyMutationsBatch target lac
     warnSpy.mockRestore();
   }
 });
+
+it('formats rename path identically in replayOrder and applyMutationsBatch error messages (#13362 code review round 23 nit 4)', () => {
+  const targetWithoutRename: MutationApplyTarget = {
+    setProperty: vi.fn(),
+    deleteProperty: vi.fn(),
+    deletePropertySet: vi.fn(),
+    deleteQuantitySet: vi.fn(),
+    deleteQuantity: vi.fn(() => null),
+    setQuantity: vi.fn(),
+    createQuantitySet: vi.fn(),
+    setPositionalAttribute: vi.fn(),
+    setEntityType: vi.fn(),
+    setAttribute: vi.fn(),
+    createPropertySet: vi.fn(),
+    deleteEntity: vi.fn(),
+  };
+
+  const cases = [
+    {
+      expected: 'P -> R',
+      mutation: {
+        id: 'r1',
+        type: 'CREATE_PROPERTY_SET' as const,
+        timestamp: 1,
+        modelId: 'm',
+        entityId: 1,
+        psetName: 'R',
+        newValue: [],
+        renamedPath: { from: set('P'), to: set('R'), operation: '   ' },
+      },
+    },
+    {
+      expected: 'P.A -> Q.B',
+      mutation: {
+        id: 'r2',
+        type: 'UPDATE_PROPERTY' as const,
+        timestamp: 2,
+        modelId: 'm',
+        entityId: 1,
+        psetName: 'Q',
+        propName: 'B',
+        newValue: 1,
+        renamedPath: { from: member('P', 'A'), to: member('Q', 'B'), operation: '' },
+      },
+    },
+    {
+      expected: 'P.A',
+      mutation: {
+        id: 'r3',
+        type: 'DELETE_PROPERTY' as const,
+        timestamp: 3,
+        modelId: 'm',
+        entityId: 1,
+        psetName: 'P',
+        propName: 'A',
+        renameRemoval: 'member' as const,
+      },
+    },
+    {
+      expected: 'P',
+      mutation: {
+        id: 'r4',
+        type: 'DELETE_PROPERTY_SET' as const,
+        timestamp: 4,
+        modelId: 'm',
+        entityId: 1,
+        psetName: 'P',
+        renameRemoval: 'vacated' as const,
+      },
+    },
+    {
+      expected: '?',
+      mutation: {
+        id: 'r5',
+        type: 'DELETE_PROPERTY' as const,
+        timestamp: 5,
+        modelId: 'm',
+        entityId: 1,
+        renameRemoval: 'member' as const,
+      },
+    },
+  ];
+
+  const extractPrefix = (fn: () => void): string => {
+    try {
+      fn();
+    } catch (err) {
+      const match = /^(Incomplete rename history for [^:]+):/.exec((err as Error).message);
+      expect(match?.[1]).toBeDefined();
+      return match![1];
+    }
+    throw new Error('Expected Incomplete rename history error');
+  };
+
+  for (const { expected, mutation } of cases) {
+    const view = new MutablePropertyView(null, 'm');
+    const replayPrefix = extractPrefix(() => view.applyMutations([mutation]));
+    const batchPrefix = extractPrefix(() =>
+      applyMutationsBatch(targetWithoutRename, [mutation], () => false, () => {}, vi.fn()),
+    );
+    expect(replayPrefix).toBe(`Incomplete rename history for ${expected}`);
+    expect(batchPrefix).toBe(replayPrefix);
+  }
+});

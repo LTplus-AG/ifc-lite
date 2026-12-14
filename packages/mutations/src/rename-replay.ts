@@ -16,9 +16,16 @@ interface RenameReplay {
   remaining: number;
 }
 
-function formatRenamePath({ from, to }: NonNullable<Mutation['renamedPath']>): string {
-  const format = (p: PropertyPath) => (p.propName === undefined ? p.psetName : `${p.psetName}.${p.propName}`);
-  return `${format(from)} -> ${format(to)}`;
+/** Format a rename mutation's source/target path (or fallback set/property label) for incomplete-history errors. */
+export function formatRenameMutationPath(
+  mutation: Pick<Mutation, 'renamedPath' | 'psetName' | 'propName'>,
+): string {
+  const renamed = mutation.renamedPath;
+  if (renamed?.from && renamed?.to) {
+    const format = (p: PropertyPath) => (p.propName === undefined ? p.psetName : `${p.psetName}.${p.propName}`);
+    return `${format(renamed.from)} -> ${format(renamed.to)}`;
+  }
+  return mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
 }
 
 /** A complete rename has two adjacent records per owner. Histories may
@@ -34,13 +41,12 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
     const path = row.renamedPath;
     if (!path) {
       if (row.renameRemoval || (row.propertyRename && row.type !== 'UPDATE_PROPERTY')) {
-        const target = row.propName ? `${row.psetName ?? '?'}.${row.propName}` : (row.psetName ?? '?');
-        throw new Error(`Incomplete rename history for ${target}: missing renamedPath`);
+        throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: missing renamedPath`);
       }
       continue;
     }
     if (!path.operation?.trim()) {
-      throw new Error(`Incomplete rename history for ${formatRenamePath(path)}: missing operation id`);
+      throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: missing operation id`);
     }
     const key = path.operation;
     let group = groups.get(key);
@@ -59,7 +65,7 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
       const reason = duplicate
         ? `duplicate owner in operation "${key}"`
         : `expected a paired write and removal per owner in operation "${key}"`;
-      throw new Error(`Incomplete rename history for ${formatRenamePath(group.path)}: ${reason}`);
+      throw new Error(`Incomplete rename history for ${formatRenameMutationPath({ renamedPath: group.path })}: ${reason}`);
     }
     group.remaining = owners.length;
   }

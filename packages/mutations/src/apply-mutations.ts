@@ -9,7 +9,7 @@
  */
 
 import type { QuantityType } from '@ifc-lite/data';
-import { replayOrder, SkippedRenames } from './rename-replay.js';
+import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
@@ -65,14 +65,6 @@ export interface MutationApplyTarget {
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
-}
-
-function formatRenameMutationPath(mutation: Mutation): string {
-  if (mutation.renamedPath?.from && mutation.renamedPath?.to) {
-    const format = (p: PropertyPath) => (p.propName === undefined ? p.psetName : `${p.psetName}.${p.propName}`);
-    return `${format(mutation.renamedPath.from)} -> ${format(mutation.renamedPath.to)}`;
-  }
-  return mutation.propName ? `${mutation.psetName ?? '?'}.${mutation.propName}` : (mutation.psetName ?? '?');
 }
 
 /**

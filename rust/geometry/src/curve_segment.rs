@@ -18,8 +18,11 @@
 //! on a 158 m, R = 400 m arc that is 7.8 m off the true alignment at
 //! mid-arc.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Point3, Vector2};
+
+pub(crate) mod placement;
+use placement::SegmentPlacement;
 
 /// Maximum sample spacing along curved parents, in file length units
 /// (metres for every alignment file seen so far). Keeps the chord error of
@@ -83,44 +86,16 @@ fn clothoid_interval(from: f64, to: f64, k: f64) -> Vector2<f64> {
 fn read_parent(parent: &DecodedEntity) -> Option<Parent> {
     match parent.ifc_type {
         IfcType::IfcLine => Some(Parent::Line),
-        // IfcCircle: 0 Position, 1 Radius
         IfcType::IfcCircle => parent
-            .get_float(1)
+            .real_at(slot::IfcCircle::RADIUS)
             .filter(|r| *r > 1e-12)
             .map(|radius| Parent::Circle { radius }),
-        // IfcClothoid: 0 Position, 1 ClothoidConstant
         IfcType::IfcClothoid => parent
-            .get_float(1)
+            .real_at(slot::IfcClothoid::CLOTHOID_CONSTANT)
             .filter(|a| a.abs() > 1e-12)
             .map(|a| Parent::Clothoid { a }),
         _ => None,
     }
-}
-
-/// Read `IfcAxis2Placement2D/3D` → (location, heading of RefDirection in XY).
-fn read_placement(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<(Point3<f64>, f64)> {
-    let dir_idx = match placement.ifc_type {
-        IfcType::IfcAxis2Placement2D => 1,
-        IfcType::IfcAxis2Placement3D => 2,
-        _ => return None,
-    };
-    let loc = decoder.decode_by_id(placement.get_ref(0)?).ok()?;
-    let c = loc.get_list(0)?;
-    let origin = Point3::new(
-        c.first()?.as_float()?,
-        c.get(1).and_then(|v| v.as_float()).unwrap_or(0.0),
-        c.get(2).and_then(|v| v.as_float()).unwrap_or(0.0),
-    );
-    let heading = match placement.get_ref(dir_idx).and_then(|id| decoder.decode_by_id(id).ok()) {
-        Some(dir) => {
-            let r = dir.get_list(0)?;
-            let dx = r.first()?.as_float()?;
-            let dy = r.get(1).and_then(|v| v.as_float()).unwrap_or(0.0);
-            dy.atan2(dx)
-        }
-        None => 0.0,
-    };
-    Some((origin, heading))
 }
 
 /// World-space samples of an `IfcCurveSegment`, start and end included.
@@ -132,13 +107,15 @@ pub(crate) fn sample_curve_segment(
     if segment.ifc_type != IfcType::IfcCurveSegment {
         return None;
     }
-    // IfcCurveSegment: 0 Transition, 1 Placement, 2 SegmentStart,
-    //                  3 SegmentLength, 4 ParentCurve.
-    let placement = decoder.decode_by_id(segment.get_ref(1)?).ok()?;
-    let (origin, place_heading) = read_placement(&placement, decoder)?;
-    let start = segment.get_float(2).unwrap_or(0.0);
-    let length = segment.get_float(3)?;
-    let parent_entity = decoder.decode_by_id(segment.get_ref(4)?).ok()?;
+    let placement = decoder
+        .decode_by_id(segment.ref_at(slot::IfcCurveSegment::PLACEMENT)?)
+        .ok()?;
+    let (origin, place_heading) = SegmentPlacement::read(&placement)?.origin_and_heading(decoder)?;
+    let start = segment.real_at(slot::IfcCurveSegment::SEGMENT_START).unwrap_or(0.0);
+    let length = segment.real_at(slot::IfcCurveSegment::SEGMENT_LENGTH)?;
+    let parent_entity = decoder
+        .decode_by_id(segment.ref_at(slot::IfcCurveSegment::PARENT_CURVE)?)
+        .ok()?;
     let parent = read_parent(&parent_entity)?;
 
     let (p0, h0) = parent.eval(start);

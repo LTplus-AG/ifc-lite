@@ -54,7 +54,6 @@
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
-   604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
@@ -68,32 +67,27 @@
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    508 apps/viewer/src/components/viewer/SearchModal.filter.editors.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
-   813 apps/viewer/src/components/viewer/tools/MeasurementVisuals.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
    880 apps/viewer/src/components/viewer/useMouseControls.ts
   1480 apps/viewer/src/components/viewer/Viewport.tsx
    846 apps/viewer/src/components/viewer/ViewportContainer.tsx
    500 apps/viewer/src/components/viewer/ZonesPanel.tsx
-   847 apps/viewer/src/hooks/ids/idsExportService.ts
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
    989 apps/viewer/src/hooks/useDrawingGeneration.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
    638 apps/viewer/src/services/extensions/host.ts
-   992 apps/viewer/src/store/slices/clashSlice.ts
+   700 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
    422 apps/viewer/src/utils/spatialHierarchy.ts
-   573 apps/viewer/src/utils/viewportUtils.ts
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts
-   565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts
-   805 packages/drawing-2d/src/types.ts
    613 packages/export/src/reference-collector.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts

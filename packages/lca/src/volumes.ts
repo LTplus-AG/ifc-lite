@@ -5,9 +5,9 @@
 /**
  * Turn per-element material volumes into {@link MaterialQuantity} shares.
  *
- * The input is the subset of the per-element material-volume shape agreed for
- * `@ifc-lite/parser` (`extractMaterialVolumes`, in progress), declared
- * structurally so this package stays IFC-free.
+ * The input is the subset of `@ifc-lite/parser`'s per-element material-volume
+ * shape (`extractMaterialVolumes`), declared structurally so this package stays
+ * IFC-free.
  */
 
 import { materialKey, type MaterialQuantity } from './calculate.js';
@@ -46,8 +46,11 @@ export function sharesFromVolumes(
   const out: MaterialQuantity[] = [];
   for (const el of elements) {
     const base = { elementId: elementId(el.entityId), ifcType: ifcTypeOf?.(el.entityId) };
-    if (!el.complete || el.associations.some((a) => a.unresolved)) {
-      out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
+    // An unresolved association names the gap even when it also makes the
+    // element incomplete, as the parser's reader reports it.
+    const unresolved = el.associations.some((a) => a.unresolved);
+    if (unresolved || !el.complete) {
+      out.push({ ...base, materialName: null, quantities: {}, unquantified: unresolved ? 'unresolved' : 'incomplete' });
       continue;
     }
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.

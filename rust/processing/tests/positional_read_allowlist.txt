@@ -7,12 +7,7 @@
 # #7780), re-seeded at 1,223 in 184 on main after F3b, F3c, F4-3 and C2-2; the router and
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
 2 rust/export/src/merged/spatial.rs
-2 rust/geometry/src/alignment_sampling.rs
-8 rust/geometry/src/alignment_sampling_curve.rs
-1 rust/geometry/src/alignment_sampling_placement.rs
-12 rust/geometry/src/curve_segment.rs
 19 rust/geometry/src/curve_source.rs
-7 rust/geometry/src/gradient.rs
 9 rust/geometry/src/material_layer_index.rs
 2 rust/geometry/src/placement/grid.rs
 2 rust/geometry/src/placement/validate.rs
@@ -48,12 +43,6 @@
 5 rust/processing/src/appearance/authored.rs
 3 rust/processing/src/appearance/catalog.rs
 2 rust/processing/src/appearance/evaluated.rs
-6 rust/processing/src/appearance/evaluated_openings.rs
-3 rust/processing/src/appearance/evaluated_replacement.rs
-11 rust/processing/src/appearance/evaluated_source.rs
-11 rust/processing/src/appearance/mapping.rs
-2 rust/processing/src/appearance/mod.rs
-19 rust/processing/src/appearance/page_material.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
 9 rust/processing/src/data_model/materials.rs

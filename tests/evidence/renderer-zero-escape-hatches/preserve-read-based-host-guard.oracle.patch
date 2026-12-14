@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/scene-replay-epoch.ts
++++ b/packages/renderer/src/scene-replay-epoch.ts
+@@ -11,3 +11,3 @@
+ export function readProperty(target: unknown, key: PropertyKey): unknown {
+-  if (target === null || target === undefined || !(key in Object(target))) throw new TypeError(`replayReleasedGeometry: cannot read '${String(key)}' of ${String(target)}`);
++  if (target === null || target === undefined) throw new TypeError(`replayReleasedGeometry: cannot read '${String(key)}' of ${String(target)}`);
+   return Reflect.get(Object(target), key, target);

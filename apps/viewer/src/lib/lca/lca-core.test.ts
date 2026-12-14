@@ -1,0 +1,114 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { materialKey, type Factors, type IndicatorKey, type LcaResult, type LcaRow } from '@ifc-lite/lca';
+import { commit, EMPTY_HISTORY, findOverride, redo, undo, withOverride, withoutOverride } from './override-history';
+import { parseLocaleNumber } from '@/i18n/intlFormat';
+import { useViewerStore } from '@/store';
+import { factorText } from './labels';
+import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, UNQUANTIFIED_COLOUR } from './impact-colours';
+
+const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
+const impacts = (gwp: number) => ({ gwp: factors(gwp), ubp21: factors(0), pe: factors(0), peRenewable: factors(0), peNonRenewable: factors(0) }) as Record<IndicatorKey, Factors>;
+const row = (elementId: number, gwp: number | null): LcaRow => ({
+  elementId, materialName: 'Beton', code: gwp === null ? null : '01.002', quantity: null,
+  impacts: gwp === null ? null : impacts(gwp), ...(gwp === null ? { issue: 'incomplete' as const } : {}),
+});
+const result = (rows: LcaRow[]): LcaResult => ({ datasetVersion: 'v', rows, byMaterial: [], totals: impacts(0), incompleteRows: 0 });
+
+describe('override history (#13356)', () => {
+  it('undoes and redoes whole lists, and a new edit clears redo', () => {
+    const a = commit(EMPTY_HISTORY, [{ materialName: 'Stahl', code: '06.001' }]);
+    const b = commit(a, withOverride(a.present, { materialName: ' Stahl ', code: '06.002', quantityFactor: 1.4 }));
+    assert.deepEqual(b.present, [{ materialName: ' Stahl ', code: '06.002', quantityFactor: 1.4 }]);
+    const back = undo(b);
+    assert.deepEqual(back.present, a.present);
+    assert.deepEqual(redo(back).present, b.present);
+    const branched = commit(back, withoutOverride(back.present, 'Stahl'));
+    assert.deepEqual(branched.present, []);
+    assert.equal(branched.future.length, 0);
+    assert.equal(undo(EMPTY_HISTORY), EMPTY_HISTORY);
+    assert.equal(redo(EMPTY_HISTORY), EMPTY_HISTORY);
+  });
+
+  it('records no step for an edit that leaves the list as it was, in any order', () => {
+    const steel = { materialName: 'Stahl', code: '06.002', quantityFactor: 1.4 };
+    const glass = { materialName: 'Glas', code: '04.001' };
+    const h = commit(EMPTY_HISTORY, [steel, glass]);
+    assert.equal(commit(h, [glass, { ...steel, materialName: ' Stahl ' }]), h);
+    assert.equal(commit(EMPTY_HISTORY, []), EMPTY_HISTORY);
+    assert.notEqual(commit(h, [glass, { ...steel, quantityFactor: undefined }]), h);
+    assert.equal(findOverride(h.present, ' Stahl')?.code, '06.002');
+  });
+
+  it('keys materials as @ifc-lite/lca does, without importing it at boot', () => {
+    const list = [{ materialName: ' Stahl\t', code: '06.002' }];
+    for (const name of ['Stahl', ' Stahl ', 'Stahl\n', 'stahl', '\u00a0Stahl']) {
+      assert.equal(findOverride(list, name) !== undefined, materialKey(name) === materialKey(' Stahl\t'), JSON.stringify(name));
+    }
+  });
+
+  it('keeps at most 100 undo steps', () => {
+    let h = EMPTY_HISTORY;
+    for (let i = 0; i < 120; i++) h = commit(h, [{ materialName: 'M', code: String(i) }]);
+    assert.equal(h.past.length, 100);
+  });
+});
+
+describe('impact colours (#13356)', () => {
+  it('sums rows per element, bins positives into quintiles, and greys elements with nothing calculated', () => {
+    const rows = [1, 2, 3, 4, 5].map((id) => row(id, id * 10));
+    rows.push(row(1, 5), row(6, null), row(7, -3), row(8, 0));
+    const { colours, thresholds } = impactColours(result(rows), 'gwp');
+    assert.deepEqual(thresholds, [15, 20, 30, 40, 50]);
+    assert.deepEqual(colours.get(1), IMPACT_RAMP[0]);
+    assert.deepEqual(colours.get(5), IMPACT_RAMP[4]);
+    assert.deepEqual(colours.get(6), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(colours.get(7), CREDIT_COLOUR);
+    assert.deepEqual(colours.get(8), CREDIT_COLOUR);
+  });
+
+  it('greys an element with any uncalculated share, whatever the row order', () => {
+    const { colours, thresholds } = impactColours(result([row(1, null), row(1, 7), row(2, 7), row(2, null), row(3, 4)]), 'gwp');
+    assert.deepEqual(colours.get(1), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(colours.get(2), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(thresholds, [4, 4, 4, 4, 4]);
+  });
+
+  it('greys an element whose sum is not finite, so no bin or threshold is Infinity (Neon r1 on PR4)', () => {
+    const { colours, thresholds } = impactColours(result([row(1, Number.MAX_VALUE), row(1, Number.MAX_VALUE), row(2, Number.NaN), row(3, 4)]), 'gwp');
+    assert.deepEqual(colours.get(1), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(colours.get(2), UNQUANTIFIED_COLOUR);
+    assert.ok(thresholds.every(Number.isFinite));
+    assert.ok([...colours.values()].every(Boolean));
+  });
+
+  it('has no thresholds without a positive total', () => {
+    assert.deepEqual(impactColours(result([row(1, null)]), 'gwp').thresholds, []);
+  });
+});
+
+describe('what-if factor text (#13356)', () => {
+  it('reads back unchanged in every shipped locale', () => {
+    for (const locale of ['en', 'de', 'de-CH', 'fr', 'it']) {
+      for (const factor of [1, 1.5, 0.25, 1234.5, 1.5e-25]) assert.equal(parseLocaleNumber(locale, factorText(locale, factor)), factor, `${locale} ${factor}`);
+    }
+  });
+});
+
+describe('lcaSlice (#13356)', () => {
+  afterEach(() => useViewerStore.setState({ lcaOverrides: EMPTY_HISTORY }));
+
+  it('does not record re-applying the same what-if as an undo step', () => {
+    useViewerStore.setState({ lcaOverrides: EMPTY_HISTORY });
+    const { setLcaOverride } = useViewerStore.getState();
+    setLcaOverride({ materialName: 'Stahl', code: '06.002', quantityFactor: 1.4 });
+    setLcaOverride({ materialName: ' Stahl ', code: '06.002', quantityFactor: 1.4 });
+    assert.equal(useViewerStore.getState().lcaOverrides.past.length, 1);
+    setLcaOverride({ materialName: 'Stahl', code: '06.002' });
+    assert.equal(useViewerStore.getState().lcaOverrides.past.length, 2);
+  });
+});

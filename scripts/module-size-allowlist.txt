@@ -100,7 +100,6 @@
    691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
-   535 packages/create/src/in-store/auto-space-detect.ts
    819 packages/create/src/types.ts
   1089 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts

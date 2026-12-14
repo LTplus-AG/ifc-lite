@@ -216,6 +216,7 @@ import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.j
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import { loadRasterRuntime } from './raster-runtime.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
 export type { RasterResolveOptions, RasterToneMapping } from './raster-resolve.js';
 import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
@@ -694,7 +695,7 @@ export class Renderer {
             if (this.device !== initializingDevice) return;
             this.handleDeviceLost(info, { fromDevicePromise: true });
         });
-        const resolveModule = this.rasterHdr ? await import('./raster-resolve.js') : null;
+        const resolveModule = this.rasterHdr ? await loadRasterRuntime() : null;
         if (resolveModule && generation !== this.initGeneration) return;
         const codecPreload = preloadGpuCodecRuntime();
         await initializingDevice.init(this.canvas);
@@ -1592,7 +1593,7 @@ export class Renderer {
             && !this.externalTileLayer && !this.gaussianLayer.getBounds() && !this.pointCloudRenderer?.hasAssets()
             && !this.referenceImages.hasImages();
         if (!valid()) return false;
-        const { RasterResolve } = await import('./raster-resolve.js');
+        const { RasterResolve } = await loadRasterRuntime();
         if (!valid()) return false;
         const live = new RenderPipeline(this.device, 1, 1, 'rgba16float');
         try {

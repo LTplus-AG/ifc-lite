@@ -13,6 +13,7 @@ import {
   resolveEnvironment,
   type LightingEnvironment,
 } from './environment.js';
+import { rasterRuntime } from './raster-runtime.js';
 import { SelectionColorUniform } from './overlay-theme-uniforms.js';
 
 /**
@@ -56,9 +57,9 @@ export class PipelineEnvironment {
       this.probeSampler = device.createSampler({
         addressModeU: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
       });
-      this.probeTexture = this.uploadProbe();
-      this.daylight = this.uploadDaylight();
-      this.finishes = this.uploadFinishes();
+      this.probeTexture = rasterRuntime().uploadProbe(this.device);
+      this.daylight = rasterRuntime().uploadDaylight(this.device);
+      this.finishes = rasterRuntime().uploadFinishes(this.device);
       this.daylightParams = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
     this.bindGroupLayout = this.device.createBindGroupLayout({
@@ -158,9 +159,9 @@ export class PipelineEnvironment {
     const volume = env?.daylightVolume;
     if (this.daylightParams && this.volume !== volume) {
       const previous = this.daylight;
-      this.daylight = this.uploadDaylight(volume);
+      this.daylight = rasterRuntime().uploadDaylight(this.device, volume);
       this.finishes?.destroy();
-      this.finishes = this.uploadFinishes(volume?.finishes);
+      this.finishes = rasterRuntime().uploadFinishes(this.device, volume?.finishes);
       this.volume = volume;
       this.bindGroup = this.buildBindGroup();
       previous?.destroy();
@@ -173,7 +174,7 @@ export class PipelineEnvironment {
     }
     if (this.probeSampler && this.levels !== env?.specularMipmaps) {
       const previous = this.probeTexture;
-      this.probeTexture = this.uploadProbe(env?.specularMipmaps);
+      this.probeTexture = rasterRuntime().uploadProbe(this.device, env?.specularMipmaps);
       this.levels = env?.specularMipmaps;
       this.bindGroup = this.buildBindGroup();
       previous?.destroy();
@@ -206,56 +207,6 @@ export class PipelineEnvironment {
   /** Write the sun shadow uniform (light matrix + params). 96 bytes. */
   updateShadowUniform(data: Float32Array): void {
     this.device.queue.writeBuffer(this.shadowUniformBuffer, 0, data);
-  }
-
-  private uploadFinishes(pairs?: Uint32Array) {
-    const count = (pairs?.length ?? 0) / 2;
-    const height = Math.ceil((count + 1) / 256);
-    const data = new Uint32Array(height * 512);
-    data[0] = count;
-    if (pairs) data.set(pairs, 2);
-    const texture = this.device.createTexture({
-      label: 'Daylight finishes', format: 'rg32uint', size: [256, height],
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
-    if (pairs?.length) this.device.queue.writeTexture({ texture }, data, { bytesPerRow: 2048 }, [256, height]);
-    return texture;
-  }
-
-  private uploadDaylight(volume?: LightingEnvironment['daylightVolume']) {
-    if (volume?.finishes && (volume.finishes.length % 2 || volume.finishes.length > 80000)) {
-      throw new RangeError('Expected up to 40000 daylight finish pairs');
-    }
-    if (volume && (volume.light.length !== 96 ** 3 * 4 || volume.origin.length !== 3 ||
-      !volume.origin.every(Number.isFinite) || !(volume.size > 0 && Number.isFinite(volume.size)))) {
-      throw new RangeError('Invalid daylight volume extent or data');
-    }
-    const side = volume ? 96 : 1;
-    const texture = this.device.createTexture({
-      label: 'Daylight volume', dimension: '3d', format: 'rgba8unorm', size: [side, side, side],
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
-    if (volume) this.device.queue.writeTexture({ texture }, new Uint8Array(volume.light),
-      { bytesPerRow: side * 4, rowsPerImage: side }, [side, side, side]);
-    return texture;
-  }
-
-  private uploadProbe(levels?: readonly Uint16Array[]): GPUTexture {
-    if (levels && (levels.length !== 7 || levels.some((level, i) =>
-      level.length !== (256 >> i) * (128 >> i) * 4))) {
-      throw new RangeError('Expected seven RGBA16F environment levels from 256×128 to 4×2');
-    }
-    const texture = this.device.createTexture({
-      label: 'Specular environment', format: 'rgba16float',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      size: levels ? [256, 128] : [1, 1], mipLevelCount: levels?.length ?? 1,
-    });
-    levels?.forEach((data, mipLevel) => {
-      const width = 256 >> mipLevel;
-      this.device.queue.writeTexture({ texture, mipLevel }, new Uint16Array(data),
-        { bytesPerRow: width * 8 }, [width, 128 >> mipLevel]);
-    });
-    return texture;
   }
 
   destroy(): void {

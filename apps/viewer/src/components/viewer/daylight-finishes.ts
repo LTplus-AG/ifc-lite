@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { yieldToTimer } from '@ifc-lite/data';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { createPhotorealPresetLookup } from '@/lib/photoreal/photoreal-viewer-lookups.js';
 import { viewerEntityStore } from './walk/walkEntityType.js';
@@ -13,7 +14,7 @@ export async function daylightFinishes(ids: Iterable<number>, signal: AbortSigna
   let start = performance.now();
   for (const id of Array.from(ids).sort((a,b) => a-b)) {
     if (performance.now() - start > 6) {
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await yieldToTimer();
       signal.throwIfAborted();
       start = performance.now();
     }

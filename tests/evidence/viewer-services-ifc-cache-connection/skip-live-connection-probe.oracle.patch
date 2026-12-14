@@ -1,0 +1,13 @@
+--- a/apps/viewer/src/services/ifc-cache-connection.ts
++++ b/apps/viewer/src/services/ifc-cache-connection.ts
+@@ -83,6 +83,9 @@
+  * is an empty read-only transaction: it does no I/O, and creating it is exactly
+  * the operation that throws when the connection is closed.
+  */
+ export function liveConnection(): Promise<IDBDatabase> {
+-  return openDatabase();
++  return withConnection((db) => {
++    db.transaction(STORE_NAME, 'readonly').abort();
++    return db;
++  });
+ }

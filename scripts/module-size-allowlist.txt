@@ -87,8 +87,6 @@
    417 apps/viewer/src/lib/lists/adapter.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
    638 apps/viewer/src/services/extensions/host.ts
-   561 apps/viewer/src/services/ifc-cache.ts
-   559 apps/viewer/src/store/basketVisibleSet.ts
    992 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
    877 apps/viewer/src/store/slices/drawing2DSlice.ts

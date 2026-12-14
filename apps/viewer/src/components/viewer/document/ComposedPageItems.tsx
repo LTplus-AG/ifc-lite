@@ -90,7 +90,7 @@ function Item({ item, block, origin, props, lineBreak, children }: { item: Drawn
       end = mark.end;
       const content = item.text.slice(mark.start, mark.end);
       return <span key={index}>{prefix}{mark.unresolved
-        ? <mark data-unresolved title={mark.tooltip} className="bg-warn-surface text-warn">{content}</mark>
+        ? <mark data-unresolved title={mark.tooltip} className="bg-warn-surface text-warn underline decoration-dashed decoration-warn-border">{content}</mark>
         : <span title={mark.tooltip} className="bg-info-surface">{content}</span>}</span>;
     });
     return <>{nodes}{item.text.slice(end)}</>;

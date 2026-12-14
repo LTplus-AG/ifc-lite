@@ -75,7 +75,7 @@ function PageBandEditor({ document, band, onChange }: { document: DocumentSpec; 
           onCheckedChange={checked => update({ showPageNumbers: checked })} />{t(`${key}.pageNumbers`)}
       </label>
       <label className="w-full text-muted-foreground">{t(`${key}.logo`)}
-        <Input className={`${field} mt-1 w-full file:mr-2 file:border file:border-border file:bg-muted file:px-1.5 file:py-0.5 file:text-xs file:font-normal`} type="file" accept="image/png,image/jpeg" disabled={busy}
+        <Input className={`${field} mt-1 w-full file:mr-2 file:rounded file:border file:border-border file:bg-muted file:px-1.5 file:py-0.5 file:text-xs file:font-normal`} type="file" accept="image/png,image/jpeg" disabled={busy}
           aria-label={t(`${key}.logo`)} onChange={event => { void pickLogo(event.target.files?.[0]); event.target.value = ''; }} />
       </label>
       {spec.logo && <>

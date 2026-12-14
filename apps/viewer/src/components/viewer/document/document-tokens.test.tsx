@@ -248,8 +248,12 @@ describe('Document panel UI token & primitive convergence', () => {
 
     const unresolvedMark = itemsUi.querySelector('mark[data-unresolved]');
     assert.ok(unresolvedMark !== null, 'Expected unresolved binding mark');
-    assert.ok(classTokens(unresolvedMark).includes('bg-warn-surface'), 'unresolved mark uses bg-warn-surface');
-    assert.ok(classTokens(unresolvedMark).includes('text-warn'), 'unresolved mark uses text-warn');
+    const unresolvedTokens = classTokens(unresolvedMark);
+    assert.ok(unresolvedTokens.includes('bg-warn-surface'), 'unresolved mark uses bg-warn-surface');
+    assert.ok(unresolvedTokens.includes('text-warn'), 'unresolved mark uses text-warn');
+    assert.ok(unresolvedTokens.includes('underline'), 'unresolved mark includes underline distinction');
+    assert.ok(unresolvedTokens.includes('decoration-dashed'), 'unresolved mark uses dashed underline distinction');
+    assert.ok(unresolvedTokens.includes('decoration-warn-border'), 'unresolved mark uses warn-border decoration color');
 
     const resolvedSpan = itemsUi.querySelector('span[title="Resolved"]');
     assert.ok(resolvedSpan !== null, 'Expected resolved binding span');
@@ -325,7 +329,10 @@ describe('Document panel UI token & primitive convergence', () => {
     }
 
     const mutedNodes = ui.querySelectorAll('.document-preview-muted');
-    assert.ok(mutedNodes.length >= 4, 'expected description, comment, empty-group, and progress to use document-preview-muted');
+    assert.equal(mutedNodes.length, 10, 'expected exact 10 muted nodes (stamp, 4 legend items, 2 group progress, empty group, description, comment)');
+    assert.ok(Array.from(mutedNodes).some((el) => el.textContent === 'Verify rating'), 'item description carries document-preview-muted');
+    assert.ok(Array.from(mutedNodes).some((el) => el.textContent === 'Inspected'), 'item comment carries document-preview-muted');
+    assert.ok(Array.from(mutedNodes).some((el) => el.textContent?.includes('No checks') || el.textContent?.includes('empty') || el.parentElement?.getAttribute('aria-label') === 'Empty Group'), 'empty group placeholder carries document-preview-muted');
 
     assertNoBannedTokens(ui, 'ManualReportPreview populated');
   });
@@ -406,6 +413,30 @@ describe('Document panel UI token & primitive convergence', () => {
     assert.equal(chartChanges.length, 1, 'chart snapshot checkbox calls onChange');
     assert.equal(chartChanges[0].kind === 'chart' && chartChanges[0].snapshot, true, 'chart snapshot toggled true');
     assertNoBannedTokens(chartUi, 'BlockEditor chart');
+
+    const recordedChartUi = render(
+      <BlockEditor
+        block={{
+          kind: 'chart',
+          id: 'c-rec',
+          chart: { ...newChartSpec(), source: 'compare', comparisonId: 'cmp-1' },
+          snapshot: true,
+        }}
+        index={0}
+        count={1}
+        bindings={emptyBindings}
+        topics={new Map()}
+        charts={[]}
+        idsValidationReport={null}
+        onChange={() => {}}
+        onMove={() => {}}
+        onCopy={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    const recordedCheck = assertSharedCheckbox(recordedChartUi.querySelector('input[type="checkbox"]'), 'BlockEditor recorded chart');
+    assert.equal(recordedCheck.disabled, true, 'recorded chart disables snapshot Checkbox');
+    assert.equal(recordedCheck.checked, false, 'recorded chart unchecks snapshot Checkbox');
 
     const topicChanges: DocumentBlock[] = [];
     const topicUi = render(
@@ -532,6 +563,7 @@ describe('Document panel UI token & primitive convergence', () => {
     const headingLogo = headingUi.querySelector<HTMLInputElement>('input[type="file"][aria-label*="logo" i]');
     assert.ok(headingLogo !== null, 'Expected PageHeadingEditor logo <Input type="file">');
     const logoTokens = classTokens(headingLogo);
+    assert.ok(logoTokens.includes('file:rounded'), 'logo <Input type="file"> rounds file button to match field');
     assert.ok(logoTokens.includes('file:text-xs'), 'logo <Input type="file"> overrides file:text-xs');
     assert.ok(logoTokens.includes('file:border'), 'logo <Input type="file"> overrides file:border');
     assert.ok(logoTokens.includes('file:border-border'), 'logo <Input type="file"> overrides file:border-border');
@@ -540,7 +572,13 @@ describe('Document panel UI token & primitive convergence', () => {
     assert.equal(logoTokens.includes('file:text-sm'), false, 'default Input file:text-sm must be overridden');
     assert.equal(logoTokens.includes('file:border-0'), false, 'default Input file:border-0 must be overridden');
 
-    const dateCheckbox = assertSharedCheckbox(headingUi.querySelector('input[type="checkbox"]'), 'PageHeadingEditor');
+    const headingCheckboxes = headingUi.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    assert.equal(headingCheckboxes.length, 4, 'Expected date + page-numbers Checkboxes for both heading and footer');
+    for (const cb of headingCheckboxes) {
+      assertSharedCheckbox(cb, 'PageHeadingEditor');
+      assert.ok((cb.getAttribute('aria-label') ?? '').length > 0, 'PageHeadingEditor Checkbox preserves aria-label');
+    }
+    const dateCheckbox = headingCheckboxes[0];
     toggleCheckbox(dateCheckbox);
     assert.equal(headingChanges.length, 1, 'PageHeadingEditor Checkbox triggers document update');
     type(headingText, 'Updated heading');
@@ -578,6 +616,11 @@ describe('Document panel UI token & primitive convergence', () => {
       aiUi.querySelector('[data-conflict] input[type="checkbox"]'),
       'AiReportRefresh conflict',
     );
+    const describedById = conflictCheckbox.getAttribute('aria-describedby') ?? '';
+    assert.ok(describedById.length > 0, 'AiReportRefresh conflict Checkbox preserves aria-describedby');
+    const describedParagraph = aiUi.querySelector(`p[id="${describedById}"]`);
+    assert.ok(describedParagraph !== null, 'aria-describedby points to conflict text paragraph');
+    assert.equal(describedParagraph.textContent, 'Human edit', 'aria-describedby targets the edited conflict text');
     assert.equal(conflictCheckbox.checked, false, 'human edit kept unchecked by default');
     toggleCheckbox(conflictCheckbox);
     assert.equal(conflictCheckbox.checked, true, 'conflict Checkbox toggles checked state');
@@ -585,6 +628,12 @@ describe('Document panel UI token & primitive convergence', () => {
     assert.ok(applyBtn !== null, 'Expected AiReportRefresh apply Button');
     click(applyBtn);
     assert.equal(aiChanges.length, 1, 'applying refresh after Checkbox toggle calls onChange');
+    const replacedBlock = aiChanges[0].blocks.find(
+      (b) => b.kind === 'text' && b.aiProvenance?.slot === 'claim-facts:C2',
+    );
+    assert.ok(replacedBlock !== undefined && replacedBlock.kind === 'text', 'Expected refreshed claim-facts:C2 block');
+    assert.notEqual(replacedBlock.text, 'Human edit', 'replace Checkbox overwrote conflicting human edit on apply');
+    assert.match(replacedBlock.text, /value differs/, 'refreshed block contains regenerated claim evidence');
 
     useViewerStore.setState({
       documents: [baseDoc],

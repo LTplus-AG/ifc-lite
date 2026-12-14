@@ -90,7 +90,7 @@ export function DocumentBlockList({ document, selected, onToggle, onSelectOnly, 
             drag.current = ids;
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('application/x-ifc-document-blocks', document.id);
-          }} onDragEnd={cancel}><GripVertical className="h-3.5 w-3.5" /></Button>
+          }} onDragEnd={cancel}><GripVertical /></Button>
         <label className="flex min-w-0 cursor-pointer items-center gap-2">
           <Checkbox checked={selected.has(block.id)} onCheckedChange={() => onToggle(block.id)} />
           <span className="truncate">{label(block, index)}</span>

@@ -5,8 +5,10 @@
 /**
  * Stem x modifier names around #13669 and #13691, in en/de/fr and both orders.
  * fixtures/sample-names-main.json holds what main's `matchMaterials` assigns
- * each name on fixtures/synthetic-matcher.json (`null`: unassigned); rebuild
- * it from main's src when the names or the fixture change.
+ * each name on fixtures/synthetic-matcher.json (`null`: unassigned), and
+ * INTENDED what this branch changes on purpose. A later change that moves a
+ * name rebuilds the baseline from main's src and replaces INTENDED with its
+ * own changes.
  */
 
 const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];

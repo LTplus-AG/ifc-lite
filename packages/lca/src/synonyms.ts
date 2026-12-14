@@ -56,7 +56,8 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * WHOLE_WORD keys also end it: they occur at the start of unrelated
  * compounds (`holz` in `Holzfenster`, `ortbeton` in `Ortbetonbohrpfahl`).
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
- * `Stahlbetonbewehrung`).
+ * `Stahlbetonbewehrung`). Phrase keys are whole words too, so `sand lime
+ * block` is no part of `Sand lime blockboard`.
  */
 export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_MASONRY)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
@@ -106,7 +107,8 @@ export const IMPLIES: Readonly<Record<string, readonly string[]>> = Object.fromE
 /**
  * Authored terms (folded) to the German KBOB 9.0 names they imply. The
  * terms of one key are alternatives; a name that hits several keys should
- * satisfy each of them.
+ * satisfy each of them. A key with no terms names a material KBOB lacks:
+ * it takes its words and implies nothing, so the name stays unassigned.
  */
 export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // Dutch

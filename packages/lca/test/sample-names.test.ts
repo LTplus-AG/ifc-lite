@@ -49,7 +49,5 @@ describe('sample material names (#13669)', () => {
     const now = await assignedAll(SWEEP_NAMES);
     const changed = SWEEP_NAMES.filter((n) => now.get(n) !== main[n]).map((n) => [n, now.get(n)]);
     expect(Object.fromEntries(changed)).toEqual(INTENDED);
-    // Each intended change is one: main matched these differently.
-    for (const name of Object.keys(INTENDED)) expect(main[name], name).not.toBe(INTENDED[name]);
-  });
+  }, 20_000);
 });

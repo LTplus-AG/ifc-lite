@@ -93,6 +93,14 @@ With your own `authenticate` (or custom persistence that the data-dir check
 cannot see), leave the option off. Every claim is then permanent from its first
 mint, as before, and `POST /collab/release` answers `409`.
 
+Room tokens never authorize the server-wide layer registry. When
+`COLLAB_TOKEN_SECRET` and `COLLAB_LAYER_REGISTRY` are both set, `/api/v1/…`
+therefore returns `401`. An embedded deployment that needs registry access must
+spread its `accessControl.serverOptions` first, then provide `authorizeRegistry`
+backed by a separate trusted project-membership credential;
+relaxing a room token's room binding would expose every registry object to
+anyone who can claim a fresh room.
+
 ```sh
 COLLAB_TOKEN_SECRET="$(openssl rand -hex 32)" \
 COLLAB_DATA_DIR=/var/lib/ifc-collab \

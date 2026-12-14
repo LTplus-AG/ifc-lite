@@ -37,7 +37,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   createRoomTokenAuthenticator,
-  createRoomTokenRegistryAuthorizer,
   DEFAULT_CLOCK_TOLERANCE_SEC,
   verifyRoomToken,
   type RoomTokenClaims,
@@ -264,17 +263,16 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
 
   const serverOptions: Partial<StartCollabServerOptions> = {
     authenticate,
+    // A room token is a capability for exactly one collaboration room, not
+    // an identity for the project-wide registry. Keep registry access closed
+    // for this policy even if the token's caller-chosen room id happens to
+    // equal the registry adapter's pseudo-room. Embedders that have a trusted
+    // project-membership identity can explicitly override authorizeRegistry.
+    authorizeRegistry: () => null,
     // Blobs are content-addressed and NOT room-scoped, but the default blob
     // authorizer reuses the WS `authenticate` with a pseudo-room scope — which
     // a room-bound token can never match. Verify signature/expiry/revocation
     // without the room binding instead; writes additionally need editor/admin.
-    // The registry is project-scoped like blobs: verify the token without
-    // its room binding (see createRoomTokenRegistryAuthorizer) — otherwise
-    // room tokens can never reach /api/v1 and the registry is locked out.
-    authorizeRegistry: createRoomTokenRegistryAuthorizer({
-      secret,
-      isRevoked: (jti) => revoked.has(jti),
-    }),
     authorizeBlob: (token, method) => {
       const claims = verifyRoomToken(token ?? '', { secret, now: opts.now });
       if (!claims || revoked.has(claims.jti)) return false;

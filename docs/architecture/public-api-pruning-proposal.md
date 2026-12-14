@@ -170,9 +170,9 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/collab-server`: `applyRetention` (function, own tests), `denyAll` (const), `encodeSignedFrame` (function, own tests), `planRetention` (function, own tests), `verifyWithReplayProtector` (function, own tests)
 
-**Tier B: de-export functions and constants (29)**
+**Tier B: de-export functions and constants (28)**
 
-- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createRoomTokenRegistryAuthorizer`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
+- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
 
 **Tier B: classes and enums, de-export only after a signature check (2)**
 

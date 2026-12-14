@@ -51,7 +51,10 @@ export class Sessions {
       return original(input, { ...init, body, headers, redirect: 'error', signal: AbortSignal.timeout(30_000) });
     };
   }
-  close(): void { this.closed = true; for (const session of this.sessions.values()) this.discard(session); }
+  close(): void {
+    this.closed = true;
+    for (const session of [...this.sessions.values(), ...this.exchanging.values()]) this.discard(session);
+  }
   private cookieValue(request: Request): string | undefined {
     return (request.headers.get('cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
   }
@@ -208,6 +211,7 @@ export class Sessions {
     }
   }
   async callbackPending(request: Request, transaction: PendingAuthorization): Promise<Session> {
+    if (this.closed) throw new ServiceError(503, 'service-stopping', 'The Autodesk service is stopping.');
     // Exchanges in flight are bounded like stored sessions were before sign-in moved into the cookie.
     if (this.exchanging.size >= (this.config.maxSessions ?? 1000)) throw new ServiceError(503, 'session-capacity', 'Autodesk connections are at capacity. Try again later.');
     if (!this.consumePending(transaction)) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');

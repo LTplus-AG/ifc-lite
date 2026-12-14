@@ -22,6 +22,8 @@ export interface CloudPendingAuthorization {
 const opaque = () => randomBytes(32).toString('base64url');
 const transactionAad = Buffer.from('ifclite-cloud-oauth-v1');
 const maxConsumedTransactions = 10_000;
+/** Operation-slot bucket shared by all login work before an account is known. */
+const unsignedPrincipal = 'unsigned';
 export class CloudSessions {
   private readonly entries = new Map<string, CloudSession>();
   private readonly transactionKey = randomBytes(32);
@@ -99,7 +101,7 @@ export class CloudSessions {
     for (const controller of session.operations) controller.abort(); this.entries.delete(session.id);
   }
   async close(timeoutMs = 5000): Promise<void> {
-    this.closed = true; for (const session of this.entries.values()) this.discard(session);
+    this.closed = true; for (const session of [...this.entries.values(), ...this.exchanging.values()]) this.discard(session);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>(resolve => { timer = setTimeout(() => { console.warn('Cloud cleanup deadline reached'); resolve(); }, timeoutMs); });
     try { await Promise.race([Promise.all([...this.pending]).then(() => undefined), timeout]); }
@@ -110,7 +112,7 @@ export class CloudSessions {
     if (!session.active) throw new CloudError(401, 'signed-out', 'Sign in again.');
     // Before the callback resolves an account, all login work shares one bucket: per-provider buckets
     // would let fresh cookies across both providers fill the whole pool.
-    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : 'unsigned';
+    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : unsignedPrincipal;
     const releaseSlot = this.operations.tryAcquire(principal);
     if (!releaseSlot) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
     const controller = new AbortController(); session.operations.add(controller); let finished = false;
@@ -208,6 +210,9 @@ export class CloudSessions {
     this.discard(session); const signedIn = this.create(session.vendor); signedIn.token = token; signedIn.identity = identity; return signedIn;
   }
   async callbackPending(request: Request, transaction: CloudPendingAuthorization): Promise<CloudSession> {
+    if (this.closed) throw new CloudError(503, 'capacity', 'Cloud connections are at capacity.');
+    // Refuse before consuming, so a busy service leaves the sign-in usable for a retry.
+    if (!this.operations.canAcquire(unsignedPrincipal)) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
     if (!this.consumePending(transaction)) throw new CloudError(400, 'expired-transaction', 'Sign-in expired.');
     const session = this.makeSession(transaction.vendor);
     session.transaction = { state: transaction.state, verifier: transaction.verifier, expires: transaction.expires };

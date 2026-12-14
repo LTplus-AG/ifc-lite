@@ -39,3 +39,32 @@ export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
   const callback = await handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie: pendingCookie } }));
   return { ...session, transaction, callback, cookie: callback.headers.get('set-cookie')!.split(';')[0] };
 }
+/** A handler whose Autodesk token exchanges wait until the test calls `release()`. */
+export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'> = {}) {
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  const counts = { token: 0, userinfo: 0 }; const waiters: { n: number; resolve: () => void }[] = [];
+  const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async input => {
+    if (String(input).endsWith('/token')) {
+      counts.token++; for (const waiter of waiters) if (counts.token >= waiter.n) waiter.resolve();
+      await gate; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 });
+    }
+    counts.userinfo++; return Response.json({ sub: 'autodesk-user' });
+  } });
+  /** Resolves once `n` token exchanges have started. */
+  const exchanges = (n: number) => new Promise<void>(resolve => { if (counts.token >= n) resolve(); else waiters.push({ n, resolve }); });
+  /** Starts an anonymous sign-in and returns its callback request plus the pending cookie and CSRF token. */
+  const pendingSignIn = async () => {
+    const session = await bootstrap(handler);
+    const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
+    const { state } = await authorize.json() as { state: string };
+    const cookie = authorize.headers.get('set-cookie')!.split(';')[0];
+    return { cookie, csrf: session.csrf, callback: () => new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie } }) };
+  };
+  return { handler, counts, release, exchanges, pendingSignIn };
+}
+/** The redirect's query parameters and whether it set a live session cookie. */
+export function redirect(response: Response) {
+  const params = new URL(response.headers.get('location') ?? '').searchParams;
+  const cookie = response.headers.get('set-cookie');
+  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0')) };
+}

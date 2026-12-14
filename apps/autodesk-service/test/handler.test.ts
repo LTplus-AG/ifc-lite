@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
-import { harness, bootstrap, login, origin } from './handler-fixture.js';
-import { createAutodeskHandler } from '../src/handler.js';
+import { harness, bootstrap, gatedHarness, login, origin, redirect } from './handler-fixture.js';
 import { boundedResponse, apsUrl, signedUrl } from '../src/upstream.js';
 describe('Autodesk session gateway', () => {
   it('keeps tokens server-side and rotates the opaque session after PKCE login', async () => {
@@ -67,42 +66,41 @@ describe('Autodesk session gateway', () => {
     expect(new URL(callback.headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
   });
   it.each(['cancel-signin', 'signout'])('%s stops a pending sign-in whose callback is mid-exchange', async (action) => {
-    let releaseToken!: () => void; const tokenGate = new Promise<void>(resolve => { releaseToken = resolve; });
-    let tokenRequested!: () => void; const tokenStarted = new Promise<void>(resolve => { tokenRequested = resolve; });
-    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', fetch: async input => {
-      if (String(input).endsWith('/token')) { tokenRequested(); await tokenGate; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }); }
-      return Response.json({ sub: 'autodesk-user' });
-    } });
-    const session = await bootstrap(handler);
-    const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
-    const { state } = await authorize.json() as { state: string };
-    const pendingCookie = authorize.headers.get('set-cookie')!.split(';')[0];
-    const callback = handler(new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie: pendingCookie } }));
-    await tokenStarted;
-    expect((await handler(new Request(`${origin}/api/autodesk/${action}`, { method: 'POST', headers: { cookie: pendingCookie, origin, 'x-ifclite-csrf': session.csrf } }))).status).toBe(200);
-    releaseToken();
-    const location = new URL((await callback).headers.get('location') ?? '');
-    expect(location.searchParams.get('connected')).toBeNull();
-    expect(location.searchParams.get('error')).toBe('signed-out');
+    const h = gatedHarness({ maxSessions: 1 }); const signIn = await h.pendingSignIn();
+    const callback = h.handler(signIn.callback()); await h.exchanges(1);
+    expect((await h.handler(new Request(`${origin}/api/autodesk/${action}`, { method: 'POST', headers: { cookie: signIn.cookie, origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
+    h.release();
+    expect(redirect(await callback)).toEqual({ connected: null, error: 'signed-out', session: false });
+    // The exchanged token was never used, and no session holds the one slot: a fresh sign-in still fits.
+    expect(h.counts.userinfo).toBe(0);
+    expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
+  });
+  it('exchanges a pending sign-in once when its callback arrives twice', async () => {
+    const h = gatedHarness(); const signIn = await h.pendingSignIn();
+    const first = h.handler(signIn.callback()); await h.exchanges(1);
+    expect(redirect(await h.handler(signIn.callback()))).toEqual({ connected: null, error: 'expired-transaction', session: false });
+    h.release();
+    expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
+    expect(h.counts.token).toBe(1);
   });
   it('bounds concurrent anonymous code exchanges by maxSessions', async () => {
-    let releaseToken!: () => void; const tokenGate = new Promise<void>(resolve => { releaseToken = resolve; });
-    let tokenRequested!: () => void; const tokenStarted = new Promise<void>(resolve => { tokenRequested = resolve; });
-    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', maxSessions: 1, fetch: async input => {
-      if (String(input).endsWith('/token')) { tokenRequested(); await tokenGate; return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }); }
-      return Response.json({ sub: 'autodesk-user' });
-    } });
-    const pending = async () => {
-      const session = await bootstrap(handler);
-      const authorize = await handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: session.cookie, origin, 'x-ifclite-csrf': session.csrf } }));
-      const { state } = await authorize.json() as { state: string };
-      return new Request(`${origin}/api/autodesk/callback?code=code&state=${state}`, { headers: { cookie: authorize.headers.get('set-cookie')!.split(';')[0] } });
-    };
-    const [first, second] = [await pending(), await pending()];
-    const firstCallback = handler(first); await tokenStarted;
-    expect(new URL((await handler(second)).headers.get('location') ?? '').searchParams.get('error')).toBe('session-capacity');
-    releaseToken();
-    expect(new URL((await firstCallback).headers.get('location') ?? '').searchParams.get('connected')).toBe('1');
+    const h = gatedHarness({ maxSessions: 1 }); const [first, second] = [await h.pendingSignIn(), await h.pendingSignIn()];
+    const firstCallback = h.handler(first.callback()); await h.exchanges(1);
+    const outcome = await Promise.race([h.handler(second.callback()).then(response => redirect(response).error), h.exchanges(2).then(() => 'second exchange started')]);
+    expect(outcome).toBe('session-capacity');
+    h.release();
+    expect(redirect(await firstCallback).connected).toBe('1');
+  });
+  it('shutdown during an anonymous exchange leaves no session and refuses later sign-ins', async () => {
+    const h = gatedHarness(); const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];
+    const callback = h.handler(inFlight.callback()); await h.exchanges(1);
+    await h.handler.close(); h.release();
+    expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
+    expect(h.counts.userinfo).toBe(0);
+    expect(redirect(await h.handler(later.callback()))).toEqual({ connected: null, error: 'service-stopping', session: false });
+    expect(h.counts.token).toBe(1);
+    const fresh = await bootstrap(h.handler);
+    expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: fresh.cookie, origin, 'x-ifclite-csrf': fresh.csrf } }))).status).toBe(503);
   });
   it('rejects the callback after a cancelled server transaction', async () => {
     const h = harness(); const session = await bootstrap(h.handler);

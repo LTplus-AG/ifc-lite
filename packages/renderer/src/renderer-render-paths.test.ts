@@ -465,6 +465,12 @@ it('resolves reflections before TAA and discards reflected history on disable (#
             const reflected = find('Raster reflections');
             const temporal = find('Raster temporal AA');
             assert.ok(reflected && temporal);
+            const main = h.stats.renderPasses.find(record => record.descriptor.depthStencilAttachment);
+            assert.ok(main);
+            const [, surface] = main.descriptor.colorAttachments;
+            assert.ok(surface);
+            assert.equal(surface.storeOp, 'store', 'retain material roughness even with separation lines off');
+            assert.equal(Array.from(reflected.groups.get(0)!.entries).find(e => e.binding === 3)?.resource, surface.view);
             const [output] = reflected.descriptor.colorAttachments;
             assert.ok(output);
             assert.equal(Array.from(temporal.groups.get(0)!.entries)[0].resource, output.view);

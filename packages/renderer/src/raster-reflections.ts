@@ -15,6 +15,7 @@ struct Camera { clip: mat4x4f, inverseClip: mat4x4f }
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var zBuffer: ${samples > 1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d'};
 @group(0) @binding(2) var<uniform> camera: Camera;
+@group(0) @binding(3) var surface: ${samples > 1 ? 'texture_multisampled_2d<f32>' : 'texture_2d<f32>'};
 
 @vertex fn vertex(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32(id & 1u), f32(id >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
@@ -48,6 +49,11 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
   let p = vec2i(pos.xy);
   let dims = vec2i(textureDimensions(scene));
   let base = textureLoad(scene, p, 0);
+  // A point sample approximates a polished reflection only. Reject matte
+  // surfaces before the ray march and fade toward the environment lobe.
+  let roughness = textureLoad(surface, p, 0).a;
+  if (roughness >= 0.55) { return base; }
+  let gloss = 1.0 - smoothstep(0.12, 0.55, roughness);
   let depth = depthAt(p);
   if (depth == 0.0 || any(p < vec2i(1)) || any(p >= dims - 1)) { return base; }
   let scale = vec2f(2.0, -2.0) / vec2f(dims);
@@ -95,7 +101,7 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
                (1.0 - smoothstep(36.0, 48.0, f32(i)));
     let facing = clamp(abs(dot(incident, normal)), 0.0, 1.0);
     let fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
-    return vec4f(mix(base.rgb, textureLoad(scene, q, 0).rgb, fade * fresnel), base.a);
+    return vec4f(mix(base.rgb, textureLoad(scene, q, 0).rgb, fade * fresnel * gloss), base.a);
   }
   return base;
 }
@@ -118,7 +124,7 @@ export class RasterReflections {
   }
 
   encode(encoder: GPUCommandEncoder, matrix: Mat4, scene: GPUTextureView, depth: GPUTextureView,
-    width: number, height: number): GPUTextureView {
+    width: number, height: number, surface: GPUTextureView): GPUTextureView {
     const inverse = MathUtils.invert(matrix);
     if (!inverse || !inverse.m.every(Number.isFinite)) return scene;
     if (this.output?.texture.width !== width || this.output.texture.height !== height) {
@@ -136,7 +142,7 @@ export class RasterReflections {
     const binding = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: scene }, { binding: 1, resource: depth },
-        { binding: 2, resource: { buffer: this.camera } }],
+        { binding: 2, resource: { buffer: this.camera } }, { binding: 3, resource: surface }],
     });
     const pass = encoder.beginRenderPass({
       label: 'Raster reflections',

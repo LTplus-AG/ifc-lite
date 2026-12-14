@@ -145,10 +145,11 @@ To enable screen-space reflections, call
 `renderer.setRasterResolveOptions({ reflections: true, temporalAA: true })`.
 Reflections run after transparency blending and before temporal accumulation.
 They approximate a glossy dielectric using normals reconstructed from the
-depth buffer. A transparent pane can tint the linear colour while the wall
-behind it supplies depth. In that case the wall’s reflection blends into the
-tinted image. The pass cannot separate glass from the wall, reflect off-screen
-objects or recover occluded surfaces. Misses keep the original lighting.
+depth buffer. The pass reads roughness from the alpha channel of the object
+ID attachment. Reflections fade above roughness 0.12 and stop at 0.55.
+Transparent panes do not supply reliable depth, so they retain environment
+reflections. The pass cannot reflect off-screen objects or recover occluded
+surfaces. Misses keep the original lighting.
 Each ray visits up to 48 consecutive pixel cells, testing depth at the midpoint
 of each crossing. A horizontal ray starts fading after 36 pixels and reaches
 zero weight at 48 pixels. At 1920×1080 that is 2.5% of the image width.

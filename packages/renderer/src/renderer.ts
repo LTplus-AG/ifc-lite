@@ -1942,7 +1942,8 @@ export class Renderer {
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
             const deferPost = options.deferPostPasses === true && colorCapture === null;
             const effectsLive = governorEffectsLive && !deferPost;
-            const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges;
+            const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges
+                || (!!this.rasterResolve && this.rasterResolveOptions.reflections === true);
             const canvasView = currentTexture.createView();
             const sceneColorView = this.rasterResolve?.sceneView(this.canvas.width, this.canvas.height) ?? canvasView;
             const sceneFormat = this.rasterResolve ? 'rgba16float' : this.device.getFormat();
@@ -2664,7 +2665,7 @@ export class Renderer {
             // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
             const postEdl = this.edlOptions.enabled && drewPoints ? this.edlOptions : null;
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
-            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options, environment));
+            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options, environment, objectIdView));
             if (this.postPasses || frameDrawCalls > 0 || drewPoints || hasSelectionOutline) {
                 this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({

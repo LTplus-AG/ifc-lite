@@ -1,0 +1,11 @@
+--- a/packages/bcf/src/viewpoint-camera.ts
++++ b/packages/bcf/src/viewpoint-camera.ts
+@@ -87,7 +87,7 @@
+ export function viewerToBcfCoords(p: Point3D): Point3D {
+   return {
+     x: p.x,
+-    y: p.z,
++    y: -p.z,
+     z: p.y,
+   };
+ }

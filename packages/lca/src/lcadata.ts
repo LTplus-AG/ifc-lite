@@ -110,9 +110,6 @@ export function withoutSecrets(href: string): string {
   return href.split(/[?#]/)[0].replace(new RegExp(`^(${SCHEME}//)[^/@]*@`, 'i'), '$1');
 }
 
-/** How much of a server-supplied diagnostic an error quotes. */
-const MAX_QUOTED = 200;
-
 /** An error's message, with the cause a refused redirect or connection keeps its reason in. */
 function messageWithCause(err: unknown): string {
   if (!(err instanceof Error)) {
@@ -174,8 +171,6 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
     const scrubbed = text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets);
     return apiKey ? scrubbed.split(apiKey).join('<apiKey>') : scrubbed;
   };
-  /** A value the server supplied, shortened: diagnostics quote it. */
-  const quote = (text: string): string => redact(text).slice(0, MAX_QUOTED);
 
   async function fetchDataset(signal?: AbortSignal): Promise<LcaDataset> {
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -200,14 +195,15 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       // JSON.parse quotes the body, which may echo anything the server was sent.
       throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${shown}`);
     }
+    // Nothing the server sent is quoted from here on: it may echo the request, query and all.
     let dataset: LcaDataset;
     try {
       dataset = parseDataset(body);
-    } catch (err) {
-      throw new DatasetError(`lcadata.ch sent an invalid dataset for ${shown}: ${quote(messageWithCause(err))}`);
+    } catch {
+      throw new DatasetError(`lcadata.ch sent a document for ${shown} that is not a valid lcadata/dataset@1 dataset`);
     }
     if (!matchesEdition(version, dataset.version)) {
-      throw new DatasetError(`asked lcadata.ch for '${version}', got '${quote(dataset.version)}'`);
+      throw new DatasetError(`asked lcadata.ch for '${version}', got another edition`);
     }
     return dataset;
   }
@@ -225,8 +221,7 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
           const clean = redact(messageWithCause(err)) === messageWithCause(err);
           throw clean ? err : new DOMException(redact(err.message), err.name);
         }
-        // Everything else is redacted at this boundary (server diagnostics were also shortened where quoted):
-        // fetch's own errors quote the URL and headers, key and all.
+        // Everything else is redacted at this boundary: fetch's own errors quote the URL and headers, key and all.
         if (err instanceof DatasetError) throw new DatasetError(redact(err.message), { status: err.status });
         throw new DatasetError(`could not reach ${shown}: ${redact(messageWithCause(err))}`);
       }

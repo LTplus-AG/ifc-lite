@@ -137,6 +137,22 @@ describe('lcadataSource', () => {
       expect(error, label).toBeInstanceOf(DatasetError);
       expect((error as Error).message, label).not.toMatch(/secret/);
     }
+    // A server that echoes the request quotes the query's bare value, which no URL scrub can find:
+    // no error quotes anything the server sent (#13621, Astra on a30ffdaab7).
+    const baseUrl = 'https://mirror.example/base?token=q-secret';
+    const material = (syntheticJson().materials as unknown[])[0];
+    const serverEchoes = {
+      notJson: 'q-secret',
+      schema: JSON.stringify({ ...syntheticJson(), schema: 'q-secret' }),
+      unit: JSON.stringify({ ...syntheticJson(), materials: [{ ...(material as object), unit: 'q-secret' }] }),
+      duplicate: JSON.stringify({ ...syntheticJson(), materials: [{ ...(material as object), code: 'q-secret' }, { ...(material as object), code: 'q-secret' }] }),
+      version: JSON.stringify({ ...syntheticJson(), version: 'q-secret' }),
+    };
+    for (const [label, body] of Object.entries(serverEchoes)) {
+      const error = await lcadataSource({ baseUrl, version: '9.0', fetch: answer(body) }).load().catch((err: Error) => err);
+      expect(error, label).toBeInstanceOf(DatasetError);
+      expect((error as Error).message, label).not.toMatch(/secret/);
+    }
     // Not JSON: nothing of the body is quoted, whatever the server echoed.
     const htmlEcho = await lcadataSource({ fetch: answer('<html>session=echoed-cookie</html>') }).load().catch((err: Error) => err);
     expect((htmlEcho as Error).message).toMatch(/not JSON/);
@@ -182,7 +198,7 @@ describe('lcadataSource', () => {
 
   it('refuses an edition other than the one pinned', async () => {
     const source = lcadataSource({ version: '2009-1-2022-v8.02', fetch: fakeFetch(200, syntheticJson()).fetch });
-    await expect(source.load()).rejects.toThrow(/asked lcadata.ch for '2009-1-2022-v8.02', got 'synthetic-test-1'/);
+    await expect(source.load()).rejects.toThrow(/asked lcadata.ch for '2009-1-2022-v8.02', got another edition/);
   });
 
   it('surfaces HTTP errors and invalid bodies as DatasetError', async () => {

@@ -590,7 +590,7 @@ describe('ifc-lite lca command (#13585)', () => {
         IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}`,
       });
       expect(wrongKey.status).toBe(1);
-      expect(wrongKey.stderr).toContain("asked lcadata.ch for '2009-1-2022-v8.02', got '2030-1-2030-v8.02'");
+      expect(wrongKey.stderr).toContain("asked lcadata.ch for '2009-1-2022-v8.02', got another edition");
       expect(existsSync(join(lcaCache, 'kbob-2009-1-2022-v8.02.json'))).toBe(false);
       // The host answered 404: the edition does not exist, so do not suggest retrying.
       const unknown = runCli(['lca', modelPath, '--json', '--edition', '7.0'], dir, {
@@ -614,7 +614,7 @@ describe('ifc-lite lca command (#13585)', () => {
         XDG_CACHE_HOME: join(dir, 'empty-cache'),
       });
       expect(otherNine.status).toBe(1);
-      expect(otherNine.stderr).toContain("asked lcadata.ch for '2009-1-2022-v9.0', got '2030-1-2030-v9.0'");
+      expect(otherNine.stderr).toContain("asked lcadata.ch for '2009-1-2022-v9.0', got another edition");
       // A refused redirect names the host it came from, without a token, and keeps fetch's cause.
       const moved = runCli(['lca', modelPath, '--json'], dir, {
         IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}/moved?token=hunter2`,

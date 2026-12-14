@@ -57,6 +57,7 @@ const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
 const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu;
 const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
+// IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
 const IMITATION = /dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl/i;
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|hydrofuge|imperméabilisant|imprägn\p{L}*|\p{L}*silikon\p{L}*|\p{L}*fugen?)(?:\s|$)/iu;

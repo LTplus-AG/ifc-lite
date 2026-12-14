@@ -119,15 +119,13 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
 
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 
-/** The entry one word names with a compound's confidence or better (`Kunstharz`, `Komposit`); memoised, since the same qualifiers recur. */
-function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined {
+/** The entry one word names with `cutoff` confidence or better; memoised, since the same qualifiers recur. */
+function outright(word: string, dataset: LcaDataset, cutoff: number = WEIGHTS.synonym): MatchCandidate | undefined {
   let byWord = outrightByWord.get(dataset);
   if (!byWord) outrightByWord.set(dataset, (byWord = new Map()));
-  if (!byWord.has(word)) {
-    const [best] = lexicalMatch({ name: word }, dataset, 1);
-    byWord.set(word, best && best.score >= WEIGHTS.compound ? best : undefined);
-  }
-  return byWord.get(word);
+  if (!byWord.has(word)) byWord.set(word, lexicalMatch({ name: word }, dataset, 1)[0]);
+  const best = byWord.get(word);
+  return best && best.score >= cutoff ? best : undefined;
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -356,7 +354,7 @@ export async function matchMaterials(
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName)) &&
-      (matcher !== lexicalMatcher || !undecided(m.materialName, top, (w) => outright(w, dataset), minScore))
+      (matcher !== lexicalMatcher || !undecided(m.materialName, top, (w) => outright(w, dataset, WEIGHTS.compound), minScore))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

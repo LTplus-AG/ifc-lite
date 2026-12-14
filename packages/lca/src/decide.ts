@@ -9,7 +9,7 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleanMaterialName, lexicalName, qualifiedAlike } from './clean.js';
+import { cleanMaterialName, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import type { MatchCandidate } from './match.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
@@ -37,10 +37,10 @@ export function undecided(
   named: (word: string) => MatchCandidate | undefined,
   minScore: number,
 ): boolean {
-  const name = lexicalName(materialName);
-  const words = tokens(name);
+  const name = cleanMaterialName(materialName);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
-  if (name !== cleanMaterialName(materialName)) return true;
+  if (withoutImitatedStone(name) !== name) return true;
+  const words = tokens(name);
   const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);

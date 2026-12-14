@@ -100,7 +100,9 @@ describe('sample material names (#13669, #13691)', () => {
     ];
     expect(await assigned(binders)).toEqual(all(binders, null));
     // A qualifier that names nothing keeps the masonry; one that names the entry itself, too.
-    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk'];
+    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk',
+      // Beside the stem, a word counts as another material only as strongly as a synonym (`Wand`, `weiss`, `fine`).
+      'Sand lime weiss masonry', 'Sand lime Wand masonry', 'Sand lime fine masonry', 'Sand lime Dach masonry'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
   });
 
@@ -121,20 +123,24 @@ describe('sample material names (#13669, #13691)', () => {
   });
 
   it('reads every look word and treatment as no stone, unless negated (Astra and Opus on 1e9915bcbf)', async () => {
-    const words = [
+    // Typed out rather than read from synonyms.ts, so dropping a word fails here.
+    const lookWords = [
       'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'laminate', 'vinyl', 'ceramic', 'céramique', 'keramik', 'steinzeug',
       'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamine', 'komposit', 'composite', 'quarz', 'quartz', 'engineered',
-      'mineralwerkstoff', 'acryl', 'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
+      'mineralwerkstoff', 'acryl',
+    ];
+    const treatments = [
+      'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
       'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofuge', 'imperméabilisant', 'Silikonfuge', 'Fugenfüller',
     ];
-    const names = [...words.map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
+    const names = [...[...lookWords, ...treatments].map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
     expect(await assigned(names)).toEqual(all(names, null));
     expect(await assigned(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'])).toEqual(
       all(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'], '11.015'),
     );
     expect(await assigned(['Kalksandstein mörtellos'])).toEqual({ 'Kalksandstein mörtellos': '02.002' });
     // Each word on its own, since a name like `Granite tiles faux` is also vetoed by `faux` naming Faux plafond.
-    for (const w of words.slice(0, 27)) expect(lexicalName(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
+    for (const w of lookWords) expect(lexicalName(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
       'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofuge', 'impermeabilisant',

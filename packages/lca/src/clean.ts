@@ -158,15 +158,17 @@ export function cleaning(name: string): Cleaned {
 }
 
 /**
- * The name as the lexical matcher reads it: cleaned, and a stone-look product
- * (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`) without the stone it imitates.
+ * A cleaned stone-look product (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`)
+ * without the stone it imitates; any other name as it is. A negated look is
+ * none: `Natursteinplatte ohne Dekor` is the stone.
  */
-export function lexicalName(name: string): string {
-  const cleaned = cleanMaterialName(name);
-  // A negated look is none: `Natursteinplatte ohne Dekor` is the stone.
-  const flat = folded(cleaned).replace(/(?<!\p{L})(?:ohne|without|sans)[^\p{L}]+\p{L}+/gu, ' ');
+export function withoutImitatedStone(cleaned: string): string {
+  const flat = folded(cleaned).replace(NEGATED, ' ');
   return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
 }
+
+/** The name as the lexical matcher reads it: cleaned, a stone look without its stone. */
+export const lexicalName = (name: string) => withoutImitatedStone(cleanMaterialName(name));
 
 /** Whether `name` qualifies binder `word`, every time, as one of `entryNames` does (`colle UF` of KBOB's MDF, not a bare `MDF colle`). */
 export function qualifiedAlike(name: string, word: string, entryNames: readonly string[]): boolean {

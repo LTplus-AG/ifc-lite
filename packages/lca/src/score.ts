@@ -96,11 +96,14 @@ export function conceptCoverage(concepts: readonly SynonymConcept[], candidate: 
 }
 
 /**
- * The share of keys the candidate names at all, by the key's own words, a
- * term or the family: `Massivholzplatte` names one of `Beton Holz`;
- * `Betonfertigteil` both of `Beton vorfabriziert`.
+ * The share of keys the candidate names, by every word of the key itself or
+ * of one term, or by the family: `Massivholzplatte` names one of `Beton
+ * Holz`; `Betonfertigteil` both of `Beton vorfabriziert`; `Dichtungsbahn`
+ * alone names neither of `Bitumen EPDM`.
  */
 export function keysNamed(concepts: readonly SynonymConcept[], candidate: readonly string[]): number {
-  const named = (c: SynonymConcept) => c.words.every((w) => bestSimilarity(w, candidate, WEIGHTS.generic) > 0) || conceptCoverage([c], candidate) > 0;
+  const all = (words: readonly string[], generic: number) => words.length > 0 && words.every((w) => bestSimilarity(w, candidate, generic) > 0);
+  const named = ({ words, terms, shared }: SynonymConcept) =>
+    all(words, WEIGHTS.generic) || terms.some((t) => all(t, 0)) || (shared !== undefined && candidate.some((t) => within(t, shared)));
   return concepts.length === 0 ? 0 : concepts.filter(named).length / concepts.length;
 }

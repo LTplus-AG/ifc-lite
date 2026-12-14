@@ -7,7 +7,7 @@ import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
 import { expandSynonyms, nameNegations } from '../src/normalize.js';
-import { conceptCoverage } from '../src/score.js';
+import { conceptCoverage, keysNamed } from '../src/score.js';
 import { tokens } from '../src/words.js';
 import { FAMILY, SYNONYMS } from '../src/synonyms.js';
 import { material, readJson } from './helpers.js';
@@ -20,6 +20,7 @@ interface Case {
 }
 const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: Case[]; holdout: Case[] };
 
+const indexedTokens = (code: string) => tokens(`${material(kbob, code).name.de} ${material(kbob, code).name.fr}`);
 const codes = (name: string, k = 10) => lexicalMatch({ name }, kbob, k).map((c) => c.code);
 
 const accepted = (code: string, accept: string[]) =>
@@ -230,7 +231,15 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
       expect(await assigned(name), name).toBeUndefined();
     }
     // A key named only through its terms counts: no KBOB entry says `vorfabriziert` (/code-review on e0e8ee38cf).
+    // Either Betonfertigteil is right for C50/60, as the benchmark accepts.
     expect(await assigned('_Beton_C50-60_vorfabrizierte_Elemente_wg')).toMatch(/^01\.04[12]$/);
+    // Part of a term names no key: `Dichtungsbahn Gummi (EPDM)` names one of `Bitumen EPDM` (/code-review on fe2a46e88c).
+    const epdm = indexedTokens('09.004');
+    expect(keysNamed(expandSynonyms('Bitumen EPDM').concepts, epdm)).toBe(0.5);
+    // The family every alternative shares names the key: Sperrholz is timber.
+    expect(keysNamed(expandSynonyms('Timber Beton').concepts, indexedTokens('07.017'))).toBe(0.5);
+    // A key with no word of its own is named by none.
+    expect(keysNamed([{ terms: [], words: [] }], epdm)).toBe(0);
     // A key's own words are tokens, so a candidate can name `beton mit bewehrung` (`mit` is no token).
     expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).

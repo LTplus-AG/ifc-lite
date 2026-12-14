@@ -43,6 +43,8 @@ export interface StepEntityStatement {
   resynced: boolean;
   /** True when an apostrophe appeared outside block comments in the statement body. */
   hasQuote: boolean;
+  /** True when scanning stopped at a following `#digits =` record head before `;`. */
+  stoppedAtRecordHead: boolean;
 }
 
 export interface StepUnmatchedStatement {
@@ -229,7 +231,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
         }
         i = next;
       } else if (c === ';') break;
-      else if (!match && c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, lastCloser)) {
+      else if (c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, lastCloser)) {
         stoppedAtRecordHead = true;
         i -= 1;
         break;
@@ -293,6 +295,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       attrEnd,
       resynced: resyncEnd !== undefined,
       hasQuote: sawQuote,
+      stoppedAtRecordHead,
     };
   }
 }

@@ -4086,3 +4086,54 @@ test('B2.1: quote-free unmatched spans holding a record head reserve ids/owners 
     }
   }
 });
+
+test('B2.2: records missing semicolon before next #id= reserve ids/owners on unedited append and refuse edited strip (#13370 Neon r2 B2.2)', () => {
+  const cases = [
+    {
+      label: 'missing semicolon before #2=IFCWALL($);',
+      body: '#1=IFCWALL($)\n#2=IFCWALL($);',
+      expectedScheduleLine: /#3=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'missing semicolon before #5=IFCOWNERHISTORY(...);',
+      body: '#1=IFCWALL($)\n#5=IFCOWNERHISTORY(#1,#2,$,.NOCHANGE.,$,$,$,0);',
+      expectedScheduleLine: /#6=IFCWORKSCHEDULE\('[^']+',#5,/,
+    },
+    {
+      label: 'missing semicolon before #900=IFCTASK(...);',
+      body: '#1=IFCWALL($)\n#900=IFCTASK($,$,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);',
+      expectedScheduleLine: /#901=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'missing closing paren and semicolon before #2=IFCWALL($);',
+      body: '#1=IFCWALL(1,2\n#2=IFCWALL($);',
+      expectedScheduleLine: /#3=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'missing semicolon before commented #5=IFCOWNERHISTORY(...);',
+      body: '#1=IFCWALL($) #5 /* id */ = IFCOWNERHISTORY(#1,#2,$,.NOCHANGE.,$,$,$,0);',
+      expectedScheduleLine: /#6=IFCWORKSCHEDULE\('[^']+',#5,/,
+    },
+  ];
+
+  for (const { label, body, expectedScheduleLine } of cases) {
+    const source = makeMinimalStep(body);
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, expectedScheduleLine, `${label}: unedited append reserves ids and ownerHistoryId`);
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('1', 'IFCWALL'),
+        `${label}: edited path refuses #1 rather than swallowing #2/#5/#900`,
+      );
+    }
+  }
+});

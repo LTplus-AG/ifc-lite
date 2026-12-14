@@ -156,11 +156,12 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * Strip all schedule entities and schedule-only relations from well-formed
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
  * apostrophe position/close, incomplete records or unmatched DATA statements
- * containing an apostrophe outside comments, early stop on an unterminated
- * literal or unclosed comment, malformed unmatched/HEADER statements, or a
- * literal spanning a record boundary. A late ed.3 DATA marker or no-DATA
- * header statement whose literal holds `/*` or `#` is treated as data, since
- * the parser's record scanner does not track quotes there.
+ * containing an apostrophe outside comments, unmatched spans or records
+ * missing `;` before a following `#id=` record head, early stop on an
+ * unterminated literal or unclosed comment, malformed unmatched/HEADER
+ * statements, or a literal spanning a record boundary. A late ed.3 DATA marker
+ * or no-DATA header statement whose literal holds `/*` or `#` is treated as
+ * data, since the parser's record scanner does not track quotes there.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
  * followed by any keyword/word in any case (`[A-Za-z]` or non-ASCII, optionally
  * `!`-prefixed, then `[A-Za-z0-9_]` / non-ASCII, as the parser reads keywords,
@@ -196,7 +197,7 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.attrStart, rangeEnd)
-      ?? (stmt.attrEnd < 0 && stmt.hasQuote ? UNESCAPED_APOSTROPHE : undefined);
+      ?? (stmt.stoppedAtRecordHead || (stmt.attrEnd < 0 && stmt.hasQuote) ? UNESCAPED_APOSTROPHE : undefined);
     if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

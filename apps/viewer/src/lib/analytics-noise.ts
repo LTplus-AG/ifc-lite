@@ -228,6 +228,8 @@ export const frameCount = (e: unknown): number => {
 // `captureException`. Only the autocaptured ones are "nobody is dealing with
 // this"; a deliberate capture is a report we asked for and must never be
 // dropped by a message matcher aimed at the uncaught form of the same failure.
+// (The loopback chunk arm is keyed on where the code runs, not on who caught
+// it, so it drops both forms on purpose.)
 const isUnhandled = (e: unknown): boolean =>
   (e as { mechanism?: { handled?: unknown } } | null)?.mechanism?.handled === false;
 

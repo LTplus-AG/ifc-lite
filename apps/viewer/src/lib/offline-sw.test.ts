@@ -128,6 +128,11 @@ describe('offlineServiceWorker Vite plugin', () => {
       'assets/8sfBXqdg.js': {
         type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/lib/offline-opfs-boot.ts'],
       },
+      'assets/K83nD2wf.js': {
+        type: 'chunk' as const, facadeModuleId: '/repo/apps/viewer/src/components/viewer/Viewport.tsx',
+        imports: ['assets/renderer.js'],
+      },
+      'assets/renderer.js': { type: 'chunk' as const, imports: [] },
       'assets/DEV9tD9N.js': {
         type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/hooks/opfsSnapshotWrite.ts'],
       },
@@ -138,6 +143,8 @@ describe('offlineServiceWorker Vite plugin', () => {
     for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/BwnvW1DM.js', '/assets/C4x0QGBD.js', '/assets/source-identity.worker-abc12345.js', '/assets/dpl_release1/opfs-io.worker-abc12345.js', '/assets/8sfBXqdg.js']) {
       assert.ok(urls.includes(expected), expected);
     }
+    assert.ok(urls.includes('/assets/K83nD2wf.js'), '#13687 offline reopen needs the lazy viewport');
+    assert.ok(urls.includes('/assets/renderer.js'), '#13687 the viewport must load its dependencies offline');
     assert.ok(urls.includes('/features.json'), '#12980 installs the catalogue even without a link in index.html');
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-huge.js'), false);

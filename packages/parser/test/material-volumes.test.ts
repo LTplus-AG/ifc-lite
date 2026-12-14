@@ -16,6 +16,7 @@ import {
 import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
 import { readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
+import { BufferEntitySource } from '../src/entity-source.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { appendRelatedQuantitySets } from '../src/property-set-merge.js';
@@ -3665,6 +3666,66 @@ ${set2ChildLines}`);
                 complete: false,
             });
         }
+    });
+
+    it('treats null-returning getEntity on corrupted unindexed rows as conservatively dangling (#13363)', async () => {
+        const corruptWithRealExtractor = (base: IfcDataStore, entityId: number): IfcDataStore => {
+            const ref = base.entityIndex.byId.get(entityId);
+            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+            const byId = new Map(base.entityIndex.byId);
+            byId.set(entityId, { ...ref, byteOffset: base.source.length + 10, byteLength: 5 });
+            const entityIndex = { ...base.entityIndex, byId };
+            const entitySource = new BufferEntitySource(base.source, entityIndex);
+            return {
+                ...base,
+                entityIndex,
+                getEntity: id => entitySource.getEntity(id),
+            };
+        };
+
+        const retryBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#32);`);
+        const corruptedRetry = corruptWithRealExtractor(retryBase, 75);
+        const retryStore: IfcDataStore = {
+            ...corruptedRetry,
+            selectionRelationshipIndex: {
+                ...corruptedRetry.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [75],
+            },
+        };
+        expect(retryStore.getEntity(75)).toBeNull();
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(retryStore, 10, view)).toBe(true);
+            expect(extractMaterialVolumes(retryStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+        expect(extractMaterialVolumes(retryStore, 10)).toEqual(
+            extractMaterialVolumes(retryStore, 10, new MutablePropertyView(null, 'm')),
+        );
+
+        const legacyBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        const corruptedLegacy = corruptWithRealExtractor(legacyBase, 75);
+        const legacyStore: IfcDataStore = {
+            ...corruptedLegacy,
+            selectionRelationshipIndex: undefined,
+        };
+        expect(legacyStore.getEntity(75)).toBeNull();
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(legacyStore, 10, view)).toBe(true);
+            expect(extractMaterialVolumes(legacyStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+        expect(extractMaterialVolumes(legacyStore, 10)).toEqual(
+            extractMaterialVolumes(legacyStore, 10, new MutablePropertyView(null, 'm')),
+        );
     });
 
     // #13363 code review round 10 finding 4: respect view retypes on unindexed relationship rows in hasUnindexedDanglingTarget.

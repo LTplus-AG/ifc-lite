@@ -65,7 +65,8 @@ function unindexedRowDangles(
     if (!store.source?.length) return false;
     if (!knownSubject) {
       const entity = store.getEntity(relId);
-      if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) return false;
+      if (!entity) return true;
+      if (!Array.isArray(entity.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) return false;
     }
     return sourceRelationHasDanglingTarget(store, relId, view);
   } catch {

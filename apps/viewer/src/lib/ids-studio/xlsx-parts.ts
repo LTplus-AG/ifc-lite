@@ -22,8 +22,8 @@ const MAX_XLSX_MERGES = 2000;
 export const MAX_XLSX_FORMATS = 65_490;
 /**
  * Elements the parts may hold in all: exceljs keeps an object for each, and all the limits below at once do not fit
- * (a 512 MB heap holds about 4,000,000). A cell with a value or a string is two elements, so this binds first for
- * them: about 1,500,000 cells or strings.
+ * (a 512 MB heap holds about 4,000,000). A cell with a value is at least two elements and a shared string two
+ * more, so this binds before the cell and string limits do.
  */
 const MAX_XLSX_ELEMENTS = 3_000_000;
 /** Rows a workbook may hold: Excel's rows per sheet. */
@@ -150,6 +150,15 @@ export function rebuiltPart(Parser: typeof import('saxes').SaxesParser, xml: str
     pending = false;
     if (out.length >= 65536) flush();
   };
+  // Escaped a piece at a time, so a long value is never held escaped whole; no piece ends inside a surrogate pair.
+  const writeEscaped = (text: string, attribute = false): void => {
+    for (let i = 0; i < text.length; ) {
+      let end = Math.min(i + 65536, text.length);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end++;
+      write(escaped(text.slice(i, end), attribute));
+      i = end;
+    }
+  };
   // The local name of each open element kept, or null under one dropped.
   const open: (string | null)[] = [];
   const parser = new Parser();
@@ -183,21 +192,17 @@ export function rebuiltPart(Parser: typeof import('saxes').SaxesParser, xml: str
     for (const k in attributes) {
       // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
       const kept = parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!spec.attrs?.includes(k);
-      if (kept) write(` ${k}="${escaped(attributes[k], true)}"`);
+      if (!kept) continue;
+      write(` ${k}="`);
+      writeEscaped(attributes[k], true);
+      write('"');
     }
     pending = true;
   });
   // exceljs reads no CDATA, so none is kept.
   parser.on('text', (t) => {
     const at = open.at(-1);
-    if (!at || !tree[at].text) return;
-    // Escaped a piece at a time, so a long run is never held escaped whole; no piece ends inside a surrogate pair.
-    for (let i = 0; i < t.length; ) {
-      let end = Math.min(i + 65536, t.length);
-      if (end < t.length && /[\uD800-\uDBFF]/.test(t[end - 1])) end++;
-      write(escaped(t.slice(i, end)));
-      i = end;
-    }
+    if (at && tree[at].text) writeEscaped(t);
   });
   // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
   parser.on('xmldecl', (decl) => {

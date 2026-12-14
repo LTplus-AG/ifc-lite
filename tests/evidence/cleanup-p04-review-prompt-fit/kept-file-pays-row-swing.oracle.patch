@@ -1,0 +1,11 @@
+--- a/scripts/review/lib/prompt-fit.mjs
++++ b/scripts/review/lib/prompt-fit.mjs
+@@ -107,7 +107,7 @@
+   const keep = new Set();
+   let spent = 0;
+   for (const s of [...sized].sort(compareForReview)) {
+-    const cost = s.bytes;
++    const cost = s.bytes + s.swing;
+     if (spent + cost <= budget) {
+       keep.add(s.c.path);
+       spent += cost;

@@ -120,7 +120,7 @@ pub(crate) fn refuse_unwritable_members(
         return Ok(());
     }
     for (set_name, entries) in unwritable {
-        if !regenerated.contains(&set_name) || is_deleted_self_set(pass, entity, &set_name, &set_name) {
+        if !regenerated.contains(&set_name) || is_deleted_self_set(pass, entity, &set_name) {
             continue;
         }
         for UnwritableMember { name, error } in entries {

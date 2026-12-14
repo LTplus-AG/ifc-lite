@@ -17,13 +17,6 @@ const GLASS = ['Isolierverglasung'];
 const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
-/**
- * No KBOB term: a material KBOB lacks. Its words count in the name but match
- * no entry; beside a German head noun it is a gloss (`Kalksandstein (sand
- * lime)`), otherwise a concept no candidate names, so the name stays
- * unassigned (`Granite`, `Sand lime wall`, `Granite composite`, `granite masonry`).
- */
-const NO_ENTRY: readonly string[] = [];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
 const SAND_LIME_MASONRY = Object.fromEntries([
   ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'brickwork', 'block', 'blocks', 'blockwork', 'masonry'].map((use) => `${k} ${use}`)),
@@ -32,18 +25,10 @@ const SAND_LIME_MASONRY = Object.fromEntries([
   'sand lime stone',
   'sand lime stones',
 ].map((key) => [key, ['Kalksandstein']]));
-// Stone as a slab is the generic natural stone slab; as aggregate (`crushed granite`, `Natural stone gravel`) it is not.
-const STONES = ['granite', 'natural stone'];
-const SLAB_USES = ['slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'cladding', 'claddings', 'floor', 'floors', 'flooring'];
-const STONE_SLABS = Object.fromEntries([
-  ...STONES.flatMap((stone) => SLAB_USES.map((use) => [`${stone} ${use}`, ['Natursteinplatte']])),
-  // What a slab is laid in is no slab: `Granite tile adhesive`, `Granite paving sand`.
-  ...STONES.flatMap((stone) =>
-    SLAB_USES.flatMap((use) => ['adhesive', 'adhesives', 'mortar', 'mortars', 'grout', 'sand'].map((product) => [`${stone} ${use} ${product}`, NO_ENTRY])),
-  ),
-]);
-// Whole words, so `Granite floorboards` and `Sand lime stoneware` are no slab or brick.
-const PHRASES = [...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_SLABS)];
+// MDF is wood: beside a wood word it is still MDF, not Brettschichtholz (`wood_mdf_plate`).
+const WOOD_MDF = Object.fromEntries(['wood', 'bois', 'holz'].flatMap((w) => [`${w} mdf`, `mdf ${w}`]).map((key) => [key, ['Mitteldichte Faserplatte']]));
+/** No KBOB term: masonry of a stone KBOB lacks, so the name stays unassigned (`stone_granite_masonry`). */
+const STONE_MASONRY = Object.fromEntries(['granite', 'natural stone'].map((stone) => [`${stone} masonry`, []]));
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -73,7 +58,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...PHRASES]);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_MASONRY)]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -148,12 +133,8 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   'thermal barriers': INSULATION,
   masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
   brick: ['Backstein'],
-  'sand lime': NO_ENTRY,
-  sandlime: NO_ENTRY,
   ...SAND_LIME_MASONRY,
-  granite: NO_ENTRY,
-  'natural stone': NO_ENTRY,
-  ...STONE_SLABS,
+  ...STONE_MASONRY,
   'concrete block': ['Zementstein'],
   plasterboard: ['Gipskartonplatte'],
   plywood: ['Sperrholz', 'Furniersperrholz'],
@@ -172,6 +153,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // French
   acier: ['Stahlprofil'],
   bois: TIMBER,
+  ...WOOD_MDF,
   verre: GLASS,
   // German generic to KBOB specific
   beton: ['Hochbaubeton'],

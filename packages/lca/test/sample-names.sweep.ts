@@ -1,0 +1,33 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Stem x modifier names around #13669 and #13691, in en/de/fr and both orders.
+ * fixtures/sample-names-main.json holds what main's `matchMaterials` assigns
+ * each name on fixtures/synthetic-matcher.json (`null`: unassigned); rebuild
+ * it from main's src when the names or the fixture change.
+ */
+
+const STEMS = ['Granite', 'Natural stone', 'Sand lime', 'Sandlime', 'Calcium silicate', 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
+const MODIFIERS = [
+  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board',
+  'Platte', 'Fassade', 'Kalk', 'Stein', 'Mauerwerk', 'Mauerstein', 'Stahl', 'Beton', 'Holz', 'Glas', 'Sand', 'Kies', 'Mörtel', 'Putz', 'Fliesen', 'Bodenbelag', 'Pflaster', 'Dach', 'Wand', 'Arbeitsplatte', 'Gipskarton', 'Dämmung', 'Splitt', 'Schotter', 'Fenster', 'Tür', 'Rahmen', 'Spanplatte', 'Faserplatte', 'ohne Mörtel',
+  'revêtement', 'dalle', 'dalles', 'carrelage', 'pavé', 'mur', 'toiture', 'façade ventilée', 'mortier', 'enduit', 'sable', 'gravier', 'acier', 'verre', 'bois', 'béton', 'brique', 'maçonnerie', 'plan de travail', 'panneau', 'plaque', 'composite bois', 'fenêtre', 'porte', 'cadre',
+];
+
+export const SWEEP_NAMES = [...new Set(STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])))];
+
+/** Names whose match the fix changes on purpose, and the code they get now (`null`: unassigned). */
+export const INTENDED: Readonly<Record<string, string | null>> = {
+  ...Object.fromEntries(
+    ['Sand lime', 'Sandlime', 'Calcium silicate'].flatMap((s) => ['block', 'blocks', 'brick', 'bricks', 'brickwork', 'blockwork'].map((m) => [`${s} ${m}`, '02.002'])),
+  ),
+  'Sand lime stone': '02.002',
+  'Sand lime stones': '02.002',
+  'stone Sand lime': '02.002',
+  'Granite masonry': null,
+  'Natural stone masonry': null,
+  ...Object.fromEntries(['wood', 'Holz', 'bois'].flatMap((w) => [[`MDF ${w}`, '07.012'], [`${w} MDF`, '07.012']])),
+  'composite bois MDF': '07.012',
+};

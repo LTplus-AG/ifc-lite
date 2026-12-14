@@ -43,8 +43,6 @@ interface Indexed {
   /** The name's tokens and the words it implies outside its negations (armierungsstahl for `Stahlbeton`), which an exclusion also hits. */
   excludable: readonly string[];
   groupTokens: string[];
-  /** The first word of the German name, its head noun (`kalksandstein`). */
-  head?: string;
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
   /** {@link valueGroups} keys of the name, lengths included, so `Bohrpfahl 900` finds `900 mm`. */
@@ -119,20 +117,16 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
-/** A query word no entry word equals, contains or ends: it counts in the name but matches nothing. */
-const MATCHES_NOTHING = '';
 
 function indexed(dataset: LcaDataset): Indexed[] {
   let entries = index.get(dataset);
   if (!entries) {
     entries = dataset.materials.map((material) => {
-      const de = tokens(material.name.de);
-      const nameTokens = [...de, ...tokens(material.name.fr)];
+      const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
       const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
       return {
         material,
         nameTokens,
-        head: de[0],
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
         excludable: [...new Set([...nameTokens, ...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
         groupTokens: tokens(material.group.de),
@@ -157,11 +151,8 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
+  const direct = [...tokens(cleaned), ...swallowed];
   const synonyms = expandSynonyms(cleaned);
-  // A key that names no entry (`sand lime`, `granite`) is a material KBOB
-  // lacks: its words still count in the name but match no entry.
-  const noEntryWords = new Set(synonyms.concepts.flatMap((c) => (c.terms.length === 0 ? c.words : [])));
-  const direct = [...tokens(cleaned), ...swallowed].map((t) => (noEntryWords.has(t) ? MATCHES_NOTHING : t));
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);
@@ -172,30 +163,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
   const excludedWords = termWords(excluded);
-  const entries = indexed(dataset).filter((e) => admitted(e, excludedWords));
-  // Beside an entry's head noun such a key is a gloss and drops out
-  // (`Natursteinplatte (granite)`, `Kalksandstein (sand-lime)`). Otherwise it
-  // is a key no candidate names, so the other words assign nothing (`Sand
-  // lime wall`, `Granite plate`, `Granite composite`).
-  const gloss = noEntryWords.size > 0 && direct.some((t) => entries.some((e) => e.head === t));
-  const concepts = gloss ? synonyms.concepts.filter((c) => c.terms.length > 0) : synonyms.concepts;
-  const noEntry = noEntryWords.size > 0 && !gloss;
-  // A dropped gloss leaves its words unexplained.
-  const complete = synonyms.complete && !gloss;
-  const coverages = entries.map((e) => conceptCoverage(concepts, e.nameTokens));
-  // A word no key explains that an entry in the group of the keys' best
-  // candidates has whole (`mdf` beside Brettschichtholz) asks for that more
-  // specific product: candidates the keys rank that do not name it score less.
-  // Words named elsewhere (`metal` in window frames), only inside a compound
-  // (`fenster` in Fensterrahmen) or nowhere (`plate`) cost nothing.
-  const best = Math.max(0, ...coverages);
-  const rankedGroups = new Set(best > 0 ? entries.filter((_, i) => coverages[i] === best).map((e) => e.material.group.de) : []);
-  const specific = synonyms.unexplained.filter((w) => entries.some((e) => rankedGroups.has(e.material.group.de) && e.nameTokens.includes(w)));
-  const keys = concepts.length;
-  const scored = entries.map((e, i) => {
-    // Without keys the coverage is 0; `|| 1` only avoids 0/0.
-    const unnamed = specific.filter((w) => !namesTerm([w], e.nameTokens)).length;
-    const viaSynonyms = coverages[i] * (keys / (keys + unnamed || 1));
+  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
+    const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
     // word itself still counts, as a fallback below them. With several keys,
@@ -203,22 +172,21 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
     // keysNamed counts a key named only by its own words, which conceptCoverage
     // counts only when a term covers it too: `Betonfertigteil` names `beton`.
-    const share = keys > 1 || noEntry ? keysNamed(concepts, e.nameTokens) : 1;
+    const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     // Guarded for ties too: the words of keys a candidate does not name rank nothing.
     const directScore = coverage(direct, e.nameTokens) * share;
-    const name = complete
+    const name = synonyms.complete
       ? Math.max(viaSynonyms, WEIGHTS.explained * directScore)
       : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
     const hinted = inHinted?.(e.material.code) ?? true;
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);
     const score = Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint);
-    return { e, named: specific.length - unnamed, directScore, viaSynonyms, sharedLengths, sharedGroups, score };
+    return { e, directScore, viaSynonyms, sharedLengths, sharedGroups, score };
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties: shared lengths, then the specific words (`Bois MDF`: MDF over
-    // Brettschichtholz), then the authored words (`Wärmedämmung, EPS`:
+    // Ties: shared lengths, then the authored words (`Wärmedämmung, EPS`:
     // EPS over Glaswolle), then the synonym keys (`prefabbeton gevel`:
     // Betonfertigteil over Magerbeton), then shared number groups (EPS 200
     // over a shorter EPS 100), then the shorter name, then fewer numbers
@@ -226,7 +194,6 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     .sort((a, b) =>
       b.score - a.score ||
       b.sharedLengths - a.sharedLengths ||
-      b.named - a.named ||
       b.directScore - a.directScore ||
       b.viaSynonyms - a.viaSynonyms ||
       b.sharedGroups - a.sharedGroups ||

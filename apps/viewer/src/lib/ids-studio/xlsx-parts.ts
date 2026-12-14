@@ -102,6 +102,8 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
 type PartKind = keyof typeof TREES;
 
 const WORKSHEET = /^xl\/worksheets\/sheet\d+\.xml$/;
+/** The worksheet part names exceljs reads, which take in more than `WORKSHEET` does. */
+const EXCELJS_WORKSHEET = /xl\/worksheets\/sheet\d+[.]xml/;
 /** The parts other than the worksheet the table needs, and the tree each is rebuilt from. */
 const PARTS = {
   'xl/_rels/workbook.xml.rels': 'Relationships',
@@ -124,10 +126,11 @@ type Keep = (name: string, attributes: Record<string, string>) => boolean;
 
 /**
  * The parts exceljs gets, rebuilt from the parts the table needs (`raw`, by name, as inflated): the relationships,
- * styles and strings, the workbook with one sheet, and that sheet's worksheet. The sheet is the one exceljs would
- * list first: the first whose relationship names a worksheet the zip holds, found as exceljs finds it (`xl/` and the
- * target, less any leading space or `/xl/`, the last relationship of an id winning). No other worksheet is read.
- * Each part leaves `raw` as it is rebuilt, and the rest when all are.
+ * styles and strings, the workbook with one sheet, and that sheet's worksheet. The sheet is the first listed whose
+ * relationship names a worksheet the zip holds, so a chart sheet before it is passed over, as exceljs passes it over.
+ * The part is found as exceljs finds it: `xl/` and the target, less any leading space or `/xl/`, the last
+ * relationship of an id winning. A first sheet whose part exceljs would read and the table does not is refused
+ * rather than passed over. No other worksheet is read. Each part leaves `raw` as it is rebuilt, the rest after.
  */
 export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Map<string, Uint8Array>): Record<string, Uint8Array> {
   const budget: Budget = { elements: 0, seen: new Map(), mergedCells: 0, bytes: 0 };
@@ -138,18 +141,24 @@ export function rebuiltParts(Parser: typeof import('saxes').SaxesParser, raw: Ma
     raw.delete(name);
     if (bytes) parts[name] = rebuiltPart(Parser, decoder.decode(bytes), kind, budget, keep);
   };
-  const targets = new Map<string, string>();
+  // By relationship id, the worksheet each names, resolved once (a sheet dropped costs one lookup): null for a part
+  // exceljs would read as a worksheet and the table does not.
+  const worksheets = new Map<string, string | null | undefined>();
   let sheet: string | undefined;
   const keeps: Partial<Record<keyof typeof PARTS, Keep>> = {
     'xl/_rels/workbook.xml.rels': (name, a) => {
-      if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) targets.set(a.Id, a.Target);
+      if (name === 'Relationship' && a.Id !== undefined && a.Target !== undefined) {
+        const path = `xl/${a.Target.replace(/^(\s|\/xl\/)+/, '')}`;
+        worksheets.set(a.Id, WORKSHEET.test(path) ? path : EXCELJS_WORKSHEET.test(path) ? null : undefined);
+      }
       return true;
     },
     'xl/workbook.xml': (name, a) => {
       if (name !== 'sheet') return true;
-      const target = sheet === undefined && a['r:id'] !== undefined ? targets.get(a['r:id']) : undefined;
-      const path = target === undefined ? undefined : `xl/${target.replace(/^(\s|\/xl\/)+/, '')}`;
-      if (path === undefined || !WORKSHEET.test(path) || !raw.has(path)) return false;
+      if (sheet !== undefined || a['r:id'] === undefined) return false;
+      const path = worksheets.get(a['r:id']);
+      if (path === null) throw unreadable(undefined, 'its first sheet is in a part the table does not read');
+      if (path === undefined || !raw.has(path)) return false;
       sheet = path;
       return true;
     },

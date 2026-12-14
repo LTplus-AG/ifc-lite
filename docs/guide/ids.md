@@ -70,9 +70,10 @@ IDS Studio also opens two formats that are not IDS:
   refused, as is a row or cell past `XFD1048576`, more than 65,490 number
   formats or 65,490 cell formats, 1,000 relationships, an element with more
   than 100 attributes, or more than 400,000 elements read (rows, cells,
-  values, strings, formats) and merged cells together. A filled cell counts
-  at least twice, as the cell and its value, so a filled sheet stops near
-  200,000 cells. Only cell values, merges and number formats are read.
+  values, strings, formats) and merged cells together. A filled cell costs
+  two to five of those (its share of a row, the cell, its value, its
+  string), so a filled sheet stops well before 250,000 cells. Only cell
+  values, merges and number formats are read.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

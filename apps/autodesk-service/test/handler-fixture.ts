@@ -66,17 +66,17 @@ export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'>
   let open!: () => void; let gate!: Promise<void>;
   const hold = () => { gate = new Promise<void>(resolve => { open = resolve; }); }; hold();
   const release = () => open();
-  const counts = { token: 0, userinfo: 0 }; const waiters: { n: number; resolve: () => void }[] = [];
+  const counts = { token: 0, identity: 0 }; const waiters: { n: number; resolve: () => void }[] = [];
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async input => {
-    const call = String(input).endsWith('/token') ? 'token' : 'userinfo'; counts[call]++;
-    if (call === (gated === 'token' ? 'token' : 'userinfo')) {
+    const call = String(input).endsWith('/token') ? 'token' : 'identity'; counts[call]++;
+    if (call === gated) {
       for (const waiter of waiters) if (counts[call] >= waiter.n) waiter.resolve();
       await gate;
     }
     return call === 'token' ? Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 }) : Response.json({ sub: 'autodesk-user' });
   } });
   /** Resolves once `n` gated calls have started. */
-  const exchanges = (n: number) => new Promise<void>(resolve => { if (counts[gated === 'token' ? 'token' : 'userinfo'] >= n) resolve(); else waiters.push({ n, resolve }); });
+  const exchanges = (n: number) => new Promise<void>(resolve => { if (counts[gated] >= n) resolve(); else waiters.push({ n, resolve }); });
   /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
   const beforeExchange = (n: number, callback: Request) => Promise.race([handler(callback).then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
   return { handler, counts, hold, release, exchanges, beforeExchange, pendingSignIn: () => pendingSignIn(handler) };

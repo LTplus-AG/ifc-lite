@@ -76,7 +76,7 @@ describe('Autodesk session gateway', () => {
     // The callback's late response keeps the viewer's CSRF token usable for starting again.
     expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie: ended.cookie ?? '', origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
     // The exchanged token was never used, and no session holds the one slot: a fresh sign-in still fits.
-    expect(h.counts.userinfo).toBe(0);
+    expect(h.counts.identity).toBe(0);
     expect(redirect(await h.handler((await h.pendingSignIn()).callback()))).toMatchObject({ connected: '1', session: true });
   });
   it('creates no session when cancel lands during the identity lookup (#13665)', async () => {
@@ -179,7 +179,7 @@ describe('Autodesk session gateway', () => {
     await h.handler.close(); h.release();
     // Shutdown ended the exchange itself (signed-out), rather than leaving it to be refused later by create().
     expect(redirect(await callback)).toMatchObject({ connected: null, error: 'signed-out', session: false });
-    expect(h.counts.userinfo).toBe(0);
+    expect(h.counts.identity).toBe(0);
     expect(await h.beforeExchange(2, later.callback())).toMatchObject({ connected: null, error: 'service-stopping', session: false });
     expect(h.counts.token).toBe(1);
     expect((await authorize(h.handler)).response.status).toBe(503);

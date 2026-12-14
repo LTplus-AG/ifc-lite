@@ -2,11 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { generateKeyPairSync } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { isQueueLabelled } from '../../src/core/order.js';
 import { evaluateRuns } from '../../src/core/plan-batches.js';
+import { step } from '../../src/core/plan.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES, readRuns } from '../../src/github/read-runs.js';
@@ -18,6 +21,10 @@ import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
+let appKeyPem: string | undefined;
+/** An App private key for the tests that need App auth, generated on first use (keygen takes about a second). */
+const testAppKeyPem = (): string =>
+  (appKeyPem ??= generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const CURSOR = { since: NOW - 3_600_000, seen: [] };
 
@@ -822,36 +829,56 @@ describe('readWorld', () => {
       expect(client.remainingBudget).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
     });
 
-    // #13654: `failed` failed jobs on one run, whose only page is sent `resends + 1` times (502s, then 200).
-    const failedAfterResends = async (budget: number, resends: number, failed: number) => {
-      const { gh, client } = harness({ requestBudget: budget, maxRetries: resends });
+    it('a tick short of budget still plans, so a tip held pending past batch_timeout_min is rebuilt (#13654)', async () => {
+      const FULL = JOB_PAGE_SIZE * MAX_JOB_PAGES;
+      const { gh, client } = harness({ requestBudget: 40 });
+      const memory = testingBatch(1);
+      const b = memory.batches[0];
+      b.testingSince = NOW - (POLICY.queueRef.batchTimeoutMin + 1) * 60_000;
+      scriptRepo(gh, {
+        prs: [rawPr(5, { headRefOid: b.entries[0].headSha })],
+        queueRefs: [{ name: b.ref, sha: sha('tip1') }],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      // Two runs on the tip, every job page full: more than the budget can read.
+      const runOn = (id: number) => ({ id, head_sha: sha('tip1'), head_branch: b.ref, run_attempt: 1, status: 'completed' });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [runOn(31), runOn(41)] } });
+      serveJobs(gh, greens(FULL), undefined, /\/actions\/runs\/[34]1\/attempts\/1\/jobs$/);
+      // Guards #13670's reader fix: without it readWorld threw BudgetExceededError here.
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      expect(r.world.runs.some((run) => run.unreadable === true)).toBe(true);
+      expect(evaluateRuns(sha('tip1'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      const actions = step(r.world).actions;
+      expect(actions).toContainEqual(expect.objectContaining({ kind: 'alert', text: expect.stringContaining(`${b.ref} timed out`) }));
+      expect(actions.map((a) => a.kind)).toContain('deleteRef');
+    });
+
+    // #13654: `failed` failed jobs on one run, whose only page is sent maxSendsPerGet (`retries + 2`) times.
+    const failedAfterResends = async (budget: number, retries: number, failed: number) => {
+      const auth = { kind: 'app' as const, appId: '42', privateKeyPem: testAppKeyPem(), installationId: 77 };
+      const { gh, client } = harness({ requestBudget: budget, maxRetries: retries, auth });
+      const token = { status: 201, body: { token: 'tok', expires_at: '2026-12-01T13:00:00Z' } };
+      gh.on('POST', '/app/installations/77/access_tokens', token, token);
       const memory = testingBatch(1);
       serveStackedRuns(gh, memory);
       const reds = Array.from({ length: failed }, (_, i) => ({ id: 931 + i, name: `Build ${i}`, status: 'completed', conclusion: 'failure' }));
       const page = { total_count: failed + 1, jobs: [green(0), ...reds] };
       const bad = { status: 502, body: { message: 'Bad Gateway' } };
-      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, ...Array(resends).fill(bad), { status: 200, body: page });
+      // The client's worst case for one GET: every retry on a 502, then a 401 and a resend with a fresh token.
+      const rejected = { status: 401, body: { message: 'Bad credentials' } };
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, ...Array(retries).fill(bad), rejected, { status: 200, body: page });
       gh.on('GET', /\/actions\/jobs\/93\d\/logs$/, { status: 200, body: 'boom' });
       const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
       return { runs, logReads: gh.calls('GET', /\/actions\/jobs\/93\d\/logs$/).length, remaining: client.remainingBudget };
     };
 
-    it('a page that spends its worst case never leaves too few requests for the failed jobs logs (#13654)', async () => {
-      // 4 resends stand for the client's 3 retries plus a token refresh: 5 sends for one page.
-      for (let budget = 12; budget <= 30; budget++) {
-        const { runs, logReads, remaining } = await failedAfterResends(budget, 4, 3);
+    it.each([3, 7])('a page that spends all %i retries never leaves too few requests for the failed jobs logs (#13654)', async (retries) => {
+      for (let budget = 12; budget <= 40; budget++) {
+        const { runs, logReads, remaining } = await failedAfterResends(budget, retries, 3);
         const settled = runs.length === 0 || runs[0].unreadable === true || logReads === 3;
         expect({ budget, settled }).toEqual({ budget, settled: true });
         expect(remaining).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
       }
-    });
-
-    it('a log read the budget cannot cover is skipped, not read into the action reserve (#13654)', async () => {
-      // 7 resends spend more than a page's floor counts, which the client's defaults cannot.
-      const { runs, logReads, remaining } = await failedAfterResends(19, 7, 1);
-      expect(logReads).toBe(0);
-      expect(runs[0].jobs[1].logError).toEqual({ stage: 'not-read', status: null });
-      expect(remaining).toBe(QUEUE_ACTION_REQUEST_RESERVE);
     });
 
     it('a short page while total_count says jobs remain is not complete: in progress, no jobs', async () => {

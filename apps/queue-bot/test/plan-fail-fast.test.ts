@@ -534,10 +534,4 @@ describe('an unreadable run on the tip (#13643)', () => {
     expect(kinds(r.actions)).not.toContain('eject');
     expect(r.memory.batches[0].failures).toBeUndefined();
   });
-
-  it('still times out: a tip held pending by an unreadable run is rebuilt after batch_timeout_min (#13654)', () => {
-    const r = step(world({ now: T0 + 91 * 60_000, prs: [p1], runs: [unreadable], memory: testing() }));
-    expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'alert', text: expect.stringContaining('timed out') }));
-    expect(kinds(r.actions)).toContain('deleteRef');
-  });
 });

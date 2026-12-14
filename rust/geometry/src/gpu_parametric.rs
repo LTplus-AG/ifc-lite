@@ -82,9 +82,14 @@ fn emit_extrusion(
         let item = apply_extrusion_position(position.as_ref(), &profile_frame);
         let placed = mat4_mul(base_world, &item);
         let aff = mat4_to_affine3x4(&placed);
+        use slot::IfcRectangleProfileDef as Rect;
+        let rectangle = (spec.kind == GpuParametricKind::Rectangle)
+            .then(|| profile.real_at(Rect::X_DIM).zip(profile.real_at(Rect::Y_DIM)))
+            .flatten();
+        let (hx, hy) = rectangle.map_or((spec.hx, spec.hy), |(x, y)| (x * 0.5, y * 0.5));
         let extent_corners = [
-            Point2::new(-spec.hx, -spec.hy), Point2::new(spec.hx, -spec.hy),
-            Point2::new(spec.hx, spec.hy), Point2::new(-spec.hx, spec.hy),
+            Point2::new(-hx, -hy), Point2::new(hx, -hy),
+            Point2::new(hx, hy), Point2::new(-hx, hy),
         ];
         if profile_has_extreme_aspect_ratio(&extent_corners) {
             return false;
@@ -99,11 +104,8 @@ fn emit_extrusion(
             return false;
         };
         let within_bound = within_volume_budget(error * 2.0, parametric_widths(&spec, depth));
-        use slot::IfcRectangleProfileDef as Rect;
-        let exact_rect = || spec.kind == GpuParametricKind::Rectangle
+        let exact_rect = || rectangle == Some((spec.hx * 2.0, spec.hy * 2.0))
             && local == Matrix4::identity() && spec.pos_2d == Matrix4::identity()
-            && profile.real_at(Rect::X_DIM) == Some(spec.hx * 2.0)
-            && profile.real_at(Rect::Y_DIM) == Some(spec.hy * 2.0)
             && axis_aligned_rect_matches_cpu(&item, &placed, spec.hx, spec.hy, depth, router.unit_scale());
         if (within_bound || exact_rect())
             && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)

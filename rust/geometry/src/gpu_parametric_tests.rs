@@ -788,8 +788,12 @@ fn arbitrary_ring_that_rounds_shut_after_world_placement_falls_back_12952() {
 fn analytic_profiles_with_collapsed_bores_or_omitted_caps_fall_back_12952() {
     let pipe = "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,10000.,9999.8)";
     assert!(!extrusion_admission(pipe, [8_192_000.; 2], 0., 1., 1000., 0.).0);
-    let strip = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,20000.,1.)";
-    let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
-    assert!(!admitted);
-    assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
+    for strip in [
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,20000.,1.)",
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10000.0001,1.)",
+    ] {
+        let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
+        assert!(!admitted);
+        assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
+    }
 }

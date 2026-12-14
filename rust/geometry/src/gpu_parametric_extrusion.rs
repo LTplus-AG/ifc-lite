@@ -63,7 +63,7 @@ pub(super) fn axis_aligned_rect_matches_cpu(
     let hi = [hx, hy, depth];
     let gpu_lo = eval_placed_f32(&affine, lo[0], lo[1], lo[2]);
     let gpu_hi = eval_placed_f32(&affine, hi[0], hi[1], hi[2]);
-    let bbox_tol = (2.0 * hx).max(2.0 * hy).max(depth) * 0.5e-6;
+    let bbox_tol = (2.0 * hx).max(2.0 * hy).max(depth) * unit_scale * 0.5e-6;
     let mut volumes = [1.0f64; 3];
     for axis in 0..3 {
         let shift = item[(axis, 3)];

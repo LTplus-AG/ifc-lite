@@ -8,8 +8,11 @@ import { downloadResponse } from './download-response.js';
 import type { CloudSession, CloudSessions } from './sessions.js';
 import { downloadBytes } from './upstream.js';
 type Body = { path: string; revision?: string };
+const MAX_ACTIVE_DOWNLOADS = 2;
+const MAX_RETAINED_DOWNLOADS = 64;
+const MAX_RETAINED_DOWNLOADS_PER_PRINCIPAL = 4;
 interface Job {
-  id: string; owner: CloudSession; state: 'preparing' | 'ready' | 'failed';
+  id: string; owner: CloudSession; principal: string; state: 'preparing' | 'ready' | 'failed';
   controller: AbortController; op: ReturnType<CloudSessions['operation']>;
   file?: DownloadFile; error?: CloudError; timer: ReturnType<typeof setTimeout>;
   removed: boolean; released: boolean; claimed: boolean;
@@ -17,16 +20,23 @@ interface Job {
 /** Preparation replies immediately; private artifacts are session-owned and claimable once. */
 export class DownloadJobs {
   private readonly jobs = new Map<string, Job>();
+  private readonly activeByPrincipal = new Map<string, number>();
   private active = 0;
   constructor(private readonly sessions: CloudSessions) {}
   start(owner: CloudSession, body: Body): string {
-    if (this.active >= 2 || this.jobs.size >= 64) throw new CloudError(503, 'busy', 'Downloads are busy. Try again.');
+    const principal = this.principal(owner);
+    const retained = [...this.jobs.values()].filter(job => job.principal === principal).length;
+    if (this.active >= MAX_ACTIVE_DOWNLOADS || this.jobs.size >= MAX_RETAINED_DOWNLOADS ||
+        (this.activeByPrincipal.get(principal) ?? 0) >= 1 || retained >= MAX_RETAINED_DOWNLOADS_PER_PRINCIPAL) {
+      throw new CloudError(503, 'busy', 'Downloads are busy. Try again.');
+    }
     const controller = new AbortController();
     const op = this.sessions.operation(owner, 15 * 60_000, controller.signal);
     const id = randomBytes(32).toString('base64url');
-    const job: Job = { id, owner, controller, op, state: 'preparing', removed: false, released: false, claimed: false,
+    const job: Job = { id, owner, principal, controller, op, state: 'preparing', removed: false, released: false, claimed: false,
       timer: setTimeout(() => controller.abort(), 15 * 60_000) };
     job.timer.unref(); this.jobs.set(id, job); this.active++;
+    this.activeByPrincipal.set(principal, (this.activeByPrincipal.get(principal) ?? 0) + 1);
     op.signal.addEventListener('abort', () => {
       this.remove(job);
       if (job.state === 'ready' && !job.claimed) void this.dispose(job).catch(() => console.warn('Cloud artifact cleanup failed'));
@@ -36,7 +46,11 @@ export class DownloadJobs {
   }
   private release(job: Job): void {
     if (job.released) return;
-    job.released = true; this.active--; job.op.done();
+    job.released = true; this.active--;
+    const active = this.activeByPrincipal.get(job.principal) ?? 0;
+    if (active <= 1) this.activeByPrincipal.delete(job.principal);
+    else this.activeByPrincipal.set(job.principal, active - 1);
+    job.op.done();
   }
   private remove(job: Job): void {
     job.removed = true; clearTimeout(job.timer); this.jobs.delete(job.id);
@@ -60,6 +74,10 @@ export class DownloadJobs {
       }
       this.release(job);
     }
+  }
+  private principal(owner: CloudSession): string {
+    if (!owner.identity) throw new CloudError(401, 'signed-out', 'Sign in again.');
+    return `${owner.vendor}:${owner.identity.id}`;
   }
   private owned(owner: CloudSession, id: unknown): Job {
     const job = typeof id === 'string' ? this.jobs.get(id) : undefined;

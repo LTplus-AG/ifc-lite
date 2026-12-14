@@ -96,11 +96,20 @@ describe('hosted cloud security invariants (#6840)', () => {
   it('requires HTTPS and rejects partial credentials', () => {
     expect(() => validateConfig({ origin: 'http://viewer.example', apps: {} })).toThrow('HTTPS');
     expect(() => validateConfig({ origin, apps: { dropbox: { clientId: 'id', clientSecret: '' } } })).toThrow('both');
+    expect(() => validateConfig({ origin, apps: {}, maxOperations: 1 })).toThrow('reserve space');
   });
-  it('aborts owned work on signout and keeps operation capacity until settlement', () => {
-    const sessions = new CloudSessions({ ...config, maxOperations: 1 }); const session = sessions.create('dropbox'); const operation = sessions.operation(session);
-    expect(() => sessions.operation(session)).toThrow('busy'); sessions.discard(session); expect(operation.signal.aborted).toBe(true);
-    const other = sessions.create('msgraph'); expect(() => sessions.operation(other)).toThrow('busy');
-    operation.done(); const next = sessions.operation(other); next.done(); sessions.close();
+  it('reserves operation capacity by provider account and holds cancelled work until settlement', () => {
+    const sessions = new CloudSessions({ ...config, maxOperations: 2 });
+    const session = sessions.create('dropbox'); session.identity = { id: 'account-a' };
+    const samePrincipal = sessions.create('dropbox'); samePrincipal.identity = { id: 'account-a' };
+    const other = sessions.create('msgraph'); other.identity = { id: 'account-b' };
+    const waiting = sessions.create('dropbox'); waiting.identity = { id: 'account-c' };
+    const operation = sessions.operation(session);
+    expect(() => sessions.operation(samePrincipal)).toThrow('busy');
+    const otherOperation = sessions.operation(other); expect(() => sessions.operation(waiting)).toThrow('busy');
+    sessions.discard(session); expect(operation.signal.aborted).toBe(true);
+    expect(() => sessions.operation(waiting)).toThrow('busy');
+    operation.done(); const next = sessions.operation(waiting);
+    otherOperation.done(); next.done(); sessions.close();
   });
 });

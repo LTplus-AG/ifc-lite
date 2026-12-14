@@ -10,11 +10,16 @@ import { DownloadJobs } from '../src/download-jobs.js';
 import { CloudSessions } from '../src/sessions.js';
 const roots: string[] = [];
 afterEach(async () => { vi.useRealTimers(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+function signedOwner(sessions: CloudSessions, id: string) {
+  const owner = sessions.create('dropbox');
+  owner.identity = { id }; owner.token = { access: 'fixture-token', expires: Date.now() + 3600_000 };
+  return owner;
+}
 async function fixture(fetcher: typeof fetch) {
   const root = await mkdtemp(join(tmpdir(), 'ifclite-download-jobs-')); roots.push(root);
   const sessions = new CloudSessions({ origin: 'https://viewer.example', apps: {}, downloadDirectory: root, fetch: fetcher });
   await sessions.downloads.ready;
-  const owner = sessions.create('dropbox'); owner.identity = { id: 'user' }; owner.token = { access: 'fixture-token', expires: Date.now() + 3600_000 };
+  const owner = signedOwner(sessions, 'user');
   return { root, sessions, owner, jobs: new DownloadJobs(sessions) };
 }
 const model = 'ISO-10303-21;\nHEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;';
@@ -33,11 +38,30 @@ it('returns a job before a download exceeds the 120-second edge limit, then clai
     expect(await response.text()).toBe(model); expect(await readdir(f.root)).toEqual([]);
   } finally { await f.sessions.close(); }
 });
+it('reserves one global slot when the same cloud account signs in through another session', async () => {
+  const f = await fixture(async () => new Response(model));
+  try {
+    const samePrincipal = signedOwner(f.sessions, 'user');
+    const otherPrincipal = signedOwner(f.sessions, 'other-user');
+    const first = f.jobs.start(f.owner, { path: 'rev:first' });
+    expect(() => f.jobs.start(samePrincipal, { path: 'rev:same-account' })).toThrow('busy');
+    const second = f.jobs.start(otherPrincipal, { path: 'rev:other-account' });
+    await vi.waitFor(() => {
+      expect(f.jobs.status(f.owner, first).state).toBe('ready');
+      expect(f.jobs.status(otherPrincipal, second).state).toBe('ready');
+    });
+    await Promise.all([
+      f.jobs.claim(f.owner, first, new AbortController().signal).text(),
+      f.jobs.claim(otherPrincipal, second, new AbortController().signal).text(),
+    ]);
+  } finally { await f.sessions.close(); }
+});
 it('keeps cancelled preparation capacity until ignored upstream cancellation actually settles (#6840)', async () => {
   const releases: ((response: Response) => void)[] = [];
   const f = await fixture(async () => new Promise<Response>(resolve => releases.push(resolve)));
   try {
-    const first = f.jobs.start(f.owner, { path: 'rev:first' }); f.jobs.start(f.owner, { path: 'rev:second' });
+    const other = signedOwner(f.sessions, 'other-user');
+    const first = f.jobs.start(f.owner, { path: 'rev:first' }); f.jobs.start(other, { path: 'rev:second' });
     await vi.waitFor(() => expect(releases).toHaveLength(2));
     f.jobs.cancel(f.owner, first);
     expect(() => f.jobs.start(f.owner, { path: 'rev:third' })).toThrow('busy');
@@ -65,8 +89,12 @@ it('isolates job status, cancellation and artifact claims by session and cleans 
 it('expires unclaimed artifacts after two minutes and releases download slots (#6840)', async () => {
   vi.useFakeTimers(); const f = await fixture(async () => new Response(model));
   try {
-    const ids = [f.jobs.start(f.owner, { path: 'rev:a' }), f.jobs.start(f.owner, { path: 'rev:b' })];
-    await vi.waitFor(() => ids.forEach(id => expect(f.jobs.status(f.owner, id).state).toBe('ready')));
+    const other = signedOwner(f.sessions, 'other-user');
+    const ids = [f.jobs.start(f.owner, { path: 'rev:a' }), f.jobs.start(other, { path: 'rev:b' })];
+    await vi.waitFor(() => {
+      expect(f.jobs.status(f.owner, ids[0]).state).toBe('ready');
+      expect(f.jobs.status(other, ids[1]).state).toBe('ready');
+    });
     expect(() => f.jobs.start(f.owner, { path: 'rev:c' })).toThrow('busy');
     await vi.advanceTimersByTimeAsync(120_000);
     expect(() => f.jobs.status(f.owner, ids[0])).toThrow('expired');

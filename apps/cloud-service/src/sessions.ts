@@ -20,6 +20,7 @@ export class CloudSessions {
   private readonly entries = new Map<string, CloudSession>();
   private closed = false;
   private operations = 0;
+  private readonly operationsByPrincipal = new Map<string, number>();
   private readonly pending = new Set<Promise<void>>();
   readonly downloads;
   readonly now: () => number;
@@ -55,11 +56,22 @@ export class CloudSessions {
   cancel(session: CloudSession): void { session.generation++; session.transaction = undefined; for (const controller of session.operations) controller.abort(); }
   operation(session: CloudSession, timeout = 30_000, external?: AbortSignal): { signal: AbortSignal; done: () => void } {
     if (!session.active) throw new CloudError(401, 'signed-out', 'Sign in again.');
-    if (this.operations >= (this.config.maxOperations ?? 32)) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
-    const controller = new AbortController(); session.operations.add(controller); this.operations++; let finished = false;
+    const capacity = this.config.maxOperations ?? 32;
+    const perPrincipalCapacity = Math.max(1, Math.floor(capacity / 2));
+    // Before the callback resolves an account, group login work by provider so fresh cookies cannot bypass the reservation.
+    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : `unsigned:${session.vendor}`;
+    const owned = this.operationsByPrincipal.get(principal) ?? 0;
+    if (this.operations >= capacity || owned >= perPrincipalCapacity) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
+    const controller = new AbortController(); session.operations.add(controller); this.operations++;
+    this.operationsByPrincipal.set(principal, owned + 1); let finished = false;
     let settled: (() => void) | undefined; const pending = new Promise<void>(resolve => { settled = resolve; }); this.pending.add(pending);
     const signals = [controller.signal, AbortSignal.timeout(timeout)]; if (external) signals.push(external);
-    return { signal: AbortSignal.any(signals), done: () => { if (!finished) { finished = true; session.operations.delete(controller); this.operations--; this.pending.delete(pending); settled?.(); } } };
+    return { signal: AbortSignal.any(signals), done: () => { if (!finished) {
+      finished = true; session.operations.delete(controller); this.operations--;
+      const remaining = (this.operationsByPrincipal.get(principal) ?? 1) - 1;
+      if (remaining === 0) this.operationsByPrincipal.delete(principal); else this.operationsByPrincipal.set(principal, remaining);
+      this.pending.delete(pending); settled?.();
+    } } };
   }
   async authorize(session: CloudSession): Promise<{ url: string; state: string }> {
     const app = this.config.apps[session.vendor]; if (!app) throw new CloudError(503, 'unconfigured', 'This cloud source is not configured.');

@@ -96,6 +96,18 @@ describe('Autodesk session gateway', () => {
     expect(await response.text()).toBe('ISO-10303-21;');
     expect(h.calls.find((call) => call.url.includes('amazonaws.com'))?.auth).toBeNull();
   });
+  it('reserves storage stream capacity across sessions belonging to the same Autodesk account', async () => {
+    const h = harness({ maxConcurrentStorageStreams: 2, identities: ['account-a', 'account-a', 'account-b'] });
+    const a = await login(h.handler); const samePrincipal = await login(h.handler); const otherPrincipal = await login(h.handler);
+    const storage = `storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`;
+    const first = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: a.cookie } }));
+    expect(first.status).toBe(200);
+    const blocked = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: samePrincipal.cookie } }));
+    expect(blocked.status).toBe(429); expect(await blocked.json()).toMatchObject({ code: 'storage-busy' });
+    const reserved = await h.handler(new Request(`${origin}/api/autodesk/${storage}`, { headers: { cookie: otherPrincipal.cookie } }));
+    expect(reserved.status).toBe(200);
+    await Promise.all([first.text(), reserved.text()]);
+  });
   it('does not advertise or run missing native conversion adapters', async () => {
     const h = harness(); const signed = await login(h.handler);
     const response = await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }));

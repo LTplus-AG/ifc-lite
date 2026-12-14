@@ -29,6 +29,27 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
   const maxBytes = config.maxArtifactBytes ?? 512 * 1024 * 1024;
   const installed = config.adapters ?? [];
   const jobs = new ImportJobs(config.maxConcurrentImports ?? 2, maxBytes);
+  const storageCapacity = config.maxConcurrentStorageStreams ?? 8;
+  const storagePerPrincipal = Math.max(1, Math.floor(storageCapacity / 2));
+  const storageByPrincipal = new Map<string, number>();
+  let activeStorage = 0;
+  const acquireStorage = (owner: Session): (() => void) => {
+    const principal = owner.identity?.id;
+    if (!principal) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
+    const owned = storageByPrincipal.get(principal) ?? 0;
+    if (activeStorage >= storageCapacity || owned >= storagePerPrincipal) {
+      throw new ServiceError(429, 'storage-busy', 'Autodesk downloads are busy. Try again shortly.');
+    }
+    activeStorage++; storageByPrincipal.set(principal, owned + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true; activeStorage--;
+      const remaining = (storageByPrincipal.get(principal) ?? 1) - 1;
+      if (remaining === 0) storageByPrincipal.delete(principal);
+      else storageByPrincipal.set(principal, remaining);
+    };
+  };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     let session: Session | undefined;
@@ -97,15 +118,26 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         const storage = string(url.searchParams.get('id'));
         const match = /^urn:adsk\.objects:os\.object:([^/]+)\/(.+)$/.exec(storage);
         if (!match) throw new ServiceError(400, 'invalid-storage', 'Invalid Autodesk storage reference.');
+        const releaseSlot = acquireStorage(session);
         const controller = new AbortController(); session.operations.add(controller);
-        const signal = AbortSignal.any([request.signal, controller.signal, AbortSignal.timeout(15 * 60_000)]);
+        const abort = () => controller.abort();
+        const timer = setTimeout(abort, 15 * 60_000); timer.unref();
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true; clearTimeout(timer); request.signal.removeEventListener('abort', abort);
+          session.operations.delete(controller); releaseSlot();
+        };
+        controller.signal.addEventListener('abort', release, { once: true });
+        request.signal.addEventListener('abort', abort, { once: true });
+        const signal = AbortSignal.any([request.signal, controller.signal]);
         try {
           const signed = await apsResponse(fetcher, `/oss/v2/buckets/${encodeURIComponent(match[1])}/objects/${encodeURIComponent(match[2])}/signeds3download`, token, region(url.searchParams.get('region')), signal);
           const value = object(await signed.json());
           const response = boundedResponse(await downloadSigned(fetcher, value.url, signal), maxBytes, controller);
           // Keep session ownership until the stream is actually consumed/cancelled.
-          return ownedStream(response, session, controller);
-        } catch (error) { session.operations.delete(controller); throw error; }
+          return ownedStream(response, session, controller, release);
+        } catch (error) { controller.abort(); release(); throw error; }
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/import') {
         if (Number(request.headers.get('content-length')) > 64_000) throw new ServiceError(413, 'request-limit', 'Import request is too large.');

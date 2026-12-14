@@ -33,7 +33,9 @@ Disconnect removes the gateway's access; revoking app consent is performed in
 the vendor account settings.
 
 API JSON is bounded to 8 MiB; request JSON to 64 KiB. File transfers are capped
-at 512 MiB and two concurrent downloads, with 15-minute cancellation deadlines.
+at 512 MiB and two concurrent downloads, with one active download per provider
+account and 15-minute cancellation deadlines. Shared outbound operations also
+reserve half their capacity for other provider accounts.
 Preparation returns a session-owned job immediately. Short status polls keep
 slow upstream downloads below the edge proxy response deadline. Files spool to
 private ephemeral directories before streaming and can be claimed once. Ready

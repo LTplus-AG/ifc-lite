@@ -26,6 +26,7 @@ export function validateConfig(config: CloudConfig): void {
     if (app.tenant !== undefined && !validTenant(app.tenant)) throw new Error('Invalid Microsoft tenant.');
   }
   for (const limit of [config.maxSessions, config.maxOperations]) if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('Cloud limits must be positive integers.');
+  if (config.maxOperations !== undefined && config.maxOperations < 2) throw new Error('Cloud operation capacity must reserve space for more than one account.');
 }
 export function validTenant(tenant: string): boolean {
   if (['common', 'organizations', 'consumers'].includes(tenant)) return true;

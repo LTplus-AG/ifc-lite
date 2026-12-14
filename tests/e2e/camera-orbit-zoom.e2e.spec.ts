@@ -27,9 +27,9 @@ interface ModelSpec {
 const TELEMETRY_ONLY = process.env.CAMERA_E2E_TELEMETRY_ONLY === '1';
 const OUT_DIR = process.env.CAMERA_E2E_OUT_DIR ?? '';
 const EXTRA_MODEL_PATH = process.env.CAMERA_E2E_EXTRA_MODEL ?? '';
-/** CDP CPU slowdown factor (e.g. 4-6) for every test in this file, to reproduce a loaded CI runner locally (#13673). */
-const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE ?? '1');
-if (!(CPU_THROTTLE >= 1)) throw new Error(`CAMERA_E2E_CPU_THROTTLE must be a number >= 1, got ${process.env.CAMERA_E2E_CPU_THROTTLE}`);
+/** CDP slowdown (e.g. 4-6) of the page's main thread, not its workers, for every test in this file (#13673). */
+const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE || '1');
+if (!Number.isFinite(CPU_THROTTLE) || CPU_THROTTLE < 1) throw new Error(`CAMERA_E2E_CPU_THROTTLE must be a number >= 1, got ${process.env.CAMERA_E2E_CPU_THROTTLE}`);
 
 /** Small 2 m × 2 m × 1.5 m hollow-room cabin with interior column (IFC4, metres, Z-up). */
 function smallCabinIfc(): { name: string; content: string } {

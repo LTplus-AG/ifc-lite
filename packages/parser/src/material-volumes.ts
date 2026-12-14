@@ -5,11 +5,10 @@
 import { edgeSurvives, QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
-import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
-import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
+import { hasCurrentType, quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { liveProjectIds, MAX_PROJECTS, readCurrentProjectUnits } from './current-project-units.js';
-import type { MetadataReadView } from './effective-metadata-record.js';
+import { SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import {
     constituentMemberKey, createConstituentWidthCollector,
     selectSingleConstituentWidth, type ConstituentWidthEntry,
@@ -65,7 +64,6 @@ interface VolumeCache {
     ownership?: RelatedLookup;
     projects?: Map<string, number[]>;
     definitions: Map<number, MaterialDefinition>;
-    typeQuantities: SourceTypeQuantityCache;
     read?: MaterialRecordReader;
 }
 
@@ -78,7 +76,7 @@ function volumeCache(store: IfcDataStore, view?: MaterialReadView | null): Volum
     const key = view ?? store;
     const cached = views.get(key);
     if (cached && cached.revision === revision && cached.source === store.source) return cached;
-    const fresh: VolumeCache = { source: store.source, revision, units: new Map(), definitions: new Map(), typeQuantities: new Map() };
+    const fresh: VolumeCache = { source: store.source, revision, units: new Map(), definitions: new Map() };
     // A mutable view without a revision cannot reliably invalidate its entries.
     if (!view || revision !== undefined) views.set(key, fresh);
     return fresh;
@@ -233,13 +231,14 @@ export function extractMaterialVolumes(
     for (const def of definitions) {
         for (const key of def.uniqueConstituentKeys) eligibleWidthKeys.add(key);
     }
+    const effectiveView = metadata ?? SOURCE_ONLY_VIEW;
     const collector = hasSource && definitions.some(def => def.needsWidths)
         ? widthCollector(lengthUnits, eligibleWidthKeys) : undefined;
-    const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
+    const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, effectiveView, collector?.visit) : null;
     const hasLayers = definitions.some(def => def.members.some(member => member.kind === 'layer'));
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
     let refused = volumeRefused || (hasLayers && lengthRefused) || (occurrence?.refused ?? false)
-        || (hasSource && metadata !== undefined && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
+        || (hasSource && quantitySetInventoryDiffers(store, [entityId, baseId], effectiveView, occurrence?.ids ?? []));
     const refuse = () => { refused = true; };
     let volume = occurrence ? volumeFrom(occurrence.sets, volumeUnits, refuse) : null;
     // Width precedence is per constituent name: a name with any declared
@@ -255,13 +254,13 @@ export function extractMaterialVolumes(
         // Admit complex members on flat type reads (the public flat API refuses them, #7353),
         // and visit complex groups only when constituent widths are needed.
         // An edited occurrence can carry its own type relationship; fall back to its saved base.
-        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, inherited?.visit, cache.typeQuantities, true);
+        let type = readCurrentTypeQuantitiesVisiting(store, metadata ? entityId : baseId, effectiveView, inherited?.visit);
         // Only an alias with no type of its own; a current type with no quantities is an answer.
-        if (metadata && baseId !== entityId && !type.quantities && !type.refused && !hasCurrentType(store, entityId, metadata)) {
-            type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities, true);
+        if (metadata && baseId !== entityId && !type.value && type.status === 'available' && !hasCurrentType(store, entityId, metadata)) {
+            type = readCurrentTypeQuantitiesVisiting(store, baseId, metadata, inherited?.visit);
         }
-        refused ||= type.refused;
-        volume ??= volumeFrom(type.quantities?.quantities ?? [], volumeUnits, refuse);
+        refused ||= type.status !== 'available';
+        volume ??= volumeFrom(type.value?.quantities ?? [], volumeUnits, refuse);
         if (collector && inherited) for (const [key, entry] of inherited.widths) {
             if (hasDeclaredWidth(collector.widths.get(key))) continue;
             collector.widths.set(key, entry);

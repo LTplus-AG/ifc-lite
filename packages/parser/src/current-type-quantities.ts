@@ -19,8 +19,7 @@ import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 
-
-export const MAX_TYPE_DEFINITIONS = 256;
+const MAX_TYPE_DEFINITIONS = 256;
 const MAX_UNIT_READS = 512;
 const TOP_LEVEL_MEMBER_REFUSAL = 'Native type quantity references are unreadable';
 const COMPLEX_CHILD_REFUSAL = 'Native complex quantity children are unreadable';
@@ -76,11 +75,19 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
     return readCurrentSafely(store, entityId, view);
 }
 
+const warnedReads = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source'] }>>();
 function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = false) {
     try {
         return refusalOf(() => readCurrent(store, entityId, view, onComplex, admitComplex));
     } catch (error) {
-        console.warn('[type quantities] Native current quantity read failed', error);
+        let byView = warnedReads.get(store);
+        if (!byView) { byView = new WeakMap(); warnedReads.set(store, byView); }
+        const revision = view.getMutationRevision();
+        const prev = byView.get(view);
+        if (!prev || prev.revision !== revision || prev.source !== store.source) {
+            byView.set(view, { revision, source: store.source });
+            console.warn('[type quantities] Native current quantity read failed', error);
+        }
         return unavailable('Native current type quantities are unreadable');
     }
 }

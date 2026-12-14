@@ -12,8 +12,8 @@ export interface QuantityMemberRecord {
 
 /**
  * Validate a top-level member of a type `IfcElementQuantity.Quantities` list
- * with the rules shared by view and strict source reads. Returns a refusal
- * reason when invalid, or `null` when valid.
+ * for current type quantity reads. Returns a refusal reason when invalid, or
+ * `null` when valid.
  */
 export function typeQuantityMemberRefusal(
     quantity: QuantityMemberRecord | null | undefined,

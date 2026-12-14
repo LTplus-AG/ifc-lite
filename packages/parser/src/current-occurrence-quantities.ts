@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { hasDanglingDefinedTarget, relatedQuantitySetIds, resolveSourceTypeRelationships } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, SOURCE_CHILD_BUDGET_FAILURE, sourceChildIds, sourceQuantityRead,
@@ -14,7 +14,7 @@ import {
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
-import { nativeChildRefs, quantitySetInventoryDiffers } from './current-type-quantities.js';
+import { nativeChildRefs } from './current-type-quantities.js';
 import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, type QuantityJournalView } from './quantity-journal-match.js';
 
 interface ComplexSetValidity { valid: boolean; childRefs: number }
@@ -60,16 +60,16 @@ export function readEntityQuantities(
  * Complex groups reach `onComplex` only from sets the journal keeps, and only
  * when their read succeeds; a refused group read keeps the flat result. */
 export function readCurrentEntityQuantities(
-    store: IfcDataStore, entityId: number, baseId: number, view?: QuantityJournalView, onComplex?: ComplexVisitor,
+    store: IfcDataStore, entityId: number, baseId: number, view: QuantityJournalView = SOURCE_ONLY_VIEW, onComplex?: ComplexVisitor,
 ): { sets: CollectedQuantitySet[]; refused: boolean; ids: readonly number[] } {
     // Table rows lose explicit units. Recover the source definitions from the graph
     // when a transported store omitted its on-demand index.
     const ids = relatedQuantitySetIds(store, baseId);
-    const deleted = view && deletedQuantitySets(view, entityId);
+    const deleted = deletedQuantitySets(view, entityId);
     // An empty base exposes journal-created sets. Only explicitly unit-bearing
     // replacements need the deleted source records, never their complex groups.
     const unitSources = new Set<string>();
-    if (deleted?.size && view?.getQuantitiesForEntity) {
+    if (deleted.size && view.getQuantitiesForEntity) {
         for (const set of view.getQuantitiesForEntity(entityId, () => [])) {
             if (deleted.has(set.name) && set.quantities.some(q => q.unit !== undefined)) unitSources.add(set.name);
         }
@@ -79,11 +79,6 @@ export function readCurrentEntityQuantities(
     // and directDefinedSetIds, and dropped from set-valued targets on view reads.
     let refused = hasDanglingDefinedTarget(store, baseId, view)
         || (entityId !== baseId && hasDanglingDefinedTarget(store, entityId, view));
-    if (!view && !refused && store.source?.length) {
-        const relationships = resolveSourceTypeRelationships(store);
-        refused = relationships === null
-            || quantitySetInventoryDiffers(store, entityId === baseId ? [baseId] : [entityId, baseId], SOURCE_ONLY_VIEW, ids, relationships);
-    }
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor, checkComplex = false) => {
@@ -315,7 +310,14 @@ export function readOccurrenceQuantities(
             const complexReader: GroupReader | undefined = !removed && onComplex
                 ? ((_source, publish) => publish(onComplex))
                 : undefined;
-            const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
+            const flatReader: QuantityEntityReader | undefined = view && reader && !complexReader && complexRefused
+                ? memberId => (!view.isDeleted(memberId) && !viewNewEntity(view, memberId)
+                    && entityTypeMutation(view, memberId) === undefined
+                    && getEntityRefFromStore(store, memberId)?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY'
+                    ? { expressId: memberId, type: 'IFCPHYSICALCOMPLEXQUANTITY', attributes: [] }
+                    : reader.readEntity(memberId))
+                : reader?.readEntity;
+            const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, flatReader, reader?.resolveUnit,
                 complexReader, removed ? undefined : context);
             if (set) result.push(set);
         } catch (error) {

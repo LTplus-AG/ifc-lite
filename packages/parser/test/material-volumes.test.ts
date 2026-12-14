@@ -1438,24 +1438,31 @@ ${quantities('#22,#23')}`);
         const store = await parse(`${body}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,$);
 ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);" : ''}`);
-        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
-        expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm')).complete).toBe(false);
+        const emptyView = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(emptyView).toMatchObject({ elementVolume: owner === 'type' ? null : 8, complete: false });
+        expect(extractMaterialVolumes(store, 10)).toEqual(emptyView);
     });
 
     it.each(['#999', '#33,#999', '#60,#999'])('#13363 ignores missing members in a discarded related set (%s)', async refs => {
         const store = await parse(`${model}
 #36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(${refs}));
 #37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
-        const result = extractMaterialVolumes(store, 10);
-        expect(result).toMatchObject({ elementVolume: 8, complete: true });
-        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        const emptyView = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(emptyView).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(store, 10)).toEqual(emptyView);
+        expect(readTypeQuantitiesForElement(store, 10)).toMatchObject({
+            refused: false,
+            quantities: { typeId: 31, quantities: [{ name: 'Qto_WallBaseQuantities' }] },
+        });
     });
 
     it.each(['$', '(#33,#999)', '(#60,#999)'])('#13363 reports incomplete related sets that survive the merge (%s)', async refs => {
         const store = await parse(`${model}
 #36=IFCELEMENTQUANTITY('other',$,'Other',$,$,${refs});
 #37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
-        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
+        const emptyView = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(emptyView).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(store, 10)).toEqual(emptyView);
     });
 
     // #13363 review round 4 finding 5 & code review 2: any declared occurrence Width (unresolved unit, missing, or negative) keeps its refusal instead of taking type widths.
@@ -1572,6 +1579,11 @@ ${quantities('#70')}`);
             const store = await parse(body.replace('NetVolume', 'GrossVolume').replace('#33,#60', '#33,#999,#60'));
             const view = owner === 'native occurrence' ? new MutablePropertyView(null, 'm') : undefined;
             const result = extractMaterialVolumes(store, 10, view);
+            if (owner === 'source type') {
+                expect(result).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+                expect(result).toEqual(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm')));
+                return;
+            }
             expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
             expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
             if (view) {
@@ -3388,14 +3400,12 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 ${filler}`);
-            expect(extractMaterialVolumes(tightStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+            const tightEmptyView = extractMaterialVolumes(tightStore, 10, new MutablePropertyView(null, 'm'));
+            expect(tightEmptyView).toMatchObject({
                 elementVolume: 8,
                 complete: false,
             });
-            expect(extractMaterialVolumes(tightStore, 10)).toMatchObject({
-                elementVolume: 8,
-                complete: true,
-            });
+            expect(extractMaterialVolumes(tightStore, 10)).toEqual(tightEmptyView);
         }
 
         const overBudgetRefs = Array(4_097).fill('#62').join(',');
@@ -3676,14 +3686,22 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 ${set2MemberLines}
 ${set2ChildLines}`);
-        expect(extractMaterialVolumes(totalMembersStore, 10)).toMatchObject({ elementVolume: 8, complete: true });
         const totalView = new MutablePropertyView(null, 'm');
         const totalLookup = vi.spyOn(totalView, 'getPositionalMutationsForEntity');
+        let totalViewResult: ReturnType<typeof extractMaterialVolumes>;
         try {
-            expect(extractMaterialVolumes(totalMembersStore, 10, totalView)).toMatchObject({ elementVolume: 8, complete: false });
+            totalViewResult = extractMaterialVolumes(totalMembersStore, 10, totalView);
+            expect(totalViewResult).toMatchObject({ elementVolume: 8, complete: false });
             expect(totalLookup.mock.calls.filter(([id]) => id >= 7001 && id <= 7005)).toHaveLength(0);
         } finally {
             totalLookup.mockRestore();
+        }
+        const totalSourceDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(totalMembersStore, 10)).toEqual(totalViewResult);
+            expect(totalSourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 7001 && ref.expressId <= 7005)).toHaveLength(0);
+        } finally {
+            totalSourceDecode.mockRestore();
         }
     });
 
@@ -4957,7 +4975,7 @@ ${quantities('#22')}
 ${quantities('#22')}`);
         const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
         expect(result).toMatchObject({ elementVolume: 4, complete: false });
-        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 4, complete: true });
+        expect(extractMaterialVolumes(store, 10)).toEqual(result);
     });
 
     // #13363 review 4905226720: source IfcRelDefinesByType pointing to a missing or non-type target must refuse type coverage.
@@ -5482,6 +5500,187 @@ ${member}
                 expect(extractTypeEntityOwnQuantities(store, 70)).toEqual(expectedQsets);
             }
         }
+    });
+
+    it('refuses strict source type reads on dangling or undecodable top-level quantity members to match empty view (#13363)', async () => {
+        const expectedQsets = [{
+            name: 'Qto_WallBaseQuantities',
+            globalId: 'qt',
+            quantities: [{ name: 'NetVolume', type: QuantityType.Volume, value: 2 }],
+        }];
+
+        const danglingStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,#999));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        const danglingEmptyView = extractMaterialVolumes(danglingStore, 10, new MutablePropertyView(null, 'm'));
+        expect(danglingEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(danglingStore, 10)).toEqual(danglingEmptyView);
+        expect(extractTypeQuantitiesOnDemand(danglingStore, 10)).toEqual({
+            typeName: 'Type',
+            typeId: 70,
+            quantities: expectedQsets,
+        });
+        expect(extractTypeEntityOwnQuantities(danglingStore, 70)).toEqual(expectedQsets);
+
+        const corruptStore = corruptEntity(await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,#73));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#73=IFCQUANTITYLENGTH('Length',$,$,1.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`), 73);
+        const corruptEmptyView = extractMaterialVolumes(corruptStore, 10, new MutablePropertyView(null, 'm'));
+        expect(corruptEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(corruptStore, 10)).toEqual(corruptEmptyView);
+        expect(extractTypeQuantitiesOnDemand(corruptStore, 10)).toEqual({
+            typeName: 'Type',
+            typeId: 70,
+            quantities: expectedQsets,
+        });
+        expect(extractTypeEntityOwnQuantities(corruptStore, 70)).toEqual(expectedQsets);
+    });
+
+    it('refuses strict source type reads on empty or null Quantities lists to match empty view (#13363)', async () => {
+        const expectedQsets = [{
+            name: 'Qto_WallBaseQuantities',
+            globalId: 'qt',
+            quantities: [{ name: 'NetVolume', type: QuantityType.Volume, value: 2 }],
+        }];
+
+        for (const emptySlot of ['()', '$']) {
+            const store = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71,#75),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#75=IFCELEMENTQUANTITY('qe',$,'Qto_Empty',$,$,${emptySlot});
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+            const emptyView = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+            expect(emptyView, emptySlot).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+            expect(extractMaterialVolumes(store, 10), emptySlot).toEqual(emptyView);
+            expect(extractTypeQuantitiesOnDemand(store, 10)).toEqual({
+                typeName: 'Type',
+                typeId: 70,
+                quantities: expectedQsets,
+            });
+            expect(extractTypeEntityOwnQuantities(store, 70)).toEqual(expectedQsets);
+        }
+    });
+
+    it('enforces MAX_QUANTITY_REFERENCES and MAX_UNIT_READS on strict source type reads to match empty view (#13363)', async () => {
+        const excessRefs = Array(4096).fill('#73').join(',');
+        const refsStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,${excessRefs}));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#73=IFCQUANTITYCOUNT('C',$,$,1.,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        const refsEmptyView = extractMaterialVolumes(refsStore, 10, new MutablePropertyView(null, 'm'));
+        expect(refsEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(refsStore, 10)).toEqual(refsEmptyView);
+        expect(extractTypeQuantitiesOnDemand(refsStore, 10)?.quantities[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+
+        const unitCount = 513;
+        const unitDefs = Array.from({ length: unitCount }, (_, i) => `#${1000 + i}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`).join('\n');
+        const qtyDefs = Array.from({ length: unitCount }, (_, i) => `#${2000 + i}=IFCQUANTITYLENGTH('L${i}',$,#${1000 + i},1.,$);`).join('\n');
+        const qtyRefs = Array.from({ length: unitCount }, (_, i) => `#${2000 + i}`).join(',');
+        const unitsStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,${qtyRefs}));
+#72=IFCQUANTITYVOLUME('NetVolume',$,#4,2.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);
+${unitDefs}
+${qtyDefs}`);
+        const unitsEmptyView = extractMaterialVolumes(unitsStore, 10, new MutablePropertyView(null, 'm'));
+        expect(unitsEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(unitsStore, 10)).toEqual(unitsEmptyView);
+        expect(extractTypeQuantitiesOnDemand(unitsStore, 10)?.quantities[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+    });
+
+    it('refuses strict source type reads on non-array HasPropertySets or unextractable type entity to match empty view (#13363)', async () => {
+        const badSlotStore = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,'bad',$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#70),#71);`);
+        const badSlotEmptyView = extractMaterialVolumes(badSlotStore, 10, new MutablePropertyView(null, 'm'));
+        expect(badSlotEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(badSlotStore, 10)).toEqual(badSlotEmptyView);
+        expect(extractTypeQuantitiesOnDemand(badSlotStore, 10)?.quantities[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+
+        const corruptTypeStore = corruptEntity(await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#70),#71);`), 70);
+        const corruptTypeEmptyView = extractMaterialVolumes(corruptTypeStore, 10, new MutablePropertyView(null, 'm'));
+        expect(corruptTypeEmptyView).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
+        expect(extractMaterialVolumes(corruptTypeStore, 10)).toEqual(corruptTypeEmptyView);
+        expect(extractTypeQuantitiesOnDemand(corruptTypeStore, 10)?.quantities[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+    });
+
+    it('matches empty view on strict source occurrence limits and isolates SOURCE_ONLY_VIEW caches across stores (#13363)', async () => {
+        const setCount = 257;
+        const extraSets = Array.from({ length: setCount - 1 }, (_, i) =>
+            `#${300 + i}=IFCELEMENTQUANTITY('qs${i}',$,'Qto_Extra_${i}',$,$,(#73));`,
+        ).join('\n');
+        const extraSetRefs = Array.from({ length: setCount - 1 }, (_, i) => `#${300 + i}`).join(',');
+        const manySetsStore = await parse(`${layers}
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#73=IFCQUANTITYCOUNT('C',$,$,1.,$);
+${extraSets}
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#10),(#71,${extraSetRefs}));`, '#3,#4', 'IFC4X3');
+        const manySetsEmptyView = extractMaterialVolumes(manySetsStore, 10, new MutablePropertyView(null, 'm'));
+        expect(manySetsEmptyView).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(manySetsStore, 10)).toEqual(manySetsEmptyView);
+        expect(extractQuantitiesOnDemand(manySetsStore, 10)[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+
+        const excessRefs = Array(4096).fill('#73').join(',');
+        const occRefsStore = await parse(`${layers}
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72,${excessRefs}));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#73=IFCQUANTITYCOUNT('C',$,$,1.,$);
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#10),#71);`);
+        const occRefsEmptyView = extractMaterialVolumes(occRefsStore, 10, new MutablePropertyView(null, 'm'));
+        expect(occRefsEmptyView).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(occRefsStore, 10)).toEqual(occRefsEmptyView);
+        expect(extractQuantitiesOnDemand(occRefsStore, 10)[0]?.quantities[0]).toMatchObject({
+            name: 'NetVolume',
+            value: 2,
+        });
+
+        const storeA = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'TypeA',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,2.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        const storeB = await parse(`${layers}
+#70=IFCWALLTYPE('t',$,'TypeB',$,$,(#71),$,$,$,.STANDARD.);
+#71=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,$,9.0,$);
+#74=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#70);`);
+        expect(extractMaterialVolumes(storeA, 10)).toMatchObject({ elementVolume: 2, complete: true });
+        expect(extractMaterialVolumes(storeB, 10)).toMatchObject({ elementVolume: 9, complete: true });
+        expect(extractMaterialVolumes(storeA, 10)).toMatchObject({ elementVolume: 2, complete: true });
+        expect(extractMaterialVolumes(storeB, 10)).toMatchObject({ elementVolume: 9, complete: true });
     });
 });
 

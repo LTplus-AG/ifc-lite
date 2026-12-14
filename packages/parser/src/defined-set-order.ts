@@ -6,15 +6,10 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './attribute-helpers.js';
-import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
-import {
-  CurrentQuantityRefusal,
-  resolveCurrentTypeRelationships,
-  type CurrentTypeRelationships,
-} from './current-type-relationships.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   revision: number;
@@ -252,61 +247,4 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
 export function relatedQuantitySetIds(store: IfcDataStore, id: number): readonly number[] {
   return (store.onDemandQuantityMap ? store.onDemandQuantityMap.get(id)
     : directDefinedSetIds(store, id, 'IFCELEMENTQUANTITY')) ?? [];
-}
-
-const sourceRelationshipCaches = new WeakMap<IfcDataStore, {
-  source: IfcDataStore['source'];
-  relationships: CurrentTypeRelationships | null;
-}>();
-
-export function resolveSourceTypeRelationships(store: IfcDataStore): CurrentTypeRelationships | null {
-  const cached = sourceRelationshipCaches.get(store);
-  if (cached && cached.source === store.source) return cached.relationships;
-  try {
-    const relationships = resolveCurrentTypeRelationships(store, SOURCE_ONLY_VIEW);
-    sourceRelationshipCaches.set(store, { source: store.source, relationships });
-    return relationships;
-  } catch (error) {
-    if (error instanceof CurrentQuantityRefusal) {
-      sourceRelationshipCaches.set(store, { source: store.source, relationships: null });
-      return null;
-    }
-    throw error;
-  }
-}
-
-export function sourceTypeIdForElement(store: IfcDataStore, entityId: number): { typeId: number | undefined; refused: boolean } {
-  if (!store.source?.length) {
-    return { typeId: store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0], refused: false };
-  }
-  const relationships = resolveSourceTypeRelationships(store);
-  if (!relationships) return { typeId: undefined, refused: true };
-  try {
-    return { typeId: relationships.typesOf(entityId)[0], refused: false };
-  } catch (error) {
-    if (error instanceof CurrentQuantityRefusal) return { typeId: undefined, refused: true };
-    throw error;
-  }
-}
-
-export function sourceRelatedQuantitySetIds(
-  store: IfcDataStore,
-  ownerId: number,
-  onMissingMember?: () => void,
-): readonly number[] {
-  if (!store.source?.length) return relatedQuantitySetIds(store, ownerId);
-  const relationships = resolveSourceTypeRelationships(store);
-  if (!relationships) {
-    onMissingMember?.();
-    return [];
-  }
-  try {
-    return relationships.definitionsOf(ownerId);
-  } catch (error) {
-    if (error instanceof CurrentQuantityRefusal) {
-      onMissingMember?.();
-      return [];
-    }
-    throw error;
-  }
 }

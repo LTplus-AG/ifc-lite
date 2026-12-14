@@ -3,12 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { hasDanglingDefinedTarget, relatedQuantitySetIds, sourceRelatedQuantitySetIds, sourceTypeIdForElement } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { MAX_TYPE_DEFINITIONS, readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
-import { CurrentQuantityRefusal } from './current-type-relationships.js';
-import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
+import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
@@ -71,86 +69,25 @@ export function extractTypeQuantitiesOnDemand(
     return readTypeQuantitiesForElement(store, entityId, view).quantities;
 }
 
-export type SourceTypeQuantityCache = Map<number, {
-    flat?: { quantities: TypeQuantityInfo | null; refused: boolean };
-    visited?: { quantities: TypeQuantityInfo | null; groups: Parameters<ComplexVisitor>[]; refused: boolean };
-}>;
-
-const warnedSourceTypeStores = new WeakMap<IfcDataStore, IfcDataStore['source']>();
-
-function warnSourceTypeReadOnce(store: IfcDataStore, error: unknown): void {
-    if (warnedSourceTypeStores.has(store) && warnedSourceTypeStores.get(store) === store.source) return;
-    warnedSourceTypeStores.set(store, store.source);
-    console.warn('[type quantities] Source type quantity read failed', error);
-}
-
 /** Also visit type-owned complex quantities, including sets with no flat measurements.
  * `refused` reports a current read that could not establish the type's quantities. */
 export function readTypeQuantitiesForElement(
     store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
-    cache?: SourceTypeQuantityCache, admitComplex = false,
 ): { quantities: TypeQuantityInfo | null; refused: boolean } {
     if (view && store.source?.length) {
-        const result = onComplex || admitComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
+        const result = onComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
-    const readSource = (): { quantities: TypeQuantityInfo | null; refused: boolean } => {
-        let typeId: number | undefined;
-        if (admitComplex) {
-            const lookup = sourceTypeIdForElement(store, entityId);
-            if (lookup.refused) return { quantities: null, refused: true };
-            typeId = lookup.typeId;
-        } else {
-            typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
-        }
-        if (typeId === undefined) return { quantities: null, refused: false };
-        let entry = cache?.get(typeId);
-        if (!entry) { entry = {}; cache?.set(typeId, entry); }
-        // A refusal leaves no quantities; a missing child retries without the refusal callback.
-        const recover = (error: unknown): TypeQuantityInfo | null => {
-            if (error instanceof CurrentQuantityRefusal) return null;
-            if (!(error instanceof MissingQuantityChild)) throw error;
-            try {
-                return sourceTypeQuantities(store, typeId, undefined, undefined, admitComplex);
-            } catch (inner) {
-                if (inner instanceof CurrentQuantityRefusal) return null;
-                throw inner;
-            }
-        };
-        if (!onComplex) {
-            if (!entry.flat) {
-                try {
-                    let refused = false;
-                    const quantities = sourceTypeQuantities(store, typeId, undefined, () => { refused = true; }, admitComplex);
-                    entry.flat = { quantities, refused };
-                } catch (error) {
-                    entry.flat = { quantities: recover(error), refused: true };
-                }
-            }
-            return entry.flat;
-        }
-        if (!entry.visited) {
-            const groups: Parameters<ComplexVisitor>[] = [];
-            try {
-                let refused = false;
-                const quantities = sourceTypeQuantities(store, typeId, (...args) => groups.push(args),
-                    () => { refused = true; }, admitComplex);
-                entry.visited = { quantities, groups, refused };
-            } catch (error) {
-                entry.visited = { quantities: recover(error), groups: [], refused: true };
-            }
-        }
-        // A type can span projects. Replay raw children so each occurrence applies its own units.
-        for (const group of entry.visited.groups) onComplex(...group);
-        return { quantities: entry.visited.quantities, refused: entry.visited.refused };
-    };
-    if (!admitComplex) return readSource();
+    const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+    if (typeId === undefined) return { quantities: null, refused: false };
+    let refused = false;
     try {
-        return readSource();
+        const quantities = sourceTypeQuantities(store, typeId, onComplex, () => { refused = true; });
+        return { quantities, refused };
     } catch (error) {
-        warnSourceTypeReadOnce(store, error);
-        return { quantities: null, refused: true };
+        if (!(error instanceof MissingQuantityChild)) throw error;
+        return { quantities: sourceTypeQuantities(store, typeId), refused: true };
     }
 }
 
@@ -166,7 +103,6 @@ export function extractTypeEntityOwnQuantities(
 
 function sourceTypeQuantities(
     store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
-    strictRelationships = false,
 ): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
     if (!store.source?.length) return null;
@@ -180,15 +116,7 @@ function sourceTypeQuantities(
     const seenQsetKeys = new Set<string>();
     const { ownedGroups, visitOwn } = ownedGroupReader(onComplex, Boolean(onMissingMember));
     const ownSetIds = new Set<number>();
-    let ownRawLength = 0;
-    let ownValidCount = 0;
     const context = sourceQuantityRead(onMissingMember);
-    if (strictRelationships) {
-        context.validateMember = member => {
-            const refusal = typeQuantityMemberRefusal(member, true);
-            if (refusal) throw new CurrentQuantityRefusal(refusal);
-        };
-    }
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.
@@ -197,11 +125,9 @@ function sourceTypeQuantities(
     } else {
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
-            ownRawLength = hasPropertySets.length;
             for (const id of hasPropertySets) {
                 if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
                     ownSetIds.add(id);
-                    ownValidCount++;
                 } else {
                     onMissingMember?.();
                 }
@@ -211,31 +137,7 @@ function sourceTypeQuantities(
         }
     }
 
-    let relationRefused = false;
-    const typeQsetIds = strictRelationships
-        ? sourceRelatedQuantitySetIds(store, typeId, () => { relationRefused = true; onMissingMember?.(); })
-        : relatedQuantitySetIds(store, typeId);
-    if (strictRelationships) {
-        if (relationRefused) return null;
-        if (ownRawLength > MAX_TYPE_DEFINITIONS || ownValidCount + typeQsetIds.length > MAX_TYPE_DEFINITIONS) {
-            onMissingMember?.();
-            return null;
-        }
-        const hasUnsupported = (ids: Iterable<number>) => {
-            for (const id of ids) {
-                const ref = getEntityRefFromStore(store, id);
-                if (ref && ref.type.toUpperCase() !== 'IFCELEMENTQUANTITY'
-                    && !getInheritanceChain(ref.type).includes('IfcPropertySetDefinition')) {
-                    return true;
-                }
-            }
-            return false;
-        };
-        if (hasUnsupported(ownSetIds) || hasUnsupported(typeQsetIds)) {
-            onMissingMember?.();
-            return null;
-        }
-    }
+    const typeQsetIds = relatedQuantitySetIds(store, typeId);
 
     if (ownSetIds.size > 0) {
         for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {

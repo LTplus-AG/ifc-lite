@@ -39,7 +39,6 @@ export interface QuantityReadContext {
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
     onComplexInvalid?: () => void;
-    validateMember?: (member: QuantityEntityRecord) => void;
 }
 
 export const SOURCE_CHILD_BUDGET_FAILURE = 'Source complex quantity references exceed the read limit';
@@ -202,7 +201,6 @@ export function collectQuantitiesFromRefs(
             visitComplex?.(qtyEntity);
             continue;
         }
-        if (!directChild) context?.validateMember?.(qtyEntity);
 
         const qtyAttrs = qtyEntity.attributes || [];
         const qtyName = typeof qtyAttrs[0] === 'string' ? qtyAttrs[0] : '';

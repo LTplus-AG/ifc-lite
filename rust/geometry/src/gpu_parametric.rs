@@ -153,18 +153,17 @@ fn emit_extrusion(
         }
         let rebased = rebase_affine_translation_2d(&aff, cx, cy);
         let widths = Vector3::new(width, height, depth);
-        if !within_volume_budget(error * 2.0, widths) {
-            // This check matches one CPU vertex to one GPU vertex at both
-            // ends of the extrusion, so it needs contours shared by both.
-            if region.outer != sanitized.outer
+        // The sampled check matches one CPU vertex to one GPU vertex at
+        // both ends of the extrusion, so it needs contours shared by both.
+        if !within_volume_budget(error * 2.0, widths)
+            && (region.outer != sanitized.outer
                 || region.holes.iter().filter(|h| !h.is_empty()).ne(sanitized.holes.iter())
                 || !sampled_contour_matches_cpu(
                     &sanitized, &local, position.as_ref(), base_world, &rebased,
                     [cx, cy, depth], router.unit_scale(), widths,
-                )
-            {
-                return false;
-            }
+                ))
+        {
+            return false;
         }
         let (lmn_x, lmx_x, lmn_y, lmx_y) = (ob[0] - cx, ob[2] - cx, ob[1] - cy, ob[3] - cy);
         let Some((bmin, bmax)) = transform_aabb_finite(&rebased, lmn_x, lmn_y, 0.0, lmx_x, lmx_y, depth) else {

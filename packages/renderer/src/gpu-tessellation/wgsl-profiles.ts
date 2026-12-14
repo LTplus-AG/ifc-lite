@@ -103,7 +103,7 @@ fn centerAndEnsureCcw(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS
 }
 
 fn emitSideRing(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS}>>, n: u32,
-                depth: f32, m: Affine3x4, flip: bool, entityId: u32,
+                bot: u32, top: u32, m: Affine3x4, flip: bool, entityId: u32,
                 smoothRadial: bool, isHole: bool,
                 vCur: ptr<function, u32>, iCur: ptr<function, u32>) {
   let signOut = select(1.0, -1.0, isHole);
@@ -139,10 +139,7 @@ fn emitSideRing(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS}>>, n
     let n0 = transformNorm(m, n0Loc);
     let n1 = transformNorm(m, n1Loc);
     let vBase = *vCur;
-    writeVertex(vBase + 0u, transformPos(m, vec3<f32>(p0.x, p0.y, 0.0)), n0, entityId);
-    writeVertex(vBase + 1u, transformPos(m, vec3<f32>(p1.x, p1.y, 0.0)), n1, entityId);
-    writeVertex(vBase + 2u, transformPos(m, vec3<f32>(p1.x, p1.y, depth)), n1, entityId);
-    writeVertex(vBase + 3u, transformPos(m, vec3<f32>(p0.x, p0.y, depth)), n0, entityId);
+    writeExtrusionSideFromCaps(vBase, bot, top, i, j, n0, n1, entityId);
     *vCur = vBase + 4u;
     let wFlip = flip != isHole;
     let iBase = *iCur;

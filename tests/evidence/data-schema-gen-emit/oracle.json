@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Suppress emitted psets count in generate-ifc-schema-emit.ts emitPropertySets so the per-version count verification in generate-ifc-schema.test.ts fails (#13382).",
+  "key": "packages/data/scripts/generate-ifc-schema-emit.ts",
+  "mutation": "tests/evidence/data-schema-gen-emit/drop-pset-emission.oracle.patch",
+  "test": "packages/data/scripts/generate-ifc-schema.test.ts"
+}

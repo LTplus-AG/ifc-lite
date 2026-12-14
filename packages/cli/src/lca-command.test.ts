@@ -14,7 +14,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -544,13 +544,15 @@ describe('ifc-lite lca command (#13585)', () => {
         "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#41);",
       ]),
     );
-    const cached = join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-current.json');
+    const lcaCache = join(dir, 'cache', 'ifc-lite', 'lca');
+    // The default is KBOB 9.0, as #13585 asks: results do not move when KBOB publishes.
+    const cached = join(lcaCache, 'kbob-9.0.json');
 
     // Offline with nothing cached: exit 1, naming the cache and --dataset.
     const offline = runCli(['lca', modelPath, '--json'], dir);
     expect(offline.status).toBe(1);
     expect(offline.stdout).toBe('');
-    expect(offline.stderr).toContain('could not load KBOB current from lcadata.ch');
+    expect(offline.stderr).toContain('could not load KBOB 9.0 from lcadata.ch');
     expect(offline.stderr).toContain('--dataset <file>');
     expect(existsSync(cached)).toBe(false);
 
@@ -560,7 +562,10 @@ describe('ifc-lite lca command (#13585)', () => {
       `const body = require('fs').readFileSync(${JSON.stringify(KBOB)});
        const s = require('http').createServer((req, res) => {
          process.stderr.write(req.url + '\\n');
-         if (req.url !== '/api/kbob/datasets/current') { res.writeHead(404); res.end(); return; }
+         // 8.02 is served under another recommendation's key, so a full-key pin must refuse it.
+         const other = JSON.stringify({ ...JSON.parse(body), version: '2030-1-2030-v8.02' });
+         if (req.url === '/api/kbob/datasets/8.02') { res.writeHead(200); res.end(other); return; }
+         if (req.url !== '/api/kbob/datasets/9.0') { res.writeHead(404); res.end(); return; }
          res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(body);
        });
        s.listen(0, '127.0.0.1', () => console.log(s.address().port));`,
@@ -574,6 +579,26 @@ describe('ifc-lite lca command (#13585)', () => {
       expect(fetched.status, fetched.stderr).toBe(0);
       expect(JSON.parse(fetched.stdout).dataset.version).toBe('2009-1-2022-v9.0');
       expect(existsSync(cached)).toBe(true);
+      const wrongKey = runCli(['lca', modelPath, '--json', '--edition', '2009-1-2022-v8.02'], dir, {
+        IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}`,
+      });
+      expect(wrongKey.status).toBe(1);
+      expect(wrongKey.stderr).toContain("asked lcadata.ch for '2009-1-2022-v8.02', got '2030-1-2030-v8.02'");
+      expect(existsSync(join(lcaCache, 'kbob-8.02.json'))).toBe(false);
+      // The host answered 404: the edition does not exist, so do not suggest retrying.
+      const unknown = runCli(['lca', modelPath, '--json', '--edition', '7.0'], dir, {
+        IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}`,
+      });
+      expect(unknown.status).toBe(1);
+      expect(unknown.stderr).toContain("--edition 7.0: lcadata.ch has no KBOB edition '7.0'");
+      expect(unknown.stderr).not.toContain('retry');
+      // Without --edition, the message names the default rather than a flag the user never typed.
+      const noDefault = runCli(['lca', modelPath, '--json'], dir, {
+        IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}/gone`,
+        XDG_CACHE_HOME: join(dir, 'empty-cache'),
+      });
+      expect(noDefault.status).toBe(1);
+      expect(noDefault.stderr).toContain("KBOB 9.0 (the default edition): lcadata.ch has no KBOB edition '9.0'");
     } finally {
       server.kill();
     }
@@ -581,17 +606,19 @@ describe('ifc-lite lca command (#13585)', () => {
     // Offline again: the cached edition is used.
     const fromCache = runCli(['lca', modelPath, '--json'], dir);
     expect(fromCache.status, fromCache.stderr).toBe(0);
-    expect(fromCache.stderr).toContain('Note: using KBOB 2009-1-2022-v9.0, cached as current on');
     expect(JSON.parse(fromCache.stdout).totals.gwp.total).toBeCloseTo(2300 * 0.101, 6);
+    // `current` is opt-in, cached on its own, and says which edition it is.
+    copyFileSync(KBOB, join(lcaCache, 'kbob-current.json'));
+    const current = runCli(['lca', modelPath, '--json', '--edition', 'current'], dir);
+    expect(current.status, current.stderr).toBe(0);
+    expect(current.stderr).toContain('Note: using KBOB 2009-1-2022-v9.0, cached as current on');
 
     // --refresh skips the cache, so offline it fails; another edition has its own cache entry.
-    for (const args of [['--refresh'], ['--edition', '9.0']]) {
+    for (const args of [['--refresh'], ['--edition', '8.02']]) {
       const miss = runCli(['lca', modelPath, '--json', ...args], dir);
       expect(miss.status, args.join(' ')).toBe(1);
       expect(miss.stderr, args.join(' ')).toContain('from lcadata.ch');
     }
-    mkdirSync(join(dir, 'cache', 'ifc-lite', 'lca'), { recursive: true });
-    copyFileSync(KBOB, join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-9.0.json'));
     const pinned = runCli(['lca', modelPath, '--json', '--edition=2009-1-2022-v9.0'], dir);
     expect(pinned.status, pinned.stderr).toBe(0);
     // A cache file holding another edition is not used for a pin.
@@ -602,7 +629,7 @@ describe('ifc-lite lca command (#13585)', () => {
     // An edition that is not a KBOB label never becomes a path.
     const escape = runCli(['lca', modelPath, '--json', '--edition', '../../escape'], dir);
     expect(escape.status).toBe(1);
-    expect(escape.stderr).toContain('expected current or a KBOB edition');
+    expect(escape.stderr).toContain('is not a KBOB edition');
     // A missing model is reported before any dataset download.
     const missing = runCli(['lca', join(dir, 'missing.ifc'), '--json'], dir);
     expect(missing.status).toBe(1);
@@ -611,15 +638,40 @@ describe('ifc-lite lca command (#13585)', () => {
     // --dataset reads only the file it names, and refuses a bad one or a combination with --edition.
     const badDataset = join(dir, 'bad.json');
     writeFileSync(badDataset, '{"schema":"other"}');
+    // A valid document with no materials would report zero impacts as complete.
+    const emptyDataset = join(dir, 'empty.json');
+    writeFileSync(emptyDataset, JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), materials: [] }));
     for (const [args, message] of [
       [['--dataset', badDataset], `--dataset ${badDataset}`],
+      [['--dataset', emptyDataset], 'materials is empty'],
       [['--dataset', KBOB, '--edition', '9.0'], 'cannot be combined'],
     ] as const) {
       const bad = runCli(['lca', modelPath, '--json', ...args], dir);
       expect(bad.status, message).toBe(1);
       expect(bad.stderr, message).toContain(message);
     }
-  }, 60_000);
+
+    // A cached full-key pin must match the whole key, not only its label.
+    writeFileSync(
+      join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-9.0.json'),
+      JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), version: '2030-1-2030-v9.0' }),
+    );
+    const staleKey = runCli(['lca', modelPath, '--json', '--edition', '2009-1-2022-v9.0'], dir);
+    expect(staleKey.status).toBe(1);
+    expect(staleKey.stderr).toContain('it holds 2030-1-2030-v9.0, not 2009-1-2022-v9.0');
+
+    // --out never overwrites the --dataset file, directly or through a link.
+    const factors = join(dir, 'factors.json');
+    copyFileSync(KBOB, factors);
+    const before = readFileSync(factors, 'utf8');
+    symlinkSync(factors, join(dir, 'factors-link.csv'));
+    for (const out of [factors, join(dir, 'factors-link.csv')]) {
+      const clobber = runCli(['lca', modelPath, '--csv', '--dataset', factors, '--out', out], dir);
+      expect(clobber.status, out).toBe(1);
+      expect(clobber.stderr, out).toContain('is the --dataset file');
+      expect(readFileSync(factors, 'utf8'), out).toBe(before);
+    }
+  }, 90_000);
 
   it('handles --help, empty models, invalid flags, and the committed sample model cleanly', () => {
     const help = runCli(['lca', '--help']);

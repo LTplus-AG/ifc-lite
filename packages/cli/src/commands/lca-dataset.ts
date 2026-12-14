@@ -11,13 +11,13 @@
 
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { kbobEditionLabel, lcadataSource, parseDataset, type LcaDataset } from '@ifc-lite/lca';
+import { DatasetError, kbobEditionLabel, lcadataSource, matchesEdition, parseDataset, type LcaDataset } from '@ifc-lite/lca';
 import { defaultCacheDir, publish } from './site-context-cache.js';
 
 export interface LcaDatasetOptions {
   /** A `lcadata/dataset@1` file; nothing is fetched or cached. */
   file?: string;
-  /** `current` (the default) or a KBOB edition (`9.0`, `2009-1-2022-v9.0`). */
+  /** A KBOB edition (`9.0`, the default; `2009-1-2022-v9.0`), or `current`, which moves when KBOB publishes. */
   edition?: string;
   /** Fetch again even when the edition is cached. */
   refresh: boolean;
@@ -25,8 +25,8 @@ export interface LcaDatasetOptions {
 
 /** How long the first fetch may take before the command gives up and suggests `--dataset`. */
 const FETCH_TIMEOUT_MS = 60_000;
-/** `current` or a KBOB label such as `9.0`; anything else could name a path outside the cache. */
-const EDITION = /^(current|\d+(\.\d+)*)$/;
+/** KBOB 2009/1:2022 v9.0, the edition #13585 asks for; `current` is opt-in so results stay reproducible. */
+const DEFAULT_EDITION = '9.0';
 
 async function readDatasetFile(path: string): Promise<LcaDataset> {
   return parseDataset(JSON.parse(await readFile(path, 'utf-8')));
@@ -41,16 +41,21 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
     }
   }
 
-  const edition = kbobEditionLabel(options.edition ?? 'current');
-  if (!EDITION.test(edition)) throw new Error(`--edition "${options.edition}": expected current or a KBOB edition such as 9.0.`);
+  // Kept whole: a full key pins more than its label, on the cache and on the fetch.
+  const requested = options.edition ?? DEFAULT_EDITION;
+  let edition: string;
+  try {
+    // Only current or a KBOB label comes back, so it is safe as a file name.
+    edition = kbobEditionLabel(requested);
+  } catch (err) {
+    throw new Error(`--edition: ${(err as Error).message}`);
+  }
   const dir = defaultCacheDir('lca');
   const cached = join(dir, `kbob-${edition}.json`);
   if (!options.refresh) {
     try {
       const dataset = await readDatasetFile(cached);
-      if (edition !== 'current' && kbobEditionLabel(dataset.version) !== edition) {
-        throw new Error(`it holds ${dataset.version}, not ${edition}`);
-      }
+      if (!matchesEdition(requested, dataset.version)) throw new Error(`it holds ${dataset.version}, not ${requested}`);
       if (edition === 'current') {
         // `current` moves when KBOB publishes; say which edition the cached copy is.
         const fetched = (await stat(cached)).mtime.toISOString().slice(0, 10);
@@ -67,11 +72,16 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
 
   let dataset: LcaDataset;
   try {
-    const source = lcadataSource({ version: edition, baseUrl: process.env.IFC_LITE_LCADATA_URL || undefined });
+    const source = lcadataSource({ version: requested, baseUrl: process.env.IFC_LITE_LCADATA_URL || undefined });
     dataset = await source.load(AbortSignal.timeout(FETCH_TIMEOUT_MS));
   } catch (err) {
+    if (err instanceof DatasetError && err.status === 404) {
+      // The host answered: retrying will not help, another edition or a file will.
+      const what = options.edition === undefined ? `KBOB ${requested} (the default edition)` : `--edition ${requested}`;
+      throw new Error(`${what}: ${err.message}. Pick another edition or pass --dataset <file>.`);
+    }
     throw new Error(
-      `could not load KBOB ${edition} from lcadata.ch (${(err as Error).message}). ` +
+      `could not load KBOB ${requested} from lcadata.ch (${(err as Error).message}). ` +
         `Pass --dataset <file>, or retry when lcadata.ch is reachable; a fetched edition is cached in ${dir}.`,
     );
   }

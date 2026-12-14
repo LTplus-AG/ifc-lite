@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { DatasetError, kbobEditionLabel, lcadataSource } from '../src/index.js';
+import { DatasetError, kbobEditionLabel, lcadataSource, matchesEdition } from '../src/index.js';
 import { BUDGET_MS, cpuMs, syntheticJson } from './helpers.js';
 
 function fakeFetch(status: number, body: unknown) {
@@ -17,11 +17,11 @@ function fakeFetch(status: number, body: unknown) {
 
 describe('lcadataSource', () => {
   it('requests the pinned edition with a bearer key and validates the body', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
-    const source = lcadataSource({ version: 'synthetic-test-1', apiKey: 'k', baseUrl: 'https://proxy.test/', fetch });
+    const { fetch, seen } = fakeFetch(200, { ...syntheticJson(), version: '1.0' });
+    const source = lcadataSource({ version: '1.0', apiKey: 'k', baseUrl: 'https://proxy.test/', fetch });
     const ds = await source.load();
-    expect(ds.version).toBe('synthetic-test-1');
-    expect(seen[0].url).toBe('https://proxy.test/api/kbob/datasets/synthetic-test-1');
+    expect(ds.version).toBe('1.0');
+    expect(seen[0].url).toBe('https://proxy.test/api/kbob/datasets/1.0');
     expect((seen[0].init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer k');
   });
 
@@ -42,6 +42,59 @@ describe('lcadataSource', () => {
     const other = fakeFetch(200, { ...syntheticJson(), version: '2030-1-2030-v9.0' }).fetch;
     await expect(lcadataSource({ version: '2009-1-2022-v9.0', fetch: other }).load()).rejects.toThrow(/asked lcadata.ch for '2009-1-2022-v9.0'/);
     await expect(lcadataSource({ version: '9.0', fetch: other }).load()).resolves.toMatchObject({ version: '2030-1-2030-v9.0' });
+  });
+
+  it('refuses an edition that is not current, a KBOB label or a full key, before any request', async () => {
+    for (const version of ['nonsense-v9.0', '../9.0', '9.0/x', '2009-1-2022-v']) {
+      const { fetch, seen } = fakeFetch(200, syntheticJson());
+      await expect(lcadataSource({ version, fetch }).load(), version).rejects.toThrow(/is not a KBOB edition/);
+      expect(seen, version).toHaveLength(0);
+    }
+    expect(matchesEdition('2009-1-2022-v9.0', '2030-1-2030-v9.0')).toBe(false);
+    expect(matchesEdition('9.0', '2030-1-2030-v9.0')).toBe(true);
+    expect(matchesEdition('current', 'anything')).toBe(true);
+  });
+
+  it('requires https, allowing plain http only on this machine', async () => {
+    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    await expect(lcadataSource({ baseUrl: 'http://mirror.example', fetch }).load()).rejects.toThrow(/must be https/);
+    expect(seen).toHaveLength(0);
+    for (const baseUrl of ['http://localhost:8080', 'http://127.0.0.1:9', 'https://mirror.example']) {
+      await expect(lcadataSource({ baseUrl, fetch }).load(), baseUrl).resolves.toBeDefined();
+    }
+  });
+
+  it('follows no redirect, so no request reaches another host, and refuses a protocol-relative base', async () => {
+    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    await lcadataSource({ fetch }).load();
+    expect(seen[0].init?.redirect).toBe('error');
+    for (const baseUrl of ['//mirror.example', '/\\mirror.example', '\\\\mirror.example']) {
+      await expect(lcadataSource({ baseUrl, fetch }).load(), baseUrl).rejects.toThrow(/https:\/\/ or a path/);
+    }
+    expect(seen).toHaveLength(1);
+  });
+
+  it('says an edition is missing on 404, with the status, apart from other HTTP errors', async () => {
+    const missing = lcadataSource({ version: '7.0', fetch: fakeFetch(404, { error: 'not found' }).fetch }).load();
+    await expect(missing).rejects.toThrow(/has no KBOB edition '7.0'/);
+    await expect(missing).rejects.toMatchObject({ status: 404 });
+    await expect(lcadataSource({ fetch: fakeFetch(503, {}).fetch }).load()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('refuses a body past the size cap, declared or streamed, without reading it whole', async () => {
+    const declared: typeof fetch = () =>
+      Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Length': String(64 * 1024 * 1024) } }));
+    await expect(lcadataSource({ fetch: declared }).load()).rejects.toThrow(/more than \d+ bytes/);
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (c) => {
+        pulled++;
+        c.enqueue(new Uint8Array(1024 * 1024));
+      },
+    });
+    const streamed: typeof fetch = () => Promise.resolve(new Response(endless, { status: 200 }));
+    await expect(lcadataSource({ fetch: streamed }).load()).rejects.toThrow(/more than \d+ bytes/);
+    expect(pulled).toBeLessThan(20);
   });
 
   it('refuses an edition other than the one pinned', async () => {

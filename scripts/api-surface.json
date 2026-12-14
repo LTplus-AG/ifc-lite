@@ -8257,6 +8257,7 @@
     "lcadataSource: function",
     "lexicalMatcher: const",
     "matchMaterials: function",
+    "matchesEdition: function",
     "materialKey: function",
     "parseDataset: function",
     "sharesFromVolumes: function",

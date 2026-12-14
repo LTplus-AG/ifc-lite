@@ -25,36 +25,115 @@ export interface LcadataOptions {
 
 const LCADATA_BASE_URL = 'https://www.lcadata.ch';
 
-/** The KBOB label lcadata.ch names an edition by: `2009-1-2022-v9.0` → `9.0`; `latest` → `current`. */
+/** A KBOB label (`9.0`) and a full edition key (`2009-1-2022-v9.0`: recommendation, then label). */
+const LABEL = /^\d+(?:\.\d+)*$/;
+const KEY = /^\d{4}-\d+-\d{4}-v(\d+(?:\.\d+)*)$/;
+
+/**
+ * The KBOB label lcadata.ch names an edition by: `2009-1-2022-v9.0` → `9.0`,
+ * `9.0` → `9.0`, `latest` or `current` → `current`. Anything else throws
+ * {@link DatasetError}, so the result is always safe in a URL or file name.
+ */
 export function kbobEditionLabel(version: string): string {
   const alias = version.toLowerCase();
   if (alias === 'latest' || alias === 'current') return 'current';
-  const at = version.lastIndexOf('-v');
-  return at >= 0 && at + 2 < version.length ? version.slice(at + 2) : version;
+  if (LABEL.test(version)) return version;
+  const key = KEY.exec(version);
+  if (key) return key[1];
+  throw new DatasetError(`'${version}' is not a KBOB edition (current, a label such as 9.0, or a key such as 2009-1-2022-v9.0)`);
 }
+
+/**
+ * Whether a dataset of edition `actual` satisfies the request `requested`:
+ * `current` takes any edition, a full key must match exactly, and a label
+ * matches itself or any full key ending in it. Throws {@link DatasetError}
+ * when `requested` is not an edition (see {@link kbobEditionLabel}).
+ */
+export function matchesEdition(requested: string, actual: string): boolean {
+  const label = kbobEditionLabel(requested);
+  if (label === 'current') return true;
+  if (KEY.test(requested)) return actual === requested;
+  return actual === label || KEY.exec(actual)?.[1] === label;
+}
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** A KBOB edition is about 0.4 MB; anything far larger is not one, and is not read into memory. */
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+function cancelQuietly(response: Response): void {
+  // Not awaited: a cancel that never settles must not delay the error the caller is about to get.
+  void Promise.resolve()
+    .then(() => response.body?.cancel?.())
+    .catch(() => {
+      /* swallow-ok: a body that cannot cancel (old polyfills, locked stream) must not hide the real error */
+    });
+}
+
+/** The body as text, refused once it passes {@link MAX_BODY_BYTES}, declared or streamed. */
+async function readCapped(response: Response, url: string): Promise<string> {
+  const tooLarge = () => new DatasetError(`lcadata.ch sent more than ${MAX_BODY_BYTES} bytes for ${url}`);
+  if (Number(response.headers.get('content-length')) > MAX_BODY_BYTES) {
+    cancelQuietly(response);
+    throw tooLarge();
+  }
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      void reader.cancel().catch(() => {
+        /* swallow-ok: the size refusal below is what matters */
+      });
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** An absolute base must be https (http only on this machine); a path stays same-origin. */
+function checkBaseUrl(baseUrl: string): void {
+  // `//host`, and `/\host` or `\\host` that WHATWG URL parsing reads the same way.
+  if (/^[/\\]{2}/.test(baseUrl)) throw new DatasetError(`lcadata base URL must be https:// or a path, got ${baseUrl}`);
+  if (!/^[a-z][a-z\d+.-]*:/i.test(baseUrl)) return;
+  const url = new URL(baseUrl);
+  if (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname))) return;
+  throw new DatasetError(`lcadata base URL must be https (http only for localhost), got ${url.protocol}//${url.host}`);
+}
+
 
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   const { version = 'current', apiKey, baseUrl = LCADATA_BASE_URL } = options;
-  const edition = kbobEditionLabel(version);
-  const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition)}`;
   return {
     async load(signal) {
+      checkBaseUrl(baseUrl);
+      const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(kbobEditionLabel(version))}`;
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       // Resolved per load, so a fetch installed after construction is used.
-      const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal });
+      // No redirect is followed, so no request (or key) ever reaches a host other than the one asked.
+      const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal, redirect: 'error' });
       if (!response.ok) {
-        // Release the connection; an unread body holds it in Node until GC. Not
-        // awaited: a cancel that never settles must not delay the status error.
-        void Promise.resolve()
-          .then(() => response.body?.cancel?.())
-          .catch(() => {
-            /* swallow-ok: a body that cannot cancel (old polyfills, locked stream) must not hide the status error */
-          });
-        throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
+        // Release the connection; an unread body holds it in Node until GC.
+        cancelQuietly(response);
+        const { status } = response;
+        throw new DatasetError(
+          status === 404 ? `lcadata.ch has no KBOB edition '${version}' (404 for ${url})` : `lcadata.ch answered ${status} for ${url}`,
+          { status },
+        );
       }
       // Read, then parse: an abort or a dropped connection keeps its own error.
-      const text = await response.text();
+      const text = await readCapped(response, url);
       let body: unknown;
       try {
         body = JSON.parse(text);
@@ -62,9 +141,7 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
         throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err instanceof Error ? err.message : String(err)}`);
       }
       const dataset = parseDataset(body);
-      // A full key must match exactly; a label matches any key that ends in it.
-      const pinned = edition === 'current' ? true : edition === version ? kbobEditionLabel(dataset.version) === edition : dataset.version === version;
-      if (!pinned) {
+      if (!matchesEdition(version, dataset.version)) {
         throw new DatasetError(`asked lcadata.ch for '${version}', got '${dataset.version}'`);
       }
       return dataset;

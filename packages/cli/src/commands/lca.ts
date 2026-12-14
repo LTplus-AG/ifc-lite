@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `ifc-lite lca <file.ifc>` — life cycle assessment against KBOB 2009/1:2022 v9.0.
+ * `ifc-lite lca <file.ifc>` — life cycle assessment against KBOB from lcadata.ch
+ * (default edition 2009/1:2022 v9.0) or a `--dataset` file.
  */
 
 import { existsSync, statSync } from 'node:fs';
@@ -145,6 +146,9 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
   const filePath = positional[0];
   if (outPath !== undefined && isInputFile(outPath, filePath)) {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
+  }
+  if (outPath !== undefined && dataset.file !== undefined && isInputFile(outPath, dataset.file)) {
+    fatal(`--out ${outPath} is the --dataset file; pass a different output path.`);
   }
 
   if (dataset.file !== undefined && (dataset.refresh || dataset.edition !== undefined)) {

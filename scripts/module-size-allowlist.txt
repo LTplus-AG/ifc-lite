@@ -134,9 +134,6 @@
    691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
-   591 packages/create-ifc-lite/src/templates/react.ts
-   428 packages/create-ifc-lite/src/templates/server-native.ts
-   538 packages/create-ifc-lite/src/templates/server.ts
    535 packages/create/src/in-store/auto-space-detect.ts
    878 packages/create/src/in-store/extract-walls.ts
    819 packages/create/src/types.ts

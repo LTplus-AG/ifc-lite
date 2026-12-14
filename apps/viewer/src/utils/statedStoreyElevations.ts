@@ -4,8 +4,6 @@
 
 /**
  * The storey elevations a format states, for a hierarchy rebuilt without them.
- *
- * Its own file because `spatialHierarchy.ts` is at its module-size budget.
  */
 
 import { isStoreyLikeSpatialType, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';

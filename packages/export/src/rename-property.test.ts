@@ -1696,18 +1696,13 @@ it('keeps native members, units, metadata base, and unwritable checks after whol
   unwritableSet.view.renameProperty([1], path('R'), path('P'));
   expect(unwritableSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
-  // 4b. Empty-name member #9 (slot-0 BAD edit) hidden by rename claim on P is never written after P -> R -> P,
-  // so export succeeds with Width written fresh, #9 omitted, and #12/#13 reused.
+  // 4b. Empty-name member #9 (slot-0 BAD edit) backing renamed Width on P refuses export after P -> R -> P.
   const unwritableMember = await setup(extra);
   unwritableMember.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   unwritableMember.view.renameProperty([1], path('P'), path('R'));
   unwritableMember.view.renameProperty([1], path('R'), path('P'));
-  const memberOut = unwritableMember.write();
-  expect(memberOut).not.toMatch(/^#9=/m);
-  expect(memberOut).toMatch(/^#1[4-9]=IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(35\.\),\$\);/m);
-  expect(memberOut).toContain("#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);");
-  expect(memberOut).toContain("#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);");
-  expect(memberOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(");
+  expect(unwritableMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(unwritableMember.store, unwritableMember.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
   // 5. Control: genuine deletePropertySet + createPropertySet followed by P -> R -> P still blocks deleted unit #3.
   const recreated = await setup(extra);
@@ -2083,7 +2078,7 @@ it('skips unwritable dead source members by id even when a new or renamed-in pro
   expect(() => writeDelta(liveEdited.store, liveEdited.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
 
-it('refuses unwritable members on whole-set rename destinations when liveSetMembers drops the set or member, and allows empty-name members hidden by rename removal (#13362)', async () => {
+it('refuses unwritable members on whole-set rename destinations when liveSetMembers drops the set or member, including empty-name edits (#13362)', async () => {
   const conflictingOwn = [
     "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#2);",
     "#21=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#20));",
@@ -2200,21 +2195,126 @@ it('refuses unwritable members on whole-set rename destinations when liveSetMemb
   expect(idlessDeadOut).not.toMatch(/^#9=/m);
   expect(await parsedSetProps(idlessDeadOut, 'R')).toEqual([{ name: 'Height', value: 100 }]);
 
-  // 2. Empty-name member (#9 with slot-0 BAD edit) hidden by rename removal/claim on P.Width -> P.Depth must export cleanly.
+  // 2. Empty-name member (#9 with slot-0 BAD edit) backing P.Width -> P.Depth must refuse export.
   const hiddenEmptyName = await setup(pSetExtra);
   hiddenEmptyName.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   hiddenEmptyName.view.renameProperty([1], path('P', 'Width'), path('P', 'Depth'));
+  expect(hiddenEmptyName.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(hiddenEmptyName.store, hiddenEmptyName.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});
 
-  const hiddenOut = hiddenEmptyName.write();
-  expect(hiddenOut).not.toMatch(/^#9=/m);
-  expect(hiddenOut).toContain("#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);");
-  expect(hiddenOut).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Depth',\$,IFCLENGTHMEASURE\(35\.\),\$\);/m);
-  expect(await parsedSetProps(hiddenOut, 'P')).toEqual([
-    { name: 'Height', value: 100 },
-    { name: 'Depth', value: 35 },
-  ]);
+it('refuses unwritable dropped/empty-name renamed members across cross-set moves, enums, conflicting sets, and created members (#13362 Neon r11 R11-1)', async () => {
+  const singleMemberP = [
+    "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
+    "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9));",
+    "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  ].join('\n');
 
-  const hiddenDelta = writeDelta(hiddenEmptyName.store, hiddenEmptyName.view);
-  expect(hiddenDelta).not.toMatch(/^#9=/m);
-  expect(hiddenDelta).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Depth',\$,IFCLENGTHMEASURE\(35\.\),\$\);/m);
+  // 1a. Cross-set P.Width -> Q.Depth with #9 slot-0 BAD, without surviving sibling in P (vacating P).
+  const crossVacated = await setup(singleMemberP);
+  crossVacated.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  crossVacated.view.renameProperty([1], path('P', 'Width'), path('Q', 'Depth'));
+  expect(crossVacated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(crossVacated.store, crossVacated.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 1b. Cross-set P.Width -> Q.Depth with #9 slot-0 BAD, with surviving sibling #12 in P.
+  const crossSibling = await setup(pSetExtra);
+  crossSibling.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  crossSibling.view.renameProperty([1], path('P', 'Width'), path('Q', 'Depth'));
+  expect(crossSibling.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(crossSibling.store, crossSibling.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 2. Enum #13 slot-0 BAD + rename (same-set and cross-set, untouched and value-edited) and P -> R -> P.
+  const enumExtra = [
+    "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
+    "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
+    "#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);",
+    "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));",
+    "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  ].join('\n');
+
+  for (const target of [path('P', 'State'), path('Q', 'State')]) {
+    for (const editValue of [false, true]) {
+      const enumCase = await setup(enumExtra);
+      enumCase.view.setPositionalAttribute(13, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+      enumCase.view.renameProperty([1], path('P', 'Status'), target);
+      if (editValue) enumCase.view.setProperty(1, target.psetName, target.propName!, 'EXISTING');
+      expect(enumCase.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+      expect(() => writeDelta(enumCase.store, enumCase.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    }
+  }
+
+  for (const editValue of [false, true]) {
+    const enumRoundTrip = await setup(enumExtra);
+    enumRoundTrip.view.setPositionalAttribute(13, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+    enumRoundTrip.view.renameProperty([1], path('P'), path('R'));
+    enumRoundTrip.view.renameProperty([1], path('R'), path('P'));
+    if (editValue) enumRoundTrip.view.setProperty(1, 'P', 'Status', 'EXISTING');
+    expect(enumRoundTrip.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(enumRoundTrip.store, enumRoundTrip.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+
+  // 3. conflictingOwn #20 slot-2 value BAD + property rename (same-set and cross-set, with and without #23).
+  const conflictingOwn = [
+    "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#2);",
+    "#21=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#20));",
+    "#22=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#1),#21);",
+    "#23=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('keep'),$);",
+    "#24=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Own',$,(#23));",
+    "#25=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#1),#24);",
+  ].join('\n');
+
+  const conflictOther = conflictingOwn.replace("'Pset_Own',$,(#23)", "'Pset_Other',$,(#23)");
+  for (const target of [path('Pset_Own', 'Renamed'), path('Q', 'Renamed')]) {
+    const conflictNative = await setup(conflictOther);
+    conflictNative.view.setPositionalAttribute(20, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+    conflictNative.view.renameProperty([1], path('Pset_Own', 'A'), target);
+    conflictNative.view.setAttribute(24, 'Name', 'Pset_Own');
+    expect(conflictNative.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(conflictNative.store, conflictNative.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+    const conflictSingle = await setup(conflictingOwn);
+    conflictSingle.view.setOnDemandExtractor(() => [{
+      name: 'Pset_Own',
+      globalId: '1ownSetGlobalId0000001',
+      properties: [{ name: 'A', type: PropertyValueType.Real, value: 10, expressId: 20 }],
+    }]);
+    conflictSingle.view.setPositionalAttribute(20, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+    conflictSingle.view.renameProperty([1], path('Pset_Own', 'A'), target);
+    expect(conflictSingle.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(conflictSingle.store, conflictSingle.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+
+  const conflictVacated = await setup(conflictingOwn);
+  conflictVacated.view.setOnDemandExtractor((id, v) => extractPropertiesOnDemand(conflictVacated.store, id, v));
+  conflictVacated.view.deleteEntity(23);
+  conflictVacated.view.setPositionalAttribute(20, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  conflictVacated.view.renameProperty([1], path('Pset_Own', 'A'), path('Q', 'Renamed'));
+  expect(conflictVacated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(conflictVacated.store, conflictVacated.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 4. createdBadId 'Extra' slot-2 value BAD + rename (same-set and cross-set with and without siblings in P).
+  for (const [target, vacateP] of [
+    [path('P', 'Renamed'), false],
+    [path('Q', 'Renamed'), false],
+    [path('Q', 'Renamed'), true],
+  ] as const) {
+    const createdCase = await setup(pSetExtra);
+    new StoreEditor(createdCase.store, createdCase.view);
+    createdCase.view.setOnDemandExtractor((id, v) => extractPropertiesOnDemand(createdCase.store, id, v));
+    const createdBadId = createdCase.view.createEntity('IfcPropertySingleValue', [
+      'Extra',
+      null,
+      { typed: { type: 'IFC;BAD', value: 1 } },
+      null,
+    ]).expressId;
+    createdCase.view.setPositionalAttribute(
+      10,
+      4,
+      vacateP ? [`#${createdBadId}`] : ['#9', '#12', `#${createdBadId}`],
+    );
+    createdCase.view.renameProperty([1], path('P', 'Extra'), target);
+    expect(createdCase.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(createdCase.store, createdCase.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
 });

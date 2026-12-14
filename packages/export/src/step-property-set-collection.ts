@@ -163,9 +163,7 @@ export function collectPropertyAndQuantitySetMutations(
       }
 
       for (const psetName of psetNames) {
-        if (!relDefinedPsetNames.has(psetName)) {
-          typeOwnedAffected.add(psetName);
-        }
+        if (!relDefinedPsetNames.has(psetName)) typeOwnedAffected.add(psetName);
       }
 
       if (typeOwnedAffected.size > 0) {
@@ -220,6 +218,7 @@ export function collectPropertyAndQuantitySetMutations(
     }
     refuseUnwritableMembers(mutationView, entityId, relevantPsets, unwritable, sourceMembers,
       pass.willBeEmitted(entityId), options.deltaOnly === true, memberDestination, renames?.moved);
+    if (renames?.unrecoverable && pass.willBeEmitted(entityId)) throw renames.unrecoverable;
     if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
   }
 

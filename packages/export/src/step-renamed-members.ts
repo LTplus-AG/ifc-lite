@@ -54,6 +54,7 @@ export function collectRenameSources(
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
   const indexed = new Map<string, Map<string | number, LiveMember>>();
+  let unrecoverable: Error | undefined;
   for (const set of sets) {
     const edits = new Map<string, LiveMember>();
     for (const prop of set.properties) {
@@ -72,7 +73,7 @@ export function collectRenameSources(
       }
       const source = byIdentity.get(origin.sourceId ?? origin.property.name);
       if (!source) {
-        if (prop.structure) throw new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        if (prop.structure) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
         continue;
       }
       moved.set(source.id, set.name);
@@ -92,7 +93,7 @@ export function collectRenameSources(
       metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
     }
   }
-  return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata };
+  return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };
 }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */

@@ -233,7 +233,6 @@
    503 scripts/generate-bim-globals.mjs
    506 scripts/generate-coverage-ledger.mjs
    460 scripts/lib/pr-green-sweep.mjs
-   452 scripts/lib/pr-review-signal.mjs
    443 scripts/lib/prepass-class-boundary.mjs
    515 scripts/lib/revert-oracle.mjs
    494 scripts/lib/rust-source-text-detect.mjs

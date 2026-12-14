@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/components/viewer/tools/measurement-overlays-equal.ts b/apps/viewer/src/components/viewer/tools/measurement-overlays-equal.ts
+--- a/apps/viewer/src/components/viewer/tools/measurement-overlays-equal.ts
++++ b/apps/viewer/src/components/viewer/tools/measurement-overlays-equal.ts
+@@ -29,6 +29,7 @@
+     if (prev.start.screenX !== next.start.screenX || prev.start.screenY !== next.start.screenY) return false;
+     if (prev.end.screenX !== next.end.screenX || prev.end.screenY !== next.end.screenY) return false;
+     // World coords too — the axis breakdown is derived from them.
++    if (prev.start.x !== next.start.x || prev.start.y !== next.start.y || prev.start.z !== next.start.z) return false;
+     if (prev.end.x !== next.end.x || prev.end.y !== next.end.y || prev.end.z !== next.end.z) return false;
+   }
+ 

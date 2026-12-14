@@ -1905,3 +1905,52 @@ it('agrees between full and deltaOnly export for deleted vs live/set-level unwri
   expect(renamedMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(renamedMember.store, renamedMember.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
+
+it('defers a leading removed sibling to the restored sourceId in liveSetMembers so rebuilt base and STEP order follow the restored member (#13362)', async () => {
+  const { store, view, write } = await setup("#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('dup'),$);");
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setPositionalAttribute(7, 4, ['#9', '#6', '#4']);
+  view.deleteProperty(1, 'A', 'Width');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+  view.setAttribute(4, 'Name', 'Other');
+
+  // Switch to the file-only extractor so #9 precedes #6 and restored #4 in HasProperties.
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+
+  let capturedBase: PropertySet[] | undefined;
+  const origGetForEntity = view.getForEntity.bind(view);
+  const spy = vi.spyOn(view, 'getForEntity').mockImplementation((entityId, baseProvider) => {
+    if (entityId === 1 && baseProvider) capturedBase = baseProvider(entityId);
+    return origGetForEntity(entityId, baseProvider);
+  });
+  let out: string;
+  try {
+    out = write();
+  } finally {
+    spy.mockRestore();
+  }
+
+  const baseA = capturedBase?.find(s => s.name === 'A');
+  expect(baseA).toBeDefined();
+  expect(baseA!.properties.map(p => ({
+    name: p.name,
+    expressId: (p as { expressId?: number }).expressId,
+  }))).toEqual([
+    { name: 'Status', expressId: 6 },
+    { name: 'Width', expressId: 4 },
+  ]);
+
+  expect(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(out).not.toContain("'Other'");
+  expect(out).not.toContain("'dup'");
+  expect(out).not.toMatch(/^#9=/m);
+
+  const { store: parsed } = await setup('', out);
+  const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 35 },
+  ]);
+});

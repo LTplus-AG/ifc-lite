@@ -10,6 +10,7 @@ import type { RelatedEntities } from '@ifc-lite/export';
 import { getLocale, registerLocale, setLocale } from '@/i18n';
 import { cleanup, click, render } from '@/test/render.js';
 import type { RecentFileEntry } from '@/lib/recent-files.js';
+import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events.js';
 import {
   AnonymizationOptionsPanel,
   DEFAULT_ANONYMIZE_TOGGLES,
@@ -17,6 +18,7 @@ import {
 import { RelatedEntityList } from './anonymized-export/RelatedEntityList.js';
 import { TypeCategoryBar } from './anonymized-export/TypeCategoryBar.js';
 import type { TypeCategory } from './anonymized-export/useAnonymizedExportSet.js';
+import { WelcomeFooterChips } from './WelcomeFooterChips.js';
 import { WelcomeRecentFiles } from './welcome/WelcomeRecentFiles.js';
 
 let savedLocale = getLocale();
@@ -188,4 +190,30 @@ test('RelatedEntityList uses Checkbox indeterminate state, emits exclusions, and
   });
 
   assert.match(container.textContent ?? '', /Seed Anchors \(DE\)/);
+});
+
+test('WelcomeFooterChips preserves mobile hidden and md:inline-flex after Button twMerge and opens shortcuts', () => {
+  const details: Array<{ tab?: string }> = [];
+  const onShowShortcuts = (event: Event) => {
+    details.push((event as CustomEvent<{ tab?: string }>).detail ?? {});
+  };
+  window.addEventListener(EVENT_SHOW_SHORTCUTS, onShowShortcuts);
+
+  try {
+    const container = render(<WelcomeFooterChips tourAvailable={false} />);
+    const button = container.querySelector('button');
+    assert.ok(button, 'Expected shortcuts <Button> in WelcomeFooterChips');
+
+    const classes = button.className.trim().split(/\s+/);
+    assert.ok(classes.includes('hidden'), 'Expected unprefixed hidden for mobile viewports');
+    assert.ok(classes.includes('md:inline-flex'), 'Expected md:inline-flex for desktop viewports');
+    assert.ok(!classes.includes('inline-flex'), 'Unprefixed inline-flex must not override hidden via twMerge');
+    assert.ok(classes.includes('hover:bg-transparent'));
+    assert.ok(classes.includes('hover:text-primary'));
+
+    click(button);
+    assert.deepEqual(details, [{ tab: 'shortcuts' }]);
+  } finally {
+    window.removeEventListener(EVENT_SHOW_SHORTCUTS, onShowShortcuts);
+  }
 });

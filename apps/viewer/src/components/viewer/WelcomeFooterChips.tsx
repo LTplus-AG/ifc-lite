@@ -62,7 +62,7 @@ export function WelcomeFooterChips({ tourAvailable, hasRecentFiles = false }: {
           variant="ghost"
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent(EVENT_SHOW_SHORTCUTS, { detail: { tab: 'shortcuts' } }))}
-          className={`hidden h-auto cursor-pointer p-0 text-xs font-normal text-muted-foreground hover:bg-transparent md:inline-flex ${LINK}`}
+          className={`${LINK} hidden h-auto cursor-pointer p-0 text-xs font-normal text-muted-foreground hover:bg-transparent md:inline-flex`}
         >
           <Command className="h-3 w-3" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.footer.shortcutsLabel')}</span>

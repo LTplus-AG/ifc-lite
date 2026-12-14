@@ -1950,7 +1950,6 @@ test('stripScheduleEntities allows valid literals with ;#id= while refusing lite
     "#11=IFCWALL('w',#10,'note;#5=old',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'a;/*c*/#5=b',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'a);/*c*/#5=b',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'note;#5=IFCWALL(',$,$,$,$,$,$);",
   ];
   for (const wallLine of validLines) {
     const source = SAMPLE_STEP
@@ -2169,5 +2168,65 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
     () => injectScheduleIntoStep(swallowedWithComments, null, STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('5', 'IFCWALL'),
     'swallowed boundary with closed trivia comments still refuses #5',
+  );
+});
+
+test('stripScheduleEntities refuses a header literal swallowing a section boundary into IFCTASK (#13370)', () => {
+  const makeHeaderSwallowStep = (dataHead: string) => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4''));",
+    'ENDSEC;',
+    dataHead,
+    '#10=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);',
+    "#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);",
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const headerSwallowingTask = makeHeaderSwallowStep(
+    "DATA;\n#1=IFCTASK(',',#10,$,$,$,$,$,$,$,.F.,$,$,');",
+  );
+  const schemaOffset = headerSwallowingTask.indexOf("FILE_SCHEMA(('IFC4''));");
+  const headerRefusal = new RegExp(
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${schemaOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+
+  for (const schedule of [makeGeneratedSchedule(), null] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(headerSwallowingTask, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      headerRefusal,
+      'edited export must refuse when header literal swallows DATA; #1=IFCTASK(',
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(headerSwallowingTask, null, STUB_STORE, { scheduleIsEdited: false }),
+    headerSwallowingTask,
+    'unedited null export stays untouched',
+  );
+
+  for (const [label, dataHead] of [
+    ['minimal task across section boundary', "DATA;\n#1=IFCTASK(',',');"],
+    ['complex instance across section boundary', "DATA;\n#1=(IFCA(',','));"],
+    ['trivia-padded record head across section boundary', "DATA; /* c */ #1 /* id */ = /* t */ IFCTASK /* p */ (',',');"],
+  ] as const) {
+    const source = makeHeaderSwallowStep(dataHead);
+    assert.throws(
+      () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+      headerRefusal,
+      `${label}: edited export must refuse`,
+    );
+  }
+
+  const acceptedFalseRefusal = SAMPLE_STEP
+    .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", "#11=IFCWALL('w',#10,'note;#5=IFCWALL(',$,$,$,$,$,$);")
+    .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+  assert.throws(
+    () => injectScheduleIntoStep(acceptedFalseRefusal, null, STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('11', 'IFCWALL'),
+    'well-formed literal matching ;#id=TYPE( triggers accepted false refusal',
   );
 });

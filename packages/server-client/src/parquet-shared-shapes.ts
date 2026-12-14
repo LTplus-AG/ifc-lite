@@ -27,7 +27,7 @@
  * block named twice, so it decodes to the same flat meshes as before.
  */
 
-import type { MeshData } from './types.js';
+import type { MeshData } from './core-types.js';
 import { buildFlatMesh, readFlatBlock, readFlatColumns, type FlatColumns } from './parquet-flat-rows.js';
 import { meshSlabs, type MeshBufferOptions } from './typed-array-slab.js';
 import { readSourceId, transformFields } from './parquet-columns.js';

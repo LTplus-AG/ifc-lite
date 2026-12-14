@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable the 404 cached-geometry fallback in client-parquet.ts so a damaged cache entry fails with NOT_FOUND instead of uploading and fails parse-parquet-cache-fallback.test.ts (#13375).",
+  "key": "packages/server-client/src/client-parquet.ts",
+  "mutation": "tests/evidence/server-client-parquet/skip-cached-404-fallback.oracle.patch",
+  "test": "packages/server-client/src/parse-parquet-cache-fallback.test.ts"
+}

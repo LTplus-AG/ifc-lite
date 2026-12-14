@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/store/typeVisibilityPersistence.ts
++++ b/apps/viewer/src/store/typeVisibilityPersistence.ts
+@@ -88,7 +88,7 @@ export function getPersistedTypeVisibility(): TypeVisibility {
+     // upgrade instead of grids silently reappearing (PR #868 review).
+     ifcGrid:         readPersistedBool(
+       TYPE_VISIBILITY_STORAGE_KEYS.ifcGrid,
+-      TYPE_VISIBILITY_SEMANTIC_DEFAULTS.ifcGrid,
++      readPersistedBool(TYPE_VISIBILITY_STORAGE_KEYS.ifcAnnotations, TYPE_VISIBILITY_SEMANTIC_DEFAULTS.ifcGrid),
+     ),
+     structuralGlyphs: readPersistedBool(TYPE_VISIBILITY_STORAGE_KEYS.structuralGlyphs, TYPE_VISIBILITY_SEMANTIC_DEFAULTS.structuralGlyphs),
+   };

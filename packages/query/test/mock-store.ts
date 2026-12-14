@@ -31,7 +31,7 @@ export {
   QuantityType,
 };
 
-export interface MockEntity {
+interface MockEntity {
   expressId: number;
   type: string;
   globalId: string;
@@ -58,7 +58,7 @@ export interface MockQuantity {
   value: number;
 }
 
-export interface MockRelationship {
+interface MockRelationship {
   source: number;
   target: number;
   type: RelationshipType;
@@ -71,7 +71,7 @@ export interface MockRelationship {
  * (elevation then defaults to 0) — useful for onStorey() fixtures that need
  * an extra, unrelated map entry to make a wrong-key lookup observable.
  */
-export interface MockSpatialHierarchyOptions {
+interface MockSpatialHierarchyOptions {
   projectId: number;
   projectName?: string;
   /** storeyId -> element expressIds, inserted in the given key order. */
@@ -87,7 +87,7 @@ export interface MockSpatialHierarchyOptions {
 }
 
 /** Minimal spatial index descriptor for mocking `IfcDataStore.spatialIndex`. */
-export interface MockSpatialIndexOptions {
+interface MockSpatialIndexOptions {
   queryAABBResult?: number[];
   raycastResult?: number[];
 }

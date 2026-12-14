@@ -14,7 +14,7 @@ import type { DiffEntry, FacetContext, RequirementField, SpecField } from './typ
 
 const INFO_FIELDS: readonly InfoField[] = ['title', 'copyright', 'version', 'description', 'author', 'date', 'purpose', 'milestone'];
 
-export const SPEC_FIELDS: readonly SpecField[] = [
+const SPEC_FIELDS: readonly SpecField[] = [
   'name',
   'description',
   'instructions',
@@ -28,7 +28,7 @@ export const SPEC_FIELDS: readonly SpecField[] = [
 
 const REQUIREMENT_FIELDS: readonly RequirementField[] = ['optionality', 'cardinalityRaw', 'description', 'instructions'];
 
-export function same(x: unknown, y: unknown): boolean {
+function same(x: unknown, y: unknown): boolean {
   return canonical(x) === canonical(y);
 }
 
@@ -67,12 +67,12 @@ export function customEntries(a: StudioDocument, b: StudioDocument): DiffEntry[]
   return out;
 }
 
-export function specField(spec: IDSSpecification, field: SpecField): unknown {
+function specField(spec: IDSSpecification, field: SpecField): unknown {
   return field === 'applicabilityCardinality' ? spec.applicability.cardinality : spec[field];
 }
 
 /** required / optional / prohibited, as IDS reads minOccurs and maxOccurs. */
-export function specCardinality(spec: IDSSpecification): SpecCardinality {
+function specCardinality(spec: IDSSpecification): SpecCardinality {
   if (spec.maxOccurs === 0) return 'prohibited';
   return (spec.minOccurs ?? 0) >= 1 ? 'required' : 'optional';
 }

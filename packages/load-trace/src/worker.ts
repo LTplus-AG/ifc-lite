@@ -12,7 +12,7 @@ export const TRACE_ENABLE_MESSAGE = 'load-trace:enable';
 /** Worker -> main: finished spans, see `WorkerTracePayload`. */
 export const TRACE_SPANS_MESSAGE = 'load-trace:spans';
 
-export interface TraceEnableMessage { type: typeof TRACE_ENABLE_MESSAGE; thread: string }
+interface TraceEnableMessage { type: typeof TRACE_ENABLE_MESSAGE; thread: string }
 export interface TraceSpansMessage { type: typeof TRACE_SPANS_MESSAGE; payload: WorkerTracePayload }
 
 export interface WorkerSpanRecorder {

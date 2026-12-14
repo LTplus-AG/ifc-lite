@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { DatasetError, lcadataSource } from '../src/index.js';
-import { syntheticJson } from './helpers.js';
+import { BUDGET_MS, cpuMs, syntheticJson } from './helpers.js';
 
 function fakeFetch(status: number, body: unknown) {
   const seen: Array<{ url: string; init?: RequestInit }> = [];
@@ -66,11 +66,12 @@ describe('lcadataSource', () => {
   });
 
   it('builds the URL from a long base in linear time (Astra round 2 on #13361)', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
-    const started = performance.now();
-    await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
-    expect(performance.now() - started).toBeLessThan(200);
-    expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
+    const ms = await cpuMs(async () => {
+      const { fetch, seen } = fakeFetch(200, syntheticJson());
+      await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
+      expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
+    });
+    expect(ms).toBeLessThan(BUDGET_MS);
   });
 
   it('keeps a same-origin proxy base relative to the root (/code-review on #13361)', async () => {

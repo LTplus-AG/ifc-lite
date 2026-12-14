@@ -16,9 +16,41 @@ import type { MaterialInfo, MaterialLayerInfo, MaterialProfileInfo, MaterialCons
  * (IFC4) are instances of `IfcMaterialLayer` / `IfcMaterialProfile`, so an
  * exact-name test dropped every member a tapered or offset layer set carried.
  */
-function isMaterialMemberOf(typeUpper: string, expectedUpper: string): boolean {
+export function isMaterialMemberOf(typeUpper: string, expectedUpper: string): boolean {
     return typeUpper === expectedUpper
         || getInheritanceChain(typeUpper).some((ancestor) => ancestor.toUpperCase() === expectedUpper);
+}
+
+/** Decode an IfcNormalisedRatioMeasure (bare or typed wrapper), rejecting values outside [0, 1]. */
+export function decodeConstituentFraction(value: unknown): number | undefined {
+    const raw = Array.isArray(value) && value.length === 2
+        && String(value[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
+    const fraction = getNumber(raw);
+    return fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined;
+}
+
+const TAPERING_PROFILE_SET_ENDPOINTS = [[0, 'Start'], [3, 'End']] as const;
+
+/**
+ * Read the legal `IfcMaterialProfileSet` endpoints (`ForProfileSet`, `ForProfileEndSet`)
+ * of an `IfcMaterialProfileSetUsageTapering`. Only a profile set is legal at either
+ * endpoint; invalid or self-referential targets mark `unresolved` instead of recursing.
+ */
+export function readTaperingProfileSetEndpoints(
+    read: MaterialRecordReader,
+    attrs: readonly unknown[],
+): { endpoints: Array<{ position: 'Start' | 'End'; setId: number }>; unresolved: boolean } {
+    const endpoints: Array<{ position: 'Start' | 'End'; setId: number }> = [];
+    let unresolved = false;
+    for (const [slot, position] of TAPERING_PROFILE_SET_ENDPOINTS) {
+        const id = getReference(attrs[slot]);
+        if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') {
+            unresolved = true;
+            continue;
+        }
+        endpoints.push({ position, setId: id });
+    }
+    return { endpoints, unresolved };
 }
 
 /**
@@ -67,11 +99,11 @@ export function resolveMaterial(
     if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') {
         // Only a set is legal at either endpoint. Never recurse into another
         // usage, even if a malformed file points back at this relationship.
+        const { endpoints, unresolved: endpointUnresolved } = readTaperingProfileSetEndpoints(read, attrs);
+        if (endpointUnresolved) unresolved = true;
         const profiles: MaterialProfileInfo[] = [];
-        for (const [slot, position] of [[0, 'Start'], [3, 'End']] as const) {
-            const id = getReference(attrs[slot]);
-            if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') { unresolved = true; continue; }
-            const set = resolveMaterial(store, read, id, new Set(), originEntityId);
+        for (const { position, setId } of endpoints) {
+            const set = resolveMaterial(store, read, setId, new Set(), originEntityId);
             // An endpoint without profiles is a gap, as the server counts it.
             if (!set?.profiles?.length || set.unresolved) unresolved = true;
             for (const profile of set?.profiles ?? []) profiles.push({ ...profile, position, setName: set?.name });
@@ -233,14 +265,11 @@ export function resolveMaterial(
                     }
                 }
 
-                const raw = ca[3];
-                const fraction = getNumber(Array.isArray(raw) && raw.length === 2
-                    && String(raw[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? raw[1] : raw);
                 constituents.push({
                     ...(index !== constituents.length && { sourceIndex: index + 1 }),
                     materialName,
                     name: typeof ca[0] === 'string' ? ca[0] : undefined,
-                    fraction: fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined,
+                    fraction: decodeConstituentFraction(ca[3]),
                     category: typeof ca[4] === 'string' ? ca[4] : undefined,
                     materialCategory,
                 });

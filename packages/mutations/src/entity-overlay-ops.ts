@@ -146,7 +146,7 @@ export function writeEntityTypeOverlay(
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
-export function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
   const stash: ForgottenEntityOverlay = {
     propertyEntries: [],
     quantityEntries: [],

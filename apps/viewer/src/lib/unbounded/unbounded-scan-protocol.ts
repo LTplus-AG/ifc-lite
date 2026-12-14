@@ -26,6 +26,10 @@ export interface ScoutResult extends ScanFrame {
   voidVals: Uint32Array;
   styleKeys: Uint32Array;
   styleVals: Uint32Array;
+  matKeys: Uint32Array;
+  matVals: Uint32Array;
+  typeKeys: Uint32Array;
+  typeVals: Uint32Array;
   window0BoundsMin: Point;
   window0BoundsMax: Point;
 }
@@ -43,6 +47,12 @@ export interface ScanCompletePayload {
   boundsMaxYup: Point;
   spatialTree: UnboundedSpatialTreeData;
 }
+
+// The hot tables live in OPFS. Bound the remaining resident metadata too,
+// including adversarial input with a decreasing ID on every record.
+export const MAX_BLOCKS = 2 ** 21;
+export const MAX_MAPS = 2 ** 18;
+export const MAX_TILES = 2 ** 19;
 
 export const SCAN_CREDITS = 4;
 export type ScanRequest =

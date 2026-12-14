@@ -1,0 +1,11 @@
+--- a/scripts/lib/vitest-include-glob.mjs
++++ b/scripts/lib/vitest-include-glob.mjs
+@@ -28,7 +28,7 @@
+       re += '(?:.*/)?';
+       i = j;
+     } else if (c === '*') {
+-      re += '.*';
++      re += '[^/]*';
+       i++;
+     } else if (c === '?') {
+       re += '[^/]';

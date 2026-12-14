@@ -16,7 +16,7 @@ export const pack38En = {
   'viewportLighting.container.emptyState.webgpuBanner.showTroubleshooting': 'Show Troubleshooting',
   'viewportLighting.container.emptyState.heading': 'Open a model',
   'viewportLighting.container.emptyState.lead.returning': 'Pick a file from your computer, or continue where you left off.',
-  'viewportLighting.container.emptyState.lead.firstVisit': 'Pick a file from your computer, or start from one of the samples below.',
+  'viewportLighting.container.emptyState.lead.firstVisit': 'Try the sample building. Select a wall to see its properties.',
   'viewportLighting.container.emptyState.hostOpens.heading': 'No model open',
   'viewportLighting.container.emptyState.hostOpens.lead': 'Open a model from the page that brought you here.',
   'viewportLighting.container.emptyState.recentFiles.reopen': 'Reopen',
@@ -52,6 +52,7 @@ export const pack38En = {
   // The demo-kit sample (#5840), loaded through the same `loadFile` as any
   // user file. Listed under "No model handy?", after the user's own file.
   'viewportLighting.container.emptyState.loadDemo.button': 'Demo project',
+  'viewportLighting.container.emptyState.loadDemo.explore': 'Explore sample building',
   'viewportLighting.container.emptyState.loadDemo.failed': 'The demo project could not be loaded. Check your connection and try again.',
   'viewportLighting.container.emptyState.layersDemo': 'Layers demo',
   "yearOneFilm.title": "Year one",

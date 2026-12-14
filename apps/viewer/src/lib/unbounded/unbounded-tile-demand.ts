@@ -1,0 +1,142 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import type { OpfsStorageClient } from './opfs-storage-client.js';
+import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
+import {
+  DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
+} from './unbounded-demand-scheduler.js';
+import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
+
+type Point = readonly [number, number, number];
+type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
+type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'>;
+
+export function center(min: Point, max: Point): [number, number, number] {
+  return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+}
+
+export function completeTile(result: EncodedTile): boolean {
+  return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
+}
+
+interface DemandOptions {
+  cache: TileCache;
+  meshers: Pick<RecyclingMesherPool, 'mesh'>;
+  layer: TileLayer;
+  signal: AbortSignal;
+  onWarning: (error: Error) => void;
+  onUpload: (tile: UnboundedTilePayload) => void;
+}
+
+/** Recompute the working set on view changes. At most two reads/meshes
+ * are in flight. Never cycle through evicted tiles for a stationary view. */
+export class TileDemand {
+  private readonly resident = new Set<number>();
+  private readonly running = new Set<number>();
+  private readonly attempted = new Set<number>();
+  private targets: UnboundedTileMeta[] = [];
+  private last?: { eye: Point; height: number; forward?: Point };
+  private lastRefresh = -Infinity;
+  private pending?: ReturnType<typeof setTimeout>;
+  private latest?: { eye: Point; height: number; forward?: Point };
+
+  constructor(private readonly tiles: UnboundedTileMeta[], private readonly options: DemandOptions) {
+    options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
+  }
+
+  update(eye: Point, height: number, now = performance.now(), forward?: Point): void {
+    if (this.options.signal.aborted) return;
+    const delay = 100 - (now - this.lastRefresh);
+    if (delay > 0) {
+      this.latest = { eye: [...eye], height, forward };
+      this.pending ??= setTimeout(() => {
+        this.pending = undefined;
+        if (this.latest) this.update(this.latest.eye, this.latest.height, performance.now(), this.latest.forward);
+      }, delay);
+      return;
+    }
+    clearTimeout(this.pending);
+    this.pending = undefined;
+    this.latest = undefined;
+    const last = this.last;
+    if (last && last.height === height && eye.every((v, i) => v === last.eye[i]) &&
+      (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
+    this.last = { eye: [...eye], height, forward };
+    this.lastRefresh = now;
+    // Include residents in the ranking. Otherwise a full pool locks the
+    // camera to its initial tiles, or refetches lower-ranked tiles forever.
+    this.targets = selectDemandTiles({
+      tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES, hasTile: () => false, isInFlight: () => false,
+    });
+    this.attempted.clear();
+    this.pump();
+  }
+
+  private pump(): void {
+    const { layer, signal, onWarning } = this.options;
+    if (signal.aborted) return;
+    for (const tile of this.targets) {
+      if (this.running.size >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
+      const id = tile.tileId;
+      if (this.running.has(id) || this.attempted.has(id) || layer.hasTile(id)) continue;
+      this.running.add(id);
+      this.attempted.add(id);
+      void this.load(tile).catch(error => {
+        if (!signal.aborted) onWarning(error instanceof Error ? error : new Error(String(error)));
+      }).finally(() => {
+        this.running.delete(id);
+        this.pump();
+      });
+    }
+  }
+
+  private wanted(id: number): boolean {
+    return !this.options.signal.aborted && this.targets.some(t => t.tileId === id);
+  }
+
+  private async load(tile: UnboundedTileMeta): Promise<void> {
+    const { cache, meshers, layer, signal, onUpload, onWarning } = this.options;
+    const id = tile.tileId;
+    const cached = await cache.readCachedTile(id);
+    if (!this.wanted(id)) return;
+    let payload = cached && decodeTilePayload(cached);
+    let save: ArrayBuffer | undefined;
+    if (!payload || payload.tileId !== id) {
+      const productIds = await cache.readTileProducts(id);
+      if (!this.wanted(id)) return;
+      if (!productIds.length || productIds.length !== tile.productCount) {
+        throw new Error('Invalid IFC tile product index for tile ' + id);
+      }
+      const result = await meshers.mesh({
+        tileId: id, productIds, originYup: center(tile.min, tile.max),
+      }, signal);
+      if (!this.wanted(id)) return;
+      payload = decodeTilePayload(result.buffer);
+      if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
+      if (completeTile(result)) save = result.buffer;
+      else onWarning(new Error('Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
+        ' missing references, ' + result.missingProducts.length + ' missing products, ' +
+        result.failedProducts.length + ' failed products)'));
+    }
+    if (!this.wanted(id)) return;
+    for (const existing of this.resident) {
+      if (!layer.hasTile(existing)) this.resident.delete(existing);
+    }
+    if (this.resident.size >= DEFAULT_MAX_RESIDENT_TILES) {
+      const victim = [...this.resident].find(key => !this.wanted(key));
+      if (victim === undefined) return;
+      layer.evictTile(victim);
+      this.resident.delete(victim);
+    }
+    if (!layer.uploadTile(payload)) throw new Error('GPU upload refused for IFC tile ' + id);
+    this.resident.add(id);
+    if (layer.hasTile(0)) layer.evictTile(0);
+    onUpload(payload);
+    // decodeTilePayload owns its page data, so the encoded bytes can move.
+    if (save && !signal.aborted) await cache.writeCachedTile(id, save, true);
+  }
+}

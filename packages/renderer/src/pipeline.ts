@@ -19,20 +19,10 @@ import { texturedShaderSource } from './shaders/textured.wgsl.js';
 import { packClipBox } from './clip-box.js';
 import { MESH_FLAGS_BYTE_OFFSET, MESH_UNIFORM_BYTES, MESH_UNIFORM_FLOATS } from './mesh-rte-uniforms.js';
 import { packMeshMaterial } from './mesh-material.js';
-import {
-    ENVIRONMENT_UNIFORM_SIZE,
-    packEnvironmentUniforms,
-    resolveEnvironment,
-    type LightingEnvironment,
-} from './environment.js';
-import { SelectionColorUniform } from './overlay-theme-uniforms.js';
-
-/**
- * Bytes of the sun shadow uniform (#2670): lightViewProj mat4 (64) + two vec4
- * param rows (32). Row 1 = (texelSize, enabled, normalBias, pcfRadius); row 2 =
- * (depthBias, _, _, _). Kept in lockstep with the WGSL `Shadow` struct.
- */
-const SHADOW_UNIFORM_SIZE = 96;
+import type { LightingEnvironment } from './environment.js';
+import type { SelectionColorUniform } from './overlay-theme-uniforms.js';
+import { PipelineAttachments, readMaxSampleCount } from './pipeline-attachments.js';
+import { PipelineEnvironment } from './pipeline-environment.js';
 
 export class RenderPipeline {
     readonly visibility: OpaqueVisibilityPass;
@@ -57,97 +47,32 @@ export class RenderPipeline {
     private makeTransparentPipeline!: () => GPURenderPipeline;
     private overlayPipeline: GPURenderPipeline | null = null;  // deprecated equal-depth overlay (#6076); built only if getOverlayPipeline() is called
     private makeOverlayPipeline!: () => GPURenderPipeline;
-    private readonly emptyEntityColorTable: GPUBuffer;  // header-only table bound until a scene writes one (#6076)
-    private entityColorTableBuffer: GPUBuffer;
     private texturedPipeline: GPURenderPipeline | null = null;  // Pipeline for textured meshes (#961, lazy)
     private makeTexturedPipeline!: () => GPURenderPipeline;
     private texturedBindGroupLayout: GPUBindGroupLayout;  // group(0): uniform + texture + sampler
     private streamBaseDescriptor!: GPURenderPipelineDescriptor; // opaque base the draw-stream pipelines derive from
-    private depthTexture: GPUTexture;
-    private depthTextureView: GPUTextureView;
-    // depth-only view of depthTexture for sampling as texture_depth_2d in
-    // post-processing. Required because depth24plus-stencil8 needs an explicit
-    // aspect when bound as a depth texture.
-    private depthOnlyTextureView: GPUTextureView;
-    // stencil-only view — lets the cap quad read the stencil count as an
-    // unsigned integer texture.
-    private stencilTextureView: GPUTextureView;
-    private objectIdTexture: GPUTexture;
-    private objectIdTextureView: GPUTextureView;
-    // depth24plus-stencil8: depth range is enough at reverse-Z precision, and
-    // stencil8 lets SectionCapRenderer count back/front face intersections
-    // with the clipping plane for filled cap rendering.
-    private depthFormat: GPUTextureFormat = 'depth24plus-stencil8';
-    private colorFormat: GPUTextureFormat;
-    private objectIdFormat: GPUTextureFormat = 'rgba8unorm';
-    private multisampleTexture: GPUTexture | null = null;
-    private multisampleTextureView: GPUTextureView | null = null;
-    private sampleCount: number = 4;  // MSAA sample count
+    private readonly attachments: PipelineAttachments;
+    private readonly environment: PipelineEnvironment;
+    private readonly colorFormat: GPUTextureFormat;
+    private readonly depthFormat: GPUTextureFormat;
+    private readonly objectIdFormat: GPUTextureFormat;
+    private readonly sampleCount: number;
     private uniformBuffer: GPUBuffer;
     private bindGroup: GPUBindGroup;
     private bindGroupLayout: GPUBindGroupLayout;  // Explicit layout shared between pipelines
-    // Global lighting environment at group(1): one small uniform buffer,
-    // bound once per pass, shared by every pipeline derived from the main
-    // shader (opaque/selection/transparent/overlay/textured).
-    private environmentBuffer: GPUBuffer;
-    private environmentBindGroup: GPUBindGroup;
-    private environmentBindGroupLayout: GPUBindGroupLayout;
-    private environmentScratch = new Float32Array(ENVIRONMENT_UNIFORM_SIZE / 4);
-    // Sun shadow map (#2670, Phase 2b): the depth map lives in ShadowPass; the
-    // environment bind group (group 1) carries a view of it at binding 1, a
-    // comparison sampler at binding 2, and the light matrix + params at binding
-    // 3 — so EVERY main-family pipeline (all already bind group 1) can sample
-    // shadows with no pipeline-layout change. A 1×1 dummy depth texture is
-    // bound while shadows are off (the uniform's `enabled` flag gates sampling).
-    private shadowSampler: GPUSampler;
-    private shadowUniformBuffer: GPUBuffer;
-    private dummyShadowTexture: GPUTexture;
-    private dummyShadowView: GPUTextureView;
-    private currentShadowView: GPUTextureView;
     readonly selectionColorUniform: SelectionColorUniform; // (#5484) — Renderer.setOverlayTheme writes it via .update()
-    private currentWidth: number;
-    private currentHeight: number;
 
     constructor(device: WebGPUDevice, width: number = 1, height: number = 1, colorFormat = device.getFormat()) {
-        this.currentWidth = width;
-        this.currentHeight = height;
         this.device = device.getDevice();
         this.colorFormat = colorFormat;
 
         // Check MSAA support and adjust sample count
         // 4x MSAA provides good anti-aliasing for thin geometry
-        const maxSampleCount = (this.device.limits as unknown as Record<string, number>)?.maxSampleCount ?? 4;
-        this.sampleCount = Math.min(4, maxSampleCount);
+        this.sampleCount = Math.min(4, readMaxSampleCount(this.device.limits));
         this.visibility = new OpaqueVisibilityPass(this.device, this.sampleCount, () => sectionExclusions(this.device).bindGroup);
-
-        // Create depth texture with MSAA support
-        this.depthTexture = this.device.createTexture({
-            size: { width, height },
-            format: this.depthFormat,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-            sampleCount: this.sampleCount > 1 ? this.sampleCount : 1,
-        });
-        this.depthTextureView = this.depthTexture.createView();
-        this.depthOnlyTextureView = this.depthTexture.createView({ aspect: 'depth-only' });
-        this.stencilTextureView = this.depthTexture.createView({ aspect: 'stencil-only' });
-        this.objectIdTexture = this.device.createTexture({
-            size: { width, height },
-            format: this.objectIdFormat,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-            sampleCount: this.sampleCount > 1 ? this.sampleCount : 1,
-        });
-        this.objectIdTextureView = this.objectIdTexture.createView();
-
-        // Create multisample color texture for MSAA
-        if (this.sampleCount > 1) {
-            this.multisampleTexture = this.device.createTexture({
-                size: { width, height },
-                format: this.colorFormat,
-                usage: GPUTextureUsage.RENDER_ATTACHMENT,
-                sampleCount: this.sampleCount,
-            });
-            this.multisampleTextureView = this.multisampleTexture.createView();
-        }
+        this.attachments = new PipelineAttachments(this.device, width, height, this.colorFormat, this.sampleCount);
+        this.depthFormat = this.attachments.getDepthFormat();
+        this.objectIdFormat = this.attachments.getObjectIdFormat();
 
         // Per-draw mesh uniform: camera, model, colour, material, section/clip, quant params,
         // the appended RTE frame and overrideParams (MESH_UNIFORM_OFFSET, mesh-rte-uniforms.ts).
@@ -167,74 +92,16 @@ export class RenderPipeline {
             ],
         });
 
-        // Lighting environment at group(1) — written once per frame from
-        // RenderOptions.environment, initialized to the legacy default look.
-        // Bindings 1..3 carry the sun shadow map (#2670): depth texture,
-        // comparison sampler, and the light matrix + params uniform.
-        this.environmentBindGroupLayout = this.device.createBindGroupLayout({
-            label: 'environment-bgl',
-            entries: [
-                {
-                    binding: 0,
-                    visibility: GPUShaderStage.FRAGMENT,
-                    buffer: { type: 'uniform' },
-                },
-                {
-                    binding: 1,
-                    visibility: GPUShaderStage.FRAGMENT,
-                    texture: { sampleType: 'depth' },
-                },
-                {
-                    binding: 2,
-                    visibility: GPUShaderStage.FRAGMENT,
-                    sampler: { type: 'comparison' },
-                },
-                { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-                { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }, // selectionColorUniform (#5484)
-                { binding: 5, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }, // entity colour table (#6076); vertex: painted depth nudge
-            ],
-        });
-        this.environmentBuffer = this.device.createBuffer({
-            label: 'environment-uniforms',
-            size: ENVIRONMENT_UNIFORM_SIZE,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
-        this.selectionColorUniform = new SelectionColorUniform(this.device);
-        // Shadow-sampling resources. The comparison direction mirrors the
-        // reverse-Z depth pass (a receiver is lit when its depth is ≥ the stored
-        // closest-occluder depth). The dummy 1×1 depth texture is bound whenever
-        // no shadow map is active.
-        this.shadowSampler = this.device.createSampler({
-            label: 'shadow-cmp-sampler',
-            compare: 'greater-equal',
-            magFilter: 'linear',
-            minFilter: 'linear',
-        });
-        this.shadowUniformBuffer = this.device.createBuffer({
-            label: 'shadow-uniforms',
-            size: SHADOW_UNIFORM_SIZE,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
-        this.dummyShadowTexture = this.device.createTexture({
-            label: 'shadow-dummy-depth',
-            size: { width: 1, height: 1 },
-            format: 'depth32float',
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-        });
-        this.dummyShadowView = this.dummyShadowTexture.createView();
-        this.currentShadowView = this.dummyShadowView;
-        this.emptyEntityColorTable = this.device.createBuffer({ label: 'entity-color-table-empty', size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-        this.entityColorTableBuffer = this.emptyEntityColorTable;
+        this.environment = new PipelineEnvironment(this.device);
+        this.selectionColorUniform = this.environment.selectionColorUniform;
         sectionExclusions(this.device).retain();
-        this.environmentBindGroup = this.buildEnvironmentBindGroup();
-        this.updateEnvironment();
 
         const shaderModule = this.device.createShaderModule({
             code: rasterSceneShader(mainShaderSource, this.colorFormat),
         });
 
         const pipelineLayout = this.device.createPipelineLayout({
-            bindGroupLayouts: withSectionExclusions(this.device, [this.bindGroupLayout, this.environmentBindGroupLayout]),
+            bindGroupLayouts: withSectionExclusions(this.device, [this.bindGroupLayout, this.environment.getBindGroupLayout()]),
         });
 
         // Create render pipeline descriptor
@@ -477,7 +344,7 @@ export class RenderPipeline {
             const texturedModule = this.device.createShaderModule({ label: 'textured-shader', code: rasterSceneShader(texturedShaderSource, this.colorFormat) });
             return this.visibility.create({
                 label: 'textured-pipeline',
-                layout: this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environmentBindGroupLayout]) }),
+                layout: this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environment.getBindGroupLayout()]) }),
                 vertex: {
                     module: texturedModule, entryPoint: 'vs_main',
                     buffers: [{
@@ -619,39 +486,19 @@ export class RenderPipeline {
      * called once per frame with the resolved `RenderOptions.environment`.
      */
     updateEnvironment(env?: LightingEnvironment): void {
-        packEnvironmentUniforms(resolveEnvironment(env), this.environmentScratch);
-        this.device.queue.writeBuffer(this.environmentBuffer, 0, this.environmentScratch);
+        this.environment.updateEnvironment(env);
     }
 
     /** Base opaque descriptor + group(1) layout for the draw-stream pipelines (draw-stream.ts). */
-    getStreamBase(): { descriptor: GPURenderPipelineDescriptor; environmentLayout: GPUBindGroupLayout; colorFormat: GPUTextureFormat; depthFormat: GPUTextureFormat; sampleCount: number } { return { descriptor: this.streamBaseDescriptor, environmentLayout: this.environmentBindGroupLayout, colorFormat: this.colorFormat, depthFormat: this.depthFormat, sampleCount: this.sampleCount }; }
+    getStreamBase(): { descriptor: GPURenderPipelineDescriptor; environmentLayout: GPUBindGroupLayout; colorFormat: GPUTextureFormat; depthFormat: GPUTextureFormat; sampleCount: number } { return { descriptor: this.streamBaseDescriptor, environmentLayout: this.environment.getBindGroupLayout(), colorFormat: this.colorFormat, depthFormat: this.depthFormat, sampleCount: this.sampleCount }; }
     /** Lighting-environment bind group — set at group(1) once per render pass. */
     getEnvironmentBindGroup(): GPUBindGroup {
-        return this.environmentBindGroup;
-    }
-
-    /** (Re)build the group(1) bind group over the current shadow depth view. */
-    private buildEnvironmentBindGroup(): GPUBindGroup {
-        return this.device.createBindGroup({
-            label: 'environment-bg',
-            layout: this.environmentBindGroupLayout,
-            entries: [
-                { binding: 0, resource: { buffer: this.environmentBuffer } },
-                { binding: 1, resource: this.currentShadowView },
-                { binding: 2, resource: this.shadowSampler },
-                { binding: 3, resource: { buffer: this.shadowUniformBuffer } },
-                { binding: 4, resource: { buffer: this.selectionColorUniform.buffer } },
-                { binding: 5, resource: { buffer: this.entityColorTableBuffer } },
-            ],
-        });
+        return this.environment.getBindGroup();
     }
 
     /** Bind the scene's entity colour table (#6076); null binds the empty one. Rebuilds only on change. */
     setEntityColorTableBuffer(buffer: GPUBuffer | null): void {
-        const next = buffer ?? this.emptyEntityColorTable;
-        if (next === this.entityColorTableBuffer) return;
-        this.entityColorTableBuffer = next;
-        this.environmentBindGroup = this.buildEnvironmentBindGroup();
+        this.environment.setEntityColorTableBuffer(buffer);
     }
 
     /**
@@ -661,74 +508,26 @@ export class RenderPipeline {
      * state costs nothing per frame.
      */
     setShadowDepthView(view: GPUTextureView | null): void {
-        const next = view ?? this.dummyShadowView;
-        if (next === this.currentShadowView) return;
-        this.currentShadowView = next;
-        this.environmentBindGroup = this.buildEnvironmentBindGroup();
+        this.environment.setShadowDepthView(view);
     }
 
     /** Write the sun shadow uniform (light matrix + params). 96 bytes. */
     updateShadowUniform(data: Float32Array): void {
-        this.device.queue.writeBuffer(this.shadowUniformBuffer, 0, data);
+        this.environment.updateShadowUniform(data);
     }
 
     /**
      * Check if resize is needed
      */
     needsResize(width: number, height: number): boolean {
-        return this.currentWidth !== width || this.currentHeight !== height;
+        return this.attachments.needsResize(width, height);
     }
 
     /**
      * Resize depth texture
      */
     resize(width: number, height: number): void {
-        if (width <= 0 || height <= 0) return;
-
-        // Belt-and-suspenders clamp: callers are expected to clamp upstream, but
-        // texture creation must never exceed maxTextureDimension2D or every frame fails.
-        const maxDim = this.device.limits.maxTextureDimension2D;
-        width = Math.min(width, maxDim);
-        height = Math.min(height, maxDim);
-
-        this.currentWidth = width;
-        this.currentHeight = height;
-
-        this.depthTexture.destroy();
-        this.objectIdTexture.destroy();
-        this.depthTexture = this.device.createTexture({
-            size: { width, height },
-            format: this.depthFormat,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-            sampleCount: this.sampleCount > 1 ? this.sampleCount : 1,
-        });
-        this.depthTextureView = this.depthTexture.createView();
-        this.depthOnlyTextureView = this.depthTexture.createView({ aspect: 'depth-only' });
-        this.stencilTextureView = this.depthTexture.createView({ aspect: 'stencil-only' });
-        this.objectIdTexture = this.device.createTexture({
-            size: { width, height },
-            format: this.objectIdFormat,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-            sampleCount: this.sampleCount > 1 ? this.sampleCount : 1,
-        });
-        this.objectIdTextureView = this.objectIdTexture.createView();
-
-        // Recreate multisample texture
-        if (this.multisampleTexture) {
-            this.multisampleTexture.destroy();
-        }
-        if (this.sampleCount > 1) {
-            this.multisampleTexture = this.device.createTexture({
-                size: { width, height },
-                format: this.colorFormat,
-                usage: GPUTextureUsage.RENDER_ATTACHMENT,
-                sampleCount: this.sampleCount,
-            });
-            this.multisampleTextureView = this.multisampleTexture.createView();
-        } else {
-            this.multisampleTexture = null;
-            this.multisampleTextureView = null;
-        }
+        this.attachments.resize(width, height);
     }
 
     getPipeline(): GPURenderPipeline {
@@ -840,48 +639,48 @@ export class RenderPipeline {
     }
 
     getDepthTexture(): GPUTexture {
-        return this.depthTexture;
+        return this.attachments.getDepthTexture();
     }
 
     getDepthTextureView(): GPUTextureView {
-        return this.depthTextureView;
+        return this.attachments.getDepthTextureView();
     }
 
     /** Depth-only view (for sampling as texture_depth_* in shaders). */
     getDepthOnlyTextureView(): GPUTextureView {
-        return this.depthOnlyTextureView;
+        return this.attachments.getDepthOnlyTextureView();
     }
 
     /** Stencil-only view (for sampling stencil in the cap fill pass). */
     getStencilTextureView(): GPUTextureView {
-        return this.stencilTextureView;
+        return this.attachments.getStencilTextureView();
     }
 
     getDepthFormat(): GPUTextureFormat {
-        return this.depthFormat;
+        return this.attachments.getDepthFormat();
     }
 
     getObjectIdTextureView(): GPUTextureView {
-        return this.objectIdTextureView;
+        return this.attachments.getObjectIdTextureView();
     }
 
     /** Screen-sized attachments this pipeline owns, for render-target telemetry. */
     renderTargets(): (GPUTexture | null)[] {
-        return [this.depthTexture, this.objectIdTexture, this.multisampleTexture, this.visibility.renderTarget()];
+        return [...this.attachments.renderTargets(), this.visibility.renderTarget()];
     }
 
     /**
      * Get multisample texture view (for MSAA rendering)
      */
     getMultisampleTextureView(): GPUTextureView | null {
-        return this.multisampleTextureView;
+        return this.attachments.getMultisampleTextureView();
     }
 
     /**
      * Get sample count
      */
     getSampleCount(): number {
-        return this.sampleCount;
+        return this.attachments.getSampleCount();
     }
 
     getBindGroup(): GPUBindGroup {
@@ -913,17 +712,9 @@ export class RenderPipeline {
         this.destroyed = true;
         this.makeQuantizedPipelineAsync = null;
         this.quantizedPipelines = {};
-        this.depthTexture.destroy();
-        this.objectIdTexture.destroy();
-        this.multisampleTexture?.destroy();
-        this.multisampleTexture = null;
-        this.multisampleTextureView = null;
+        this.attachments.destroy();
         this.uniformBuffer.destroy();
-        this.environmentBuffer.destroy();
-        this.shadowUniformBuffer.destroy();
-        this.selectionColorUniform.destroy();
-        this.dummyShadowTexture.destroy();
-        this.emptyEntityColorTable.destroy();
+        this.environment.destroy();
         sectionExclusions(this.device).release();
     }
 }

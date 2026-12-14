@@ -22,7 +22,7 @@ export interface ValueProblem {
   message: string;
 }
 
-const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
+export const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
 const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 // Infinity as the IDS audit reads xs:double (upstream XmlRegex): `+INF` or `-INF`, not a bare `INF`.
 export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
@@ -57,7 +57,7 @@ const REBASE_TARGETS = new Set([...NUMERIC_BASES, 'xs:string']);
 /** XSD allows totalDigits and fractionDigits on these only (decimal and its derivations). */
 const DIGITS_BASES = new Set(['xs:decimal', 'xs:integer']);
 
-export function checkPattern(pattern: string): ValueProblem[] {
+function checkPattern(pattern: string): ValueProblem[] {
   if (pattern === '') return [{ code: 'GATE-VAL-003', message: 'pattern is empty' }];
   try {
     assertGuardedRegexPattern(pattern);

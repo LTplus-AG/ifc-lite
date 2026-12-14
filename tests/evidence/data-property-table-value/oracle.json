@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return [] instead of null for NULL list sentinel in property-table-value.ts getPropertyValue so property-table-list-values.test.ts catches the regression (#13382).",
+  "key": "packages/data/src/property-table-value.ts",
+  "mutation": "tests/evidence/data-property-table-value/null-list-as-empty.oracle.patch",
+  "test": "packages/data/src/property-table-list-values.test.ts"
+}

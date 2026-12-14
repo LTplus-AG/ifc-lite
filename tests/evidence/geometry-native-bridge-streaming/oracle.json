@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit unlistenShardReady() cleanup in runNativePackedShardPathStream finally block so native-bridge-streaming.test.ts detects leaked native-shard-ready listeners.",
+  "key": "packages/geometry/src/native-bridge-streaming.ts",
+  "mutation": "tests/evidence/geometry-native-bridge-streaming/skip-shard-unlisten.oracle.patch",
+  "test": "packages/geometry/src/native-bridge-streaming.test.ts"
+}

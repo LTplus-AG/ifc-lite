@@ -91,7 +91,7 @@ export function WallEndpointOverlay() {
 
   return (
     <svg
-      className="absolute inset-0 pointer-events-none z-30"
+      className="absolute inset-0 pointer-events-none z-(--z-hud-popover)"
       style={{ overflow: 'visible' }}
     >
       {/* Dashed axis line connecting the two handles — visual cue

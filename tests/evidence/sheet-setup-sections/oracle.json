@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning A3_LANDSCAPE unconditionally from findPaperSizeId desynchronizes the paper size combobox after selecting A4 Portrait and fails SheetSetupPanel.sections.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/SheetSetupSections.tsx",
+  "mutation": "tests/evidence/sheet-setup-sections/skip-paper-size-lookup.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/SheetSetupPanel.sections.test.tsx"
+}

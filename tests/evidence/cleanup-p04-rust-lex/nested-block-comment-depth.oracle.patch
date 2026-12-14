@@ -1,0 +1,10 @@
+--- a/scripts/lib/rust-lex.mjs
++++ b/scripts/lib/rust-lex.mjs
+@@ -78,6 +78,7 @@
+       let j = i + 2;
+       while (j < text.length && depth > 0) {
+         if (text[j] === '/' && text[j + 1] === '*') {
++          depth++;
+           j += 2;
+         } else if (text[j] === '*' && text[j + 1] === '/') {
+           depth--;

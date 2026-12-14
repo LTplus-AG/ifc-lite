@@ -156,7 +156,11 @@ const RUST_QTY = 'rust/processing/src/data_model/quantity.rs';
 const TS_QTY_MAP = 'packages/parser/src/columnar-parser-indexes.ts';
 const TS_QTY_COLLECT = 'packages/parser/src/quantity-collect.ts';
 const RUST_MATERIALS = 'rust/processing/src/data_model/materials.rs';
+// Two TS modules dispatch on material definitions: the MaterialInfo decoder
+// (the counterpart of materials.rs) and the member reader behind usage
+// weights and volumes. Each is compared on its own so one cannot cover the other.
 const TS_MATERIALS = 'packages/parser/src/material-definitions.ts';
+const TS_MATERIAL_MEMBERS = 'packages/parser/src/material-members.ts';
 const HIERARCHY_SCHEMA_DIST = 'packages/parser/dist/relationship-schema-slots.js';
 
 export { ALLOWLIST };
@@ -203,6 +207,13 @@ const CONCEPTS = [
     ts: () => tsMaterialTypes(read(TS_MATERIALS)),
     rustLabel: RUST_MATERIALS,
     tsLabel: TS_MATERIALS,
+  },
+  {
+    name: 'materialMembers',
+    rust: () => rustMaterialTypes(read(RUST_MATERIALS)),
+    ts: () => tsMaterialTypes(read(TS_MATERIAL_MEMBERS)),
+    rustLabel: RUST_MATERIALS,
+    tsLabel: TS_MATERIAL_MEMBERS,
   },
 ];
 

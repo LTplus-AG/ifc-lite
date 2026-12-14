@@ -6,7 +6,7 @@ import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm'
 import { EntityBlockIndex } from './entity-block-index.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
-import type { ScanCompletePayload, ScanFrame, ScanReply, ScoutResult } from './unbounded-scan-protocol.js';
+import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
 import { SpatialTileBinner } from './unbounded-tile-binning.js';
@@ -15,12 +15,6 @@ const WINDOW = 8 * 1024 * 1024;
 const SCOUT_HEAD = 2 * WINDOW;
 const SCOUT_TAIL = WINDOW / 2;
 const FIRST_PRODUCTS = 1024;
-
-// The hot tables live in OPFS. Bound the remaining resident metadata too,
-// including adversarial input with a decreasing ID on every record.
-const MAX_BLOCKS = 2 ** 21;
-const MAX_MAPS = 2 ** 18;
-const MAX_TILES = 2 ** 19;
 
 type FileSource = Pick<Blob, 'size' | 'slice'>;
 type Batch = Extract<ScanReply, { kind: 'scanBatch' }>;
@@ -62,6 +56,8 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const maps = new Set<number>();
   const ids: number[] = [];
   const voidKeys: number[] = [], voidVals: number[] = [], styleKeys: number[] = [], styleVals: number[] = [];
+  const typeKeys: number[] = [], typeVals: number[] = [];
+  const matKeys: number[] = [], matVals: number[] = [];
   const sum = [0, 0, 0];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -75,6 +71,10 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
       for (const val of out.voidVals) voidVals.push(val);
       for (const key of out.styleKeys) styleKeys.push(key);
       for (const val of out.styleVals) styleVals.push(val);
+      for (const key of out.typeKeys) typeKeys.push(key);
+      for (const val of out.typeVals) typeVals.push(val);
+      for (const key of out.matKeys) matKeys.push(key);
+      for (const val of out.matVals) matVals.push(val);
       for (let i = 0; i < out.prodIds.length; i++) {
         ids.push(out.prodIds[i]!);
         if (out.prodUnresolvedParent[i]) continue;
@@ -103,6 +103,8 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
     repMapIds: Uint32Array.from(maps),
     voidKeys: Uint32Array.from(voidKeys), voidVals: Uint32Array.from(voidVals),
     styleKeys: Uint32Array.from(styleKeys), styleVals: Uint32Array.from(styleVals),
+    typeKeys: Uint32Array.from(typeKeys), typeVals: Uint32Array.from(typeVals),
+    matKeys: Uint32Array.from(matKeys), matVals: Uint32Array.from(matVals),
     window0BoundsMin: resolved ? [min[0]! - x, min[2]! - z, y - max[1]!] : [-50, -50, -50],
     window0BoundsMax: resolved ? [max[0]! - x, max[2]! - z, y - min[1]!] : [50, 50, 50],
   };

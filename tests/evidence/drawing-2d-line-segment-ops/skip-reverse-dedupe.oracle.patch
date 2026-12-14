@@ -1,0 +1,10 @@
+--- a/packages/drawing-2d/src/line-segment-ops.ts
++++ b/packages/drawing-2d/src/line-segment-ops.ts
+@@ -55,6 +55,6 @@
+   // Reverse match
+   if (
+-    false && point2DDistance(a.start, b.end) < tolerance &&
++    point2DDistance(a.start, b.end) < tolerance &&
+     point2DDistance(a.end, b.start) < tolerance
+   ) {
+     return true;

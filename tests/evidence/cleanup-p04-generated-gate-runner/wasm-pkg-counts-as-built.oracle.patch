@@ -1,0 +1,11 @@
+--- a/scripts/lib/generated-gate-runner.mjs
++++ b/scripts/lib/generated-gate-runner.mjs
+@@ -51,7 +51,7 @@
+     if (pkg.private === true) return true;
+     // @ifc-lite/wasm ships from a committed pkg/ dir, not a built dist/ —
+     // its declarations are always "built" (see check-api-surface.mjs).
+-    return existsSync(join(pkgDir, d, 'dist'));
++    return existsSync(join(pkgDir, d, 'dist')) || existsSync(join(pkgDir, d, 'pkg'));
+   });
+ }
+ 

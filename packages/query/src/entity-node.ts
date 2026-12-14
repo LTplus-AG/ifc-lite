@@ -35,7 +35,7 @@ function coerceRaw(raw: IfcAttributeValue): string | number | boolean | null {
   return null;
 }
 
-export function extractAllEntityAttributesFromEntity(
+function extractAllEntityAttributesFromEntity(
   entity: IfcEntity,
   schemaVersion?: IfcDataStore['schemaVersion'],
 ): Array<{ name: string; value: string | number | boolean }> {

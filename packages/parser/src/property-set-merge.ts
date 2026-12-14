@@ -14,6 +14,8 @@
  * resolves sets from more than one source needs the same answer.
  */
 
+import type { ComplexSource, ComplexVisitor, GroupReader } from './quantity-collect.js';
+
 /**
  * Compose an occurrence's own named sets with those it inherits from its
  * `IfcTypeProduct`, the way IFC defines the inheritance: **per item (property
@@ -199,7 +201,7 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
     candidateIds: readonly number[],
     extract: (ids: number[]) => T[],
 ): void {
-    const fresh = candidateIds.filter((id) => !firstSourceIds.has(id));
+    const fresh = [...new Set(candidateIds)].filter((id) => !firstSourceIds.has(id));
     if (fresh.length === 0) return;
     const acceptedKeys = new Set<string>();
     for (const set of extract(fresh)) {
@@ -212,4 +214,64 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
         }
         into.push(set);
     }
+}
+
+/** Track complex-only owned sets so related definitions cannot override them. */
+export function ownedGroupReader(onComplex?: ComplexVisitor, checkComplex = false) {
+    const ownedGroups = new Set<string>();
+    const visitOwn: GroupReader | undefined = onComplex || checkComplex ? ((source, publish) => {
+        publish(onComplex);
+        ownedGroups.add(setIdentityKey(source));
+    }) : undefined;
+    return { ownedGroups, visitOwn };
+}
+
+/**
+ * Buffer each related definition's groups until the flat merge has chosen
+ * its winners. A complex-only definition supplies widths only if neither
+ * source contributed a flat set or an owned group with that identity. Replay in source order.
+ */
+export function appendRelatedQuantitySets<T extends { name: string; globalId?: string }>(
+    into: T[],
+    ownIds: ReadonlySet<number>,
+    ownKeys: ReadonlySet<string>,
+    candidateIds: readonly number[],
+    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource, reason?: string) => void) => T[],
+    visit?: ComplexVisitor,
+    ownedGroups?: ReadonlySet<string>,
+    onMissingMember?: (reason?: string) => void,
+): void {
+    if (!visit && !onMissingMember) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
+    const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource; reason?: string }[] = [];
+    const empty: { source: ComplexSource; reason?: string }[] = [];
+    appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
+        const groups: Parameters<GroupReader>[] = [];
+        let incomplete: ComplexSource | undefined;
+        let incompleteReason: string | undefined;
+        const sets = read([id], (...group) => groups.push(group), (source, reason) => {
+            if (incomplete) return;
+            incomplete = source;
+            incompleteReason = reason;
+        });
+        if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete, reason: incompleteReason });
+        else if (incomplete) empty.push({ source: incomplete, reason: incompleteReason });
+        return sets;
+    }));
+    if (!pending.length && !empty.length) return;
+    const accepted = new Set(into);
+    const claimed = new Set([...into.map(setIdentityKey), ...ownedGroups ?? []]);
+    for (const { flat, groups, incomplete, reason } of pending) {
+        if (flat && !accepted.has(flat)) continue;
+        const source = incomplete ?? groups[0][0];
+        if (!flat && (source.name || source.globalId)) {
+            const key = setIdentityKey(source);
+            if (claimed.has(key)) continue;
+            claimed.add(key);
+        }
+        if (incomplete) onMissingMember?.(reason);
+        for (const [, publish] of groups) publish(visit);
+    }
+    // A broken set with no surviving members cannot claim a duplicate's identity.
+    const survivingEmpty = empty.find(({ source: set }) => (!set.name && !set.globalId) || !claimed.has(setIdentityKey(set)));
+    if (survivingEmpty) onMissingMember?.(survivingEmpty.reason);
 }

@@ -1,0 +1,15 @@
+--- a/packages/ids/src/translation/describe-facet.ts
++++ b/packages/ids/src/translation/describe-facet.ts
+@@ -36,7 +36,11 @@
+     case 'material':
+       return describeMaterialFacet(facet, context, translations);
+     case 'partOf': // IDS 1.1 PREVIEW nested facets, if any, follow in brackets
+-      return describePartOfFacet(facet, context, translations, getRelationDescription);
++      return describeWithNestedFacets(
++        facet,
++        describePartOfFacet(facet, context, translations, getRelationDescription),
++        (n) => describeFacet(n, 'applicability', translations, getRelationDescription)
++      );
+     default:
+       return 'Unknown facet';
+   }

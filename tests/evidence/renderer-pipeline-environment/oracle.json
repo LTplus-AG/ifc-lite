@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit rebuilding the group(1) bind group in PipelineEnvironment.setShadowDepthView so pipeline-resources.test.ts observes the stale bind group.",
+  "key": "packages/renderer/src/pipeline-environment.ts",
+  "mutation": "tests/evidence/renderer-pipeline-environment/skip-shadow-rebind.oracle.patch",
+  "test": "packages/renderer/src/pipeline-resources.test.ts"
+}

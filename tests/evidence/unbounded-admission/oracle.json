@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Replacing the displayed model before WebGPU and storage admission discards it on an unsupported streaming load (#13165).",
+  "key": "apps/viewer/src/hooks/ingest/unboundedIfcLoad.ts",
+  "mutation": "tests/evidence/unbounded-admission/behaviour.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.unbounded.test.tsx"
+}

@@ -16,7 +16,7 @@ const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
   IfcRamp: ['01', '03', '11'],
   IfcRoof: ['01', '03', '07', '09', '10'],
   IfcWindow: ['03', '05'],
-  IfcDoor: ['05', '12'],
+  IfcDoor: ['05', '06', '07', '12'],
   IfcCurtainWall: ['05', '06'],
   IfcCovering: ['03', '04', '07', '10', '11'],
   IfcStair: ['01', '03', '07'],
@@ -31,8 +31,12 @@ const GROUPS_BY_TYPE = new Map(Object.entries(ELEMENT_TYPE_GROUPS).map(([type, g
 /** Subtypes that share their supertype's hints, e.g. `IfcWallStandardCase` and `IfcStairFlight`. */
 const SUBTYPE_SUFFIX = /(STANDARDCASE|ELEMENTEDCASE|FLIGHT)$/;
 
-export function groupHintsFor(ifcType: string | undefined): readonly string[] {
-  if (!ifcType) return [];
+/** Whether a KBOB code is in the element type's plausible groups; undefined when the type has no hints. */
+export function hintedGroups(ifcType: string | undefined): ((code: string) => boolean) | undefined {
+  if (!ifcType) return undefined;
   const type = ifcType.toUpperCase();
-  return GROUPS_BY_TYPE.get(type) ?? GROUPS_BY_TYPE.get(type.replace(SUBTYPE_SUFFIX, '')) ?? [];
+  const groups = GROUPS_BY_TYPE.get(type) ?? GROUPS_BY_TYPE.get(type.replace(SUBTYPE_SUFFIX, ''));
+  if (!groups) return undefined;
+  const prefixes = groups.map((g) => `${g}.`);
+  return (code) => prefixes.some((p) => code.startsWith(p));
 }

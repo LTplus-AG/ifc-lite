@@ -609,6 +609,9 @@ importers:
       rhino3dm:
         specifier: 8.35.0
         version: 8.35.0
+      saxes:
+        specifier: ^5.0.1
+        version: 5.0.1
       svg2pdf.js:
         specifier: ^2.9.0
         version: 2.9.0(jspdf@4.2.1)
@@ -2166,10 +2169,17 @@ importers:
         version: 6.0.3
 
   packages/lca:
+    dependencies:
+      '@ifc-lite/ai':
+        specifier: workspace:^
+        version: link:../ai
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
         version: 2026.11.26(vitest@5.1.2(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))
+      exceljs:
+        specifier: ^4.4.0
+        version: 4.4.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

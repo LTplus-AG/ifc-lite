@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Witnesses textured visibility/alpha-skip/override tinting, transparent individual mesh RTE packing, and instanced opaque/transparent sub-pass draws extracted into renderer-subpasses.ts.",
+  "key": "packages/renderer/src/renderer-subpasses.ts",
+  "mutation": "tests/evidence/renderer-subpasses/preserve-textured-alpha-skip.oracle.patch",
+  "test": "packages/renderer/src/renderer-subpasses.test.ts"
+}

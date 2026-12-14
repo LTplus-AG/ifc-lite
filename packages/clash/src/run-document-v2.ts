@@ -74,6 +74,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  * and only on an accepted review.
  */
 export function validateAnyClashRunDocument(value: unknown): AnyClashRunValidation {
+  const raw: unknown = value;
   if (!isRecord(value) || value.version !== CLASH_RUN_DOCUMENT_DISPOSITION_VERSION) return validateClashRunDocument(value);
   const errors: string[] = [];
   if (value.schema !== CLASH_RUN_DOCUMENT_V2_SCHEMA_ID) errors.push(`$.schema: expected ${JSON.stringify(CLASH_RUN_DOCUMENT_V2_SCHEMA_ID)}`);
@@ -88,11 +89,12 @@ export function validateAnyClashRunDocument(value: unknown): AnyClashRunValidati
   });
   const v1 = validateClashRunDocument({ ...value, schema: CLASH_RUN_DOCUMENT_SCHEMA_ID, version: CLASH_RUN_DOCUMENT_VERSION, findings: Array.isArray(value.findings) ? asV1Findings : value.findings });
   if (!v1.ok) errors.push(...v1.errors);
-  return errors.length ? { ok: false, errors } : { ok: true, document: value as unknown as ClashRunDocumentV2 };
+  return errors.length ? { ok: false, errors } : { ok: true, document: raw as ClashRunDocumentV2 };
 }
 
 type Schema = Record<string, unknown>;
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+type MutableV2Schema = Schema & { properties: Record<string, Schema> };
+const cloneSchema = (value: unknown): MutableV2Schema => JSON.parse(JSON.stringify(value)) as MutableV2Schema;
 
 let v2Schema: Schema | null = null;
 
@@ -103,7 +105,7 @@ let v2Schema: Schema | null = null;
  */
 export function getClashRunDocumentV2JsonSchema(): Schema {
   if (v2Schema) return v2Schema;
-  const schema = clone(CLASH_RUN_DOCUMENT_JSON_SCHEMA) as unknown as Schema & { properties: Record<string, Schema> };
+  const schema = cloneSchema(CLASH_RUN_DOCUMENT_JSON_SCHEMA);
   schema.$id = CLASH_RUN_DOCUMENT_V2_SCHEMA_ID;
   schema.title = 'ifc-lite clash run (version 2)';
   schema.description = 'Version 1 plus review.disposition: an accepted review may record that the clash was ignored. Written only when a review carries one.';

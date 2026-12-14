@@ -436,6 +436,7 @@ setMappedInstancePlan(sourceIds: Uint32Array): void;
 setGlobalInstancePlan(sourceIds: Uint32Array, counts: Uint32Array): void;
 addGlobalKeyPlan(jobIds: Uint32Array, planIndex: Uint32Array): void;
 setGlobalKeyPlanning(on: boolean): void;
+setGpuParametricEnabled(enabled: boolean): void;
 setInstantiatedTypeIds(ids: Uint32Array): void;
 setMaterialLayerIndex(/* per-element layer buildup columns, see the .d.ts */): void;
 clearPrePassCache(): void;
@@ -448,6 +449,8 @@ The global instance plan is opt-in; nothing changes until it is installed.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
 - The shard appends an `IFNL` key trailer after the data pools: the magic, a u32 template count, then one u64 key per template record as (hi, lo) u32 words. Records sharing a key across shards of one model are one template, and every keyed record carries its geometry. Readers that predate the trailer ignore it.
+- `setGpuParametricEnabled(true)` enables `IFGP` v1 descriptors for eligible standalone `IfcExtrudedAreaSolid`, `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid` and `IfcSurfaceCurveSweptAreaSolid` elements. The default is `false`. Unsupported elements and `processGeometryBatchInstanced` continue to use CPU meshing.
+- When enabled, call `takeGpuParametric(): Uint8Array` on the `MeshCollection` returned by `processGeometryBatch` or the `PartitionedBatch` returned by `processGeometryBatchPartitioned` before freeing it. Emitted elements are absent from the CPU meshes. The first call transfers the descriptors and subsequent calls return an empty array. Disable the flag and reprocess the batch to obtain CPU meshes if GPU processing fails.
 
 `getPipelineDiagnostics()` returns a plain object with `schemaVersion: 2`.
 In version 2, `silentNoOps` counts clean rectangular cuts whose area and

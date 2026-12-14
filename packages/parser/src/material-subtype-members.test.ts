@@ -163,11 +163,29 @@ describe('constituent widths from named complex quantities', () => {
         expect(info.constituents?.map(c => [c.materialName, c.thickness, c.fraction]))
             .toEqual([['Gypsum', 0.1, 0], ['Steel', 0.2, undefined]]);
     });
-    it('never guesses widths for duplicate names, duplicate quantities or non-layer groups', async () => {
-        for (const [from, to] of [["'Core',$,#2", "'Face',$,#2"], ['#34,#33,#32', '#34,#33,#32,#32'], ["'Layer'", "'Other'"]]) {
-            const store = await parse(rows.map(row => row.replace(from, to)));
+    it('never guesses widths for duplicate names, distinct duplicate groups or non-layer groups', async () => {
+        const extraDup = [...rows, "#37=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#30),'Layer',$,$);"];
+        for (const [source, from, to] of [
+            [rows, "'Core',$,#2", "'Face',$,#2"],
+            [extraDup, '#34,#33,#32', '#34,#33,#32,#37'],
+            [rows, "'Layer'", "'Other'"],
+        ] as const) {
+            const store = await parse(source.map(row => row.replace(from, to)));
             const [info] = extractAllMaterialsOnDemand(store, 10);
             expect(info.constituents?.[0].thickness).toBeUndefined();
         }
+    });
+    it('dedupes repeated references to the same Layer complex quantity entity (#13363 merge review round 2 finding 2)', async () => {
+        const repeatedInSet = await parse(rows.map(row => row.replace('#34,#33,#32', '#34,#33,#32,#32')));
+        const [inSetInfo] = extractAllMaterialsOnDemand(repeatedInSet, 10);
+        expect(inSetInfo.constituents?.[0].thickness).toBeCloseTo(0.1, 12);
+
+        const acrossSets = await parse([
+            ...rows,
+            "#38=IFCELEMENTQUANTITY('0Qty000000000000000038',$,'Qto_Extra',$,$,(#32));",
+            "#39=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000039',$,$,$,(#10),#38);",
+        ]);
+        const [acrossInfo] = extractAllMaterialsOnDemand(acrossSets, 10);
+        expect(acrossInfo.constituents?.[0].thickness).toBeCloseTo(0.1, 12);
     });
 });

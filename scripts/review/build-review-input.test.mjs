@@ -18,13 +18,14 @@ import { mkdtempSync, writeFileSync, readFileSync , readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildInput, isExcluded, MAX_PATCH_BYTES, fitFilesToPrompt } from './build-review-input.mjs';
+import { buildInput, isExcluded, MAX_PATCH_BYTES } from './build-review-input.mjs';
+import { fitFilesToPrompt } from './lib/prompt-fit.mjs';
 import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
 import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
 import { buildPack, MAX_PROMPT_BYTES } from './build-context-pack.mjs';
 import { buildPrompt } from './run-reviewer.mjs';
 import { excludedSection, EXCLUDED_SECTION_MAX_BYTES } from './prompt-paths.mjs';
-import { pageAll as pageFiles } from '../check-review-posted.mjs';
+import { pageAll as pageFiles } from '../lib/review-posted-github.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'build-review-input.mjs');

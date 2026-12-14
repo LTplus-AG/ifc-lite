@@ -1,0 +1,11 @@
+--- a/packages/sdk/src/backend-types.ts
++++ b/packages/sdk/src/backend-types.ts
+@@ -251,7 +251,7 @@
+  * `constructor`, `toString`, …) or methods inherited from a host class.
+  */
+ export function dispatchToBackend(backend: BimBackend, namespace: string, method: string, args: unknown[]): unknown {
+-  if (!(namespace in backend)) {
++  if (!Object.prototype.hasOwnProperty.call(backend, namespace)) {
+     throw new Error(`Unknown namespace '${namespace}'`);
+   }
+   const ns: unknown = Reflect.get(backend, namespace);

@@ -4,7 +4,7 @@
 
 /**
  * Which page of the `issueComments` endpoint alone the poll probe in
- * scripts/check-review-posted.mjs should ask for, so the page bound is
+ * scripts/lib/review-posted-github.mjs should ask for, so the page bound is
  * derived from the SAME surface being queried.
  *
  * The probe reads only `repos/{repo}/issues/{pr}/comments` -- the
@@ -20,8 +20,8 @@
  * the marker on page 1 was never seen.
  *
  * Pure over the already-normalised, surface-tagged comment list (see
- * `normaliseComments` in check-review-posted.mjs) so this is testable without
- * a network call.
+ * `normaliseComments` in ./review-posted-verdict.mjs) so this is testable
+ * without a network call.
  *
  * @param {{ surface: string }[]} comments
  * @param {number} perPage

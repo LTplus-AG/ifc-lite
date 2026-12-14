@@ -40,7 +40,7 @@ export interface PlyPropertyDecl {
   offset: number;
 }
 
-export interface PlyListPropertyDecl {
+interface PlyListPropertyDecl {
   kind: 'list'; name: string; countType: string; itemType: string;
   countSize: number; itemSize: number;
 }

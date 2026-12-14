@@ -181,7 +181,7 @@ export const pack25It = {
   'idsStudio.empty.loaded': 'In Validazione dati è caricato «{title}».',
   'idsStudio.empty.editLoaded': 'Modificalo in Studio',
   'idsStudio.empty.openFile': 'Apri file IDS…',
-  'idsStudio.empty.openFileHint': 'Un file IDS 1.0 (.ids, .xml), un pacchetto di Studio (.idsz) o un file IDS-Light (.yaml, .yml, .json).',
+  'idsStudio.empty.openFileHint': 'Un file IDS 1.0 (.ids, .xml), un pacchetto di Studio (.idsz), un file IDS-Light (.yaml, .yml, .json) o un foglio di requisiti (.xlsx, .csv).',
   'idsStudio.empty.importNotes': 'Importato con note ({count}). Prima: {first}',
   'idsStudio.empty.copyNotes': 'Copia le note',
   'idsStudio.empty.notesSaved': 'Gli appunti non sono disponibili; le note sono state salvate in {file}',

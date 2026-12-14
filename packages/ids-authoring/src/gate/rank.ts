@@ -47,7 +47,7 @@ export function words(s: string): string[] {
     .filter(Boolean);
 }
 
-export function tokens(s: string): Set<string> {
+function tokens(s: string): Set<string> {
   return new Set(words(s));
 }
 

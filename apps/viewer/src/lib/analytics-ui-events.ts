@@ -39,7 +39,7 @@ export type FileOpenRejectReason = 'unsupported_format' | 'unrecognized_format';
 export type OnboardingSurfaceId = 'tour_invite' | 'ribbon_notice' | 'welcome_card' | 'panel_empty_state';
 /** `shown` = an impression (the panel empty state, once per mount), so the
  *  `load_sample` / `open_file` clicks have a denominator. */
-export type OnboardingAction = 'dismiss' | 'start_tour' | 'keep_classic' | 'shown' | 'load_sample' | 'open_file';
+export type OnboardingAction = 'dismiss' | 'start_tour' | 'keep_classic' | 'shown' | 'load_sample' | 'open_file' | 'open_setup';
 
 export interface UiEventProperties {
   command_executed: { command_id: string; surface: UiSurface };
@@ -87,7 +87,7 @@ const ENUM_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
   via: new Set<string>(['esc', 'switch']),
   trigger: new Set<string>(['a', 'show_all']),
   reason: new Set<string>(['unsupported_format', 'unrecognized_format']),
-  action: new Set<string>(['dismiss', 'start_tour', 'keep_classic', 'shown', 'load_sample', 'open_file']),
+  action: new Set<string>(['dismiss', 'start_tour', 'keep_classic', 'shown', 'load_sample', 'open_file', 'open_setup']),
 };
 
 // Everything else is a code-defined id: registry ids (`loadReport`), tool ids

@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/geo/cesium-model-origin.ts
++++ b/apps/viewer/src/lib/geo/cesium-model-origin.ts
+@@ -124,7 +124,7 @@ export async function computeCesiumModelOrigin(
+       gamma: frame.gamma,
+       combinedScaleFactor: kc,
+       gridSource,
+-      groundScale: 1,
++      groundScale: gridSource ? 1 / kc : 1,
+     };
+   } catch (error) {
+     console.warn('[cesium] model origin transformation failed', error);

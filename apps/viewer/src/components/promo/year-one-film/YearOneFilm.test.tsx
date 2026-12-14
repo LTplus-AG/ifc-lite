@@ -34,7 +34,7 @@ afterEach(() => {
 
 function welcome() {
   return render(<ViewportWelcome webgpu={{ supported: true, checking: false }} onOpenClick={markLoadIntent}
-    onStartBlank={() => {}} recentFiles={[]} loadFile={() => Promise.resolve()} />);
+    onStartBlank={() => {}} loadFile={() => Promise.resolve()} />);
 }
 
 const filmButtons = () => Array.from(document.querySelectorAll('button'))

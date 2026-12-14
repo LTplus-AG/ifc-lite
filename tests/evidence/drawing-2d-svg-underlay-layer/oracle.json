@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Ignore hidden layer visibility in svg-underlay-layer.ts so hidden DXF underlay layers still render and fail svg-exporter.test.ts (#13375).",
+  "key": "packages/drawing-2d/src/svg-underlay-layer.ts",
+  "mutation": "tests/evidence/drawing-2d-svg-underlay-layer/skip-layer-visibility.oracle.patch",
+  "test": "packages/drawing-2d/src/svg-exporter.test.ts"
+}

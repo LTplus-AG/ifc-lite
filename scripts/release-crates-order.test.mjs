@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The `CRATES` list in `release-crates.mjs` must be a valid publish order.
+ * The `CRATES` list in `lib/crates-io.mjs` must be a valid publish order.
  *
  * Why this test exists rather than a comment: the Release workflow **only runs
  * on main**, and only on an actual publish. So a dependency edge added in any
@@ -38,24 +38,18 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CRATE_FLOOR as semverFloor } from './check-rust-semver.mjs';
 import { CRATE_FLOOR as apiSurfaceFloor } from './check-rust-api-surface.mjs';
+import { CRATES } from './lib/crates-io.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-
-/** The publish order as the release script actually declares it. */
-function publishOrder() {
-  const src = readFileSync(join(ROOT, 'scripts', 'lib', 'crates-io.mjs'), 'utf8');
-  const block = src.match(/const CRATES = \[([\s\S]*?)\n\];/);
-  assert.ok(block, 'scripts/lib/crates-io.mjs no longer declares a CRATES array');
-  return block[1]
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("'") || line.startsWith('"'))
-    .map((line) => line.match(/['"]([^'"]+)['"]/)[1]);
-}
 
 /**
  * Every `ifc-lite-*` dependency of `crateDir` that carries a VERSION, from
  * `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` alike.
+ *
+ * Cargo.toml is read as text. check-source-text-assertions counts a .toml
+ * predicate only in a file that also names a source file (its SOURCE_LITERAL
+ * has no .toml), so this stopped counting once CRATES was imported; see the
+ * note in scripts/source-text-assertion-allowlist.txt.
  *
  * `foo.workspace = true` counts: it inherits the root's
  * `{ version = "...", path = "..." }`, version included. A bare
@@ -104,12 +98,11 @@ function crateDirs() {
 }
 
 test('every published crate comes after the crates it pins by version, and those are published too', () => {
-  const order = publishOrder();
   const dirs = crateDirs();
-  const position = new Map(order.map((name, i) => [name, i]));
+  const position = new Map(CRATES.map((name, i) => [name, i]));
 
   const violations = [];
-  for (const [i, crate] of order.entries()) {
+  for (const [i, crate] of CRATES.entries()) {
     const dir = dirs.get(crate);
     assert.ok(dir, `${crate} is in CRATES but has no rust/*/Cargo.toml`);
     for (const dep of versionedIfcDeps(dir)) {
@@ -140,11 +133,10 @@ test('every published crate comes after the crates it pins by version, and those
 });
 
 test('ifc-lite-geometry-runtime is enrolled, after geometry, and published LAST', () => {
-  const order = publishOrder();
-  const runtime = order.indexOf('ifc-lite-geometry-runtime');
+  const runtime = CRATES.indexOf('ifc-lite-geometry-runtime');
   assert.notEqual(runtime, -1, 'ifc-lite-geometry-runtime must be in CRATES (enrolled for OIDC releases, #7955)');
   assert.ok(
-    runtime > order.indexOf('ifc-lite-geometry'),
+    runtime > CRATES.indexOf('ifc-lite-geometry'),
     'the runtime pins geometry by version, so it must be published after it'
   );
   // LAST on purpose: the release stops at the first failed `cargo publish`, and
@@ -153,16 +145,15 @@ test('ifc-lite-geometry-runtime is enrolled, after geometry, and published LAST'
   // after it. Relax this to "after geometry" once one release has proven it.
   assert.equal(
     runtime,
-    order.length - 1,
-    `ifc-lite-geometry-runtime must be the last entry of CRATES, found at ${runtime} of ${order.length}`
+    CRATES.length - 1,
+    `ifc-lite-geometry-runtime must be the last entry of CRATES, found at ${runtime} of ${CRATES.length}`
   );
 });
 
 test('both crate-count floors match the enrolled list (ten, including the IFCX adapter)', () => {
-  const order = publishOrder();
-  assert.equal(order.length, 10, `CRATES has ${order.length} entries: ${order.join(', ')}`);
-  assert.equal(semverFloor, order.length, 'check-rust-semver CRATE_FLOOR must equal the published crate count');
-  assert.equal(apiSurfaceFloor, order.length, 'check-rust-api-surface CRATE_FLOOR must equal the published crate count');
+  assert.equal(CRATES.length, 10, `CRATES has ${CRATES.length} entries: ${CRATES.join(', ')}`);
+  assert.equal(semverFloor, CRATES.length, 'check-rust-semver CRATE_FLOOR must equal the published crate count');
+  assert.equal(apiSurfaceFloor, CRATES.length, 'check-rust-api-surface CRATE_FLOOR must equal the published crate count');
 });
 
 test('the ordering check can actually see a violation', () => {
@@ -189,7 +180,7 @@ test('every published crate shows the SPDX licence and packs a byte-identical LI
   assert.doesNotMatch(workspace, /^license-file\b/m, 'workspace must not set license-file next to license');
 
   const problems = [];
-  for (const crate of publishOrder()) {
+  for (const crate of CRATES) {
     const dir = join(ROOT, 'rust', dirs.get(crate));
     const manifest = readFileSync(join(dir, 'Cargo.toml'), 'utf8');
     if (!/^license\.workspace = true$/m.test(manifest)) problems.push(`${crate}: must inherit license.workspace`);

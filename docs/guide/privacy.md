@@ -20,6 +20,7 @@ All four live in your browser's IndexedDB. None of it is sent off-device unless 
 | `ifc-lite-flavors` | IndexedDB | Flavor library + snapshots | Forever (snapshots cap at 10 per flavor) |
 | `ifc-lite-extension-logs` (`action-events`) | IndexedDB (ring buffer) | Action log: pattern miner input | 50,000 events / 8 MiB rolling |
 | `ifc-lite-extension-logs` (`audit-events`) | IndexedDB (ring buffer) | Audit log: lifecycle events | 10,000 entries / 10 MiB rolling |
+| `ifc-lite:has-loaded-model` | localStorage | One flag hides the first-use tips after a model loads. Existing recent files count as prior use when no flag exists. No file details are stored in this flag. | Until site data is cleared |
 | `ifc-lite-file-cache` | IndexedDB (plus names, sizes and times in localStorage) | The model files you opened recently, so the recent files list can reopen them without the file picker | Up to five recent files, each at most 150 MiB |
 | `ifc-lite-cache` | IndexedDB | Parsed data and geometry for eligible local IFC loads of 10 MiB or more, keyed by a source fingerprint, for faster reopening | Oldest entries are evicted when space is needed |
 

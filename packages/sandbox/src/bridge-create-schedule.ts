@@ -45,9 +45,8 @@ function relAssign(
     tsParamTypes: [undefined, undefined, 'number[]'],
     tsReturn: 'number',
     call: (_sdk, args, context) => {
-      const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number) as IfcCreator;
-      const fn = (creator as unknown as Record<string, (a: number, b: number[]) => number>)[name];
-      return fn.call(creator, args[1] as number, args[2] as number[]);
+      const creator: IfcCreator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
+      return creator[name](args[1] as number, args[2] as number[]);
     },
     returns: 'value',
     llmSemantics: llm,

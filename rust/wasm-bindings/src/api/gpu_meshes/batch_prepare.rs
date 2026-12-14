@@ -24,6 +24,10 @@ pub(super) struct BatchSetup<'a> {
     pub style_maps: StyleMaps,
     pub parts_to_skip: Arc<rustc_hash::FxHashSet<u32>>,
     pub mapped_item_cache: SharedMappedItemCache,
+    pub void_index: Arc<rustc_hash::FxHashMap<u32, Vec<u32>>>,
+    pub texture_index: Arc<rustc_hash::FxHashMap<u32, ifc_lite_geometry::ResolvedTextureMap>>,
+    pub indexed_colour_full: Arc<rustc_hash::FxHashMap<u32, ifc_lite_processing::style::FullIndexedColourMap>>,
+    pub element_material_colors: Arc<rustc_hash::FxHashMap<u32, Vec<[f32; 4]>>>,
 }
 
 impl IfcAPI {
@@ -132,10 +136,10 @@ impl IfcAPI {
 
         // One snapshot per batch: session caches shared, wire maps reused via Arc.
         let ctx = self.content.production_model.snapshot(OwnedMeshProductionData {
-            void_index,
+            void_index: Arc::clone(&void_index),
             geometry_style_index: std::sync::Arc::clone(&style_maps.1),
             indexed_colour_full: std::sync::Arc::clone(&indexed_colour.maps),
-            element_material_colors,
+            element_material_colors: Arc::clone(&element_material_colors),
             texture_index: std::sync::Arc::clone(&texture_index),
             // The browser's axis change (IFC Z-up → WebGL Y-up) happens at the
             // FFI boundary in `MeshDataJs::from_mesh_data`, not here.
@@ -146,7 +150,19 @@ impl IfcAPI {
             ..Default::default()
         };
 
-        BatchSetup { decoder, router, ctx, opts, style_maps, parts_to_skip, mapped_item_cache }
+        BatchSetup {
+            decoder,
+            router,
+            ctx,
+            opts,
+            style_maps,
+            parts_to_skip,
+            mapped_item_cache,
+            void_index,
+            texture_index,
+            indexed_colour_full: Arc::clone(&indexed_colour.maps),
+            element_material_colors,
+        }
     }
 
     fn batch_decoder<'a>(&self, content: &'a [u8], unit_scale: f64, plane_angle_to_radians: Option<f64>) -> EntityDecoder<'a> {

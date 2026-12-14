@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Storing the caller log buffer by reference instead of cloning it in ScriptError lets the next eval reset wipe caught error logs, failing error-logs.test.ts (#13375).",
+  "key": "packages/sandbox/src/sandbox-errors.ts",
+  "mutation": "tests/evidence/sandbox-errors/share-error-logs-ref.oracle.patch",
+  "test": "packages/sandbox/src/error-logs.test.ts"
+}

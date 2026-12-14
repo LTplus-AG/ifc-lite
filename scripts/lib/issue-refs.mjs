@@ -248,7 +248,7 @@ export function unqueuedRefsNote(refIssues, readyLabel) {
   ];
 }
 
-// Re-exported so `check-issue-queue.mjs` -- the one caller that needs both
+// Re-exported so `issue-queue-verdict.mjs` -- the one caller that needs both
 // this file's and `./ref-issues-fetch.mjs`'s exports -- keeps a single import
 // line rather than two. See that sibling's own header for the split.
-export { buildRefIssues, fetchRefIssuesIfNeeded } from './ref-issues-fetch.mjs';
+export { buildRefIssues } from './ref-issues-fetch.mjs';

@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/hooks/annotation2DSnap.ts
++++ b/apps/viewer/src/hooks/annotation2DSnap.ts
+@@ -12,5 +12,5 @@ const VERTEX_SNAP_RATIO = 0.7;
+ export function applyShiftConstraint(anchor: Point2D, point: Point2D): Point2D {
+   const dx = Math.abs(point.x - anchor.x);
+   const dy = Math.abs(point.y - anchor.y);
+-  return dx < dy ? { x: point.x, y: anchor.y } : { x: anchor.x, y: point.y };
++  return dx > dy ? { x: point.x, y: anchor.y } : { x: anchor.x, y: point.y };
+ }

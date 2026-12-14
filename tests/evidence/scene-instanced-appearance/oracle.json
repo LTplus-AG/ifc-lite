@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Verify clearing instanced X-Ray ghosting restores active colour overrides instead of reverting to baked original colours.",
+  "key": "packages/renderer/src/scene-instanced-appearance.ts",
+  "mutation": "tests/evidence/scene-instanced-appearance/skip-ghost-override-restore.oracle.patch",
+  "test": "packages/renderer/src/scene-instanced-appearance.test.ts"
+}

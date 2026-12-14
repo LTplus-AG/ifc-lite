@@ -18,7 +18,7 @@ export type ChangeScalar = string | number | boolean | null;
 export const EDITABLE_ATTRIBUTES = ['Name', 'Description', 'ObjectType', 'Tag'] as const;
 export type EditableAttribute = typeof EDITABLE_ATTRIBUTES[number];
 
-export interface ChangeTarget {
+interface ChangeTarget {
   /** IFC GlobalId of the element. */
   globalId: string;
   /** Restrict resolution to one loaded model; required when the GlobalId exists in several. */

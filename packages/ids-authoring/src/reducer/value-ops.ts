@@ -31,7 +31,7 @@ import { inv, type StepResult } from './spec-ops.js';
  * `partOf.entity.name` also drops `partOf.entity.predefinedType`, and both
  * come back on undo, with their original ids.
  */
-export function applyConstraint(
+function applyConstraint(
   doc: StudioDocument,
   forward: { opId: Uuid },
   facetId: Uuid,

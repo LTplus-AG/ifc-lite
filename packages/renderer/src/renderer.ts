@@ -138,14 +138,12 @@ import { WebGPUDevice, type AdapterInfoSnapshot } from './device.js';
 import { RenderPipeline } from './pipeline.js';
 import { ensureMeshUniform } from './mesh-uniform-resources.js';
 import { Camera } from './camera.js';
-import { Scene, type InstancedTemplateGPU } from './scene.js';
+import { Scene } from './scene.js';
 import { remapOverrideColors } from './scene-derived-batches.js';
 import type { SceneContents } from './scene-contents.js';
 import { Picker } from './picker.js';
 import { FrameDepthProbe } from './frame-depth-probe.js';
 import { reportableItemId } from './pick-resolve.js';
-import { viewBasis } from './math.js';
-import type { Vec3 as Vec3Type } from './types.js';
 import { isRteAabbVisible, rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
 import { addClipJitter } from './relative-to-eye.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -195,20 +193,16 @@ import { resolveOpaqueDrawMode } from './opaque-draw-variants.js'; import { sort
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
-import { resolveContributionThresholdPx, projectedAabbRadiusPx, projectedInstancedRadiusPx, type CullCameraState } from './contribution-cull.js';
+import { resolveContributionThresholdPx, projectedAabbRadiusPx, type CullCameraState } from './contribution-cull.js';
 import { drawBatchIndices, partDraw, PartDraw, type LodPart } from './lod-parts.js';
 import { FullDetailBatches, fullDetailParts } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
-import { SkyPass } from './sky-pass.js';
-import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
-import { skyShaderSource } from './shaders/sky.wgsl.js';
+import type { SkyPass } from './sky-pass.js';
 import { resolveEnvironment } from './environment.js';
-import { ShadowPass, resolveShadowMapResolution } from './shadow-pass.js';
-import { fitSunLightMatrix, cameraFrustumFocusCorners, resolveShadowNormalBiasMetres, shadowReceiverDepthBias, shadowTexelWorld } from './shadow-light-matrix.js';
-import { collectShadowOccluders } from './shadow-occluders.js';
-import { drawInstanceRuns, uploadInstancedRteDeltas, type InstanceRun } from './instanced-rte.js';
-import { INSTANCED_RTE_DELTA_SLOT } from './instanced-vertex-layout.js';
-import { POOL_VIEW_SHADOW, type GpuInstancePool } from './gpu-instance-pool.js';
+import type { ShadowPass } from './shadow-pass.js';
+import { drawSkyPass, encodeSunShadowPass, packIndividualMeshUniforms } from './renderer-environment-passes.js';
+import { drawInstancedOpaqueSubpass, drawInstancedTransparentSubpass, drawTexturedSubpass, drawTransparentIndividualMeshes } from './renderer-subpasses.js';
+import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { poolCullParams } from './gpu-instance-cull.js';
 import { shadowOccluderBatches } from './shadow-occluder-batches.js';
 import { batchForWholeDraw, pushSplit } from './residency.js';
@@ -545,6 +539,8 @@ export class Renderer {
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
     private _sectionFrameInput: SectionFrameInput | null = null;
     private readonly gpuTessellation: RendererGpuTessellation;
+    private readonly _recoveryHost: RendererRecoveryHost;
+    private readonly _pointCloudStreamHost: PointCloudStreamHost;
     constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
         this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
@@ -554,6 +550,64 @@ export class Renderer {
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
+        this._recoveryHost = Renderer.createRecoveryHost(this);
+        this._pointCloudStreamHost = Renderer.createPointCloudStreamHost(this);
+    }
+
+    private static createRecoveryHost(owner: Renderer): RendererRecoveryHost {
+        return {
+            get device() { return owner.device; },
+            set device(value) { owner.device = value; },
+            get pipeline() { return owner.pipeline; },
+            set pipeline(value) { owner.pipeline = value; },
+            get scene() { return owner.scene; },
+            set scene(value) { owner.scene = value; },
+            get overlays() { return owner.overlays; },
+            get pointCloudRenderer() { return owner.pointCloudRenderer; },
+            get recovery() { return owner.recovery; },
+            get deviceLost() { return owner.deviceLost; },
+            set deviceLost(value) { owner.deviceLost = value; },
+            get destroyed() { return owner.destroyed; },
+            set destroyed(value) { owner.destroyed = value; },
+            get ready() { return owner.ready; },
+            set ready(value) { owner.ready = value; },
+            get initGeneration() { return owner.initGeneration; },
+            set initGeneration(value) { owner.initGeneration = value; },
+            get deviceLostGeneration() { return owner.deviceLostGeneration; },
+            set deviceLostGeneration(value) { owner.deviceLostGeneration = value; },
+            get initChain() { return owner.initChain; },
+            set initChain(value) { owner.initChain = value; },
+            get deviceLossSequence() { return owner.deviceLossSequence; },
+            set deviceLossSequence(value) { owner.deviceLossSequence = value; },
+            get deviceLostInfo() { return owner.deviceLostInfo; },
+            set deviceLostInfo(value) { owner.deviceLostInfo = value; },
+            getExternalTileLayer: () => owner.getExternalTileLayer(),
+            setPointCloudOptions: (opts) => owner.setPointCloudOptions(opts),
+            rejectReadyWaiters: (error) => owner.rejectReadyWaiters(error),
+            teardown: (clearScene) => owner.teardown(clearScene),
+            initOnce: (generation, options) => owner.initOnce(generation, options),
+            markReady: (generation) => owner.markReady(generation),
+            refreshPlacementBounds: () => owner.refreshPlacementBounds(),
+            requestRender: () => owner.requestRender(),
+        };
+    }
+
+    private static createPointCloudStreamHost(owner: Renderer): PointCloudStreamHost {
+        return {
+            get deviceLost() { return owner.deviceLost; },
+            set deviceLost(value) { owner.deviceLost = value; },
+            get pointCloudRenderer() { return owner.pointCloudRenderer; },
+            set pointCloudRenderer(value) { owner.pointCloudRenderer = value; },
+            get pointCloudStreamEpoch() { return owner.pointCloudStreamEpoch; },
+            set pointCloudStreamEpoch(value) { owner.pointCloudStreamEpoch = value; },
+            get pointCloudStreamEpochs() { return owner.pointCloudStreamEpochs; },
+            get pickSources() { return owner.pickSources; },
+            get modelBoundsTracker() { return owner.modelBoundsTracker; },
+            get camera() { return owner.camera; },
+            get modelBounds() { return owner.modelBounds; },
+            requestRender: () => owner.requestRender(),
+            refreshPlacementBounds: () => owner.refreshPlacementBounds(),
+        };
     }
     isGpuTessellationEnabled(): boolean { return this.gpuTessellation.isEnabled(); }
     setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellation.setEnabled(enabled); }
@@ -836,7 +890,7 @@ export class Renderer {
     }
 
     recoverDevice(): Promise<DeviceRecoveryResult> {
-        return recoverRendererDevice(this as unknown as RendererRecoveryHost);
+        return recoverRendererDevice(this._recoveryHost);
     }
     setReleasedSceneRebuild(rebuild: ReleasedSceneRebuild | null): void { this.recovery.releasedRebuild = rebuild; } // lets recoverDevice rebuild a released scene (#10264); null refuses it again
 
@@ -1063,25 +1117,25 @@ export class Renderer {
     beginPointCloudStream(meta: { expressId: number; ifcType?: string; modelIndex?: number }): PointCloudAssetHandle {
         if (!pointCloudSupport()) throw pointCloudsUnavailableError();
         this.ensurePointCloudRenderer();
-        return beginPointCloudStreamImpl(this as unknown as PointCloudStreamHost, meta);
+        return beginPointCloudStreamImpl(this._pointCloudStreamHost, meta);
     }
 
     /** `key` makes the chunk removable on its own via `removePointCloudChunk` (one COPC node, #6869). */
     appendPointCloudChunk(handle: PointCloudAssetHandle, chunk: import('./pointcloud/point-cloud-node.js').PointCloudChunkInput, key?: string): void {
-        appendPointCloudChunkImpl(this as unknown as PointCloudStreamHost, handle, chunk, key);
+        appendPointCloudChunkImpl(this._pointCloudStreamHost, handle, chunk, key);
     }
 
     /** Free the chunks appended under `key`; returns the points removed (0 for a stale handle). */
     removePointCloudChunk(handle: PointCloudAssetHandle, key: string): number {
-        return removePointCloudChunkImpl(this as unknown as PointCloudStreamHost, handle, key);
+        return removePointCloudChunkImpl(this._pointCloudStreamHost, handle, key);
     }
 
     endPointCloudStream(handle: PointCloudAssetHandle): void {
-        endPointCloudStreamImpl(this as unknown as PointCloudStreamHost, handle);
+        endPointCloudStreamImpl(this._pointCloudStreamHost, handle);
     }
 
     removePointCloudAsset(handle: PointCloudAssetHandle): void {
-        removePointCloudAssetImpl(this as unknown as PointCloudStreamHost, handle);
+        removePointCloudAssetImpl(this._pointCloudStreamHost, handle);
     }
 
     /**
@@ -1518,7 +1572,7 @@ export class Renderer {
      * whether quantization is active — on failure (e.g. a fragile backend
      * rejecting pipeline creation) batches stay on the f32 path.
      */
-    private recoveryHost(): RendererRecoveryHost { return this as unknown as RendererRecoveryHost; }
+    private recoveryHost(): RendererRecoveryHost { return this._recoveryHost; }
     async enableQuantizedBatches(options?: { deferUntilFirstFrame?: boolean }): Promise<boolean> {
         return options?.deferUntilFirstFrame ? deferRendererQuantizedBatches(this.recoveryHost()) : enableRendererQuantizedBatches(this.recoveryHost());
     }
@@ -1893,66 +1947,23 @@ export class Renderer {
                 : null;
             if (this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // a capture's clip lasts one frame (#9002); a cut exposes other surfaces
 
-            // Meshes this camera's RTE frame cannot represent (#6128). Nothing
-            // culls individual meshes before this point, so a far-off mesh (a
-            // stray element, one hydrated for picking) must be skipped, not
-            // allowed to fail every frame.
-            const outsideEyeEnvelope = new Set<Mesh>();
-            // Reuse pooled scratch buffer for per-mesh uniform writes
-                const meshBuf = this.uniformScratch;
-                const meshFlags = this.uniformScratchU32;
-                for (const mesh of allMeshes) {
-                    if (mesh.uniformBuffer) {
-                        meshBuf.set(viewProj, 0);
-                        relativeToEyeFrame.packUniforms(meshBuf, MESH_UNIFORM_OFFSET.rteViewProj);
-                        packRteCameraOrigin(relativeToEyeFrame, meshBuf);
-                        meshBuf.set(mesh.transform.m, 16);
-
-                    // Check if mesh is selected (single or multi-selection)
-                    // For multi-model support: also check modelIndex if provided
-                    const expressIdMatch = mesh.expressId === selectedId;
-                    const modelIndexMatch = selectedModelIndex === undefined || mesh.modelIndex === selectedModelIndex;
-                    const isSelected = (selectedId !== undefined && selectedId !== null && expressIdMatch && modelIndexMatch)
-                        || (selectedIds !== undefined && selectedIds.has(mesh.expressId));
-
-                    meshBuf[32] = mesh.color[0];
-                    meshBuf[33] = mesh.color[1];
-                    meshBuf[34] = mesh.color[2];
-                    // Selected meshes always keep their own alpha so highlights stay opaque
-                    meshBuf[35] = isSelected ? mesh.color[3] : alphaForMesh(mesh.expressId, mesh.color[3]);
-                    packMeshMaterial(meshBuf, mesh.color[3], mesh.finish ?? mesh.material);
-
-                    // Section plane data (offset 40-43)
-                    packSectionPlaneLanes(sectionPlaneData, meshBuf);
-
-                    // Clip box (offset 48-55: min.xyz + pad, max.xyz + pad) → enable bit
-                    const clipBit = packClipBox(options.clipBox, meshBuf, 48);
-
-                    // Flags (offset 44-47 as u32)
-                    // flags.y packs: bit 0 = sectionEnabled, bit 1 = flipped, bit 2 = clipBoxEnabled
-                    meshFlags[0] = isSelected ? 1 : 0;
-                    meshFlags[1] =
-                        (sectionPlaneData?.enabled ? 1 : 0) |
-                        (options.sectionPlane?.flipped ? 2 : 0) |
-                        clipBit;
-                    meshFlags[2] = 0; // unused since #5746 (was the derivative edge darkening)
-                    meshFlags[3] = 0;
-
-                    // Individual meshes retain their origin and share the RTE
-                    // fragment contract with colour batches.
-                    packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, meshBuf, extraClipPlanes);
-                    const meshOrigin = mesh.rteOrigin
-                        ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]] as [number, number, number];
-                    if (!relativeToEyeFrame.tryPackDrawableOrigin(meshOrigin, meshBuf, MESH_UNIFORM_OFFSET.drawableDelta)) {
-                        outsideEyeEnvelope.add(mesh);
-                        continue;
-                    }
-                    meshFlags[0] |= MESH_FLAG_RTE_DRAWABLE;
-
-                    new Uint32Array(meshBuf.buffer)[MESH_UNIFORM_OFFSET.overrideParams] = mesh.expressId;
-                    device.queue.writeBuffer(mesh.uniformBuffer, 0, meshBuf);
-                }
-            }
+            const outsideEyeEnvelope = packIndividualMeshUniforms({
+                device,
+                meshes: allMeshes,
+                viewProj,
+                relativeToEyeFrame,
+                meshBuf: this.uniformScratch,
+                meshFlags: this.uniformScratchU32,
+                overrideU32: this.uniformOverrideU32,
+                selectedId,
+                selectedIds,
+                selectedModelIndex,
+                alphaForMesh,
+                sectionPlaneData,
+                sectionFlipped: options.sectionPlane?.flipped === true,
+                clipBox: options.clipBox,
+                extraClipPlanes,
+            });
 
             // Now record draw commands
             const encoder = traceRendererColorFrameEncoder(colorCapture, device.createCommandEncoder());
@@ -1967,153 +1978,33 @@ export class Renderer {
             const orthoPre = instancePool !== null && colourCull !== null && this.camera.getProjectionMode() === 'orthographic'; // its depth prepass is a separate, earlier command buffer
             if (orthoPre) { const pre = device.createCommandEncoder({ label: 'instance-cull' }); instancePool.cull(pre, colourCull); setFrameLeadCommands(encoder, pre.finish()); }
 
-            // Sun shadow-map pass (#2670, Phase 2). Off unless the caller opts
-            // in; when off the hot path pays only this check and (once) an
-            // enabled=0 reset on toggle-off. Runs BEFORE the colour pass (its
-            // own complete depth-only sub-pass on the same encoder); the colour
-            // pass then samples the map via the environment bind group. Every
-            // geometry path both casts (collectShadowOccluders) and receives
-            // (the shared main-family shader), so no part of the model silently
-            // stops shadowing.
-            const shadowOpts = options.sunShadows;
-            let shadowsThisFrame = false;
-            if (shadowOpts?.enabled) {
-                const bounds = this.getModelBounds();
-                if (bounds) {
-                    // `resolution === 0` (or unset) means Auto: pick from the
-                    // device's texture limit. A manual value is clamped to that
-                    // limit so a 4096 request can't fail createTexture on a
-                    // 2048-max device (#2670 review).
-                    const resolution = resolveShadowMapResolution(
-                        shadowOpts.resolution,
-                        device.limits.maxTextureDimension2D,
-                    );
-                    if (!this.shadowPass) {
-                        this.shadowPass = new ShadowPass(device, resolution);
-                    } else {
-                        this.shadowPass.setResolution(resolution);
-                    }
-                    // Fit shadows in the same eye-relative frame as vertices.
-                    const shadowEye = relativeToEyeFrame.getCameraWorld();
-                    const sourceBoundsMin: [number, number, number] = [bounds.min.x, bounds.min.y, bounds.min.z];
-                    const sourceBoundsMax: [number, number, number] = [bounds.max.x, bounds.max.y, bounds.max.z];
-                    const boundsMin: [number, number, number] = [
-                        bounds.min.x - shadowEye[0], bounds.min.y - shadowEye[1], bounds.min.z - shadowEye[2],
-                    ];
-                    const boundsMax: [number, number, number] = [
-                        bounds.max.x - shadowEye[0], bounds.max.y - shadowEye[1], bounds.max.z - shadowEye[2],
-                    ];
-                    // Lateral shadow fit: the camera frustum clipped to the model
-                    // (maintainer #1), so a small building on a large site keeps
-                    // sharp shadows. The fit is quantized to power-of-two zoom
-                    // levels and snapped to whole texels in a model-anchored
-                    // light frame (shadow-light-matrix.ts), so orbiting keeps the
-                    // same map — the same fit while moving and at rest, with no
-                    // refit when an orbit ends. Depth always spans the whole
-                    // model so up-sun occluders keep casting.
-                    const camEye = this.camera.getPosition();
-                    const camBasisFit = viewBasis(camEye, this.camera.getTarget(), this.camera.getUp());
-                    const focusCorners: readonly Vec3Type[] | undefined = cameraFrustumFocusCorners({
-                        eye: camEye,
-                        forward: camBasisFit.forward,
-                        right: camBasisFit.right,
-                        up: camBasisFit.up,
-                        fovY: this.camera.getFOV(),
-                        aspect: this.canvas.height > 0 ? this.canvas.width / this.canvas.height : 1,
-                        ortho: this.camera.getProjectionMode() === 'orthographic',
-                        orthoHalfHeight: this.camera.getOrthoSize(),
-                        lensShift: this.camera.getActiveLensShift(),
-                        boundsMin: sourceBoundsMin,
-                        boundsMax: sourceBoundsMax,
-                    })?.map((corner) => ({
-                        x: corner.x - shadowEye[0],
-                        y: corner.y - shadowEye[1],
-                        z: corner.z - shadowEye[2],
-                    }));
-                    const sun = resolveEnvironment(options.environment).sunDirection;
-                    const fit = fitSunLightMatrix({ sunDirection: sun, boundsMin, boundsMax, focusCorners, resolution });
-                    const occluders = collectShadowOccluders(
-                        {
-                            // Cast from the same visibility the colour pass draws: a
-                            // fully-hidden batch is dropped and a partially-hidden one
-                            // casts only its visible subset (the same cached partial
-                            // sub-batch the colour pass renders), so an
-                            // individually-hidden element in a shared batch stops
-                            // casting instead of throwing a phantom shadow.
-                            batches: this.shadowOccluderBatches(options, device),
-                            instanced: directTemplates,
-                            textured: this.scene.getTexturedMeshes(),
-                            // Individual meshes cast too (Renderer.addMesh() /
-                            // no-batch fallback); the collector skips hydrated
-                            // selection copies so batched scenes don't double-cast.
-                            meshes: this.scene.getMeshes(),
-                        },
-                        { hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds ?? undefined },
-                    );
-                    // Cast the same cut the colour pass draws: geometry a
-                    // section plane / crop box removed from view must stop
-                    // casting too, or the sliced-off roof keeps shadowing the
-                    // floor it no longer covers. `sectionPlaneData` already
-                    // folds in the terrain clip, so that is covered as well.
-                    instancePool?.cull(encoder, { eye: shadowEye, planes: null, thresholdPx: 0 }, undefined, POOL_VIEW_SHADOW); // every live occurrence casts
-                    this.shadowPass.render(encoder, fit.lightViewProj, occluders, {
-                        sectionExcludedIds: this._sectionExcludedIds,
-                        section: sectionPlaneData?.enabled
-                            ? {
-                                normal: sectionPlaneData.normal,
-                                distance: sectionPlaneData.distance,
-                                flipped: options.sectionPlane?.flipped === true,
-                            }
-                            : null,
-                        box: options.clipBox?.enabled
-                            ? { min: options.clipBox.min, max: options.clipBox.max }
-                            : null,
-                        extraPlanes: extraClipPlanes,
-                    }, { cameraWorld: shadowEye, instancePool });
-
-                    // Shadow uniform: light matrix + sampling params. The kernel
-                    // width follows the sun's angular size (physical, ~0.53°
-                    // like Blender's Sun lamp). Bias scales with the kernel: a
-                    // wider penumbra samples farther, so the normal offset must
-                    // grow with it or the kernel edge self-shadows (the hardware
-                    // slope bias in ShadowPass handles the grazing-angle case).
-                    const texelWorld = shadowTexelWorld(fit, resolution);
-                    const sunAngleDeg = shadowOpts.sunAngleDeg ?? 0.53;
-                    const pcfRadius = Math.min(Math.max(sunAngleDeg * 3.0, 0.75), 8.0);
-                    const normalBias = resolveShadowNormalBiasMetres(texelWorld, pcfRadius);
-                    const s = this.shadowScratch;
-                    s.set(fit.lightViewProj.m, 0);
-                    s[16] = 1 / resolution;  // texelSize
-                    s[17] = 1;               // enabled
-                    s[18] = normalBias;
-                    s[19] = pcfRadius;
-                    s[20] = shadowReceiverDepthBias(texelWorld, fit.depthRange); // per slope × kernel, reverse-Z clip units
-                    s[21] = fit.texelCentre[0]; s[22] = fit.texelCentre[1]; s[23] = 0; // seeds the PCF rotation per model-anchored texel
-                    this.pipeline.updateShadowUniform(s);
-                    this.pipeline.setShadowDepthView(this.shadowPass.getDepthTextureView());
-                    this.shadowsWired = true;
-                    shadowsThisFrame = true;
-                }
-            }
-            if (!shadowsThisFrame && (this.shadowsWired || this.shadowPass)) {
-                // Toggle-off: disable sampling, release the depth view, and free
-                // the shadow pass itself so its depth texture (16.8 MB at 2048,
-                // 67 MB at 4096) is returned to the driver for the rest of the
-                // session instead of lingering unused. Re-enabling reconstructs
-                // it lazily on the next shadowed frame (see the `!this.shadowPass`
-                // guard above). The `|| this.shadowPass` arm also covers a pass
-                // that was allocated but never wired — an occluder-prep throw
-                // between `new ShadowPass` and `shadowsWired = true` would
-                // otherwise leak its texture until Renderer.destroy() (Greptile
-                // #3053). The uniform-unwire below is a no-op when never wired.
-                // #2670 review.
-                this.shadowScratch[17] = 0;
-                this.pipeline.updateShadowUniform(this.shadowScratch);
-                this.pipeline.setShadowDepthView(null);
-                this.shadowsWired = false;
-                this.shadowPass?.destroy();
-                this.shadowPass = null;
-            }
+            const rendererPipeline = this.pipeline;
+            const shadowsThisFrame = encodeSunShadowPass({
+                device,
+                encoder,
+                pipeline: rendererPipeline,
+                camera: this.camera,
+                canvasWidth: this.canvas.width,
+                canvasHeight: this.canvas.height,
+                options,
+                bounds: options.sunShadows?.enabled ? this.getModelBounds() : null,
+                relativeToEyeFrame,
+                sectionPlaneData,
+                sectionExcludedIds: this._sectionExcludedIds,
+                extraClipPlanes,
+                instancePool,
+                getOccluderBatches: () => this.shadowOccluderBatches(options, device),
+                directTemplates,
+                textured: this.scene.getTexturedMeshes(),
+                meshes: this.scene.getMeshes(),
+                state: {
+                    getShadowPass: () => this.shadowPass,
+                    setShadowPass: (shadowPass) => { this.shadowPass = shadowPass; },
+                    getShadowsWired: () => this.shadowsWired,
+                    setShadowsWired: (wired) => { this.shadowsWired = wired; },
+                    shadowScratch: this.shadowScratch,
+                },
+            });
 
             // Set up MSAA rendering if enabled
             const msaaView = this.pipeline.getMultisampleTextureView();
@@ -2158,36 +2049,20 @@ export class Renderer {
             // writes off, so it never occludes anything and transparent
             // surfaces blend over it. (The viewer keeps this disabled while
             // the Cesium overlay composites underneath a transparent clear.)
-            if (environment.skyEnabled) {
-                if (!this.skyPass) {
-                    this.skyPass = new SkyPass(device, {
-                        colorFormat: sceneFormat,
-                        objectIdFormat: 'rgba8unorm',
-                        depthFormat: this.pipeline.getDepthFormat(),
-                        sampleCount: this.pipeline.getSampleCount(),
-                    }, rasterSceneShader(skyShaderSource, sceneFormat));
-                }
-                // The sky shader rebuilds a per-pixel view ray from this
-                // basis, so it must be the basis the frame's view matrix was
-                // built from — `viewBasis`, not a local re-derivation
-                // (#2489). The copy that used to live here guarded its two
-                // divisors with `|| 1` and neither numerator, so a non-finite
-                // camera coordinate made every axis NaN and the sky drew as a
-                // flat undefined colour over the whole viewport; and for a
-                // plan pose (`up` parallel to the view direction) it returned
-                // zero-length axes, which is the same picture. Reading the
-                // shared basis also keeps the horizon in the sky aligned with
-                // the horizon in the geometry for free.
-                const camBasis = viewBasis(this.camera.getPosition(), this.camera.getTarget(), this.camera.getUp());
-                this.skyPass.draw(pass, {
-                    forward: [camBasis.forward.x, camBasis.forward.y, camBasis.forward.z],
-                    right: [camBasis.right.x, camBasis.right.y, camBasis.right.z],
-                    up: [camBasis.up.x, camBasis.up.y, camBasis.up.z],
-                    fovY: this.camera.getFOV(),
-                    aspect: this.canvas.height > 0 ? this.canvas.width / this.canvas.height : 1,
-                    lensShift: this.camera.getActiveLensShift(),
-                }, environment);
-            }
+            drawSkyPass({
+                device,
+                pass,
+                pipeline: rendererPipeline,
+                camera: this.camera,
+                canvasWidth: this.canvas.width,
+                canvasHeight: this.canvas.height,
+                sceneFormat,
+                environment,
+                state: {
+                    getSkyPass: () => this.skyPass,
+                    setSkyPass: (skyPass) => { this.skyPass = skyPass; },
+                },
+            });
 
             // Redundant setPipeline calls are skipped: every draw site below binds through bindPipeline.
             let boundPipeline = this.pipeline.getPipeline();
@@ -2495,149 +2370,29 @@ export class Renderer {
                 // path is unchanged). The per-instance matrix already folds the
                 // IFC Z-up→WebGL Y-up swap, so the uniform's model is unused here;
                 // we reuse the frame's viewProj + section + flags from `tpl`.
-                const instancedTemplates = directTemplates;
-                // Cull templates ONCE per frame; the transparent instanced
-                // sub-pass below reuses this list. Frustum: the union of the
-                // occurrences' world AABBs off-screen ⇒ every occurrence is.
-                // Contribution: the LARGEST occurrence projected at the union
-                // box's nearest view depth is an upper bound for any single
-                // occurrence — bolts-scattered-everywhere templates cull as
-                // soon as no bolt can exceed the pixel threshold, even though
-                // the union box itself is model-sized. Templates with a
-                // selected occurrence are exempt so the highlight can't vanish.
-                // CATIA-class models put ~97% of draw calls in this pass, so
-                // this is where interactive frame cost lives (issue #1682).
-                let visibleInstanced: InstancedTemplateGPU[] | readonly InstancedTemplateGPU[] =
-                    instancedTemplates;
-                if (instancedTemplates.length > 0) {
-                    const kept: InstancedTemplateGPU[] = [];
-                    for (const it of instancedTemplates) {
-                        if (it.bounds) {
-                            if (!isRteAabbVisible(frustum, it.bounds, rteCullCamera)) {
-                                frameInstancedFrustumCulled++;
-                                continue;
-                            }
-                            if (
-                                contribThresholdPx > 0 &&
-                                cullCam &&
-                                it.selectedCount === 0 &&
-                                projectedInstancedRadiusPx(it.bounds.min, it.bounds.max, it.maxOccRadius, cullCam) <
-                                    contribThresholdPx
-                            ) {
-                                frameInstancedContributionCulled++;
-                                continue;
-                            }
-                        }
-                        kept.push(it);
-                    }
-                    visibleInstanced = kept;
-                }
-                // Per-template instance runs inside this frame's RTE envelope,
-                // shared by the opaque and transparent instanced sub-passes.
-                let visibleInstancedRuns: (readonly InstanceRun[])[] = [];
-                if (instancePool) {
-                    // Same uniforms, pipeline and shaders as below; the pool binds each
-                    // draw group's compacted region and draws it indirect.
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    const draws = instancePool.draw(pass);
-                    frameDrawCalls += draws;
-                    frameInstancedDrawn += draws;
-                }
-                if (visibleInstanced.length > 0) {
-                    visibleInstancedRuns = uploadInstancedRteDeltas(device, visibleInstanced, relativeToEyeFrame.getCameraWorld());
-                    // Opaque instanced pass. flags.x bit 2 marks "instanced pass" so the
-                    // shader routes per-instance opacity: opaque (or selected) occurrences
-                    // draw here; translucent ones (lens/x-ray/compare overrides) are
-                    // discarded and drawn in the transparent sub-pass below.
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    for (const [i, it] of visibleInstanced.entries()) {
-                        pass.setVertexBuffer(0, it.vertexBuffer);
-                        pass.setVertexBuffer(1, it.instanceBuffer);
-                        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
-                        pass.setIndexBuffer(it.indexBuffer, 'uint32');
-                        const runs = visibleInstancedRuns[i]!;
-                        frameDrawCalls += drawInstanceRuns(pass, it.indexCount, runs);
-                        if (runs.length > 0) frameInstancedDrawn++;
-                    }
-                    // The TRANSPARENT instanced sub-pass is drawn later, alongside the
-                    // flat transparent batches, so it blends after ALL opaque geometry
-                    // (incl. the textured sub-pass below) has written depth.
-                }
+                const instancedOpaque = drawInstancedOpaqueSubpass({
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl,
+                    getOpaqueMode: () => opaqueMode(this.scene.instancedMayDiscard()), deferPost,
+                    instancedTemplates: directTemplates, instancePool,
+                    frustum, rteCullCamera, cullCam, contribThresholdPx, relativeToEyeFrame,
+                });
+                const { visibleInstanced, visibleInstancedRuns } = instancedOpaque;
+                frameDrawCalls += instancedOpaque.drawCalls;
+                frameInstancedDrawn += instancedOpaque.instancedDrawn;
+                frameInstancedFrustumCulled += instancedOpaque.frustumCulled;
+                frameInstancedContributionCulled += instancedOpaque.contributionCulled;
 
                 // #961: textured meshes — dedicated sub-pass right after opaque
                 // batches (writes depth + object-id, so overlay/section/picking
                 // all behave like normal opaque geometry). Each mesh has its own
                 // vertex buffer (with a UV lane), texture, sampler and bindGroup.
-                const texturedMeshes = this.scene.getTexturedMeshes();
-                if (texturedMeshes.length > 0) {
-                    bindPipeline(this.pipeline.getTexturedPipeline());
-                    for (const tm of texturedMeshes) {
-                        // Honour hide/isolate — textured meshes bypass the batch
-                        // visibility filtering above, so apply it per-mesh here or
-                        // hidden/isolated elements would stay visible and keep
-                        // writing depth + object IDs.
-                        if (hasVisibilityFiltering) {
-                            if (options.hiddenIds?.has(tm.expressId)) continue;
-                            if (hasIsolatedFilter && !options.isolatedIds!.has(tm.expressId)) continue;
-                        }
-                        // Per-entity transparency override (e.g. a Pset/lens alpha):
-                        // a fully-transparent override hides the mesh. NOTE: the
-                        // textured pipeline is opaque, so a *partial* alpha can't
-                        // blend — textured surfaces render opaque (acceptable for
-                        // the photo/pattern type-geometry these carry; a transparent
-                        // textured pipeline would be needed for true blending).
-                        const txAlpha = alphaForBatch(
-                            { expressIds: [tm.expressId], color: tm.color },
-                            tm.color[3],
-                        );
-                        if (txAlpha <= 0.01) continue;
-                        // Lens / Pset colour override tints the sampled texel — the
-                        // entity colour table is off for textured draws (#6076),
-                        // so applying the override here is what recolours them.
-                        const txOverride = colorOverrides?.get(tm.expressId);
-                        // `world = origin + position`: the vertex buffer stores
-                        // positions in this mesh's per-element local frame, so the
-                        // model translation carries the world magnitude (#1973).
-                        // Per mesh, which also overwrites the column renderBatch
-                        // left set to the last opaque batch's origin. This used to
-                        // be hoisted out of the loop and hard-zeroed — right only
-                        // for the orphan type-geometry path (origin == 0), and it
-                        // drew every textured occurrence collapsed toward the
-                        // world origin.
-                        tpl[28] = tm.origin[0]; tpl[29] = tm.origin[1]; tpl[30] = tm.origin[2];
-                        if (!relativeToEyeFrame.tryPackDrawableOrigin(tm.origin, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) continue;
-                        tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY; // filtered on the CPU above
-                        tpl[32] = txOverride ? txOverride[0] : tm.color[0];
-                        tpl[33] = txOverride ? txOverride[1] : tm.color[1];
-                        tpl[34] = txOverride ? txOverride[2] : tm.color[2];
-                        tpl[35] = txAlpha;
-                        // Same authored-alpha + material contract as the flat/batched
-                        // paths (mesh-material.ts) — a call with neither argument
-                        // silently gave every textured metal or translucent mesh the
-                        // opaque dielectric default (#5623 review). The pipeline
-                        // itself is still opaque/depth-write only (no blend state,
-                        // see `txAlpha` above), so a translucent authored alpha still
-                        // never actually blends here — only the glass/roughness
-                        // CHOICE in the shader follows the same rule as everywhere
-                        // else, for the same reason `tm.material` does.
-                        packMeshMaterial(tpl, tm.color[3], tm.finish ?? tm.material);
-                        this.uniformOverrideU32[0] = tm.expressId;
-                        device.queue.writeBuffer(tm.uniformBuffer, 0, tpl);
-                        pass.setBindGroup(0, tm.bindGroup);
-                        pass.setVertexBuffer(0, tm.vertexBuffer);
-                        pass.setIndexBuffer(tm.indexBuffer, 'uint32');
-                        pass.drawIndexed(tm.indexCount);
-                        frameDrawCalls++;
-                    }
-                }
+                frameDrawCalls += drawTexturedSubpass(this.scene.getTexturedMeshes(), {
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl, tplFlags,
+                    overrideU32: this.uniformOverrideU32,
+                    hasVisibilityFiltering, hasIsolatedFilter,
+                    hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
+                    alphaForBatch, colorOverrides, relativeToEyeFrame,
+                });
 
                 // The X-Ray and promotion sub-batches: cached subsets of a batch's
                 // pieces, each drawn with one call.
@@ -2712,19 +2467,11 @@ export class Renderer {
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
                 holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? (instancePool ? frameTemplates : visibleInstanced) : []));
                 if (instancedTransparent) {
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
-                    bindPipeline(instancedTransparentPipeline);
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    if (instancePool) frameDrawCalls += instancePool.draw(pass);
-                    for (const [i, it] of visibleInstanced.entries()) {
-                        pass.setVertexBuffer(0, it.vertexBuffer);
-                        pass.setVertexBuffer(1, it.instanceBuffer);
-                        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
-                        pass.setIndexBuffer(it.indexBuffer, 'uint32');
-                        frameDrawCalls += drawInstanceRuns(pass, it.indexCount, visibleInstancedRuns[i]!);
-                    }
+                    frameDrawCalls += drawInstancedTransparentSubpass({
+                        pass, device, pipeline: this.pipeline,
+                        instancedPipeline: instancedTransparentPipeline,
+                        bindPipeline, tpl, instancePool, visibleInstanced, visibleInstancedRuns,
+                    });
                 }
 
                 // Render transparent BATCHED meshes with transparent pipeline (after opaque batches and selections)
@@ -2736,41 +2483,13 @@ export class Renderer {
                 }
 
                 // Render transparent individual meshes with transparent pipeline
-                if (transparentMeshes.length > 0) {
-                    bindPipeline(this.pipeline.getTransparentPipeline());
-                    for (const mesh of transparentMeshes) {
-                        if (!mesh.bindGroup || !mesh.uniformBuffer) {
-                            continue;
-                        }
-
-                        tpl.set(viewProj, 0);
-                        tpl.set(mesh.transform.m, 16);
-                        tpl[32] = mesh.color[0]; tpl[33] = mesh.color[1];
-                        tpl[34] = mesh.color[2]; tpl[35] = alphaForMesh(mesh.expressId, mesh.color[3]);
-                        packMeshMaterial(tpl, mesh.color[3], mesh.finish ?? mesh.material);
-                        packSectionPlaneLanes(sectionPlaneData, tpl);
-                        tplFlags[0] = 0;
-                        tplFlags[1] =
-                            (sectionPlaneData?.enabled ? 1 : 0) |
-                            (options.sectionPlane?.flipped ? 2 : 0) |
-                            tplClipBit;
-                        tplFlags[2] = 0;
-                        tplFlags[3] = 0;
-                        packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, tpl, extraClipPlanes);
-                        const transparentOrigin = mesh.rteOrigin ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]] as [number, number, number];
-                        if (!relativeToEyeFrame.tryPackDrawableOrigin(transparentOrigin, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) continue;
-                        tplFlags[0] |= MESH_FLAG_RTE_DRAWABLE;
-
-                        this.uniformOverrideU32[0] = mesh.expressId;
-                        device.queue.writeBuffer(mesh.uniformBuffer, 0, tpl);
-
-                        pass.setBindGroup(0, mesh.bindGroup);
-                        pass.setVertexBuffer(0, mesh.vertexBuffer);
-                        pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
-                        pass.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
-                        frameDrawCalls++;
-                    }
-                }
+                frameDrawCalls += drawTransparentIndividualMeshes(transparentMeshes, {
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl, tplFlags,
+                    overrideU32: this.uniformOverrideU32, viewProj, alphaForMesh,
+                    section: sectionPlaneData, sectionFlipped: options.sectionPlane?.flipped === true,
+                    clipBit: tplClipBit, clipBox: options.clipBox, extraPlanes: extraClipPlanes,
+                    relativeToEyeFrame,
+                });
 
                 // Render selected meshes with highlight LAST (on top of transparent geometry too)
                 glass?.markGlassEnd();

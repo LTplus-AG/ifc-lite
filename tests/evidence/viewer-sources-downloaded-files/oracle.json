@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning 'loaded-current' unconditionally in getDownloadedSourceFileStatus ignores stale revisionIds, failing persistence.test.ts (#13379).",
+  "key": "apps/viewer/src/lib/sources/downloadedFiles.ts",
+  "mutation": "tests/evidence/viewer-sources-downloaded-files/revision-stale-ignored.oracle.patch",
+  "test": "apps/viewer/src/lib/sources/persistence.test.ts"
+}

@@ -7,6 +7,7 @@ import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { refuseUnwritableMembers } from './step-pset-live-members.js';
 
 const fixture = `ISO-10303-21;
 HEADER;
@@ -2468,4 +2469,94 @@ it('exports cleanly when passed a partial MutablePropertyView omitting getProper
   ]));
   expect(renamed.writeView(partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
   expect(writeDelta(renamed.store, partialRename)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+});
+
+it('refuses set-level unwritable entries on deleted-then-recreated sets independently of sourceSetText while skipping member-level entries (#13362 Neon r11 R11-3b)', async () => {
+  const extra = [
+    "#21=IFCPROPERTYSINGLEVALUE('Size',$,IFCLENGTHMEASURE(10.),#2);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#21));",
+    "#22=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+  ].join('\n');
+
+  // 1. Direct refuseUnwritableMembers check (independent of sourceSetText): setLevel throws, member-level skips.
+  const direct = await setup(extra);
+  direct.view.deletePropertySet(1, 'B');
+  direct.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
+  const regeneratedB = direct.view.getForEntity(1).filter(s => s.name === 'B');
+  const badErr = new Error('Cannot write "IFC;BAD" as a STEP type name');
+  const destIdentity = (name: string) => name;
+
+  for (const deltaOnly of [false, true]) {
+    expect(() => refuseUnwritableMembers(
+      direct.view,
+      1,
+      regeneratedB,
+      new Map([['B', [{ id: 20, name: '', setLevel: true, error: badErr }]]]),
+      new Map(),
+      true,
+      deltaOnly,
+      destIdentity,
+    )).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+    expect(() => refuseUnwritableMembers(
+      direct.view,
+      1,
+      regeneratedB,
+      new Map([['B', [{ id: 21, name: 'Size', error: badErr }]]]),
+      new Map(),
+      true,
+      deltaOnly,
+      destIdentity,
+    )).not.toThrow();
+
+    expect(() => refuseUnwritableMembers(
+      direct.view,
+      1,
+      regeneratedB,
+      new Map([['B', [{ id: 21, name: '', error: badErr }]]]),
+      new Map(),
+      true,
+      deltaOnly,
+      destIdentity,
+    )).not.toThrow();
+  }
+
+  // 2. End-to-end StepExporter checks in both full and deltaOnly modes.
+  const singleSetBad = await setup(extra);
+  singleSetBad.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+  singleSetBad.view.deletePropertySet(1, 'B');
+  singleSetBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
+  expect(singleSetBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(singleSetBad.store, singleSetBad.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  const conflictingOwn = [
+    "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#2);",
+    "#21=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#20));",
+    "#22=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#1),#21);",
+    "#23=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('keep'),$);",
+    "#24=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Own',$,(#23));",
+    "#25=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#1),#24);",
+  ].join('\n');
+  for (const badSetId of [21, 24]) {
+    const conflictBad = await setup(conflictingOwn);
+    conflictBad.view.setPositionalAttribute(badSetId, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    conflictBad.view.deletePropertySet(1, 'Pset_Own');
+    conflictBad.view.createPropertySet(1, 'Pset_Own', [{ name: 'A', value: 42, type: PropertyValueType.Real }]);
+    expect(conflictBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(conflictBad.store, conflictBad.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+
+  // Member-level BAD (@2 or @0) on deleted-then-recreated set B succeeds in both full and deltaOnly without #2.
+  for (const slot of [0, 2] as const) {
+    const memberBad = await setup(extra);
+    memberBad.view.setPositionalAttribute(21, slot, { typed: { type: 'IFC;BAD', value: 1 } });
+    memberBad.view.deletePropertySet(1, 'B');
+    memberBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
+    const fullOut = memberBad.write();
+    const deltaOut = writeDelta(memberBad.store, memberBad.view);
+    expect(fullOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(fullOut).not.toContain('#2)');
+    expect(deltaOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(deltaOut).not.toContain('#2)');
+  }
 });

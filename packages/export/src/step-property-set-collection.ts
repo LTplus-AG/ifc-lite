@@ -190,6 +190,7 @@ export function collectPropertyAndQuantitySetMutations(
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
     const replaces: SourceSetMap = new Map();
     const sourceText = new Map<string, SourceSetText>();
+    const allowUnwritableText = Boolean(ctx.entityExtractor) || !pass.willBeEmitted(entityId);
     for (const [sourceName, psetId, relId] of sourceSetOffers) {
       const psetName = destination(sourceName);
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
@@ -200,12 +201,12 @@ export function collectPropertyAndQuantitySetMutations(
           for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
           sourceMembers.set(psetName, untouched);
         }
-        const text = sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId));
+        const text = sourceSetText(ctx, psetId, false, allowUnwritableText);
         if (text) sourceText.set(psetName, text);
       } else if (noted === 'conflict') {
         sourceMembers.set(psetName, new Map(renames?.reused.get(psetName)));
         // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
-        if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId)))) sourceText.delete(psetName);
+        if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, allowUnwritableText))) sourceText.delete(psetName);
       }
     }
     for (const set of relevantPsets) {
@@ -217,7 +218,7 @@ export function collectPropertyAndQuantitySetMutations(
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
     refuseUnwritableMembers(mutationView, entityId, relevantPsets, unwritable, sourceMembers,
-      pass.willBeEmitted(entityId), options.deltaOnly === true, memberDestination, renames?.moved);
+      pass.willBeEmitted(entityId), options.deltaOnly === true, destination, renames?.moved);
     if (renames?.unrecoverable && pass.willBeEmitted(entityId)) throw renames.unrecoverable;
     if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
   }

@@ -42,11 +42,12 @@ export interface LiveMember {
   readonly removed?: boolean;
 }
 
-/** A member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
+/** A set or member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
 export interface UnwritableMember {
   readonly id: number;
   readonly name: string;
   readonly sourceName?: string;
+  readonly setLevel?: boolean;
   readonly error: unknown;
 }
 
@@ -148,6 +149,9 @@ export function refuseUnwritableMembers(
   const getSetMutations = typeof view.getPropertyMutationsForSet === 'function'
     ? (set: string) => view.getPropertyMutationsForSet(entityId, set)
     : () => [];
+  const isDeletedSet = typeof view.isPropertySetDeleted === 'function'
+    ? (set: string) => view.isPropertySetDeleted(entityId, set) === true
+    : () => false;
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   let originsBySource: Map<string, { ids: Map<number, string>; idlessNames: Map<string, string> }> | undefined;
   const destinationOriginSet = (sourceSetName: string, id: number, name: string, memberSourceName?: string): string | undefined => {
@@ -172,12 +176,16 @@ export function refuseUnwritableMembers(
       ?? (memberSourceName !== undefined ? bucket.idlessNames.get(memberSourceName) : undefined);
   };
   for (const [sourceName, entries] of unwritable) {
-    for (const { id, name, sourceName: memberSourceName, error } of entries) {
-      const movedTo = moved?.get(id) ?? destinationOriginSet(sourceName, id, name, memberSourceName);
-      const setName = movedTo ?? destination(sourceName);
+    const destName = destination(sourceName);
+    const deletedSelf = destName === sourceName
+      && renamedFromBySet.get(sourceName) !== sourceName
+      && isDeletedSet(sourceName);
+    for (const { id, name, sourceName: memberSourceName, setLevel, error } of entries) {
+      const movedTo = setLevel ? undefined : (moved?.get(id) ?? destinationOriginSet(sourceName, id, name, memberSourceName));
+      const setName = movedTo ?? (setLevel || !deletedSelf ? destName : undefined);
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
-      if (!movedTo && name !== '') {
+      if (!setLevel && !movedTo && name !== '') {
         const removal = getPropMutation(setName, name);
         if (renamedFromBySet.get(setName) === sourceName
           && !(removal?.operation === 'SET' && !removal.renamedFrom && !removal.deleteAll)) continue;
@@ -185,7 +193,7 @@ export function refuseUnwritableMembers(
         if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(getSetMutations(setName), setName));
         if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;
       }
-      if (deltaOnly && reusedIds(setName).has(id)) continue;
+      if (deltaOnly && !setLevel && reusedIds(setName).has(id)) continue;
       throw error;
     }
   }
@@ -243,7 +251,7 @@ export function liveSetMembers(
           offerMemberIds = getPropertyIdsInSet(ctx, offerId);
         } catch (error) {
           // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host (#12585)
-          conflictUnwritable.push({ id: offerId, name: '', error });
+          conflictUnwritable.push({ id: offerId, name: '', setLevel: true, error });
           continue;
         }
         for (const propId of offerMemberIds) {
@@ -268,7 +276,7 @@ export function liveSetMembers(
     } catch (error) {
       // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host,
       // while a deleted set or hidden host withholds #setId cleanly (#12585)
-      unwritable.set(setName, [{ id: setId, name: '', error }]);
+      unwritable.set(setName, [{ id: setId, name: '', setLevel: true, error }]);
       continue;
     }
     for (const id of ids) {

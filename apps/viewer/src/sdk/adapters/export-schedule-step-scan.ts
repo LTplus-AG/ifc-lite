@@ -278,15 +278,15 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
     if (match) i = head.lastIndex;
     let typeUpper = match ? match[3].toUpperCase() : '';
     let attrStart = i;
-    if (match && text.charCodeAt(attrStart) !== 0x28 /* ( */) {
+    let hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
+    if (match && !hasArgs) {
       const extended = extendRawRecordHead(text, match[3], attrStart, lastCloser);
       if (extended) {
-        typeUpper = extended.typeUpper;
-        attrStart = extended.attrStart;
-        i = extended.attrStart;
+        ({ typeUpper, attrStart } = extended);
+        i = attrStart;
+        hasArgs = true;
       }
     }
-    let hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
     let attrEnd = -1;
     let resyncEnd: number | undefined;
     let sawQuote = false;

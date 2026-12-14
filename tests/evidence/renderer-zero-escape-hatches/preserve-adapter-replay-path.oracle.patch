@@ -1,8 +1,0 @@
---- a/packages/renderer/src/scene-replay-host.ts
-+++ b/packages/renderer/src/scene-replay-host.ts
-@@ -48,4 +48,4 @@
- /** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */
- export function sceneReplayHost<T extends object>(scene: T): (T & SceneReplayHost) | undefined {
--  if (!isSceneReplayHost(scene)) throw new TypeError('replayReleasedGeometry requires a Scene'); return scene;
-+  return isSceneReplayHost(scene) ? scene : undefined;
- }

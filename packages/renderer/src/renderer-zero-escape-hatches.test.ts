@@ -380,6 +380,37 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.equal(h.scene.getEntityBoundingBox(42), null);
   });
 
+  it('replays into a forwarding facade over a real Scene (get/set forward, empty proxy target)', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(44)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const facade = new Proxy({}, {
+      get: (_target, key) => Reflect.get(real, key),
+      set: (_target, key, value) => Reflect.set(real, key, value),
+    }) as ReturnType<Renderer['getScene']>;
+    const result = await replayReleasedGeometry(adapterRenderer(facade, h.device, h.pipeline), meshBatches([triangleMesh(45)]));
+    assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+    assert.equal(h.scene.getBatchedMeshes().length, 1);
+    assert.ok(h.scene.getEntityBoundingBox(45) !== null);
+  });
+
+  it('reports cancelled before touching replay state, even when a replay-state getter throws', async () => {
+    const h = makeReplayHarness();
+    const real = h.renderer.getScene();
+    const throwing = new Proxy(real, {
+      get: (target, key, receiver) => {
+        if (key === 'batchedMeshes') throw new Error('replay state read before the cancellation check');
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await replayReleasedGeometry(adapterRenderer(throwing, h.device, h.pipeline), meshBatches([triangleMesh(46)]), { signal: controller.signal });
+    assert.deepEqual(result, { status: 'cancelled', batches: 0, meshes: 0 });
+  });
+
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
     const { scene, calls } = streamingAdapter();

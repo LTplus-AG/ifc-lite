@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/scene-replay-host.ts
++++ b/packages/renderer/src/scene-replay-host.ts
+@@ -35,3 +35,3 @@
+ export function isSceneReplayHost<T extends object>(scene: T): scene is T & SceneReplayHost {
+-  if (!('streamingFragments' in scene) || !Array.isArray(Reflect.get(scene, 'streamingFragments'))) return false;
++  if (!Array.isArray(Reflect.get(scene, 'streamingFragments'))) return false;
+   if (!Array.isArray(Reflect.get(scene, 'batchedMeshes'))) return false;

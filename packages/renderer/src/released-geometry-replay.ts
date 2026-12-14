@@ -27,7 +27,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
-import { sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
+import { requireSceneReplayHost, sceneReplayEpoch, type BatchedFragment, type SceneReplayHost } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
 
@@ -35,24 +35,25 @@ import type { BoundingBox } from './scene-raycaster.js';
 const passes = new WeakMap<object, Promise<void>>();
 
 /**
- * What one replay owns: its fragments, and its bounds staged until it commits. `host` is undefined
- * for a custom `SceneContents` adapter: it owns no replay state, so it stages nothing and commits
- * and rolls back nothing. The epoch is read off the scene itself (`undefined` when it has none).
+ * What one replay owns: its fragments, and its bounds staged until it commits. The scene's replay
+ * state is resolved on the first `record` (where the former cast first touched it), so nothing is
+ * read before the cancellation and supersession checks; until then commit and roll-back have
+ * nothing to act on. The epoch is read off the scene itself (`undefined` when it has none).
  */
 class ReplayTransaction {
   private readonly fragments = new Set<BatchedFragment>();
   private readonly boxes = new Map<number, BoundingBox>();
   private readonly groups = new Map<number, Map<number, BoundingBox>>();
   readonly epoch: unknown;
-  constructor(private readonly scene: object, private readonly host: SceneReplayHost | undefined, epoch: unknown) { this.epoch = epoch; }
+  private host: SceneReplayHost | undefined;
+  constructor(private readonly scene: object, epoch: unknown) { this.epoch = epoch; }
 
   /** The scene's replay epoch now (an adapter without one reads `undefined`, so it never reads as moved). */
   currentEpoch(): unknown { return sceneReplayEpoch(this.scene); }
 
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
-    const { host } = this;
-    if (!host) throw new TypeError('replayReleasedGeometry: the scene has no released-geometry replay state');
+    const host = this.host ??= requireSceneReplayHost(this.scene);
     const translations = host.modelTranslations;
     const before = new Set(host.streamingFragments), boxes = host.boundingBoxes, groups = translations.releasedEntities;
     host.boundingBoxes = this.boxes; translations.releasedEntities = this.groups;
@@ -79,7 +80,7 @@ class ReplayTransaction {
   /** Not complete: destroy its fragments still in the scene and drop its staged bounds; idempotent. */
   rollBack(): void {
     const { host } = this;
-    if (!host) return; // an adapter's replay never recorded a fragment
+    if (!host) return; // nothing was recorded, so it owns no fragment
     const gone = new Set([...this.fragments].filter((f) => host.batchedMeshes.includes(f) || host.streamingFragments.includes(f)));
     for (const fragment of gone) destroyGpuResources(fragment);
     if (gone.size > 0) {
@@ -116,7 +117,6 @@ export async function replayReleasedGeometry(
   const pipeline = renderer.getPipeline();
   if (!pipeline) return { status: 'unavailable', reason: 'no-pipeline' };
   const scene = renderer.getScene();
-  const host = sceneReplayHost(scene);
   // The scene's replay epoch when this replay was CALLED: a clear() or recovery reset since voids it.
   const calledAt = calledAtEpoch ?? sceneReplayEpoch(scene);
   // One pass at a time per scene: wait for the previous replay to close its own pass.
@@ -127,7 +127,7 @@ export async function replayReleasedGeometry(
   passes.set(scene, tail);
   await prior;
   try {
-    return await replayOwnPass(renderer, scene, host, device, pipeline, batches, options, calledAt);
+    return await replayOwnPass(renderer, scene, device, pipeline, batches, options, calledAt);
   } finally {
     release();
     if (passes.get(scene) === tail) passes.delete(scene);
@@ -135,14 +135,14 @@ export async function replayReleasedGeometry(
 }
 
 async function replayOwnPass(
-  renderer: Pick<Renderer, 'getGPUDevice' | 'requestRender'>, scene: ReturnType<Renderer['getScene']>, host: SceneReplayHost | undefined, device: GPUDevice,
+  renderer: Pick<Renderer, 'getGPUDevice' | 'requestRender'>, scene: ReturnType<Renderer['getScene']>, device: GPUDevice,
   pipeline: NonNullable<ReturnType<Renderer['getPipeline']>>, batches: AsyncIterable<readonly MeshData[]>, options: ReleasedGeometryReplayOptions,
   calledAt: unknown,
 ): Promise<ReleasedGeometryReplayResult> {
   const startDevice = device;
   const current = () => (options.isCurrent?.() ?? true) && renderer.getGPUDevice() === startDevice;
   let count = 0, meshes = 0;
-  const tx = new ReplayTransaction(scene, host, calledAt);
+  const tx = new ReplayTransaction(scene, calledAt);
   const reason = (): 'cancelled' | 'superseded' | undefined =>
     options.signal?.aborted ? 'cancelled' : !current() || tx.currentEpoch() !== tx.epoch ? 'superseded' : undefined;
   // Superseded (or the scene cleared) while waiting for the pass: never open one.

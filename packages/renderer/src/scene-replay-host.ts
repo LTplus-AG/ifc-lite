@@ -8,8 +8,8 @@
  * `SceneContents` (what `renderer.getScene()` publishes) stays free of the internal fragment arrays
  * and bounds maps. Replay reads them structurally from the scene object itself, exactly as the
  * former cast did: there is no registry, so a real `Scene` from another loaded copy of this package,
- * or a transparent `Proxy` over one, still qualifies. A custom adapter that lacks them gets
- * `undefined`, and replay then takes the same path it always took for such a scene.
+ * or a transparent `Proxy` or forwarding facade over one, still qualifies. A custom adapter that
+ * lacks them fails only where the cast would have failed: on its first recorded batch.
  */
 
 import type { destroyGpuResources } from './scene-geometry.js';
@@ -25,14 +25,19 @@ export interface SceneReplayHost {
   modelTranslations: { releasedEntities: Map<number, Map<number, BoundingBox>> };
 }
 
-/** Whether `scene` carries `Scene`'s replay state (checked on the object itself, so wrappers and package copies pass). */
+const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+
+/**
+ * Whether `scene` carries `Scene`'s replay state. Checked through plain reads of the object itself
+ * (one `get` per field, never `in`), the same access the former cast made, so a transparent
+ * `Proxy`, a forwarding facade or a scene from another package copy all qualify.
+ */
 export function isSceneReplayHost<T extends object>(scene: T): scene is T & SceneReplayHost {
-  if (!('streamingFragments' in scene) || !Array.isArray(scene.streamingFragments)) return false;
-  if (!('batchedMeshes' in scene) || !Array.isArray(scene.batchedMeshes)) return false;
-  if (!('boundingBoxes' in scene) || typeof scene.boundingBoxes !== 'object' || scene.boundingBoxes === null) return false;
-  if (!('modelTranslations' in scene)) return false;
-  const translations = scene.modelTranslations;
-  return typeof translations === 'object' && translations !== null && 'releasedEntities' in translations;
+  if (!Array.isArray(Reflect.get(scene, 'streamingFragments'))) return false;
+  if (!Array.isArray(Reflect.get(scene, 'batchedMeshes'))) return false;
+  if (!isObject(Reflect.get(scene, 'boundingBoxes'))) return false;
+  const translations: unknown = Reflect.get(scene, 'modelTranslations');
+  return isObject(translations) && isObject(Reflect.get(translations, 'releasedEntities'));
 }
 
 /**
@@ -45,7 +50,8 @@ export function sceneReplayEpoch(scene: object): unknown {
   return epoch;
 }
 
-/** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */
-export function sceneReplayHost<T extends object>(scene: T): (T & SceneReplayHost) | undefined {
-  return isSceneReplayHost(scene) ? scene : undefined;
+/** The scene's replay state, or a `TypeError` for a scene without it (a custom `SceneContents` adapter). */
+export function requireSceneReplayHost<T extends object>(scene: T): T & SceneReplayHost {
+  if (isSceneReplayHost(scene)) return scene;
+  throw new TypeError('replayReleasedGeometry: the scene has no released-geometry replay state');
 }

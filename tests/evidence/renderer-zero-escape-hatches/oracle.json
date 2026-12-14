@@ -1,7 +1,7 @@
 {
   "issue": 7955,
   "key": "packages/renderer/src/scene-replay-host.ts",
-  "mutation": "tests/evidence/renderer-zero-escape-hatches/preserve-adapter-replay-path.oracle.patch",
+  "mutation": "tests/evidence/renderer-zero-escape-hatches/preserve-read-based-host-guard.oracle.patch",
   "test": "packages/renderer/src/renderer-zero-escape-hatches.test.ts",
-  "why": "A structural type guard (no module-local registry) replaces the final 4 production as-unknown-as casts in packages/renderer while keeping every replayReleasedGeometry outcome of origin/main: a transparent Proxy over a real Scene and a real Scene from a separately loaded package copy still replay to complete, and a custom SceneContents adapter still gets unavailable / cancelled / superseded / complete exactly as before. The mutation makes the host lookup throw for a scene without replay state (the 4325c51 regression), so the adapter witnesses observe it as rejected promises."
+  "why": "A read-based structural type guard (no module-local registry, no `in` checks) and an opaque single-read replay epoch replace the final 4 production as-unknown-as casts in packages/renderer while keeping every replayReleasedGeometry outcome of origin/main: transparent proxies, forwarding facades over a real Scene, scenes from a separately loaded package copy, and custom SceneContents adapters. The mutation brings back an `in`-based check in the guard (the 62b38b9 regression), so the forwarding-facade witness observes it as a rejected promise."
 }

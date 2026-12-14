@@ -73,6 +73,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   fertigbeton: ['Betonfertigteil'],
   kies: ['Rundkies', 'Kies'],
   bitumen: ['Dichtungsbahn bituminös'],
+  bitumenbahn: ['Dichtungsbahn bituminös'],
   dachdeckung: ['Dichtungsbahn'],
 };
 

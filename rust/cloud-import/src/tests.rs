@@ -98,6 +98,10 @@ fn repeated_occurrences_reserve_output_before_queue_expansion() {
     let mut bytes = Vec::new();
     let error = write(&snapshot, &BTreeMap::from([(":blob".into(), triangle())]), &mut bytes, limit).unwrap_err();
     assert_eq!(error, OUTPUT_LIMIT_ERROR);
+    // Admission rejects the second child while the root's children are queued,
+    // before any data record is emitted. Without the reservation the writer
+    // would still fail on the byte limit, but only after streaming records.
+    assert!(bytes.ends_with(br#""data":["#), "occurrence admission must refuse before any record is written");
     assert!(bytes.len() as u64 <= limit);
 }
 

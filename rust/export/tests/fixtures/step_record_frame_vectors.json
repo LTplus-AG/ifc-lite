@@ -102,6 +102,10 @@
   {
    "text": "#5=IFCWALL(/* ; #2=IFCWALL(1) */'it's');",
    "args": "/* ; #2=IFCWALL(1) */'it's'"
+  },
+  {
+   "text": "#1=IFCWALL('it's') /* x /* y */;",
+   "args": "'it's'"
   }
  ],
  "refused": [

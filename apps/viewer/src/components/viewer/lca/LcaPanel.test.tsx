@@ -83,10 +83,22 @@ describe('LcaPanel (#13356)', () => {
     assert.ok(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID));
   });
 
+  it('removes the colours when they go off as the panel unmounts (/code-review on 3dca517256)', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
+    click(container.querySelector('[data-panel-action="lca-colour"]')!);
+    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    // A teardown reset: the flag drops and the panel unmounts with no render in between.
+    useViewerStore.setState({ lcaColoursShown: false });
+    cleanup();
+    assert.equal(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), false);
+  });
+
   it('turns kept colours off before the assessment arrives (/code-review on faf8ed8f42)', () => {
     useViewerStore.setState({ lcaColoursShown: true });
     useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(new Map([[1, UNQUANTIFIED_COLOUR]])));
     const container = render(<LcaPanel />);
+    assert.equal(container.querySelector('tbody'), null);
     const toggle = container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]');
     assert.ok(toggle && !toggle.disabled);
     click(toggle);

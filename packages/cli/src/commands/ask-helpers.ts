@@ -64,7 +64,7 @@ export function getQuantity(bim: CliAskBim, ref: CliEntityRef | undefined, names
 }
 
 /** Read a single property value from a named property set on an entity, or undefined when missing. */
-export function getPropValue(bim: CliAskBim, ref: CliEntityRef | undefined, psetName: string, propName: string): unknown {
+function getPropValue(bim: CliAskBim, ref: CliEntityRef | undefined, psetName: string, propName: string): unknown {
   if (ref === undefined) return undefined;
   try {
     const psets = bim.properties(ref);

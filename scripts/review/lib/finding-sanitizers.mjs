@@ -22,7 +22,7 @@ const MAX_CLASS_CHARS = 60;
 /**
  * THE TOKEN THAT MUST NOT SURVIVE INTO A POSTED BODY.
  *
- * Matched case-insensitively even though `check-review-posted.mjs`'s MARKER_RE is
+ * Matched case-insensitively even though `review-marker.mjs`'s MARKER_RE is
  * case-sensitive: defanging more than the gate matches is free, and the reverse
  * mistake is a hole. The replacement swaps the SECOND ASCII hyphen for U+2011
  * NON-BREAKING HYPHEN, which reads identically to a human and cannot match a
@@ -81,11 +81,11 @@ const DANGLING_COMMENT_OPEN_RE = /<!--/g;
  *
  *      It earns its place on the two cases the others do not cover. First, the
  *      token appears in ORDINARY TEXT that is not in a comment -- this lane's own
- *      source carries it (MARKER_RE in check-review-posted.mjs, and this file), so
+ *      source carries it (MARKER_RE in scripts/lib/review-marker.mjs, and this file), so
  *      a model reviewing that diff quotes it and a reviewer writing about it types
  *      it. Second, it is the only step that still holds if the gate's pattern is
  *      ever loosened to match the token outside an HTML comment, which is a change
- *      a future editor could make in check-review-posted.mjs without ever reading
+ *      a future editor could make in scripts/lib/review-marker.mjs without ever reading
  *      this file.
  *   4. `@` before a word character gets a zero-width space, so a body cannot
  *      summon a person or a team into a thread. (An email address in a body picks

@@ -109,12 +109,12 @@ import {
   UNREVIEWABLE_UNREAD,
   isUnread,
 } from './lib/unreviewable-rows.mjs';
-// The gate's pager, not a second copy of it. An earlier version here duplicated
+// The review-posted gate's pager, not a second copy of it. An earlier version here duplicated
 // it MINUS the one thing it exists for: the probe past a full final page. A PR
 // with exactly MAX_PAGES x PER_PAGE files was therefore fully read and then
 // refused as truncated -- the permanent unclearable refusal pageAll's own
 // comment says was moved rather than fixed.
-import { pageAll } from '../check-review-posted.mjs';
+import { pageAll } from '../lib/review-posted-github.mjs';
 import { omittedByTier } from './lib/review-priority.mjs';
 
 /**

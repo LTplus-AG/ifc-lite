@@ -84,7 +84,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@a2ui/web_core": "0.16.1",
+    "@a2ui/web_core": "0.17.0",
     "@mergifyio/vitest": "^2026.11.8",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.6",

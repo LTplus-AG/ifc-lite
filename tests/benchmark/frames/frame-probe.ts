@@ -153,15 +153,11 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       : Math.max(0, (data?.byteLength ?? 0) - (typeof args[3] === 'number' ? args[3] : 0) * element);
     upload(bufferKind(args[0]), bytes);
   });
-  // Bytes per texel of the uncompressed formats the viewer writes; 0 = unknown.
-  const texelBytes = (format: unknown) => {
-    const name = typeof format === 'string' ? format : '';
-    if (/^rgba32/.test(name)) return 16;
-    if (/^(rgba16|rg32)/.test(name)) return 8;
-    if (/^(rgba8|bgra8|rg16|r32|rgb10a2|rg11b10|rgb9e5)/.test(name)) return 4;
-    if (/^(rg8|r16)/.test(name)) return 2;
-    if (/^r8/.test(name)) return 1;
-    return 0;
+  // Bytes per texel of the colour formats the viewer can write (as in the
+  // renderer's render-target-bytes.ts); any other format counts the bytes passed.
+  const texelBytes: Record<string, number> = {
+    r8unorm: 1, rg8unorm: 2, rg16float: 4, r32uint: 4, r32float: 4, rgba8unorm: 4, 'rgba8unorm-srgb': 4,
+    bgra8unorm: 4, 'bgra8unorm-srgb': 4, rgba16float: 8, rgba32float: 16,
   };
   patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
     const destination = args[0] as { texture?: { format?: unknown } } | undefined;
@@ -174,7 +170,7 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     // The texels the copy writes, without row padding, and never more than
     // the bytes passed: the source may be a larger shared buffer.
     const available = Math.max(0, (data?.byteLength ?? 0) - (layout?.offset ?? 0));
-    const texel = texelBytes(destination?.texture?.format);
+    const texel = texelBytes[String(destination?.texture?.format)] ?? 0;
     upload('texture', texel ? Math.min(available, width * height * depth * texel) : available);
   });
   for (const draw of ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {

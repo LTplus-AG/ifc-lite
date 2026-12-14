@@ -797,3 +797,17 @@ fn analytic_profiles_with_collapsed_bores_or_omitted_caps_fall_back_12952() {
         assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
     }
 }
+
+#[test]
+fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
+    for profile in [
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
+        "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
+    ] {
+        assert!(extrusion_admission(profile, [0.; 2], 0., 1., 500., 0.).0);
+        let (accepted, cpu) = extrusion_admission(profile, [0.; 2], 1_000_000., 1., 500., 1000.);
+        assert!(!accepted, "{profile}");
+        let near_zero = cpu.positions.chunks_exact(3).map(|p| p[2]).fold(f32::INFINITY, f32::min);
+        assert!(near_zero > 1e-6, "fixture must reproduce the CPU's uniform shift");
+    }
+}

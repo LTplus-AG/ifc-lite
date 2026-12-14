@@ -109,6 +109,8 @@ pub(super) fn sampled_contour_matches_cpu(
     let mut cpu_min = min;
     let mut cpu_max = max;
     let abs_inverse = inverse.abs();
+    let translation = Vector3::new(rebased[3], rebased[7], rebased[11]);
+    let mut cpu_position_error = 0.0f64;
     for pt in std::iter::once(&profile.outer).chain(&profile.holes).flatten() {
         for z in [0.0, depth] {
             let src = Point3::new(pt.x, pt.y, z).cast::<f32>().cast::<f64>();
@@ -121,16 +123,22 @@ pub(super) fn sampled_contour_matches_cpu(
             let cpu = base_world.transform_point(&Point3::from(scaled)).coords;
             cpu_min = cpu_min.inf(&cpu);
             cpu_max = cpu_max.sup(&cpu);
-            let p = [(pt.x - cx) as f32, (pt.y - cy) as f32, z as f32];
-            let (gpu, radius) = placed_interval(rebased, p);
+            let p = Vector3::new(pt.x - cx, pt.y - cy, z);
+            let ideal = placed * p + translation;
+            cpu_position_error = cpu_position_error.max((cpu - ideal).abs().max());
+            let (gpu, radius) = placed_interval(rebased, [p.x as f32, p.y as f32, p.z as f32]);
             let delta = inverse * (gpu - cpu);
             let uncertainty = abs_inverse * radius;
             min = min.inf(&(delta - uncertainty));
             max = max.sup(&(delta + uncertainty));
         }
     }
-    let cpu_frame_spread = abs_inverse * (cpu_max - cpu_min) * f32::EPSILON as f64;
-    within_volume_budget(max - min + cpu_frame_spread, widths)
+    let extent = cpu_max - cpu_min;
+    let cpu_frame_spread = abs_inverse * extent * f32::EPSILON as f64;
+    // A uniform CPU item-frame rounding shift does not change volume, but
+    // can still break bounds parity after RTC cancels a large translation.
+    cpu_position_error <= extent.norm() * 0.75e-6
+        && within_volume_budget(max - min + cpu_frame_spread, widths)
 }
 
 fn placed_interval(affine: &[f64; 12], point: [f32; 3]) -> (Vector3<f64>, Vector3<f64>) {

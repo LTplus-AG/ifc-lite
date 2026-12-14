@@ -1,0 +1,12 @@
+--- a/rust/export/src/gltf/bounded_emit.rs
++++ b/rust/export/src/gltf/bounded_emit.rs
+@@ -67,7 +67,8 @@
+     // identity, and the identity is the thing the unverified substitution is
+     // made on the strength of. Counting buckets reported the same unchecked
+     // hash more than once and inflated the figure against its own doc comment.
+-    tables.stats.unverified_instance_groups = grouping.rep_groups.len();
++    tables.stats.unverified_instance_groups = grouping.rep_groups.keys()
++        .map(|&(rid, _)| rid).collect::<FxHashSet<u128>>().len();
+ 
+     // One simulation pass (`plan_mesh_writes`) computes the run lengths and
+     // emits each accessor against a stable bufferView index (0/1/2) at its

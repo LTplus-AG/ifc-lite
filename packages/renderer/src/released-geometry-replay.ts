@@ -48,7 +48,7 @@ class ReplayTransaction {
   /** Run one synchronous append: its fragments become this replay's, its bounds land in the staging. */
   record(append: () => void): void {
     const { host } = this, translations = host.modelTranslations;
-    const before = new Set(host.streamingFragments), boxes = host.boundingBoxes, groups = translations.releasedEntities;
+    const before = host.streamingFragmentSet(), boxes = host.boundingBoxes, groups = translations.releasedEntities;
     host.boundingBoxes = this.boxes; translations.releasedEntities = this.groups;
     try { append(); } finally {
       host.boundingBoxes = boxes; translations.releasedEntities = groups;

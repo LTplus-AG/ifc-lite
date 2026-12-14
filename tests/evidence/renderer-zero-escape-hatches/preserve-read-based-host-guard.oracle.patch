@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-replay-host.ts
 +++ b/packages/renderer/src/scene-replay-host.ts
-@@ -38,3 +38,3 @@
+@@ -44,3 +44,3 @@
  function read<T>(target: unknown, key: string, valid: (value: unknown) => value is T): T {
 -  if (!isObject(target) || !(key in target)) throw new TypeError(`replayReleasedGeometry: cannot read '${key}' of the scene's replay state`);
 +  if (!isObject(target)) throw new TypeError(`replayReleasedGeometry: cannot read '${key}' of the scene's replay state`);

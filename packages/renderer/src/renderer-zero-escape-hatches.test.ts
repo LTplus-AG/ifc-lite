@@ -444,6 +444,20 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.deepEqual(log, READ_LOG_ON_MAIN);
   });
 
+  it('makes the cast\'s scene accesses for an adapter scene without replay state before its TypeError', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    const watched = new Set(['streamingFragments', 'batchedMeshes', 'boundingBoxes', 'modelTranslations', 'replayEpoch']);
+    const log: string[] = [];
+    const logged = new Proxy(scene, {
+      get: (target, key, receiver) => { if (typeof key === 'string' && watched.has(key)) log.push(`get ${key}`); return Reflect.get(target, key, receiver); },
+      set: (target, key, value, receiver) => { if (typeof key === 'string' && watched.has(key)) log.push(`set ${key}`); return Reflect.set(target, key, value, receiver); },
+    });
+    await assert.rejects(replayReleasedGeometry(adapterRenderer(logged, h.device, h.pipeline), meshBatches([triangleMesh(52)])), TypeError);
+    assert.equal(calls.includes('append'), false);
+    assert.deepEqual(log, ADAPTER_READ_LOG_ON_MAIN);
+  });
+
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
     const { scene, calls } = streamingAdapter();
@@ -471,4 +485,10 @@ const READ_LOG_ON_MAIN: readonly string[] = [
   'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',
   'get boundingBoxes', 'get boundingBoxes', 'get modelTranslations', 'get modelTranslations',
   'get modelTranslations', 'get modelTranslations',
+];
+
+/** The scene accesses origin/main's cast-based replay makes for the stateless adapter above, up to its TypeError. */
+const ADAPTER_READ_LOG_ON_MAIN: readonly string[] = [
+  'get replayEpoch', 'get replayEpoch', 'get replayEpoch', 'get replayEpoch',
+  'get modelTranslations', 'get streamingFragments', 'get boundingBoxes', 'get replayEpoch',
 ];

@@ -26,11 +26,17 @@ type EntityBounds = Map<number, Map<number, BoundingBox>>;
 /** `Scene`'s fragment lists and released-entity bounds (its replay epoch is read on its own: `sceneReplayEpoch`). */
 export interface SceneReplayHost extends Pick<Scene, 'streamingFragments' | 'batchedMeshes' | 'boundingBoxes'> {
   readonly modelTranslations: { releasedEntities: EntityBounds };
+  /**
+   * `new Set(streamingFragments)` as the cast built it: one read, and an empty set when the field is
+   * absent (`null`/`undefined`), as the `Set` constructor gives, so the reads after it still happen.
+   */
+  streamingFragmentSet(): Set<BatchedFragment>;
 }
 
 /** An object or a function: what a property read or write needs (a Proxy over a function is callable). */
 const isObject = (value: unknown): value is object => (typeof value === 'object' && value !== null) || typeof value === 'function';
 const isFragments = (value: unknown): value is BatchedFragment[] => Array.isArray(value);
+const isFragmentsOrAbsent = (value: unknown): value is BatchedFragment[] | null | undefined => value == null || Array.isArray(value);
 const isBounds = (value: unknown): value is Map<number, BoundingBox> => isObject(value);
 const isEntityBounds = (value: unknown): value is EntityBounds => isObject(value);
 
@@ -57,6 +63,7 @@ class SceneReplayView implements SceneReplayHost {
   constructor(private readonly scene: object) {}
   get streamingFragments(): BatchedFragment[] { return read(this.scene, 'streamingFragments', isFragments); }
   set streamingFragments(value: BatchedFragment[]) { write(this.scene, 'streamingFragments', value); }
+  streamingFragmentSet(): Set<BatchedFragment> { return new Set(read(this.scene, 'streamingFragments', isFragmentsOrAbsent)); }
   get batchedMeshes(): BatchedFragment[] { return read(this.scene, 'batchedMeshes', isFragments); }
   set batchedMeshes(value: BatchedFragment[]) { write(this.scene, 'batchedMeshes', value); }
   get boundingBoxes(): Map<number, BoundingBox> { return read(this.scene, 'boundingBoxes', isBounds); }

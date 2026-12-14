@@ -3975,3 +3975,58 @@ test('B1 A5: resyncStatement skips repeated semicolon-comment-openers before dis
     assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
   }
 });
+
+test('B1 A1: resyncStatement advances cleanly past non-delimiter quotes in linear time (#13370 Neon r2 B1 A1)', () => {
+  const source = makeMinimalStep(`#1=IFCWALL('a'b${"' /*c*/".repeat(2_000)});\n#2=IFCWALL($);`);
+  const budget = source.length * 24;
+  const { result: appendOut } = runWithLinearScanBudget('A1 (edited=false)', budget, () =>
+    injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+  );
+  assert.ok(appendOut.includes('#3=IFCWORKSCHEDULE('), 'A1: expected #3=IFCWORKSCHEDULE(');
+
+  const { result: err } = runWithLinearScanBudget('A1 (edited=true)', budget, () => {
+    try {
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+      return undefined;
+    } catch (e) {
+      return e;
+    }
+  });
+  assert.ok(err instanceof Error, 'A1: expected refusal');
+  assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+});
+
+test('B1 A2: resyncStatement tracks delimiter targets without backward comment scans (#13370 Neon r2 B1 A2)', () => {
+  const cases = [
+    {
+      label: 'A2: unclean apostrophe + comma + N comments + x + N comment-quote pairs',
+      body: `#1=IFCWALL('a'b,${'/*c*/'.repeat(1_500)}x${"/*c*/'".repeat(1_500)});\n#2=IFCWALL($);`,
+      expectedScheduleId: '#3=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'A2: clean-literal-after-comma with N repeated comment openers',
+      body: `#1=IFCWALL('a'b,${"'a'/*,'a'".repeat(1_500)}*/x);\n#2=IFCWALL($);`,
+      expectedScheduleId: '#3=IFCWORKSCHEDULE(',
+    },
+  ];
+
+  for (const { label, body, expectedScheduleId } of cases) {
+    const source = makeMinimalStep(body);
+    const budget = source.length * 24;
+    const { result: appendOut } = runWithLinearScanBudget(`${label} (edited=false)`, budget, () =>
+      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+    );
+    assert.ok(appendOut.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
+
+    const { result: err } = runWithLinearScanBudget(`${label} (edited=true)`, budget, () => {
+      try {
+        injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+        return undefined;
+      } catch (e) {
+        return e;
+      }
+    });
+    assert.ok(err instanceof Error, `${label}: expected refusal`);
+    assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
+  }
+});

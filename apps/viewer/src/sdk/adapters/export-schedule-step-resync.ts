@@ -216,25 +216,6 @@ export function literalClosedCleanlyBounded(text: string, end: number, lastClose
   return literalClosedCleanly(text, end);
 }
 
-/** True when `quotePos` follows a `,` or `(` argument delimiter modulo STEP trivia within `[from, quotePos)`. */
-function followsArgDelimiter(text: string, from: number, quotePos: number, lastCloser: number): boolean {
-  let q = quotePos;
-  while (q > from && isStepSpaceCode(text.charCodeAt(q - 1))) q--;
-  if (q <= from) return false;
-  const lead = text.charCodeAt(q - 1);
-  if (lead === 0x2c /* , */ || lead === 0x28 /* ( */) return true;
-  if (q - from < 5 || text.charCodeAt(q - 2) !== 0x2a /* * */ || lead !== 0x2f /* / */) return false;
-  const lastOpener = text.lastIndexOf('/*', q - 4);
-  if (lastOpener <= from) return false;
-  for (let k = lastOpener - 1; k >= from; k--) {
-    const code = text.charCodeAt(k);
-    if ((code === 0x2c /* , */ || code === 0x28 /* ( */) && skipTriviaBounded(text, k + 1, lastCloser) === quotePos) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function matchesResyncHeadWith(
   text: string,
   q: number,
@@ -271,13 +252,14 @@ function resyncHeadAfterTriviaWith(
 export function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
   const trivia = createTriviaSkipper(text, from, text.length, lastCloser);
   const failedHeads = new Set<number>();
+  let delimTargetSource: Map<number, number> | undefined;
   let p = from;
   let windowStart = from;
   while (p < text.length) {
     const c = text.charCodeAt(p);
-    if (c === 0x27 /* ' */ && followsArgDelimiter(text, windowStart, p, lastCloser)) {
+    if (c === 0x27 /* ' */ && (delimTargetSource?.get(p) ?? -1) >= windowStart) {
       const end = stepStringLiteralEnd(text, p);
-      if (end >= 0 && literalClosedCleanlyBounded(text, end, lastCloser) === 1) {
+      if (end >= 0 && literalClosedCleanlyWith(text, end, trivia) === 1) {
         p = end;
         windowStart = end;
         continue;
@@ -293,6 +275,12 @@ export function resyncStatement(text: string, from: number, lastCloser: number):
       const head = resyncHeadAfterTriviaWith(text, afterSemi, trivia, failedHeads, true);
       if (head >= 0) return { end: afterSemi, next: head };
       p = afterSemi;
+    } else if (c === 0x2c /* , */ || c === 0x28 /* ( */) {
+      const target = trivia.skip(p + 1, true);
+      if (target >= 0 && text.charCodeAt(target) === 0x27 /* ' */) {
+        (delimTargetSource ??= new Map()).set(target, p);
+      }
+      p++;
     } else {
       p++;
     }

@@ -269,12 +269,21 @@ export function resolveDeleteMutation(
     : undefined;
   if (claimedMember && claimedMember !== baseMember) {
     if (claimedElsewhere?.has(claimedId!)) {
-      return nextDeleteMutation(prior, undefined, baseSets.length > 0, renameRemoval);
+      return nextDeleteMutation(prior, undefined, !baseMember && baseSets.length > 0, baseMember ? 'member' : renameRemoval);
     }
     const effectivePrior = prior && !renameRemoval && baseMember
       ? { ...prior, deleteAll: true as const }
       : prior;
     return nextDeleteMutation(effectivePrior, claimedMember, baseSets.length > 0, renameRemoval ?? 'member');
+  }
+  if (renameRemoval && prior?.operation === 'SET' && (prior.renamedFrom || prior.renameDestination)) {
+    const ownTarget = prior.renamedFrom?.psetName === psetName
+      && (prior.renamedFrom.sourceId !== undefined
+        ? claimedMember !== undefined && claimedMember === baseMember
+        : prior.renamedFrom.property.name === propName && baseMember !== undefined && memberId(baseMember) === undefined);
+    const targetMember = ownTarget ? baseMember : undefined;
+    const effectiveRemoval = !ownTarget && baseMember ? 'member' : renameRemoval;
+    return nextDeleteMutation(prior, targetMember, !baseMember && baseSets.length > 0, effectiveRemoval);
   }
   return nextDeleteMutation(prior, baseMember, baseSets.length > 0, renameRemoval);
 }

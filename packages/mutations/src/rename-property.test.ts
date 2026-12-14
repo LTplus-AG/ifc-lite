@@ -3183,3 +3183,79 @@ it('protects rename destinations without native provenance against colon-key col
   expect(() => intoDeleted.setProperty(1, 'A', 'B:C', 'clobber')).toThrow(/storage key/);
   expect(intoDeleted.getPropertyValue(1, 'A:B', 'C')).toBe('moved-into-deleted');
 });
+
+it('does not tombstone another native member when renaming a moved property (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItv)', () => {
+  // (a) Cross-set move P.X -> Q.Y, native #11 in Q takes name Y, then Q.Y -> R.W.
+  let q11Name = 'Z';
+  const cross = new MutablePropertyView(null, 'model');
+  cross.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+    { name: 'Q', properties: [{ expressId: 11, name: q11Name, value: 'from11', type: PropertyValueType.String }] },
+  ]);
+  cross.renameProperty([1], member('P', 'X'), member('Q', 'Y'));
+  q11Name = 'Y';
+  cross.renameProperty([1], member('Q', 'Y'), member('R', 'W'));
+  expect(cross.getPropertyMutation(1, 'Q', 'Y')).toBeUndefined();
+  expect(cross.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
+  expect(cross.getPropertyValue(1, 'R', 'W')).toBe('from10');
+  expect(cross.getPropertyMutation(1, 'R', 'W')?.renamedFrom?.sourceId).toBe(10);
+
+  // (b) Cross-set move P.X -> Q.Y, native #11 in Q takes name Y, then same-set Q.Y -> Q.W.
+  let q11Same = 'Z';
+  const sameAfterCross = new MutablePropertyView(null, 'model');
+  sameAfterCross.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+    { name: 'Q', properties: [{ expressId: 11, name: q11Same, value: 'from11', type: PropertyValueType.String }] },
+  ]);
+  sameAfterCross.renameProperty([1], member('P', 'X'), member('Q', 'Y'));
+  q11Same = 'Y';
+  sameAfterCross.renameProperty([1], member('Q', 'Y'), member('Q', 'W'));
+  expect(sameAfterCross.getPropertyMutation(1, 'Q', 'Y')).toBeUndefined();
+  expect(sameAfterCross.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
+  expect(sameAfterCross.getPropertyValue(1, 'Q', 'W')).toBe('from10');
+
+  // (c) Same-set move Q.X (#10) -> Q.Y, native #11 takes name Y, then Q.Y -> R.W.
+  let q11InSame = 'Z';
+  const sameSet = new MutablePropertyView(null, 'model');
+  sameSet.setOnDemandExtractor(() => [
+    {
+      name: 'Q',
+      properties: [
+        { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+        { expressId: 11, name: q11InSame, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  sameSet.renameProperty([1], member('Q', 'X'), member('Q', 'Y'));
+  q11InSame = 'Y';
+  sameSet.renameProperty([1], member('Q', 'Y'), member('R', 'W'));
+  expect(sameSet.getPropertyMutation(1, 'Q', 'X')).toMatchObject({ operation: 'DELETE', removedId: 10 });
+  expect(sameSet.getPropertyMutation(1, 'Q', 'Y')).toBeUndefined();
+  expect(sameSet.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
+  expect(sameSet.getPropertyValue(1, 'R', 'W')).toBe('from10');
+
+  // (d) Prior removed #9 at Q.Y is preserved without adding #11 to removedIds.
+  let q11Prior = 'Z';
+  const withPrior = new MutablePropertyView(null, 'model');
+  withPrior.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+    {
+      name: 'Q',
+      properties: [
+        { expressId: 9, name: 'Y', value: 'from9', type: PropertyValueType.String },
+        { expressId: 11, name: q11Prior, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  withPrior.renameProperty([1], member('Q', 'Y'), member('S', 'Y'));
+  withPrior.renameProperty([1], member('P', 'X'), member('Q', 'Y'));
+  q11Prior = 'Y';
+  withPrior.renameProperty([1], member('Q', 'Y'), member('R', 'W'));
+  expect(withPrior.getPropertyMutation(1, 'Q', 'Y')).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+    removedId: 9,
+  });
+  expect(withPrior.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
+  expect(withPrior.getPropertyValue(1, 'R', 'W')).toBe('from10');
+});

@@ -2728,7 +2728,6 @@ test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII key
     "#11=IFCWALL('w',#10,'item #5 done',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'#12',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'see #5=_WALL(x)',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'Ref #2=Rev.3 (draft)',$,$,$,$,$,$);",
   ];
   for (const wallLine of passWallLines) {
     const source = SAMPLE_STEP
@@ -2744,6 +2743,7 @@ test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII key
   const refuseSnippets = [
     "#5=IFCWALL('w',#10,'see #5=!(x)',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'see #6=!1(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'Ref #6=Rev.3 (draft)',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#5=IFCWALL(',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#5=IFCWALL_2(',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#6 = IFCTASK (',$,$,$,$,$,$);",

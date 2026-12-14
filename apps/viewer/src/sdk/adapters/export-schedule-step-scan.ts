@@ -236,7 +236,7 @@ export function* stepDeclarations(
     if (match) {
       const rawType = match[3];
       // A digit- or underscore-led keyword is not a record head in core, so the statement is unmatched.
-      // Any `!` lead is accepted, as core's next_entity does.
+      // The regex group cannot capture `!`; a `!` lead is accepted (as core does) in extendRawRecordHead.
       const badKeyword = rawType.length > 0 && scanStepKeywordEnd(rawType, 0) < 0;
       if (badKeyword) {
         match = null;

@@ -10,8 +10,8 @@
 
 use ifc_lite_core::{EntityDecoder, EntityScanner};
 use ifc_lite_export::{
-    export_step_with_log, export_step_with_stats, AttrMutation, CopyOnWriteMutation, MutationLog, PropMutation,
-    StepOptions,
+    export_step_json, export_step_with_log, export_step_with_log_to_writer, export_step_with_stats, AttrMutation,
+    CopyOnWriteMutation, MutationLog, PropMutation, StepOptions,
 };
 
 fn file(records: &[&str]) -> String {
@@ -262,4 +262,67 @@ fn a_created_then_deleted_entity_reusing_a_source_id_is_refused_7682() {
     .unwrap();
     let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect_err("refused");
     assert!(err.to_string().contains("created entity #1 reuses source id #1"), "{err}");
+}
+
+/// #13362 review round 8 finding 5: property/property-set rename logs rely on
+/// live overlay provenance (`renamedPath`, `propertyRename`, `renameRemoval`),
+/// so the native STEP log writer refuses them rather than flattening records.
+#[test]
+fn property_rename_logs_are_refused_13362() {
+    let source = file(&[
+        WALL,
+        "#2=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),$);",
+        "#3=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'A',$,(#2));",
+        "#4=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#3);",
+    ]);
+    let payloads = [
+        (
+            "whole-set renamedPath",
+            r#"{"mutations":[
+                {"type":"DELETE_PROPERTY_SET","entityId":1,"psetName":"A","renamedPath":{"from":{"psetName":"A"},"to":{"psetName":"B"},"operation":"op1"}},
+                {"type":"CREATE_PROPERTY_SET","entityId":1,"psetName":"B","propertyRename":true,"newValue":[{"name":"Width","value":35}],"renamedPath":{"from":{"psetName":"A"},"to":{"psetName":"B"},"operation":"op1"}}
+            ]}"#,
+        ),
+        (
+            "member renamedPath",
+            r#"{"mutations":[
+                {"type":"CREATE_PROPERTY","entityId":1,"psetName":"B","propName":"Size","propertyRename":true,"newValue":35,"renamedPath":{"from":{"psetName":"A","propName":"Width"},"to":{"psetName":"B","propName":"Size"},"operation":"op2"}},
+                {"type":"DELETE_PROPERTY","entityId":1,"psetName":"A","propName":"Width","renameRemoval":"vacated","renamedPath":{"from":{"psetName":"A","propName":"Width"},"to":{"psetName":"B","propName":"Size"},"operation":"op2"}}
+            ]}"#,
+        ),
+        (
+            "propertyRename flag only",
+            r#"{"mutations":[{"type":"CREATE_PROPERTY","entityId":1,"psetName":"B","propName":"Size","propertyRename":true,"newValue":35}]}"#,
+        ),
+        (
+            "renameRemoval member only",
+            r#"{"mutations":[{"type":"DELETE_PROPERTY","entityId":1,"psetName":"A","propName":"Width","renameRemoval":"member"}]}"#,
+        ),
+        (
+            "renameRemoval vacated only",
+            r#"{"mutations":[{"type":"DELETE_PROPERTY","entityId":1,"psetName":"A","propName":"Width","renameRemoval":"vacated"}]}"#,
+        ),
+    ];
+    for (label, json) in payloads {
+        let log = MutationLog::from_json(json).expect("log parses");
+        let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect_err(&format!("{label}: export_step_with_log must refuse"));
+        assert!(err.to_string().contains("rename"), "{label}: {err}");
+
+        let mut streamed = Vec::new();
+        let err = export_step_with_log_to_writer(source.as_bytes(), &StepOptions::default(), &log, &mut streamed)
+            .expect_err(&format!("{label}: export_step_with_log_to_writer must refuse"));
+        assert!(streamed.is_empty(), "{label}: nothing written on refusal");
+        assert!(err.to_string().contains("rename"), "{label}: {err}");
+
+        let err = export_step_json(source.as_bytes(), None, None, json)
+            .expect_err(&format!("{label}: export_step_json must refuse"));
+        assert!(err.contains("rename"), "{label}: {err}");
+    }
+
+    let control = r#"{"mutations":[{"type":"CREATE_PROPERTY","entityId":1,"psetName":"C","propName":"Ok","propertyRename":false,"renameRemoval":null,"renamedPath":null,"newValue":"ok","valueType":0}]}"#;
+    let log = MutationLog::from_json(control).expect("control log parses");
+    let (out, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("control passes");
+    assert!(out.contains("IFCLABEL('ok')"), "{out}");
+    assert!(export_step_json(source.as_bytes(), None, None, control).is_ok());
 }

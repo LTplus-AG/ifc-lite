@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::base::{BaseSets, PSet, HAS_PROPERTIES_SLOT};
-use super::cow::attribute_edit;
+use super::cow::{attribute_edit, is_deleted_self_set};
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::overlay::Op;
@@ -34,10 +34,11 @@ pub(crate) struct LiveMember {
     pub(crate) attrs: Vec<JsVal>,
 }
 
-/// A member whose overlay edit the writer cannot serialize, retained so
-/// regeneration validates and refuses it whenever the member is not deleted.
+/// A set or member whose overlay edit the writer cannot serialize, retained so
+/// regeneration validates and refuses it whenever still needed.
 pub(crate) struct UnwritableMember {
     pub(crate) name: String,
+    pub(crate) set_level: bool,
     pub(crate) error: Unwritable,
 }
 
@@ -108,8 +109,10 @@ fn member_record(pass: &Pass<'_, '_>, id: u32, edited: bool) -> MemberRead {
     }
 }
 
-/// Refuse any unwritable edit on a member of a regenerated property set whose
-/// host will be emitted and whose property was not deleted in the overlay.
+/// Refuse unwritable edits on a regenerated property set whose host will be
+/// emitted: set-level errors refuse whenever the set is regenerated (including
+/// deleted then recreated), whereas member-level errors are skipped for a
+/// deleted self set or a property deleted in the overlay.
 pub(crate) fn refuse_unwritable_members(
     pass: &Pass<'_, '_>,
     entity: u32,
@@ -123,7 +126,11 @@ pub(crate) fn refuse_unwritable_members(
         if !regenerated.contains(&set_name) {
             continue;
         }
-        for UnwritableMember { name, error } in entries {
+        let deleted_self = is_deleted_self_set(pass, entity, &set_name);
+        for UnwritableMember { name, set_level, error } in entries {
+            if !set_level && deleted_self {
+                continue;
+            }
             if !name.is_empty() && pass.overlay.props.get(&(entity, set_name.clone(), name)).is_some_and(|m| m.op == Op::Delete) {
                 continue;
             }
@@ -188,7 +195,7 @@ pub(crate) fn live_set_members(
                 let offer_ids = match set_member_ids(pass, offer) {
                     Ok(ids) => ids,
                     Err(error) => {
-                        conflict_unwritable.push(UnwritableMember { name: String::new(), error });
+                        conflict_unwritable.push(UnwritableMember { name: String::new(), set_level: true, error });
                         continue;
                     }
                 };
@@ -197,7 +204,7 @@ pub(crate) fn live_set_members(
                         continue;
                     }
                     if let MemberRead::Unwritable { name, error, .. } = member_record(pass, prop_id, true) {
-                        conflict_unwritable.push(UnwritableMember { name, error });
+                        conflict_unwritable.push(UnwritableMember { name, set_level: false, error });
                     }
                 }
             }
@@ -213,7 +220,7 @@ pub(crate) fn live_set_members(
         let ids = match set_member_ids(pass, set) {
             Ok(ids) => ids,
             Err(error) => {
-                unwritable.push((set_name.to_string(), vec![UnwritableMember { name: String::new(), error }]));
+                unwritable.push((set_name.to_string(), vec![UnwritableMember { name: String::new(), set_level: true, error }]));
                 continue;
             }
         };
@@ -227,7 +234,7 @@ pub(crate) fn live_set_members(
             let (ty, attrs) = match member_record(pass, id, changed) {
                 MemberRead::Ok(ty, attrs) => (ty, attrs),
                 MemberRead::Unwritable { record, name, error } => {
-                    set_unwritable.push(UnwritableMember { name, error });
+                    set_unwritable.push(UnwritableMember { name, set_level: false, error });
                     let Some(pair) = record else { continue };
                     pair
                 }

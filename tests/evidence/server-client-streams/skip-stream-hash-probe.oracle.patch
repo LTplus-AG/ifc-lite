@@ -1,0 +1,11 @@
+--- a/packages/server-client/src/client-streams.ts
++++ b/packages/server-client/src/client-streams.ts
+@@ -77,7 +77,7 @@
+   const fileSize = file instanceof File ? file.size : file.byteLength;
+   const fileName = file instanceof File ? file.name : 'model.ifc';
+ 
+-  if (false) {
++  if (!options?.skipCacheProbe) {
+     // Hash locally and ask by hash. On a hit this is the WHOLE request: the
+     // 40 MB the upload would have cost never leaves the machine.
+     const hashStart = performance.now();

@@ -195,7 +195,6 @@
    649 packages/sandbox/src/sandbox.ts
    458 packages/sdk/src/namespaces/bsdd.ts
    732 packages/sdk/src/types.ts
-   929 packages/server-client/src/client.ts
    788 packages/server-client/src/data-model-decoder.ts
    595 packages/server-client/src/types.ts
    500 scripts/check-agents-md-size.mjs

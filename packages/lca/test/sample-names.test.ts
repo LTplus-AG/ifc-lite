@@ -82,7 +82,7 @@ describe('sample material names (#13669, #13691)', () => {
   });
 
   it('reads MDF as MDF beside a wood word anywhere, not Brettschichtholz', async () => {
-    const mdf = ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz', 'MDF Platte Holz', 'Wood board MDF', 'Panneau de fibres à densité moyenne (MDF), colle UF'];
+    const mdf = ['wood_mdf_plate', 'Bois MDF', 'Panneau de bois MDF', 'MDF Holz', 'MDF Platte Holz', 'Wood board MDF', 'Panneau de fibres à densité moyenne (MDF), colle UF', 'MDF (colle-UF)'];
     expect(await assigned(mdf)).toEqual(all(mdf, '07.012'));
     // Negating the wood the name also affirms leaves it unclear, as on main.
     const negated = ['Wood MDF ohne Holz', 'bois MDF without wood', 'MDF wood sans bois', 'Wood MDF without timber'];
@@ -94,11 +94,11 @@ describe('sample material names (#13669, #13691)', () => {
   it('leaves sealers, German binder compounds and MDF adhesives unassigned (Astra on 92d046a3af)', async () => {
     const binders = [
       'Sealing compound for granite tiles', 'Versiegelung für Granit-Platten', 'Sandlime blocks Dünnbettmörtelmischung', 'Adhesive for wood MDF',
-      'Sandlime blocks colle', 'Granit dalle crépi', 'Kalksandstein colle', 'Backstein crépi', 'MDF colle', 'colle pour MDF', 'Sand lime masonry Steinwolle', 'Sand lime masonry Sand', 'Pierre naturelle',
+      'Sandlime blocks colle', 'Granit dalle crépi', 'Kalksandstein colle', 'Backstein crépi', 'MDF colle', 'colle pour MDF', 'MDF colle U', 'Sand lime brick joint compound', 'Sand lime masonry Steinwolle', 'Sand lime masonry Sand', 'Pierre naturelle',
     ];
     expect(await assigned(binders)).toEqual(all(binders, null));
     // A qualifier that names nothing keeps the masonry; one that names the entry itself, or only resembles one (`weiss`), too.
-    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Sand lime brick weiss', 'Kalksandstein mörtelfrei'];
+    const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Sand lime brick weiss', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
   });
 
@@ -110,7 +110,7 @@ describe('sample material names (#13669, #13691)', () => {
     const looks = [
       'Ceramic tiles granite', 'Steinzeug Platte Granit', 'Kunstharz Arbeitsplatte Granit', 'Arbeitsplatte Granit Dekor',
       'Vinyl floor granite', 'Laminate flooring granite', 'granite worktop laminate', 'Laminate worktop granite', 'Granitoptik Fliesen',
-      'Granitplatte Dekor', 'Granitarbeitsplatte Dekor', 'Natursteinplatte Dekor',
+      'Granitplatte Dekor', 'Granitarbeitsplatte Dekor', 'Natursteinplatte Dekor', 'Granitplatte Feinsteinzeugbelag', 'Granitplatten Hochglanzdekorfolie',
     ];
     const picks = await assigned(looks);
     expect(looks.filter((n) => picks[n] === '11.015' || picks[n] === '21.007')).toEqual([]);

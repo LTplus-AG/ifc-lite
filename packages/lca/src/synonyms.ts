@@ -61,10 +61,10 @@ export const DECISIVE_KEYS = new Set(
 );
 /** A stone's name, wherever it stands, alone or heading a compound (`Granit`, `natural-stone`, `Granitplatte`, `Natursteinplatte`). */
 export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[\s_-]+stone|pierre[\s_-]+naturelle)(?!\p{L})/giu;
-/** Folded words of a product that only looks like stone, alone or starting or ending a compound (`Granitoptik`, `Dekorplatte`). */
+/** Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`). */
 export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'faux', 'laminat', 'vinyl', 'ceramic', 'ceramique', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'kunstharz', 'kunststein', 'melamin'];
 /** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'mastic', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi'];
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi'];
 /** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`), not one without it (`moertelfrei`). */
 export const BINDER_STEMS = ['moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff'];
 

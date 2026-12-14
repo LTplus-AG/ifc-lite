@@ -57,9 +57,7 @@ const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
 const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /\b(?:granite?|natural stone|pierre naturelle)\b/i;
 const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
-// A word that starts or ends with an imitation (`Granitoptik`, `Dekorplatte`), as the matcher reads it.
-const LOOKS = 'dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|kunstharz|kunststein|melamin';
-const IMITATION = new RegExp(`(?<!\\p{L})(?:${LOOKS})|(?:${LOOKS})(?!\\p{L})`, 'iu');
+const IMITATION = /dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|kunstharz|kunststein|melamin/i;
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi)(?:\s|$)/i;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;

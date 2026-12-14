@@ -117,7 +117,7 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
 }
 
 /** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard` or `rendering`. */
-const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)$/.test(t));
+const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)(?:e|en|er|es|em)?$/.test(t));
 
 const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
 

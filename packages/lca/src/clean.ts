@@ -163,13 +163,13 @@ export function cleaning(name: string): Cleaned {
  */
 export function lexicalName(name: string): string {
   const cleaned = cleanMaterialName(name);
-  const words = folded(cleaned).split(/[^\p{L}]+/u);
-  const imitates = words.some((w) => IMITATIONS.some((i) => w.startsWith(i) || w.endsWith(i)));
-  return imitates ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
+  const flat = folded(cleaned);
+  return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
 }
 
 /** Whether `name` qualifies binder `word` as one of `entryNames` does (`colle UF` of KBOB's MDF, not a bare `MDF colle`). */
 export function qualifiedAlike(name: string, word: string, entryNames: readonly string[]): boolean {
-  const next = new RegExp(`(?<!\\p{L})${word}\\s+(\\p{L}+)`, 'u').exec(folded(name))?.[1];
-  return next !== undefined && entryNames.some((n) => folded(n).includes(`${word} ${next}`));
+  const next = new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+(\\p{L}+)`, 'u').exec(folded(name))?.[1];
+  const alike = new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+${next}(?!\\p{L})`, 'u');
+  return next !== undefined && entryNames.some((n) => alike.test(folded(n)));
 }

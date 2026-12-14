@@ -139,11 +139,14 @@ test('#6975 criteria: scripted and throttled orbit/hover rows never get a ceilin
   assert.throws(() => verdict(load('gpu_draws'), builds([1, 1, 1, 1], [1, 1, 1, 1, 1])), /admitted runs/);
 });
 
-test('#13694 a row only newer artifacts report is judged on those builds alone, never on missing values', () => {
+test('#13694 a row only newer artifacts report is judged on those builds alone, and the upload split is never gated', () => {
   const art = (run, commit, values) => ({ run: String(run), commit, measuredAt: '2026-12-14T00:00:00Z', admitted: true, values });
   const older = [1, 2, 3, 4, 5].map((i) => art(i, 'a', { 'F/streaming-load/gpu_write_kib': 100 }));
-  const newer = [6, 7, 8, 9, 10].map((i) => art(i, 'b', { 'F/streaming-load/gpu_write_kib': 100, 'F/streaming-load/gpu_write_calls': 7 + (i % 2) }));
-  const calls = computeRows([...older, ...newer], 'b').find((r) => r.metric === 'gpu_write_calls');
+  const newer = [6, 7, 8, 9, 10].map((i) => art(i, 'b', { 'F/streaming-load/gpu_write_kib': 100, 'F/streaming-load/gpu_write_calls': 7 }));
+  const rows = computeRows([...older, ...newer], 'b');
+  const calls = rows.find((r) => r.metric === 'gpu_write_calls');
   assert.deepEqual(Object.keys(calls.stats), ['b']);
-  assert.equal(calls.verdict.kind, 'informational');
+  assert.equal(calls.verdict.rule, 'diagnostic', 'identical in every run, still informational');
+  assert.throws(() => computeRows([...older, ...newer.map((a) => ({ ...a, values: { ...a.values, 'F/streaming-load/frames_over_budget': 1 } }))], 'a'),
+    /seed build a does not report this row/);
 });

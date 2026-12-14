@@ -98,9 +98,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   const done: FrameRecord[] = [];
   let current: FrameRecord | null = null;
   let inCallback = false;
-  const outside = { submits: 0, writeBytes: 0 };
   const noUploads = (): UploadBreakdown => ({ vertex: 0, index: 0, uniform: 0, storage: 0, other: 0, texture: 0, writes: 0, largest: 0 });
-  let outsideUploads = noUploads();
+  const outside = { submits: 0, writeBytes: 0, uploads: noUploads() };
   let workDoneQueue: { onSubmittedWorkDone(): Promise<void> } | null = null;
   let timestampQuery = false;
   let foregroundInterruptions = 0;
@@ -116,8 +115,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     else if (field === 'submits' || field === 'writeBytes') outside[field] += amount;
   };
 
-  const upload = (kind: 'vertex' | 'index' | 'uniform' | 'storage' | 'other' | 'texture', bytes: number) => {
-    const uploads = inCallback && current ? current.uploads : outsideUploads;
+  const upload = (kind: Exclude<keyof UploadBreakdown, 'writes' | 'largest'>, bytes: number) => {
+    const uploads = inCallback && current ? current.uploads : outside.uploads;
     uploads[kind] += bytes;
     uploads.writes += 1;
     uploads.largest = Math.max(uploads.largest, bytes);
@@ -173,9 +172,9 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       finish();
       current = {
         ts, callbacks: 0, cbMs: 0, presents: 0, submits: 0, draws: 0, writeBytes: 0,
-        outsideSubmits: outside.submits, outsideWriteBytes: outside.writeBytes, uploads: outsideUploads, workDoneMs: null,
+        outsideSubmits: outside.submits, outsideWriteBytes: outside.writeBytes, uploads: outside.uploads, workDoneMs: null,
       };
-      outsideUploads = noUploads();
+      outside.uploads = noUploads();
       outside.submits = 0;
       outside.writeBytes = 0;
     }

@@ -35,7 +35,7 @@
 import type { JsonSchema } from './protocol/index.js';
 import { own, resolveRef, SchemaError } from './schema-ref.js';
 
-export interface ValidationIssue {
+interface ValidationIssue {
   path: string;
   message: string;
 }

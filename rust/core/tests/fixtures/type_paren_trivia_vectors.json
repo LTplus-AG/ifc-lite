@@ -5,6 +5,7 @@
     "value's. ISO 10303-21 allows a comment anywhere whitespace is allowed, and",
     "STEP whitespace is the ASCII set { ' ', \\t, \\n, \\r, 0x0B, 0x0C } -- NOT",
     "U+00A0 and friends (the TS/Rust divergence class of issue #3733).",
+    "Issue #13370 adds the same trivia around the entity '='.",
     "",
     "Rust half: rust/core/tests/type_paren_trivia_parity.rs (parse_entity).",
     "TS half:   packages/parser/src/type-paren-trivia.parity.test.ts",
@@ -126,6 +127,38 @@
     {
       "name": "reject: comments do not nest, so the trailing '*/' is junk",
       "record": "#1=IFCWALL/* /* */ */(1.);",
+      "trivia": "entity",
+      "accepted": false
+    },
+    {
+      "name": "comment before '=' (#13370)",
+      "record": "#1 /*c*/=IFCWALL(1.);",
+      "trivia": "entity",
+      "accepted": true,
+      "attributeCount": 1
+    },
+    {
+      "name": "comment after '=' (#13370)",
+      "record": "#1=/*c*/IFCWALL(1.);",
+      "trivia": "entity",
+      "accepted": true,
+      "attributeCount": 1
+    },
+    {
+      "name": "reject: comments do not nest before '=' (#13370)",
+      "record": "#1 /* a */ */=IFCWALL(1.);",
+      "trivia": "entity",
+      "accepted": false
+    },
+    {
+      "name": "reject: U+00A0 before '=' is not STEP whitespace (#13370)",
+      "record": "#1 =IFCWALL(1.);",
+      "trivia": "entity",
+      "accepted": false
+    },
+    {
+      "name": "reject: U+00A0 after '=' is not STEP whitespace (#13370)",
+      "record": "#1= IFCWALL(1.);",
       "trivia": "entity",
       "accepted": false
     },

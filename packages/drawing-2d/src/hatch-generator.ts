@@ -55,7 +55,7 @@ export interface CustomHatchSettings {
  * changes unit: `HatchPattern.spacing` is paper millimetres, and the hatch
  * geometry is generated in model space (metres).
  */
-export function paperMmToModelMetres(paperMm: number, scale: number): number {
+function paperMmToModelMetres(paperMm: number, scale: number): number {
   return (paperMm * scale) / 1000;
 }
 

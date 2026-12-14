@@ -96,7 +96,7 @@ export function readFlatColumns(
  * column lengths before indexing, so an overrun fails loudly instead of
  * silently writing NaN positions / 0 indices into the geometry.
  */
-export function checkFlatRange(c: FlatColumns, i: number): void {
+function checkFlatRange(c: FlatColumns, i: number): void {
   const vertexStart = c.vertexStarts[i];
   const vertexCount = c.vertexCounts[i];
   const indexStart = c.indexStarts[i];

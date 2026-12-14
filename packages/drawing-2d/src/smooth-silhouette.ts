@@ -40,7 +40,7 @@ import { getVertex, OPAQUE_ALPHA } from './raster-core.js';
  * by 360°/n at every edge, 1.5° only past 240 sides; a terrain with millimetres of noise over cells of decimetres
  * turns by under 1°, and every such fold seen level would draw a line across it.
  */
-export const SMOOTH_SILHOUETTE_MIN_ANGLE = (1.5 * Math.PI) / 180;
+const SMOOTH_SILHOUETTE_MIN_ANGLE = (1.5 * Math.PI) / 180;
 
 /**
  * Edge-on faces walked at most from one edge: a whole level strip of a tube or a terrain. Past it the edge is drawn

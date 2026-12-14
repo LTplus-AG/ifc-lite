@@ -178,6 +178,8 @@ export const pack08Fr = {
   // Detection controls
   'clashPanel.detectionSectionLabel': 'Détection',
   'clashPanel.viewSectionLabel': 'Affichage et export',
+  'clashPanel.listOnly.enter': 'Liste seule',
+  'clashPanel.listOnly.exit': 'Afficher le résumé et les filtres',
   'clashPanel.rerunTooltip': 'Relancer la détection sur l’ensemble du modèle',
   'clashPanel.rerunTooltipMatrix': 'Relancer le jeu de règles activé',
   'clashPanel.rerunTooltipPreset': 'Relancer la règle « {name} »',

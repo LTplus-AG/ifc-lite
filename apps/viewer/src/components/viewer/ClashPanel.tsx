@@ -20,6 +20,7 @@ import {
   MessageSquare,
   FolderPlus,
   Ban,
+  Rows3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -46,6 +47,8 @@ import { ClashGroupingCheckbox, RemoveFromClashGroupButton } from '@/components/
 import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeaderWithActions';
 import { ClashQualityGates, useQualityGateSummary } from './ClashQualityGates';
 import { ClashSectionStrip, type ClashStripSection } from '@/components/viewer/clash/ClashSectionStrip';
+import { ClashListOnlyBar } from '@/components/viewer/clash/ClashListOnlyBar';
+import { useClashListOnly } from '@/components/viewer/clash/useClashListOnly';
 import { ClashExclusionsList } from '@/components/viewer/clash/ClashExclusionsList';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
@@ -323,6 +326,8 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   // toggles once a result exists, so the result list gets the vertical room.
   // None is open by default; opening one closes the previous.
   const [openSection, setOpenSection] = useState<string | null>(null);
+  // "List only": everything above the list folds into one slim line (per-user preference).
+  const [listOnly, setListOnly] = useClashListOnly();
 
   // Clear the clash colours + overlap box when the panel closes/unmounts so they
   // don't linger on the model after the user leaves clash mode. Restore the
@@ -837,10 +842,37 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
         </Button>
       </div>
     </div>
+    {selectedId && clashSolidStatus !== 'none' && (
+      <div className="text-2xs text-muted-foreground" data-testid="clash-solid-status">
+        {clashSolidStatus === 'computing' && t('clashPanel.solid.computing')}
+        {clashSolidStatus === 'solid' && t('clashPanel.solid.shown', { volume: formatClashSolidVolumeM3(clashSolidVolumeM3) })}
+        {clashSolidStatus === 'unavailable' && (
+          <>
+            {clashSolidReason === 'below-kernel-resolution'
+              ? t('clashPanel.solid.belowResolution', { thickness: (clashSolidThicknessM * 1000).toFixed(2), required: (clashSolidRequiredM * 1000).toFixed(2) })
+              : clashSolidReason === 'no-overlap'
+                ? t('clashPanel.solid.noOverlap')
+                : clashSolidReason === 'empty-operand'
+                  ? t('clashPanel.solid.emptyOperand')
+                  : t('clashPanel.solid.unknown')}
+          </>
+        )}
+      </div>
+    )}
       <ClashExportActions selectedId={selectedId} creatingTopic={creatingTopic} createBcfTopic={createBcfTopic} selectedClashes={selectedClashes} filteredIds={visibleClashIds} />
     </div>
   );
 
+  const listOnlyCounts = [
+    t(effectiveResultView === 'groups' ? 'clashGroups.groupCount' : 'clashGroups.clashCount', { count: effectiveResultView === 'groups' ? manualGroupCount : total }),
+    ...(groups != null && !isDuplicateSetView && effectiveResultView !== 'groups' ? [t('clashGroups.issueCount', { count: issueCount })] : []),
+  ].join(' · ');
+  const listOnlyFilters = [
+    ...(hideTouching ? [t('clashPanel.hideTouchingLabel')] : []),
+    ...(statusFilter.size < CLASH_REVIEW_STATUSES.length
+      ? [CLASH_REVIEW_STATUSES.filter((st) => statusFilter.has(st)).map((st) => t(REVIEW_STATUS[st].labelKey)).join('/')]
+      : []),
+  ];
   const qualitySummary = useQualityGateSummary();
   const stripSections: ClashStripSection[] = [
     { id: 'detection', label: t('clashPanel.detectionSectionLabel'), content: <div className="space-y-3 border-b border-border p-3">{detectionControls}</div> },
@@ -877,6 +909,10 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       }}
       onClearResults={clearAll}
       actions={[
+        result != null && {
+          id: 'clash-list-only', label: t('clashPanel.listOnly.enter'), icon: <Rows3 className="h-4 w-4" />,
+          pressed: listOnly, onSelect: () => setListOnly(!listOnly),
+        },
         { id: 'clash-settings', label: t('clashTools.settings.title'), icon: <Settings2 className="h-4 w-4" />, onSelect: () => setSettingsOpen(true) },
         savedReports.action,
         { id: 'clash-revision-compare', label: t('clashTools.revisionCompare.triggerTooltip'), icon: <GitCompare className="h-4 w-4" />, onSelect: () => setCompareOpen(true) },
@@ -902,10 +938,19 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
       <ClashModelTagNotice />
 
-      {result && <ClashSectionStrip sections={stripSections} openId={openSection} onOpenChange={setOpenSection} />}
+      {result && !listOnly && <ClashSectionStrip sections={stripSections} openId={openSection} onOpenChange={setOpenSection} />}
+
+      {result && listOnly && (
+        <ClashListOnlyBar
+          counts={listOnlyCounts}
+          view={t(`clashGroups.view.${effectiveResultView}`)}
+          filters={listOnlyFilters}
+          onExpand={() => setListOnly(false)}
+        />
+      )}
 
       {/* Summary */}
-      {result && (
+      {result && !listOnly && (
         <AnalysisStaleRegion className="px-3 py-1.5 border-b border-border" {...tourAnchor(TOUR_ANCHORS.clashSummary)}>
           <ClashResultSummary
             total={total}
@@ -924,7 +969,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       )}
 
       {/* Toolbar: group-by + sort + actions */}
-      {result && total > 0 && (
+      {result && !listOnly && total > 0 && (
         <div className="px-3 py-1.5 border-b border-border text-xs space-y-1">
           {/* Selection: which findings the bulk actions above apply to (U02, #6925). */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -941,23 +986,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               onRun={openCreateGroupDialog}
             />
           </div>
-          {selectedId && clashSolidStatus !== 'none' && (
-            <div className="text-2xs text-muted-foreground" data-testid="clash-solid-status">
-              {clashSolidStatus === 'computing' && t('clashPanel.solid.computing')}
-              {clashSolidStatus === 'solid' && t('clashPanel.solid.shown', { volume: formatClashSolidVolumeM3(clashSolidVolumeM3) })}
-              {clashSolidStatus === 'unavailable' && (
-                <>
-                  {clashSolidReason === 'below-kernel-resolution'
-                    ? t('clashPanel.solid.belowResolution', { thickness: (clashSolidThicknessM * 1000).toFixed(2), required: (clashSolidRequiredM * 1000).toFixed(2) })
-                    : clashSolidReason === 'no-overlap'
-                      ? t('clashPanel.solid.noOverlap')
-                      : clashSolidReason === 'empty-operand'
-                        ? t('clashPanel.solid.emptyOperand')
-                        : t('clashPanel.solid.unknown')}
-                </>
-              )}
-            </div>
-          )}
         </div>
       )}
 

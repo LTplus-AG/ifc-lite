@@ -28,6 +28,8 @@ export const pack10Ru = {
   "clashPanel.help.touchingDescription": "имеют расстояние ≈0 м — совпадающие грани, например в месте примыкания стены к плите. Скройте их, чтобы сосредоточиться на реальных пересечениях.",
   "clashPanel.detectionSectionLabel": "Обнаружение",
   "clashPanel.viewSectionLabel": "Вид и экспорт",
+  "clashPanel.listOnly.enter": "Только список",
+  "clashPanel.listOnly.exit": "Показать сводку и фильтры",
   "clashPanel.rerunTooltip": "Перезапустить поиск коллизий во всей модели",
   "clashPanel.rerunTooltipMatrix": "Перезапустить включённый набор правил",
   "clashPanel.rerunTooltipPreset": "Перезапустить правило \"{name}\"",

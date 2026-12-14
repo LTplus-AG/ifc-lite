@@ -31,6 +31,8 @@ export const pack32En = {
   // Detection controls
   'clashPanel.detectionSectionLabel': 'Detection',
   'clashPanel.viewSectionLabel': 'View and export',
+  'clashPanel.listOnly.enter': 'List only',
+  'clashPanel.listOnly.exit': 'Show summary and filters',
   'clashPanel.rerunTooltip': 'Re-run detection on the whole model',
   'clashPanel.rerunTooltipMatrix': 'Re-run the enabled rule set',
   'clashPanel.rerunTooltipPreset': 'Re-run rule "{name}"',

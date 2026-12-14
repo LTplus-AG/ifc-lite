@@ -175,6 +175,8 @@ export const pack08De = {
     'liegen bei ≈0 m – zusammenfallende Flächen, etwa wo eine Wand auf eine Decke trifft. Ausblenden, um sich auf echte Überlappungen zu konzentrieren.',
   'clashPanel.detectionSectionLabel': 'Prüfung',
   'clashPanel.viewSectionLabel': 'Ansicht und Export',
+  'clashPanel.listOnly.enter': 'Nur Liste',
+  'clashPanel.listOnly.exit': 'Zusammenfassung und Filter zeigen',
   'clashPanel.rerunTooltip': 'Prüfung für das ganze Modell erneut ausführen',
   'clashPanel.rerunTooltipMatrix': 'Aktivierten Regelsatz erneut ausführen',
   'clashPanel.rerunTooltipPreset': 'Regel „{name}“ erneut ausführen',

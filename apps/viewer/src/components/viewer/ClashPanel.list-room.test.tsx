@@ -21,7 +21,11 @@ import { ClashPanel } from './ClashPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
 Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { get: () => 600, configurable: true });
-Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 800, configurable: true });
+// The header measures its own width to decide how many actions fit inline; give it room.
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+  get(this: HTMLElement) { return this.hasAttribute('data-panel-header') ? 4000 : 800; },
+  configurable: true,
+});
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 600, configurable: true });
 
 const initial = useViewerStore.getState();
@@ -50,6 +54,7 @@ const RESULT: ClashResult = {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage?.removeItem('ifc-lite:clash:list-only');
   useViewerStore.setState(initial, true);
 });
 
@@ -120,5 +125,54 @@ describe('Clash panel keeps the list roomy once results exist', () => {
     const ui = await mount({ clashResult: null });
     assert.ok(button(ui, /Detect all clashes/));
     assert.ok(!ui.querySelector('[data-clash-section-strip]'), 'no strip before the first run');
+  });
+
+  it('moves the solid status line behind the view toggle', async () => {
+    const ui = await mount({ clashSelectedId: 'c1', clashSolidStatus: 'solid', clashSolidVolumeM3: 0.5 });
+    assert.ok(!ui.querySelector('[data-testid="clash-solid-status"]'), 'folded by default');
+    click(toggle(ui, /View and export/)!);
+    assert.ok(ui.querySelector('[data-testid="clash-solid-status"]'), 'shown once the section is open');
+  });
+});
+
+describe('Clash panel list-only mode', () => {
+  const listOnlyButton = (ui: ParentNode) => ui.querySelector<HTMLButtonElement>('[data-panel-action="clash-list-only"]');
+  const stored = () => globalThis.localStorage?.getItem('ifc-lite:clash:list-only');
+
+  it('collapses the summary, toolbar and strip to one line and keeps the list', async () => {
+    const ui = await mount();
+    assert.ok(ui.querySelector('[data-clash-section-strip]'));
+    assert.ok(listOnlyButton(ui), 'a header action for list-only');
+    click(listOnlyButton(ui)!);
+    assert.ok(!ui.querySelector('[data-clash-section-strip]'), 'strip folded');
+    assert.ok(!button(ui, /Group selected/), 'toolbar folded');
+    assert.ok(!button(ui, /Pairs/), 'view toggle folded');
+    const bar = ui.querySelector('[data-clash-list-only]');
+    assert.ok(bar, 'the slim line is shown');
+    assert.match(text(bar!), /3 clashes/);
+    assert.match(text(bar!), /Pairs/);
+    assert.match(text(ui), /IfcWall/, 'the list remains');
+    assert.match(text(ui), /IfcSlab/);
+  });
+
+  it('expands again and remembers the choice', async () => {
+    let ui = await mount();
+    click(listOnlyButton(ui)!);
+    assert.equal(stored(), '1');
+    cleanup();
+    ui = await mount();
+    assert.ok(ui.querySelector('[data-clash-list-only]'), 'a fresh mount starts collapsed');
+    assert.ok(!ui.querySelector('[data-clash-section-strip]'));
+    click(button(ui, /Show summary and filters/)!);
+    assert.ok(!ui.querySelector('[data-clash-list-only]'));
+    assert.ok(ui.querySelector('[data-clash-section-strip]'), 'strip is back');
+    assert.ok(button(ui, /Group selected/), 'toolbar is back');
+    assert.equal(stored(), '0');
+  });
+
+  it('names the active filters in the slim line', async () => {
+    const ui = await mount({ clashHideTouching: true });
+    click(listOnlyButton(ui)!);
+    assert.match(text(ui.querySelector('[data-clash-list-only]')!), /Hide touching/);
   });
 });

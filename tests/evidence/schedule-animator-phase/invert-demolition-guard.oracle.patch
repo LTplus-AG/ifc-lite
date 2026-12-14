@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/schedule/schedule-animator-phase.ts
++++ b/apps/viewer/src/components/viewer/schedule/schedule-animator-phase.ts
+@@ -90,7 +90,7 @@ export function computeTaskPhase(
+   ];
+ 
+   // ── Removal-like tasks invert the lifecycle ──────────────────────────
+-  if (!settings.animateDemolition && isRemovalTask(task)) {
++  if (settings.animateDemolition && isRemovalTask(task)) {
+     if (playbackTime < start) {
+       // Before demolition starts — product exists normally.
+       return { phase: 'upcoming-far', hide: false };

@@ -215,6 +215,18 @@ describe('Picker lifecycle, targets, slots, and clamping', () => {
   });
 
   it('stays unready if destroyed before validation settles and makes destroy() idempotent', async () => {
+    const liveHarness = createPickHarness({ deferScopes: true });
+    const livePicker = new Picker(liveHarness.webgpuDevice);
+    assert.strictEqual(livePicker['pass'].instancedReady, false);
+    for (const resolve of liveHarness.scopeResolvers) resolve(null);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.strictEqual(
+      livePicker['pass'].instancedReady,
+      true,
+      'live PickerPass.instancedReady must become true once validation settles',
+    );
+    livePicker.destroy();
+
     const h = createPickHarness({ deferScopes: true });
     const picker = new Picker(h.webgpuDevice);
     const viewProj = new Float32Array(16);
@@ -227,6 +239,11 @@ describe('Picker lifecycle, targets, slots, and clamping', () => {
     for (const resolve of h.scopeResolvers) resolve(null);
     for (let i = 0; i < 6; i++) await Promise.resolve();
 
+    assert.strictEqual(
+      picker['pass'].instancedReady,
+      false,
+      'PickerPass.instancedReady must stay false when validation settles after destroy()',
+    );
     assert.strictEqual(picker.canPickLanes(true), false);
     assert.strictEqual(picker.canPickLanes(false), false);
     for (const tex of ownedTargets) assert.strictEqual(tex.destroyed, 1);

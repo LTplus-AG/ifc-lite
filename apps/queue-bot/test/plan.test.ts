@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
 import { LANDING_TIMEOUT_MS } from '../src/core/plan-batches.js';
 import { plan, step } from '../src/core/plan.js';
-import type { Action, PrState, World } from '../src/core/world.js';
+import type { Action, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
 import { failFastPolicy } from './fixtures/fail-fast-jobs.js';
 import { MAIN, POLICY, REQUIRED, T0, admitted, batch, greenRun, job, memory, outcomes, policy, pr, run, sha, world } from './helpers.js';
@@ -1025,6 +1025,30 @@ describe('a partial read holds instead of acting (#13700)', () => {
       expect(ofKind(out.actions, 'eject')).toEqual([]);
       expect(out.memory.entries['1']).toMatchObject({ admitted: true });
     }
+  });
+
+  it('never admits a member of a frozen batch again, even after its head moved (#13704 review)', () => {
+    const b = batch('b-0001', pr(1), { entries: [pr(1), pr(2)].map((p) => ({ pr: p.number, headSha: p.headSha, tree: null, merged: false })) });
+    const moved = pr(2, { headSha: sha('new') });
+    // #2's entry is admitted at its new head, as after the admission deadline: it must still not get a second batch.
+    const out = step(world({ prs: [pr(1, { readIncomplete: true }), moved], memory: memory((m) => { admitted(m, pr(1)); admitted(m, moved); m.batches = [b]; }), ...at(b) }));
+    expect(ofKind(out.actions, 'buildBatch')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    // Its check names the frozen batch, not testing: the new head was never built.
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: 'Waiting: queue/main/b-0001 waits for every member to read in full' }));
+  });
+
+  it('says on a frozen member\'s check why it waits, a known hold included (Opus on #13704)', () => {
+    const b = batch('b-0001', pr(1));
+    const out = step(world({ prs: [pr(1, { readIncomplete: true, labels: ['queue', 'queue:hold'] })], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) }));
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'held', title: expect.stringMatching(/b-0001 waits for every member to read in full \(on hold/) }));
+  });
+
+  it('drops a member the batch alias read as closed, even under a partial PR list (Opus on #13704)', () => {
+    const b = batch('b-0001', pr(1));
+    const base = { prs: [], prsIncomplete: true, memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) };
+    expect(step(world({ ...base, closedPrs: [1] })).memory.batches).toEqual([]);
+    expect(step(world(base)).memory.batches.map((x) => x.id)).toEqual(['b-0001']);
   });
 
   it('still discards a frozen batch stacked on a discarded one', () => {

@@ -132,6 +132,13 @@ export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean
   return !policy.maintainers.some((m) => m.toLowerCase() === by);
 }
 
+/** The check of a member of a frozen batch: it waits for every member to read in full; a known block still shows (#13704 review). */
+export function frozenDisplay(r: Readiness, ref: string): { status: 'held' | 'waiting'; title: string } {
+  const known = r.ready || r.pending ? '' : ` (${r.reason})`;
+  const held = !r.ready && (r.rule === 'hold' || r.rule === 'workflow-change'); // as for a waiting PR (plan.ts `candidate`)
+  return { status: held ? 'held' : 'waiting', title: `Waiting: ${ref} waits for every member to read in full${known}` };
+}
+
 /** `Queue` check title for a PR that is not ready. The workflow hold names its own command. */
 export function waitingTitle(r: Exclude<Readiness, { ready: true }>): string {
   return r.rule === 'workflow-change' ? r.reason : `Waiting: ${r.reason}`;

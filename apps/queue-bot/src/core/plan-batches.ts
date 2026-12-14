@@ -255,7 +255,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     const conflictIdx = b.conflict ? b.entries.findIndex((e) => e.pr === b.conflict?.pr) : -1;
     // A member read in part freezes its batch: no ejection (conflict, CI failure or a block), merge or judgement until a
     // full read (#13704 review). Only a broken stack and the timeouts still drop it, ejecting nobody.
-    const frozen = b.entries.some((e) => !e.merged && ctx.readInPart(e.pr));
+    const frozen = ctx.batchFrozen(b);
     let invalid = false;
     let prefixInvalid = false;
     // A required signal still pending on an entry holds that entry's merge (but never ejects).

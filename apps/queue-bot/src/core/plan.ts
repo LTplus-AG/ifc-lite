@@ -24,7 +24,7 @@ import { speculativeConflictTitle } from './plan-conflict.js';
 import { PlanContext } from './plan-context.js';
 import { pendingFailureDecisions } from './plan-failure.js';
 import { compareQueued, isQueueLabelled, isReleaseTrain, isSingleton } from './order.js';
-import { readiness, waitingTitle } from './readiness.js';
+import { frozenDisplay, readiness, waitingTitle } from './readiness.js';
 import type { HookPolicy } from './policy.js';
 import {
   activePause,
@@ -76,8 +76,9 @@ export function step(world: World): StepResult {
   for (const pr of [...ctx.prs.values()].sort((a, b) => a.number - b.number)) {
     if (!isQueueLabelled(pr, ctx.policy)) continue;
     const slot = inBatch.get(pr.number);
-    if (slot && slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha)) {
-      display.set(pr.number, testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
+    const frozen = slot && ctx.batchFrozen(slot.batch); // keeps every member, a moved head included (#13704 review)
+    if (slot && (frozen || slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha))) {
+      display.set(pr.number, frozen ? frozenDisplay(readiness(pr, ctx.policy), slot.batch.ref) : testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
       continue;
     }
     const d = candidate(ctx, pr);

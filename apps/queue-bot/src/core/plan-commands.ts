@@ -44,16 +44,17 @@ function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
 /** Applies every unprocessed command, oldest first. Each gets at most one reply. */
 export function applyCommands(ctx: PlanContext): void {
   for (const cmd of orderCommands(ctx.world.commands)) {
-    // A PR read in part may hide the label a command acts on (`/queue release` would answer "not on hold"):
-    // its commands wait, unapplied and unseen, until it reads in full (#13704 review).
-    if (typeof cmd.target === 'number' && ctx.readInPart(cmd.target)) {
-      ctx.deferred.push(cmd.commentId);
-      continue;
-    }
     const auth = authorize(cmd, { policy: ctx.policy, killSwitchOn: !ctx.grokAvailable });
     if (auth.kind === 'ignore') continue;
     if (auth.kind !== 'accept') {
       reply(ctx, cmd, auth.reply);
+      continue;
+    }
+    // A PR read in part may hide the label a command acts on (`/queue release` would answer "not on hold"): its
+    // commands wait, unapplied and unseen, until it reads in full. `decide` reads only memory, so it applies now,
+    // in time (#13704 review).
+    if (auth.command.verb !== 'decide' && typeof cmd.target === 'number' && ctx.readInPart(cmd.target)) {
+      ctx.deferred.push(cmd.commentId);
       continue;
     }
     const from = ctx.actions.length;
@@ -218,8 +219,8 @@ export function applyBudgets(ctx: PlanContext): void {
     const breach = breaches.get(pr.number);
     const held = g.budgetHolds[key];
     if (!breach) {
-      // Over budget no more and someone removed the label: the hold is over.
-      if (held && !pr.labels.includes(ctx.policy.labels.hold)) delete g.budgetHolds[key];
+      // Over budget no more and someone removed the label: the hold is over. A label read in part may hide it (#13704 review).
+      if (held && !ctx.readInPart(pr.number) && !pr.labels.includes(ctx.policy.labels.hold)) delete g.budgetHolds[key];
       continue;
     }
     if (!held) {

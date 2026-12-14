@@ -1301,6 +1301,38 @@ describe('readWorld with a null connection node (#13700)', () => {
     await expect(read(client)).rejects.toThrow(`GitHub returned ${where} unread (null)`);
   });
 
+  // Astra on #13704: a PR read twice (the list and a batch alias) must be checked in every copy.
+  const aliasCases: [string, Partial<RawPr>, 'throws' | 'holds'][] = [
+    ['a null comment', { comments: { nodes: [null] } }, 'throws'],
+    ['a null label', { labels: { nodes: [null, { name: 'queue' }] } }, 'holds'],
+    ['a null file', { files: { pageInfo: { hasNextPage: false }, nodes: [null] } }, 'holds'],
+  ];
+  it.each(aliasCases)('counts %s in the batch alias of a PR the list read in full', async (_, partial, outcome) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(9)], extras: { 9: rawPr(9, partial) } });
+    const memory = emptyMemory();
+    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const r = readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    if (outcome === 'throws') await expect(r).rejects.toThrow('on PR #9 unread (null)');
+    else expect((await r).world.prs.find((p) => p.number === 9)?.readIncomplete).toBe(true);
+  });
+
+  it('records a batch PR its alias read as closed, so a partial PR list does not hold its batch (Opus on #13704)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [null, rawPr(5)], extras: { 9: rawPr(9, { state: 'MERGED' }) } });
+    const memory = emptyMemory();
+    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world).toMatchObject({ prsIncomplete: true, closedPrs: [9] });
+  });
+
+  it('counts a batch alias returned as null as a partial PR list', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(5)], extras: { 9: null as unknown as RawPr } });
+    const memory = emptyMemory();
+    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world.prsIncomplete).toBe(true);
+  });
+
   it('adds a REST file list to the GraphQL paths, never replacing them (#13704 review)', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: true }, nodes: [{ path: '.github/workflows/x.yml' }] } })] });

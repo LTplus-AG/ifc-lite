@@ -51,7 +51,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
-import { readableComments } from './null-nodes.js';
+import { addPrNode, readableComments } from './null-nodes.js';
 import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
@@ -161,7 +161,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
-  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true } : {}), queueRefs, runs, commands, memory };
+  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }
 
@@ -192,6 +192,7 @@ async function readPolicy(client: GitHubClient, api: string, sha: string): Promi
 interface QueriedPrs {
   prs: RawPr[];
   incomplete: boolean; // a PR node came back null
+  closed: number[]; // batch PRs whose alias read as closed or merged
   /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
   comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
 }
@@ -205,6 +206,7 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;
   let incomplete = false;
+  const closed: number[] = [];
   for (let page = 0; page < maxPages; page++) {
     const query = buildWorldQuery({ labels: policy.labels.queue, extraPrs: page === 0 ? batchPrs : [], controlIssue: policy.controlIssue, firstPage: page === 0, pageSize });
     const data: RawWorldPage = await client.graphql<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
@@ -215,19 +217,17 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
     if (page === 0) {
       for (const n of batchPrs) {
         const extra = r[`pr${n}`];
-        if (extra && extra.state === 'OPEN') found.push(extra);
+        if (extra?.state === 'OPEN') found.push(extra); else if (extra) closed.push(n); else if (extra === null) incomplete = true;
       }
       for (const c of readableComments(r.control?.comments.nodes ?? [], `control issue #${policy.controlIssue}`)) comments.push({ target: 'control', comment: c, pr: null });
     }
     for (const pr of found) {
-      if (byNumber.has(pr.number)) continue;
-      byNumber.set(pr.number, pr);
-      for (const c of readableComments(pr.comments.nodes, `PR #${pr.number}`)) comments.push({ target: pr.number, comment: c, pr });
+      for (const c of addPrNode(byNumber, pr) ?? []) comments.push({ target: pr.number, comment: c, pr });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, comments };
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, comments };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */

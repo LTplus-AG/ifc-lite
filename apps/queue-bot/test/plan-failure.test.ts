@@ -241,6 +241,14 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
   });
 
+  it('a classify_unknown policy with no deadline asks with no deadline', () => {
+    const open = policy((p) => { p.hooks.classifyUnknown = { deadlineS: null, default: 'pr' }; });
+    const r = tick(world({ policy: open, prs: [p1], runs: [red(unknownJob)], memory: testing() }));
+    expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', hook: 'classify_unknown', deadline: null }));
+    expect(r.memory.decisions[0]).toMatchObject({ deadline: null, answer: null });
+    expect(kinds(r.actions)).not.toContain('eject');
+  });
+
   it('a decision with no deadline stays open: no default once a deadline would have passed (#13704 review)', () => {
     const m = asked();
     m.decisions[0].deadline = null;

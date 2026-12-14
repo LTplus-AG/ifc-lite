@@ -365,9 +365,9 @@ export interface World {
   policy: QueuePolicy;
   /** `grokKill: 'unknown'` fails closed and is treated as `on`. */
   switches: { queueEnabled: boolean; grokKill: 'on' | 'off' | 'unknown' };
-  /** Open PRs with a queue label, plus any PR still referenced by a batch. */
-  prs: PrState[];
+  prs: PrState[]; // open PRs with a queue label, plus any PR still referenced by a batch
   prsIncomplete?: boolean; // a PR node came back null: a queue entry missing from `prs` may still be open (#13700)
+  closedPrs?: number[]; // batch PRs read as closed or merged: known gone even under `prsIncomplete` (#13704 review)
   queueRefs: { name: string; sha: string }[];
   runs: RunState[];
   commands: Command[];

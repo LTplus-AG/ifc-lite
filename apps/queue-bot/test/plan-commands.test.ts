@@ -160,6 +160,10 @@ describe('priority / retry / decide', () => {
     expect(partial.deferred).toEqual([release.commentId, hold.commentId]);
     expect(replies(partial.actions).join('\n')).not.toMatch(/#1/);
     expect(of(partial.actions, 'label')).toEqual([expect.objectContaining({ pr: 2, add: ['queue:hold'] })]);
+    // `decide` reads only memory, so it applies at once and in time (Opus on #13704).
+    const decided = step(world({ prs: [pr(1, { readIncomplete: true })], memory: pending(T0 + 60_000), commands: [cmd('/queue decide d-0001 hold')] }));
+    expect(decided.deferred).toEqual([]);
+    expect(decided.memory.decisions[0].answer).toBe('hold');
     const full = step(world({ prs: [pr(1, { labels: ['queue', 'queue:hold'] })], commands: [release, hold] }));
     expect(full.deferred).toEqual([]);
     expect(of(full.actions, 'label').map((a) => a.add)).toEqual([[], ['queue:hold']]);
@@ -371,6 +375,25 @@ describe('budgets through step (G-5)', () => {
     const { actions } = step(heldWorld({ labels: ['queue'] }));
     expect(of(actions, 'label')).toEqual([{ kind: 'label', pr: 1, add: ['queue:hold'], remove: [] }]);
     expect(replies(actions)).toEqual([]);
+  });
+
+  // #13704 review (Astra): with the hold label unread, an expired breach must not clear the recorded hold, or a
+  // deferred marked release would lift it on the next full read.
+  it('keeps a budget hold past its breach while the labels are read in part', () => {
+    const w = heldWorld({ labels: ['queue'], grokCommits: [], readIncomplete: true }, [cmd(`/queue release ${MARK}`)]);
+    const partial = step(w);
+    expect(partial.memory.grok?.budgetHolds['1']).toBeDefined();
+    const full = step(world({ prs: [pr(1, { labels: ['queue', 'queue:hold'] })], memory: partial.memory, commands: [cmd(`/queue release ${MARK}`)] }));
+    expect(full.memory.grok?.budgetHolds['1']).toBeDefined();
+    expect(replies(full.actions)[0]).toMatch(/budget hold/);
+    expect(of(full.actions, 'buildBatch')).toEqual([]);
+  });
+
+  it('keeps Grok memory for a PR read in part that shows no queue label', () => {
+    const m = memory();
+    m.grok = { budgetHolds: { '1': { reason: 'r', since: T0 - 1 } }, budgetAcks: { '1': T0 - 1 }, retries: { '1': { headSha: sha('h1'), count: 1 } } };
+    const out = step(world({ prs: [pr(1, { labels: [], readIncomplete: true })], memory: m }));
+    expect(out.memory.grok).toMatchObject({ budgetHolds: { '1': {} }, budgetAcks: { '1': T0 - 1 }, retries: { '1': {} } });
   });
 
   it('a marked /queue release cannot lift a budget hold', () => {

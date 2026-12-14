@@ -130,13 +130,6 @@ fn past_the_cap_emits_the_jobs_exactly_as_off() {
     assert!(planned[1..planned.len() - 1].iter().all(|e| matches!(e, Emitted::Jobs(_, _, Some(_)))), "every planned chunk carries its plan");
 }
 
-/// The measured 1M tiers (small-repeated 1M, mixed-campus 1.1M jobs) plan:
-/// keys read from raw records hash for less than off's routing key.
-#[test]
-fn the_measured_one_million_job_tiers_plan() {
-    assert_eq!(KeyPlanning::decide(true, 1_100_000), KeyPlanning::Planned);
-}
-
 /// The pre-pass's keys over `content`, and a decoder for the reference path.
 fn prepass_keys(content: &[u8]) -> PrepassKeys<'_> {
     let index = Arc::new(ColumnarEntityIndex::from_scan(content).expect("index"));

@@ -58,9 +58,9 @@ const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|br
 const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu;
 const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
-const IMITATION = /dekor|decor|look|effe[ck]t|optik|imitat|faux|laminat|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl/i;
+const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|faux|laminat|schichtstoff|hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl/i;
 const MDF = /\bmdf\b/i;
-const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|hydrofuge|imperméabilisant|imprägn\p{L}*|\p{L}*silikon\p{L}*|\p{L}*fugen?)(?:\s|$)/iu;
+const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|hydrofuge|imperméabilisant|imprägn\p{L}*|\p{L}*silikon\p{L}*|\p{L}*fugen?|primaire|[eé]tanch[eé]it[eé]|\p{L}*(?:grundier|beschicht|abdicht|anstrich|spachtel)\p{L}*)(?:\s|$)/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
 
 /**
@@ -68,7 +68,7 @@ const NEGATION = /\b(?:ohne|without|sans)\b/i;
  * for a sand-lime unit, a natural stone slab or worktop for a granite or
  * natural stone slab, tile or worktop, and MDF for an MDF name. Those names
  * may also drop to unassigned, and so may a masonry unit beside a binder.
- * A stone-look name is read without its stone, so it may only drop to
+ * A stone-look name, unless the look is negated, may only drop to
  * unassigned. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
@@ -76,7 +76,7 @@ export function allowedChange(name: string, main: string | null, now: string | n
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
-  if (stone && IMITATION.test(name)) return false;
+  if (stone && IMITATION.test(name) && !NEGATION.test(name)) return false;
   if (now === '11.015' || now === '21.007') return stone && STONE_FORM.test(name);
   return now === '07.012' && mdf;
 }

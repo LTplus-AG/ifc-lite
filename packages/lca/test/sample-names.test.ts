@@ -125,26 +125,28 @@ describe('sample material names (#13669, #13691)', () => {
   it('reads every look word and treatment as no stone, unless negated (Astra and Opus on 1e9915bcbf)', async () => {
     // Typed out rather than read from synonyms.ts, so dropping a word fails here.
     const lookWords = [
-      'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'laminate', 'vinyl', 'ceramic', 'céramique', 'keramik', 'steinzeug',
+      'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'effet', 'aspect', 'façon', 'laminate', 'Schichtstoff', 'HPL', 'résine', 'vinyl', 'ceramic', 'céramique', 'cérame', 'keramik', 'steinzeug',
       'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamine', 'komposit', 'composite', 'quarz', 'quartz', 'engineered',
       'mineralwerkstoff', 'acryl',
     ];
     const treatments = [
       'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
-      'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofuge', 'imperméabilisant', 'Silikonfuge', 'Fugenfüller',
+      'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofuge', 'imperméabilisant', 'Silikonfuge', 'Fugenfüller', 'Grundierung', 'Beschichtung', 'Abdichtung', 'Anstrich', 'Spachtelmasse', 'primaire', 'étanchéité',
     ];
-    const names = [...[...lookWords, ...treatments].map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
+    const names = [...[...lookWords, ...treatments].map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'Natursteinplatte ohne Fase Dekor', 'Granitplatte keine Kante Optik', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
     expect(await assigned(names)).toEqual(all(names, null));
     expect(await assigned(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'])).toEqual(
       all(['Natursteinplatte ohne Dekor', 'Natursteinplatte ohne Laminat', 'plaque de granit'], '11.015'),
     );
     expect(await assigned(['Kalksandstein mörtellos'])).toEqual({ 'Kalksandstein mörtellos': '02.002' });
     // Each word on its own, since a name like `Granite tiles faux` is also vetoed by `faux` naming Faux plafond.
+    // Only the word after the keyword is negated (code-review on 60856a6ea6).
+    expect(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Granit Platte ohne Fase Dekor'].map(lexicalName)).toEqual(['Granit Platte ohne Dekor', 'Granit Platte keine Optik', 'Platte ohne Fase Dekor']);
     for (const w of lookWords) expect(lexicalName(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
       'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofuge', 'impermeabilisant',
-      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugen',
+      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugen', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
     expect(binders.filter((w) => !isBinder(w))).toEqual([]);
     expect(['mortarboard', 'rendering', 'moertelfrei', 'fugenlose'].filter(isBinder)).toEqual([]);

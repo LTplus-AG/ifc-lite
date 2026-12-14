@@ -62,11 +62,11 @@ export const DECISIVE_KEYS = new Set(
 /** A stone's name, wherever it stands, alone or heading a compound (`Granit`, `natural-stone`, `Granitplatte`, `Natursteinplatte`). */
 export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[\s_-]+stone|pierre[\s_-]+naturelle)(?!\p{L})/giu;
 /** Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`). */
-export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'faux', 'laminat', 'vinyl', 'ceramic', 'ceramique', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl'];
+export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'hpl', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl'];
 /** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant'];
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'primaire', 'etancheite'];
 /** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`), not one without it (`moertelfrei`). */
-export const BINDER_STEMS = ['moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'impraegn', 'silikon', 'fuge'];
+export const BINDER_STEMS = ['moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'impraegn', 'silikon', 'fuge', 'grundier', 'beschicht', 'abdicht', 'anstrich', 'spachtel'];
 
 /**
  * The German word a foreign key's material family shares, excluded with the

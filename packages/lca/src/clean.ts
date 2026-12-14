@@ -157,13 +157,16 @@ export function cleaning(name: string): Cleaned {
   return { text: q || name, parts, kept };
 }
 
+const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)[^\p{L}]+\p{L}+`, 'gu');
+
 /**
  * A cleaned stone-look product (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`)
  * without the stone it imitates; any other name as it is. A negated look is
  * none: `Natursteinplatte ohne Dekor` is the stone.
  */
 export function withoutImitatedStone(cleaned: string): string {
-  const flat = folded(cleaned).replace(NEGATED, ' ');
+  // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
+  const flat = folded(cleaned).replace(NEGATED_WORD, ' ');
   return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
 }
 

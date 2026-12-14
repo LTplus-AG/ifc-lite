@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/store/slices/clashSlice.presetActions.ts
++++ b/apps/viewer/src/store/slices/clashSlice.presetActions.ts
+@@ -59,6 +59,7 @@
+    */
+   const commitExclusions = (next: ClashExclusionRule[]): SaveResult => {
+     const result = saveExclusions(next);
++    if (!result.ok) return result;
+     const state = get();
+     set({
+       clashExclusions: next,

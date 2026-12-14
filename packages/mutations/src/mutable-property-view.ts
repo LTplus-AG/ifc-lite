@@ -6,8 +6,9 @@
 
 import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
-import { recordCompoundMutation, recordIfRenamed } from './compound-recording.js';
-import { renamePropertyOverlay, resolvePropertyPath } from './rename-property.js';
+import { recordIfRenamed } from './compound-recording.js';
+import { renamePropertyOnOwners } from './rename-owners.js';
+import { resolvePropertyPath } from './rename-property.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
@@ -168,22 +169,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
   renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void {
-    for (const path of [from, to]) {
-      if (!path.psetName.trim() || (path.propName !== undefined && !path.propName.trim())) {
-        throw new Error('Property set and property names must not be blank');
-      }
-    }
-    const ids = new Set(entityIds);
-    if (!ids.size) throw new Error('Select at least one property owner');
-    // One id across owners lets a replay pair each owner's records and repeat them as one step.
-    const operation = generateMutationId();
-    recordCompoundMutation(this, draft => {
-      const ctx = draft.overlayContext();
-      for (const id of ids) {
-        if (draft.isDeleted(id)) throw new Error(`Property owner #${id} is deleted`);
-        renamePropertyOverlay(ctx, id, from, to, operation);
-      }
-    });
+    renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext());
   }
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,

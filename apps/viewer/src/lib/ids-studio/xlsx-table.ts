@@ -69,8 +69,8 @@ interface Merges { ranges: number; cells: number }
  */
 interface Kept { kids?: string[]; attrs?: string[]; text?: boolean; max?: number }
 
-/** Number formats and cell formats a workbook may hold: Excel's own limit on cell formats. */
-export const MAX_XLSX_FORMATS = 64_000;
+/** Number formats and cell formats a workbook may hold: Excel's own limit on cell formats since Excel 2010. */
+export const MAX_XLSX_FORMATS = 65_490;
 
 /**
  * What exceljs reads that the table needs, from the root down. exceljs expands every other range it reads
@@ -111,7 +111,7 @@ const TREES: Record<'worksheet' | 'workbook' | 'styleSheet' | 'sst' | 'Relations
     r: { kids: ['t'] },
     t: { attrs: ['xml:space'], text: true },
   },
-  // No relationship can name a part the zip does not hold.
+  // More relationships than the zip may hold parts would name parts it does not hold.
   Relationships: {
     Relationships: { kids: ['Relationship'] },
     Relationship: { attrs: ['Id', 'Type', 'Target', 'TargetMode'], max: MAX_XLSX_ENTRIES },
@@ -144,6 +144,8 @@ const escaped = (text: string, attribute = false): string => {
  * counted as they are read.
  */
 function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: keyof typeof TREES, merges: Merges): Uint8Array {
+  // exceljs reads an empty part as empty.
+  if (!xml) return new Uint8Array(0);
   const tree = TREES[kind];
   // Written as bytes a 64 KB piece at a time: millions of small appends to one string hold millions of rope nodes.
   const encoder = new TextEncoder();
@@ -203,7 +205,8 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   parser.on('closetag', (node) => {
     if (open.pop()) write(`</${node.name}>`);
   });
-  parser.write(xml).close();
+  // Not closed, as exceljs does not close it: a part cut off before its root ends is read as far as it goes.
+  parser.write(xml);
   chunks.push(encoder.encode(out));
   const bytes = joined(chunks);
   if (bytes.length === 0) throw broken();

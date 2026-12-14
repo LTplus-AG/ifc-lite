@@ -65,8 +65,9 @@ IDS Studio also opens two formats that are not IDS:
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,
   2,000,000 cells (or merged cells), 2,000 merged ranges or 8,000,000
-  characters of cell text, is refused, as is a row or cell past `XFD1048576`
-  or more than 64,000 cell formats. Only cell values, merges and number
+  characters of cell text, is refused, as is a row or cell past `XFD1048576`,
+  more than 2,000,000 shared strings, 65,490 cell formats or 1,000
+  relationships in one part. Only cell values, merges and number
   formats are read.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.

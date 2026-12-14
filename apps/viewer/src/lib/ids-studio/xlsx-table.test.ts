@@ -70,6 +70,10 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     await assert.rejects(boundedXlsx(zip), /not a zip it can read/);
     // A deflated part of no bytes is an empty part, as JSZip reads it.
     assert.deepEqual(inflateBounded(Inflate, new Uint8Array(0), 100), new Uint8Array(0));
+    const empty = zipSync({ 'xl/sharedStrings.xml': new Uint8Array(4096).fill(65) });
+    const cd = new TextDecoder('latin1').decode(empty).lastIndexOf('PK\x01\x02');
+    empty.fill(0, cd + 20, cd + 24);
+    assert.deepEqual(unzipSync(await boundedXlsx(empty)), { 'xl/sharedStrings.xml': new Uint8Array(0) });
   });
 
   it('feeds the inflater no slice past the budget', () => {
@@ -241,7 +245,13 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     // Styles keep only number formats; formats, strings and relationships are counted.
     const styles = text(unzipSync(await boundedXlsx(zipSync(base)))['xl/styles.xml']);
     assert.ok(!/<fonts|<fills|<borders|fontId/.test(styles) && styles.includes('<cellXfs>'), styles);
-    await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs>${'<xf/>'.repeat(MAX_XLSX_FORMATS + 1)}`))), /more than 64,000 <xf> elements/);
+    await assert.rejects(boundedXlsx(edited('xl/styles.xml', (x) => x.replace(/<cellXfs count="\d+">/, `<cellXfs>${'<xf/>'.repeat(MAX_XLSX_FORMATS + 1)}`))), /more than 65,490 <xf> elements/);
+    // exceljs reads an empty part, or one cut off before its root ends, as far as it goes.
+    for (const name of ['xl/styles.xml', 'xl/sharedStrings.xml', '_rels/.rels']) {
+      assert.deepEqual(unzipSync(await boundedXlsx(zipSync({ ...base, [name]: new Uint8Array(0) })))[name], new Uint8Array(0));
+      const cut = text(base[name]).slice(0, text(base[name]).lastIndexOf('</'));
+      assert.equal((await xlsxTable(zipSync({ ...base, [name]: new TextEncoder().encode(cut) }).buffer, name)).headers[0], 'Entity');
+    }
     await assert.rejects(boundedXlsx(edited('xl/sharedStrings.xml', (x) => x.replace(/<si>/, `${'<si/>'.repeat(2_000_001)}<si>`))), /more than 2,000,000 <si> elements/);
     await assert.rejects(boundedXlsx(edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `${'<Relationship/>'.repeat(1001)}</Relationships>`))), /more than 1,000 <Relationship> elements/);
   });

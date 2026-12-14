@@ -102,15 +102,12 @@ function materialsByCode(dataset: LcaDataset): ReadonlyMap<string, LcaMaterial> 
 
 function shortlistFor(query: MatchQuery, dataset: LcaDataset): readonly LcaMaterial[] {
   const retrieved = lexicalMatch(query, dataset, SHORTLIST);
-  if ((retrieved[0]?.score ?? 0) >= WIDEN_BELOW) {
-    const materials = materialsByCode(dataset);
-    return retrieved.flatMap((c) => materials.get(c.code) ?? []);
-  }
+  const materials = materialsByCode(dataset);
+  const first = retrieved.flatMap((c) => materials.get(c.code) ?? []);
+  if ((retrieved[0]?.score ?? 0) >= WIDEN_BELOW) return first;
   // The retrieved entries first, so an off-hint hit below the threshold is
   // kept; then what the name's negations leave in the element type's groups,
   // or in the whole edition.
-  const materials = materialsByCode(dataset);
-  const first = retrieved.flatMap((c) => materials.get(c.code) ?? []);
   const left = admissible(query.name, dataset);
   const inHinted = hintedGroups(query.ifcType);
   const hinted = inHinted ? left.filter((m) => inHinted(m.code)) : [];

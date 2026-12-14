@@ -189,10 +189,9 @@ export function collectMeshedIds(
   } | null | undefined,
   toLocalId: (id: number) => number = (id) => id,
 ): Set<number> {
-  const seeded = geometryResult ? meshedIdsByResult.get(geometryResult) : undefined;
-  if (seeded && (!geometryResult?.meshes || geometryResult.meshes.length === 0)) {
+  if (geometryResult && isSeededSnapshot(geometryResult)) {
     const ids = new Set<number>();
-    for (const id of seeded) ids.add(toLocalId(id));
+    for (const id of meshedIdsByResult.get(geometryResult) ?? []) ids.add(toLocalId(id));
     return ids;
   }
   const ids = new Set<number>();

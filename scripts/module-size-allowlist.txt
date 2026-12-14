@@ -137,7 +137,6 @@
    768 packages/renderer/src/snap-detector.ts
    649 packages/sandbox/src/sandbox.ts
    788 packages/server-client/src/data-model-decoder.ts
-   500 scripts/check-agents-md-size.mjs
    526 scripts/check-ci-path-coverage.mjs
    560 scripts/check-isolate-expansion-routing.mjs
    512 scripts/check-module-size.mjs

@@ -5,9 +5,9 @@
 /**
  * Turn per-element material volumes into {@link MaterialQuantity} shares.
  *
- * The input is the subset of the per-element material-volume shape agreed for
- * `@ifc-lite/parser` (`extractMaterialVolumes`, in progress), declared
- * structurally so this package stays IFC-free.
+ * The input is the subset of `@ifc-lite/parser`'s per-element material-volume
+ * shape (`extractMaterialVolumes`), declared structurally so this package stays
+ * IFC-free.
  */
 
 import { materialKey, type MaterialQuantity } from './calculate.js';

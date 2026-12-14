@@ -8,7 +8,7 @@
  */
 
 import { sharesFromVolumes, type MaterialQuantity } from '@ifc-lite/lca';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveListTypeName } from '@/lib/lists/effective-provider-entities';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
@@ -61,7 +61,11 @@ export function collectShares(
   const out: MaterialQuantity[] = [];
   for (const model of models) {
     const ids = sharedEffectivePhysicalEntityIds(model.store, model.view, mutationVersion);
-    const volumes = Array.from(ids, (id) => read(model.store, id, model.view));
+    // The parser caches shared relationships per view and never for a null one, so
+    // an unedited model would decode a shared material or type once per element.
+    // One empty view for the pass keeps the default reader linear.
+    const readView = model.view ?? (read === readElementVolumes ? new MutablePropertyView(null, model.modelId) : null);
+    const volumes = Array.from(ids, (id) => read(model.store, id, readView));
     const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, model.modelId, id));
     for (const share of shares) out.push(share);
   }

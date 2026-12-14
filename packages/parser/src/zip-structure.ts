@@ -34,8 +34,8 @@ function findEndRecord(view: DataView): number {
 
 /**
  * Bound and validate the directory before JSZip creates an object per entry.
- * ZIP64 and multipart containers are unnecessary for a bounded IFC model and
- * are rejected instead of letting sentinel fields bypass these limits.
+ * ZIP64 end records and multipart containers are rejected instead of letting
+ * sentinel fields bypass these limits; per-entry ZIP64 extras stay readable.
  */
 export function validateZipStructure(buffer: ArrayBuffer): void {
   const view = new DataView(buffer);
@@ -70,6 +70,8 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   const directoryEnd = endRecord;
 
   let cursor = directoryOffset + prepended;
+  // JSZip reads offsets as signed 32-bit integers.
+  if (cursor > 0x7fffffff) throw invalidStructure('archives of 2 GiB or more are unsupported');
   let extraFieldBytes = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {

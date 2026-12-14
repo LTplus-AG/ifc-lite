@@ -183,6 +183,12 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZip(forged)).rejects.toThrow(/compressed data cannot produce/);
   });
 
+  it('treats an Infinity caller limit as the default ceiling', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const result = await unwrapIfcZipWithResources(zip, Number.POSITIVE_INFINITY);
+    expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
+  });
+
   it('reads 2 GiB+ sizes as unsigned and refuses them before allocating', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 0x80000000);

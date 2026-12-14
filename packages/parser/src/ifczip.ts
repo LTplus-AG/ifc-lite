@@ -113,8 +113,8 @@ export async function unwrapIfcZipWithLimit(
   maxUncompressedBytes: number,
 ): Promise<ArrayBuffer> {
   if (!isZipBuffer(buffer)) return buffer;
-  const { entry } = await openZipModelEntry(buffer, maxUncompressedBytes);
-  const bytes = await extractEntryWithLimit(entry, maxUncompressedBytes);
+  const { entry, limit } = await openZipModelEntry(buffer, maxUncompressedBytes);
+  const bytes = await extractEntryWithLimit(entry, limit);
   return bytes.buffer as ArrayBuffer;
 }
 
@@ -169,8 +169,8 @@ export async function unwrapIfcZipWithResources(
   maxModelBytes: number = MAX_UNCOMPRESSED_BYTES,
 ): Promise<IfcZipContents> {
   if (!isZipBuffer(buffer)) return { model: buffer, resources: new Map(), originalResources: new Map(), resourcesIncomplete: false };
-  const { zip, entry } = await openZipModelEntry(buffer, maxModelBytes);
-  const modelBytes = await extractEntryWithLimit(entry, maxModelBytes);
+  const { zip, entry, limit } = await openZipModelEntry(buffer, maxModelBytes);
+  const modelBytes = await extractEntryWithLimit(entry, limit);
   const model = modelBytes.buffer as ArrayBuffer;
 
   const resources = new Map<string, Uint8Array>();
@@ -189,8 +189,7 @@ export async function unwrapIfcZipWithResources(
     try {
       bytes = await extractEntryWithLimit(res, limit);
     } catch (error) {
-      // A texture too large to allocate is skipped like any other refusal.
-      if (!(error instanceof ZipEntryLimitError) && !(error instanceof RangeError)) throw error;
+      if (!(error instanceof ZipEntryLimitError)) throw error;
       resourcesIncomplete = true;
       // Charge the memory a failed attempt allocated or inflated, so many
       // forged entries cannot multiply that work past the aggregate budget.
@@ -243,8 +242,15 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     return Promise.reject(fail('declares an uncompressed size its compressed data cannot produce'));
   }
 
+  let output: Uint8Array<ArrayBuffer>;
+  try {
+    output = new Uint8Array(declaredSize);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return Promise.reject(fail('is too large to allocate'));
+  }
+
   return new Promise((resolve, reject) => {
-    const output = new Uint8Array(declaredSize);
     let offset = 0;
     let settled = false;
     // `internalStream` is JSZip's browser streaming API but is omitted from
@@ -291,10 +297,13 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
 async function openZipModelEntry(
   buffer: ArrayBuffer,
   maxUncompressedBytes: number,
-): Promise<{ zip: JSZip; entry: JSZip.JSZipObject }> {
-  if (!Number.isSafeInteger(maxUncompressedBytes) || maxUncompressedBytes < 0) {
-    throw new RangeError('The .ifcZIP extraction limit must be a non-negative safe integer.');
+): Promise<{ zip: JSZip; entry: JSZip.JSZipObject; limit: number }> {
+  if (Number.isNaN(maxUncompressedBytes) || maxUncompressedBytes < 0) {
+    throw new RangeError('The .ifcZIP extraction limit must be a non-negative number.');
   }
+  // Whole bytes, and never above the default (which already exceeds what
+  // JSZip can extract), so `Infinity` keeps meaning "no caller limit".
+  const limit = Math.min(Math.floor(maxUncompressedBytes), MAX_UNCOMPRESSED_BYTES);
   validateZipStructure(buffer);
   // Wrap in a Uint8Array rather than passing `buffer` directly: some callers
   // (the browser streaming path) hand us a SharedArrayBuffer-backed view for
@@ -321,15 +330,15 @@ async function openZipModelEntry(
   const entry = candidates[0];
   // Zip-bomb guard from the central-directory metadata, before decompressing.
   const uncompressedSize = declaredUncompressedSize(entry);
-  if (uncompressedSize !== undefined && uncompressedSize > maxUncompressedBytes) {
+  if (uncompressedSize !== undefined && uncompressedSize > limit) {
     throw new Error(
       `This .ifcZIP archive's model entry "${entry.name}" declares an uncompressed ` +
       `size of ${(uncompressedSize / (1024 * 1024 * 1024)).toFixed(1)} GiB, over the ` +
-      `${(maxUncompressedBytes / (1024 * 1024 * 1024)).toFixed(1)} GiB limit — refusing to decompress.`,
+      `${(limit / (1024 * 1024 * 1024)).toFixed(1)} GiB limit — refusing to decompress.`,
     );
   }
 
-  return { zip, entry };
+  return { zip, entry, limit };
 }
 
 /**

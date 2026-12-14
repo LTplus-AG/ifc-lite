@@ -51,7 +51,8 @@ it('counts an account\'s unpolled failed downloads against its retained cap, not
     expect(() => f.jobs.start(f.owner, { path: 'rev:fifth' })).toThrow('busy');
     f.jobs.start(signedOwner(f.sessions, 'other-user'), { path: 'rev:other' });
     // Polling a failed job removes it and returns the account's retained capacity.
-    expect(() => f.jobs.status(f.owner, failed[0])).toThrow(expect.not.objectContaining({ code: 'download-expired' }));
+    expect(() => f.jobs.status(f.owner, failed[0])).toThrow(expect.objectContaining({ status: 502, code: 'upstream-failed' }));
+    expect(() => f.jobs.status(f.owner, failed[0])).toThrow(expect.objectContaining({ code: 'download-expired' }));
     await vi.waitFor(() => f.jobs.start(f.owner, { path: 'rev:after-poll' }));
   } finally { await f.sessions.close(); }
 });

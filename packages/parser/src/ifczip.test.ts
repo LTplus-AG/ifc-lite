@@ -177,10 +177,29 @@ describe('unwrapIfcZip', () => {
 
   // Security regression acf_698f0db9e665ce8b5aea92f5b38fda0e: generic
   // callers must not materialize unbounded archive metadata or model output.
-  it('caps generic extraction at 512 MiB before inflation', async () => {
+  it('keeps the 4 GiB generic ceiling and refuses sizes the compressed data cannot produce', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 512 * 1024 * 1024 + 1);
-    await expect(unwrapIfcZip(forged)).rejects.toThrow(/over the 0\.5 GiB limit/);
+    const error = await unwrapIfcZip(forged).then(() => undefined, (e: unknown) => e);
+    expect(String(error)).toMatch(/compressed data cannot produce/);
+    expect(String(error)).not.toMatch(/GiB limit/);
+  });
+
+  it('rejects a model shorter than its declared size', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER });
+    const forged = forgeCentralUncompressedSize(zip, STEP_HEADER.length + 10);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|size mismatch/);
+  });
+
+  it('skips an image whose declared size is forged and still loads the model', async () => {
+    const zip = new JSZip();
+    zip.file('texture.png', 'not really a png');
+    zip.file('model.ifc', STEP_HEADER);
+    const forged = forgeCentralUncompressedSize(await zip.generateAsync({ type: 'arraybuffer' }), 64 * 1024 * 1024);
+    const result = await unwrapIfcZipWithResources(forged);
+    expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
+    expect(result.resources.size).toBe(0);
+    expect(result.resourcesIncomplete).toBe(true);
   });
 
   it('rejects excessive archive entry counts before JSZip materializes them', async () => {

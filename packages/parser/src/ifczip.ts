@@ -72,12 +72,21 @@ function isModelEntry(name: string): boolean {
 }
 
 /**
- * Conservative default ceiling on the DECOMPRESSED model entry. Callers with
- * an admission policy can pass a narrower limit through
- * `unwrapIfcZipWithResources`; generic parser/CLI/MCP/SDK consumers must not
- * inherit a multi-gigabyte allocation allowance.
+ * Ceiling on the DECOMPRESSED size of the extracted model entry (4 GiB).
+ * Generous enough for any real IFC file this project handles (the desktop
+ * native fast path already targets 500 MB+ source files), but bounds a
+ * maliciously crafted archive that declares a tiny compressed size and a
+ * huge uncompressed one (a zip bomb) from exhausting memory — `unwrapIfcZip`
+ * runs unconditionally on every CLI/MCP/viewer load, including
+ * server-adjacent (MCP) processes. Callers with an admission policy pass a
+ * narrower limit through `unwrapIfcZipWithResources`.
  */
-const DEFAULT_MAX_MODEL_BYTES = 512 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
+
+/** DEFLATE cannot expand input by more than about 1032:1, so a declared size
+ *  beyond that ratio is forged and must not size the output allocation. */
+const MAX_DEFLATE_RATIO = 1032;
+const DEFLATE_RATIO_SLACK_BYTES = 1024;
 
 /**
  * If `buffer` is a zip container, unwrap it and return the bytes of the
@@ -93,7 +102,7 @@ const DEFAULT_MAX_MODEL_BYTES = 512 * 1024 * 1024;
  * extracted; only the model entry's bytes are returned.
  */
 export async function unwrapIfcZip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  return unwrapIfcZipWithLimit(buffer, DEFAULT_MAX_MODEL_BYTES);
+  return unwrapIfcZipWithLimit(buffer, MAX_UNCOMPRESSED_BYTES);
 }
 
 /**
@@ -160,7 +169,7 @@ export interface IfcZipContents {
  */
 export async function unwrapIfcZipWithResources(
   buffer: ArrayBuffer,
-  maxModelBytes: number = DEFAULT_MAX_MODEL_BYTES,
+  maxModelBytes: number = MAX_UNCOMPRESSED_BYTES,
 ): Promise<IfcZipContents> {
   if (!isZipBuffer(buffer)) return { model: buffer, resources: new Map(), originalResources: new Map(), resourcesIncomplete: false };
   const { zip, entry } = await openZipModelEntry(buffer, maxModelBytes);
@@ -188,10 +197,8 @@ export async function unwrapIfcZipWithResources(
       if (remaining <= MAX_IMAGE_BYTES) break;
       continue;
     }
-    // Enforce the aggregate budget on REAL decompressed sizes (the central-
-    // directory declaration is advisory and absent on some writers).
-    if (bytes.byteLength > MAX_IMAGE_BYTES) { resourcesIncomplete = true; continue; }
-    if (totalImageBytes + bytes.byteLength > MAX_TOTAL_IMAGE_BYTES) { resourcesIncomplete = true; break; }
+    // Extraction output is exactly the declared size, which was capped by
+    // `Math.min(MAX_IMAGE_BYTES, remaining)`, so both budgets already hold.
     totalImageBytes += bytes.byteLength;
     originalResources.set(res.name, bytes);
     // Preserve basename first-wins compatibility, retaining every original.
@@ -225,6 +232,13 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       `This .ifcZIP archive's extracted entry "${entry.name}" exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit.`,
     ));
   }
+  const compressedSize = (entry as unknown as { _data?: { compressedSize?: number } })._data?.compressedSize;
+  if (typeof compressedSize !== 'number' ||
+      declaredSize > compressedSize * MAX_DEFLATE_RATIO + DEFLATE_RATIO_SLACK_BYTES) {
+    return Promise.reject(new ZipEntryLimitError(
+      `This .ifcZIP archive's entry "${entry.name}" declares an uncompressed size its compressed data cannot produce.`,
+    ));
+  }
 
   return new Promise((resolve, reject) => {
     const output = new Uint8Array(declaredSize);
@@ -238,11 +252,11 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     stream.on('data', (chunk: Uint8Array) => {
       if (settled) return;
       const next = offset + chunk.byteLength;
-      if (next > limit || next > output.byteLength) {
+      if (next > output.byteLength) {
         settled = true;
         stream.pause();
         reject(new ZipEntryLimitError(
-          `This .ifcZIP archive's extracted entry "${entry.name}" exceeds its declared uncompressed size or the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit.`,
+          `This .ifcZIP archive's extracted entry "${entry.name}" exceeds its declared uncompressed size.`,
         ));
         return;
       }
@@ -254,7 +268,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       if (settled) return;
       settled = true;
       if (offset !== output.byteLength) {
-        reject(new Error(
+        reject(new ZipEntryLimitError(
           `This .ifcZIP archive's extracted entry "${entry.name}" is ${offset} bytes, not its declared ${output.byteLength} bytes.`,
         ));
         return;

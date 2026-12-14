@@ -388,9 +388,9 @@ const ifcBuffer = await unwrapIfcZip(zipBuffer);
 for a `Uint8Array` or Node `Buffer` view. A non-zip view that spans its whole
 backing buffer is returned without a copy; a non-zip sub-range view is copied
 into a buffer of exactly its length. Generic extraction rejects models over
-512 MiB and bounds archive directory size and entry count before loading ZIP
-metadata. For textured archives, call
-`unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
+4 GiB, bounds archive directory size and entry count before loading ZIP
+metadata, and refuses entries whose declared size disagrees with their data.
+For textured archives, call `unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
 lowercased basename (first entry wins), while `originalResources` preserves
 each archive path using the same byte arrays. `modelPath` identifies the IFC
 entry; keep that path and the original image paths when repackaging a model

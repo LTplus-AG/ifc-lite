@@ -112,9 +112,9 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
                     {thresholds.map((value, i) => (i > 0 && value === thresholds[i - 1] ? null : (
                       <li key={i} className="flex items-center gap-2"><Swatch colour={IMPACT_RAMP[i]} />{t('lcaPanel.legend.upTo', { value: `${format(value)} ${UNITS[indicator]}` })}</li>
                     )))}
-                    <li className="flex items-center gap-2"><Swatch colour={CREDIT_COLOUR} />{t('lcaPanel.legend.credit')}</li>
-                    <li className="flex items-center gap-2"><Swatch colour={UNQUANTIFIED_COLOUR} />{t('lcaPanel.legend.unquantified')}</li>
-                    <li className="flex items-center gap-2"><Swatch colour={NOT_ASSESSED_COLOUR} />{t('lcaPanel.legend.notAssessed')}</li>
+                    {([[CREDIT_COLOUR, 'credit'], [UNQUANTIFIED_COLOUR, 'unquantified'], [NOT_ASSESSED_COLOUR, 'notAssessed']] as const).map(([colour, key]) => (
+                      <li key={key} className="flex items-center gap-2"><Swatch colour={colour} />{t(`lcaPanel.legend.${key}`)}</li>
+                    ))}
                   </ul>
                 )}
                 <LcaMaterialTable result={assessment.result} dataset={assessment.dataset} indicator={indicator} overrides={history.present} format={format} />

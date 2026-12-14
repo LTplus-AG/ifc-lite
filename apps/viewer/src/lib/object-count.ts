@@ -149,6 +149,24 @@ export function sharedMeshedIds(result: Parameters<typeof collectMeshedIds>[0] &
   return ids;
 }
 
+type MeshedResult = Parameters<typeof collectMeshedIds>[0];
+
+/** The geometry the viewer draws: each model's result, or the single legacy one with no models. */
+export function drawnGeometry(
+  models: ReadonlyMap<string, { geometryResult?: MeshedResult }>,
+  legacyGeometry: MeshedResult,
+): MeshedResult[] {
+  return models.size > 0 ? [...models.values()].map((m) => m.geometryResult) : [legacyGeometry];
+}
+
+/** Meshed ids across `results`: one result's shared set as is (read-only), else their union. */
+export function meshedIdsOf(results: readonly MeshedResult[]): ReadonlySet<number> {
+  if (results.length === 1) return results[0] ? sharedMeshedIds(results[0]) : new Set<number>();
+  const ids = new Set<number>();
+  for (const result of results) if (result) for (const id of sharedMeshedIds(result)) ids.add(id);
+  return ids;
+}
+
 /** Pre-seed the meshed-id set for a GPU-resident snapshot whose `meshes` array is empty. */
 export function seedSharedMeshedIds(result: object, ids: ReadonlySet<number>): void {
   meshedIdsByResult.set(result, ids);

@@ -4,8 +4,10 @@
 
 import { useEffect, useMemo } from 'react';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
+import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
-import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, renderedElementIds } from '@/lib/lca/impact-colours';
+import { drawnGeometry, meshedIdsOf } from '@/lib/object-count';
+import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 
 /**
  * Colours elements by impact while colours are on. Closing the panel keeps
@@ -14,11 +16,11 @@ import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, renderedElementId
  */
 export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey): number[] {
   const shown = useViewerStore((s) => s.lcaColoursShown);
-  const models = useViewerStore((s) => s.models);
-  const geometryResult = useViewerStore((s) => s.geometryResult);
+  // The drawn results, not the models map: a model patch (visibility, load progress) keeps them and must not recolour.
+  const geometry = useViewerStore(useShallow((s) => drawnGeometry(s.models, s.geometryResult)));
   const coloured = useMemo(
-    () => (result && shown ? impactColours(result, indicator, renderedElementIds({ models, geometryResult })) : null),
-    [result, indicator, shown, models, geometryResult],
+    () => (result && shown ? impactColours(result, indicator, meshedIdsOf(geometry)) : null),
+    [result, indicator, shown, geometry],
   );
   useEffect(() => {
     // A new result replaces the layer. Without a result (loading, a failed

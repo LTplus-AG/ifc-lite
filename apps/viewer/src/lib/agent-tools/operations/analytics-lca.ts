@@ -14,7 +14,8 @@ import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaR
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
 import { loadBundledDataset } from '@/lib/lca/dataset';
-import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, renderedElementIds } from '@/lib/lca/impact-colours';
+import { drawnGeometry, meshedIdsOf } from '@/lib/object-count';
+import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
 import { metadata, checkpoint } from './analytics-common';
@@ -55,7 +56,7 @@ const priced = ({ dataset, shares, assignments }: Matched) =>
 /** Publish or remove the impact-colour layer to match `lcaColoursShown`. */
 function syncColours(result: LcaResult) {
   const s = useViewerStore.getState();
-  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, renderedElementIds(s)).colours));
+  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, meshedIdsOf(drawnGeometry(s.models, s.geometryResult))).colours));
   else s.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
 }
 

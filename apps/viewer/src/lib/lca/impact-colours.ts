@@ -11,8 +11,6 @@
  */
 
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
-import type { ViewerState } from '@/store';
-import { sharedMeshedIds } from '@/lib/object-count';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
 import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
@@ -38,12 +36,6 @@ export const CREDIT_COLOUR: RGBA = [0.55, 0.78, 0.95, 1];
 export const UNQUANTIFIED_COLOUR: RGBA = [0.93, 0.42, 0.1, 1];
 /** Outside the assessment: light grey, so it never matches a ramp bin. */
 export const NOT_ASSESSED_COLOUR: RGBA = [0.86, 0.86, 0.86, 1];
-
-/** Every element the viewer draws, in the overlay's id space: what colour by impact greys out when it has no row. */
-export function renderedElementIds(s: Pick<ViewerState, 'models' | 'geometryResult'>): number[] {
-  const results = s.models.size > 0 ? [...s.models.values()].map((m) => m.geometryResult) : [s.geometryResult];
-  return results.flatMap((r) => (r ? [...sharedMeshedIds(r)] : []));
-}
 
 export interface ImpactColours {
   colours: Map<number, RGBA>;

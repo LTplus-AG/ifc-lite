@@ -37,14 +37,13 @@ import { IDENTITY_QUERY, corruptStoredSnapshots, readSceneIdentity, settleIdenti
 import { epochWindow, markTraceWindow, startCpuTraceSafe, stopCpuTrace } from './load-scoreboard-cputrace.mjs';
 import { outsideOwnCgroup } from './load-scoreboard-host.mjs';
 import { INSTR_WRAPPER, laneInstructions, parseInstrSamples } from './load-scoreboard-instr.mjs';
+import { CDP_TIMEOUT_MS, CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs, closeProbeContext, openProbeContext, stageFile, windowsTempDir, withTimeout } from './load-scoreboard-launch.mjs';
 
 /** Lane-name suffix of each arm; the default arm keeps the default lane names. */
 export const ARM_LANE_SUFFIX = { quiet: '', 'first-paint': '-early', 'boot-settled': '-settled' };
 
-export const CHROME_ARGS = ['--enable-gpu', '--enable-unsafe-webgpu', '--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan',
-  '--use-angle=vulkan', '--ignore-gpu-blocklist', '--use-webgpu-power-preference=default-high-performance',
-  '--hide-scrollbars', '--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
-export const NVIDIA_ICD = '/usr/share/vulkan/icd.d/nvidia_icd.json';
+// The launch flags live with the rest of the launch (load-scoreboard-launch.mjs); kept importable from here.
+export { CHROME_ARGS, NVIDIA_ICD, cdpChromeArgs };
 
 /** Translate a local file path to the path Windows Chrome reads over CDP on WSL. */
 export function toCdpHostPath(filePath) {
@@ -52,15 +51,16 @@ export function toCdpHostPath(filePath) {
   return process.env.WSL_DISTRO_NAME ? execFileSync('wslpath', ['-w', real], { encoding: 'utf8', timeout: 5000 }).trim() : real;
 }
 
-/** The flags of the Chrome a CDP sample attaches to, as the launcher exported them. */
-export const cdpChromeArgs = () => (process.env.IFC_GPU_CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
-
 /** Over CDP Chrome runs outside this job, so its CPU and stall are unknown: never a measured 0 (settleHostLoad). */
 export const CDP_BROWSER_OUTSIDE = Object.freeze({ cpuMs: null, pressureUs: null, reason: 'browser attached over IFC_GPU_CDP_URL runs outside this host job; its CPU is not measured' });
 
-/** Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. */
-export async function wrapPageForCdpUpload(context, page, toHostPath = toCdpHostPath) {
-  const cdp = await context.newCDPSession(page);
+/**
+ * Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. Playwright's
+ * CDPSession.send has no timeout, so every protocol call and the detach are bounded by `timeoutMs`.
+ */
+export async function wrapPageForCdpUpload(context, page, { toHostPath = toCdpHostPath, timeoutMs = CDP_TIMEOUT_MS } = {}) {
+  const cdp = await withTimeout(context.newCDPSession(page), timeoutMs, 'CDP newCDPSession');
+  const send = (method, params) => withTimeout(cdp.send(method, params), timeoutMs, `CDP ${method}`);
   const target = {
     evaluate: page.evaluate.bind(page),
     waitForFunction: page.waitForFunction.bind(page),
@@ -69,15 +69,15 @@ export async function wrapPageForCdpUpload(context, page, toHostPath = toCdpHost
         const list = (Array.isArray(files) ? files : [files]).map(toHostPath);
         // Playwright's own setInputFiles waits for the input to be attached; keep that.
         await page.locator(selector).waitFor({ state: 'attached', timeout: 60000 });
-        const { result } = await cdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+        const { result } = await send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
         if (!result?.objectId) throw new Error(`File input ${selector} not found for CDP upload`);
-        try { await cdp.send('DOM.setFileInputFiles', { files: list, objectId: result.objectId }); } finally {
-          await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { /* swallow-ok: the session may already be gone */ });
+        try { await send('DOM.setFileInputFiles', { files: list, objectId: result.objectId }); } finally {
+          await send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { /* swallow-ok: the session may already be gone */ });
         }
       },
     }),
   };
-  return { target, detach: () => cdp.detach().catch(() => { /* swallow-ok: page or context may already be closed */ }) };
+  return { target, detach: () => withTimeout(cdp.detach(), timeoutMs, 'CDP detach').catch(() => { /* swallow-ok: page or context may already be closed */ }) };
 }
 
 export function loadPlaywright(root) {
@@ -159,7 +159,7 @@ function summarizeOpen(open, memory) {
  * quiet shell alone and is reported as a different protocol.
  * Returns { lanes: { 'browser-cold<suffix>', 'browser-warm1<suffix>', 'browser-warm<suffix>' }, warmOpens, meta }.
  */
-export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false }) {
+export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false, cdpTimeoutMs = CDP_TIMEOUT_MS, cdpStageDir }) {
   const suffix = ARM_LANE_SUFFIX[arm];
   if (suffix === undefined) throw new Error(`unknown arm ${arm}`);
   const early = arm === 'first-paint';
@@ -206,9 +206,9 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
         : await waitShellQuiet(page);
     phase = label;
     const sampler = pass === 'memory' && !cdpUrl ? startMemorySampler(profileDir) : null;
-    const upload = cdpUrl ? await wrapPageForCdpUpload(context, page) : null;
+    const upload = cdpUrl ? await wrapPageForCdpUpload(context, page, { timeoutMs: cdpTimeoutMs }) : null;
     let open;
-    try { open = await openAndWaitInteractive(upload ? upload.target : page, [fixture.path], { timeoutMs }); } finally {
+    try { open = await openAndWaitInteractive(upload ? upload.target : page, [staged?.path ?? fixture.path], { timeoutMs }); } finally {
       if (sampler) meta[`${label}Memory`] = sampler.stop();
       await upload?.detach();
     }
@@ -245,16 +245,14 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     return { ...summarizeOpen(open, memory), fingerprint: identity, identitySource,
       models: fingerprint.map(({ elements: _e, ...rest }) => rest) };
   };
+  // Over CDP from WSL the fixture is copied to Windows' own temp dir first, untimed, so the cold open does not read it
+  // through \\wsl.localhost (9P). Without a Windows temp dir (or off WSL) it is read where it is.
+  let staged = null;
   try {
-    if (cdpUrl) {
-      browser = await chromium.connectOverCDP(cdpUrl);
-      context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
-      meta.browserVersion = browser.version() ?? null;
-    } else {
-      context = await chromium.launchPersistentContext(profileDir, { env, executablePath: instrOut ? INSTR_WRAPPER : executablePath, headless: false,
-        viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, args: CHROME_ARGS });
-      meta.browserVersion = context.browser()?.version() ?? null;
-    }
+    if (cdpUrl) staged = stageFile(fixture.path, cdpStageDir === undefined ? windowsTempDir() : cdpStageDir);
+    ({ browser, context } = await openProbeContext({ chromium, mode: cdpUrl ? 'cdp' : 'local', profileDir, env,
+      executablePath: instrOut ? INSTR_WRAPPER : executablePath, timeoutMs: cdpTimeoutMs }));
+    meta.browserVersion = (browser ?? context.browser())?.version() ?? null;
     await context.addInitScript(COUNT_FRAMES);
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     page = context.pages()[0] ?? await context.newPage();
@@ -337,8 +335,9 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     else {
       try { meta.browserOutside = outsideOwnCgroup(chromePids(profileDir)); } catch (err) { meta.browserOutside = { cpuMs: null, pressureUs: null, error: String(err?.message ?? err).slice(0, 200) }; }
     }
-    await context?.close().catch(() => { /* swallow-ok: best-effort browser context close */ });
-    await browser?.close().catch(() => { /* swallow-ok: CDP disconnect only */ });
+    // A local close is unbounded as before (the profile is removed after it); a remote one may never answer.
+    await closeProbeContext({ browser, context, mode: cdpUrl ? 'cdp' : 'local', timeoutMs: cdpTimeoutMs });
+    staged?.cleanup();
     if (profileDir) rmSync(profileDir, { recursive: true, force: true });
     writeFileSync(join(outDir, `${tag}.console.log`), consoleLogs.join('\n'));
     if (instructions && pass === 'timing') {

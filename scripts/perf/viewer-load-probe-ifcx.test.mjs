@@ -235,7 +235,47 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
   }
 });
 
-test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_CDP_URL is set (#13035)', async () => {
+test('an A/A reference floors only comparisons of its own launch mode (#13035)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-ref-mode-'));
+  const env = { ...process.env };
+  delete env.DISPLAY;
+  delete env.IFC_GPU_CDP_URL;
+  try {
+    const [dist, dist2] = ['dist', 'dist2'].map((name) => { const d = join(dir, name); mkdirSync(d); writeFileSync(join(d, 'index.html'), ''); return d; });
+    const floor = { interactiveMs: 0.05, frameMs: 0.05 };
+    const floors = Object.fromEntries(committedPlan.fixtures.map((f) => [f.name, Object.fromEntries(committedPlan.lanes.map((l) => [l, floor]))]));
+    const ref = (name, host) => { const p = join(dir, name); writeFileSync(p, JSON.stringify({ kind: 'aa', host: { timedEvidence: true, ...host }, floors })); return p; };
+    const compare = (reference, extraEnv) => spawnSync(process.execPath, [script, 'run', '--out', join(dir, `cmp-${Math.random().toString(36).slice(2)}`),
+      '--base-dist', dist, '--branch-dist', dist2, '--aa-reference', reference], { encoding: 'utf8', env: { ...env, ...extraEnv } });
+
+    const cdpRef = ref('aa-cdp.json', { launchMode: 'cdp', segments: [{ launchMode: 'cdp' }] });
+    const local = compare(cdpRef, {});
+    assert.equal(local.status, 2);
+    assert.match(local.stderr, /measured with launch mode cdp, this run is local/);
+
+    // A reference from before launch modes were recorded was a local launch.
+    const legacyRef = ref('aa-legacy.json', {});
+    const overCdp = compare(legacyRef, { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' });
+    assert.equal(overCdp.status, 2);
+    assert.match(overCdp.stderr, /measured with launch mode local, this run is cdp/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A browserSample rig with a fake Playwright Chrome reached over CDP (IFC_GPU_CDP_URL set for the sample's duration).
+ * `hang` makes the file upload, the CDP detach and both closes never answer, as a stalled remote Chrome would.
+ * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
+ * `events.sequence` logs the arm, every input wait and every CDP send in order.
+ */
+async function cdpSampleRig({ hang = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -249,18 +289,20 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
   writeFileSync(join(dist, 'index.html'), '<html></html>');
   writeFileSync(fixturePath, '{}');
 
-  const prevCdp = process.env.IFC_GPU_CDP_URL;
-  const prevArgs = process.env.IFC_GPU_CHROME_ARGS;
-  const prevWsl = process.env.WSL_DISTRO_NAME;
+  const saved = Object.fromEntries(['IFC_GPU_CDP_URL', 'IFC_GPU_CHROME_ARGS', 'WSL_DISTRO_NAME'].map((k) => [k, process.env[k]]));
   process.env.IFC_GPU_CDP_URL = 'http://127.0.0.1:19876';
   process.env.IFC_GPU_CHROME_ARGS = '--enable-unsafe-webgpu --disable-gpu-vsync';
   delete process.env.WSL_DISTRO_NAME;
+  if (!cdp) delete process.env.IFC_GPU_CDP_URL;
+  const never = () => new Promise(() => {});
 
-  const events = { cdpUrls: [], launchedPersistent: false, uploads: [], released: [], waited: [], contextClosed: false, browserClosed: false, detached: false };
+  const events = { cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], contextClosed: false, browserClosed: false, detached: false };
   const fakePage = {
     on: () => {},
     goto: async () => {},
-    locator: (selector) => ({ waitFor: async (opts) => { events.waited.push([selector, opts?.state]); } }),
+    screenshot: async () => {},
+    locator: (selector) => ({ waitFor: async (opts) => { events.waited.push([selector, opts?.state]); events.sequence.push(`wait ${selector}`); },
+      setInputFiles: async (files) => { events.localPicks.push(files); } }),
     waitForFunction: async (fn) => {
       if (fn.name === 'interactiveProbeIfcx') {
         return {
@@ -279,7 +321,7 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
     evaluate: async (fn, arg) => {
       if (fn.name === 'shellState') return { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
       if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
-      if (fn.name === 'armLoadClock') return 100;
+      if (fn.name === 'armLoadClock') { events.sequence.push('arm'); return 100; }
       if (fn.name === 'readBenchLongTasks') return [];
       const src = String(fn);
       if (src.includes('__benchSettle')) return undefined;
@@ -293,55 +335,59 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
   };
   const fakeCdp = {
     send: async (method, params) => {
+      events.sequence.push(`cdp ${method}`);
       if (method === 'Runtime.evaluate') return { result: { objectId: 'input-obj-1' } };
-      if (method === 'DOM.setFileInputFiles') events.uploads.push(params);
-      if (method === 'Runtime.releaseObject') events.released.push(params.objectId);
+      if (method === 'DOM.setFileInputFiles') { if (hang) return never(); events.uploads.push(params); }
+      if (method === 'Runtime.releaseObject') { if (hang) return never(); events.released.push(params.objectId); }
       return {};
     },
-    detach: async () => { events.detached = true; },
+    detach: async () => { if (hang) return never(); events.detached = true; },
   };
   const fakeContext = {
     addInitScript: async () => {},
     pages: () => [],
     newPage: async () => fakePage,
     newCDPSession: async () => fakeCdp,
-    close: async () => { events.contextClosed = true; },
+    browser: () => ({ version: () => 'Chrome/local' }),
+    close: async () => { if (hang) return never(); events.contextClosed = true; },
   };
   const fakeChromium = {
-    launchPersistentContext: async () => {
+    launchPersistentContext: async (profileDir, options) => {
       events.launchedPersistent = true;
-      throw new Error('unexpected launchPersistentContext in CDP mode');
+      if (cdp) throw new Error('unexpected launchPersistentContext in CDP mode');
+      events.launchOptions = { profileDir, ...options };
+      return fakeContext;
     },
     connectOverCDP: async (url) => {
       events.cdpUrls.push(url);
       return {
         version: () => 'Chrome/153.0.0.0',
         newContext: async () => fakeContext,
-        close: async () => { events.browserClosed = true; },
+        close: async () => { if (hang) return never(); events.browserClosed = true; },
       };
     },
   };
+  const sampleArgs = { chromium: fakeChromium, executablePath: null, baseUrl: 'http://127.0.0.1:4173', setRoot: () => {},
+    side: { label: 'main-A', dist }, fixture: { name: 'dummy', path: fixturePath }, warmOpens: 0, outDir, tag: 'dummy-base-r0',
+    pass: 'timing', arm: 'quiet' };
+  const restore = () => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { events, dir, fixturePath, sampleArgs, restore };
+}
 
+test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_CDP_URL is set (#13035)', async () => {
+  const { events, fixturePath, sampleArgs, restore } = await cdpSampleRig();
   try {
-    const sample = await browserSample({
-      chromium: fakeChromium,
-      executablePath: null,
-      baseUrl: 'http://127.0.0.1:4173',
-      setRoot: () => {},
-      side: { label: 'main-A', dist },
-      fixture: { name: 'dummy', path: fixturePath },
-      warmOpens: 0,
-      outDir,
-      tag: 'dummy-base-r0',
-      pass: 'timing',
-      arm: 'quiet',
-      instructions: true,
-    });
+    const sample = await browserSample({ ...sampleArgs, instructions: true });
     assert.equal(events.launchedPersistent, false);
     assert.deepEqual(events.cdpUrls, ['http://127.0.0.1:19876']);
     assert.deepEqual(events.uploads, [{ files: [fixturePath], objectId: 'input-obj-1' }]);
     assert.deepEqual(events.released, ['input-obj-1'], 'the input handle is released after the upload');
-    assert.ok(events.waited.some(([selector, state]) => selector === '#file-input-open' && state === 'attached'), 'the upload waits for the input like Playwright does');
+    // openViewerPage already waited for the input once at boot; the upload must wait again right before it resolves it.
+    const lookup = events.sequence.indexOf('cdp Runtime.evaluate');
+    assert.deepEqual(events.sequence.slice(lookup - 2, lookup + 1), ['arm', 'wait #file-input-open', 'cdp Runtime.evaluate']);
     assert.equal(events.detached, true);
     assert.equal(events.contextClosed, true);
     assert.equal(events.browserClosed, true);
@@ -355,14 +401,66 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
     assert.match(sample.meta.instructionsUnavailable, /IFC_GPU_CDP_URL/, 'the counter wraps a local Chrome only');
     assert.equal(sample.meta.vramMiB, null);
   } finally {
-    if (prevCdp === undefined) delete process.env.IFC_GPU_CDP_URL; else process.env.IFC_GPU_CDP_URL = prevCdp;
-    if (prevArgs === undefined) delete process.env.IFC_GPU_CHROME_ARGS; else process.env.IFC_GPU_CHROME_ARGS = prevArgs;
-    if (prevWsl === undefined) delete process.env.WSL_DISTRO_NAME; else process.env.WSL_DISTRO_NAME = prevWsl;
-    rmSync(dir, { recursive: true, force: true });
+    restore();
   }
 });
 
-test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the memory pass, and refuses the boot lane (#13035)', async () => {
+// Playwright's CDPSession.send has no timeout: a stalled remote Chrome must fail the sample, not hang it.
+test('a CDP sample whose upload, detach and closes never answer fails within its bound (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hang: true });
+  let timer;
+  try {
+    // Unbounded, the sample would never return: fail as an assertion at 5 s rather than hang the runner.
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
+    assert.equal(sample.lanes['browser-cold'].ok, false);
+    assert.match(sample.lanes['browser-cold'].error, /CDP DOM\.setFileInputFiles did not answer within 100 ms/);
+  } finally {
+    clearTimeout(timer);
+    restore();
+  }
+});
+
+// Over CDP from WSL, Windows Chrome would read the fixture through \\wsl.localhost (9P) inside the timed open.
+test('a CDP sample uploads a staged copy of the fixture and removes it afterwards (#13035)', async () => {
+  const { mkdirSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { events, dir, fixturePath, sampleArgs, restore } = await cdpSampleRig();
+  try {
+    const stageRoot = join(dir, 'windows-temp');
+    mkdirSync(stageRoot);
+    const sample = await browserSample({ ...sampleArgs, cdpStageDir: stageRoot });
+    assert.equal(sample.lanes['browser-cold'].ok, true);
+    const [uploaded] = events.uploads[0].files;
+    assert.notEqual(uploaded, fixturePath);
+    assert.ok(uploaded.startsWith(`${stageRoot}/`), `the upload reads the staged copy, got ${uploaded}`);
+    assert.ok(uploaded.endsWith('/model.ifcx'), 'the copy keeps the .ifcx name the IFCX rule selects on');
+    assert.deepEqual(readdirSync(stageRoot), [], 'the staged copy is removed after the sample');
+  } finally {
+    restore();
+  }
+});
+
+test('a local sample launches a fresh headed profile with the scoreboard flags (#13035)', async () => {
+  const { events, sampleArgs, restore } = await cdpSampleRig({ cdp: false });
+  try {
+    const sample = await browserSample({ ...sampleArgs, executablePath: '/opt/chrome' });
+    assert.equal(sample.lanes['browser-cold'].ok, true);
+    assert.deepEqual(events.cdpUrls, [], 'no CDP attach without IFC_GPU_CDP_URL');
+    const { profileDir, headless, viewport, args, executablePath, env } = events.launchOptions;
+    assert.ok(profileDir, 'a fresh profile directory');
+    assert.deepEqual([headless, viewport, executablePath], [false, { width: 1920, height: 1080 }, '/opt/chrome']);
+    assert.ok(args.includes('--use-angle=vulkan') && args.includes('--enable-unsafe-webgpu'));
+    assert.equal(env.VK_ICD_FILENAMES, '/usr/share/vulkan/icd.d/nvidia_icd.json');
+    assert.deepEqual(events.uploads, [], 'a local open picks through Playwright, not CDP');
+    assert.equal(events.localPicks.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+// hostQuiet reads /proc, so the scoreboard child only runs on Linux (as the bench hosts are).
+test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, records the CDP launch per row, skips the memory pass, and refuses the boot lane (#13035)', { skip: process.platform !== 'linux' }, async () => {
   const { spawn, spawnSync } = await import('node:child_process');
   const { createServer } = await import('node:http');
   const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
@@ -414,7 +512,7 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the me
     assert.match(noDisplay.stderr, /set DISPLAY to a private Xvfb/);
 
     const withCdp = await runAsync([script, 'run', '--out', join(dir, 'out-with-cdp'),
-      '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
+      '--base-dist', dist, '--branch-dist', dist, '--aa', '--plan', planPath], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl, IFC_GPU_CHROME_ARGS: '--cdp-test-flag' });
     assert.doesNotMatch(withCdp.stderr, /set DISPLAY to a private Xvfb/);
     assert.equal(withCdp.status, 0);
     assert.ok(cdpRequests > 0, 'each sample tried the CDP endpoint');
@@ -425,7 +523,21 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the me
     for (const row of rows) {
       assert.equal(row.memoryPass, null, 'no Linux PSS memory pass over CDP');
       assert.equal(row.host.foreignCpuMs, null);
+      // A fresh context in a running Chrome: storage isolated, browser and GPU processes warm, so not a fully cold open.
+      assert.deepEqual([row.launchMode, row.isolation, row.fullyCold], ['cdp', 'context', false]);
+      assert.deepEqual([row.cdpUrl, row.chromeArgs], [cdpUrl, ['--cdp-test-flag']], 'the attached Chrome is identifiable afterwards');
     }
+    const hostJson = JSON.parse(readFileSync(join(dir, 'out-with-cdp', 'host.json'), 'utf8'));
+    assert.equal(hostJson.launchMode, 'cdp');
+    assert.deepEqual(hostJson.segments.map((seg) => [seg.launchMode, seg.cdpUrl]), [['cdp', cdpUrl]]);
+    const reportMd = readFileSync(join(dir, 'out-with-cdp', 'report.md'), 'utf8');
+    // @source-text-assertion-ok subject is the generated report, not a source file
+    assert.match(reportMd, /## Launch mode[\s\S]*not fully cold/);
+
+    // Resuming that run as a local launch would mix incomparable rows: refused before any browser starts.
+    const mixed = await runAsync([script, 'run', '--out', join(dir, 'out-with-cdp'), '--resume'], { ...baseEnv, DISPLAY: ':97' });
+    assert.equal(mixed.status, 1);
+    assert.match(mixed.stderr, /--resume would mix launch modes: an earlier segment ran cdp, this one is local/);
 
     const boot = await runAsync([scoreboard, 'run', '--plan', bootPlanPath, '--out', join(dir, 'out-boot')], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
     assert.equal(boot.status, 1);
@@ -456,10 +568,16 @@ test('ifcx-commit-cost requires private Xvfb DISPLAY or IFC_GPU_CDP_URL on Linux
     assert.equal(r1.status, 1);
     assert.match(r1.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
 
-    for (const display of [':0', ':1']) {
-      const r = spawnSync(process.execPath, [script, '--dist', dist], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
+    for (const display of [':0', ':1', ':0.0', 'unix:0', ':1.0', 'localhost:0']) {
+      const r = spawnSync(process.execPath, [script, '--dist', dist, '--fixtures', 'not-a-fixture'], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
       assert.equal(r.status, 1);
       assert.match(r.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/, `the desktop display ${display} is refused`);
+    }
+    // A private display parses past the guard; the unknown fixture then stops the run before any browser starts.
+    for (const display of [':97', 'unix:97.0']) {
+      const r = spawnSync(process.execPath, [script, '--dist', dist, '--fixtures', 'not-a-fixture'], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /not-a-fixture is not in ifcx-load-plan\.json/, `the private display ${display} is accepted`);
     }
 
     // With a CDP endpoint the guard passes; an unknown fixture then stops the run before any browser or server starts.

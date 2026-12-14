@@ -35,6 +35,7 @@ import { nativeSample } from './load-scoreboard-native.mjs';
 import { BOOT_FIXTURE, BROWSER_LANES, DEFAULT_LANES, LANES, elementDiffVerdict, elementsFileFor, renderMarkdown, summarize } from './load-scoreboard-report.mjs';
 import { browserShares, diffElements, uiQuietValue } from './load-scoreboard-stats.mjs';
 import { identityRow, identityRowReopens, identityWanted } from './load-scoreboard-identity.mjs';
+import { checkResumeLaunchMode, launchModeOf, launchProvenance, privateDisplay } from './load-scoreboard-launch.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -200,12 +201,13 @@ async function run(opt) {
   writeFileSync(join(out, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
   writeFileSync(join(out, 'order.json'), JSON.stringify(order, null, 2) + '\n');
   const host = { start: hostSnapshot(), workerKind: process.env.IFC_WORKER_KIND ?? null, workerJobId: process.env.IFC_WORKER_JOB_ID ?? null,
-    node: process.version, resumed: Boolean(opt.resume) };
+    node: process.version, resumed: Boolean(opt.resume), launchMode: launchModeOf() };
   host.timedEvidence = host.workerKind === 'benchmark';
   if (!host.timedEvidence) log('WARNING: not inside exclusive benchmark admission; timings are a dry run, not evidence');
   const hostPath = join(out, 'host.json');
   const previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
-  host.segments = [...(previous?.segments ?? []), { start: host.start, workerKind: host.workerKind, workerJobId: host.workerJobId, fixtures: opt.fixtures ?? 'all' }];
+  checkResumeLaunchMode(previous?.segments, host.launchMode);
+  host.segments = [...(previous?.segments ?? []), { start: host.start, workerKind: host.workerKind, workerJobId: host.workerJobId, fixtures: opt.fixtures ?? 'all', ...launchProvenance(host.launchMode) }];
   host.timedEvidence = host.segments.every((seg) => seg.workerKind === 'benchmark');
   writeFileSync(hostPath, JSON.stringify(host, null, 2) + '\n');
 
@@ -213,6 +215,7 @@ async function run(opt) {
   if (order.browser || order.boot) browser = await startBrowserLane(plan, out);
   const record = (row, trace) => {
     settleRowHost(row);
+    if (row.group === 'browser') Object.assign(row, launchProvenance(host.launchMode)); // a CDP context is not a fully cold browser
     done.add(laneKey(row));
     if (trace) { writeFileSync(join(out, 'traces', `${row.fixture}-${row.lane}-${row.side}-r${row.round}.json`), JSON.stringify(trace)); }
     appendFileSync(samplesPath, JSON.stringify(row) + '\n');
@@ -305,7 +308,7 @@ async function startBrowserLane(plan, out) {
   const display = process.env.DISPLAY, cdp = process.env.IFC_GPU_CDP_URL;
   // Only browserSample attaches over CDP; the boot lane launches its own local Chrome.
   if (cdp && plan.lanes.includes('boot')) throw new Error('the boot lane launches a local Chrome; it cannot run with IFC_GPU_CDP_URL set');
-  if (!cdp && (!display || display === ':0' || display === ':1')) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
+  if (!cdp && !privateDisplay(display)) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
   const { CHROME_ARGS, NVIDIA_ICD, browserSample, loadPlaywright } = await import('./load-scoreboard-browser.mjs');
   const { COUNT_FRAMES, openViewerPage, startViewerServer } = await import('./viewer-load-probe.mjs');
   const { BOOT_OBSERVERS } = await import('./viewer-load-boot.mjs');

@@ -1023,7 +1023,7 @@ tools and compiles nothing:
 | lane | sample | interactive | peak memory |
 |---|---|---|---|
 | `native-cold` | fresh `perf_probe --cold --iters 1 --fingerprint` process | file read + whole `process_geometry` (incl. trailing metadata) | process max RSS (`/usr/bin/time`) |
-| `browser-cold` | fresh Chrome, empty profile, first open | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes |
+| `browser-cold` | fresh Chrome, empty profile, first open (over `IFC_GPU_CDP_URL`: a fresh context in a running Chrome, not fully cold; see "IFCX load probe") | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes (skipped over CDP) |
 | `browser-warm1` | same browser, first reopen: adopts the snapshot the cold load wrote (W2, #9728; before it, streamed the hit and wrote the snapshot) | see below | as cold |
 | `browser-warm` | same browser, last of `warmOpens` (default 2) reopens: adopts the scene snapshot | see below | as cold |
 | `browser-cold-early` (#9740) | fresh Chrome, file picked at the first paint after the file input exists (no quiet arming) | as cold, but timed from the pick: the boot-delayed input dispatch counts | not sampled |
@@ -1252,12 +1252,20 @@ parametric-objects PRs that touch ingest get a before and after.
   SwiftShader there), each sample attaches to that Windows Chrome in a fresh context and picks files through CDP
   `DOM.setFileInputFiles` with `wslpath -w` paths. Chrome then runs outside Linux, so the PSS memory pass, VRAM and
   the instruction counter are skipped, its CPU is recorded as unknown (never a measured 0), and the `boot` lane,
-  which launches its own Chrome, is refused.
+  which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
+  and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
+  Each browser row records `launchMode`, `isolation`, `fullyCold`, `cdpUrl` and `chromeArgs` (the host record and each
+  segment too), the report says so, `--resume` refuses to mix launch modes, and an A/A `report.json` floors only
+  comparisons of its own launch mode. Every CDP call is bounded (30 s), since Playwright's CDP session has no timeout
+  of its own. From WSL each fixture is copied to Windows' temp dir before the open, untimed, so Windows Chrome does
+  not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine running the harness,
+  not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`).
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
-- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), a private Xvfb and Playwright, so its A/A has
-  to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
+- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), Playwright, and either a private Xvfb or a
+  Chrome reached over `IFC_GPU_CDP_URL`, so its A/A has to run on a benchmark host, once per launch mode (the two are
+  not comparable): `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
 
@@ -1270,8 +1278,9 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
 - **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
   `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
   with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
-  when set, and the installed Chrome on other hosts. Provenance records the launch mode, the flags and whether the
-  run was inside benchmark admission (`timedEvidence`).
+  when set, and the installed Chrome on other hosts. Over CDP from WSL the fixtures and overlays are read from Windows'
+  temp dir (copied once, untimed). Provenance records the launch mode, the flags, the isolation and whether the run
+  was inside benchmark admission (`timedEvidence`).
 - **What it measures.** Each round is a fresh Chrome profile (a fresh browser context over `IFC_GPU_CDP_URL`) per
   fixture of `ifcx-load-plan.json`: one cold open, then commits in that page, 5 rounds of 5 by default. Both use the
   IFCX readiness rule above, from the input's change event. A commit picks a one-layer overlay through

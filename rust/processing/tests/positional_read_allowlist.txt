@@ -60,14 +60,7 @@
 19 rust/processing/src/appearance/page_material.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
-8 rust/processing/src/data_model/classifications.rs
-14 rust/processing/src/data_model/documents.rs
 9 rust/processing/src/data_model/materials.rs
-1 rust/processing/src/data_model/mod.rs
-19 rust/processing/src/data_model/properties.rs
-3 rust/processing/src/data_model/property_value.rs
-5 rust/processing/src/data_model/quantities.rs
-1 rust/processing/src/data_model/relationships.rs
 5 rust/processing/src/element/element_color.rs
 1 rust/processing/src/pdf_vector/extent.rs
 2 rust/processing/src/prepass_styled.rs

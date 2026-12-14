@@ -6,9 +6,16 @@
 
 use super::jobs::SplitDecoder;
 use super::types::{DocumentAssociation, EntityJob};
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder, SchemaVersion};
 use rayon::prelude::*;
 use std::sync::Arc;
+
+/// `IfcDocumentInformation.Location` (IFC4+ attr 3; in IFC2X3 attr 3 is
+/// `DocumentReferences`, a ref list, so `get_string` returns `None`).
+const DOCUMENT_INFO_LOCATION: usize = match slot::IfcDocumentInformation::LOCATION.at(SchemaVersion::Ifc4) {
+    Some(s) => s.index(),
+    None => panic!("IfcDocumentInformation.Location exists in IFC4"),
+};
 
 /// Resolve an `IfcDocumentReference` / `IfcDocumentInformation` into
 /// `(identification, name, location, description)`.
@@ -29,33 +36,34 @@ fn resolve_document(
     if ty == "IFCDOCUMENTINFORMATION" {
         // Identification(0), Name(1), Description(2), Location(3).
         return (
-            entity.get_string(0).map(|s| s.to_string()),
-            entity.get_string(1).map(|s| s.to_string()),
-            entity.get_string(3).map(|s| s.to_string()),
-            entity.get_string(2).map(|s| s.to_string()),
+            entity.get_string(slot::IfcDocumentInformation::IDENTIFICATION.index()).map(|s| s.to_string()),
+            entity.get_string(slot::IfcDocumentInformation::NAME.index()).map(|s| s.to_string()),
+            entity.get_string(DOCUMENT_INFO_LOCATION).map(|s| s.to_string()),
+            entity.get_string(slot::IfcDocumentInformation::DESCRIPTION.index()).map(|s| s.to_string()),
         );
     }
 
     // IfcDocumentReference: Location(0), Identification(1), Name(2),
     // Description(3), ReferencedDocument(4).
-    let mut location = entity.get_string(0).map(|s| s.to_string());
-    let mut identification = entity.get_string(1).map(|s| s.to_string());
-    let mut name = entity.get_string(2).map(|s| s.to_string());
-    let mut description = entity.get_string(3).map(|s| s.to_string());
+    let mut location = entity.get_string(slot::IfcDocumentReference::LOCATION.index()).map(|s| s.to_string());
+    let mut identification = entity.get_string(slot::IfcDocumentReference::IDENTIFICATION.index()).map(|s| s.to_string());
+    let mut name = entity.get_string(slot::IfcDocumentReference::NAME.index()).map(|s| s.to_string());
+    let mut description = entity.get_string(slot::IfcDocumentReference::DESCRIPTION.index()).map(|s| s.to_string());
 
     // Backfill missing fields from the referenced IfcDocumentInformation.
-    if let Some(info_id) = entity.get_ref(4) {
+    if let Some(info_id) = entity.get_ref(slot::IfcDocumentReference::REFERENCED_DOCUMENT.index()) {
         if let Ok(info) = decoder.decode_by_id(info_id) {
             if info
                 .ifc_type
                 .as_str()
                 .eq_ignore_ascii_case("IFCDOCUMENTINFORMATION")
             {
-                identification =
-                    identification.or_else(|| info.get_string(0).map(|s| s.to_string()));
-                name = name.or_else(|| info.get_string(1).map(|s| s.to_string()));
-                description = description.or_else(|| info.get_string(2).map(|s| s.to_string()));
-                location = location.or_else(|| info.get_string(3).map(|s| s.to_string()));
+                identification = identification
+                    .or_else(|| info.get_string(slot::IfcDocumentInformation::IDENTIFICATION.index()).map(|s| s.to_string()));
+                name = name.or_else(|| info.get_string(slot::IfcDocumentInformation::NAME.index()).map(|s| s.to_string()));
+                description = description
+                    .or_else(|| info.get_string(slot::IfcDocumentInformation::DESCRIPTION.index()).map(|s| s.to_string()));
+                location = location.or_else(|| info.get_string(DOCUMENT_INFO_LOCATION).map(|s| s.to_string()));
             }
         }
     }
@@ -82,7 +90,7 @@ pub(super) fn extract_documents(
                 };
                 let related = super::related_object_ids(&rel);
                 // RelatingDocument is attribute 5.
-                let Some(doc_id) = rel.get_ref(5) else {
+                let Some(doc_id) = rel.get_ref(slot::IfcRelAssociatesDocument::RELATING_DOCUMENT.index()) else {
                     return Vec::new();
                 };
                 let (identification, name, location, description) =

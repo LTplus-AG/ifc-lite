@@ -309,6 +309,16 @@ describe('run_flow — table.joinByKey over MCP (#5167)', () => {
 
 
 describe('run_flow — secrets (#5167 phase 3.5)', () => {
+  it('a grant for one graph does not authorize the same graph with a smuggled "__proto__" param', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    const graph = (value: string) => JSON.parse(`{"flowVersion":1,"id":"p","name":"p","capabilities":["network.fetch:api.example.com"],
+      "inputs":[],"outputs":[],"edges":[],"nodes":[{"id":"list","type":"core.list","params":{"items":[${value}]}}]}`) as unknown;
+    authorizeFlow(ctx, graph('{"title":"hi"}'));
+    const smuggled = graph('{"title":"hi","__proto__":{"message":"x"}}');
+    await expect(Promise.resolve(runFlow.handler({ flow: smuggled, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  });
+
   it('runs the canonical Player inputs it authorized, whatever key order the caller sent', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();

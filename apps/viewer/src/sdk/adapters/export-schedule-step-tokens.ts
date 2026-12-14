@@ -35,6 +35,26 @@ export function scanTypeTokenEnd(text: string, from: number, end = text.length):
   return i;
 }
 
+const isUpperAsciiCode = (code: number): boolean => code >= 0x41 && code <= 0x5a;
+
+const isStepKeywordContCode = (code: number): boolean =>
+  isUpperAsciiCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
+
+/**
+ * End offset of an ISO 10303-21 entity type keyword starting at `from` within
+ * `[from, end)`: uppercase `A-Z` followed by `[A-Z0-9_]*`, optionally prefixed
+ * with `!` for a user-defined keyword. Returns -1 when `from` does not start
+ * a valid STEP keyword.
+ */
+export function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
+  let i = from;
+  if (i < end && text.charCodeAt(i) === 0x21 /* ! */) i++;
+  if (i >= end || !isUpperAsciiCode(text.charCodeAt(i))) return -1;
+  i++;
+  while (i < end && isStepKeywordContCode(text.charCodeAt(i))) i++;
+  return i;
+}
+
 /** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
 export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
   if (typeUpper) {

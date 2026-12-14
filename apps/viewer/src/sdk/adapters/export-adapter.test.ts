@@ -2015,8 +2015,8 @@ test('stripScheduleEntities allows valid literals with ;#id= while refusing lite
       snippet: "#5=IFCWALL('5'',$) /* c */ ; #6 = /* d */ (IFCA(',','));",
     },
     {
-      label: 'valid-position literal spanning into non-ASCII record head',
-      snippet: "#5=IFCWALL('5'',$);#6=ÄWALL(',',');",
+      label: 'valid-position literal spanning into user-defined !KEYWORD record head',
+      snippet: "#5=IFCWALL('5'',$);#6=!USERDEF(',',');",
     },
   ];
   for (const { label, snippet } of refusalCases) {
@@ -2340,8 +2340,8 @@ test('stripScheduleEntities refuses literals spanning a line-break record bounda
       snippet: "#5=IFCWALL('5'',$)\n#6=(IFCA(',','));",
     },
     {
-      label: 'LF boundary before non-ASCII keyword',
-      snippet: "#5=IFCWALL('5'',$)\n#6=ÄWALL(',',');",
+      label: 'LF boundary before user-defined !KEYWORD',
+      snippet: "#5=IFCWALL('5'',$)\n#6=!USERDEF(',',');",
     },
     {
       label: 'well-formed literal matching line-break boundary triggers accepted false refusal',
@@ -2694,5 +2694,68 @@ test('stripScheduleEntities refuses incomplete records containing an apostrophe 
       assert.ok(out.includes(kept), `${label}: quote-free incomplete record stays skipped without refusal`);
       assert.ok(!out.includes('#6=IFCTASK'), `${label}: IFCTASK still stripped`);
     }
+  }
+});
+
+test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so prose passes (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const passWallLines = [
+    "#11=IFCWALL('w',#10,'Room #3 = Kitchen (north)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=IfcWall(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=ifcwall(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=!userDef(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=!(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=_WALL(x)',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'see #5=IFCWALL_a(x)',$,$,$,$,$,$);",
+  ];
+  for (const wallLine of passWallLines) {
+    const source = SAMPLE_STEP
+      .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", wallLine)
+      .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(wallLine), `prose/non-STEP-keyword literal survives edited export: ${wallLine}`);
+      assert.ok(!out.includes('#20=IFCTASK'), `trailing #20=IFCTASK must be stripped alongside: ${wallLine}`);
+    }
+  }
+
+  const refuseSnippets = [
+    "#5=IFCWALL('w',#10,'#5=IFCWALL(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#5=IFCWALL_2(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6 = IFCTASK (',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6 /* id */ = /* kw */ IFCTASK /* p */ (',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6=(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6 = /* c */ (',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6=!USERDEF(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#6 = /* c */ !USER_DEF2 /* d */ (',$,$,$,$,$,$);",
+    "#5=IFCWALL('5'',$);#6=!USERDEF(',',');",
+  ];
+  for (const snippet of refuseSnippets) {
+    const source = makeMinimalStep(snippet);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
+        `STEP-keyword record head inside literal must refuse edited export: ${snippet}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `unedited null export stays untouched: ${snippet}`,
+    );
   }
 });

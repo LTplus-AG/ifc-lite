@@ -22,9 +22,8 @@ import {
   formatRecordTypeLabel,
   isDigitCode,
   isStepSpaceCode,
-  isTypeLeadCode,
   normalizeExpressIdKey,
-  scanTypeTokenEnd,
+  scanStepKeywordEnd,
 } from './export-schedule-step-tokens.js';
 
 export { scheduleSourceIds };
@@ -118,7 +117,7 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
   return refuseSchedule(subject, detail);
 }
 
-/** True when `text[start..end)` contains `#digits = (` or `#digits = KEYWORD (` modulo STEP trivia. */
+/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]UPPER_KEYWORD (` modulo STEP trivia. */
 function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
   if (end - start < 4) return false;
   const body = text.slice(start, end);
@@ -155,10 +154,10 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
     if (eq < 0 || eq >= len || body.charCodeAt(eq) !== 0x3d /* = */ || failedAt?.has(eq)) continue;
     const head = skipTrivia(eq + 1);
     if (head >= 0 && head < len) {
-      const lead = body.charCodeAt(head);
-      if (lead === 0x28 /* ( */) return true;
-      if (isTypeLeadCode(lead) && !failedAt?.has(head)) {
-        const open = skipTrivia(scanTypeTokenEnd(body, head + 1, len));
+      if (body.charCodeAt(head) === 0x28 /* ( */) return true;
+      if (!failedAt?.has(head)) {
+        const kwEnd = scanStepKeywordEnd(body, head, len);
+        const open = kwEnd >= 0 ? skipTrivia(kwEnd) : -1;
         if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
         (failedAt ??= new Set()).add(head);
       }
@@ -212,9 +211,9 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * early stop on an unterminated literal or unclosed comment, malformed
  * unmatched/HEADER statements, or a literal spanning a record boundary.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
- * followed by a type keyword and `(` (or `#N=(` for a complex instance)
- * is refused, because it cannot be told apart from a swallowed record
- * without guessing.
+ * followed by an uppercase STEP keyword (`[!]A-Z` + `A-Z0-9_`, per
+ * ISO 10303-21) and `(` (or `#N=(` for a complex instance) is refused,
+ * because it cannot be told apart from a swallowed record without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];

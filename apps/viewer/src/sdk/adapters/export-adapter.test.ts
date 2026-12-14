@@ -1086,7 +1086,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes on une
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1, 5],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
-      refusalPattern: /Cannot rewrite the schedule: malformed STEP text at offset \d+ has an unclosed comment/,
+      refusalPattern: /Cannot rewrite the schedule: malformed STEP text at character offset \d+ has an unclosed comment/,
     },
     {
       label: 'unclosed comment inside IFCOWNERHISTORY reserves #5 without resolving OwnerHistory',
@@ -1766,7 +1766,7 @@ test('stripScheduleEntities refuses when stepDeclarations stops early before tra
 });
 
 test('stripScheduleEntities refuses malformed unmatched statements in DATA and HEADER while allowing well-formed HEADERs (#13370 refusal review finding 3)', () => {
-  const unmatchedRefusal = /Cannot rewrite the schedule: malformed STEP statement at offset \d+ has an unescaped apostrophe, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./;
+  const unmatchedRefusal = /Cannot rewrite the schedule: malformed STEP statement at character offset \d+ has an unescaped apostrophe, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./;
 
   const dataCases = [
     {
@@ -2066,4 +2066,50 @@ test('stripScheduleEntities reports full raw type label when non-ASCII or non-id
   const out = injectScheduleIntoStep(validSource, null, STUB_STORE, { scheduleIsEdited: true });
   assert.ok(out.includes("#2=IFCWÄLL('ok',1);"), 'valid record with non-ASCII keyword survives edited strip');
   assert.ok(!out.includes('#20=IFCTASK'), 'schedule task still stripped alongside valid non-ASCII keyword record');
+});
+
+test('stripScheduleEntities skips STEP trivia before reporting character offset on unmatched and early-stop refusals (#13370 code review round 14 finding 4)', () => {
+  const unmatchedHeader = SAMPLE_STEP.replace(
+    "FILE_NAME('','',(''),(''),'','','');",
+    "/* header note */\n  FILE_NAME('Owner's model.ifc','',(''),(''),'','','');",
+  );
+  const headerOffset = unmatchedHeader.indexOf("FILE_NAME('Owner's");
+  assert.throws(
+    () => injectScheduleIntoStep(unmatchedHeader, null, STUB_STORE, { scheduleIsEdited: true }),
+    new RegExp(`Cannot rewrite the schedule: malformed STEP statement at character offset ${headerOffset} has an unescaped apostrophe`),
+    'unmatched HEADER refusal reports first non-trivia character offset',
+  );
+
+  const unmatchedData = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#4=IFCWALL(1);\n/* note */  x'\n#5=IFCTASK(',',');\n#12=IFCWALL",
+  );
+  const dataOffset = unmatchedData.indexOf("x'");
+  assert.throws(
+    () => injectScheduleIntoStep(unmatchedData, null, STUB_STORE, { scheduleIsEdited: true }),
+    new RegExp(`Cannot rewrite the schedule: malformed STEP statement at character offset ${dataOffset} has an unescaped apostrophe`),
+    'unmatched DATA refusal reports first non-trivia character offset',
+  );
+
+  const earlyComment = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    '/* closed */\n  /* stray unclosed\nENDSEC;\nEND-ISO-10303-21;',
+  );
+  const commentOffset = earlyComment.indexOf('/* stray unclosed');
+  assert.throws(
+    () => injectScheduleIntoStep(earlyComment, null, STUB_STORE, { scheduleIsEdited: true }),
+    new RegExp(`Cannot rewrite the schedule: malformed STEP text at character offset ${commentOffset} has an unclosed comment`),
+    'early-stop unclosed comment reports first non-trivia character offset',
+  );
+
+  const earlyLiteral = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    "/* note */\n  STRAY('unterminated\nENDSEC;\nEND-ISO-10303-21;",
+  );
+  const literalOffset = earlyLiteral.indexOf("STRAY('unterminated");
+  assert.throws(
+    () => injectScheduleIntoStep(earlyLiteral, null, STUB_STORE, { scheduleIsEdited: true }),
+    new RegExp(`Cannot rewrite the schedule: malformed STEP text at character offset ${literalOffset} has an unterminated string literal`),
+    'early-stop unterminated literal reports first non-trivia character offset',
+  );
 });

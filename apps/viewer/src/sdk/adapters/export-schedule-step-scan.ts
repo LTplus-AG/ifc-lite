@@ -177,6 +177,20 @@ export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart
   return 'unknown type';
 }
 
+/** First non-trivia character offset in `text[start..end)`, stopping at any unclosed comment. */
+export function firstNonTriviaOffset(text: string, start: number, end = text.length): number {
+  let off = start;
+  for (;;) {
+    while (off < end && isStepSpaceCode(text.charCodeAt(off))) off++;
+    if (off + 1 >= end || text.charCodeAt(off) !== 0x2f /* / */ || text.charCodeAt(off + 1) !== 0x2a /* * */) {
+      return off;
+    }
+    const close = text.indexOf('*/', off + 2);
+    if (close < 0 || close + 2 > end) return off;
+    off = close + 2;
+  }
+}
+
 /** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
 function skipTriviaBounded(text: string, from: number, lastCloser: number): number {
   if (lastCloser >= from + 2) return skipStepTrivia(text, from);

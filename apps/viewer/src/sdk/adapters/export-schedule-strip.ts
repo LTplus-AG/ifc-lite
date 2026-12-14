@@ -11,6 +11,7 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly } from '@ifc-lite/export';
 import {
+  firstNonTriviaOffset,
   formatRecordTypeLabel,
   isDigitCode,
   isStepSpaceCode,
@@ -101,9 +102,10 @@ function throwMalformedRecord(text: string, stmt: StepEntityStatement): never {
 }
 
 function throwMalformedUnmatched(text: string, start: number, end: number): never {
-  let off = start;
-  while (off < end && isStepSpaceCode(text.charCodeAt(off))) off++;
-  return refuseSchedule(`malformed STEP statement at offset ${off}`, UNESCAPED_APOSTROPHE);
+  return refuseSchedule(
+    `malformed STEP statement at character offset ${firstNonTriviaOffset(text, start, end)}`,
+    UNESCAPED_APOSTROPHE,
+  );
 }
 
 function throwEarlyStop(text: string, stop: StepScanStop): never {
@@ -112,7 +114,7 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
     : 'has an unclosed comment';
   const subject = stop.idKey !== undefined
     ? recordSubject(text, stop.idKey, stop.typeUpper ?? '', stop.attrStart ?? -1)
-    : `malformed STEP text at offset ${stop.offset}`;
+    : `malformed STEP text at character offset ${firstNonTriviaOffset(text, stop.offset, text.length)}`;
   return refuseSchedule(subject, detail);
 }
 

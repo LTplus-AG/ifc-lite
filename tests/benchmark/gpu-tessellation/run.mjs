@@ -40,10 +40,9 @@ async function discover(path) {
   const entries = await readdir(path, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
-    if (entry.isDirectory() || entry.isSymbolicLink() || (entry.isFile() && /\.ifc$/i.test(entry.name))) {
-      // Fixture group links in tests/models keep the checked-in catalog intact.
-      // Recurse into real directories or a group-level link only.
-      if (entry.isSymbolicLink() && path !== resolve(root, 'tests/models')) continue;
+    const isFixture = /\.ifc$/i.test(entry.name);
+    const isGroupLink = entry.isSymbolicLink() && path === resolve(root, 'tests/models');
+    if (entry.isDirectory() || isGroupLink || (isFixture && (entry.isFile() || entry.isSymbolicLink()))) {
       files.push(...await discover(resolve(path, entry.name)));
     }
   }
@@ -132,6 +131,14 @@ try {
   for (const [name, s] of Object.entries(report.classes)) {
     const reasons = Object.entries(s.cpuFallback).map(([reason, count]) => `${reason} ${count}`).join(', ');
     console.error(`| ${name} | ${s.seen} | ${s.accepted} | ${percent(s.coveragePercent)} | ${s.passed}/${s.accepted} (${percent(s.equivalencePercent)}) | ${reasons || '—'} | ${s.rolloutEligible ? 'yes' : 'no'} |`);
+  }
+  if (values.measure) {
+    const median = samples => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)];
+    console.error('\n| IFC class | Products | CPU ms | GPU ms with readback |');
+    console.error('| --- | ---: | ---: | ---: |');
+    for (const [name, timing] of Object.entries(report.timings)) {
+      console.error(`| ${name} | ${timing.elements} | ${median(timing.cpuMs).toFixed(2)} | ${median(timing.gpuMs).toFixed(2)} |`);
+    }
   }
   for (const failure of report.gateFailures) console.error(`Gate: ${failure}`);
   const json = JSON.stringify(report, (_key, value) => (

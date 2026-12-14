@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const ifcrenderDe = {
+  "ifcrender.local": "Lokal",
+  "ifcrender.aiGenerate": "KI-Bild erstellen",
+  "ifcrender.results": "Ergebnisse",
+  "ifcrender.capture": "Ansicht aufnehmen",
+  "ifcrender.consent": "Ich stimme der Übermittlung dieser Eingaben an Google und den Kosten für die ausgewählten Anfragen zu.",
   "ifcrender.importResult": "Generiertes Bild importieren",
   "ifcrender.imported": "Importiertes Bild",
   "ifcrender.retakeRequired": "Diese Aufnahme kann nicht mehr verwendet werden. Zum Modell zurückkehren und eine neue Aufnahme erstellen.",
@@ -21,7 +26,7 @@ export const ifcrenderDe = {
   "ifcrender.frameSelection": "Auswahl einpassen",
   "ifcrender.includeSelectionAsAFinish": "Auswahl als Materialhilfe beifügen. KI kann andere Bereiche verändern.",
   "ifcrender.selectionGuide": "Auswahlhilfe",
-  "ifcrender.checkTheCropGroundContact": "Bildausschnitt, Bodenkontakt und sichtbare Farben prüfen. Für eine andere Perspektive den Dialog schließen, die Kamera anpassen und die Ansicht neu aufnehmen.",
+  "ifcrender.checkTheCropGroundContact": "Kamera im Ansichtsfenster anpassen und die Aufnahme wiederholen. Bildausschnitt und sichtbare Materialien prüfen.",
   "ifcrender.describeYourRefinement": "Änderung beschreiben",
   "ifcrender.sceneBrief": "Szenenbeschreibung",
   "ifcrender.aQuietHarbourWarmTimber": "Ruhiger Hafen, warmes Holz, ferne Skyline…",
@@ -71,7 +76,7 @@ export const ifcrenderDe = {
   "ifcrender.couldNotReadSavedImages": "Lokale Bilder konnten nicht geladen werden.",
   "ifcrender.couldNotUpdateBrowserStorage": "Der Browserspeicher konnte nicht aktualisiert werden. Bilder zur Sicherung herunterladen.",
   "ifcrender.noFavoritesYet": "Keine Favoriten.",
-  "ifcrender.yourAiConceptsWillAppear": "Hier erscheinen die KI-Entwürfe.",
+  "ifcrender.yourAiConceptsWillAppear": "Unter „KI-Bild erstellen“ eine Ansicht aufnehmen oder ein Ergebnis importieren, um es hier zu vergleichen.",
   "ifcrender.aiConcept": "KI-Entwurf",
   "ifcrender.refinement": " · Verfeinerung",
   "ifcrender.parentVersion": "Vorherige Version",

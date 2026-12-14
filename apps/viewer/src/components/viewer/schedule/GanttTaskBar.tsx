@@ -80,8 +80,8 @@ export const GanttTaskBar = memo(function GanttTaskBar({
       >
         <polygon
           points={`${cx},${cy - s} ${cx + s},${cy} ${cx},${cy + s} ${cx - s},${cy}`}
-          fill={isDone ? '#f59e0b' : isActive ? '#fbbf24' : '#94a3b8'}
-          stroke={isSelected ? '#111827' : '#713f12'}
+          fill={isDone ? 'var(--color-status-warn)' : isActive ? 'color-mix(in srgb, var(--color-status-warn) 82%, var(--color-background))' : 'var(--color-muted-foreground)'}
+          stroke={isSelected ? 'var(--color-foreground)' : 'color-mix(in srgb, var(--color-status-warn) 65%, var(--color-foreground))'}
           strokeWidth={isSelected ? 1.5 : 1}
         />
         <title>
@@ -121,18 +121,18 @@ export const GanttTaskBar = memo(function GanttTaskBar({
         fill={
           isCritical
             ? isDone
-              ? '#dc2626'
+              ? 'var(--color-status-danger)'
               : isActive
-                ? '#ef4444'
-                : '#7f1d1d'
+                ? 'color-mix(in srgb, var(--color-status-danger) 85%, var(--color-background))'
+                : 'color-mix(in srgb, var(--color-status-danger) 65%, var(--color-foreground))'
             : isDone
-              ? '#6366f1'
+              ? 'var(--color-overlay-accent)'
               : isActive
-                ? '#818cf8'
-                : '#c7d2fe'
+                ? 'color-mix(in srgb, var(--color-overlay-accent) 82%, var(--color-background))'
+                : 'color-mix(in srgb, var(--color-overlay-accent) 45%, var(--color-background))'
         }
         fillOpacity={isPending ? 0.55 : 0.95}
-        stroke={isDragging ? '#0ea5e9' : isSelected ? '#111827' : 'transparent'}
+        stroke={isDragging ? 'var(--color-status-info)' : isSelected ? 'var(--color-foreground)' : 'transparent'}
         strokeWidth={isDragging ? 2 : isSelected ? 1.5 : 0}
       />
       {task.taskTime?.completion !== undefined && (
@@ -143,7 +143,7 @@ export const GanttTaskBar = memo(function GanttTaskBar({
           height={barH}
           rx={3}
           ry={3}
-          fill="#111827"
+          fill="var(--color-scrim)"
           fillOpacity={0.28}
           pointerEvents="none"
         />

@@ -1,0 +1,11 @@
+--- a/packages/drawing-2d/src/hatch-patterns.ts
++++ b/packages/drawing-2d/src/hatch-patterns.ts
+@@ -47,7 +47,7 @@ export const HATCH_PATTERNS: Record<string, HatchPattern> = {
+   // WALLS
+   // ─────────────────────────────────────────────────────────────────────────
+   IfcWall: {
+-    type: 'none',
++    type: 'diagonal',
+     spacing: 3.0,
+     angle: 45,
+     lineWeight: 0.18,

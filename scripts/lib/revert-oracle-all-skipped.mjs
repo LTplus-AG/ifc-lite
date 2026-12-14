@@ -36,7 +36,9 @@
  * missing fixtures depends on partial skips being unremarkable.
  */
 
-import { PASS, ASSERTION_FAILURE } from './revert-oracle.mjs';
+// revert-oracle-runner-output.mjs imports this module back. Read these two
+// only inside functions; a top-level use throws when that module loads first.
+import { PASS, ASSERTION_FAILURE } from './revert-oracle-runner-output.mjs';
 
 export const ALL_SKIPPED = 'all-skipped';
 

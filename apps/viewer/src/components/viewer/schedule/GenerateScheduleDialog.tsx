@@ -172,8 +172,8 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
         </DialogHeader>
 
         {!canGenerate ? (
-          <div className="flex items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-            <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-3 rounded-md border border-warn-border bg-warn-surface p-3 text-sm">
+            <AlertTriangle className="h-5 w-5 text-warn shrink-0 mt-0.5" />
             <div>
               <p className="font-medium text-foreground">{t('schedule.generateDialog.nothingToGroupByTitle')}</p>
               <p className="text-muted-foreground">
@@ -356,14 +356,15 @@ interface StrategyChoiceProps {
 
 function StrategyChoice({ icon, label, description, active, disabled, onSelect }: StrategyChoiceProps) {
   const { t } = useTranslation();
-  const base = 'flex items-start gap-2 rounded-md border p-2.5 text-left transition-colors';
+  const base = 'h-auto w-full items-start justify-start gap-2 rounded-md border p-2.5 text-left font-normal whitespace-normal transition-colors';
   const state = active
-    ? 'border-primary bg-primary/5 text-foreground'
+    ? 'border-primary bg-primary/5 text-foreground hover:bg-primary/5'
     : disabled
-    ? 'border-dashed border-input/60 bg-muted/20 text-muted-foreground cursor-not-allowed opacity-60'
-    : 'border-input hover:bg-muted/40 text-foreground';
+    ? 'border-dashed border-input/60 bg-muted/20 text-muted-foreground hover:bg-muted/20 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-60'
+    : 'border-input text-foreground hover:bg-muted/40';
   return (
-    <button
+    <Button
+      variant="ghost"
       type="button"
       onClick={disabled ? undefined : onSelect}
       className={`${base} ${state}`}
@@ -371,11 +372,11 @@ function StrategyChoice({ icon, label, description, active, disabled, onSelect }
       disabled={disabled}
       title={disabled ? t('schedule.generateDialog.notAvailableForModel') : undefined}
     >
-      <span className={'mt-0.5 ' + (active ? 'text-primary' : 'text-muted-foreground')}>{icon}</span>
+      <span className={'mt-0.5 shrink-0 ' + (active ? 'text-primary' : 'text-muted-foreground')}>{icon}</span>
       <span className="grid gap-0.5">
         <span className="text-sm font-medium">{label}</span>
         <span className="text-xs text-muted-foreground">{description}</span>
       </span>
-    </button>
+    </Button>
   );
 }

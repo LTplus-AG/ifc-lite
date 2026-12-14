@@ -78,3 +78,16 @@ describe('style-assignment flatten through the editor (D57, #7801)', () => {
     expect(lines).toContain("#9=IFCSTYLEDREPRESENTATION(#10,'Style','Material',(#8,#6));");
   });
 });
+
+it('flattens a commented assignment despite quoted and trailing comment openers (#13370)', async () => {
+  const source = SOURCE.replace('IFC2X3', 'IFC4').replace(/DATA;[\s\S]*?ENDSEC;/, `DATA;
+#11=IFCSURFACESTYLE('s',.BOTH.,());
+#12/**/=IFCPRESENTATIONSTYLEASSIGNMENT((#11));
+#13=IFCSTYLEDITEM($,(#12),'/* ;') /* x /* y */;
+ENDSEC;`);
+  const bytes = new TextEncoder().encode(source);
+  const store = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const out = new TextDecoder().decode(new StepExporter(store).export({ schema: 'IFC4X3' }).content);
+  expect(out).toContain("#13=IFCSTYLEDITEM($,(#11),'/* ;')");
+  expect(out).not.toContain('#12');
+});

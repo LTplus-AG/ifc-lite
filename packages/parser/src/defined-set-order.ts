@@ -263,7 +263,7 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
 const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();
 
 /** Order multi-set direct lookups to match `rebuildOnDemandMaps` (`byType` order) before and after lazy materialization. */
-export function orderByType(store: IfcDataStore, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY', ids: number[]): number[] {
+function orderByType(store: IfcDataStore, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY', ids: number[]): number[] {
   if (ids.length <= 1) return ids;
   // @raw-entity-enumeration-ok mirrors rebuildOnDemandMaps byType ordering when an entity has multiple property/quantity sets
   const list = store.entityIndex?.byType?.get(targetType);

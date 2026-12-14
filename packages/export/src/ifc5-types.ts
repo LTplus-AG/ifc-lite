@@ -1,0 +1,93 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Shared option, result, and document types for IFC5 (IFCX) export.
+ */
+
+import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
+import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import type { PropertyCollision } from './ifc5-pset-properties.js';
+
+/** Options for IFC5 export */
+export interface Ifc5ExportOptions {
+  /** Original image bytes keyed by exact MeshTextureRef.url; retained in IFCX without recompression. */
+  textureSources?: ReadonlyMap<string, IfcxEncodedImage>;
+  /** Author name */
+  author?: string;
+  /** Data version identifier */
+  dataVersion?: string;
+  /** Include geometry as USD meshes (default: true) */
+  includeGeometry?: boolean;
+  /** Include properties (default: true) */
+  includeProperties?: boolean;
+  /** Apply mutations (default: true if mutation view provided) */
+  applyMutations?: boolean;
+  /** Pretty print JSON (default: true) */
+  prettyPrint?: boolean;
+  /** Only export visible entities */
+  visibleOnly?: boolean;
+  /** Hidden entity IDs (local expressIds) */
+  hiddenEntityIds?: Set<number>;
+  /** Isolated entity IDs (local expressIds, null = no isolation) */
+  isolatedEntityIds?: Set<number> | null;
+  /** Only export properties with known IFC5 schemas (default: true).
+   *  When false, all IFC4 properties are exported even if they lack
+   *  an official IFC5 schema definition (viewer may show warnings). */
+  onlyKnownProperties?: boolean;
+  /** Only export entities reachable from the spatial tree (default: true).
+   *  When true, relationship entities (IfcRel*), type objects, materials,
+   *  and other non-spatial entities are excluded from the output. */
+  onlyTreeEntities?: boolean;
+  /**
+   * A namespace prefix to remove from GlobalId-derived node paths (#4444). A
+   * store reconstructed from a shared room keys its entities by room path,
+   * `/<slotId>/<GlobalId>`; the slot is the room's namespace, not the
+   * model's, so the exported file carries `/<GlobalId>` — the same paths a
+   * single-model room exports. GlobalIds outside the prefix are untouched.
+   */
+  stripPathPrefix?: string;
+  /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
+  preserveStep?: boolean;
+}
+
+/** Result of IFC5 export */
+export interface Ifc5ExportResult {
+  /** IFCX JSON content */
+  content: string;
+  /** Statistics */
+  stats: {
+    nodeCount: number;
+    propertyCount: number;
+    meshCount: number;
+    fileSize: number;
+    /** Psets the exporter could not represent (see {@link recordIfEmptyPset}, #5201); check this is 0 before treating the export as complete. `unrepresentedPropertySets` names each one. */
+    skippedCount: number;
+    unrepresentedPropertySets: UnrepresentedPropertySet[];
+    /** Official-schema flat keys two psets on one entity disagreed on (#5376). With `onlyKnownProperties: false` every value also went out pset-qualified (`valueLost: false`). */
+    propertyCollisions: PropertyCollision[];
+  };
+}
+
+/** IFCX file structure */
+export interface IfcxFileOutput {
+  header: {
+    id: string;
+    ifcxVersion: string;
+    dataVersion: string;
+    author: string;
+    timestamp: string;
+  };
+  imports: { uri: string }[];
+  schemas: Record<string, unknown>;
+  data: IfcxNodeOutput[];
+}
+
+/** IFCX node in output */
+export interface IfcxNodeOutput {
+  path: string;
+  children?: Record<string, string | null>;
+  inherits?: Record<string, string | null>;
+  attributes?: Record<string, unknown>;
+}

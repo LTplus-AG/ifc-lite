@@ -139,6 +139,16 @@ describe('ramps', () => {
     assert.equal(resolvePerfFlag(flag, () => false), false);
   });
 
+  it('keeps local STEP streaming opt-in and lets the URL override the rollout (#13165)', () => {
+    const flag = getPerfFlagDefinition('unbounded');
+    assert.equal(flag.default, false);
+    assert.equal(resolvePerfFlag(flag, key => key === 'perf-unbounded'), true);
+    setSearch('?perf.unbounded=0');
+    assert.equal(resolvePerfFlag(flag, () => true), '0');
+    setSearch('?perf.unbounded=1');
+    assert.equal(resolvePerfFlag(flag, () => false), '1');
+  });
+
   it('continues to resolve the out-of-core ramp from PostHog', () => {
     const flag = getPerfFlagDefinition('outOfCore');
     assert.equal(flag.kind, 'ramp');

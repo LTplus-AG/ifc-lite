@@ -8,9 +8,13 @@
  * run's report and port values.
  */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FlowDocument, Lacing, NodeDef, NodeRegistry, ParamDef, RunResult, TrackingMode } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { removeNode, setLacing, setParam, setTracking, toggleInput, toggleOutput, updateNode } from '@/lib/flow/editor-ops';
 import { KIND_COLOR, describeData } from '@/lib/flow/view-model';
 import { FlowFileSlotsEditor } from './FlowFileSlotsEditor';
@@ -18,7 +22,7 @@ import { FlowAutomationEditor } from './FlowAutomationEditor';
 import { FlowCodeParam } from './FlowCodeParam';
 import { FlowValuePreview } from './FlowValuePreview';
 
-const input = 'w-full min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs';
+const input = 'h-auto w-full min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs shadow-none';
 const LACINGS: readonly Lacing[] = ['shortest', 'longest', 'cross'];
 const TRACKINGS: readonly TrackingMode[] = ['update', 'replace', 'disabled'];
 
@@ -38,9 +42,9 @@ function ParamField({ def, value, onChange, invalidLabel, node }: { def: ParamDe
         />
       );
     case 'boolean':
-      return <input type="checkbox" aria-label={def.name} checked={current === true} onChange={(e) => onChange(e.target.checked)} className="accent-[#7aa2f7]" />;
+      return <Checkbox aria-label={def.name} checked={current === true} onCheckedChange={(checked) => onChange(checked)} className="accent-overlay-accent" />;
     case 'number':
-      return <input type="number" aria-label={def.name} className={input} value={typeof current === 'number' ? current : ''} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />;
+      return <Input type="number" aria-label={def.name} className={input} value={typeof current === 'number' ? current : ''} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />;
     case 'enum':
       return (
         <select aria-label={def.name} className={input} value={String(current ?? '')} onChange={(e) => onChange(e.target.value)}>
@@ -53,9 +57,9 @@ function ParamField({ def, value, onChange, invalidLabel, node }: { def: ParamDe
       try { JSON.parse(text); } catch { invalid = true; }
       return (
         <div>
-          <textarea
+          <Textarea
             aria-label={def.name}
-            className={`${input} font-mono ${invalid ? 'border-danger-border' : ''}`}
+            className={`${input} min-h-0 font-mono ${invalid ? 'border-danger-border' : ''}`}
             rows={2}
             value={text}
             onChange={(e) => {
@@ -76,7 +80,7 @@ function ParamField({ def, value, onChange, invalidLabel, node }: { def: ParamDe
       );
     }
     default:
-      return <input aria-label={def.name} className={input} value={typeof current === 'string' ? current : ''} onChange={(e) => onChange(e.target.value)} />;
+      return <Input aria-label={def.name} className={input} value={typeof current === 'string' ? current : ''} onChange={(e) => onChange(e.target.value)} />;
   }
 }
 
@@ -91,6 +95,7 @@ export interface FlowInspectorProps {
 
 export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onSelect }: FlowInspectorProps) {
   const { t } = useTranslation();
+  const idPrefix = useId();
   const node = doc.nodes.find((n) => n.id === nodeId);
   if (!node) return <div className="w-64 shrink-0 border-l border-border p-2 text-xs text-muted-foreground">{t('flowPanel.inspector.empty')}</div>;
   const def = registry.get(node.type);
@@ -111,7 +116,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
 
       <label className="block">
         <span className="text-muted-foreground">{t('flowPanel.inspector.label')}</span>
-        <input className={input} value={node.label ?? ''} onChange={(e) => onDocChange(updateNode(doc, node.id, { label: e.target.value || undefined }))} />
+        <Input className={input} value={node.label ?? ''} onChange={(e) => onDocChange(updateNode(doc, node.id, { label: e.target.value || undefined }))} />
       </label>
 
       <FlowAutomationEditor doc={doc} nodeId={node.id} onChange={onDocChange} />
@@ -121,12 +126,13 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
           <div className="text-muted-foreground">{t('flowPanel.inspector.params')}</div>
           {def.params.map((p) => {
             const isInput = doc.inputs.some((i) => i.nodeId === node.id && i.param === p.name);
+            const inputCheckboxId = `${idPrefix}-in-${p.name}`;
             return (
               <div key={p.name} className="mt-1">
                 <div className="flex items-center justify-between">
                   <span title={p.doc}>{p.name}</span>
-                  <label className="inline-flex items-center gap-1 text-2xs text-muted-foreground" title={t('flowPanel.inspector.isInput')}>
-                    <input type="checkbox" aria-label={`${t('flowPanel.inspector.isInput')}: ${p.name}`} checked={isInput} onChange={() => {
+                  <label htmlFor={inputCheckboxId} className="inline-flex items-center gap-1 text-2xs text-muted-foreground" title={t('flowPanel.inspector.isInput')}>
+                    <Checkbox id={inputCheckboxId} aria-label={`${t('flowPanel.inspector.isInput')}: ${p.name}`} checked={isInput} onCheckedChange={() => {
                       const next = toggleInput(doc, node.id, p.name, `${node.label ?? def.title}: ${p.name}`);
                       if (p.name === 'files' && !isInput && ['session.loadModels', 'validation.runChecks', 'comparison.runChecks', 'report.importComparisons'].includes(node.type)) {
                         onDocChange({ ...next, inputs: next.inputs.map((value) => value.nodeId === node.id && value.param === p.name
@@ -134,7 +140,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
                             label: node.type === 'session.loadModels' ? 'IFC models' : 'Check resources',
                             accept: node.type === 'session.loadModels' ? '.ifc' : '.json,.ids', multiple: true, required: true }] } : value) });
                       } else onDocChange(next);
-                    }} className="accent-[#e0af68]" />▸
+                    }} className="accent-status-warn" />▸
                   </label>
                 </div>
                 <ParamField def={p} value={node.params?.[p.name]} onChange={(v) => onDocChange(setParam(doc, node.id, p.name, v))} invalidLabel={t('flowPanel.inspector.jsonInvalid')} node={def} />
@@ -165,7 +171,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
           </label>
           <label className="mt-1 block" title={t('flowPanel.inspector.trackingKeyHint')}>
             <span className="text-muted-foreground">{t('flowPanel.inspector.trackingKey')}</span>
-            <input className={`${input} font-mono`} placeholder={`${doc.name}/${node.label ?? node.id}`} value={node.trackingKey ?? ''} onChange={(e) => onDocChange(setTracking(doc, node.id, node.tracking ?? 'update', e.target.value))} />
+            <Input className={`${input} font-mono`} placeholder={`${doc.name}/${node.label ?? node.id}`} value={node.trackingKey ?? ''} onChange={(e) => onDocChange(setTracking(doc, node.id, node.tracking ?? 'update', e.target.value))} />
           </label>
         </div>
       )}
@@ -176,6 +182,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
           {def.outputs.map((p) => {
             const isOutput = doc.outputs.some((o) => o.nodeId === node.id && o.port === p.name);
             const data = outputs?.get(p.name);
+            const outputCheckboxId = `${idPrefix}-out-${p.name}`;
             return (
               <div key={p.name} className="mt-1 rounded border border-border/60 p-1">
                 <div className="flex items-center gap-1">
@@ -183,8 +190,8 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
                   <span>{p.name}</span>
                   <span className="text-2xs text-muted-foreground">{p.type.kind}/{p.type.access}</span>
                   <span className="ml-auto text-2xs text-muted-foreground">{describeData(data)}</span>
-                  <label className="inline-flex items-center gap-1 text-2xs text-muted-foreground" title={t('flowPanel.inspector.isOutput')}>
-                    <input type="checkbox" aria-label={`${t('flowPanel.inspector.isOutput')}: ${p.name}`} checked={isOutput} onChange={() => onDocChange(toggleOutput(doc, node.id, p.name, `${node.label ?? def.title}: ${p.name}`))} className="accent-[#9ece6a]" />▪
+                  <label htmlFor={outputCheckboxId} className="inline-flex items-center gap-1 text-2xs text-muted-foreground" title={t('flowPanel.inspector.isOutput')}>
+                    <Checkbox id={outputCheckboxId} aria-label={`${t('flowPanel.inspector.isOutput')}: ${p.name}`} checked={isOutput} onCheckedChange={() => onDocChange(toggleOutput(doc, node.id, p.name, `${node.label ?? def.title}: ${p.name}`))} className="accent-status-ok" />▪
                   </label>
                 </div>
                 {data && <div className="mt-1 max-h-40 overflow-auto"><FlowValuePreview data={data} /></div>}
@@ -202,9 +209,9 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
         </div>
       )}
 
-      <button type="button" className="mt-auto rounded border border-border px-2 py-0.5 text-left hover:bg-muted" onClick={() => { onDocChange(removeNode(doc, node.id)); onSelect(null); }}>
+      <Button variant="ghost" type="button" className="mt-auto h-auto w-full justify-start rounded border border-border px-2 py-0.5 text-left text-xs font-normal whitespace-normal hover:bg-muted" onClick={() => { onDocChange(removeNode(doc, node.id)); onSelect(null); }}>
         {t('flowPanel.inspector.remove')}
-      </button>
+      </Button>
     </div>
   );
 }

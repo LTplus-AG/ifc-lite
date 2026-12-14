@@ -30,6 +30,7 @@ import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
+import { normalizeOrigin } from '../bridge/guards.js';
 import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
 import { eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
@@ -91,7 +92,7 @@ export class HttpTransport {
   constructor(opts: HttpTransportOptions) {
     assertSessionLimits(opts);
     this.opts = opts;
-    this.allowedOrigins = new Set(opts.allowedOrigins ?? []);
+    this.allowedOrigins = new Set((opts.allowedOrigins ?? []).map(normalizeAllowedOrigin));
     // A wildcard bind has no single hostname to allowlist — real clients send
     // the machine IP / DNS name, never `0.0.0.0`/`::`.
     const isWildcardBind = opts.host === '0.0.0.0' || opts.host === '::' || opts.host === '';
@@ -140,6 +141,8 @@ export class HttpTransport {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // The Host check runs first, so a request with a bad Host gets 421 even
+    // when its Origin is also refused. Both answer before any session work.
     // DNS-rebinding defense: a malicious page can point a hostname it controls
     // at our loopback IP, but the browser still sends that hostname in Host.
     // Reject any Host that isn't the expected bind host / loopback alias.
@@ -370,4 +373,18 @@ export class BearerTokenAuth implements HttpAuthenticator {
 export class AllowAllAuth implements HttpAuthenticator {
   constructor(private scope: AuthScope) {}
   authenticate(): AuthScope { return this.scope; }
+}
+
+/**
+ * Browsers send an Origin in serialized form (`scheme://host[:port]`,
+ * lowercase host, default port dropped), so allowlist entries are compared in
+ * that form. Anything that is not a bare http(s) origin is a configuration error.
+ */
+function normalizeAllowedOrigin(entry: string): string {
+  const origin = normalizeOrigin(entry);
+  const url = origin === null ? null : new URL(entry);
+  if (origin === null || !url || url.username || url.password || url.pathname !== '/' || /[?#]/.test(entry)) {
+    throw new Error(`Invalid allowed origin "${entry}": expected http(s)://host[:port] with no path, query or credentials`);
+  }
+  return origin;
 }

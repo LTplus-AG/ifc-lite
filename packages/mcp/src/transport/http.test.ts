@@ -95,12 +95,15 @@ describe('HttpTransport origin boundary', () => {
     transport = undefined;
   });
 
-  async function start(counts: { authentications: number; builds: number }): Promise<number> {
+  async function start(
+    counts: { authentications: number; builds: number },
+    allowedOrigins = ['https://trusted.example'],
+  ): Promise<number> {
     const started = new HttpTransport({
       port: 0,
       host: '127.0.0.1',
       maxSessions: 1,
-      allowedOrigins: ['https://trusted.example'],
+      allowedOrigins,
       authenticator: {
         authenticate: () => {
           counts.authentications++;
@@ -143,6 +146,66 @@ describe('HttpTransport origin boundary', () => {
     expect(native.status).toBe(200);
     expect(native.headers.get('mcp-session-id')).toBeTruthy();
     expect(counts).toEqual({ authentications: 1, builds: 1 });
+  });
+
+  it('refuses a disallowed Origin on every method before any work', async () => {
+    const counts = { authentications: 0, builds: 0 };
+    const port = await start(counts);
+    for (const method of ['GET', 'DELETE', 'OPTIONS']) {
+      const denied = await fetch(`http://127.0.0.1:${port}/`, {
+        method,
+        headers: { Origin: 'https://attacker.example', 'Access-Control-Request-Method': 'POST' },
+      });
+      expect(denied.status, method).toBe(403);
+      expect(denied.headers.get('access-control-allow-origin'), method).toBeNull();
+    }
+    expect(counts).toEqual({ authentications: 0, builds: 0 });
+  });
+
+  it('answers a refused Host with 421 before checking Origin', async () => {
+    const counts = { authentications: 0, builds: 0 };
+    const port = await start(counts);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/',
+          headers: { Host: 'rebind.attacker.example', Origin: 'https://attacker.example' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on('error', reject);
+      req.end(INITIALIZE);
+    });
+    expect(status).toBe(421);
+    expect(counts).toEqual({ authentications: 0, builds: 0 });
+  });
+
+  it('matches allowlist entries in the serialized form browsers send', async () => {
+    const counts = { authentications: 0, builds: 0 };
+    const port = await start(counts, ['HTTPS://Trusted.Example:443/']);
+    const preflight = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://trusted.example', 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+  });
+
+  it('refuses allowlist entries that are not bare origins', () => {
+    for (const entry of ['not a url', 'null', 'https://x.example/app', 'https://x.example/?', 'https://u:p@x.example', 'file:///tmp']) {
+      expect(() => new HttpTransport({
+        port: 0,
+        host: '127.0.0.1',
+        allowedOrigins: [entry],
+        authenticator: { authenticate: () => ALICE },
+        sessionFactory: { build: (scope, sessionId) => createMCPServer({ version: VERSION, scope, sessionId }) },
+      }), entry).toThrow(/Invalid allowed origin/);
+    }
   });
 
   it('allows configured browser origins and their preflight requests', async () => {

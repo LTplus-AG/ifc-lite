@@ -120,9 +120,9 @@ fn fragments_crossing_multiple_planes_are_emitted_only_once_13373() {
 }
 
 #[test]
-fn a_corner_in_the_epsilon_band_does_not_duplicate_the_face_13373() {
-    // The top corner is only half a micrometre outside x = 0. Clipping
-    // against both plane directions independently would count it twice.
+fn an_outside_corner_in_the_epsilon_band_stays_on_its_edge_13373() {
+    // The top corner is classified inside despite sitting just outside.
+    // Interpolation must stop at the corner instead of extending the edge.
     let face = triangle([
         Point3::new(-2., 0., 0.),
         Point3::new(2., 0., 0.),
@@ -131,4 +131,29 @@ fn a_corner_in_the_epsilon_band_does_not_duplicate_the_face_13373() {
     let result = cut(&face, Point3::new(0., -5., -1.), Point3::new(5., 5., 1.));
     assert!((surface_area(&result).unwrap() - 4.).abs() < 1e-6);
     assert!(result.positions.chunks_exact(3).all(|p| p[0] <= 0.));
+    assert!(result.positions.chunks_exact(3).any(|p| p == [-5e-7, 4., 0.]));
+}
+
+#[test]
+fn a_corner_in_the_epsilon_band_does_not_duplicate_the_face_13373() {
+    use crate::csg::ClipResult;
+
+    // Only the tip enters the opening. A second clip with the plane
+    // reversed would return the entire face, including that tip.
+    let a = Point3::new(-2., 0., 0.);
+    let tip = Point3::new(f64::from(5e-7_f32), 0., 0.);
+    let b = Point3::new(-2., 4., 0.);
+    let tri = Triangle::new(a, tip, b);
+    let clipper = ClippingProcessor::new();
+    let classify = |normal| clipper.clip_triangle(&tri, &Plane::new(Point3::origin(), normal));
+    assert!(matches!(classify(Vector3::x()), ClipResult::Split(_)));
+    assert!(matches!(classify(-Vector3::x()), ClipResult::AllFront(_)));
+
+    let result = cut(
+        &triangle([a, tip, b]),
+        Point3::new(0., -5., -1.),
+        Point3::new(5., 5., 1.),
+    );
+    assert!(result.positions.chunks_exact(3).all(|p| p[0] <= 0.));
+    assert!((surface_area(&result).unwrap() - 4.).abs() < 1e-6);
 }

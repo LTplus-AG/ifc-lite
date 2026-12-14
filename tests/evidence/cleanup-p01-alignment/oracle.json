@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reading Axis as RefDirection makes a vertical local Z axis replace the horizontal tangent on a valid 3D curve segment (#13373).",
+  "key": "rust/geometry/src/curve_segment/placement.rs",
+  "mutation": "tests/evidence/cleanup-p01-alignment/ref-direction.oracle.patch",
+  "test": "rust/geometry/src/alignment_sampling_tests.rs"
+}

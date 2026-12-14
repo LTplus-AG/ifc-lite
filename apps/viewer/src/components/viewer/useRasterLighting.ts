@@ -26,7 +26,12 @@ export function useLiveRendering(ref: RefObject<LiveRenderer | null>, ready: boo
     }
     let current = true;
     publishLiveStatus('preparing');
-    void renderer.setLiveRendering(true).then(ok => {
+    void renderer.setLiveRendering(true, () => {
+      if (!current) return;
+      current = false;
+      finish('cancelled');
+      publishLiveStatus('unsupported');
+    }).then(ok => {
       finish(ok ? 'started' : 'unsupported');
       if (current) publishLiveStatus(ok ? 'ready' : 'unsupported');
     }).catch(error => {

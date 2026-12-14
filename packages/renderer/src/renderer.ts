@@ -265,7 +265,9 @@ export class Renderer {
         syncCameraSceneBounds: () => { const next = this.modelBoundsTracker.resolveOverlayCameraBounds(this.camera.getSceneBounds()); if (next) this.camera.setSceneBounds(next, { preservePerspectivePick: true }); },
         requestRender: () => this.requestRender(),
     });
-    private readonly referenceImages = createReferenceImageManager(this);
+    private readonly referenceImages = createReferenceImageManager(this, () => {
+        if (this.parkedPipeline) void this.setLiveRendering(false);
+    });
     getReferenceImages(): import('./reference-image-types.js').ReferenceImages { return this.referenceImages; }
     // Ambient occlusion, separation lines and eye-dome lighting (post-pass-chain.ts),
     // created on the first rendered frame.
@@ -275,6 +277,14 @@ export class Renderer {
     private readonly rasterHdr: boolean;
     private parkedPipeline: RenderPipeline | null = null;
     private liveTicket = 0;
+    private liveExit?: () => void;
+
+    private notifyLiveExit(): void {
+        const callback = this.liveExit;
+        this.liveExit = undefined;
+        try { callback?.(); }
+        catch (error) { console.warn('[Renderer] Live exit handler failed', error); }
+    }
     /** GPU copies of the hovered entity for the hover outline (#5390); see hover-mesh-cache.ts. */
     private readonly hoverMeshes = new HoverMeshCache();
     private readonly hoverBatches = new HoverBatches();
@@ -1558,7 +1568,7 @@ export class Renderer {
      * Temporarily render IFC in HDR on an SDR viewport. Keep the scene, device,
      * camera and SDR-only overlays alive. Last request wins during shader warmup.
      */
-    async setLiveRendering(enabled: boolean): Promise<boolean> {
+    async setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
         const ticket = ++this.liveTicket;
         if (this.rasterHdr || !this.isReady() || !this.pipeline) return false;
         if (!enabled) {
@@ -1569,10 +1579,14 @@ export class Renderer {
                 live.destroy();
                 this.rasterResolve?.destroy();
                 this.rasterResolve = null;
+                this.notifyLiveExit();
             }
             return true;
         }
-        if (this.parkedPipeline) return true;
+        if (this.parkedPipeline) {
+            if (onExit) this.liveExit = onExit;
+            return true;
+        }
         const original = this.pipeline;
         const valid = () => ticket === this.liveTicket && this.isReady() && original === this.pipeline
             && !this.externalTileLayer && !this.gaussianLayer.getBounds() && !this.pointCloudRenderer?.hasAssets()
@@ -1590,6 +1604,7 @@ export class Renderer {
             this.rasterResolve = resolve;
             this.activateRasterPipeline(live);
             original.resize(1, 1);
+            this.liveExit = onExit;
             return true;
         } finally {
             if (this.pipeline !== live) live.destroy();
@@ -3313,6 +3328,7 @@ export class Renderer {
         releaseRendererGpuTiming(this);
         this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
         this.liveTicket++; this.parkedPipeline?.destroy(); this.parkedPipeline = null;
+        this.notifyLiveExit();
         this.pipeline?.destroy();
         this.pipeline = null; this.gpuTessellation.reset();
         cancelDeferredQuantizedProbe(this.recoveryHost());

@@ -45,7 +45,7 @@ it('reports a cancelled Trace request once, even if controls load later', async 
   assert.equal(events[0].arguments[1]?.outcome, 'cancelled');
 });
 
-function mountLive(setLiveRendering: (enabled: boolean) => Promise<boolean>, blocked = false) {
+function mountLive(setLiveRendering: (enabled: boolean, onExit?: () => void) => Promise<boolean>, blocked = false) {
   let timestamp = performance.now();
   const ref = { current: {
     setLiveRendering,
@@ -63,6 +63,29 @@ function mountLive(setLiveRendering: (enabled: boolean) => Promise<boolean>, blo
   const ui = render(<Live />);
   return { ui, release, frame: () => { timestamp = performance.now(); } };
 }
+
+it('drops Live lighting when an incompatible layer arrives during or after activation (#13687)', async () => {
+  for (const duringActivation of [false, true]) {
+    let exit: (() => void) | undefined;
+    const live = mountLive(async (enabled, onExit) => {
+      if (enabled) exit = onExit;
+      return true;
+    });
+    try {
+      if (!duringActivation) {
+        await act(async () => {});
+        assert.equal(live.ui.textContent, 'true');
+      }
+      assert.ok(exit);
+      act(exit);
+      await act(async () => {});
+      assert.equal(live.ui.textContent, 'false');
+    } finally {
+      cleanup();
+      live.release();
+    }
+  }
+});
 
 it('Live teardown wins over a late setup and unsupported devices stay distinct', async t => {
   const capture = t.mock.method(posthog, 'capture', () => undefined);

@@ -3332,6 +3332,25 @@ describe('sun shadow pass (#2670 review)', () => {
         );
     });
 
+    it('an incoming external layer restores SDR and notifies the Live owner once (#13687)', async () => {
+        const { renderer } = makeHarness();
+        const sdr = makeHarness().renderer['pipeline'];
+        assert.ok(sdr);
+        renderer['ready'] = true;
+        renderer['parkedPipeline'] = sdr;
+        let exits = 0;
+        assert.ok(await renderer.setLiveRendering(true, () => { exits++; }));
+        renderer.setExternalTileLayer({
+            encode: () => ({ drawCalls: 0, triangles: 0 }), pick: async () => null,
+            getResidentGpuBytes: () => 0, getTriangleCount: () => 0, destroy() {},
+        });
+        assert.equal(renderer['pipeline'], sdr);
+        assert.equal(exits, 1);
+        assert.equal(await renderer.setLiveRendering(true), false);
+        await renderer.setLiveRendering(false);
+        assert.equal(exits, 1);
+    });
+
     it('detaches the SDR shadow view before parking the pipeline for Live', () => {
         const h = makeHarness();
         seedBatches(h);

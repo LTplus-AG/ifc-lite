@@ -107,6 +107,9 @@ SDK callers with an initialized SDR renderer can await
 `renderer.setLiveRendering(true)` to switch the current IFC scene to HDR.
 It returns false when unavailable, superseded or incompatible with loaded
 layers (external tiles, point clouds, splats or reference images).
+Pass an optional callback as `renderer.setLiveRendering(true, onExit)` to
+clear Live controls when the renderer leaves HDR. Attaching external tiles
+or installing a reference image restores SDR automatically.
 Call `await renderer.setLiveRendering(false)` to restore the SDR pipeline.
 Both pipelines share the camera, scene and GPU device. The viewer keeps
 its existing tracing controls on mobile and when Live is unavailable.

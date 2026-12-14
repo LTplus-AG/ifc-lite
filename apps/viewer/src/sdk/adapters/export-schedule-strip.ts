@@ -190,7 +190,7 @@ export function stripScheduleEntities(stepContent: string): string {
     const stmt = next.value;
     if (stmt.kind === 'unmatched') {
       const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.start, stmt.end)
-        ?? (stmt.inData && stmt.hasQuote ? UNESCAPED_APOSTROPHE : undefined);
+        ?? (stmt.stoppedAtRecordHead || (stmt.inData && stmt.hasQuote) ? UNESCAPED_APOSTROPHE : undefined);
       if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
       continue;
     }

@@ -22,6 +22,7 @@ import {
   findDataSectionStart,
   isCleanHeaderStatement,
   isDataSectionMarker,
+  isDigitCode,
   isSectionKeyword,
   isTypeLeadCode,
   normalizeExpressIdKey,
@@ -58,6 +59,8 @@ export interface StepUnmatchedStatement {
   inData: boolean;
   /** True when an apostrophe appeared outside block comments in the statement. */
   hasQuote: boolean;
+  /** True when scanning stopped at an embedded `#digits =` record head before `;`. */
+  stoppedAtRecordHead: boolean;
 }
 
 export type StepStatement = StepEntityStatement | StepUnmatchedStatement;
@@ -146,6 +149,15 @@ function hasLiteralScannerHazard(text: string, start: number, end: number): bool
   return false;
 }
 
+/** True when `hashPos` starts `#digits` + STEP trivia + `=`. */
+function isBareRecordHeadAt(text: string, hashPos: number, lastCloser: number): boolean {
+  let d = hashPos + 1;
+  while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
+  if (d === hashPos + 1) return false;
+  const eq = skipTriviaBounded(text, d, lastCloser);
+  return eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */;
+}
+
 /**
  * Walk complete statements, including header text, so only a real declaration can supply an id.
  * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
@@ -178,6 +190,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
     let attrEnd = -1;
     let resyncEnd: number | undefined;
     let sawQuote = false;
+    let stoppedAtRecordHead = false;
     let depth = 0;
     while (i < text.length) {
       const c = text[i++];
@@ -216,7 +229,11 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
         }
         i = next;
       } else if (c === ';') break;
-      else if (c === '(') depth++;
+      else if (!match && c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, lastCloser)) {
+        stoppedAtRecordHead = true;
+        i -= 1;
+        break;
+      } else if (c === '(') depth++;
       else if (c === ')' && depth > 0 && --depth === 0 && hasArgs) {
         tail.lastIndex = i;
         if (tail.test(text)) {
@@ -243,7 +260,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       }
       const wasAfterEndSec = afterEndSec;
       afterEndSec = false;
-      if (resyncEnd !== undefined || sawQuote) {
+      if (resyncEnd !== undefined || sawQuote || stoppedAtRecordHead) {
         const isLateDataMarker = wasAfterEndSec && resyncEnd === undefined
           && isDataSectionMarker(text, start, stmtEnd) && !hasLiteralScannerHazard(text, start, stmtEnd);
         const inData = !isLateDataMarker && (dataStart >= 0
@@ -257,6 +274,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
           resynced: resyncEnd !== undefined,
           inData,
           hasQuote: sawQuote,
+          stoppedAtRecordHead,
         };
       }
       continue;

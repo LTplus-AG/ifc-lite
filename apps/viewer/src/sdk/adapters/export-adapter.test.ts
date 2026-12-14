@@ -4030,3 +4030,59 @@ test('B1 A2: resyncStatement tracks delimiter targets without backward comment s
     assert.match(err.message, malformedRecordRefusal('1', 'IFCWALL'));
   }
 });
+
+test('B2.1: quote-free unmatched spans holding a record head reserve ids/owners on unedited append and refuse edited strip (#13370 Neon r2 B2.1)', () => {
+  const cases = [
+    {
+      label: 'X\\n#1=IFCWALL($);',
+      body: 'X\n#1=IFCWALL($);',
+      expectedScheduleLine: /#2=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'X #900=IFCTASK(...);',
+      body: 'X #900=IFCTASK($,$,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);',
+      expectedScheduleLine: /#901=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'X #900=IFCLAGTIME(...);',
+      body: 'X #900=IFCLAGTIME($,$,.WORK.,IFCRATIOMEASURE(0.5));',
+      expectedScheduleLine: /#901=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+    {
+      label: 'X #5=IFCOWNERHISTORY(...);',
+      body: 'X #5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);',
+      expectedScheduleLine: /#6=IFCWORKSCHEDULE\('[^']+',#5,/,
+    },
+    {
+      label: 'commented head after quote-free prefix X',
+      body: 'X /* c */ #900 /* id */ = /* kw */ IFCTASK($,$,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);',
+      expectedScheduleLine: /#901=IFCWORKSCHEDULE\('[^']+',\$,/,
+    },
+  ];
+
+  for (const { label, body, expectedScheduleLine } of cases) {
+    const source = makeMinimalStep(body);
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, expectedScheduleLine, `${label}: unedited append reserves ids and ownerHistoryId`);
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+
+    const offset = source.indexOf(body);
+    assert.ok(offset >= 0);
+    const expectedRefusal = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expectedRefusal,
+        `${label}: edited path refuses rather than leaving schedule entities or colliding`,
+      );
+    }
+  }
+});

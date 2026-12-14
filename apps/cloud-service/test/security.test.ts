@@ -226,8 +226,13 @@ describe('hosted cloud security invariants (#6840)', () => {
       const { state } = await (await h.authorize(cookie)).response.json() as { state: string };
       const rotation = h.handle(`callback?code=fixture&state=${state}`, { headers: { cookie } }); await h.exchanges(3);
       h.release();
-      expect(redirect(await rotation)).toMatchObject({ connected: '1', session: true });
+      const rotated = redirect(await rotation);
+      expect(rotated).toMatchObject({ connected: '1', session: true });
       expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
+      // The replacement session is the signed-in one now; the session it replaced is gone.
+      const identity = async (sent: string) => (await (await h.handle('session', { headers: { cookie: sent } })).json() as { identity: unknown }).identity;
+      expect(await identity(rotated.cookie ?? '')).not.toBeNull();
+      expect(await identity(cookie)).toBeNull();
     } finally { h.release(); await h.app.close(); }
   });
   it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins (#13665)', async () => {

@@ -149,8 +149,13 @@ describe('Autodesk session gateway', () => {
       h.hold(); const anonymous = h.handler((await h.pendingSignIn()).callback()); await h.exchanges(2);
       const rotation = h.handler(await reauthorize(h.handler, signedIn.cookie ?? '')); await h.exchanges(3);
       h.release();
-      expect(redirect(await rotation)).toMatchObject({ connected: '1', session: true });
+      const rotated = redirect(await rotation);
+      expect(rotated).toMatchObject({ connected: '1', session: true });
       expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
+      // The replacement session is the signed-in one now; the session it replaced is gone.
+      const identity = async (cookie: string) => (await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie } }))).json() as { identity: unknown }).identity;
+      expect(await identity(rotated.cookie ?? '')).not.toBeNull();
+      expect(await identity(signedIn.cookie ?? '')).toBeNull();
     } finally { h.release(); }
   });
   it('frees the slot of a sign-in whose identity lookup fails (#13665)', async () => {

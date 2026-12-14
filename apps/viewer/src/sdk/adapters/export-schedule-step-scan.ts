@@ -95,10 +95,11 @@ function maxRawExpressId(text: string): number {
   return maxId;
 }
 
-/** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
+/** Reserve all declared ids, including complex instances. Only read owners from complete pre-resync records. */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
   let maxId = maxRawExpressId(text);
   let ownerHistoryId: number | undefined;
+  let sawResync = false;
   const trivia = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/'));
   const declarations = stepDeclarations(text, trivia);
   for (;;) {
@@ -109,11 +110,21 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       }
       break;
     }
-    if (next.value.kind !== 'entity') continue;
-    const { id, typeUpper } = next.value;
+    const stmt = next.value;
+    if (stmt.resynced) sawResync = true;
+    if (stmt.kind !== 'entity') continue;
+    const { id, typeUpper, attrEnd, stoppedAtRecordHead, resynced } = stmt;
     if (isValidExpressId(id)) {
       maxId = Math.max(maxId, id);
-      if (typeUpper === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
+      if (
+        typeUpper === 'IFCOWNERHISTORY'
+        && !sawResync
+        && attrEnd >= 0
+        && !stoppedAtRecordHead
+        && !resynced
+      ) {
+        ownerHistoryId ??= id;
+      }
     }
   }
   return { maxId, ownerHistoryId };

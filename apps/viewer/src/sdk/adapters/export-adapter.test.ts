@@ -1053,7 +1053,7 @@ test('scheduleSourceIds resyncs past an undoubled apostrophe on unedited exports
   for (const { label, body } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
     const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-    assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, label);
+    assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',\$,/, label);
     assert.throws(
       () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
       malformedRecordRefusal('5', 'IFCWALL'),
@@ -1079,7 +1079,7 @@ test('resync after an undoubled apostrophe accepts leading STEP comments on uned
   for (const { label, body } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
     const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-    assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, `${label} (edited=false)`);
+    assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',\$,/, `${label} (edited=false)`);
     assert.ok(out.includes('/* owner */ #900=IFCOWNERHISTORY('), `${label} preserves #900 (edited=false)`);
     for (const schedule of [makeGeneratedSchedule(), null] as const) {
       assert.throws(
@@ -4026,6 +4026,55 @@ test('r23 finding 2: scheduleSourceIds reserves raw #digits= ids inside literals
       () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
       malformedRecordRefusal('1', 'IFCLABEL'),
       `${label}: edited strip still refuses #1`,
+    );
+  }
+});
+
+test('r23 finding 3: scheduleSourceIds ignores incomplete or post-resync IFCOWNERHISTORY on unedited appends (#13370 code review r23 finding 3)', async () => {
+  const cases = [
+    {
+      label: 'missing semicolon on IFCOWNERHISTORY before next record',
+      body: '#1=IFCOWNERHISTORY(#2,#3,$,.ADDED.,$,$,$,0)\n#4=IFCWALL($);',
+      expectedIds: [4],
+      expectedScheduleLine: /#5=IFCWORKSCHEDULE\('[^']+',\$,/,
+      forbiddenOwnerId: 1,
+    },
+    {
+      label: 'comment between resynced record and IFCOWNERHISTORY',
+      body: "#1=X('it's');/* c */#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCWALL($);",
+      expectedIds: [6],
+      expectedScheduleLine: /#7=IFCWORKSCHEDULE\('[^']+',\$,/,
+      forbiddenOwnerId: 5,
+    },
+    {
+      label: 'intermediate record behind comment after resync before IFCOWNERHISTORY',
+      body: "#1=X('it's');/* c */#4=IFCWALL($);/* d */#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCWALL($);",
+      expectedIds: [6],
+      expectedScheduleLine: /#7=IFCWORKSCHEDULE\('[^']+',\$,/,
+      forbiddenOwnerId: 5,
+    },
+    {
+      label: 'incomplete IFCOWNERHISTORY skips to later complete IFCOWNERHISTORY',
+      body: '#1=IFCOWNERHISTORY(#2,#3,$,.ADDED.,$,$,$,0)\n#4=IFCWALL($);\n#10=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);',
+      expectedIds: [4, 10],
+      expectedScheduleLine: /#11=IFCWORKSCHEDULE\('[^']+',#10,/,
+      forbiddenOwnerId: 1,
+    },
+  ];
+
+  for (const { label, body, expectedIds, expectedScheduleLine, forbiddenOwnerId } of cases) {
+    const source = makeMinimalStep(body);
+    const scan = await scanIfcEntities(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    assert.deepEqual(scan.entityRefs.map(r => r.expressId), expectedIds, `${label}: core scanner parity`);
+
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, expectedScheduleLine, `${label}: expected schedule owner`);
+    assert.doesNotMatch(
+      appendOut,
+      new RegExp(`IFCWORKSCHEDULE\\('[^']+',#${forbiddenOwnerId},`),
+      `${label}: must not reference #${forbiddenOwnerId}`,
     );
   }
 });

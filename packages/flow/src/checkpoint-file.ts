@@ -13,8 +13,9 @@
  * Legacy empty lock files have no owner identity and require manual removal.
  */
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { mkdir, open, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { lockOwnerName, parseLockOwner, readLockIdentity, retiredLockOwner } from './checkpoint-lock-owner.js';
 import { parseCheckpoint, type CheckpointStore, type FlowCheckpoint, type StoredCheckpoint } from './checkpoint.js';
@@ -25,7 +26,7 @@ export class FileCheckpointStore implements CheckpointStore {
   async read(id: string): Promise<StoredCheckpoint | null> {
     let text: string;
     try {
-      text = await readFile(this.path, 'utf-8');
+      text = await readTextNoFollow(this.path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
@@ -38,7 +39,7 @@ export class FileCheckpointStore implements CheckpointStore {
 
   /** The checkpoint in the file, whatever its id. */
   async load(): Promise<StoredCheckpoint> {
-    const value = JSON.parse(await readFile(this.path, 'utf-8')) as { checkpoint?: unknown };
+    const value = JSON.parse(await readTextNoFollow(this.path)) as { checkpoint?: unknown };
     const checkpoint = parseCheckpoint(value.checkpoint);
     const stored = await this.read(checkpoint.id);
     if (!stored) throw new Error(`${this.path} is not a review checkpoint file`);
@@ -56,10 +57,16 @@ export class FileCheckpointStore implements CheckpointStore {
       });
       if (current && current.checkpoint.id !== checkpoint.id) return false;
       if ((current?.revision ?? null) !== expected) return false;
-      const temp = `${this.path}.${process.pid}.tmp`;
-      await writeFile(temp, `${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`);
-      await rename(temp, this.path);
-      return true;
+      const temp = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temp, `${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`, { flag: 'wx' });
+        await rename(temp, this.path);
+        return true;
+      } finally {
+        await unlink(temp).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        });
+      }
     } finally {
       await this.release(lock, owner);
     }
@@ -82,7 +89,7 @@ export class FileCheckpointStore implements CheckpointStore {
     const candidate = `${lock}.${owner}`;
     await mkdir(candidate);
     try {
-      await writeFile(`${candidate}/${owner}`, '');
+      await writeFile(`${candidate}/${owner}`, '', { flag: 'wx' });
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           // Publish a fully populated directory atomically. rename cannot
@@ -163,6 +170,16 @@ export class FileCheckpointStore implements CheckpointStore {
     }
   }
 
+}
+
+/** Never follow a leaf link while reading a checkpoint chosen by a host. */
+async function readTextNoFollow(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    return await file.readFile({ encoding: 'utf-8' });
+  } finally {
+    await file.close();
+  }
 }
 
 /** What a resume must start from: the model bytes and effective tracking state the paused run left behind. */

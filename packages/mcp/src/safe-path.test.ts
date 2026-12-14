@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises';
+import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, rename, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafePath } from './safe-path.js';
+import { writeOutputFile } from './safe-write.js';
 import { ToolExecutionError } from './errors.js';
 
 interface Stub {
@@ -148,6 +149,41 @@ describe('resolveSafePath', () => {
       await symlink(real, link);
       const out = await resolveSafePath(link, makeCtx([scratch]), 'read');
       expect(out).toBe(resolve(real));
+    });
+
+    it('refuses a parent swapped outside the root after validation (filesystem-authorization.safe-path-toctou)', async () => {
+      const approved = join(scratch, 'approved');
+      const retained = join(scratch, 'retained');
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-race-outside-')));
+      await mkdir(approved);
+      const ctx = makeCtx([scratch]);
+      const output = await resolveSafePath(join(approved, 'out.ifc'), ctx, 'write');
+      try {
+        await rename(approved, retained);
+        await symlink(outside, approved);
+        await expect(writeOutputFile(output, 'blocked', ctx)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        await expect(readFile(join(outside, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(readFile(join(retained, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('replaces an in-root hard link without changing its outside alias (filesystem-authorization.safe-path-toctou)', async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-hardlink-outside-')));
+      const victim = join(outside, 'victim.ifc');
+      const alias = join(scratch, 'output.ifc');
+      await writeFile(victim, 'outside content');
+      await link(victim, alias);
+      const ctx = makeCtx([scratch]);
+      const output = await resolveSafePath(alias, ctx, 'write');
+      try {
+        await writeOutputFile(output, 'new export', ctx);
+        expect(await readFile(alias, 'utf-8')).toBe('new export');
+        expect(await readFile(victim, 'utf-8')).toBe('outside content');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
     });
   });
 

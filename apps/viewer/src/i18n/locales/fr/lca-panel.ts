@@ -50,4 +50,5 @@ export const lcaPanelFr = {
   'lcaPanel.legend.credit': 'Crédit (0 ou moins)',
   'lcaPanel.legend.unquantified': 'Pas entièrement calculé',
   'lcaPanel.legend.upTo': "jusqu'à {value}",
+  'panelNoModel.line.lca': 'Évaluez les matériaux du modèle avec les données KBOB et testez des variantes. Chargez un modèle pour l\'évaluer.',
 } satisfies Catalogue;

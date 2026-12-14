@@ -14,5 +14,5 @@ export function factorText(locale: string, factor: number): string {
 
 /** A material's name in the dataset's French label for French, its German one otherwise. */
 export function entryName(material: LcaMaterial, locale: string): string {
-  return locale.startsWith('fr') ? material.name.fr : material.name.de;
+  return locale.toLowerCase().startsWith('fr') ? material.name.fr : material.name.de;
 }

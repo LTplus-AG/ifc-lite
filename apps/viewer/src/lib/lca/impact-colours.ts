@@ -36,7 +36,9 @@ export function impactColours(result: LcaResult, indicator: IndicatorKey): Impac
     const prev = totals.get(row.elementId);
     // One uncalculated share makes the element's sum partial: grey, not a low bin.
     if (prev === null) continue;
-    totals.set(row.elementId, value === undefined ? null : (prev ?? 0) + value);
+    const sum = value === undefined ? null : (prev ?? 0) + value;
+    // An overflowing sum has no bin either.
+    totals.set(row.elementId, sum !== null && Number.isFinite(sum) ? sum : null);
   }
   const positive = [...totals.values()].filter((v): v is number => v !== null && v > 0).sort((a, b) => a - b);
   const thresholds = positive.length

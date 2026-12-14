@@ -4,15 +4,27 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixtureModel } from '@/test/store-fixture';
-import { toGlobalIdFromModels } from '@/store/globalId';
-import { collectShares, type LcaModelInput } from './collect-shares';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { configureMutationView } from '@/utils/configureMutationView';
+import { collectShares, lcaModelInputs, type LcaModelInput } from './collect-shares';
 import type { ReadElementVolumes } from './volumes-reader';
 
-function input(model: ReturnType<typeof fixtureModel>): LcaModelInput {
+function input(model: ReturnType<typeof fixtureModel>, view: MutablePropertyView | null = null): LcaModelInput {
   assert.ok(model.ifcDataStore);
-  return { modelId: model.id, store: model.ifcDataStore, view: null };
+  return { modelId: model.id, store: model.ifcDataStore, idOffset: model.idOffset, view };
 }
+
+function liveView(model: ReturnType<typeof fixtureModel>, id: string): MutablePropertyView {
+  assert.ok(model.ifcDataStore);
+  const view = new MutablePropertyView(model.ifcDataStore.properties ?? null, id);
+  configureMutationView(view, model.ifcDataStore);
+  return view;
+}
+
+const beton: ReadElementVolumes = (_store, entityId) => ({
+  entityId, elementVolume: 1, complete: true, associations: [{ unresolved: false, shares: [{ materialName: 'Beton', volume: 1 }] }],
+});
 
 const entities = [
   { expressId: 10, type: 'IfcWall' },
@@ -29,11 +41,8 @@ describe('collectShares (#13356)', () => {
       entityId, elementVolume: 2, complete: true,
       associations: [{ unresolved: false, shares: [{ materialName: 'Beton', volume: 1.5 }, { materialName: 'Daemmung', volume: 0.5 }] }],
     });
-    const forModels = (...models: (typeof a)[]) => {
-      const map = new Map(models.map((m) => [m.id, m]));
-      const inputs = models.map(input);
-      return collectShares(inputs, (modelId, expressId) => toGlobalIdFromModels(map, modelId, expressId), 0, read);
-    };
+    // Offsets come from the models, not the renderer's registry: ids still streaming in are not published there yet.
+    const forModels = (...models: (typeof a)[]) => collectShares(models.map((m) => input(m)), 0, read);
 
     const one = forModels(a);
     // Spaces and openings are not physical elements.
@@ -47,7 +56,34 @@ describe('collectShares (#13356)', () => {
 
   it('lists an element as unquantified when its volumes are not available', () => {
     const a = fixtureModel('a', { entities });
-    const shares = collectShares([input(a)], (_m, id) => id, 0);
+    const shares = collectShares([input(a)], 0);
     assert.deepEqual(shares.map((s) => [s.elementId, s.materialName, s.unquantified]), [[10, null, 'incomplete'], [11, null, 'incomplete']]);
+  });
+
+  it('reads through a live view: a deleted element drops out (Neon r1 on PR4)', () => {
+    const a = fixtureModel('a', { entities });
+    const view = liveView(a, 'a');
+    assert.deepEqual(collectShares([input(a, view)], 0, beton).map((s) => s.elementId), [10, 11]);
+    view.deleteEntity(10);
+    assert.deepEqual(collectShares([input(a, view)], 1, beton).map((s) => [s.elementId, s.ifcType]), [[11, 'IfcSlab']]);
+  });
+
+  it('pairs a legacy single-model load with the view the mutation slice keeps for it (Neon r1 on PR4)', () => {
+    const a = fixtureModel('a', { entities });
+    assert.ok(a.ifcDataStore);
+    const view = liveView(a, '__legacy__');
+    const [legacy] = lcaModelInputs({ models: new Map(), ifcDataStore: a.ifcDataStore, mutationViews: new Map([['__legacy__', view]]) });
+    assert.equal(legacy.modelId, 'default');
+    assert.equal(legacy.view, view);
+    view.deleteEntity(10);
+    assert.deepEqual(collectShares([legacy], 1, beton).map((s) => s.elementId), [11]);
+  });
+
+  it('lists every federated model with its offset and its own view', () => {
+    const a = fixtureModel('a', { idOffset: 0, entities });
+    const b = fixtureModel('b', { idOffset: 1000, entities });
+    const viewB = liveView(b, 'b');
+    const inputs = lcaModelInputs({ ...fixtureModels(a, b), mutationViews: new Map([['b', viewB]]) });
+    assert.deepEqual(inputs.map((m) => [m.modelId, m.idOffset, m.view]), [['a', 0, null], ['b', 1000, viewB]]);
   });
 });

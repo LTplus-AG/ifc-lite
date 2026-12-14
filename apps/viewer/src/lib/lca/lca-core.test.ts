@@ -71,6 +71,14 @@ describe('impact colours (#13356)', () => {
     assert.deepEqual(thresholds, [4, 4, 4, 4, 4]);
   });
 
+  it('greys an element whose sum is not finite, so no bin or threshold is Infinity (Neon r1 on PR4)', () => {
+    const { colours, thresholds } = impactColours(result([row(1, Number.MAX_VALUE), row(1, Number.MAX_VALUE), row(2, Number.NaN), row(3, 4)]), 'gwp');
+    assert.deepEqual(colours.get(1), UNQUANTIFIED_COLOUR);
+    assert.deepEqual(colours.get(2), UNQUANTIFIED_COLOUR);
+    assert.ok(thresholds.every(Number.isFinite));
+    assert.ok([...colours.values()].every(Boolean));
+  });
+
   it('has no thresholds without a positive total', () => {
     assert.deepEqual(impactColours(result([row(1, null)]), 'gwp').thresholds, []);
   });

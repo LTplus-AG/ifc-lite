@@ -12,26 +12,42 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveListTypeName } from '@/lib/lists/effective-provider-entities';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
+import { getAllModelEntries, getLegacySourceMutationView, isLegacySourceRef } from '@/sdk/adapters/model-compat';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import type { ViewerState } from '@/store';
 import { readElementVolumes, type ReadElementVolumes } from './volumes-reader';
 
 export interface LcaModelInput {
   modelId: string;
   store: IfcDataStore;
+  idOffset: number;
   view: MutablePropertyView | null;
 }
 
+/**
+ * Every loaded model with its edits. A legacy single-model load keeps its
+ * view under its own alias, so look it up the way the mutation slice stores it.
+ */
+export function lcaModelInputs(state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'mutationViews'>): LcaModelInput[] {
+  return getAllModelEntries(state).flatMap(([modelId, model]): LcaModelInput[] => (model.ifcDataStore ? [{
+    modelId,
+    store: model.ifcDataStore,
+    idOffset: model.idOffset,
+    view: isLegacySourceRef(state, modelId) ? getLegacySourceMutationView(state) : state.mutationViews.get(modelId) ?? null,
+  }] : []));
+}
 
 export function collectShares(
-  models: Iterable<LcaModelInput>,
-  toGlobalId: (modelId: string, expressId: number) => number,
+  models: readonly LcaModelInput[],
   mutationVersion: number,
   read: ReadElementVolumes = readElementVolumes,
 ): MaterialQuantity[] {
+  const forward = new Map(models.map((m) => [m.modelId, m]));
   const out: MaterialQuantity[] = [];
   for (const model of models) {
     const ids = sharedEffectivePhysicalEntityIds(model.store, model.view, mutationVersion);
     const volumes = Array.from(ids, (id) => read(model.store, id, model.view));
-    const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalId(model.modelId, id));
+    const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, model.modelId, id));
     for (const share of shares) out.push(share);
   }
   return out;

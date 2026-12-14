@@ -22,6 +22,7 @@ import { useViewerStore } from '@/store';
 import { CREDIT_COLOUR, IMPACT_RAMP, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaMaterialTable } from './LcaMaterialTable';
+import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
 import { useLcaAssessment } from './useLcaAssessment';
 import { useLcaImpactColours } from './useLcaImpactColours';
 
@@ -45,9 +46,10 @@ function Swatch({ colour }: { colour: RGBA }) {
   return <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm border border-border" style={{ background: css(colour) }} />;
 }
 
-export function LcaPanel({ onClose }: { onClose?: () => void }) {
+/** `readVolumes` is the volumes seam; the viewer leaves it to the parser's reader. */
+export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readVolumes?: ReadElementVolumes }) {
   const { t, locale } = useTranslation();
-  const assessment = useLcaAssessment();
+  const assessment = useLcaAssessment(readVolumes);
   const indicator = useViewerStore((s) => s.lcaIndicator);
   const setIndicator = useViewerStore((s) => s.setLcaIndicator);
   const shown = useViewerStore((s) => s.lcaColoursShown);
@@ -97,7 +99,7 @@ export function LcaPanel({ onClose }: { onClose?: () => void }) {
                     <span className="tabular-nums" data-testid="lca-total">{`${format(assessment.result.totals[indicator].total)} ${UNITS[indicator]}`}</span>
                   </div>
                   {assessment.result.incompleteRows > 0 && (
-                    <p className="text-xs text-amber-600 dark:text-amber-400">{t('lcaPanel.partial', { count: assessment.result.incompleteRows })}</p>
+                    <p className="text-xs text-warn">{t('lcaPanel.partial', { count: assessment.result.incompleteRows })}</p>
                   )}
                 </div>
                 {gaps.length > 0 && (

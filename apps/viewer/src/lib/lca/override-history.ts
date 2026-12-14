@@ -8,7 +8,11 @@
  * list as it was is not an undo step.
  */
 
-import { materialKey, type Override } from '@ifc-lite/lca';
+import type { Override } from '@ifc-lite/lca';
+
+// The store holds this history, so it must not pull @ifc-lite/lca's runtime
+// into the boot chunk: the same key as its `materialKey`, a trimmed name.
+const materialKey = (name: string) => name.trim();
 
 export interface OverrideHistory {
   readonly past: readonly (readonly Override[])[];

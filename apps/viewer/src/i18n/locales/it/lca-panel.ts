@@ -13,7 +13,7 @@ export const lcaPanelIt = {
   'lcaPanel.rowPartial': { one: '{count} quota non calcolata', many: '{count} di quote non calcolate', other: '{count} quote non calcolate' },
   'lcaPanel.empty': 'I modelli caricati non hanno elementi fisici da valutare.',
   'lcaPanel.indicator.label': 'Indicatore',
-  'lcaPanel.indicator.gwp': 'GES',
+  'lcaPanel.indicator.gwp': 'GWP',
   'lcaPanel.indicator.ubp21': 'UBP',
   'lcaPanel.indicator.pe': 'Energia primaria',
   'lcaPanel.colourBy': "Colora per impatto",
@@ -50,4 +50,5 @@ export const lcaPanelIt = {
   'lcaPanel.legend.credit': 'Credito (0 o meno)',
   'lcaPanel.legend.unquantified': 'Non completamente calcolato',
   'lcaPanel.legend.upTo': 'fino a {value}',
+  'panelNoModel.line.lca': 'Valuta i materiali del modello con i dati KBOB e prova delle varianti. Carica un modello per valutarlo.',
 } satisfies Catalogue;

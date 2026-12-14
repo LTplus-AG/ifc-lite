@@ -50,4 +50,5 @@ export const lcaPanelDe = {
   'lcaPanel.legend.credit': 'Gutschrift (0 oder weniger)',
   'lcaPanel.legend.unquantified': 'Nicht vollständig berechnet',
   'lcaPanel.legend.upTo': 'bis {value}',
+  'panelNoModel.line.lca': 'Die Materialien des Modells mit KBOB-Daten bewerten und Varianten durchspielen. Ein Modell laden, um es zu bewerten.',
 } satisfies Catalogue;

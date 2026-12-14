@@ -46,8 +46,11 @@ export function sharesFromVolumes(
   const out: MaterialQuantity[] = [];
   for (const el of elements) {
     const base = { elementId: elementId(el.entityId), ifcType: ifcTypeOf?.(el.entityId) };
-    if (!el.complete || el.associations.some((a) => a.unresolved)) {
-      out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
+    // An unresolved association names the gap even when it also makes the
+    // element incomplete, as the parser's reader reports it.
+    const unresolved = el.associations.some((a) => a.unresolved);
+    if (unresolved || !el.complete) {
+      out.push({ ...base, materialName: null, quantities: {}, unquantified: unresolved ? 'unresolved' : 'incomplete' });
       continue;
     }
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.

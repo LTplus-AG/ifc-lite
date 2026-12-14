@@ -39,7 +39,10 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
     lcaIndicator: 'gwp',
     lcaColoursShown: false,
 
-    setLcaOverride: (override) => step((h) => commit(h, withOverride(h.present, override))),
+    setLcaOverride: (override) => {
+      const valid = validOverride(override);
+      if (valid) step((h) => commit(h, withOverride(h.present, valid)));
+    },
     removeLcaOverride: (materialName) => step((h) => commit(h, withoutOverride(h.present, materialName))),
     clearLcaOverrides: () => step((h) => commit(h, [])),
     undoLcaOverride: () => step(undo),
@@ -49,6 +52,19 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
   };
 };
 
+/**
+ * The override as the calculation expects it, or null for one it would
+ * reject: a blank material, or a factor that is not a finite number >= 0.
+ * A factor of 1 is no factor, so the same what-if is one undo step either way.
+ */
+function validOverride(override: Override): Override | null {
+  const { materialName, code, quantityFactor: factor } = override;
+  if (!materialName.trim() || !code) return null;
+  if (factor === undefined || factor === 1) return { materialName, code };
+  if (!Number.isFinite(factor) || factor < 0) return null;
+  return { materialName, code, quantityFactor: factor + 0 }; // + 0 turns -0 into 0
+}
+
 const reset = () => ({ lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false });
 
 /** Overrides name the assessed models' materials: they go with those models. The indicator is a preference. */
@@ -57,8 +73,9 @@ export const lcaTeardown = defineSliceTeardown(
   ['lcaOverrides', 'lcaColoursShown'],
   {
     'session-reset': reset,
-    // Overrides are keyed by material name, which the remaining models may still use.
-    'model-removed': () => ({}),
+    // Overrides are keyed by material name, which the remaining models may
+    // still use; with the last model gone they name nothing.
+    'model-removed': (scope) => (scope.nextActiveModelId === null ? reset() : {}),
     'all-models-cleared': reset,
   },
 );

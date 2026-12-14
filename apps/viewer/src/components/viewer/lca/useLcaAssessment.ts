@@ -10,12 +10,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { applyOverrides, calculate, matchMaterials, type Assignment, type LcaDataset, type LcaResult, type MaterialQuantity } from '@ifc-lite/lca';
-import type { IfcDataStore } from '@ifc-lite/parser';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
-import { getAllModelEntries } from '@/sdk/adapters/model-compat';
-import { collectShares } from '@/lib/lca/collect-shares';
+import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
 import { loadBundledDataset } from '@/lib/lca/dataset';
+import { readElementVolumes, type ReadElementVolumes } from '@/lib/lca/volumes-reader';
 
 interface Matched {
   shares: readonly MaterialQuantity[];
@@ -27,21 +26,17 @@ export type LcaAssessment =
   | { status: 'error'; message: string; retry: () => void }
   | { status: 'ready'; dataset: LcaDataset; result: LcaResult };
 
-function loadedModels(state: Parameters<typeof getAllModelEntries>[0]): [string, IfcDataStore][] {
-  return getAllModelEntries(state).flatMap(([id, model]): [string, IfcDataStore][] => (model.ifcDataStore ? [[id, model.ifcDataStore]] : []));
-}
-
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function useLcaAssessment(): LcaAssessment {
-  // Model ids and stores only: visibility, collapse and rename replace the
-  // models Map too, and must not re-read every element.
-  const modelIds = useViewerStore(useShallow((s) => loadedModels(s).map(([id]) => id)));
-  const stores = useViewerStore(useShallow((s) => loadedModels(s).map(([, store]) => store)));
-  const mutationViews = useViewerStore((s) => s.mutationViews);
+export function useLcaAssessment(read: ReadElementVolumes = readElementVolumes): LcaAssessment {
+  // What the shares read, field by field: visibility, collapse and rename
+  // replace the models Map too, and must not re-read every element.
+  const modelIds = useViewerStore(useShallow((s) => lcaModelInputs(s).map((m) => m.modelId)));
+  const stores = useViewerStore(useShallow((s) => lcaModelInputs(s).map((m) => m.store)));
+  const idOffsets = useViewerStore(useShallow((s) => lcaModelInputs(s).map((m) => m.idOffset)));
+  const views = useViewerStore(useShallow((s) => lcaModelInputs(s).map((m) => m.view)));
   // Views mutate in place and only bump the version.
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
-  const toGlobalId = useViewerStore((s) => s.toGlobalId);
   const overrides = useViewerStore((s) => s.lcaOverrides.present);
 
   const [dataset, setDataset] = useState<LcaDataset | null>(null);
@@ -60,9 +55,9 @@ export function useLcaAssessment(): LcaAssessment {
   }, [dataset, attempt]);
 
   const shares = useMemo(() => {
-    const inputs = modelIds.map((modelId, i) => ({ modelId, store: stores[i], view: mutationViews.get(modelId) ?? null }));
-    return collectShares(inputs, toGlobalId, mutationVersion);
-  }, [modelIds, stores, mutationViews, mutationVersion, toGlobalId]);
+    const inputs = modelIds.map((modelId, i) => ({ modelId, store: stores[i], idOffset: idOffsets[i], view: views[i] }));
+    return collectShares(inputs, mutationVersion, read);
+  }, [modelIds, stores, idOffsets, views, mutationVersion, read]);
 
   useEffect(() => {
     if (!dataset) return;

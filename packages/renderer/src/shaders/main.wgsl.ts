@@ -213,8 +213,9 @@ ${mainVertexWgsl}
 
           // Hemisphere ambient. This, not the sun, keeps faces turned away
           // from the sun readable (I-beam webs and flange undersides, #5382).
-          let ambient = diffuseIrradiance(N, mix(env.groundColor, env.skyColor, N.y * 0.5 + 0.5)) * env.ambientIntensity;
+          var ambient = diffuseIrradiance(N, mix(env.groundColor, env.skyColor, N.y * 0.5 + 0.5)) * env.ambientIntensity;
 
+          // HDR_DAYLIGHT
           // One-sided sun, so a building has a lit side and a shaded side.
           // sunSoftness is the diffuse wrap (env uniform): 0 = crisp
           // terminator (hard shadows), larger = softer wrap-around (overcast).

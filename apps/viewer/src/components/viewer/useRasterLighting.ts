@@ -35,6 +35,6 @@ export function useRasterLighting(ref: RefObject<Renderer | null>, ready: boolea
     if (!realTime || !ready) return;
     ref.current?.setRasterResolveOptions({ exposureEv, toneMapping: toneMapping === 'linear' ? 'none' : toneMapping });
   }, [ref, ready, exposureEv, toneMapping]);
-  return useMemo(() => probe ? { ...base, ...probe, ambientIntensity: environmentIntensity } : base,
+  return useMemo(() => probe ? { ...base, ...probe, ambientIntensity: environmentIntensity * (base.ambientIntensity ?? 0.38) } : base,
     [probe, base, environmentIntensity]);
 }

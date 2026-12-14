@@ -2042,7 +2042,7 @@ export class Renderer {
             // on conformant WebGPU implementations (see the rebind after the
             // sky block).
             const environment = resolveEnvironment(options.environment);
-            this.pipeline.updateEnvironment(options.environment);
+            this.pipeline.updateEnvironment(options.environment, relativeToEyeFrame.getCameraWorld());
 
             // Procedural sky background — replaces the flat clear colour.
             // Drawn before any geometry at the reverse-Z far plane with depth

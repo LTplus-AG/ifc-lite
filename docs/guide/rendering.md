@@ -100,8 +100,21 @@ open the viewer with `?realTime=1`. Choose an HDRI in the Render panel and
 stop tracing to inspect the raster view. The viewport follows Render exposure,
 AgX or ACES (Linear uses the raster highlight roll-off), HDRI intensity and
 rotation. The visible sky and direct sun still follow viewer lighting.
-The probe supplies distant reflections only. It cannot reflect local geometry
-or account for walls blocking sky light.
+The experiment enables sun shadows (2048 by default) and contact shading.
+Once geometry settles, a worker estimates sky visibility and one diffuse
+bounce on a 96³ grid. Thin walls can leak light. Reflections still come
+from the environment, so nearby objects do not appear in glass.
+For scenes above 40,000 entities or 750,000 triangles, or when the sampling
+budget runs out, the viewer skips the grid and procedural finishes.
+Finishes approximate untextured surfaces from material names and IFC types,
+including tiles for unclassified roofs and grass for green site geometry.
+
+SDK callers can pass an immutable `environment.daylightVolume` with a Y-up
+world-space minimum corner `origin`, cell `size` in metres and a tightly packed
+96³ RGBA8 `light` array (X fastest, then Y, then Z). RGB stores linear bounce,
+alpha stores sky visibility. Optional `finishes` contains up to 40,000
+ascending global ID and class pairs in a Uint32Array. Classes 1 through 5
+represent tile, grass, timber, brick and concrete respectively.
 
 SDK callers can supply `environment.specularMipmaps` alongside diffuse
 irradiance. Use seven immutable, tightly packed RGBA16F Uint16Arrays,

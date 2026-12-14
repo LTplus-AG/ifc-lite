@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { daylightWgsl } from './daylight.wgsl.js';
+
 /**
  * Colour transfer shared by every shader that lights or tone-maps: the
  * geometry fragment stage (`main.wgsl.ts`, and the textured variant derived
@@ -69,6 +71,21 @@ export const colorTransferWgsl = `
 export function rasterSceneShader(source: string, format: GPUTextureFormat | undefined): string {
   return format === 'rgba16float'
     ? source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;')
+      .replace('var baseColor = input.color.rgb;', `
+          var baseColor = input.color.rgb;
+          let footprint = length(fwidth(input.eyePos));
+          if (input.color.a >= 0.99 && textureDimensions(daylightGrid).x > 1u) {
+            baseColor = daylightFinish(footprint, input.sectionEntityId, input.eyePos + daylightFrame.xyz, N, baseColor);
+          }`)
+      .replace('// HDR_DAYLIGHT', `
+          if (textureDimensions(daylightGrid).x > 1u) {
+            let cell = (input.eyePos + daylightFrame.xyz) / daylightFrame.w;
+            let uvw = (cell + N * 1.35) / 96.0;
+            if (all(uvw > vec3f(0.0)) && all(uvw < vec3f(1.0))) {
+              let light = textureSampleLevel(daylightGrid, specularSampler, uvw, 0.0);
+              ambient *= min(vec3f(1.25), vec3f(0.20 + 1.22 * light.a) + light.rgb * 1.6);
+            }
+          }`)
       .replace('// HDR_SPECULAR_LOOKUP', `
           if (textureNumLevels(specularMap) > 1u) {
             let lon = atan2(R.z, select(R.x, 1.0, R.x == 0.0 && R.z == 0.0));
@@ -76,6 +93,9 @@ export function rasterSceneShader(source: string, format: GPUTextureFormat | und
             sky = textureSampleLevel(specularMap, specularSampler, uv, roughness * 6.0).rgb * env.ambientIntensity;
           }`)
       .replace('fn surfaceSpecular(', `
+        ${daylightWgsl}
+        @group(1) @binding(8) var daylightGrid: texture_3d<f32>;
+        @group(1) @binding(9) var<uniform> daylightFrame: vec4f;
         @group(1) @binding(6) var specularMap: texture_2d<f32>;
         @group(1) @binding(7) var specularSampler: sampler;
         fn surfaceSpecular(`)

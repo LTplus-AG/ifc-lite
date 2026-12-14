@@ -20,6 +20,7 @@ import { rotateAboutVertical } from '@/lib/viewpoint-rotate-vertical';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { isTextEntryElement } from '@/lib/keyboard-event';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
+import { useDaylight } from './useDaylight.js';
 import { realTime, useRasterLighting } from './useRasterLighting.js';
 import { composeLightingEnvironment } from '@/lib/compose-environment';
 import { sunDirectionForTimeOfDay } from '@/lib/sun-time-of-day';
@@ -303,14 +304,14 @@ export function Viewport({
   // dark canvas shell token until the theme effect runs.
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
-    enabled: isMobile ? false : visualEnhancementsEnabled,
+    enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {
-      quality: isMobile ? 'off' : contactShadingQuality,
+      quality: isMobile ? 'off' : realTime ? 'high' : contactShadingQuality,
       intensity: contactShadingIntensity,
       radius: contactShadingRadius,
     },
     separationLines: {
-      enabled: isMobile ? false : separationLinesEnabled,
+      enabled: !isMobile && !realTime && separationLinesEnabled,
       quality: isMobile ? 'low' : separationLinesQuality,
       intensity: isMobile ? Math.min(0.4, separationLinesIntensity) : separationLinesIntensity,
       radius: isMobile ? 1.0 : separationLinesRadius,
@@ -355,7 +356,12 @@ export function Viewport({
   const sunTime = useViewerStore((s) => s.envSunTime);
 
   const baseEnvironment = useMemo<LightingEnvironment>(() => {
-    const preset = LIGHTING_PRESETS[envPreset].environment;
+    const preset: LightingEnvironment = realTime && envPreset === 'default' ? {
+      skyEnabled: true, sunDirection: [-0.65, 0.58, 0.49], sunColor: [1, 0.89, 0.73],
+      sunIntensity: 1.65, skyColor: [0.48, 0.68, 1], groundColor: [0.44, 0.37, 0.28],
+      ambientIntensity: 0.38, fillIntensity: 0, rimIntensity: 0, sunSoftness: 0,
+      sky: { zenith: [0.15, 0.42, 0.9], horizon: [1.45, 1.65, 1.9], ground: [0.65, 0.68, 0.71] },
+    } : LIGHTING_PRESETS[envPreset].environment;
     // Sun override precedence: a real georeferenced solar study wins; else the
     // manual "time of day" arc (#2670) for models without a site; else the
     // preset's own fixed sun.
@@ -386,7 +392,10 @@ export function Viewport({
     sunTimeEnabled,
     sunTime,
   ]);
-  const environment = useRasterLighting(rendererRef, isInitialized, baseEnvironment);
+  const lighting = useRasterLighting(rendererRef, isInitialized, baseEnvironment);
+  const volume = useDaylight(rendererRef, realTime && isInitialized && !cesiumActive && !sectionPlane.enabled,
+    hiddenEntities, isolatedEntities);
+  const environment = useMemo(() => volume ? { ...lighting, daylightVolume: volume } : lighting, [lighting, volume]);
   const environmentRef = useLatestRef(environment);
   useEffect(() => { rendererRef.current?.requestRender(); }, [environment]);
 
@@ -397,8 +406,8 @@ export function Viewport({
   const shadowSunAngle = useViewerStore((s) => s.envSunAngle);
   const shadowResolution = useViewerStore((s) => s.envShadowResolution);
   const sunShadows = useMemo<SunShadowSettings | null>(() => {
-    if (cesiumActive || !shadowsEnabled) return null;
-    return { enabled: true, resolution: shadowResolution, sunAngleDeg: shadowSunAngle };
+    if (cesiumActive || (!realTime && !shadowsEnabled)) return null;
+    return { enabled: true, resolution: realTime && !shadowResolution ? 2048 : shadowResolution, sunAngleDeg: shadowSunAngle };
   }, [cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
   const sunShadowsRef = useLatestRef(sunShadows);
   useEffect(() => { rendererRef.current?.requestRender(); }, [sunShadows]);

@@ -871,8 +871,8 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  *   half is load-bearing. Without it, a host with two spatially separated
  *   meshes admits a genuine unsound auto-merge: `geometry-replace` on the far
  *   mesh looks disjoint from an op on an opening sitting next to the near one,
- *   yet the two orders record different cuts. (Not reachable from
- *   `merge-battery.ts`, whose entities carry exactly one mesh each -- so this
+ *   yet the two orders record different cuts. (Not reachable from the merge
+ *   battery, whose base and client-added entities carry one mesh each -- so this
  *   rule leaves every published B4.2 number unchanged -- but reachable from
  *   the model's own API, which is what soundness has to be stated over.)
  * - `entity-remove` of a HOST declares its hosted openings' element ids as

@@ -81,7 +81,8 @@ WASM, or a renderer. Callers supply node payloads and an async
 - `footprint.ts` - AABB footprints and the conflict predicate used by the
   merge model.
 - `merge-model.ts` / `merge-battery.ts` / `commutation.ts` - the
-  certified-merge soundness model and its test battery.
+  certified-merge soundness model and its test battery;
+  `merge-battery-workload.ts` holds the battery's seeded workload.
 
 ## Develop
 

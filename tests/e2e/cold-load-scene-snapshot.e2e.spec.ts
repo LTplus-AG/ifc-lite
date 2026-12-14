@@ -304,9 +304,8 @@ for (const scenario of ['after', 'during', 'active', 'destroyed']) test(
     const finishRecovery = new Promise<void>(resolve => {
       window.addEventListener('test-finish-prewarm-recovery', () => resolve(), { once: true });
     });
-    let calls = 0;
     adapter.prototype.requestDevice = async function (this: unknown, ...args: unknown[]) {
-      document.documentElement.dataset.requestDeviceCalls = String(++calls);
+      if (lostCanvas) document.documentElement.dataset.requestedAfterLoss = 'true';
       if (lostCanvas?.isConnected) {
         document.documentElement.dataset.prewarmRecoveryStarted = 'true';
         await finishRecovery;
@@ -318,7 +317,6 @@ for (const scenario of ['after', 'during', 'active', 'destroyed']) test(
         const lost = new Promise<{ reason: string; message: string }>((resolveLoss) => {
           window.addEventListener('test-lose-prewarm-device', () => {
             lostCanvas = document.querySelector('canvas[data-viewport="main"]');
-            document.documentElement.dataset.requestDeviceCallsAtLoss = String(calls);
             device.destroy();
             resolveLoss({ reason, message: 'Fixture lost the prewarm device' });
           }, { once: true });
@@ -340,9 +338,7 @@ for (const scenario of ['after', 'during', 'active', 'destroyed']) test(
   await page.evaluate(() => window.dispatchEvent(new Event('test-lose-prewarm-device')));
   if (scenario === 'destroyed') {
     await expect(canvas).toHaveCount(0);
-    const html = page.locator('html');
-    await expect(html).toHaveAttribute('data-request-device-calls',
-      (await html.getAttribute('data-request-device-calls-at-loss')) ?? '');
+    await expect(page.locator('html')).not.toHaveAttribute('data-requested-after-loss', 'true');
   } else {
     await expect(page.locator('html')).toHaveAttribute('data-prewarm-recovery-started', 'true');
   }

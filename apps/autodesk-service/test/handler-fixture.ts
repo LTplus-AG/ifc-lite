@@ -42,7 +42,7 @@ export async function pendingSignIn(handler: ReturnType<typeof createAutodeskHan
   const { csrf, response } = await authorize(handler);
   const transaction = await response.json() as { url: string; state: string };
   const cookie = response.headers.get('set-cookie')!.split(';')[0];
-  return { csrf, cookie, transaction, callback: () => new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie } }) };
+  return { csrf, cookie, transaction, callback: (sent = cookie) => new Request(`${origin}/api/autodesk/callback?code=code&state=${transaction.state}`, { headers: { cookie: sent } }) };
 }
 export async function login(handler: ReturnType<typeof createAutodeskHandler>) {
   const signIn = await pendingSignIn(handler);
@@ -70,5 +70,6 @@ export function gatedHarness(options: Pick<AutodeskServiceConfig, 'maxSessions'>
 export function redirect(response: Response) {
   const params = new URL(response.headers.get('location') ?? '').searchParams;
   const cookie = response.headers.get('set-cookie');
-  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0')) };
+  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !cookie.includes('=oauth.')),
+    /** The cookie pair the browser would now send. */ cookie: cookie?.split(';')[0] };
 }

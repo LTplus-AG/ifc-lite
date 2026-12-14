@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { NotSignedInError } from '@ifc-lite/oauth-pkce';
 import { validateConfig, type AutodeskServiceConfig } from './config.js';
-import { Sessions, type Session } from './sessions.js';
+import { Sessions, type PendingAuthorization, type Session } from './sessions.js';
 import { ImportJobs } from './import-jobs.js';
 import { PrincipalSlots } from './principal-slots.js';
 import { apsResponse, boundedResponse, downloadSigned, ServiceError } from './upstream.js';
@@ -43,13 +43,13 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
   };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    let session: Session | undefined;
+    let session: Session | undefined; let pending: PendingAuthorization | undefined;
     try {
       if (request.method === 'GET' && url.pathname === '/healthz') return json({ ok: true, imports: installed.map((adapter) => adapter.kind) });
       if (url.origin !== config.origin || !url.pathname.startsWith('/api/autodesk/')) throw new ServiceError(404, 'not-found', 'Not found.');
       if (request.headers.get('sec-fetch-site') === 'cross-site' && url.pathname !== '/api/autodesk/callback') throw new ServiceError(403, 'cross-origin', 'Open Autodesk sources from this viewer.');
       session = sessions.get(request);
-      const pending = session ? undefined : sessions.pendingAuthorization(request);
+      pending = session ? undefined : sessions.pendingAuthorization(request);
       const bootstrap = session || pending ? undefined : sessions.bootstrap(request);
       if (request.method === 'GET' && url.pathname === '/api/autodesk/session') {
         let identity = null;
@@ -168,7 +168,9 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         console.warn('Autodesk sign-in callback failed', known.code);
         const target = new URL('/oauth/autodesk/callback', config.origin);
         target.searchParams.set('state', url.searchParams.get('state') ?? ''); target.searchParams.set('error', known.code);
-        return new Response(null, { status: 303, headers: { Location: target.href, ...(!session ? { 'Set-Cookie': sessions.cookie() } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+        // A capacity refusal leaves the sign-in unspent, so keep its cookie for a retry; anything else ends it.
+        const anonymousCookie = pending && known.code === 'session-capacity' ? sessions.pendingCookie(pending) : sessions.cookie();
+        return new Response(null, { status: 303, headers: { Location: target.href, ...(!session ? { 'Set-Cookie': anonymousCookie } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
       }
       return json({ code: known.code, message: known.message }, known.status);
     }

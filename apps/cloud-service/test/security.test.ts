@@ -31,7 +31,7 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
   const pendingSignIn = async () => {
     const { csrf, response } = await authorize(); const { state } = await response.json() as { state: string };
     const cookie = response.headers.get('set-cookie')?.split(';')[0] ?? '';
-    return { cookie, csrf, callback: () => handle(`callback?code=fixture&state=${state}`, { headers: { cookie } }) };
+    return { cookie, csrf, callback: (sent = cookie) => handle(`callback?code=fixture&state=${state}`, { headers: { cookie: sent } }) };
   };
   /** The callback's redirect, or a marker if exchange `n` starts first, so a missing refusal fails instead of hanging. */
   const beforeExchange = (n: number, callback: Promise<Response>) => Promise.race([callback.then(redirect), exchanges(n).then(() => `exchange ${n} started`)]);
@@ -41,7 +41,8 @@ function gatedCloud(extra: Partial<CloudConfig> = {}) {
 function redirect(response: Response) {
   const params = new URL(response.headers.get('location') ?? '').searchParams;
   const cookie = response.headers.get('set-cookie');
-  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0')) };
+  return { connected: params.get('connected'), error: params.get('error'), session: Boolean(cookie && !cookie.includes('Max-Age=0') && !cookie.includes('=oauth.')),
+    /** The cookie pair the browser would now send. */ cookie: cookie?.split(';')[0] };
 }
 describe('hosted cloud security invariants (#6840)', () => {
   it('rejects foreign request origins and cross-site metadata while allowing the vendor callback', async () => {
@@ -125,7 +126,7 @@ describe('hosted cloud security invariants (#6840)', () => {
       const signIn = await h.pendingSignIn(); const callback = signIn.callback(); await h.exchanges(1);
       expect((await h.handle(action, { method: 'POST', headers: { cookie: signIn.cookie, Origin: origin, 'x-ifclite-csrf': signIn.csrf } })).status).toBe(200);
       h.release();
-      expect(redirect(await callback)).toEqual({ connected: null, error: 'access_denied', session: false });
+      expect(redirect(await callback)).toMatchObject({ connected: null, error: 'access_denied', session: false });
       // The account was never loaded, and no session holds the one slot: a fresh sign-in still fits.
       expect(h.counts.identity).toBe(0);
       expect(redirect(await (await h.pendingSignIn()).callback())).toMatchObject({ connected: '1', session: true });
@@ -135,7 +136,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     const h = gatedCloud();
     try {
       const signIn = await h.pendingSignIn(); const first = signIn.callback(); await h.exchanges(1);
-      expect(await h.beforeExchange(2, signIn.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
+      expect(await h.beforeExchange(2, signIn.callback())).toMatchObject({ connected: null, error: 'access_denied', session: false });
       h.release();
       expect(redirect(await first)).toMatchObject({ connected: '1', session: true });
       expect(h.counts.token).toBe(1);
@@ -148,9 +149,12 @@ describe('hosted cloud security invariants (#6840)', () => {
       const holders = []; for (let i = 0; i < OPERATIONS_PER_ACCOUNT; i++) holders.push(await h.pendingSignIn());
       const retried = await h.pendingSignIn();
       const holding = holders.map(holder => holder.callback()); await h.exchanges(OPERATIONS_PER_ACCOUNT);
-      expect(redirect(await retried.callback())).toMatchObject({ connected: null, error: 'access_denied' });
+      const refused = redirect(await retried.callback());
+      expect(refused).toMatchObject({ connected: null, error: 'access_denied', session: false });
+      expect(refused.cookie).toContain('=oauth.');
       h.release(); for (const response of await Promise.all(holding)) expect(redirect(response).connected).toBe('1');
-      expect(redirect(await retried.callback())).toMatchObject({ connected: '1', session: true });
+      // Retry with the cookie the refusal left in the browser.
+      expect(redirect(await retried.callback(refused.cookie))).toMatchObject({ connected: '1', session: true });
     } finally { h.release(); await h.app.close(); }
   });
   it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins', async () => {
@@ -162,7 +166,7 @@ describe('hosted cloud security invariants (#6840)', () => {
     await closing;
     expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
     expect(h.counts.identity).toBe(0);
-    expect(await h.beforeExchange(2, later.callback())).toEqual({ connected: null, error: 'access_denied', session: false });
+    expect(await h.beforeExchange(2, later.callback())).toMatchObject({ connected: null, error: 'access_denied', session: false });
     expect(h.counts.token).toBe(1);
     expect((await h.authorize()).response.status).toBe(503);
   });

@@ -32,7 +32,9 @@ export function createCloudHandler(config: CloudConfig): { ready: Promise<void>;
         } catch (error) {
           console.warn('Cloud sign-in failed', vendor, error instanceof CloudError ? error.code : 'oauth-failed');
           redirect.searchParams.set('error', 'access_denied');
-          return new Response(null, { status: 303, headers: { Location: redirect.href, ...(!session ? { 'Set-Cookie': sessions.cookie(vendor) } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+          // A busy refusal leaves the sign-in unspent, so keep its cookie for a retry; anything else ends it.
+          const anonymousCookie = pending && error instanceof CloudError && error.code === 'busy' ? sessions.pendingCookie(pending) : sessions.cookie(vendor);
+          return new Response(null, { status: 303, headers: { Location: redirect.href, ...(!session ? { 'Set-Cookie': anonymousCookie } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
         }
       }
       if (action === 'session' && request.method === 'GET') {

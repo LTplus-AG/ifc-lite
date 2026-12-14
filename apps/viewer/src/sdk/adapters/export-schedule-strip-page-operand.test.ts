@@ -111,12 +111,25 @@ test('hasMalformedApostrophe fails closed and referencesAnyId refuses on unclose
   const ids = new Set(['22']);
   assert.throws(
     () => scheduleStrip.referencesAnyId("('a', /* unclosed", ids),
-    /Cannot rewrite the schedule: malformed STEP text at character offset 6 has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+    /Cannot rewrite the schedule: malformed STEP text has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
   );
   assert.throws(
     () => scheduleStrip.referencesAnyId("('unterminated", ids),
-    /Cannot rewrite the schedule: malformed STEP text at character offset 1 has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+    /Cannot rewrite the schedule: malformed STEP text has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
   );
   assert.equal(scheduleStrip.referencesAnyId("('a', /* #22 */ 'b', #41)", ids), false);
   assert.equal(scheduleStrip.referencesAnyId("('a', #22)", ids), true);
+});
+
+test('referencesAnyId omits slice-relative character offset in refusal messages (#13370)', () => {
+  assert.equal(typeof scheduleStrip.referencesAnyId, 'function');
+  const ids = new Set(['22']);
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("(#1, #2, /* unclosed", ids),
+    /Cannot rewrite the schedule: malformed STEP text has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("(#1, 'unterminated", ids),
+    /Cannot rewrite the schedule: malformed STEP text has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
 });

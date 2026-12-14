@@ -375,11 +375,11 @@ export function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean
     const c = rest.charCodeAt(i);
     if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
       const end = rest.indexOf('*/', i + 2);
-      if (end < 0) refuseSchedule(`malformed STEP text at character offset ${i}`, UNCLOSED_COMMENT);
+      if (end < 0) refuseSchedule('malformed STEP text', UNCLOSED_COMMENT);
       i = end + 2;
     } else if (c === 0x27 /* ' */) {
       const end = stepStringLiteralEnd(rest, i);
-      if (end < 0) refuseSchedule(`malformed STEP text at character offset ${i}`, UNTERMINATED_LITERAL);
+      if (end < 0) refuseSchedule('malformed STEP text', UNTERMINATED_LITERAL);
       i = end;
     } else if (c === 0x23 /* # */) {
       let d = i + 1;

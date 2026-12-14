@@ -191,6 +191,21 @@ export function firstNonTriviaOffset(text: string, start: number, end = text.len
   }
 }
 
+/** Lazy block-comment closer lookup within `body`, indexing closers at most once. */
+export function createCommentCloserFinder(body: string): (search: number) => number {
+  let closers: number[] | undefined;
+  return (search: number): number => {
+    if (closers === undefined) {
+      closers = [];
+      for (let c = body.indexOf('*/'); c >= 0; c = body.indexOf('*/', c + 2)) closers.push(c);
+    }
+    let lo = 0;
+    let hi = closers.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (closers[mid] < search) lo = mid + 1; else hi = mid; }
+    return lo < closers.length ? closers[lo] : -1;
+  };
+}
+
 /** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
 function skipTriviaBounded(text: string, from: number, lastCloser: number): number {
   if (lastCloser >= from + 2) return skipStepTrivia(text, from);

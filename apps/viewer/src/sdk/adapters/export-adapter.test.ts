@@ -988,7 +988,7 @@ last');
 #10=/**/IFCOWNERHISTORY`);
   const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
   assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
-  // On edited exports, a newline followed by `#N=TYPE(` inside a literal hits the accepted false refusal.
+  // On edited exports, `#N=TYPE(` anywhere inside a literal hits the accepted false refusal.
   assert.throws(
     () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('2', 'IFCTEXT', RECORD_BOUNDARY_DETAIL),
@@ -996,7 +996,20 @@ last');
 });
 
 test('schedule ids ignore non-boundary declaration text in strings and comments (#13370, edited=true)', () => {
-  const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first #999/**/=IFCOWNERHISTORY($);
+  const spaceLeadRecordLike = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first #999/**/=IFCOWNERHISTORY($);
+last');
+/* comment ;
+#998=IFCOWNERHISTORY($);
+*/
+#10=/**/IFCOWNERHISTORY`);
+  const uneditedOut = injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+  assert.match(uneditedOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.throws(
+    () => injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('2', 'IFCTEXT', RECORD_BOUNDARY_DETAIL),
+  );
+
+  const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first #999/**/=IFCOWNERHISTORY;
 last');
 /* comment ;
 #998=IFCOWNERHISTORY($);
@@ -2134,7 +2147,7 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
   const literalCount = 2_000;
   const lines: string[] = [];
   for (let i = 1; i <= literalCount; i++) {
-    lines.push(i % 2 === 1 ? `#${i}=IFCWALL('a);/*  ');` : `#${i}=IFCWALL('a;/*  ');`);
+    lines.push(i % 2 === 1 ? `#${i}=IFCWALL('#1/*  ');` : `#${i}=IFCWALL('#1=/*  ');`);
   }
   const source = [
     'ISO-10303-21;',
@@ -2183,8 +2196,8 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
     `expected bounded comment-closer scan <= ${source.length * 4} chars, got ${closerScannedChars}`,
   );
   assert.ok(!stripped.includes('#2001=IFCTASK'), 'trailing IFCTASK must be stripped');
-  assert.ok(stripped.includes("#1=IFCWALL('a);/*  ');"), 'first literal survives');
-  assert.ok(stripped.includes("#2000=IFCWALL('a;/*  ');"), 'last literal survives');
+  assert.ok(stripped.includes("#1=IFCWALL('#1/*  ');"), 'first literal survives');
+  assert.ok(stripped.includes("#2000=IFCWALL('#1=/*  ');"), 'last literal survives');
 
   const swallowedWithComments = SAMPLE_STEP.replace(
     '#12=IFCWALL',
@@ -2412,5 +2425,180 @@ test('stripScheduleEntities refuses literals spanning a line-break record bounda
       assert.ok(out.includes(wallLine), `benign multi-line literal survives edited export: ${JSON.stringify(wallLine)}`);
       assert.ok(!out.includes('#20=IFCTASK'), `benign multi-line literal still strips #20=IFCTASK: ${JSON.stringify(wallLine)}`);
     }
+  }
+});
+
+test('stripScheduleEntities refuses record boundaries in literals without a semicolon or line-break lead while allowing benign #N text (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const refusalCases = [
+    {
+      label: 'space lead before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$) #6=IFCTASK(',',');",
+    },
+    {
+      label: 'tab lead before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$)\t#6=IFCTASK(',',');",
+    },
+    {
+      label: 'adjacent paren without separator before IFCTASK',
+      snippet: "#5=IFCWALL('5'',$)#6=IFCTASK(',',');",
+    },
+    {
+      label: 'space lead before complex instance',
+      snippet: "#5=IFCWALL('5'',$) #6=(IFCA(',','));",
+    },
+    {
+      label: 'space lead with STEP trivia around tokens',
+      snippet: "#5=IFCWALL('5'',$) /* c */ #6 /* id */ = /* t */ IFCTASK /* p */ (',',');",
+    },
+    {
+      label: 'record head at start of literal',
+      snippet: "#5=IFCWALL('#6=IFCTASK(',',');",
+    },
+    {
+      label: 'accepted false refusal without lead',
+      snippet: "#5=IFCWALL('w',#10,'see #6=IFCWALL(',$,$,$,$,$,$);",
+    },
+  ];
+  for (const { label, snippet } of refusalCases) {
+    const source = makeMinimalStep(snippet);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
+        `${label}: edited export must refuse`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  }
+
+  const validWallLines = [
+    "#11=IFCWALL('w',#10,'note;#5=old',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'a;/*c*/#5=b',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'item #5 done',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'#12',$,$,$,$,$,$);",
+    "#11=IFCWALL('w',#10,'line 1\nitem #5 done\r\n#12\n#5=old',$,$,$,$,$,$);",
+  ];
+  for (const wallLine of validWallLines) {
+    const source = SAMPLE_STEP
+      .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", wallLine)
+      .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(wallLine), `valid literal survives edited export: ${JSON.stringify(wallLine)}`);
+      assert.ok(!out.includes('#20=IFCTASK'), `valid literal still strips #20=IFCTASK: ${JSON.stringify(wallLine)}`);
+    }
+  }
+});
+
+test('hasLiteralRecordBoundary scans 100k repeated comment and #1/**/ literals in linear time (#13370)', () => {
+  const cases = [
+    {
+      label: '100k \\n/**/ repeats',
+      payload: '\n/**/'.repeat(100_000),
+      minHashCalls: 1,
+    },
+    {
+      label: '100k #1/**/ repeats (no =)',
+      payload: '#1/**/'.repeat(100_000),
+      minHashCalls: 100_000,
+    },
+    {
+      label: '20k nested /* #1 /* */ repeats',
+      payload: '/* #1 /* */'.repeat(20_000),
+      minHashCalls: 20_000,
+    },
+  ];
+
+  for (const { label, payload, minHashCalls } of cases) {
+    const source = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('test'),'2;1');",
+      "FILE_NAME('','',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      `#1=IFCWALL('${payload}');`,
+      "#2=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+      '',
+    ].join('\n');
+
+    const budget = source.length * 10;
+    const origIndexOf = String.prototype.indexOf;
+    const origCharCodeAt = String.prototype.charCodeAt;
+    let indexOfScannedChars = 0;
+    let charCodeAtCalls = 0;
+    let hashCalls = 0;
+    const restorePrototypes = () => {
+      String.prototype.indexOf = origIndexOf;
+      String.prototype.charCodeAt = origCharCodeAt;
+    };
+
+    // Temporary prototype spy to enforce O(n) character scanning without wall-clock assertions.
+    // eslint-disable-next-line no-extend-native
+    String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
+      const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
+      const hit = origIndexOf.call(this, search, fromIndex);
+      if (search === '#') hashCalls++;
+      indexOfScannedChars += hit >= 0 ? hit - start + 1 : this.length - start;
+      if (indexOfScannedChars + charCodeAtCalls > budget) {
+        restorePrototypes();
+        assert.fail(
+          `${label}: exceeded linear scan budget ${budget} (${indexOfScannedChars} indexOf + ${charCodeAtCalls} charCodeAt chars)`,
+        );
+      }
+      return hit;
+    };
+
+    // Temporary prototype spy to enforce O(n) character reads without wall-clock assertions.
+    // eslint-disable-next-line no-extend-native
+    String.prototype.charCodeAt = function charCodeAtSpy(this: string, index: number): number {
+      charCodeAtCalls++;
+      if (indexOfScannedChars + charCodeAtCalls > budget) {
+        restorePrototypes();
+        assert.fail(
+          `${label}: exceeded linear scan budget ${budget} (${indexOfScannedChars} indexOf + ${charCodeAtCalls} charCodeAt chars)`,
+        );
+      }
+      return origCharCodeAt.call(this, index);
+    };
+
+    let out = '';
+    try {
+      out = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    } finally {
+      restorePrototypes();
+    }
+
+    assert.ok(
+      hashCalls >= minHashCalls,
+      `${label}: expected at least ${minHashCalls} '#' indexOf calls, got ${hashCalls}`,
+    );
+    assert.ok(
+      indexOfScannedChars + charCodeAtCalls <= budget,
+      `${label}: expected <= ${budget} scanned chars, got ${indexOfScannedChars} + ${charCodeAtCalls}`,
+    );
+    assert.ok(!out.includes('#2=IFCTASK'), `${label}: trailing IFCTASK must be stripped`);
+    assert.ok(out.includes('#1=IFCWALL('), `${label}: benign IFCWALL must survive`);
   }
 });

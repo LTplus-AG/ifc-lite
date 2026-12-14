@@ -11,6 +11,7 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly } from '@ifc-lite/export';
 import {
+  createCommentCloserFinder,
   firstNonTriviaOffset,
   formatRecordTypeLabel,
   isDigitCode,
@@ -38,8 +39,8 @@ export { scheduleSourceIds };
  *      by `stepDeclarations`, malformed apostrophe position (not after `(`,
  *      `,`, or wrapped `''` continuation modulo trivia) or unclean close,
  *      early stop on an unterminated string literal or unclosed comment,
- *      malformed unmatched/HEADER statement, or string literal spanning a
- *      record boundary (`;`, CR, or LF followed by `#id = TYPE(` or `(`).
+ *      malformed unmatched/HEADER statement, or string literal containing a
+ *      record head (`#id = TYPE(` or `#id = (`).
  *   2. Drop records whose ID is in that set or whose sometimes-schedule type
  *      (`IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelAssignsToControl`)
  *      references one. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
@@ -115,51 +116,52 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
   return refuseSchedule(subject, detail);
 }
 
-/**
- * True when a string literal's interior `text[start..end)` contains `;`, CR,
- * or LF followed (modulo STEP trivia) by `#digits`, `=`, and `(` or `KEYWORD (`.
- */
+/** True when `text[start..end)` contains `#digits = (` or `#digits = KEYWORD (` modulo STEP trivia. */
 function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
-  let nextCloser = -1;
-  let searchedFrom = end;
-  let noCloserFrom = Math.max(start, end - 1);
-  const skipTriviaToEnd = (from: number): number => {
+  if (end - start < 4) return false;
+  const body = text.slice(start, end);
+  let hash = body.indexOf('#');
+  if (hash < 0) return false;
+  const len = body.length;
+  const findCloser = createCommentCloserFinder(body);
+  let triviaMemo: Map<number, number> | undefined;
+  let failedAt: Set<number> | undefined;
+  const skipTrivia = (from: number): number => {
     let p = from;
+    let trail: number[] | undefined;
     for (;;) {
-      while (p < end && isStepSpaceCode(text.charCodeAt(p))) p++;
-      if (p + 1 >= end || text.charCodeAt(p) !== 0x2f /* / */ || text.charCodeAt(p + 1) !== 0x2a /* * */) {
-        return p;
-      }
-      const search = p + 2;
-      if (search >= noCloserFrom) return -1;
-      if (search < searchedFrom || search > nextCloser) {
-        const hit = text.slice(search, Math.min(end, noCloserFrom + 1)).indexOf('*/');
-        if (hit < 0) { noCloserFrom = search; return -1; }
-        nextCloser = search + hit;
-        searchedFrom = search;
-      }
-      p = nextCloser + 2;
+      while (p < len && isStepSpaceCode(body.charCodeAt(p))) p++;
+      if (p + 1 >= len || body.charCodeAt(p) !== 0x2f /* / */ || body.charCodeAt(p + 1) !== 0x2a /* * */) break;
+      const close = findCloser(p + 2);
+      if (close < 0) { p = -1; break; }
+      p = close + 2;
+      const cached = triviaMemo?.get(p);
+      if (cached !== undefined) { p = cached; break; }
+      (trail ??= []).push(p);
     }
+    if (trail !== undefined && (trail.length > 1 || p !== trail[0])) {
+      triviaMemo ??= new Map();
+      for (const node of trail) triviaMemo.set(node, p);
+    }
+    return p;
   };
-
-  for (let p = start; p < end; p++) {
-    const code = text.charCodeAt(p);
-    if (code !== 0x3b /* ; */ && code !== 0x0d && code !== 0x0a) continue;
-    while (p + 1 < end && isStepSpaceCode(text.charCodeAt(p + 1))) p++;
-    let q = skipTriviaToEnd(p + 1);
-    if (q < 0 || q >= end || text.charCodeAt(q) !== 0x23 /* # */) continue;
-    const digitsStart = ++q;
-    while (q < end && isDigitCode(text.charCodeAt(q))) q++;
-    if (q === digitsStart) continue;
-    q = skipTriviaToEnd(q);
-    if (q < 0 || q >= end || text.charCodeAt(q) !== 0x3d /* = */) continue;
-    q = skipTriviaToEnd(q + 1);
-    if (q < 0 || q >= end) continue;
-    const lead = text.charCodeAt(q);
-    if (lead === 0x28 /* ( */) return true;
-    if (!isTypeLeadCode(lead)) continue;
-    q = skipTriviaToEnd(scanTypeTokenEnd(text, q + 1, end));
-    if (q >= 0 && q < end && text.charCodeAt(q) === 0x28 /* ( */) return true;
+  for (; hash >= 0; hash = body.indexOf('#', hash + 1)) {
+    let q = hash + 1;
+    while (q < len && isDigitCode(body.charCodeAt(q))) q++;
+    if (q === hash + 1) continue;
+    const eq = skipTrivia(q);
+    if (eq < 0 || eq >= len || body.charCodeAt(eq) !== 0x3d /* = */ || failedAt?.has(eq)) continue;
+    const head = skipTrivia(eq + 1);
+    if (head >= 0 && head < len) {
+      const lead = body.charCodeAt(head);
+      if (lead === 0x28 /* ( */) return true;
+      if (isTypeLeadCode(lead) && !failedAt?.has(head)) {
+        const open = skipTrivia(scanTypeTokenEnd(body, head + 1, len));
+        if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
+        (failedAt ??= new Set()).add(head);
+      }
+    }
+    (failedAt ??= new Set()).add(eq);
   }
   return false;
 }
@@ -194,11 +196,9 @@ function malformedLiteralDetail(text: string, start: number, end: number): strin
 }
 
 /**
- * True when `text[start..end)` contains an apostrophe outside a valid
- * literal-start position (after `(`, `,`, or a wrapped `''` continuation
- * across a line break, modulo STEP trivia), a literal that does not close
- * cleanly, a literal spanning a `;`/line-break `#digits = TYPE (` record boundary, or an
- * unclosed block comment (fail closed).
+ * True when `text[start..end)` contains an apostrophe outside `(`, `,`, or
+ * a wrapped `''` continuation (modulo STEP trivia), an unclean close, a
+ * literal containing a `#digits =` record head, or an unclosed block comment.
  */
 export const hasMalformedApostrophe = (text: string, start: number, end: number): boolean =>
   malformedLiteralDetail(text, start, end) !== undefined;
@@ -208,19 +208,17 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
  * apostrophe position/close, early stop on an unterminated literal or
  * unclosed comment, malformed unmatched/HEADER statements, or a literal
- * spanning a record boundary. Accepted false refusal: a well-formed literal
- * whose text itself looks like a record boundary (`;` or a line break then
- * `#N=` then a type and `(`, or `(` for a complex instance) is refused,
- * because it cannot be told apart from a swallowed record without guessing.
+ * spanning a record boundary. Accepted false refusal: any well-formed
+ * literal whose text contains `#N=` followed by a type keyword and `(` (or
+ * `#N=(` for a complex instance) is refused, because it cannot be told
+ * apart from a swallowed record without guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
   let nextQuote = stepContent.indexOf("'");
   const hasQuoteInRange = (start: number, end: number): boolean => {
-    if (nextQuote >= 0 && nextQuote < start) {
-      nextQuote = stepContent.indexOf("'", start);
-    }
+    if (nextQuote >= 0 && nextQuote < start) nextQuote = stepContent.indexOf("'", start);
     return nextQuote >= 0 && nextQuote < end;
   };
   const statementFailure = (resynced: boolean, start: number, end: number): string | undefined => {

@@ -40,7 +40,7 @@ export function selectionRelationshipOverlay(store: IfcDataStore, view: View, re
       if (row) created.push(row);
     }
     memo = { revision: revision ?? -1, source: store.source, snapshot, rows: new Map(), created, createdIds };
-    if (models && cacheableView && revision !== undefined) models.set(cacheableView, memo);
+    if (models && cacheableView) models.set(cacheableView, memo);
   }
   const relationships = [...memo.created], supersededSourceIds = new Set<number>();
   for (const id of new Set(reader.mutatedEntityIds())) {

@@ -45,7 +45,7 @@ function editsFor(store: IfcDataStore, view: SelectionEditView): Edits {
     if (source?.toUpperCase().startsWith('IFCREL') || effective?.toUpperCase().startsWith('IFCREL')) ids.add(id);
   }
   const result: Edits = { revision, source: store.source, ids };
-  if (views && cacheableView && revision !== undefined) views.set(cacheableView, result);
+  if (views && cacheableView) views.set(cacheableView, result);
   return result;
 }
 

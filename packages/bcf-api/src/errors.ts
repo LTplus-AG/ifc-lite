@@ -49,4 +49,3 @@ export class BcfAuthenticationError extends FoundationAuthenticationError {
   }
 }
 
-export { extractErrorDetail } from '@ifc-lite/opencde-foundation';

@@ -44,7 +44,6 @@ export type {
   ProfileCollection,
   ProfileEntryJs,
   GridAxisCollection,
-  GridAxisJs,
 };
 
 const log = createLogger('Geometry');

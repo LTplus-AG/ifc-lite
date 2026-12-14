@@ -21,7 +21,6 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { resolvePropertyReferenceValue } from './property-reference-value.js';
 import { ComplexPropertyBudget, resolveComplexPropertyValue } from './property-complex-value.js';
 
-export { resolveComplexPropertyValue };
 
 // ============================================================================
 // Property Value Parsing Helpers
@@ -306,7 +305,7 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
 }
 
 /** Extract a numeric value from a possibly typed STEP value. */
-export function extractNumericValue(attr: unknown): number | null {
+function extractNumericValue(attr: unknown): number | null {
     if (typeof attr === 'number') return attr;
     if (Array.isArray(attr) && attr.length === 2 && typeof attr[1] === 'number') return attr[1];
     return null;

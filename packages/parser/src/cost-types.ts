@@ -6,7 +6,6 @@
 
 import type { CollectedQuantity } from './quantity-collect.js';
 
-export type { CollectedQuantity };
 
 export type CostSchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 

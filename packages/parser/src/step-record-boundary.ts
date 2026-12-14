@@ -31,7 +31,7 @@ const CR = 0x0D;
 // rust/core/src/parser/record_strings.rs; change the halves together.
 export const QUOTE_CLOSES = 1;
 export const QUOTE_STRAY = 0; // an unescaped apostrophe: not ',' or ')' after it
-export const QUOTE_UNREADABLE = -1; // a comment after it never closes
+const QUOTE_UNREADABLE = -1; // a comment after it never closes
 
 // A string is a parameter, so after trivia its closing quote is followed by
 // ',' or ')'. A quote after nothing but line breaks is a '' a writer wrapped

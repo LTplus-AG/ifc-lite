@@ -138,7 +138,7 @@ export interface RawEntity {
   globalId: string;
 }
 
-export function readEntities(
+function readEntities(
   extractor: EntityExtractor,
   store: IfcDataStore,
   expressIds: readonly number[],

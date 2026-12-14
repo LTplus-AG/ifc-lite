@@ -138,6 +138,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 2,
       uncalculatedShares: 0,
       partial: false,
+      autoMatchedMaterials: 2,
     });
     expect(report.uncalculatedByReason).toEqual([]);
 
@@ -148,6 +149,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(concrete).toBeDefined();
     expect(brick).toBeDefined();
     expect(concrete.kbobName).toBe('Hochbaubeton (ohne Bewehrung)');
+    expect(concrete.matchSource).toBe('auto');
     expect(concrete.matchScore).toBeGreaterThan(0.5);
     expect(concrete.quantity).toEqual({ value: 4600, unit: 'kg' });
     expect(concrete.impacts.gwp.total).toBeCloseTo(464.6, 6);
@@ -187,6 +189,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 1,
       uncalculatedShares: 0,
       partial: false,
+      autoMatchedMaterials: 1,
     });
     expect(zeroReport.materials[0].quantity).toEqual({ value: 0, unit: 'kg' });
     expect(zeroReport.materials[0].impacts.gwp.total).toBe(0);
@@ -304,6 +307,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 1,
       uncalculatedShares: 4,
       partial: true,
+      autoMatchedMaterials: 1,
     });
     expect(report.uncalculatedByReason).toEqual([
       { reason: 'unassigned', label: 'No KBOB match', count: 2 },
@@ -333,7 +337,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(text.stdout).toContain('KBOB gives a density range (mass-range): 1');
 
     // Re-running with --mass-range mean calculates Steinwolle at (32+160)/2 = 96 kg/m3
-    const withMean = runCli(['lca', modelPath, '--mass-range', 'mean', '--json'], dir);
+    const withMean = runCli(['lca', modelPath, '--mass-range=mean', '--json'], dir);
     expect(withMean.status, withMean.stderr).toBe(0);
     const meanReport = JSON.parse(withMean.stdout);
     expect(meanReport.summary).toEqual({
@@ -342,6 +346,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 2,
       uncalculatedShares: 3,
       partial: true,
+      autoMatchedMaterials: 2,
     });
     expect(meanReport.uncalculatedByReason.some((g: { reason: string }) => g.reason === 'mass-range')).toBe(false);
     const woolMean = meanReport.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle');
@@ -378,27 +383,38 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(viaCsvFlag.stdout).toBe(viaFormatCsv.stdout);
 
     const lines = viaCsvFlag.stdout.trimEnd().split('\n');
-    expect(lines[0]).toBe('RowType,Material,Code,KBOBName,Elements,Quantity,Unit,GWP_kgCO2eq,UBP,PE_kWhOilEq,UncalculatedShares,UncalculatedReasons');
-    // 1 header + 3 materials + 1 total + 1 uncalculated reason row
-    expect(lines).toHaveLength(6);
+    expect(lines[0]).toBe(
+      'RowType,Material,Code,KBOBName,MatchSource,MatchScore,Elements,Quantity,Unit,GWP_kgCO2eq,UBP,PE_kWhOilEq,UncalculatedShares,UncalculatedReasons',
+    );
+    // 1 header + 3 materials + 1 total + 1 uncalculated reason row + 1 dataset row
+    expect(lines).toHaveLength(7);
     const parsedRows = lines.slice(1).map((csvLine) => parseCsvLine(csvLine, ','));
+    const col = Object.fromEntries(parseCsvLine(lines[0], ',').map((name, i) => [name, i]));
     const formulaRow = parsedRows.find((cols) => cols[1] === "'=SUM(A1:A2)");
     expect(formulaRow?.[0]).toBe('material');
-    expect(formulaRow?.[10]).toBe('1');
-    expect(formulaRow?.[11]).toBe('unassigned:1');
+    expect(formulaRow?.[col.UncalculatedShares]).toBe('1');
+    expect(formulaRow?.[col.UncalculatedReasons]).toBe('unassigned:1');
     const quotedRow = parsedRows.find((cols) => cols[1] === 'Special, "Mat";1');
     expect(quotedRow?.[0]).toBe('material');
-    expect(quotedRow?.[11]).toBe('unassigned:1');
+    expect(quotedRow?.[col.UncalculatedReasons]).toBe('unassigned:1');
+    // The automatic match is marked, with its score
+    const concreteRow = parsedRows.find((cols) => cols[col.Code] === '01.002');
+    expect(concreteRow?.[col.MatchSource]).toBe('auto');
+    expect(Number(concreteRow?.[col.MatchScore])).toBeGreaterThan(0.5);
     const totalRow = parsedRows.find((cols) => cols[0] === 'total');
     expect(totalRow?.[1]).toBe('Total');
-    expect(totalRow?.[4]).toBe('3');
-    expect(totalRow?.[10]).toBe('2');
-    expect(totalRow?.[11]).toBe('partial');
+    expect(totalRow?.[col.MatchSource]).toBe('auto:1');
+    expect(totalRow?.[col.Elements]).toBe('3');
+    expect(totalRow?.[col.UncalculatedShares]).toBe('2');
+    expect(totalRow?.[col.UncalculatedReasons]).toBe('partial');
     const uncalcRow = parsedRows.find((cols) => cols[0] === 'uncalculated');
     // Code is reserved for KBOB codes; the reason goes in UncalculatedReasons.
     expect(uncalcRow?.slice(0, 3)).toEqual(['uncalculated', 'No KBOB match', '']);
-    expect(uncalcRow?.[11]).toBe('unassigned');
-    expect(uncalcRow?.[10]).toBe('2');
+    expect(uncalcRow?.[col.UncalculatedReasons]).toBe('unassigned');
+    expect(uncalcRow?.[col.UncalculatedShares]).toBe('2');
+    const datasetRow = parsedRows.find((cols) => cols[0] === 'dataset');
+    expect(datasetRow?.[1]).toBe('KBOB 2009-1-2022-v9.0');
+    expect(datasetRow?.[col.KBOBName]).toContain('KBOB/ecobau-Liste 2022, Version 9.0');
 
     // Custom semicolon separator and --out file write
     const outCsv = join(dir, 'out.csv');
@@ -428,6 +444,70 @@ describe('ifc-lite lca command (#13585)', () => {
     }
   }, 60_000);
 
+  it('marks automatic matches as unreviewed, and --assign / --min-score override them', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'auto-match.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        "#10=IFCWALL('0Wall00000000000000001',$,'SandLimeWall',$,$,$,$,$,$);",
+        "#20=IFCMATERIAL('stone_sand-lime',$,$);",
+        "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
+        "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+        "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
+        "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#41);",
+      ]),
+    );
+
+    // The matcher picks 03.013 Sand for sand-lime brick: a wrong match the report must flag.
+    const auto = runCli(['lca', modelPath, '--format=json'], dir);
+    expect(auto.status, auto.stderr).toBe(0);
+    const autoReport = JSON.parse(auto.stdout);
+    const autoMat = autoReport.materials[0];
+    expect(autoMat.code).toBe('03.013');
+    expect(autoMat.matchSource).toBe('auto');
+    expect(autoMat.matchScore).toBeCloseTo(0.6, 2);
+    expect(autoReport.summary.autoMatchedMaterials).toBe(1);
+
+    const autoText = runCli(['lca', modelPath], dir);
+    expect(autoText.status, autoText.stderr).toBe(0);
+    expect(autoText.stdout).toContain('auto 0.60');
+    expect(autoText.stdout).toContain('totals use 1 automatic KBOB match(es) nobody has reviewed');
+
+    // --assign replaces it: 1 m3 * 1400 kg/m3 Kalksandstein = 1400 kg -> GWP 1400 * 0.162 = 226.8
+    const assigned = runCli(['lca', modelPath, '--json', '--assign=stone_sand-lime=02.002'], dir);
+    expect(assigned.status, assigned.stderr).toBe(0);
+    const assignedReport = JSON.parse(assigned.stdout);
+    expect(assignedReport.materials[0]).toMatchObject({
+      code: '02.002',
+      kbobName: 'Kalksandstein',
+      matchSource: 'assigned',
+      matchScore: null,
+      quantity: { value: 1400, unit: 'kg' },
+    });
+    expect(assignedReport.totals.gwp.total).toBeCloseTo(226.8, 6);
+    expect(assignedReport.summary.autoMatchedMaterials).toBe(0);
+
+    // A stricter --min-score leaves the weak match unassigned, so nothing is calculated.
+    const strict = runCli(['lca', modelPath, '--json', '--min-score=0.7'], dir);
+    expect(strict.status, strict.stderr).toBe(0);
+    const strictReport = JSON.parse(strict.stdout);
+    expect(strictReport.materials[0]).toMatchObject({ code: null, matchSource: null, impacts: null });
+    expect(strictReport.uncalculatedByReason).toEqual([{ reason: 'unassigned', label: 'No KBOB match', count: 1 }]);
+
+    // --assign refuses a code the edition lacks, a material the model lacks, and two codes for one material.
+    for (const [assign, message] of [
+      [['stone_sand-lime=99.999'], 'is not a KBOB'],
+      [['granite=02.002'], 'no material named "granite"'],
+      [['stone_sand-lime=02.002', 'stone_sand-lime=03.013'], 'given twice'],
+    ] as const) {
+      const bad = runCli(['lca', modelPath, '--json', ...assign.flatMap((a) => ['--assign', a])], dir);
+      expect(bad.status, message).toBe(1);
+      expect(bad.stdout, message).toBe('');
+      expect(bad.stderr, message).toContain(message);
+    }
+  }, 60_000);
+
   it('handles --help, empty models, invalid flags, and the committed sample model cleanly', () => {
     const help = runCli(['lca', '--help']);
     expect(help.status, help.stderr).toBe(0);
@@ -447,6 +527,7 @@ describe('ifc-lite lca command (#13585)', () => {
       calculatedShares: 0,
       uncalculatedShares: 0,
       partial: false,
+      autoMatchedMaterials: 0,
     });
 
     const emptyText = runCli(['lca', emptyPath], dir);
@@ -460,6 +541,9 @@ describe('ifc-lite lca command (#13585)', () => {
       ['lca', emptyPath, '--json', '--csv'],
       ['lca', emptyPath, '--format', 'yaml'],
       ['lca', emptyPath, '--mass-range', 'median'],
+      ['lca', emptyPath, '--min-score', '2'],
+      ['lca', emptyPath, '--min-score', ''],
+      ['lca', emptyPath, '--assign', 'no-code'],
       ['lca', emptyPath, '--csv', '--separator', 'ab'],
       ['lca', emptyPath, '--unknown-flag'],
     ]) {

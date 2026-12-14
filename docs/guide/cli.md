@@ -305,12 +305,15 @@ Calculate per-material and model-wide embodied impacts (GWP, UBP 2021, and prima
 
 Any share that cannot be quantified, matched, or unit-converted is omitted from the totals rather than counted as zero, and all uncalculated shares are listed by reason (`unresolved`, `incomplete`, `no-quantity`, `unassigned`, `unknown-code`, `unit-mismatch`, `mass-range`, `invalid-quantity`, `overflow`) so partial totals are clearly marked.
 
+Automatic matches are lexical guesses that nobody has reviewed, and some are wrong. Each material shows where its KBOB code came from: `auto` with the match score, or `assigned` when you set it with `--assign`. When the totals rest on any automatic match, the table says so, the CSV `Total` row carries `auto:N` in `MatchSource`, and the JSON `summary.autoMatchedMaterials` counts them. Check each `auto` code and correct wrong ones with `--assign`. The CSV ends with a `dataset` row naming the KBOB edition and its attribution.
+
 ```bash
 ifc-lite lca model.ifc
 ifc-lite lca model.ifc --json
 ifc-lite lca model.ifc --csv --out lca.csv
 ifc-lite lca model.ifc --format csv --separator ';'
 ifc-lite lca model.ifc --mass-range mean --json
+ifc-lite lca model.ifc --assign "stone_sand-lime=02.002" --min-score 0.7
 ```
 
 **Flags:**
@@ -321,6 +324,8 @@ ifc-lite lca model.ifc --mass-range mean --json
 | `--csv` | Output RFC-4180 CSV breakdown, total, and uncalculated rows (`--format csv`) |
 | `--format <mode>` | Output format: `table` (default), `json`, or `csv` |
 | `--mass-range <mode>` | Density choice (`min`, `mean`, `max`) for KBOB entries published with a density range |
+| `--assign <material>=<code>` | Use this KBOB code for the material instead of the automatic match (repeatable). Refused if the code or material does not exist |
+| `--min-score <n>` | Leave automatic matches scoring below `n` (0 to 1, default 0.5) unassigned, so they count as not calculated |
 | `--separator <char>` | CSV delimiter (default `,`; supports `\t` for TSV) |
 | `--out <file>` | Write output to a file instead of stdout |
 

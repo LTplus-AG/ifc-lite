@@ -9,6 +9,11 @@
  * `IfcFeatureElement` and `IfcVirtualElement`), runs `extractMaterialVolumes`,
  * `sharesFromVolumes`, `matchMaterials` against the bundled KBOB 2009/1:2022
  * v9.0 edition, and `calculate`.
+ *
+ * Automatic matches are lexical guesses nobody has reviewed, and some are
+ * wrong. Each material says whether its code came from the matcher (`auto`,
+ * with its score) or from `--assign` (`assigned`), so a reader can tell which
+ * totals rest on unreviewed codes.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -63,11 +68,17 @@ interface LcaIssueCount {
   count: number;
 }
 
+/** Where a material's KBOB code came from: the lexical matcher, or `--assign`. */
+export type LcaMatchSource = 'auto' | 'assigned';
+
 interface LcaMaterialReport {
   materialName: string | null;
   code: string | null;
   kbobName: string | null;
   kbobNameFr: string | null;
+  /** `null` when no code is assigned. */
+  matchSource: LcaMatchSource | null;
+  /** The matcher's score for `code`; `null` for an assigned or unmatched code. */
   matchScore: number | null;
   elementCount: number;
   elementIds: number[];
@@ -92,6 +103,8 @@ export interface LcaReport {
     calculatedShares: number;
     uncalculatedShares: number;
     partial: boolean;
+    /** Calculated materials whose code is an unreviewed automatic match. */
+    autoMatchedMaterials: number;
   };
   totals: Record<IndicatorKey, Factors>;
   materials: LcaMaterialReport[];
@@ -101,6 +114,10 @@ export interface LcaReport {
 export interface AssessStoreLcaOptions {
   file: string;
   massRange?: CalculateOptions['massRange'];
+  /** Automatic matches scoring below this are left unassigned. Default 0.5. */
+  minScore?: number;
+  /** KBOB code per material name (`--assign`); replaces the automatic match. */
+  assign?: ReadonlyMap<string, string>;
 }
 
 function isPhysicalObjectType(typeName: string): boolean {
@@ -159,11 +176,21 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
   const volumes = physical.map(({ expressId }) => extractMaterialVolumes(store, expressId, readView));
   const typeById = new Map(physical.map(({ expressId, type }) => [expressId, IFC_ENTITY_NAMES[type] ?? type]));
   const shares = sharesFromVolumes(volumes, (id) => typeById.get(id));
-  const { matches, assignments } = await matchMaterials(shares, dataset);
-  const result: LcaResult = calculate(shares, dataset, assignments, { massRange: options.massRange });
-
+  const { matches, assignments } = await matchMaterials(shares, dataset, { minScore: options.minScore });
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const matchByMaterial = new Map(matches.map((m) => [m.materialName, m]));
+  const assigned = new Set<string>();
+  for (const [name, code] of options.assign ?? []) {
+    const key = materialKey(name);
+    if (!byCode.has(code)) throw new Error(`--assign "${name}=${code}": ${code} is not a KBOB ${dataset.version} code.`);
+    if (!matchByMaterial.has(key)) {
+      throw new Error(`--assign "${name}=${code}": no material named "${key}" in the model.`);
+    }
+    assignments.set(key, { code });
+    assigned.add(key);
+  }
+  const result: LcaResult = calculate(shares, dataset, assignments, { massRange: options.massRange });
+
   const globalIssues = new Map<RowIssue, number>();
   const issuesByMaterial = new Map<string, Map<RowIssue, number>>();
 
@@ -182,7 +209,8 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
   const materials: LcaMaterialReport[] = result.byMaterial.map((entry) => {
     const key = entry.materialName ?? '';
     const kbob = entry.code ? byCode.get(entry.code) : undefined;
-    const matchScore = entry.code
+    const matchSource: LcaMatchSource | null = !entry.code ? null : assigned.has(key) ? 'assigned' : 'auto';
+    const matchScore = matchSource === 'auto'
       ? (matchByMaterial.get(key)?.candidates.find((c) => c.code === entry.code)?.score ?? null)
       : null;
     return {
@@ -190,6 +218,7 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
       code: entry.code,
       kbobName: kbob?.name.de ?? null,
       kbobNameFr: kbob?.name.fr ?? null,
+      matchSource,
       matchScore,
       elementCount: entry.elementIds.length,
       elementIds: entry.elementIds,
@@ -221,6 +250,7 @@ export async function assessStoreLca(store: IfcDataStore, options: AssessStoreLc
       calculatedShares: result.rows.length - result.incompleteRows,
       uncalculatedShares: result.incompleteRows,
       partial: result.incompleteRows > 0,
+      autoMatchedMaterials: materials.filter((m) => m.impacts && m.matchSource === 'auto').length,
     },
     totals: result.totals,
     materials,

@@ -11,21 +11,27 @@ import { resolve } from 'node:path';
 import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { loadIfcFile } from '../loader.js';
-import { fatal, routeConsoleDiagnosticsToStderr, writeOutput } from '../output.js';
+import { fatal, routeConsoleDiagnosticsToStderr, splitInlineValues, writeOutput } from '../output.js';
+import { exactNumber } from './number-flags.js';
 
 const USAGE =
-  'Usage: ifc-lite lca <file.ifc> [--json|--csv|--format table|json|csv] [--mass-range min|mean|max] [--separator CHAR] [--out F]';
+  'Usage: ifc-lite lca <file.ifc> [--json|--csv|--format table|json|csv] [--mass-range min|mean|max] ' +
+  '[--assign MATERIAL=CODE ...] [--min-score N] [--separator CHAR] [--out F]';
 
 type LcaFormat = 'table' | 'json' | 'csv';
 type MassRange = NonNullable<CalculateOptions['massRange']>;
 
 const FORMATS = new Set<LcaFormat>(['table', 'json', 'csv']);
 const MASS_RANGES = new Set<MassRange>(['min', 'mean', 'max']);
+/** Flags that take a value, also written `--flag=value` (index.ts already splits `--out=`). */
+const VALUE_FLAGS = ['--format', '--mass-range', '--assign', '--min-score', '--separator'];
 
 interface ParsedLcaArgs {
   filePath: string;
   format: LcaFormat;
   massRange?: MassRange;
+  minScore?: number;
+  assign: Map<string, string>;
   separator: string;
   outPath?: string;
 }
@@ -37,10 +43,13 @@ function setFormat(current: LcaFormat | undefined, next: LcaFormat): LcaFormat {
   return next;
 }
 
-function readValue(args: readonly string[], index: number, flag: string): string {
-  const value = args[index + 1];
-  if (value === undefined) fatal(`${flag} requires a value.\n${USAGE}`);
-  return value;
+/** `MATERIAL=CODE`, split at the last `=`: a material name may contain one, a KBOB code never does. */
+function parseAssign(value: string): [string, string] {
+  const at = value.lastIndexOf('=');
+  const name = value.slice(0, at).trim();
+  const code = value.slice(at + 1).trim();
+  if (at < 0 || name === '' || code === '') fatal(`--assign needs MATERIAL=CODE, got "${value}".\n${USAGE}`);
+  return [name, code];
 }
 
 /**
@@ -61,9 +70,18 @@ function isInputFile(out: string, input: string): boolean {
   }
 }
 
-function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
+function readValue(args: readonly string[], index: number, flag: string): string {
+  const value = args[index + 1];
+  if (value === undefined) fatal(`${flag} requires a value.\n${USAGE}`);
+  return value;
+}
+
+function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
+  const args = splitInlineValues(rawArgs, VALUE_FLAGS);
   let explicitFormat: LcaFormat | undefined;
   let massRange: MassRange | undefined;
+  let minScore: number | undefined;
+  const assign = new Map<string, string>();
   let rawSeparator: string | undefined;
   let outPath: string | undefined;
   const positional: string[] = [];
@@ -74,26 +92,32 @@ function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
       positional.push(...args.slice(i + 1));
       break;
     }
+    const value = (): string => readValue(args, i++, arg);
     if (arg === '--json') {
       explicitFormat = setFormat(explicitFormat, 'json');
     } else if (arg === '--csv') {
       explicitFormat = setFormat(explicitFormat, 'csv');
     } else if (arg === '--format') {
-      const value = readValue(args, i, '--format').toLowerCase() as LcaFormat;
-      i++;
-      if (!FORMATS.has(value)) fatal(`Invalid --format "${value}". Expected: table, json, csv`);
-      explicitFormat = setFormat(explicitFormat, value);
+      const format = value().toLowerCase() as LcaFormat;
+      if (!FORMATS.has(format)) fatal(`Invalid --format "${format}". Expected: table, json, csv`);
+      explicitFormat = setFormat(explicitFormat, format);
     } else if (arg === '--mass-range') {
-      const value = readValue(args, i, '--mass-range').toLowerCase() as MassRange;
-      i++;
-      if (!MASS_RANGES.has(value)) fatal(`Invalid --mass-range "${value}". Expected: min, mean, max`);
-      massRange = value;
+      const range = value().toLowerCase() as MassRange;
+      if (!MASS_RANGES.has(range)) fatal(`Invalid --mass-range "${range}". Expected: min, mean, max`);
+      massRange = range;
+    } else if (arg === '--assign') {
+      const [name, code] = parseAssign(value());
+      const earlier = assign.get(name);
+      if (earlier !== undefined && earlier !== code) fatal(`--assign "${name}" given twice: ${earlier} and ${code}.`);
+      assign.set(name, code);
+    } else if (arg === '--min-score') {
+      const raw = value();
+      minScore = exactNumber(raw);
+      if (!(minScore >= 0 && minScore <= 1)) fatal(`Invalid --min-score "${raw}". Expected a number from 0 to 1.`);
     } else if (arg === '--separator') {
-      rawSeparator = readValue(args, i, '--separator');
-      i++;
+      rawSeparator = value();
     } else if (arg === '--out') {
-      outPath = readValue(args, i, '--out');
-      i++;
+      outPath = value();
     } else if (arg.startsWith('-')) {
       fatal(`Unknown option "${arg}".\n${USAGE}`);
     } else {
@@ -125,6 +149,8 @@ function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
     filePath,
     format: explicitFormat ?? 'table',
     massRange,
+    minScore,
+    assign,
     separator,
     outPath,
   };
@@ -133,14 +159,14 @@ function parseLcaArgs(args: readonly string[]): ParsedLcaArgs {
 export async function lcaCommand(args: string[]): Promise<void> {
   routeConsoleDiagnosticsToStderr();
 
-  const { filePath, format, massRange, separator, outPath } = parseLcaArgs(args);
+  const { filePath, format, massRange, minScore, assign, separator, outPath } = parseLcaArgs(args);
   // Load the pipeline only after the arguments parse, so a usage error stays cheap.
   const [{ assessStoreLca }, { formatLcaCsv, formatLcaText }] = await Promise.all([
     import('./lca-report.js'),
     import('./lca-format.js'),
   ]);
   const store = await loadIfcFile(filePath);
-  const report = await assessStoreLca(store, { file: filePath, massRange });
+  const report = await assessStoreLca(store, { file: filePath, massRange, minScore, assign });
 
   const content =
     format === 'json'

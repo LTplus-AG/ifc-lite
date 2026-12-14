@@ -11,17 +11,19 @@ import { formatCount, formatTable } from '../output.js';
 import type { LcaReport } from './lca-report.js';
 
 interface LcaCsvRow {
-  RowType: 'material' | 'total' | 'uncalculated';
+  RowType: 'material' | 'total' | 'uncalculated' | 'dataset';
   Material: string;
   Code: string | null;
   KBOBName: string | null;
+  MatchSource: string | null;
+  MatchScore: number | null;
   Elements: number | null;
   Quantity: number | null;
   Unit: string | null;
   GWP_kgCO2eq: number | null;
   UBP: number | null;
   PE_kWhOilEq: number | null;
-  UncalculatedShares: number;
+  UncalculatedShares: number | null;
   UncalculatedReasons: string | null;
 }
 
@@ -30,6 +32,8 @@ const CSV_COLUMNS: readonly TableColumn<LcaCsvRow>[] = [
   'Material',
   'Code',
   'KBOBName',
+  'MatchSource',
+  'MatchScore',
   'Elements',
   'Quantity',
   'Unit',
@@ -45,14 +49,26 @@ const TOTAL_LINES = [['GWP', 'gwp'], ['UBP', 'ubp21'], ['Primary energy', 'pe']]
 const EMPTY_CSV_ROW = {
   Code: null,
   KBOBName: null,
+  MatchSource: null,
+  MatchScore: null,
   Elements: null,
   Quantity: null,
   Unit: null,
   GWP_kgCO2eq: null,
   UBP: null,
   PE_kWhOilEq: null,
+  UncalculatedShares: null,
   UncalculatedReasons: null,
 } as const satisfies Partial<LcaCsvRow>;
+
+type MaterialRow = LcaReport['materials'][number];
+
+/** `auto 0.60` for an unreviewed match, `assigned` for an `--assign` code. */
+function formatMatch(m: MaterialRow): string {
+  if (m.matchSource === 'assigned') return 'assigned';
+  if (m.matchSource === 'auto') return m.matchScore === null ? 'auto' : `auto ${m.matchScore.toFixed(2)}`;
+  return '–';
+}
 
 function formatMetric(value: number): string {
   if (value === 0) return '0'; // also -0
@@ -79,10 +95,11 @@ export function formatLcaText(report: LcaReport): string {
 
   if (report.materials.length > 0) {
     const table = formatTable(
-      ['Material', 'KBOB', 'Elements', 'Quantity', 'GWP (kg CO2-eq)', 'UBP', 'PE (kWh oil-eq)', 'Uncalculated'],
+      ['Material', 'KBOB', 'Match', 'Elements', 'Quantity', 'GWP (kg CO2-eq)', 'UBP', 'PE (kWh oil-eq)', 'Uncalculated'],
       report.materials.map((m) => [
         m.materialName ?? '(no material)',
         m.code ? (m.kbobName ? `${m.code} ${m.kbobName}` : m.code) : 'No match',
+        formatMatch(m),
         formatCount(m.elementCount),
         m.quantity ? `${formatMetric(m.quantity.value)} ${m.quantity.unit}` : '–',
         m.impacts ? formatMetric(m.impacts.gwp.total) : '–',
@@ -100,6 +117,14 @@ export function formatLcaText(report: LcaReport): string {
     lines.push(
       `    ${`${label}:`.padEnd(16)}${formatMetric(t.total)} ${report.units[key]} ` +
         `(production ${formatMetric(t.production)}, disposal ${formatMetric(t.disposal)})`,
+    );
+  }
+
+  if (report.summary.autoMatchedMaterials > 0) {
+    lines.push(
+      '',
+      `  Note: totals use ${formatCount(report.summary.autoMatchedMaterials)} automatic KBOB match(es) nobody has reviewed ` +
+        '(Match "auto"). Check each code; correct one with --assign "MATERIAL=CODE".',
     );
   }
 
@@ -128,6 +153,8 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
     Material: m.materialName ?? '(no material)',
     Code: m.code,
     KBOBName: m.kbobName,
+    MatchSource: m.matchSource,
+    MatchScore: m.matchScore,
     Elements: m.elementCount,
     Quantity: m.quantity?.value ?? null,
     Unit: m.quantity?.unit ?? null,
@@ -142,6 +169,8 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
     ...EMPTY_CSV_ROW,
     RowType: 'total',
     Material: 'Total',
+    // How many calculated materials rest on unreviewed automatic matches.
+    MatchSource: report.summary.autoMatchedMaterials > 0 ? `auto:${report.summary.autoMatchedMaterials}` : null,
     Elements: report.summary.physicalElements,
     GWP_kgCO2eq: report.totals.gwp.total,
     UBP: report.totals.ubp21.total,
@@ -159,6 +188,13 @@ export function formatLcaCsv(report: LcaReport, delimiter: string): string {
       UncalculatedReasons: gap.reason,
     });
   }
+
+  rows.push({
+    ...EMPTY_CSV_ROW,
+    RowType: 'dataset',
+    Material: `${report.dataset.source.toUpperCase()} ${report.dataset.version}`,
+    KBOBName: report.dataset.attribution,
+  });
 
   return tableToCsv(CSV_COLUMNS, rows, { delimiter });
 }

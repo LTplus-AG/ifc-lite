@@ -66,7 +66,7 @@ test('pickGreenCommit: none green within the walk, or a root reached, is null', 
   assert.equal(deep.sha, null);
   assert.equal(reads, 5);
   assert.equal(pickGreenCommit({ tip: 'r', parentOf: () => null, verdictOf: () => 'absent' }).sha, null);
-  assert.deepEqual(pickGreenCommit({ tip: 'z', parentOf: () => null, verdictOf: () => 'success', max: 0 }).tip, { sha: 'z', verdict: 'absent' });
+  assert.deepEqual(pickGreenCommit({ tip: 'z', parentOf: () => null, verdictOf: () => 'success', max: 0 }).tip, { sha: 'z', verdict: 'unread' });
 });
 
 test('isNightlyOf: only a nightly of that exact commit', () => {
@@ -169,7 +169,7 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   const env = { ...w.env, GITHUB_SHA: SHA };
   const green = (sha) => ({ sha, verdict: 'success' });
   const busy = (sha) => ({ sha, verdict: 'in_progress' });
-  const skipLine = (tip, verdict) => `is not main's green tip (${tip.slice(0, 9)}: ${verdict})`;
+  const skipLine = (tip, verdict) => `main's tip ${tip.slice(0, 9)} is not green ('${CI_GATE}' ${verdict};`;
   await run(['target'], { env, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(w.output(), `sha=${SHA}\n`);
   // The run's commit is the tip, still in CI; an older commit is green, but provenance would name the tip.
@@ -183,19 +183,19 @@ test('CLI target: writes the sha only when the run\'s commit is main\'s green ti
   // Main has moved on to a tip that is already green: a later run publishes that tip, not this one.
   const superseded = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ tip: green(SHA), sha: SHA, skipped: [] }) });
   assert.equal(superseded.code, 0);
-  assert.ok(superseded.line.includes(skipLine(SHA, 'success')), superseded.line);
+  assert.ok(superseded.line.includes(`to ${SHA.slice(0, 9)}, which is green`), superseded.line);
   // A red tip warns, so a main that stays red is not a string of quiet skips.
   const logged = await logsOf(async () => {
     await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'failure' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'failure' }] }) });
+    await run(['target'], { env, target: () => ({ tip: { sha: SHA, verdict: 'skipped' }, sha: OTHER, skipped: [{ sha: SHA, verdict: 'skipped' }] }) });
     await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: OTHER, skipped: [busy(SHA)] }) });
   });
-  assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [
-    `::warning title=Nightly waits for a green main::main's tip ${SHA.slice(0, 9)} has '${CI_GATE}' failure; no nightly until main is green again`,
-  ]);
+  const warning = (verdict) => `::warning title=Nightly waits for a green main::main's tip ${SHA.slice(0, 9)} has '${CI_GATE}' ${verdict}; no nightly until main is green again`;
+  assert.deepEqual(logged.filter((m) => m.startsWith('::warning')), [warning('failure'), warning('skipped')]);
   const none = await run(['target'], { env, target: () => ({ tip: busy(SHA), sha: null, skipped: [busy(SHA)] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\n`);
+  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\nsha=\n`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {

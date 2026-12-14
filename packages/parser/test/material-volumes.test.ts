@@ -6330,6 +6330,89 @@ ${extraSets}
         expect(largePending.materialRelReads).toBe(0);
         expect(largePending.warmGetEntityPerElement).toBe(smallPending.warmGetEntityPerElement);
     });
+
+    it('preserves onDemandMaterialMap and unknown completeness for no-view reads when selectionRelationshipIds is unavailable (#13363)', async () => {
+        const base = await parse(`#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#22));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#21=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#10),#20);`);
+        expect(base.entityIndex.byType.get('IFCRELASSOCIATESMATERIAL')).toBeUndefined();
+
+        const noRelationshipsWithMap: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: undefined,
+            onDemandMaterialMap: new Map([[10, [11]]]),
+        };
+        Object.defineProperty(noRelationshipsWithMap, 'relationships', { value: undefined });
+        expect(materialAssignmentState(noRelationshipsWithMap, 10, SOURCE_ONLY_VIEW)).toEqual({
+            ownerId: 10,
+            defIds: [11],
+            complete: true,
+        });
+        const mappedResult = extractMaterialVolumes(noRelationshipsWithMap, 10);
+        expect(mappedResult).toMatchObject({ elementVolume: 8, complete: true });
+        expect(mappedResult.associations.map(a => a.definitionId)).toEqual([11]);
+
+        const baseInverse = base.relationships.inverse;
+        const facadeInverse: typeof baseInverse = {
+            ...baseInverse,
+            getTargets: baseInverse.getTargets.bind(baseInverse),
+            getEdges: baseInverse.getEdges.bind(baseInverse),
+            hasAnyEdges: baseInverse.hasAnyEdges.bind(baseInverse),
+        };
+        Object.defineProperty(facadeInverse, 'getEdges', { value: undefined });
+        const facadeNoGetEdges: IfcDataStore = {
+            ...base,
+            relationships: { ...base.relationships, inverse: facadeInverse },
+            selectionRelationshipIndex: undefined,
+            onDemandMaterialMap: new Map([[10, [11]]]),
+        };
+        expect(materialAssignmentState(facadeNoGetEdges, 10, SOURCE_ONLY_VIEW)).toEqual({
+            ownerId: 10,
+            defIds: [11],
+            complete: true,
+        });
+        const noEdgesResult = extractMaterialVolumes(facadeNoGetEdges, 10);
+        expect(noEdgesResult.elementVolume).toBe(8);
+        expect(noEdgesResult.associations.map(a => a.definitionId)).toEqual([11]);
+
+        const baseForward = base.relationships.forward;
+        const facadeForward: typeof baseForward = {
+            ...baseForward,
+            getTargets: baseForward.getTargets.bind(baseForward),
+            getEdges: baseForward.getEdges.bind(baseForward),
+            hasAnyEdges: baseForward.hasAnyEdges.bind(baseForward),
+        };
+        Object.defineProperty(facadeForward, 'edgeRelIds', { value: undefined });
+        const facadeNoEdgeRelIds: IfcDataStore = {
+            ...base,
+            relationships: { ...base.relationships, forward: facadeForward },
+            selectionRelationshipIndex: undefined,
+            onDemandMaterialMap: new Map([[10, [11]]]),
+        };
+        expect(materialAssignmentState(facadeNoEdgeRelIds, 10, SOURCE_ONLY_VIEW)).toEqual({
+            ownerId: 10,
+            defIds: [11],
+            complete: true,
+        });
+        expect(extractMaterialVolumes(facadeNoEdgeRelIds, 10).associations.map(a => a.definitionId)).toEqual([11]);
+
+        const noRelationshipsNoMap: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: undefined,
+            onDemandMaterialMap: undefined,
+        };
+        Object.defineProperty(noRelationshipsNoMap, 'relationships', { value: undefined });
+        expect(materialAssignmentState(noRelationshipsNoMap, 10, SOURCE_ONLY_VIEW)).toEqual({
+            ownerId: 10,
+            defIds: [],
+            complete: false,
+        });
+        expect(extractMaterialVolumes(noRelationshipsNoMap, 10)).toMatchObject({
+            elementVolume: 8,
+            associations: [],
+            complete: false,
+        });
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

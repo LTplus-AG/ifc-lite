@@ -127,8 +127,10 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
   const subjects = [...new Set([baseId, entityId])];
   let unavailable = false;
   const hasSource = Boolean(store.source?.length);
-  // SOURCE_ONLY_VIEW carries no edits; skip materialEdges when there is no source or relationships are pending.
-  const skipOverlay = view === SOURCE_ONLY_VIEW && (!hasSource || Boolean(store.relationshipsPending));
+  // SOURCE_ONLY_VIEW carries no edits; when selectionRelationshipCacheKey falls back
+  // to a full inventory (-1), use the original graph path instead of scanning byType.
+  const skipOverlay = view === SOURCE_ONLY_VIEW
+    && selectionRelationshipCacheKey(store, view, 0, undefined, 0) === -1;
   const original = (id: number, kind: 'own' | 'types'): number[] => {
     return kind === 'own' ? resolveOwnMaterialDefIds(store, id)
       : store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];

@@ -59,7 +59,7 @@ fn loop_area(loop_: &[Point2<f64>]) -> f64 {
 fn simplify_thin_annular_sector_stays_simple_and_area_preserving() {
     // Regression for issue #820 *and* the silent-area-distortion class the
     // review flagged. A thin curved wall has a feature size (its thickness)
-    // far below the bbox diagonal; the thickness-capped RDP epsilon must
+    // far below the bbox diagonal; skipping thin, doubling-back loops must
     // keep every simplification both topologically simple (no folded-flap
     // seam) and area-faithful. The first row is the real fixture's
     // proportions (r=12000, 100 mm, 240°); the rest are the thicker/shorter

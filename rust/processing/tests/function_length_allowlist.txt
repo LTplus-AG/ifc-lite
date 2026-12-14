@@ -16,7 +16,6 @@
    166 rust/geometry/src/instancing/wire.rs encode_refs_with_finishes
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict
    181 rust/geometry/src/processors/tessellated/triangulate.rs PolygonalFaceSetProcessor::triangulate_polygon
-   182 rust/geometry/src/profiles/simplify.rs simplify_smooth_curve_polyline
    161 rust/geometry/src/router/voids/prism_cut/caps.rs build_face_cap
    233 rust/geometry/src/router/voids/prism_cut/cut.rs cut_prism
    185 rust/geometry/src/router/voids/prism_cut/detect.rs detect_prism

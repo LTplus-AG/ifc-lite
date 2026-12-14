@@ -29,16 +29,10 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
-/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans
-/// content keys for. Hashing is serial on the pre-pass worker and each stage
-/// dispatches only once it is hashed. Keys were read from decoded records at
-/// about 28 µs per job on the PC (2026-12-08), so 1M jobs streamed at hashing
-/// speed (37.8 s against 16.3 s off) and the cap was 200k. Read from the raw
-/// records they cost less than the routing key off already computes per job
-/// (native, 1M jobs: 0.5–1.0 µs against 0.7–1.2 µs), so the cap now only
-/// bounds the plan to sizes near the measured 1M tier. Past it the load is
-/// instanced per batch, as off.
-pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 2_000_000;
+/// Only plan content keys for this many occurrence jobs. Type geometry is
+/// counted separately. Each stage waits for serial hashing before dispatch,
+/// so larger loads keep per-batch instancing until measured end to end.
+pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 200_000;
 
 /// Whether the pre-pass plans content keys for this load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

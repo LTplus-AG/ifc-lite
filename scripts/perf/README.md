@@ -181,15 +181,14 @@ hashing speed, which is slower than the workers mesh, so the stream finished
 far behind off. The plan therefore stops at a job cap and such models load
 exactly as off.
 
-The hashing was mostly decoding, not hashing: each key decoded the product,
-its shape and its representations (`decode_by_id`, allocating every
-attribute) before hashing the items. Reading those references from the raw
-records instead (`geometry_item_key_from_bytes`, falling back to the decoded
-path for any record the strict readers refuse) gives the same keys, except
-where the decoder refuses a record for a slot the key does not read, for a
-fraction of the cost, below the routing key that off computes per job
-anyway, so the job cap rose to 2M. Lesson: profile what a "hash" spends
-before parallelising it; the decode around it can dominate.
+
+Native profiling traced most of the cost to decoding the product, shape and
+representation records before hashing their items. The pre-pass now reads
+those references directly from STEP and decodes the product when a strict
+reader cannot resolve them. A malformed field outside those references can
+still leave a usable key. Meshing validates the element, and the renderer
+compares geometry before sharing a template. Keep the 200k occurrence cap
+until paired worker-pool runs establish the effect on larger loads.
 Hashing on the geometry workers stays a lever if a larger model needs it.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)

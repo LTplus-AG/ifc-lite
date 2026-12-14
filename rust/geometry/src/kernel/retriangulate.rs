@@ -471,8 +471,12 @@ enum EarState { Unknown, NotConvex, Ear, BlockedBy(Vid) }
 /// ear clipping (lexicographically-least apex). Maintains exact per-vertex ear
 /// status across clips (`NotConvex`/`Ear` stay valid until a neighbor clips;
 /// `BlockedBy(v)` stays valid until `v` or a neighbor clips), keeping output
-/// bit-identical while avoiding O(n³) rescans on large pockets.
+/// bit-identical while avoiding O(n³) rescans on large pockets. A ring of
+/// fewer than three vertices yields no triangles; only its length is checked.
 pub fn earcut(it: &Interner, ring: &[Vid], axis: DropAxis, w0: Sign) -> Vec<SubTri> {
+    if ring.len() < 3 {
+        return Vec::new();
+    }
     let mut poly: Vec<Vid> = ring.to_vec();
     let mut pc: Vec<Option<[f64; 2]>> = if poly.len() > PREFILTER_MIN {
         poly.iter().map(|&v| coord2d_approx(it, v, axis)).collect()

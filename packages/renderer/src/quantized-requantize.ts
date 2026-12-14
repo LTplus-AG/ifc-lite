@@ -12,7 +12,7 @@ import { builtUnquantized } from './scene-batch-upload.js';
 import type { Scene } from './scene.js';
 import type { BatchedMesh } from './types.js';
 
-/** The Scene state `requantizeEarlyBatches` reads (private fields, as the Scene's other helpers read them). */
+/** The Scene state `requantizeEarlyBatches` reads via its package-internal host contract. */
 interface BucketsView {
   buckets: ReadonlyMap<string, { meshData: readonly unknown[]; batchedMesh: BatchedMesh | null }>;
   pendingBatchKeys: Set<string>;
@@ -47,7 +47,7 @@ export function requantizeEarlyBatches(
     schedule(() => { requantizeEarlyBatches(scene, device, pipeline, isCurrent, schedule); });
     return -1;
   }
-  const view = scene as unknown as BucketsView;
+  const view: BucketsView = scene;
   let marked = 0;
   const prevIds = new Map<string, number>();
   for (const [key, bucket] of view.buckets) {

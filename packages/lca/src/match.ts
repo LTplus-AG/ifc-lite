@@ -149,16 +149,22 @@ function undecided(name: string, e: Indexed, dataset: LcaDataset, minScore: numb
   const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => UNIT_KEYS.has(c.key) && keysNamed([c], e.nameTokens) > 0);
   if (unit && words.some(isBinder)) return true;
   if (units.length === 0) return false;
-  // The words neither the unit key nor the entry names (`kalk` is part of Kalksandstein).
-  const unitWords = new Set(units.flatMap((c) => c.words));
+  // The words the unit keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
+  const unitWords = units.flatMap((c) => c.words);
+  const rest = words.filter((w) => {
+    const at = unitWords.indexOf(w);
+    if (at >= 0) unitWords.splice(at, 1);
+    return at < 0;
+  });
   const families = units.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
   // A word of the key's family is no other material either (`holz` beside MDF).
   const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families));
-  const rest = words.filter((w) => !unitWords.has(w) && !e.nameTokens.some((t) => t === w || within(t, w)) && !ofFamily(w));
+  // Nor is the head of the entry's own compound (`Platte` of Faserplatte, `Stein` of Kalksandstein), but `sand` there is.
+  const other = rest.filter((w) => !ofFamily(w) && !e.nameTokens.some((t) => headedBy(t, w)));
   // Each word on its own, scoring as a synonym would or better: `plate` only resembles `plat` (Flachglas, verre plat).
-  return rest.some((w) => {
-    const other = outright(w, dataset);
-    return other !== undefined && other.score >= minScore && other.code !== e.material.code;
+  return other.some((w) => {
+    const named = outright(w, dataset);
+    return named !== undefined && named.score >= minScore && named.code !== e.material.code;
   });
 }
 
@@ -201,12 +207,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
   // and its own words name none, so the other words cannot pick a product (`Granite façade`,
   // `Pierre naturelle steel`). Other matchers may still know better.
-  // The entry must also name every other word whole: `sand` in Kalksandstein is no `Sandlime sand steel`.
+  // Unless the name names the family itself (a gloss: `Natursteinplatte Granit poliert`), the entry must
+  // also name every other word whole: `sand` in Kalksandstein is no `Sandlime sand steel`.
   const noEntry = expanded.concepts.filter((c) => c.terms.length === 0);
   const families = noEntry.map((c) => NO_ENTRY_FAMILY[c.key]);
   const stemWords = new Set(noEntry.flatMap((c) => c.words));
   const authored = tokens(cleaned).filter((w) => !stemWords.has(w));
-  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) && (families.length === 0 || authored.every((w) => e.nameTokens.includes(w)));
+  const glossed = families.every((f) => authored.some((w) => w.includes(f)));
+  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) && (glossed || authored.every((w) => e.nameTokens.includes(w)));
   const direct = [...authored, ...swallowed];
   // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF (but `MDF plywood` names two boards).
   const subsumed = expanded.concepts.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);

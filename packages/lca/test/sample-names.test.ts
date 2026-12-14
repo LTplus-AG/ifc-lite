@@ -42,16 +42,19 @@ describe('sample material names (#13669, #13691)', () => {
 
   it('lets a unit key decide only when no other word names another material', async () => {
     // A second material, or a qualifier KBOB has as a product (`white`, `Platte`).
-    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white'];
+    // A word the entry only contains counts too (`sand` and `Kalk` in Kalksandstein).
+    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
     expect(await assigned(undecided)).toEqual(all(undecided, null));
-    // Words the entry names itself (`Kalk` and `Stein` in Kalksandstein) leave it decided.
-    const decided = ['Sand lime blocks Kalk', 'Sandlime blocks Stein', 'Sand lime brick wall'];
+    // A word that names the entry itself (`Stein`) leaves it decided.
+    const decided = ['Sandlime blocks Stein', 'Sand lime brick wall'];
     expect(await assigned(decided)).toEqual(all(decided, '02.002'));
   });
 
   it('reads granite and natural stone by their form, never by the other words', async () => {
-    expect(await assigned(['Granite slab', 'Granite tiles', 'dalle Pierre naturelle', 'Granite worktop', 'Natursteinplatte (granite)'])).toEqual({
-      'Granite slab': '11.015', 'Granite tiles': '11.015', 'dalle Pierre naturelle': '11.015', 'Granite worktop': '21.007', 'Natursteinplatte (granite)': '11.015',
+    expect(await assigned(['Granite slab', 'Granite tiles', 'dalle Pierre naturelle', 'Granite worktop', 'Natursteinplatte (granite)', 'Natursteinplatte Granit poliert', 'Naturstein Granit'])).toEqual({
+      'Granite slab': '11.015', 'Granite tiles': '11.015', 'dalle Pierre naturelle': '11.015', 'Granite worktop': '21.007',
+      // A gloss beside the family's own word ranks as main does.
+      'Natursteinplatte (granite)': '11.015', 'Natursteinplatte Granit poliert': '11.015', 'Naturstein Granit': '11.015',
     });
     // A negation does not empty a key that names no entry: the gloss keeps its slab.
     expect(await assigned(['Natursteinplatte granite ohne Beton'])).toEqual({ 'Natursteinplatte granite ohne Beton': '11.015' });
@@ -90,6 +93,7 @@ describe('sample material names (#13669, #13691)', () => {
 
   it('moves no sweep name from main except as the fix allows', async () => {
     const main = readJson('./fixtures/sample-names-main.json') as Record<string, string | null>;
+    expect(Object.keys(main)).toEqual(SWEEP_NAMES);
     const now = await assignedAll(matchMaterials, dataset, SWEEP_NAMES);
     const moved = SWEEP_NAMES.filter((n) => now.get(n) !== main[n]);
     expect(moved.filter((n) => !allowedChange(n, main[n], now.get(n) ?? null)).map((n) => [n, main[n], now.get(n)])).toEqual([]);

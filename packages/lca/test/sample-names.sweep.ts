@@ -54,7 +54,7 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
 }
 
 const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
-const UNIT_FORM = /\b(?:brick|block|stone|masonry|mauerwerk|maçonnerie|brique|bloc)/i;
+const UNIT_FORM = /\b(?:brick|block|stone|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|work)?(?!\p{L})/iu;
 const STONE = /\b(?:granite?|natural stone|pierre naturelle)\b/i;
 const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
 const MDF = /\bmdf\b/i;

@@ -300,8 +300,9 @@ export interface SynonymConcept {
   terms: readonly string[][];
   /** The family word every alternative of several contains (`holz` for `wood`), which also covers the concept. */
   shared?: string;
-  /** The key, and its own words (`beton`), which name the concept too. */
+  /** The key as SYNONYMS lists it (`plan de travail`). */
   key: string;
+  /** The key's own words (`beton`), which name the concept too. */
   words: readonly string[];
 }
 
@@ -337,8 +338,7 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
       concept: { terms, shared, key, words: tokens(key) },
       /** What a negation of the key rules out. */
       excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
-      family: FAMILY[key],
-      affirms,
+      family: FAMILY[key], affirms,
       implies: IMPLIES[key] ?? [],
     };
   });

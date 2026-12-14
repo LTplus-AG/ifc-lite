@@ -115,9 +115,14 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
     }
     const stmt = next.value;
     // Core's between-record scanner ignores quotes, so only a `/*` or `#` inside such a literal can hide later
-    // records: in an unmatched DATA statement, or in an incomplete entity that core refuses and re-hunts past.
-    const rehunted = (stmt.kind === 'unmatched' && stmt.inData) || (stmt.kind === 'entity' && stmt.attrEnd < 0);
-    if (stmt.resynced || (rehunted && stmt.hasQuote && hasLiteralScannerHazard(text, stmt.start, stmt.end))) {
+    // records: in an unmatched DATA statement, or in an incomplete or bare-equals entity that core refuses and
+    // re-hunts past.
+    const rehunted = (stmt.kind === 'unmatched' && stmt.inData)
+      || (stmt.kind === 'entity' && (stmt.attrEnd < 0 || stmt.hasBareEquals));
+    if (
+      !ownerDisabled
+      && (stmt.resynced || (rehunted && stmt.hasQuote && hasLiteralScannerHazard(text, stmt.start, stmt.end)))
+    ) {
       ownerDisabled = true;
     }
     if (stmt.kind !== 'entity') continue;

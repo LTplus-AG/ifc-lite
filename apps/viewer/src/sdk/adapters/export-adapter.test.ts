@@ -68,6 +68,7 @@ END-ISO-10303-21;
 
 const RECORD_BOUNDARY_DETAIL = 'has a string literal that spans a record boundary';
 const MISSING_SEMICOLON_DETAIL = 'is missing its terminating semicolon before the next record';
+const BARE_EQUALS_DETAIL = "has a bare '=' outside string literals and comments";
 
 /** Matches the refusal for a malformed record `#idKey` of type `typeLabel`. */
 function malformedRecordRefusal(
@@ -4512,5 +4513,133 @@ test('r24 finding 5: scheduleSourceIds ignores IFCOWNERHISTORY with a bare = out
       scheduleIsEdited: false,
     });
     assert.match(out, /#6=IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: preserves #5 owner`);
+  }
+});
+
+test('B2-A: bare-equals entities disable owner selection on literal hazards and refuse edited strip (#13370 Neon r3 B2-A)', async () => {
+  const tail = "\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);";
+  const hazardVariants = [
+    {
+      label: 'simple bare-equals entity with /* hazard',
+      body: `#1=IFCLABEL('/*',1=0);${tail}`,
+      expectedCoreIds: [7],
+      expectedScheduleLine: /#8=IFCWORKSCHEDULE\('[^']+',\$,/,
+      typeLabel: 'IFCLABEL',
+      refusalDetail: BARE_EQUALS_DETAIL,
+    },
+    {
+      label: 'complex bare-equals entity with /* hazard',
+      body: `#1=(IFCA('/*')IFCB(1=0));${tail}`,
+      expectedCoreIds: [7],
+      expectedScheduleLine: /#8=IFCWORKSCHEDULE\('[^']+',\$,/,
+      typeLabel: 'complex instance',
+      refusalDetail: BARE_EQUALS_DETAIL,
+    },
+    {
+      label: 'simple bare-equals entity with # record-boundary hazard',
+      body: `#1=IFCLABEL('#99=IFCWALL(',1=0);${tail}`,
+      expectedCoreIds: [7],
+      expectedScheduleLine: /#100=IFCWORKSCHEDULE\('[^']+',\$,/,
+      typeLabel: 'IFCLABEL',
+      refusalDetail: RECORD_BOUNDARY_DETAIL,
+    },
+    {
+      label: 'simple bare-equals entity with non-boundary # hazard',
+      body: `#1=IFCLABEL('#99',1=0);${tail}`,
+      expectedCoreIds: undefined,
+      expectedScheduleLine: /#8=IFCWORKSCHEDULE\('[^']+',\$,/,
+      typeLabel: 'IFCLABEL',
+      refusalDetail: BARE_EQUALS_DETAIL,
+    },
+  ];
+
+  for (const { label, body, expectedCoreIds, expectedScheduleLine, typeLabel, refusalDetail } of hazardVariants) {
+    const source = makeMinimalStep(body);
+    if (expectedCoreIds !== undefined) {
+      const coreIds = await scanCoreExpressIds(source);
+      if (coreIds !== null) assert.deepEqual(coreIds, expectedCoreIds, `${label}: core parity`);
+    }
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, expectedScheduleLine, `${label}: unedited append omits #5 owner`);
+    assert.doesNotMatch(appendOut, /IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: must not reference #5`);
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('1', typeLabel, refusalDetail),
+        `${label}: edited strip refuses`,
+      );
+    }
+  }
+
+  const quoteFreeBareEquals = makeMinimalStep(
+    '#1=IFCWALL(1=0);\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#7=IFCWALL($);',
+  );
+  const quoteFreeCoreIds = await scanCoreExpressIds(quoteFreeBareEquals);
+  if (quoteFreeCoreIds !== null) {
+    assert.deepEqual(quoteFreeCoreIds, [5, 7], 'quote-free bare-equals entity: core indexes #5 and #7');
+  }
+  const quoteFreeAppend = injectScheduleIntoStep(quoteFreeBareEquals, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(
+    quoteFreeAppend,
+    /#8=IFCWORKSCHEDULE\('[^']+',#5,/,
+    'quote-free bare-equals entity keeps following #5 owner on unedited append',
+  );
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(quoteFreeBareEquals, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('1', 'IFCWALL', BARE_EQUALS_DETAIL),
+      'quote-free bare-equals non-owner entity refuses edited strip',
+    );
+  }
+
+  const preHazardOwner = makeMinimalStep(
+    `#2=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#1=IFCLABEL('/*',1=0);${tail}`,
+  );
+  const preHazardCoreIds = await scanCoreExpressIds(preHazardOwner);
+  if (preHazardCoreIds !== null) {
+    assert.deepEqual(preHazardCoreIds, [2, 7], 'pre-hazard owner before bare-equals hazard: core indexes #2 and #7');
+  }
+  const preHazardAppend = injectScheduleIntoStep(preHazardOwner, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(preHazardAppend, /#8=IFCWORKSCHEDULE\('[^']+',#2,/, 'pre-hazard #2 owner is preserved');
+  assert.doesNotMatch(preHazardAppend, /IFCWORKSCHEDULE\('[^']+',#5,/, 'must not pick swallowed #5 owner');
+
+  const allowedStripCases = [
+    {
+      label: 'equals inside string literal',
+      line: "#1=IFCLABEL('a=b');",
+    },
+    {
+      label: 'equals inside attribute block comment',
+      line: '#1=IFCLABEL(/* a=b */$);',
+    },
+    {
+      label: 'equals inside trailing block comment before semicolon',
+      line: '#1=IFCLABEL($) /* a=b */ ;',
+    },
+  ];
+  for (const { label, line } of allowedStripCases) {
+    const source = makeMinimalStep(
+      `${line}\n#20=IFCTASK('t20',$,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);`,
+    );
+    const strippedNull = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(strippedNull.includes(line), `${label}: survives null edited strip`);
+    assert.ok(!strippedNull.includes('#20=IFCTASK'), `${label}: strips #20 on null edited strip`);
+
+    const strippedEdit = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: true,
+    });
+    assert.ok(strippedEdit.includes(line), `${label}: survives edited rewrite`);
+    assert.ok(!strippedEdit.includes('#20=IFCTASK'), `${label}: strips #20 on edited rewrite`);
   }
 });

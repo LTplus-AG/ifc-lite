@@ -92,6 +92,7 @@ const LITERAL_RECORD_BOUNDARY = 'has a string literal that spans a record bounda
 const UNTERMINATED_LITERAL = 'has an unterminated string literal';
 const UNCLOSED_COMMENT = 'has an unclosed comment';
 const MISSING_SEMICOLON_BEFORE_RECORD = 'is missing its terminating semicolon before the next record';
+const BARE_EQUALS = "has a bare '=' outside string literals and comments";
 
 function headOrApostropheDetail(stoppedAtRecordHead: boolean, quoteHazard: boolean): string | undefined {
   if (stoppedAtRecordHead) return MISSING_SEMICOLON_BEFORE_RECORD;
@@ -163,7 +164,8 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
  * apostrophe position/close, incomplete records or unmatched DATA statements
  * containing an apostrophe outside comments, unmatched spans or records
- * missing `;` before a following `#id=` record head, early stop on an
+ * missing `;` before a following `#id=` record head, records containing a
+ * bare `=` outside string literals and comments, early stop on an
  * unterminated literal or unclosed comment, malformed unmatched/HEADER
  * statements, or a literal spanning a record boundary. A late ed.3 DATA marker
  * or no-DATA header statement whose literal holds `/*` or `#` is treated as
@@ -203,7 +205,8 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.attrStart, rangeEnd)
-      ?? headOrApostropheDetail(stmt.stoppedAtRecordHead, stmt.attrEnd < 0 && stmt.hasQuote);
+      ?? headOrApostropheDetail(stmt.stoppedAtRecordHead, stmt.attrEnd < 0 && stmt.hasQuote)
+      ?? (stmt.hasBareEquals ? BARE_EQUALS : undefined);
     if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

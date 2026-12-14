@@ -72,8 +72,14 @@ export function latestJobs(refSha: string, runs: readonly RunState[]): Map<strin
   return latest;
 }
 
-/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
+/** A run on `refSha` whose job list could not be read: no other run's job may stand in for its jobs. */
+export function hasUnreadableRun(refSha: string, runs: readonly RunState[]): boolean {
+  return runs.some((r) => r.headSha === refSha && r.unreadable === true);
+}
+
+/** Evaluates the required checks on a batch tip. The latest attempt of each job wins; pending while a run on it is unreadable. */
 export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+  if (hasUnreadableRun(refSha, runs)) return { state: 'pending' };
   const latest = latestJobs(refSha, runs);
   const failed: JobState[] = [];
   const failedRuns = new Map<number, number>();

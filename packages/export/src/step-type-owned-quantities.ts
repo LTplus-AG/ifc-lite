@@ -8,6 +8,7 @@ import type { ExportPass } from './step-export-types.js';
 import { getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
+import { stepRecordHead } from './step-record-frame.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
 import { generateQuantityAtom } from './step-property-set-generators.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
@@ -217,7 +218,8 @@ export function generateTypeQuantityCopy(
   // verified native definition (#7378).
   let setLine = replaced(source.line, 0, `'${freshGlobalId()}'`);
   setLine = replaced(setLine, 5, `(${memberIds.map(id => `#${id}`).join(',')})`);
-  lines.push(setLine.replace(/^\s*#\d+\s*=/, `#${setId}=`));
+  // replaceStepArgument framed the record, so it has a head (#13370: trivia may sit before its `=`).
+  lines.push(`#${setId}${setLine.slice(stepRecordHead(setLine)!.eq)}`);
   // Source-schema records; the caller converts every generated quantity line once.
   return { lines, count: lines.length, setId };
 }

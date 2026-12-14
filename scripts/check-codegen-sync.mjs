@@ -232,9 +232,8 @@ export function runDataGenerator(root, workDir) {
   mkdirSync(upstreamDir, { recursive: true });
   mkdirSync(join(workDir, 'src/ifc-schema/generated'), { recursive: true });
 
-  for (const rel of ['scripts/generate-ifc-schema.ts', 'scripts/emit-entity-names.ts', 'scripts/schema-table-module.ts', 'src/ifc-schema/table-codec.ts']) {
-    writeFileSync(join(workDir, rel), readFileSync(join(root, 'packages/data', rel)));
-  }
+  for (const name of readdirSync(srcScripts).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) writeFileSync(join(scriptsDir, name), readFileSync(join(srcScripts, name)));
+  writeFileSync(join(workDir, 'src/ifc-schema/table-codec.ts'), readFileSync(join(root, 'packages/data/src/ifc-schema/table-codec.ts')));
   for (const name of readdirSync(join(srcScripts, 'upstream')).filter((n) => n.endsWith('.g.cs'))) {
     writeFileSync(join(upstreamDir, name), readFileSync(join(srcScripts, 'upstream', name)));
   }

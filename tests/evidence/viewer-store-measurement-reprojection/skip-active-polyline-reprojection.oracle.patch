@@ -1,0 +1,12 @@
+--- a/apps/viewer/src/store/slices/measurementSlice.reprojection.ts
++++ b/apps/viewer/src/store/slices/measurementSlice.reprojection.ts
+@@ -117,6 +117,9 @@ export function computeReprojectedMeasurementState(
+   // and every FINISHED polyline (its placed vertices are still rendered
+   // and can still be re-selected after the camera moves).
+   let updatedActivePolyline = state.activePolyline;
++  if (state.activePolyline) {
++    updatedActivePolyline = { points: state.activePolyline.points.map(reprojectPoint) };
++  }
+ 
+   const updatedPolylineMeasurements = state.polylineMeasurements.map((m) => ({
+     ...m,

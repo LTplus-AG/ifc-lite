@@ -1,0 +1,10 @@
+--- a/scripts/lib/revert-oracle-runner-output.mjs
++++ b/scripts/lib/revert-oracle-runner-output.mjs
+@@ -62,6 +62,7 @@
+   // undefined") or compared directly (`expect(LIMIT).toBe(5)` -> "expected
+   // undefined to be 5") still reads as an assertion failure and yields a false
+   // OBSERVED. See limitation 7 in check-test-revert-oracle.mjs.
++  /TypeError: .* is not a (?:function|constructor)/,
+   /The requested module/,
+   /Missing "\.\/[^"]*" specifier in/,
+   /\[vite\]: Rollup failed to resolve/,

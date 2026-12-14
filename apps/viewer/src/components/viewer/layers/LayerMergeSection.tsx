@@ -192,8 +192,8 @@ export function LayerMergeSection() {
         const remote = await registryClient.listRefs();
         setRegistryRefs(Object.keys(remote.refs));
       } catch (error) {
-        // A 401 here usually means the server's registry does not accept
-        // room tokens; say so instead of looking like an empty registry.
+        // On an access-controlled server this is a 401: room tokens never
+        // authorize the registry.
         console.warn('[layer merge] Registry refs unavailable', error);
         setRegistryRefs([]);
       }

@@ -105,15 +105,14 @@ async function main() {
     config: blobGcConfig,
   });
   const registryLocked = layerRegistryEnabled && accessControl !== null;
+  const registryMode = registryLocked ? 'fs (locked)' : layerRegistryEnabled ? 'fs' : 'off';
   if (registryLocked) {
-    // Room tokens are not registry credentials, and this binary has no other
-    // kind, so every /api/v1 request answers 401.
     console.warn(
       '[collab-server] WARNING: COLLAB_LAYER_REGISTRY is set with COLLAB_TOKEN_SECRET, but room tokens cannot authorize the layer registry. Every /api/v1 request will return 401.',
     );
   }
   console.log(
-    `[collab-server] listening at ${handle.url} (data: ${dataDir}, auth: ${tokenSecret ? 'room-token' : 'anonymous'}, registry: ${registryLocked ? 'fs (locked)' : layerRegistryEnabled ? 'fs' : 'off'}, blob-gc: ${blobGc ? `every ${Math.round(blobGcConfig.intervalMs / 60000)}m` : 'off'})`,
+    `[collab-server] listening at ${handle.url} (data: ${dataDir}, auth: ${tokenSecret ? 'room-token' : 'anonymous'}, registry: ${registryMode}, blob-gc: ${blobGc ? `every ${Math.round(blobGcConfig.intervalMs / 60000)}m` : 'off'})`,
   );
 
   const shutdown = async () => {

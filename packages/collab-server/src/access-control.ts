@@ -268,10 +268,9 @@ export function createAccessControl(opts: AccessControlOptions): AccessControl {
   const serverOptions: Partial<StartCollabServerOptions> = {
     authenticate,
     // A room token is a capability for exactly one collaboration room, not
-    // an identity for the project-wide registry. Keep registry access closed
-    // for this policy even if the token's caller-chosen room id happens to
-    // equal the registry adapter's pseudo-room. Embedders that have a trusted
-    // project-membership identity can explicitly override authorizeRegistry.
+    // an identity for the project-wide registry, so this policy keeps the
+    // registry closed. Embedders that have a trusted project-membership
+    // identity can explicitly override authorizeRegistry.
     authorizeRegistry: () => null,
     // Blobs are content-addressed and NOT room-scoped, but the default blob
     // authorizer reuses the WS `authenticate` with a pseudo-room scope — which

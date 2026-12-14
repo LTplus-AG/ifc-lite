@@ -81,12 +81,15 @@ describe('registry auth with room tokens', () => {
       headers: { authorization: `Bearer ${token}` },
     });
 
-  const mintFreshRoom = async (roomId: string): Promise<string> => {
-    const response = await fetch(`${roomTokenOrigin}/collab/token`, {
+  const postMint = (roomId: string) =>
+    fetch(`${roomTokenOrigin}/collab/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ roomId, role: 'admin' }),
     });
+
+  const mintFreshRoom = async (roomId: string): Promise<string> => {
+    const response = await postMint(roomId);
     expect(response.status).toBe(200);
     return ((await response.json()) as { token: string }).token;
   };
@@ -111,23 +114,16 @@ describe('registry auth with room tokens', () => {
 
   it('refuses the reserved pseudo-rooms at mint and at authenticate', async () => {
     for (const roomId of ['__layer_registry__', '__blobs__']) {
-      const minted = await fetch(`${roomTokenOrigin}/collab/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ roomId, role: 'admin' }),
-      });
-      expect(minted.status, roomId).toBe(400);
-
+      expect((await postMint(roomId)).status, roomId).toBe(400);
       const forged = signRoomToken({ secret: SECRET, roomId, role: 'admin' });
       expect(await accessControl.serverOptions.authenticate!(forged, roomId), roomId).toBeNull();
+      if (roomId !== '__layer_registry__') continue;
+      const put = await request(defaultRegistryApi, forged, '/refs/main', {
+        method: 'PUT',
+        body: JSON.stringify({ layers: [] }),
+      });
+      expect(put.status).toBe(401);
     }
-
-    const registryToken = signRoomToken({ secret: SECRET, roomId: '__layer_registry__', role: 'admin' });
-    const put = await request(defaultRegistryApi, registryToken, '/refs/main', {
-      method: 'PUT',
-      body: JSON.stringify({ layers: [] }),
-    });
-    expect(put.status).toBe(401);
   });
 
   it('keeps a fresh-room token valid for its own collaboration room', async () => {

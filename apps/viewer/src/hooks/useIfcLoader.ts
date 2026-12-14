@@ -1312,7 +1312,7 @@ export function useIfcLoader() {
         // express-id offset, so the shards this produces have somewhere to
         // go.
         enableInstancing: true, deferMainThreadInit: true,
-        gpuParametric: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? false : getGpuTessellationAdmission(),
+        gpuParametricClassMask: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? undefined : getGpuTessellationAdmission() || undefined,
       }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it

@@ -31,7 +31,7 @@ export function configureGpuParametric(api: GpuParametricApi | null, enabled: bo
   if (typeof enabled === 'number' && api?.setGpuParametricClassMask) {
     api.setGpuParametricClassMask(enabled);
   } else {
-    // Older binaries can still enable all classes. A restricted rollout stays on CPU there.
+    // An older binary can honor the legacy boolean. A masked load needs the class and fingerprint contract.
     api?.setGpuParametricEnabled?.(enabled === true);
   }
 }

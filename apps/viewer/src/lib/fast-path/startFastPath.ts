@@ -171,6 +171,7 @@ export function startFastPath(): boolean {
     parser: { prepare: prepareSpareParser, has: hasSpareParserWorker, warming: isSpareParserWorkerWarming, release: releaseSpareParserWorker },
     settingsAtPick: (file) => {
       const { mergeLayers, geometryMode } = useViewerStore.getState();
+      const gpuParametricClassMask = getGlobalRenderer()?.isGpuTessellationEnabled() === false ? false : getGpuTessellationAdmission();
       return {
         mergeLayers,
         enableInstancing: true,
@@ -178,7 +179,8 @@ export function startFastPath(): boolean {
         skipSmallCuts: geometryMode === 'fast',
         skipVoids: false,
         geometryHashTolerance: DEFAULT_GEOM_HASH_TOLERANCE,
-        gpuParametric: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? false : getGpuTessellationAdmission(),
+        gpuParametric: Boolean(gpuParametricClassMask),
+        ...(gpuParametricClassMask ? { gpuParametricClassMask } : {}),
       };
     },
     workerCountOverride: getGeomWorkerOverride,

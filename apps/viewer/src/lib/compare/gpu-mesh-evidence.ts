@@ -53,11 +53,10 @@ export async function gpuMeshEvidenceForCompare(
       styleIds: new Uint32Array(), styleColors: new Uint8Array(),
     }));
     signal?.throwIfAborted();
-    return localIds.map((expressId) => {
-      const value = fingerprints?.get(expressId);
-      if (!value) throw new Error(`The CPU mesher produced no geometry fingerprint for #${expressId}.`);
-      return { expressId, geometryHash: value.hash, geometryAabb: value.aabb, geometryVolume: value.volume };
-    });
+    // A completed CPU pass may yield no geometry for a product, just like an eager CPU load.
+    return Array.from(fingerprints ?? [], ([expressId, value]) => ({
+      expressId, geometryHash: value.hash, geometryAabb: value.aabb, geometryVolume: value.volume,
+    }));
   } finally {
     signal?.removeEventListener('abort', cancel);
     worker.dispose();

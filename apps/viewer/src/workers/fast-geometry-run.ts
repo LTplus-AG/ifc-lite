@@ -32,6 +32,7 @@ export async function* fastRunEvents(
     skipSmallCuts: settings.skipSmallCuts,
     skipVoids: settings.skipVoids,
     gpuParametric: settings.gpuParametric,
+    gpuParametricClassMask: settings.gpuParametricClassMask,
   });
   try {
     await processor.init();

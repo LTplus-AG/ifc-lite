@@ -56,7 +56,8 @@ export interface ProcessParallelOptions {
    */
   enableInstancing?: boolean;
   /** Emit IFGP descriptors for all classes (`true`) or the selected IFGP kind bits. Default is false. */
-  gpuParametric?: boolean | number;
+  gpuParametric?: boolean;
+  gpuParametricClassMask?: number;
   /**
    * Encode eligible flat meshes as compact GPU records in the workers, at this
    * cell size in metres (`COMPACT_CELL_METRES`; see compact-geometry.ts). Such a

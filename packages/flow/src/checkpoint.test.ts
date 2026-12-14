@@ -667,6 +667,25 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     } finally { await f.cleanup(); }
   });
 
+  it('reports a committed write as written even if temp cleanup would fail (#13605)', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+        if (String(path).endsWith('.tmp')) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        return actual.unlink(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
   it('refuses a link planted at the exact temporary name (exclusive create)', async () => {
     // Pin the random suffix so the planted link sits at the name write() uses.
     vi.resetModules();
@@ -675,10 +694,11 @@ describe.skipIf(process.platform === 'win32')('checkpoint files never follow pla
     try {
       const victim = f.join(f.outside, 'victim.txt');
       await f.fs.writeFile(victim, 'outside content');
-      await f.fs.symlink(victim, `${f.path}.${process.pid}.pinned.tmp`);
+      const planted = `${f.path}.${process.pid}.pinned.tmp`;
+      await f.fs.symlink(victim, planted);
       await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EEXIST' });
       expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
-      expect((await f.fs.lstat(`${f.path}.${process.pid}.pinned.tmp`)).isSymbolicLink()).toBe(true);
+      expect((await f.fs.lstat(planted)).isSymbolicLink()).toBe(true);
     } finally {
       vi.doUnmock('node:crypto');
       vi.resetModules();

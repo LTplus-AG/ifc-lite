@@ -70,6 +70,8 @@ export class FileCheckpointStore implements CheckpointStore {
           await file.close();
         }
         await rename(temp, this.path);
+        // Committed: a cleanup failure must not report this write as failed.
+        created = false;
         return true;
       } finally {
         if (created) {

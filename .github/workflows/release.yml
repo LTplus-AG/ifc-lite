@@ -1014,16 +1014,23 @@ jobs:
         if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
         run: pnpm install --frozen-lockfile
 
+      # Until a create-ifc-lite that skips prereleases is `latest` (RELEASE.md,
+      # "Held back for now"). `count` is what is left: `changeset version`
+      # fails on zero changesets, so none left skips the rest.
+      - name: Hold back what stable scaffolds pin
+        id: prune
+        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
+        run: node scripts/release-nightly.mjs prune
+
       # No GITHUB_TOKEN here on purpose: the changelog's GitHub enrichment
       # then falls back to the plain summary (.changeset/changelog-resilient.cjs)
       # instead of one API call per changeset for a changelog nobody commits.
       - name: Version, plan and vet the snapshot
         id: vet
-        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
+        if: steps.prune.outputs.count != '' && steps.prune.outputs.count != '0'
         env:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
-          node scripts/release-nightly.mjs prune
           pnpm changeset version --snapshot nightly
           pnpm changeset publish-plan --output "${RUNNER_TEMP}/nightly/plan.json"
           node scripts/release-nightly.mjs vet \

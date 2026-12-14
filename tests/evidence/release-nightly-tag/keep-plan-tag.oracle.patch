@@ -1,6 +1,6 @@
 --- a/scripts/release-nightly.mjs
 +++ b/scripts/release-nightly.mjs
-@@ -207,7 +207,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
+@@ -205,7 +205,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
      }
    }
    const kept = plan

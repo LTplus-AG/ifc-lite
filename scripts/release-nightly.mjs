@@ -48,8 +48,6 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import parseChangeset from '@changesets/parse';
-
 import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
@@ -331,7 +329,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     }
     // The recheck runs after the build: a skip there is a built nightly that
     // never shipped, and a run that ends green must still say so.
-    if (!publish && argv.includes('--recheck')) {
+    if (!publish && sha && argv.includes('--recheck')) {
       console.log(`::warning title=Nightly built but not published::main moved or went red during the build; ${line}`);
     }
   } else if (mode === 'pending') {
@@ -339,6 +337,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     outputs.count = String(count);
     line = count === 0 ? 'nightly skipped: no pending changesets, nothing to snapshot' : `nightly: ${count} pending changeset(s)`;
   } else if (mode === 'prune') {
+    // Loaded here: `target` and `pending` run before `pnpm install`.
+    const { default: parseChangeset } = await import('@changesets/parse');
     const held = heldBack(manifestsOf(cwd).depsOf);
     const files = pendingChangesets(cwd);
     let kept = 0;
@@ -349,6 +349,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
       rmSync(path);
       console.log(`  held back ${file}: names ${hits.join(', ')}`);
     }
+    outputs.count = String(kept);
     line = `nightly: ${kept} of ${files.length} changeset(s) kept; ${files.length - kept} held back so no package create-ifc-lite 1.16.2 pins gets a nightly`;
   } else if (mode === 'vet') {
     const sha = argValue(argv, '--sha');

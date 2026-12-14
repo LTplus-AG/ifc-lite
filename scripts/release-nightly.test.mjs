@@ -64,7 +64,7 @@ test('mainGateVerdict: the latest main run decides, by its gate job; a run in pr
 /**
  * A fake `gh api` serving only the endpoints readTarget should call, the way
  * GitHub does: the run listing honours its query filters, and a check suite's
- * check runs default to the latest one. Any other endpoint (the commit-wide
+ * check runs are filtered by `check_name` and default to the latest one. Any other endpoint (the commit-wide
  * check runs, say) throws. Each `runs` entry is a test.yml run whose check
  * suite holds the gate's check runs, oldest first.
  */
@@ -80,7 +80,8 @@ function fakeGitHub({ main, runs }) {
       return JSON.stringify({ total: hit.length, runs: hit.map((r) => ({ id: r.id, check_suite_id: r.id, status: 'completed', conclusion: r.conclusion, created_at: r.created_at })) });
     }
     const suite = /^\/repos\/o\/r\/check-suites\/(\d+)\/check-runs$/.exec(url.pathname)?.[1];
-    if (suite) return JSON.stringify((runs.find((r) => r.id === Number(suite))?.gate ?? []).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
+    const checkName = args[args.indexOf(`check_name=${CI_GATE}`)] ? CI_GATE : null;
+    if (suite) return JSON.stringify((runs.find((r) => r.id === Number(suite))?.gate ?? []).filter((g) => g.name === checkName).slice(-1).map(({ status, conclusion }) => ({ status, conclusion })));
     throw new Error(`fake GitHub: no endpoint for ${args.join(' ')}`);
   };
 }
@@ -300,6 +301,7 @@ test('CLI prune: deletes the changesets that name a held-back package, keeps the
   writeFileSync(join(dir, 'README.md'), '# not a changeset\n');
   const r = await run(['prune'], { env: w.env, cwd: w.root });
   assert.deepEqual(readdirSync(dir).sort(), ['README.md', 'lca.md']);
+  assert.equal(w.output(), 'count=1\n');
   assert.match(r.line, /1 of 3 changeset\(s\) kept; 2 held back/);
 });
 
@@ -312,6 +314,12 @@ test('CLI target --recheck: a built nightly that does not ship warns', async () 
   // The first check skipping is routine, and a recheck that passes is quiet.
   assert.equal(warned(await logsOf(() => run(['target'], { env, target: moved }))).length, 0);
   assert.equal(warned(await logsOf(() => run(['target', '--recheck'], { env, target: () => ({ tip: { sha: SHA, verdict: 'success' }, sha: SHA, skipped: [] }) }))).length, 0);
+});
+
+test('the script imports only node builtins and local files: `target` and `pending` run before `pnpm install`', () => {
+  const source = readFileSync(join(REPO_ROOT, 'scripts/release-nightly.mjs'), 'utf8');
+  const bare = [...source.matchAll(/^import [^;]*? from '([^']+)';/gms)].map((m) => m[1]).filter((spec) => !spec.startsWith('node:') && !spec.startsWith('.'));
+  assert.deepEqual(bare, []);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {
@@ -400,8 +408,14 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
 test('WIRING: the nightly publishes the vetted pack to nightly, with provenance, and never pushes or tags', () => {
   const runs = nightlyJob.steps.map((s) => s.run ?? '').join('\n');
   const vet = step('Version, plan and vet the snapshot').run;
-  // The held-back changesets are gone before Changesets reads any.
-  assert.match(vet, /^node scripts\/release-nightly\.mjs prune\npnpm changeset version --snapshot nightly\n/);
+  assert.match(vet, /^pnpm changeset version --snapshot nightly\n/);
+  // The held-back changesets are gone before Changesets reads any, and none left
+  // skips `changeset version`, which fails on zero changesets.
+  assert.equal(step('Hold back what stable scaffolds pin').run, 'node scripts/release-nightly.mjs prune');
+  const at = (name) => nightlyJob.steps.findIndex((s) => s.name === name);
+  assert.ok(at('Install Dependencies') < at('Hold back what stable scaffolds pin'));
+  assert.ok(at('Hold back what stable scaffolds pin') < at('Version, plan and vet the snapshot'));
+  assert.equal(step('Version, plan and vet the snapshot').if, "steps.prune.outputs.count != '' && steps.prune.outputs.count != '0'");
   assert.match(vet, /node scripts\/release-nightly\.mjs vet/);
   // Provenance names GITHUB_SHA, so the job builds the commit it checked out: no second checkout.
   assert.equal(nightlyJob.steps.filter((s) => s.uses?.startsWith('actions/checkout')).length, 1);

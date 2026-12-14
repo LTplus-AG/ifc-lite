@@ -62,6 +62,8 @@ describe('architectural-types shapes (#13375)', () => {
     }>();
     expectTypeOf<keyof Arch.ArchitecturalLine>().toEqualTypeOf<keyof DrawingLine | 'lineWeight' | 'lineStyle' | 'semanticType'>();
     expectTypeOf<Arch.ArchitecturalLine>().toExtend<DrawingLine>();
+    // Inherited fields keep the base's exact types (no narrowing override).
+    expectTypeOf<Pick<Arch.ArchitecturalLine, keyof DrawingLine>>().toEqualTypeOf<Pick<DrawingLine, keyof DrawingLine>>();
   });
 
   it('pins symbol types', () => {
@@ -108,6 +110,8 @@ describe('architectural-types shapes (#13375)', () => {
     expectTypeOf<keyof Arch.ArchitecturalDrawing2D>()
       .toEqualTypeOf<keyof Drawing2D | 'symbols' | 'layers' | 'architecturalLines' | 'openings'>();
     expectTypeOf<Arch.ArchitecturalDrawing2D>().toExtend<Drawing2D>();
+    // Inherited fields keep the base's exact types (no narrowing override).
+    expectTypeOf<Pick<Arch.ArchitecturalDrawing2D, keyof Drawing2D>>().toEqualTypeOf<Pick<Drawing2D, keyof Drawing2D>>();
   });
 });
 

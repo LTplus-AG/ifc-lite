@@ -417,10 +417,11 @@ fn spatial_segment_uses_ref_direction_for_heading_and_axis_for_tilt_13373() {
     assert!(error.to_string().contains("Curve segment must be a reference"));
 }
 
-/// #13567. Exercise the segment sampler directly. The strict alignment
-/// validator would reject bad records before they reached this path.
+/// #13567. Exercise the segment sampler directly, past strict validation.
+/// Only a missing first number refuses the segment, and an unresolved
+/// heading means +X.
 #[test]
-fn planar_sampler_defaults_only_an_omitted_heading_13373() {
+fn planar_sampler_keeps_tolerant_leaf_decoding_13373() {
     let sample = |coords: &str, ratios: &str, reference: &str| {
         let data = format!(
             "DATA;\n#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
@@ -429,20 +430,47 @@ fn planar_sampler_defaults_only_an_omitted_heading_13373() {
         );
         let mut decoder = EntityDecoder::new(&data);
         let segment = decoder.decode_by_id(6).unwrap();
-        let points = crate::curve_segment::sample_curve_segment(&segment, &mut decoder);
-        (points, decoder.refused_record_ids())
+        let points = crate::curve_segment::sample_curve_segment(&segment, &mut decoder)
+            .map(|points| points.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>());
+        assert!(decoder.refused_record_ids().is_empty(), "{coords} / {ratios} / {reference}");
+        points
     };
-    let (valid, refused) = sample("7.,-3.", "1.,0.", "$");
-    assert!(refused.is_empty());
-    let [start, end] = valid.as_deref().unwrap() else {
-        panic!("a line segment should have two endpoints");
-    };
-    assert_eq!([start.x, start.y, start.z], [7., -3., 0.]);
-    assert_eq!([end.x, end.y, end.z], [11., -3., 0.]);
+    let line = |x: f64, y: f64| Some(vec![[x, y, 0.], [x + 4., y, 0.]]);
+    assert_eq!(sample("7.,-3.", "1.,0.", "$"), line(7., -3.));
+    assert_eq!(sample("7.", "1.,0.", "#2"), line(7., 0.), "a missing Y reads as 0");
+    assert_eq!(sample("IFCLENGTHMEASURE(7.),-3.", "1.,0.", "#2"), line(7., -3.));
+    assert_eq!(sample("7.,-3.", "1.,$", "#2"), line(7., -3.), "a missing ratio reads as 0");
+    assert_eq!(sample("7.,-3.", "1.,0.", "#999"), line(7., -3.), "dangling heading is +X");
+    assert_eq!(sample("$,-3.", "1.,0.", "#2"), None, "the first coordinate is required");
+    assert_eq!(sample("7.,-3.", "$,1.", "#2"), None, "the first ratio is required");
+}
 
-    for (coords, ratios, id) in [("7.", "1.,0.", 1), ("7.,-3.", "1.,$", 2)] {
-        let (points, refused) = sample(coords, ratios, "#2");
-        assert!(points.is_none(), "sampled malformed leaf #{id}");
-        assert_eq!(refused, [id]);
+/// #13567. Through the composite-curve sampler (directrix and linear
+/// placement), a sloppy placement leaf samples densely, exactly like its
+/// clean equivalent.
+#[test]
+fn composite_curve_keeps_tolerant_placement_leaves_13373() {
+    let clean = "#30=IFCCARTESIANPOINT((7.,-3.,12.));\n#31=IFCDIRECTION((0.,0.,1.));\n\
+                 #32=IFCDIRECTION((0.,1.,0.));\n#33=IFCAXIS2PLACEMENT3D(#30,#31,#32);\n\
+                 #34=IFCVECTOR(#32,1.);\n#35=IFCLINE(#30,#34);\n\
+                 #36=IFCCURVESEGMENT(.CONTINUOUS.,#33,IFCLENGTHMEASURE(2.),IFCLENGTHMEASURE(6.),#35);\n\
+                 #37=IFCCOMPOSITECURVE((#36),.F.);";
+    let points = |from: &str, to: &str| {
+        assert_eq!(clean.matches(from).count(), 1, "{from}");
+        let data = format!("DATA;\n{}\nENDSEC;", clean.replace(from, to));
+        let mut decoder = EntityDecoder::new(&data);
+        let curve = decoder.decode_by_id(37).unwrap();
+        crate::ProfileProcessor::new(ifc_lite_core::IfcSchema::new())
+            .get_curve_points(&curve, &mut decoder, crate::TessellationQuality::Medium)
+            .map_err(|e| e.to_string())
+    };
+    for (from, sloppy, equivalent) in [
+        ("((7.,-3.,12.))", "((IFCLENGTHMEASURE(7.),-3.,12.))", "((7.,-3.,12.))"),
+        ("((0.,1.,0.))", "((1.,$,0.))", "((1.,0.,0.))"),
+        ("#30,#31,#32", "#30,#31,#999", "#30,#31,$"),
+    ] {
+        let expected = points(from, equivalent).unwrap();
+        assert_eq!(expected.first(), Some(&nalgebra::Point3::new(7., -3., 12.)), "{sloppy}");
+        assert_eq!(points(from, sloppy), Ok(expected), "{sloppy}");
     }
 }

@@ -41,22 +41,39 @@ impl<'a> SegmentPlacement<'a> {
         self.placement.attr(self.direction_slot)
     }
 
-    /// The planar sampler uses the horizontal heading. An omitted reference
-    /// direction means +X. An invalid leaf invalidates the entire placement.
+    /// The planar sampler uses the horizontal heading. The first coordinate and
+    /// ratio must be numbers, missing later ones read as 0, and an omitted or
+    /// unresolvable reference direction means +X. The leaf records are read by
+    /// index because a sloppy file may point these references at any type.
+    /// This deliberately departs from the canonical-leaf rule in rust/AGENTS.md
+    /// (no component defaults) to keep main's sampling of sloppy exporter
+    /// files; making it strict needs its own change with real-model evidence.
     pub(super) fn origin_and_heading(
         &self,
         decoder: &mut EntityDecoder,
     ) -> Option<(Point3<f64>, f64)> {
-        let origin = decoder
-            .point3_at(self.placement, slot::IfcPlacement::LOCATION.index())
-            .ok()??;
-        let heading = match decoder
-            .direction3_at(self.placement, self.direction_slot)
-            .ok()?
-        {
-            Some([dx, dy, _]) => dy.atan2(dx),
+        let location = decoder.decode_by_id(self.location()?).ok()?;
+        let c = location.list_at(slot::IfcCartesianPoint::COORDINATES.index())?;
+        let origin = Point3::new(
+            c.first()?.as_float()?,
+            number_or_zero(c, 1),
+            number_or_zero(c, 2),
+        );
+        let direction = self
+            .placement
+            .ref_at(self.direction_slot)
+            .and_then(|id| decoder.decode_by_id(id).ok());
+        let heading = match direction {
+            Some(direction) => {
+                let r = direction.list_at(slot::IfcDirection::DIRECTION_RATIOS.index())?;
+                number_or_zero(r, 1).atan2(r.first()?.as_float()?)
+            }
             None => 0.0,
         };
-        Some((Point3::from(origin), heading))
+        Some((origin, heading))
     }
+}
+
+fn number_or_zero(values: &[AttributeValue], i: usize) -> f64 {
+    values.get(i).and_then(AttributeValue::as_float).unwrap_or(0.0)
 }

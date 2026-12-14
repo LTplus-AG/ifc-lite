@@ -17,7 +17,7 @@ import { defaultCacheDir, publish } from './site-context-cache.js';
 export interface LcaDatasetOptions {
   /** A `lcadata/dataset@1` file; nothing is fetched or cached. */
   file?: string;
-  /** A KBOB edition (`9.0`, the default; `2009-1-2022-v9.0`), or `current`, which moves when KBOB publishes. */
+  /** A KBOB edition: a full key (`2009-1-2022-v9.0`, the default), a label (`9.0`, any edition with it), or `current`. */
   edition?: string;
   /** Fetch again even when the edition is cached. */
   refresh: boolean;
@@ -25,8 +25,11 @@ export interface LcaDatasetOptions {
 
 /** How long the first fetch may take before the command gives up and suggests `--dataset`. */
 const FETCH_TIMEOUT_MS = 60_000;
-/** KBOB 2009/1:2022 v9.0, the edition #13585 asks for; `current` is opt-in so results stay reproducible. */
-const DEFAULT_EDITION = '9.0';
+/**
+ * KBOB 2009/1:2022 v9.0, the edition #13585 asks for. The full key, so another recommendation's v9.0 is refused;
+ * `current` is opt-in so results stay reproducible.
+ */
+const DEFAULT_EDITION = '2009-1-2022-v9.0';
 
 async function readDatasetFile(path: string): Promise<LcaDataset> {
   return parseDataset(JSON.parse(await readFile(path, 'utf-8')));
@@ -45,13 +48,14 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
   const requested = options.edition ?? DEFAULT_EDITION;
   let edition: string;
   try {
-    // Only current or a KBOB label comes back, so it is safe as a file name.
+    // Throws unless requested is current (or an alias), a KBOB label or a full key, so it is safe as a file name.
     edition = kbobEditionLabel(requested);
   } catch (err) {
     throw new Error(`--edition: ${(err as Error).message}`);
   }
   const dir = defaultCacheDir('lca');
-  const cached = join(dir, `kbob-${edition}.json`);
+  // A full key gets its own file, so `--edition 9.0` never replaces the pinned default's copy.
+  const cached = join(dir, `kbob-${edition === 'current' ? edition : requested}.json`);
   if (!options.refresh) {
     try {
       const dataset = await readDatasetFile(cached);

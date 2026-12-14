@@ -72,7 +72,7 @@ export function buildHelp(version: string): string {
               [--mass-range min|mean|max] [--separator CHAR] [--out F]  Per-material breakdown, totals, and uncalculated shares by reason
               [--assign MATERIAL=CODE ...] [--min-score N]  Replace an automatic KBOB match (2.002 from a spreadsheet = 02.002);
                                                   leave matches scoring below N unassigned (default 0.5)
-              [--dataset FILE | --edition E [--refresh]]  KBOB data (default edition 9.0): fetched from lcadata.ch once and cached, or a file
+              [--dataset FILE | --edition E [--refresh]]  KBOB data (default 2009-1-2022-v9.0): fetched from lcadata.ch once and cached, or a file
     mutate    <file.ifc> --id N --set P=V --out F  Modify properties/attributes and save
     generate-spaces <file.ifc> --out F           Derive IfcSpace from walls (slab/roof-aware height)
     derive-structural <file.ifc> --out F         Derive a linked structural analysis model from beams, columns, slabs, walls

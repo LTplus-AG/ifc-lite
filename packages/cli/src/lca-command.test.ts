@@ -545,14 +545,14 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
     const lcaCache = join(dir, 'cache', 'ifc-lite', 'lca');
-    // The default is KBOB 9.0, as #13585 asks: results do not move when KBOB publishes.
-    const cached = join(lcaCache, 'kbob-9.0.json');
+    // The default is KBOB 2009/1:2022 v9.0, as #13585 asks: results do not move when KBOB publishes.
+    const cached = join(lcaCache, 'kbob-2009-1-2022-v9.0.json');
 
     // Offline with nothing cached: exit 1, naming the cache and --dataset.
     const offline = runCli(['lca', modelPath, '--json'], dir);
     expect(offline.status).toBe(1);
     expect(offline.stdout).toBe('');
-    expect(offline.stderr).toContain('could not load KBOB 9.0 from lcadata.ch');
+    expect(offline.stderr).toContain('could not load KBOB 2009-1-2022-v9.0 from lcadata.ch');
     expect(offline.stderr).toContain('--dataset <file>');
     expect(existsSync(cached)).toBe(false);
 
@@ -560,11 +560,14 @@ describe('ifc-lite lca command (#13585)', () => {
     const server = spawn(process.execPath, [
       '-e',
       `const body = require('fs').readFileSync(${JSON.stringify(KBOB)});
+       // Editions served under another recommendation's key, which a full-key pin (the default included) must refuse.
+       const foreign = Object.fromEntries(
+         [['/api/kbob/datasets/8.02', '2030-1-2030-v8.02'], ['/other/api/kbob/datasets/9.0', '2030-1-2030-v9.0']]
+           .map(([url, version]) => [url, JSON.stringify({ ...JSON.parse(body), version })]),
+       );
        const s = require('http').createServer((req, res) => {
          process.stderr.write(req.url + '\\n');
-         // 8.02 is served under another recommendation's key, so a full-key pin must refuse it.
-         const other = JSON.stringify({ ...JSON.parse(body), version: '2030-1-2030-v8.02' });
-         if (req.url === '/api/kbob/datasets/8.02') { res.writeHead(200); res.end(other); return; }
+         if (foreign[req.url]) { res.writeHead(200); res.end(foreign[req.url]); return; }
          if (req.url !== '/api/kbob/datasets/9.0') { res.writeHead(404); res.end(); return; }
          res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(body);
        });
@@ -584,7 +587,7 @@ describe('ifc-lite lca command (#13585)', () => {
       });
       expect(wrongKey.status).toBe(1);
       expect(wrongKey.stderr).toContain("asked lcadata.ch for '2009-1-2022-v8.02', got '2030-1-2030-v8.02'");
-      expect(existsSync(join(lcaCache, 'kbob-8.02.json'))).toBe(false);
+      expect(existsSync(join(lcaCache, 'kbob-2009-1-2022-v8.02.json'))).toBe(false);
       // The host answered 404: the edition does not exist, so do not suggest retrying.
       const unknown = runCli(['lca', modelPath, '--json', '--edition', '7.0'], dir, {
         IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}`,
@@ -598,7 +601,16 @@ describe('ifc-lite lca command (#13585)', () => {
         XDG_CACHE_HOME: join(dir, 'empty-cache'),
       });
       expect(noDefault.status).toBe(1);
-      expect(noDefault.stderr).toContain("KBOB 9.0 (the default edition): lcadata.ch has no KBOB edition '9.0'");
+      expect(noDefault.stderr).toContain(
+        "KBOB 2009-1-2022-v9.0 (the default edition): lcadata.ch has no KBOB edition '2009-1-2022-v9.0'",
+      );
+      // The default pins KBOB 2009/1:2022 v9.0, not whichever v9.0 the host serves.
+      const otherNine = runCli(['lca', modelPath, '--json'], dir, {
+        IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}/other`,
+        XDG_CACHE_HOME: join(dir, 'empty-cache'),
+      });
+      expect(otherNine.status).toBe(1);
+      expect(otherNine.stderr).toContain("asked lcadata.ch for '2009-1-2022-v9.0', got '2030-1-2030-v9.0'");
     } finally {
       server.kill();
     }
@@ -651,12 +663,18 @@ describe('ifc-lite lca command (#13585)', () => {
       expect(bad.stderr, message).toContain(message);
     }
 
-    // A cached full-key pin must match the whole key, not only its label.
-    writeFileSync(
-      join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-9.0.json'),
-      JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), version: '2030-1-2030-v9.0' }),
-    );
-    const staleKey = runCli(['lca', modelPath, '--json', '--edition', '2009-1-2022-v9.0'], dir);
+    // The label takes any v9.0 edition, from its own cache file, which the pinned default never reads.
+    const otherNineJson = JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), version: '2030-1-2030-v9.0' });
+    writeFileSync(join(lcaCache, 'kbob-9.0.json'), otherNineJson);
+    const anyNine = runCli(['lca', modelPath, '--json', '--edition', '9.0'], dir);
+    expect(anyNine.status, anyNine.stderr).toBe(0);
+    expect(JSON.parse(anyNine.stdout).dataset.version).toBe('2030-1-2030-v9.0');
+    const stillPinned = runCli(['lca', modelPath, '--json'], dir);
+    expect(stillPinned.status, stillPinned.stderr).toBe(0);
+    expect(JSON.parse(stillPinned.stdout).dataset.version).toBe('2009-1-2022-v9.0');
+    // A cached full-key pin, the default included, must match the whole key, not only its label.
+    writeFileSync(cached, otherNineJson);
+    const staleKey = runCli(['lca', modelPath, '--json'], dir);
     expect(staleKey.status).toBe(1);
     expect(staleKey.stderr).toContain('it holds 2030-1-2030-v9.0, not 2009-1-2022-v9.0');
 

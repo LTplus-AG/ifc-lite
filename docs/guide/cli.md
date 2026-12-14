@@ -305,7 +305,7 @@ Calculate per-material and model-wide embodied impacts (GWP, UBP 2021, and prima
 
 Any share that cannot be quantified, matched, or unit-converted is omitted from the totals rather than counted as zero, and all uncalculated shares are listed by reason (`unresolved`, `incomplete`, `no-quantity`, `unassigned`, `unknown-code`, `unit-mismatch`, `mass-range`, `invalid-quantity`, `overflow`) so partial totals are clearly marked.
 
-The first run fetches KBOB 2009/1:2022 v9.0 from lcadata.ch and caches it in `$XDG_CACHE_HOME/ifc-lite/lca` (default `~/.cache/ifc-lite/lca`). Later runs use the cached copy and work offline; `--refresh` fetches it again, and `--edition` picks another edition (`8.02`, or `current` for whatever KBOB publishes last), cached separately. Without network access or a cached copy the command exits with an error; pass `--dataset <file>` (a `lcadata/dataset@1` document) to work fully offline. `IFC_LITE_LCADATA_URL` points the fetch at another host, such as a mirror or proxy.
+The first run fetches KBOB 2009/1:2022 v9.0 (edition key `2009-1-2022-v9.0`) from lcadata.ch and caches it in `$XDG_CACHE_HOME/ifc-lite/lca` (default `~/.cache/ifc-lite/lca`). Later runs use the cached copy and work offline; `--refresh` fetches it again, and `--edition` picks another edition (`8.02`, `9.0` for any v9.0 edition, or `current` for whatever KBOB publishes last), cached separately. Without network access or a cached copy the command exits with an error; pass `--dataset <file>` (a `lcadata/dataset@1` document) to work fully offline. `IFC_LITE_LCADATA_URL` points the fetch at another host, such as a mirror or proxy.
 
 Automatic matches are lexical guesses that nobody has reviewed, and some are wrong. Each material shows where its KBOB code came from: `auto` with the match score, or `assigned` when you set it with `--assign`. When the totals rest on any automatic match, the table says so, the CSV `Total` row carries `auto:N` in `MatchSource`, and the JSON `summary.autoMatchedMaterials` counts them. Check each `auto` code and correct wrong ones with `--assign`. The CSV ends with a `dataset` row naming the KBOB edition and its attribution.
 
@@ -331,7 +331,7 @@ ifc-lite lca model.ifc --dataset kbob-9.0.json
 | `--assign <material>=<code>` | Use this KBOB code for the material instead of the automatic match (repeatable). A code a spreadsheet stripped of its leading zero (`2.002`) resolves to `02.002` when only one code has that value. Refused if the code is not in the loaded dataset or the material is not in the model |
 | `--min-score <n>` | Leave automatic matches scoring below `n` (0 to 1, default 0.5) unassigned, so they count as not calculated |
 | `--dataset <file>` | Read the KBOB dataset from this `lcadata/dataset@1` file instead of lcadata.ch |
-| `--edition <e>` | KBOB edition to fetch: `9.0` (default), another label such as `8.02`, a full key such as `2009-1-2022-v9.0`, or `current` |
+| `--edition <e>` | KBOB edition to fetch: a full key such as `2009-1-2022-v9.0` (default), a label such as `9.0` or `8.02` (any edition with that version), or `current` |
 | `--refresh` | Fetch the edition again even when it is cached |
 | `--separator <char>` | CSV delimiter (default `,`; supports `\t` for TSV) |
 | `--out <file>` | Write output to a file instead of stdout |
@@ -2012,7 +2012,7 @@ Add this to your project's `CLAUDE.md` to help Claude Code use ifc-lite:
 Use `ifc-lite` CLI for BIM/IFC file operations:
 - `ifc-lite info <file>` - model summary
 - `ifc-lite stats <file>` - model KPIs and health check
-- `ifc-lite lca <file> --json` - life cycle assessment (KBOB from lcadata.ch, default edition 9.0; `--dataset <file>` offline)
+- `ifc-lite lca <file> --json` - life cycle assessment (KBOB from lcadata.ch, default edition 2009-1-2022-v9.0; `--dataset <file>` offline)
 - `ifc-lite query <file> --type <T> --json` - query entities
 - `ifc-lite query <file> --type <T> --all --json` - full entity data
 - `ifc-lite props <file> --id <N>` - single entity details

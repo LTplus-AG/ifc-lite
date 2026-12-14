@@ -27,8 +27,9 @@ interface ModelSpec {
 const TELEMETRY_ONLY = process.env.CAMERA_E2E_TELEMETRY_ONLY === '1';
 const OUT_DIR = process.env.CAMERA_E2E_OUT_DIR ?? '';
 const EXTRA_MODEL_PATH = process.env.CAMERA_E2E_EXTRA_MODEL ?? '';
-/** CDP CPU slowdown factor (e.g. 4-6) to reproduce a loaded CI runner locally (#13673). */
-const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE ?? '0');
+/** CDP CPU slowdown factor (e.g. 4-6) for every test in this file, to reproduce a loaded CI runner locally (#13673). */
+const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE ?? '1');
+if (!(CPU_THROTTLE >= 1)) throw new Error(`CAMERA_E2E_CPU_THROTTLE must be a number >= 1, got ${process.env.CAMERA_E2E_CPU_THROTTLE}`);
 
 /** Small 2 m × 2 m × 1.5 m hollow-room cabin with interior column (IFC4, metres, Z-up). */
 function smallCabinIfc(): { name: string; content: string } {
@@ -435,7 +436,7 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
         new Promise<number>((r) => requestAnimationFrame(r)),
         new Promise<number>((r) => setTimeout(() => r(performance.now()), 1000)),
       ]);
-      if (now > deadline) throw new Error('Viewer did not draw 10 consecutive frames under 100 ms apart within 60 s');
+      if (now > deadline) throw new Error('Page did not run 10 consecutive animation frames under 100 ms apart within 60 s');
       streak = now - last <= 100 ? streak + 1 : 0;
       last = now;
     }
@@ -456,7 +457,7 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
       let frames = 0;
       while (!zoomed) {
         if (frames >= 120) throw new Error('No zoom camera-interaction event within 120 frames of a wheel notch');
-        if (performance.now() > deadline) throw new Error(`Page drew only ${frames} frames in 30 s after a wheel notch`);
+        if (performance.now() > deadline) throw new Error(`Page ran only ${frames} animation frames in 30 s after a wheel notch`);
         const drew = await Promise.race([
           new Promise<boolean>((r) => requestAnimationFrame(() => r(true))),
           new Promise<boolean>((r) => setTimeout(() => r(false), 1000)),

@@ -28,6 +28,7 @@ export const MAX_XLSX_TEXT = 8_000_000;
 const INFLATE_SLICE = 4096;
 
 const broken = (cause?: unknown): Error => new Error('the xlsx file is not a zip it can read', { cause });
+const unreadable = (cause?: unknown): Error => new Error('the xlsx file is not a workbook it can read', { cause });
 const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
 
 /** Deflated `data` inflated a slice at a time, stopping once the output passes `budget` bytes, then throwing. */
@@ -162,12 +163,13 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   const parser = new Parser();
   // The parser's own errors mean a broken part; a limit a handler throws passes through as it is.
   parser.on('error', (cause) => {
-    throw broken(cause);
+    throw unreadable(cause);
   });
   parser.on('opentag', (node) => {
     const parent = open.at(-1);
     const name = local(node.name);
-    const keep = parent === undefined ? name === kind : !!parent && !!tree[parent].kids?.includes(name);
+    if (parent === undefined && name !== kind) throw unreadable();
+    const keep = parent === undefined || (!!parent && !!tree[parent].kids?.includes(name));
     open.push(keep ? name : null);
     if (!keep) return;
     const attributes = node.attributes as Record<string, string>;
@@ -203,7 +205,7 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   parser.on('closetag', (node) => {
     if (open.pop()) write(`</${node.name}>`);
   });
-  // Not closed, as exceljs does not close it: a part cut off before its root ends is read as far as it goes.
+  // Not closed, as exceljs does not close it: exceljs decides what to make of a part cut off or empty.
   parser.write(xml);
   chunks.push(encoder.encode(out));
   return joined(chunks);
@@ -335,11 +337,11 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
   // zipSync returns an array filling its own buffer, so the buffer is the zip. A part exceljs cannot make sense
-  // of (empty, cut off, missing what it reads) fails inside exceljs with its own errors.
+  // of (empty, cut off, missing what it reads) makes it throw a TypeError; its own errors name the problem.
   try {
     await wb.xlsx.load(bounded.buffer as ArrayBuffer);
   } catch (cause) {
-    throw new Error('the xlsx file is not a workbook it can read', { cause });
+    throw cause instanceof TypeError ? unreadable(cause) : cause;
   }
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');

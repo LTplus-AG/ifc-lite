@@ -79,8 +79,7 @@ pub(super) struct PassContext<'c> {
     /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
     pub(super) worker_point_caches: WorkerPointCaches,
     pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
-    /// Request cancellation propagated explicitly onto every Rayon worker.
-    pub(super) cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) cancel: Option<Arc<std::sync::atomic::AtomicBool>>, // installed on every worker
     /// Some job of this pass started on a thread inside a resource scope
     /// (account, source stop, terminal domain) it did not install: its output
     /// may be refused or degraded by that scope (`jobs::run_job`).
@@ -340,6 +339,7 @@ pub(super) fn run<'c>(
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
         let (chunk_meshes, chunk_styles) = super::scheduling::run_chunk(jobs_chunk, &ctx);
+        if cancelled(req) { break } // cancelled mid-chunk: kernels degraded it, emit none
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();

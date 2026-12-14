@@ -154,7 +154,6 @@ pub fn check_current() -> Result<(), ProgramStop> {
     if let Err(error) = account {
         return Err(stop(error));
     }
-    // External cancellation is not latched into account or source state.
     if cancellation_requested() {
         return Err(ProgramStop::Cancelled);
     }
@@ -367,7 +366,8 @@ pub fn detached<T>(operation: impl FnOnce() -> T) -> T {
         ))]
         owned: owned::OWNED.with(|slot| slot.borrow_mut().take()),
     };
-    operation()
+    // A stolen task belongs to another request: it must not see this one's token.
+    cancellation::with_cancellation(None, operation)
 }
 
 /// Install only a validated source capability's shared terminal handle. The

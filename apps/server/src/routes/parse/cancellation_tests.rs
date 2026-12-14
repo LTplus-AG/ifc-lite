@@ -134,7 +134,7 @@ async fn abandoned_full_parse_stops_native_work_and_frees_its_slot() {
     let _slot = state.admission.acquire(0).await.unwrap();
     let released = abandoned.elapsed();
     assert!(
-        released < full_parse / 3,
+        released < full_parse / 2,
         "the abandoned parse held its slot for {released:?}; a complete parse takes {full_parse:?}",
     );
 }

@@ -45,6 +45,7 @@ interface Summary {
   indicator: string; coloursShown: boolean; canUndo: boolean; canRedo: boolean;
   dataset: { source: string; version: string };
   totals: Record<'gwp' | 'ubp21' | 'pe', number>;
+  overrideCount: number;
   overrides: { materialName: string; code: string; quantityFactor: number }[];
   materials: { materialName: string | null; code: string | null; impact: number }[];
 }
@@ -90,12 +91,13 @@ describe('LCA operations (#13356)', () => {
     const beton = base.materials.find((m) => m.materialName === 'Beton');
     assert.ok(beton?.code);
     const doubled = await run('lca.setOverride', { materialName: 'Beton', code: beton.code, quantityFactor: 2 });
-    assert.deepEqual(doubled.overrides, [{ materialName: 'Beton', code: beton.code, quantityFactor: 2 }]);
+    assert.equal(doubled.overrideCount, 1);
+    assert.deepEqual((await run('lca.assess')).overrides, [{ materialName: 'Beton', code: beton.code, quantityFactor: 2 }]);
     assert.ok(doubled.totals.gwp > base.totals.gwp);
     assert.equal((await run('lca.history', { action: 'undo' })).totals.gwp, base.totals.gwp);
     assert.equal((await run('lca.history', { action: 'redo' })).totals.gwp, doubled.totals.gwp);
     const cleared = await run('lca.history', { action: 'clear' });
-    assert.deepEqual([cleared.overrides, cleared.canUndo, cleared.canRedo], [[], true, false]);
+    assert.deepEqual([cleared.overrideCount, cleared.canUndo, cleared.canRedo], [0, true, false]);
     await assert.rejects(run('lca.history', { action: 'redo' }), /nothing to redo/);
     await assert.rejects(run('lca.history', { action: 'clear' }), /no what-if overrides/);
   });
@@ -113,18 +115,47 @@ describe('LCA operations (#13356)', () => {
   });
 
   it('colours by impact with the panel closed, follows the indicator and an override, and removes the colours', async () => {
+    // [wall, slab] colours. The concrete wall is the larger GWP and the glulam
+    // slab the larger primary energy, so each step below swaps the two.
+    const colours = () => {
+      const map = layer()?.colorOverrides;
+      assert.equal(map?.size, 2);
+      return [...map.keys()].sort((x, y) => x - y).map((id) => map.get(id));
+    };
     await run('lca.setColours', { shown: true });
-    const gwp = layer()?.colorOverrides;
-    assert.equal(gwp?.size, 2);
-    await run('lca.setIndicator', { indicator: 'ubp21' });
-    assert.equal(useViewerStore.getState().lcaIndicator, 'ubp21');
-    assert.notEqual(layer()?.colorOverrides, gwp);
-    const before = layer();
-    const { materials } = await run('lca.assess');
-    await run('lca.setOverride', { materialName: 'Brettschichtholz', code: materials.find((m) => m.materialName === 'Beton')?.code, quantityFactor: 1 });
-    assert.notEqual(layer(), before);
+    const [high, low] = colours();
+    assert.notDeepEqual(high, low);
+    await run('lca.setIndicator', { indicator: 'pe' });
+    assert.deepEqual(colours(), [low, high]);
+    // The wall priced as glulam: 2 m³ against the slab's 0.5 m³.
+    await run('lca.setOverride', { materialName: 'Beton', code: '07.002', quantityFactor: 1 });
+    assert.deepEqual(colours(), [high, low]);
     await run('lca.setColours', { shown: false });
     assert.equal(layer(), undefined);
+  });
+
+  it('refuses a write whose models were torn down after the match, and writes nothing (Astra on e3e087c148)', async () => {
+    let calls = 0;
+    // The match checkpoints once; the teardown lands at the write's checkpoint after it.
+    context = { ...context, checkpoint: () => { if (++calls === 2) useViewerStore.getState().clearAllModels(); } };
+    await assert.rejects(run('lca.setColours', { shown: true }), /models changed/);
+    assert.equal(calls, 2);
+    assert.equal(useViewerStore.getState().lcaColoursShown, false);
+    assert.equal(layer(), undefined);
+  });
+
+  it('answers a write with a fixed-size state however many materials there are (Astra on e3e087c148)', async () => {
+    const names = Array.from({ length: 300 }, (_, i) => `${'Material '.repeat(26)}${i}`);
+    const rows = names.flatMap((name, i) => [
+      `#${1000 + i}=IFCWALL('w${i}',$,'Wall',$,$,$,$,$,$);`,
+      `#${2000 + i}=IFCMATERIAL('${name}',$,$);`,
+      `#${3000 + i}=IFCRELASSOCIATESMATERIAL('a${i}',$,$,$,(#${1000 + i}),#${2000 + i});`,
+    ]);
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC.replace('ENDSEC;\nEND-ISO', `${rows.join('\n')}\nENDSEC;\nEND-ISO`)).buffer, { disableWorkerScan: true });
+    useViewerStore.setState({ models: new Map([['a', { ...fixtureModel('a'), ifcDataStore: store }]]) });
+    assert.ok(JSON.stringify(await run('lca.assess')).length > 300 * 240);
+    const written = JSON.stringify(await run('lca.setIndicator', { indicator: 'ubp21' }));
+    assert.ok(written.length < 2000, `${written.length} bytes`);
   });
 
   it('refuses every operation with no model loaded, and writes nothing', async () => {

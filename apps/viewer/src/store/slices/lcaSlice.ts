@@ -11,7 +11,8 @@
 import type { StateCreator } from 'zustand';
 import type { IndicatorKey, Override } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride, type OverrideHistory } from '@/lib/lca/override-history';
-import { defineSliceTeardown } from '../teardown.js';
+import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
+import { defineSliceTeardown, type TeardownState } from '../teardown.js';
 
 export interface LcaSlice {
   lcaOverrides: OverrideHistory;
@@ -65,18 +66,24 @@ function validOverride(override: Override): Override | null {
   return { materialName, code, quantityFactor: factor + 0 }; // + 0 turns -0 into 0
 }
 
-const reset = () => ({ lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false });
+/** Also drops the impact colours, which outlive the panel while they are on; other overlay layers stay. */
+const reset = (_: unknown, { overlayLayers }: TeardownState) => {
+  if (!overlayLayers?.has(LCA_OVERLAY_LAYER_ID)) return { lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false };
+  const layers = new Map(overlayLayers);
+  layers.delete(LCA_OVERLAY_LAYER_ID);
+  return { lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, overlayLayers: layers };
+};
 
 /** Overrides name the assessed models' materials: they go with those models. The indicator is a preference. */
 export const lcaTeardown = defineSliceTeardown(
   'lcaSlice',
-  ['lcaOverrides', 'lcaColoursShown'],
+  ['lcaOverrides', 'lcaColoursShown', 'overlayLayers'],
   {
     'session-reset': reset,
     // Overrides are keyed by material name, which the remaining models may
     // still use; with the last model gone they name nothing.
     // Decided from the models left, not the active id, which can be null with models loaded.
-    'model-removed': (scope, state) => ([...(state.models?.keys() ?? [])].some((id) => id !== scope.modelId) ? {} : reset()),
+    'model-removed': (scope, state) => ([...(state.models?.keys() ?? [])].some((id) => id !== scope.modelId) ? {} : reset(scope, state)),
     'all-models-cleared': reset,
   },
 );

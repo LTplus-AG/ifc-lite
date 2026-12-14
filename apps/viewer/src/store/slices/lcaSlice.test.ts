@@ -6,6 +6,7 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
+import { LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 
 const steel = { materialName: 'Stahl', code: '06.002' };
@@ -67,6 +68,20 @@ describe('lcaSlice (#13356)', () => {
     state().removeModel('b');
     assert.equal(state().lcaOverrides, EMPTY_HISTORY);
     assert.equal(state().lcaColoursShown, false);
+  });
+
+  it('drops the impact colours with the last model and on a session reset, and keeps other layers (Astra on e3e087c148)', () => {
+    const layer = (id: string) => ({ ...lcaOverlayLayer(new Map([[1, [1, 0, 0, 1]]])), id });
+    for (const end of [() => state().removeModel('a'), () => state().resetViewerState()]) {
+      useViewerStore.setState({ ...fixtureModels(fixtureModel('a', { idOffset: 0 })) });
+      state().setLcaColoursShown(true);
+      state().registerOverlayLayer(layer(LCA_OVERLAY_LAYER_ID));
+      state().registerOverlayLayer(layer('other'));
+      end();
+      assert.equal(state().lcaColoursShown, false);
+      assert.deepEqual([...state().overlayLayers.keys()], ['other']);
+      state().removeOverlayLayer('other');
+    }
   });
 
   it('keeps overrides when a non-active model goes while no model is active (/code-review on PR4)', () => {

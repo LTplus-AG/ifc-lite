@@ -227,13 +227,12 @@ const s108 = () => obj({
   dataset: s28(),
   indicator: str(),
   coloursShown: bool(),
-  overrides: s51(),
+  overrideCount: int(),
   canUndo: bool(),
   canRedo: bool(),
   totals: s28(),
   incompleteRows: int(),
-  gaps: s28(),
-  materials: s51()
+  gaps: s28()
 });
 const s109 = () => ({ type: "number", minimum: 0, maximum: 1000000 });
 const s110 = () => obj({ id: str(), measurement: s28(), outcome: s28() });
@@ -1253,7 +1252,19 @@ export const operationContracts: readonly OperationContract[] = [
     ["lens.delete", "lens", "Delete a saved native lens with explicit persistence-failure reporting.", ["configuration","view"], s18(), s36()],
   ]),
   ...group("analytics-lca", "analyticsLcaOperations", [
-    ["lca.assess", "lca", "Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), s108()],
+    ["lca.assess", "lca", "Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), obj({
+      dataset: s28(),
+      indicator: str(),
+      coloursShown: bool(),
+      overrideCount: int(),
+      canUndo: bool(),
+      canRedo: bool(),
+      totals: s28(),
+      incompleteRows: int(),
+      gaps: s28(),
+      overrides: s51(),
+      materials: s51()
+    })],
     ["lca.setIndicator", "lca", "Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.", ["configuration"], obj({ indicator: en("gwp", "ubp21", "pe") }), s108()],
     ["lca.setOverride", "lca", "Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step.", ["configuration"], obj({
       materialName: { type: "string", minLength: 1, maxLength: 500, pattern: "\\S" },

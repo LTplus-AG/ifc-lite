@@ -32,11 +32,16 @@ async function match(c: ViewerOperationContext) {
   const shares = collectShares(inputs, before.mutationVersion);
   const dataset = await loadBundledDataset();
   const { assignments } = await matchMaterials(shares, dataset, { signal: c.signal });
+  const matched = { dataset, shares, assignments, inputs: inputsOf(before) };
   checkpoint(c);
-  if (inputsOf(useViewerStore.getState()).some((value, i) => value !== inputsOf(before)[i])) throw stale('The models changed during the assessment.');
-  return { dataset, shares, assignments };
+  assertCurrent(matched);
+  return matched;
 }
 type Matched = Awaited<ReturnType<typeof match>>;
+
+function assertCurrent({ inputs }: { inputs: ReturnType<typeof inputsOf> }) {
+  if (inputsOf(useViewerStore.getState()).some((value, i) => value !== inputs[i])) throw stale('The models changed during the assessment.');
+}
 
 /** The calculation with the overrides in the store now. */
 const priced = ({ dataset, shares, assignments }: Matched) =>
@@ -49,19 +54,29 @@ function syncColours(result: LcaResult) {
   else s.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
 }
 
-function summary(matched: Matched, result = priced(matched)) {
+/** A fixed-size state: the per-material and override lists grow with the model, so only `lca.assess` returns them. */
+function state(matched: Matched, result: LcaResult) {
   const s = useViewerStore.getState();
   const total = (key: IndicatorKey) => result.totals[key].total;
   return {
     dataset: { source: matched.dataset.source, version: result.datasetVersion },
     indicator: s.lcaIndicator,
     coloursShown: s.lcaColoursShown,
-    overrides: s.lcaOverrides.present.map((o) => ({ materialName: o.materialName, code: o.code, quantityFactor: o.quantityFactor ?? 1 })),
+    overrideCount: s.lcaOverrides.present.length,
     canUndo: s.lcaOverrides.past.length > 0,
     canRedo: s.lcaOverrides.future.length > 0,
     totals: { gwp: total('gwp'), ubp21: total('ubp21'), pe: total('pe') },
     incompleteRows: result.incompleteRows,
     gaps: Object.fromEntries(issueCounts(result)),
+  };
+}
+
+function summary(matched: Matched) {
+  const result = priced(matched);
+  const s = useViewerStore.getState();
+  return {
+    ...state(matched, result),
+    overrides: s.lcaOverrides.present.map((o) => ({ materialName: o.materialName, code: o.code, quantityFactor: o.quantityFactor ?? 1 })),
     materials: result.byMaterial.map((m) => ({
       materialName: m.materialName, code: m.code, elements: m.elementIds.length, quantity: m.quantity,
       impact: m.impacts[s.lcaIndicator].total, issueCount: m.issueCount,
@@ -69,28 +84,29 @@ function summary(matched: Matched, result = priced(matched)) {
   };
 }
 
-const output = {
-  type: 'object',
-  properties: {
-    dataset: { type: 'object' }, indicator: { type: 'string' }, coloursShown: { type: 'boolean' }, overrides: { type: 'array' },
-    canUndo: { type: 'boolean' }, canRedo: { type: 'boolean' }, totals: { type: 'object' }, incompleteRows: { type: 'integer' },
-    gaps: { type: 'object' }, materials: { type: 'array' },
-  },
-  required: ['dataset', 'indicator', 'coloursShown', 'overrides', 'canUndo', 'canRedo', 'totals', 'incompleteRows', 'gaps', 'materials'],
-  additionalProperties: false,
+const stateProperties = {
+  dataset: { type: 'object' }, indicator: { type: 'string' }, coloursShown: { type: 'boolean' }, overrideCount: { type: 'integer' },
+  canUndo: { type: 'boolean' }, canRedo: { type: 'boolean' }, totals: { type: 'object' }, incompleteRows: { type: 'integer' }, gaps: { type: 'object' },
 };
-const lca = (id: string, description: string, effects: Parameters<typeof metadata>[3]) => metadata(id, 'lca', description, effects, output);
+const outputOf = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const writeOutput = outputOf(stateProperties);
+const lca = (id: string, description: string, effects: Parameters<typeof metadata>[3], output = writeOutput) => metadata(id, 'lca', description, effects, output);
 
-/** Match first, so a refusal changes nothing; then write and bring the colour layer up to date in one commit. */
+/**
+ * Match first, so a refusal changes nothing; then write and bring the colour
+ * layer up to date in one commit. The commit checks the models again, since a
+ * teardown can run at the checkpoint after the match. Returns the bounded state;
+ * `lca.assess` has the lists.
+ */
 async function write(c: ViewerOperationContext, change: () => void, matched?: Matched) {
   const m = matched ?? await match(c);
   checkpoint(c);
-  const result = c.commit(() => { change(); const now = priced(m); syncColours(now); return now; });
-  return summary(m, result);
+  const result = c.commit(() => { assertCurrent(m); change(); const now = priced(m); syncColours(now); return now; });
+  return state(m, result);
 }
 
 export const analyticsLcaOperations = [
-  viewerOperation(lca('lca.assess', 'Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.', ['read']),
+  viewerOperation(lca('lca.assess', 'Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.', ['read'], outputOf({ ...stateProperties, overrides: { type: 'array' }, materials: { type: 'array' } })),
     emptySchema, async (_, c) => summary(await match(c))),
 
   viewerOperation<{ indicator: Indicator }>(lca('lca.setIndicator', 'Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.', ['configuration']), {

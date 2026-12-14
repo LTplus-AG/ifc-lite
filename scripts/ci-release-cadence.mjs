@@ -160,7 +160,7 @@ export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = 
   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (the queue checks readiness separately)` };
   if (served) return skip(`#${pr.number}: window served: ${served}`);
   // Routine (freshness drafts it while main moves), and retried every run: no warning.
-  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`);
+  if (pr.draft) return skip(`#${pr.number} is a draft (release-pr-freshness drafts it while it is stale against main; hold a release with /queue hold, not a draft); the next run retries`);
   const red = redChecks({ checkRuns, statuses });
   if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
   return { action: 'queue', addLabel: true, reason: `#${pr.number}: labelled ${QUEUE_LABEL}` };

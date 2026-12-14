@@ -46,6 +46,8 @@ test('latestVerdict: the newest run decides, and no run is absent', () => {
     { started_at: '2026-12-14T11:00:00Z', conclusion: 'failure' },
   ]), 'failure');
   assert.equal(latestVerdict([{ started_at: '2026-12-14T10:00:00Z', conclusion: null, status: 'in_progress' }]), 'in_progress');
+  // A queued re-run (not started yet) outranks the earlier success.
+  assert.equal(latestVerdict([{ started_at: null, conclusion: null, status: 'queued' }, { started_at: '2026-12-14T10:00:00Z', conclusion: 'success' }]), 'queued');
 });
 
 test('pickGreenCommit: walks first parents to the newest green commit', () => {
@@ -74,29 +76,49 @@ test('isNightlyOf: only a nightly of that exact commit', () => {
   assert.equal(isNightlyOf(null, SHA), false);
 });
 
+const onNpm = () => ({ latest: '1.0.0' });
+const noDeps = () => [];
+
 test('vetPlan: retags every entry to nightly and keeps the dependency chunks', () => {
   const plan = [[entry('@ifc-lite/data', nightly('7.2.1'))], [entry('@ifc-lite/geo', nightly('0.2.1')), entry('@ifc-lite/lca', nightly('0.2.0'))]];
-  const got = vetPlan({ plan, sha: SHA, privateNames: new Set() });
+  const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: noDeps });
   assert.deepEqual(got.problems, []);
+  assert.deepEqual(got.dropped, []);
   assert.deepEqual(got.plan.map((c) => c.map((e) => `${e.name}:${e.tag}`)), [['@ifc-lite/data:nightly'], ['@ifc-lite/geo:nightly', '@ifc-lite/lca:nightly']]);
   assert.equal(got.releases.length, 3);
   // The input plan is not mutated.
   assert.equal(plan[0][0].tag, 'latest');
 });
 
-test('vetPlan: refuses a stable version, another commit, a private package and a git-tag entry', () => {
+test('vetPlan: drops a stable version and a first publish, with every dependent, and keeps the rest', () => {
+  const plan = [
+    [entry('@ifc-lite/stable', '1.2.3'), entry('@ifc-lite/fresh', nightly('0.1.1')), entry('@ifc-lite/data', nightly('7.2.1'))],
+    [entry('@ifc-lite/uses-stable', nightly('2.0.1'))],
+    [entry('@ifc-lite/uses-dependent', nightly('3.0.1')), entry('@ifc-lite/geo', nightly('0.2.1'))],
+  ];
+  const deps = { '@ifc-lite/uses-stable': ['@ifc-lite/stable'], '@ifc-lite/uses-dependent': ['@ifc-lite/uses-stable'], '@ifc-lite/geo': ['@ifc-lite/data'] };
+  // lca today: only a staged placeholder on npm, but `latest` exists, so it is not a first publish.
+  const tags = { '@ifc-lite/fresh': null, '@ifc-lite/data': { latest: '0.0.0-stage' } };
+  const got = vetPlan({ plan, sha: SHA, privateNames: new Set(), tagsOf: (n) => (n in tags ? tags[n] : onNpm()), depsOf: (n) => deps[n] ?? [] });
+  assert.deepEqual(got.problems, []);
+  assert.deepEqual(got.plan.map((c) => c.map((e) => e.name)), [['@ifc-lite/data'], ['@ifc-lite/geo']]);
+  assert.equal(got.dropped.length, 4);
+  assert.match(got.dropped.join('\n'), /stable@1\.2\.3: a stable version/);
+  assert.match(got.dropped.join('\n'), /fresh@.*not on npm yet/);
+  assert.match(got.dropped.join('\n'), /uses-dependent@.*depends on @ifc-lite\/uses-stable/);
+});
+
+test('vetPlan: refuses another commit, a private package and a git-tag entry', () => {
   const plan = [[
-    entry('@ifc-lite/stable', '1.2.3'),
     entry('@ifc-lite/old', nightly('1.0.0', OTHER)),
     entry('@ifc-lite/secret', nightly('0.1.0')),
     { kind: 'tag-only', name: '@ifc-lite/app', version: '1.0.0' },
   ]];
-  const { problems } = vetPlan({ plan, sha: SHA, privateNames: new Set(['@ifc-lite/secret']) });
-  assert.equal(problems.length, 4);
-  assert.match(problems[0], /@ifc-lite\/stable@1\.2\.3: not a nightly snapshot/);
-  assert.match(problems[1], /@ifc-lite\/old@.*not a nightly snapshot of 1d07f1448/);
-  assert.match(problems[2], /@ifc-lite\/secret@.*private/);
-  assert.match(problems[3], /tag-only entry/);
+  const { problems } = vetPlan({ plan, sha: SHA, privateNames: new Set(['@ifc-lite/secret']), tagsOf: onNpm, depsOf: noDeps });
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /@ifc-lite\/old@.*another commit than 1d07f1448/);
+  assert.match(problems[1], /@ifc-lite\/secret@.*private/);
+  assert.match(problems[2], /tag-only entry/);
 });
 
 test('alreadyPublished: only when every package already has nightly on this commit', () => {
@@ -125,11 +147,12 @@ const writePlan = (root, plan) => {
   return file;
 };
 
-test('CLI target: writes the green sha, or an empty one with a warning', async () => {
+test('CLI target: writes the green sha, or an empty one and fails', async () => {
   const w = workspace('target');
   await run(['target'], { env: w.env, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'failure' }] }) });
   assert.equal(w.output(), `sha=${SHA}\n`);
   const none = await run(['target'], { env: w.env, target: () => ({ sha: null, skipped: [] }) });
+  assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
   assert.equal(w.output(), `sha=${SHA}\nsha=\n`);
 });
@@ -144,7 +167,7 @@ test('CLI pending: zero is a skip, the count is written either way', async () =>
 test('CLI vet: a clean plan is written retagged and publishes', async () => {
   const w = workspace('vet-clean');
   const out = join(w.root, 'vetted.json');
-  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, nightlyOf: () => null });
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.equal(r.code, 0);
   assert.equal(w.output(), 'publish=true\n');
   const vetted = JSON.parse(readFileSync(out, 'utf8'));
@@ -152,10 +175,19 @@ test('CLI vet: a clean plan is written retagged and publishes', async () => {
   assert.deepEqual(vetted.plan, [[entry('@ifc-lite/pub', nightly('1.0.1'), { tag: 'nightly' })]]);
 });
 
+test('CLI vet: a package not on npm yet is left out; nothing left means no publish', async () => {
+  const w = workspace('vet-first');
+  const out = join(w.root, 'vetted.json');
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => null });
+  assert.equal(r.code, 0);
+  assert.match(r.line, /plan is empty/);
+  assert.equal(existsSync(out), false);
+});
+
 test('CLI vet: a private package in the plan fails and writes no plan', async () => {
   const w = workspace('vet-private');
   const out = join(w.root, 'vetted.json');
-  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/priv', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, nightlyOf: () => null });
+  const r = await run(['vet', '--plan', writePlan(w.root, [[entry('@ifc-lite/priv', nightly('1.0.1'))]]), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.equal(r.code, 1);
   assert.equal(w.output(), 'publish=false\n');
   assert.equal(existsSync(out), false);
@@ -165,10 +197,10 @@ test('CLI vet: skips when every package already has nightly on this commit, and 
   const w = workspace('vet-skip');
   const out = join(w.root, 'vetted.json');
   const plan = writePlan(w.root, [[entry('@ifc-lite/pub', nightly('1.0.1'))]]);
-  const again = await run(['vet', '--plan', plan, '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, nightlyOf: () => nightly('1.0.1') });
+  const again = await run(['vet', '--plan', plan, '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0', nightly: nightly('1.0.1') }) });
   assert.equal(again.code, 0);
   assert.match(again.line, /already names 1d07f1448/);
-  const empty = await run(['vet', '--plan', writePlan(w.root, []), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, nightlyOf: () => null });
+  const empty = await run(['vet', '--plan', writePlan(w.root, []), '--out', out, '--sha', SHA], { env: w.env, cwd: w.root, distTags: async () => ({ latest: '1.0.0' }) });
   assert.match(empty.line, /plan is empty/);
   assert.equal(w.output(), 'publish=false\npublish=false\n');
   assert.equal(existsSync(out), false);

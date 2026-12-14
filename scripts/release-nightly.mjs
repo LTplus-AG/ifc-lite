@@ -20,18 +20,15 @@
  *   target   Which commit. The newest commit on main's first-parent line
  *            whose latest `Build + WASM + Rust + Node` run succeeded, the
  *            walk deploy-nightly.yml uses (40 commits, one named check per
- *            commit, so no page to fall off). None green: skip, with a warning.
+ *            commit, so no page to fall off). None green fails the run.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
- *            after `changeset version --snapshot nightly` and refuses unless
- *            every entry is a nightly version of THIS commit and no entry is
- *            a private package; writes the plan retagged to `nightly`. A stable version in the
- *            plan (a public package whose version is not on npm and has no
- *            changeset) would otherwise go out under `nightly` and preempt the
- *            stable release; that fails the run instead. Skips when every
- *            planned package's current `nightly` tag already names this
- *            commit (a re-run, or no green commit since the last nightly).
+ *            after `changeset version --snapshot nightly`, drops what cannot
+ *            ship as a nightly (see `vetPlan`) and writes the rest retagged
+ *            to `nightly`. Skips when every planned package's current
+ *            `nightly` tag already names this commit (a re-run, or no green
+ *            commit since the last nightly).
  *
  *   node scripts/release-nightly.mjs target
  *   node scripts/release-nightly.mjs pending
@@ -42,7 +39,8 @@
  */
 
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
@@ -61,7 +59,9 @@ export const NIGHTLY_TAG = 'nightly';
  * @param {{started_at?: string, conclusion?: string|null, status?: string}[]} runs
  */
 export function latestVerdict(runs) {
-  const last = [...runs].sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? ''))).at(-1);
+  // A queued re-run has no `started_at` yet and is the newest run.
+  const at = (r) => r.started_at ?? '\uffff';
+  const last = [...runs].sort((a, b) => at(a).localeCompare(at(b))).at(-1);
   if (!last) return 'absent';
   return last.conclusion || last.status || 'pending';
 }
@@ -93,32 +93,58 @@ export function isNightlyOf(version, sha) {
   return m !== null && m[1] === commitSuffix(sha);
 }
 
+/** Any nightly snapshot version, of any commit. */
+const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
+
 /**
  * Vet a `changeset publish-plan` plan (its `plan` array of dependency-ordered
- * chunks) and return it retagged to `nightly`, with the packages it publishes
- * and every reason to refuse. `publish-plan` has no `--tag` and
- * `publish --from-pack-dir` refuses one, so the tag is set here, in the plan
- * that `changeset pack` and `publish --from-pack-dir` then follow.
- * @param {{ plan: {kind: string, name: string, version: string, tag?: string}[][], sha: string, privateNames: Set<string> }} input
+ * chunks) and return it retagged to `nightly`. `publish-plan` has no `--tag`
+ * and `publish --from-pack-dir` refuses one, so the tag is set here, in the
+ * plan that `changeset pack` and `publish --from-pack-dir` then follow.
+ *
+ * DROPPED, with a warning, and so is every planned package that depends on
+ * one (they would pin a version npm does not have):
+ *   - a stable version (a public package whose version is not on npm and has
+ *     no changeset): it belongs to the stable release, not to `nightly`;
+ *   - a package not on npm at all: a nightly must never be its first version
+ *     (npm would point `latest` at it), and trusted publishing cannot create
+ *     a package anyway (E404 on PUT). Its first version is published by hand.
+ * REFUSED, failing the run: a private package, a git-tag entry, or a nightly
+ * of another commit. None can happen unless something upstream broke.
+ *
+ * @param {{ plan: {kind: string, name: string, version: string, tag?: string}[][], sha: string,
+ *   privateNames: Set<string>, tagsOf: (name: string) => Record<string, string>|null,
+ *   depsOf: (name: string) => string[] }} input
+ * @returns {{ plan: object[][], releases: object[], dropped: string[], problems: string[] }}
  */
-export function vetPlan({ plan, sha, privateNames }) {
-  const releases = [];
+export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
   const problems = [];
-  const retagged = plan.map((chunk) => chunk.map((entry) => {
+  const why = new Map();
+  const entries = plan.flat();
+  for (const entry of entries) {
     const id = `${entry.name}@${entry.version}`;
-    if (entry.kind !== 'publish') {
-      problems.push(`${id}: unexpected ${entry.kind} entry (nightlies create no git tags)`);
-      return entry;
+    if (entry.kind !== 'publish') problems.push(`${id}: unexpected ${entry.kind} entry (nightlies create no git tags)`);
+    else if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
+    else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
+    else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
+    else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
+  }
+  // Dependents of a dropped package, until nothing changes (the plan is small).
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const entry of entries) {
+      if (why.has(entry.name)) continue;
+      const dep = depsOf(entry.name).find((d) => why.has(d));
+      if (dep) {
+        why.set(entry.name, `${entry.name}@${entry.version}: depends on ${dep}, which is not published`);
+        grew = true;
+      }
     }
-    if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
-    if (!isNightlyOf(entry.version, sha)) {
-      problems.push(`${id}: not a nightly snapshot of ${sha.slice(0, 9)}; a stable version here would ship under "${NIGHTLY_TAG}" ahead of the stable release`);
-    }
-    const release = { ...entry, tag: NIGHTLY_TAG };
-    releases.push(release);
-    return release;
-  }));
-  return { plan: retagged, releases, problems };
+  }
+  const kept = plan
+    .map((chunk) => chunk.filter((e) => !why.has(e.name)).map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)))
+    .filter((chunk) => chunk.length > 0);
+  return { plan: kept, releases: kept.flat().filter((e) => e.kind === 'publish'), dropped: [...why.values()], problems };
 }
 
 /**
@@ -132,6 +158,7 @@ export function alreadyPublished({ releases, sha, nightlyOf }) {
 
 // ------------------------------------------------------------------ the CLI
 
+const execFileAsync = promisify(execFile);
 const ghJson = (args) => JSON.parse(ghApiWithRetry(args));
 
 function readTarget(env) {
@@ -155,16 +182,28 @@ function readTarget(env) {
 
 const countPending = (cwd) => pendingChangesets(cwd).length;
 
-/** The `nightly` dist-tag of a package on npm, or null (no tag, or no package). */
-function npmNightly(name) {
+/** A package's npm dist-tags, or null when npm has no such package. */
+async function npmDistTags(name) {
   try {
-    return execFileSync('npm', ['view', name, `dist-tags.${NIGHTLY_TAG}`], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim() || null;
+    const { stdout } = await execFileAsync('npm', ['view', name, 'dist-tags', '--json'], { encoding: 'utf8', timeout: 30_000 });
+    return stdout.trim() ? JSON.parse(stdout) : {};
   } catch (error) {
     // As verify-npm-publish.js: npm's own E404 line, colour codes stripped.
     // eslint-disable-next-line no-control-regex
     if (/^npm (?:error|ERR!) code E404\b/m.test(String(error.stderr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))) return null;
     throw error;
   }
+}
+
+/** `distTags` for every name, eight requests at a time. */
+async function readDistTags(names, distTags) {
+  const tags = new Map();
+  const queue = [...names];
+  const worker = async () => {
+    for (let name = queue.shift(); name !== undefined; name = queue.shift()) tags.set(name, await distTags(name));
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return tags;
 }
 
 function argValue(argv, flag) {
@@ -175,10 +214,10 @@ function argValue(argv, flag) {
 
 /**
  * @param {string[]} argv
- * @param {{ env?: Record<string, string|undefined>, cwd?: string, target?: typeof readTarget, pending?: typeof countPending, nightlyOf?: typeof npmNightly }} [deps]
+ * @param {{ env?: Record<string, string|undefined>, cwd?: string, target?: typeof readTarget, pending?: typeof countPending, distTags?: typeof npmDistTags }} [deps]
  * @returns {Promise<{ code: number, outputs: Record<string, string>, line: string }>}
  */
-export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, nightlyOf = npmNightly } = {}) {
+export async function run(argv, { env = process.env, cwd = process.cwd(), target = readTarget, pending = countPending, distTags = npmDistTags } = {}) {
   const mode = argv[0];
   const outputs = {};
   let line;
@@ -187,10 +226,16 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const { sha, skipped } = target(env);
     for (const s of skipped) console.log(`  skipping ${s.sha.slice(0, 9)}: '${CI_GATE}' is ${s.verdict}`);
     outputs.sha = sha ?? '';
-    line = sha
-      ? `nightly target: ${sha} (newest commit on main with a green '${CI_GATE}')`
-      : `nightly skipped: no commit in the last ${MAX_WALK} on main has a green '${CI_GATE}'`;
-    if (!sha) console.log(`::warning title=Nightly skipped::${line}`);
+    // None green in 40 commits is main red for a day, or a renamed gate that
+    // reads `absent` everywhere: loud, as deploy-nightly.yml, so the
+    // scheduled-failure report opens an issue.
+    if (sha) {
+      line = `nightly target: ${sha} (newest commit on main with a green '${CI_GATE}')`;
+    } else {
+      line = `nightly failed: no commit in the last ${MAX_WALK} on main has a green '${CI_GATE}' (main red that long, or the gate was renamed)`;
+      console.log(`::error title=No green commit for the nightly::${line}`);
+      code = 1;
+    }
   } else if (mode === 'pending') {
     const count = await pending(cwd);
     outputs.count = String(count);
@@ -200,8 +245,12 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const out = argValue(argv, '--out');
     const file = JSON.parse(readFileSync(argValue(argv, '--plan'), 'utf8'));
     if (file?.version !== 1 || !Array.isArray(file.plan)) throw new Error('not a version 1 publish plan');
-    const privateNames = new Set(readManifests(cwd).filter((m) => m.json.private === true).map((m) => m.json.name));
-    const { plan, releases, problems } = vetPlan({ plan: file.plan, sha, privateNames });
+    const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, m.json]));
+    const privateNames = new Set([...manifests.values()].filter((m) => m.private === true).map((m) => m.name));
+    const depsOf = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(manifests.get(name)?.[k] ?? {}));
+    const tags = await readDistTags(file.plan.flat().filter((e) => e.kind === 'publish').map((e) => e.name), distTags);
+    const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf });
+    for (const d of dropped) console.log(`::warning title=Left out of the nightly::${d}`);
     const list = releases.map((r) => `${r.name}@${r.version} (${r.tag})`);
     for (const l of list) console.log(`  ${l}`);
     if (problems.length > 0) {
@@ -212,7 +261,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     } else if (releases.length === 0) {
       outputs.publish = 'false';
       line = 'nightly skipped: the publish plan is empty';
-    } else if (alreadyPublished({ releases, sha, nightlyOf })) {
+    } else if (alreadyPublished({ releases, sha, nightlyOf: (name) => tags.get(name)?.[NIGHTLY_TAG] })) {
       outputs.publish = 'false';
       line = `nightly skipped: every package's "${NIGHTLY_TAG}" tag already names ${sha.slice(0, 9)}`;
     } else {

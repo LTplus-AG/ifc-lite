@@ -12,11 +12,12 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 import {
+  createTriviaSkipper,
   isValidExpressId,
-  literalClosedCleanlyBounded,
+  literalClosedCleanlyWith,
   maxReservedIdFrom,
   resyncStatement,
-  skipTriviaBounded,
+  type TriviaSkipper,
 } from './export-schedule-step-resync.js';
 import {
   findDataSectionStart,
@@ -79,12 +80,13 @@ export interface StepScanStop {
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
   let maxId = 0;
   let ownerHistoryId: number | undefined;
-  const declarations = stepDeclarations(text);
+  const trivia = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/'));
+  const declarations = stepDeclarations(text, trivia);
   for (;;) {
     const next = declarations.next();
     if (next.done) {
       if (next.value !== undefined) {
-        maxId = Math.max(maxId, maxReservedIdFrom(text, next.value.offset, text.lastIndexOf('*/')));
+        maxId = Math.max(maxId, maxReservedIdFrom(text, next.value.offset, trivia));
       }
       break;
     }
@@ -106,7 +108,7 @@ function extendRawRecordHead(
   text: string,
   rawType: string,
   attrStart: number,
-  lastCloser: number,
+  trivia: TriviaSkipper,
 ): { typeUpper: string; attrStart: number } | undefined {
   let kwStart: number;
   let kwEnd: number;
@@ -122,7 +124,7 @@ function extendRawRecordHead(
     kwEnd = scanTypeTokenEnd(text, attrStart);
     if (kwEnd <= attrStart) return undefined;
   }
-  const open = skipTriviaBounded(text, kwEnd, lastCloser);
+  const open = trivia.skip(kwEnd);
   if (open < 0 || text.charCodeAt(open) !== 0x28 /* ( */) return undefined;
   return { typeUpper: text.slice(kwStart, kwEnd).toUpperCase(), attrStart: open };
 }
@@ -152,11 +154,11 @@ function hasLiteralScannerHazard(text: string, start: number, end: number): bool
 }
 
 /** True when `hashPos` starts `#digits` + STEP trivia + `=`. */
-function isBareRecordHeadAt(text: string, hashPos: number, lastCloser: number): boolean {
+function isBareRecordHeadAt(text: string, hashPos: number, trivia: TriviaSkipper): boolean {
   let d = hashPos + 1;
   while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
   if (d === hashPos + 1) return false;
-  const eq = skipTriviaBounded(text, d, lastCloser);
+  const eq = trivia.skip(d);
   return eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */;
 }
 
@@ -165,10 +167,13 @@ function isBareRecordHeadAt(text: string, hashPos: number, lastCloser: number): 
  * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
  * scan early, or `undefined` on normal completion.
  */
-export function* stepDeclarations(text: string): Generator<StepStatement, StepScanStop | undefined> {
+export function* stepDeclarations(
+  text: string,
+  trivia: TriviaSkipper = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/')),
+): Generator<StepStatement, StepScanStop | undefined> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
-  const lastCloser = text.lastIndexOf('*/');
+  const failedHeads = new Set<number>();
   let i = 0;
   const dataStart = findDataSectionStart(text);
   let fallbackHeader: 0 | 1 | 2 = dataStart >= 0 ? 2 : 0;
@@ -182,7 +187,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
     let attrStart = i;
     let hasArgs = match !== null && text.charCodeAt(attrStart) === 0x28 /* ( */;
     if (match && !hasArgs) {
-      const extended = extendRawRecordHead(text, match[3], attrStart, lastCloser);
+      const extended = extendRawRecordHead(text, match[3], attrStart, trivia);
       if (extended) {
         ({ typeUpper, attrStart } = extended);
         i = attrStart;
@@ -201,7 +206,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
-        const closed = end < 0 ? -1 : literalClosedCleanlyBounded(text, end, lastCloser);
+        const closed = end < 0 ? -1 : literalClosedCleanlyWith(text, end, trivia);
         if (closed < 0) {
           return {
             offset: match ? start + match[1].length : start,
@@ -212,14 +217,14 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
           };
         }
         if (closed === 0) {
-          const resync = resyncStatement(text, quoteStart + 1, lastCloser);
+          const resync = resyncStatement(text, quoteStart + 1, trivia, failedHeads);
           resyncEnd = resync.end;
           i = resync.next;
           break;
         }
         i = end;
       } else if (c === '/' && text[i] === '*') {
-        const next = skipTriviaBounded(text, i - 1, lastCloser);
+        const next = trivia.skip(i - 1, true);
         if (next < 0) {
           return {
             offset: match ? start + match[1].length : start,
@@ -231,7 +236,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
         }
         i = next;
       } else if (c === ';') break;
-      else if (c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, lastCloser)) {
+      else if (c === '#' && i - 1 > start && isBareRecordHeadAt(text, i - 1, trivia)) {
         stoppedAtRecordHead = true;
         i -= 1;
         break;

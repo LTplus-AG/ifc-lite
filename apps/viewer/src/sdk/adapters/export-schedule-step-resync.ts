@@ -9,7 +9,6 @@
  */
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { literalClosedCleanly, skipStepTrivia } from '@ifc-lite/export';
 import {
   isDigitCode,
   isStepSpaceCode,
@@ -19,7 +18,7 @@ import {
 
 export const isValidExpressId = (id: number): boolean => Number.isSafeInteger(id);
 
-interface TriviaSkipper {
+export interface TriviaSkipper {
   skip: (from: number, monotonic?: boolean) => number;
 }
 
@@ -27,7 +26,7 @@ interface TriviaSkipper {
  * Memoized STEP trivia skipper with a monotonic comment-closer cache over
  * `text[start..limit)`. Returns `-1` when an unclosed block comment is hit.
  */
-function createTriviaSkipper(
+export function createTriviaSkipper(
   text: string,
   start: number,
   limit: number,
@@ -119,7 +118,7 @@ function skipLineBreaks(text: string, from: number): number {
   return p;
 }
 
-function literalClosedCleanlyWith(text: string, end: number, trivia: TriviaSkipper): -1 | 0 | 1 {
+export function literalClosedCleanlyWith(text: string, end: number, trivia: TriviaSkipper): -1 | 0 | 1 {
   const after = text.charCodeAt(end);
   if (after === 0x2c || after === 0x29) return 1;
   const wrap = skipLineBreaks(text, end);
@@ -147,9 +146,8 @@ function resyncRecordHeadIdWith(text: string, q: number, trivia: TriviaSkipper):
   return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
 }
 
-export function maxReservedIdFrom(text: string, from: number, lastCloser: number): number {
+export function maxReservedIdFrom(text: string, from: number, trivia: TriviaSkipper): number {
   let maxId = 0;
-  const trivia = createTriviaSkipper(text, from, text.length, lastCloser);
   const checkedHeads = new Set<number>();
   const reserveAfterTrivia = (offset: number): void => {
     const q = trivia.skip(offset, true);
@@ -208,19 +206,6 @@ export function maxReservedIdFrom(text: string, from: number, lastCloser: number
   return maxId;
 }
 
-/** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
-export function skipTriviaBounded(text: string, from: number, lastCloser: number): number {
-  if (lastCloser >= from + 2) return skipStepTrivia(text, from);
-  let i = from;
-  while (i < text.length && isStepSpaceCode(text.charCodeAt(i))) i++;
-  return text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a ? -1 : i;
-}
-
-export function literalClosedCleanlyBounded(text: string, end: number, lastCloser: number): -1 | 0 | 1 {
-  if (lastCloser < end + 2 && skipTriviaBounded(text, end, lastCloser) < 0) return -1;
-  return literalClosedCleanly(text, end);
-}
-
 function matchesResyncHeadWith(
   text: string,
   q: number,
@@ -254,9 +239,12 @@ function resyncHeadAfterTriviaWith(
 }
 
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
-export function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
-  const trivia = createTriviaSkipper(text, from, text.length, lastCloser);
-  const failedHeads = new Set<number>();
+export function resyncStatement(
+  text: string,
+  from: number,
+  trivia: TriviaSkipper,
+  failedHeads: Set<number>,
+): { end: number; next: number } {
   let delimTargetSource: Map<number, number> | undefined;
   let p = from;
   let windowStart = from;

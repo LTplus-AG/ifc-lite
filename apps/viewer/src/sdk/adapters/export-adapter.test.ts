@@ -3972,6 +3972,35 @@ test('B1 A2: resyncStatement tracks delimiter targets without backward comment s
   }
 });
 
+test('r23 finding 1: repeated resyncStatement calls share trivia skipper in linear time (#13370 code review r23 finding 1)', () => {
+  const cases = [
+    {
+      label: 'comma-comment across repeated statements',
+      body: `#1=IFCWALL('a'b${"\n#9=X('a'b,/*".repeat(1_500)}*/);`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'newline-comment across repeated statements',
+      body: `#1=IFCWALL('a'b${"\n#9=X('a'b\n/*".repeat(1_500)}*/);`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'literal-close comment across repeated statements',
+      body: `#1=IFCWALL('a'/*${"\n#9=X('a'/*".repeat(1_500)}*/X);`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'repeated newline-comment before long failed head',
+      body: `#1=IFCWALL('a'b${"\n#9=X('a'b\n/*".repeat(1_000)}*/#${'1'.repeat(1_000)}X);`,
+      expectedScheduleId: '#10=IFCWORKSCHEDULE(',
+    },
+  ];
+
+  for (const { label, body, expectedScheduleId } of cases) {
+    assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
+  }
+});
+
 test('B2.1: quote-free unmatched spans holding a record head reserve ids/owners on unedited append and refuse edited strip (#13370 Neon r2 B2.1)', () => {
   const cases = [
     {

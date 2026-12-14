@@ -46,7 +46,7 @@ const isStepKeywordContCode = (code: number): boolean =>
  * with `!` for a user-defined keyword. Returns -1 when `from` does not start
  * a valid STEP keyword.
  */
-export function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
+function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
   let i = from;
   if (i < end && text.charCodeAt(i) === 0x21 /* ! */) i++;
   if (i >= end || !isUpperAsciiCode(text.charCodeAt(i))) return -1;
@@ -91,7 +91,7 @@ export function firstNonTriviaOffset(text: string, start: number, end = text.len
 }
 
 /** Lazy block-comment closer lookup within `body`, indexing closers at most once. */
-export function createCommentCloserFinder(body: string): (search: number) => number {
+function createCommentCloserFinder(body: string): (search: number) => number {
   let closers: number[] | undefined;
   return (search: number): number => {
     if (closers === undefined) {
@@ -103,4 +103,55 @@ export function createCommentCloserFinder(body: string): (search: number) => num
     while (lo < hi) { const mid = (lo + hi) >>> 1; if (closers[mid] < search) lo = mid + 1; else hi = mid; }
     return lo < closers.length ? closers[lo] : -1;
   };
+}
+
+/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]UPPER_KEYWORD (` modulo STEP trivia. */
+export function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
+  if (end - start < 4) return false;
+  const body = text.slice(start, end);
+  let hash = body.indexOf('#');
+  if (hash < 0) return false;
+  const len = body.length;
+  const findCloser = createCommentCloserFinder(body);
+  let triviaMemo: Map<number, number> | undefined;
+  let failedEq: Set<number> | undefined;
+  let failedHead: Set<number> | undefined;
+  const skipTrivia = (from: number): number => {
+    let p = from;
+    let trail: number[] | undefined;
+    for (;;) {
+      while (p < len && isStepSpaceCode(body.charCodeAt(p))) p++;
+      if (p + 1 >= len || body.charCodeAt(p) !== 0x2f /* / */ || body.charCodeAt(p + 1) !== 0x2a /* * */) break;
+      const close = findCloser(p + 2);
+      if (close < 0) { p = -1; break; }
+      p = close + 2;
+      const cached = triviaMemo?.get(p);
+      if (cached !== undefined) { p = cached; break; }
+      (trail ??= []).push(p);
+    }
+    if (trail !== undefined && (trail.length > 1 || p !== trail[0])) {
+      triviaMemo ??= new Map();
+      for (const node of trail) triviaMemo.set(node, p);
+    }
+    return p;
+  };
+  for (; hash >= 0; hash = body.indexOf('#', hash + 1)) {
+    let q = hash + 1;
+    while (q < len && isDigitCode(body.charCodeAt(q))) q++;
+    if (q === hash + 1) continue;
+    const eq = skipTrivia(q);
+    if (eq < 0 || eq >= len || body.charCodeAt(eq) !== 0x3d /* = */ || failedEq?.has(eq)) continue;
+    const head = skipTrivia(eq + 1);
+    if (head >= 0 && head < len) {
+      if (body.charCodeAt(head) === 0x28 /* ( */) return true;
+      if (!failedHead?.has(head)) {
+        const kwEnd = scanStepKeywordEnd(body, head, len);
+        const open = kwEnd >= 0 ? skipTrivia(kwEnd) : -1;
+        if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
+        (failedHead ??= new Set()).add(head);
+      }
+    }
+    (failedEq ??= new Set()).add(eq);
+  }
+  return false;
 }

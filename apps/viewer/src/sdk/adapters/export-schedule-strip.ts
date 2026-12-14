@@ -17,13 +17,11 @@ import {
   type StepScanStop,
 } from './export-schedule-step-scan.js';
 import {
-  createCommentCloserFinder,
   firstNonTriviaOffset,
   formatRecordTypeLabel,
-  isDigitCode,
+  hasLiteralRecordBoundary,
   isStepSpaceCode,
   normalizeExpressIdKey,
-  scanStepKeywordEnd,
 } from './export-schedule-step-tokens.js';
 
 export { scheduleSourceIds };
@@ -115,56 +113,6 @@ function throwEarlyStop(text: string, stop: StepScanStop): never {
     ? recordSubject(text, stop.idKey, stop.typeUpper ?? '', stop.attrStart ?? -1)
     : `malformed STEP text at character offset ${firstNonTriviaOffset(text, stop.offset, text.length)}`;
   return refuseSchedule(subject, detail);
-}
-
-/** True when `text[start..end)` contains `#digits = (` or `#digits = [!]UPPER_KEYWORD (` modulo STEP trivia. */
-function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
-  if (end - start < 4) return false;
-  const body = text.slice(start, end);
-  let hash = body.indexOf('#');
-  if (hash < 0) return false;
-  const len = body.length;
-  const findCloser = createCommentCloserFinder(body);
-  let triviaMemo: Map<number, number> | undefined;
-  let failedAt: Set<number> | undefined;
-  const skipTrivia = (from: number): number => {
-    let p = from;
-    let trail: number[] | undefined;
-    for (;;) {
-      while (p < len && isStepSpaceCode(body.charCodeAt(p))) p++;
-      if (p + 1 >= len || body.charCodeAt(p) !== 0x2f /* / */ || body.charCodeAt(p + 1) !== 0x2a /* * */) break;
-      const close = findCloser(p + 2);
-      if (close < 0) { p = -1; break; }
-      p = close + 2;
-      const cached = triviaMemo?.get(p);
-      if (cached !== undefined) { p = cached; break; }
-      (trail ??= []).push(p);
-    }
-    if (trail !== undefined && (trail.length > 1 || p !== trail[0])) {
-      triviaMemo ??= new Map();
-      for (const node of trail) triviaMemo.set(node, p);
-    }
-    return p;
-  };
-  for (; hash >= 0; hash = body.indexOf('#', hash + 1)) {
-    let q = hash + 1;
-    while (q < len && isDigitCode(body.charCodeAt(q))) q++;
-    if (q === hash + 1) continue;
-    const eq = skipTrivia(q);
-    if (eq < 0 || eq >= len || body.charCodeAt(eq) !== 0x3d /* = */ || failedAt?.has(eq)) continue;
-    const head = skipTrivia(eq + 1);
-    if (head >= 0 && head < len) {
-      if (body.charCodeAt(head) === 0x28 /* ( */) return true;
-      if (!failedAt?.has(head)) {
-        const kwEnd = scanStepKeywordEnd(body, head, len);
-        const open = kwEnd >= 0 ? skipTrivia(kwEnd) : -1;
-        if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
-        (failedAt ??= new Set()).add(head);
-      }
-    }
-    (failedAt ??= new Set()).add(eq);
-  }
-  return false;
 }
 
 function malformedLiteralDetail(text: string, start: number, end: number): string | undefined {

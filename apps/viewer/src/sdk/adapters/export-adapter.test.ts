@@ -2759,3 +2759,51 @@ test('hasLiteralRecordBoundary requires ISO 10303-21 uppercase STEP keywords so 
     );
   }
 });
+
+test('hasLiteralRecordBoundary tracks failed equals and failed head offsets separately (#13370)', () => {
+  const makeMinimalStep = (body: string): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const refusalSnippets = [
+    "#5=IFCWALL('w',#10,'#1=/*#2/**/=IFCTASK(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#1=/*#2/**/=(',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'#1=/*#2/**/=/*c*/IFCTASK(',$,$,$,$,$,$);",
+    "#5=IFCWALL('5'',#1=/*#2/**/=IFCTASK(',',');",
+  ];
+  for (const snippet of refusalSnippets) {
+    const source = makeMinimalStep(snippet);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        malformedRecordRefusal('5', 'IFCWALL', RECORD_BOUNDARY_DETAIL),
+        `failed head/eq offset aliasing must refuse edited export: ${snippet}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `unedited null export stays untouched: ${snippet}`,
+    );
+  }
+
+  const wallLine = "#11=IFCWALL('w',#10,'#1=/*#2/**/=OLD',$,$,$,$,$,$);";
+  const benignSource = SAMPLE_STEP
+    .replace("#11=IFCWALL('wall-A-gid',#10,'A',$,$,$,$,$,$);", wallLine)
+    .replace('#12=IFCWALL', "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL");
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(benignSource, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(out.includes(wallLine), 'benign literal without opening paren survives edited export');
+    assert.ok(!out.includes('#20=IFCTASK'), 'trailing #20=IFCTASK must be stripped');
+  }
+});

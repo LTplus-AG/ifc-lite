@@ -95,8 +95,20 @@ the SDR canvas before screen-space effects. With HDR enabled, shading writes
 scene-linear colour and the resolve applies exposure, tone mapping, and sRGB
 encoding. Call `renderer.setRasterResolveOptions({ toneMapping: 'agx', exposureEv: 1 })`
 to choose AgX at one stop above neutral exposure. The available modes are
-`none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer
-uses the direct SDR canvas path. Gaussian splats require SDR raster rendering because the
+`none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer defaults to SDR. For the experimental HDR viewport,
+open the viewer with `?realTime=1`. Choose an HDRI in the Render panel and
+stop tracing to inspect the raster view. The viewport follows Render exposure,
+AgX or ACES (Linear uses the raster highlight roll-off), HDRI intensity and
+rotation. The visible sky and direct sun still follow viewer lighting.
+The probe supplies distant reflections only. It cannot reflect local geometry
+or account for walls blocking sky light.
+
+SDK callers can supply `environment.specularMipmaps` alongside diffuse
+irradiance. Use seven immutable, tightly packed RGBA16F Uint16Arrays,
+256×128 down to 4×2, in the same orientation as the diffuse image. Level
+i represents GGX perceptual roughness i/6. Replace the array to change maps.
+
+Gaussian splats require SDR raster rendering because the
 current splat backend composites display-referred colour.
 HDR integrations can also call `renderer.setRasterResolveOptions({ temporalAA: true })`
 to accumulate jittered samples. Temporal AA reprojects the previous HDR frame

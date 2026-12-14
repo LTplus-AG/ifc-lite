@@ -38,15 +38,29 @@ export class PipelineEnvironment {
   private bindGroup: GPUBindGroup;
   private destroyed = false;
 
-  constructor(device: GPUDevice) {
+  private readonly probeSampler?: GPUSampler;
+  private probeTexture?: GPUTexture;
+  private levels?: readonly Uint16Array[];
+
+  constructor(device: GPUDevice, hdr = false) {
     this.device = device;
     // Lighting environment at group(1) — written once per frame from
     // RenderOptions.environment, initialized to the legacy default look.
     // Bindings 1..3 carry the sun shadow map (#2670): depth texture,
     // comparison sampler, and the light matrix + params uniform.
+    if (hdr) {
+      this.probeSampler = device.createSampler({
+        addressModeU: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+      });
+      this.probeTexture = this.uploadProbe();
+    }
     this.bindGroupLayout = this.device.createBindGroupLayout({
       label: 'environment-bgl',
       entries: [
+        ...(hdr ? [
+          { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+          { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        ] : []),
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
@@ -99,6 +113,10 @@ export class PipelineEnvironment {
       label: 'environment-bg',
       layout: this.bindGroupLayout,
       entries: [
+        ...(this.probeTexture && this.probeSampler ? [
+          { binding: 6, resource: this.probeTexture.createView() },
+          { binding: 7, resource: this.probeSampler },
+        ] : []),
         { binding: 0, resource: { buffer: this.environmentBuffer } },
         { binding: 1, resource: this.currentShadowView },
         { binding: 2, resource: this.shadowSampler },
@@ -122,6 +140,13 @@ export class PipelineEnvironment {
    * called once per frame with the resolved `RenderOptions.environment`.
    */
   updateEnvironment(env?: LightingEnvironment): void {
+    if (this.probeSampler && this.levels !== env?.specularMipmaps) {
+      const previous = this.probeTexture;
+      this.probeTexture = this.uploadProbe(env?.specularMipmaps);
+      this.levels = env?.specularMipmaps;
+      this.bindGroup = this.buildBindGroup();
+      previous?.destroy();
+    }
     packEnvironmentUniforms(resolveEnvironment(env), this.environmentScratch);
     this.device.queue.writeBuffer(this.environmentBuffer, 0, this.environmentScratch);
   }
@@ -152,12 +177,31 @@ export class PipelineEnvironment {
     this.device.queue.writeBuffer(this.shadowUniformBuffer, 0, data);
   }
 
+  private uploadProbe(levels?: readonly Uint16Array[]): GPUTexture {
+    if (levels && (levels.length !== 7 || levels.some((level, i) =>
+      level.length !== (256 >> i) * (128 >> i) * 4))) {
+      throw new RangeError('Expected seven RGBA16F environment levels from 256×128 to 4×2');
+    }
+    const texture = this.device.createTexture({
+      label: 'Specular environment', format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      size: levels ? [256, 128] : [1, 1], mipLevelCount: levels?.length ?? 1,
+    });
+    levels?.forEach((data, mipLevel) => {
+      const width = 256 >> mipLevel;
+      this.device.queue.writeTexture({ texture, mipLevel }, new Uint16Array(data),
+        { bytesPerRow: width * 8 }, [width, 128 >> mipLevel]);
+    });
+    return texture;
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
     this.environmentBuffer.destroy();
     this.shadowUniformBuffer.destroy();
     this.selectionColorUniform.destroy();
+    this.probeTexture?.destroy();
     this.dummyShadowTexture.destroy();
     this.emptyEntityColorTable.destroy();
   }

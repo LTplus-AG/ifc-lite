@@ -20,6 +20,7 @@ import { rotateAboutVertical } from '@/lib/viewpoint-rotate-vertical';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { isTextEntryElement } from '@/lib/keyboard-event';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
+import { realTime, useRasterLighting } from './useRasterLighting.js';
 import { composeLightingEnvironment } from '@/lib/compose-environment';
 import { sunDirectionForTimeOfDay } from '@/lib/sun-time-of-day';
 import {
@@ -353,7 +354,7 @@ export function Viewport({
   const sunTimeEnabled = useViewerStore((s) => s.envSunTimeEnabled);
   const sunTime = useViewerStore((s) => s.envSunTime);
 
-  const environment = useMemo<LightingEnvironment>(() => {
+  const baseEnvironment = useMemo<LightingEnvironment>(() => {
     const preset = LIGHTING_PRESETS[envPreset].environment;
     // Sun override precedence: a real georeferenced solar study wins; else the
     // manual "time of day" arc (#2670) for models without a site; else the
@@ -385,6 +386,7 @@ export function Viewport({
     sunTimeEnabled,
     sunTime,
   ]);
+  const environment = useRasterLighting(rendererRef, isInitialized, baseEnvironment);
   const environmentRef = useLatestRef(environment);
   useEffect(() => { rendererRef.current?.requestRender(); }, [environment]);
 
@@ -612,7 +614,7 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const renderer = new Renderer(canvas, { gpuTessellation: isGpuTessellationEnabled() });
+    const renderer = new Renderer(canvas, { rasterHdr: realTime, gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)

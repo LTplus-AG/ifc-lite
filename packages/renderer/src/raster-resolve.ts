@@ -191,8 +191,13 @@ export const RASTER_RESOLVE_SHADER = `
 `;
 
 /** History only sees options affecting scene colour before the tone-map resolve. */
+const probeIds = new WeakMap<readonly Uint16Array[], number>();
+let nextProbeId = 1;
+
 export function rasterTemporalAppearanceKey(version: number, options: RenderOptions, environment: ResolvedEnvironment): string {
-  return JSON.stringify([version, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]);
+  const levels = options.environment?.specularMipmaps;
+  if (levels && !probeIds.has(levels)) probeIds.set(levels, nextProbeId++);
+  return JSON.stringify([version, levels && probeIds.get(levels), options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]);
 }
 
 /**

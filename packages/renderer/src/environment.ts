@@ -33,6 +33,8 @@ export interface SkyGradient {
 import { RASTER_DIFFUSE_IRRADIANCE_FLOATS, type RasterDiffuseIrradiance } from './raster-irradiance.js';
 
 export interface LightingEnvironment {
+  /** Immutable linear RGBA16F GGX levels, 256×128 through 4×2, in diffuse probe coordinates. */
+  specularMipmaps?: readonly Uint16Array[];
   /** Optional image-derived diffuse lighting for the HDR raster target. */
   diffuseIrradiance?: RasterDiffuseIrradiance | null;
   /** Unit vector toward the sun (Y-up viewer space). Normalized defensively. */
@@ -81,7 +83,7 @@ export interface LightingEnvironment {
 }
 
 /** Resolved lighting defaults, with an optional diffuse irradiance probe. */
-export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky' | 'diffuseIrradiance'>> & {
+export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky' | 'diffuseIrradiance' | 'specularMipmaps'>> & {
   sky: SkyGradient;
   diffuseIrradiance?: RasterDiffuseIrradiance | null;
 };

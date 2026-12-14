@@ -92,7 +92,7 @@ export class RenderPipeline {
             ],
         });
 
-        this.environment = new PipelineEnvironment(this.device);
+        this.environment = new PipelineEnvironment(this.device, this.colorFormat === 'rgba16float');
         this.selectionColorUniform = this.environment.selectionColorUniform;
         sectionExclusions(this.device).retain();
 

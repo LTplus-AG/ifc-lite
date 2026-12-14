@@ -69,5 +69,15 @@ export const colorTransferWgsl = `
 export function rasterSceneShader(source: string, format: GPUTextureFormat | undefined): string {
   return format === 'rgba16float'
     ? source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;')
+      .replace('// HDR_SPECULAR_LOOKUP', `
+          if (textureNumLevels(specularMap) > 1u) {
+            let lon = atan2(R.z, select(R.x, 1.0, R.x == 0.0 && R.z == 0.0));
+            let uv = vec2f(0.5 + lon / (2.0 * PI), acos(clamp(R.y, -1.0, 1.0)) / PI);
+            sky = textureSampleLevel(specularMap, specularSampler, uv, roughness * 6.0).rgb * env.ambientIntensity;
+          }`)
+      .replace('fn surfaceSpecular(', `
+        @group(1) @binding(6) var specularMap: texture_2d<f32>;
+        @group(1) @binding(7) var specularSampler: sampler;
+        fn surfaceSpecular(`)
     : source;
 }

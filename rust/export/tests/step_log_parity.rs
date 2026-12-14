@@ -387,3 +387,36 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         .expect("delete without recreate withholds set without error");
     assert!(!out_del.contains("#33="), "{out_del}");
 }
+
+/// #13362 code review round 23 nit 2: conflicting same-named property sets on
+/// one host keep refusing a set-level unwritable edit (`@4`) when deleted then
+/// recreated.
+#[test]
+fn delete_and_recreate_conflicting_property_sets_refuses_unwritable_set_line_edit_13362() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+#35=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('keep'),$);\n\
+#36=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Own',$,(#35));\n\
+#37=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#8),#36);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    for bad_set_id in [33, 36] {
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[
+                {{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":{bad_set_id},"attributeName":"@4","newValue":{{"typed":{{"type":"IFC;BAD","value":1}}}}}},
+                {{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"}},
+                {{"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                    {{"name":"A","value":42,"type":1}}
+                ]}}
+            ]}}"#
+        ))
+        .expect("conflicting set-level unwritable log parses");
+        let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect_err(&format!("set #{bad_set_id} @4 unwritable edit on conflicting deleted+recreated set must refuse export"));
+        assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
+    }
+}

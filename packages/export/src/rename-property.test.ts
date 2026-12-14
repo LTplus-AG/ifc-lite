@@ -1708,3 +1708,22 @@ it('keeps native members, units, metadata base, and unwritable checks after whol
   expect(recreatedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Height',\$,IFCREAL\(200\.?0*\),\$\)/);
   expect(recreatedOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Height',[^;]*#3\)/);
 });
+
+it('refuses set-level unwritable edit on conflicting same-named native sets when deleted and recreated (#13362 code review round 23 nit 2)', async () => {
+  const extra = [
+    "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#2);",
+    "#21=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#20));",
+    "#22=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#1),#21);",
+    "#23=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('keep'),$);",
+    "#24=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Own',$,(#23));",
+    "#25=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#1),#24);",
+  ].join('\n');
+
+  for (const badSetId of [21, 24]) {
+    const recreated = await setup(extra);
+    recreated.view.setPositionalAttribute(badSetId, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    recreated.view.deletePropertySet(1, 'Pset_Own');
+    recreated.view.createPropertySet(1, 'Pset_Own', [{ name: 'A', value: 42, type: PropertyValueType.Real }]);
+    expect(recreated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+});

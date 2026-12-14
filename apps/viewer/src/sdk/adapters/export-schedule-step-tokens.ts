@@ -78,8 +78,7 @@ export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart
   if (attrStart >= 0 && attrStart < text.length) {
     const lead = text.charCodeAt(attrStart);
     if (lead === 0x28 /* ( */) return 'complex instance';
-    const kwEnd = scanStepKeywordEnd(text, attrStart);
-    if (kwEnd >= 0) return text.slice(attrStart, scanTypeTokenEnd(text, kwEnd)).toUpperCase();
+    if (isRecordHeadLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1)).toUpperCase();
   }
   return 'unknown type';
 }
@@ -153,8 +152,9 @@ export function hasLiteralRecordBoundary(text: string, start: number, end: numbe
     if (head >= 0 && head < len) {
       if (body.charCodeAt(head) === 0x28 /* ( */) return true;
       if (!failedHead?.has(head)) {
-        const kwEnd = scanStepKeywordEnd(body, head, len);
-        const open = kwEnd >= 0 ? skipTrivia(kwEnd) : -1;
+        const open = isRecordHeadLeadCode(body.charCodeAt(head))
+          ? skipTrivia(scanTypeTokenEnd(body, head + 1, len))
+          : -1;
         if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
         (failedHead ??= new Set()).add(head);
       }

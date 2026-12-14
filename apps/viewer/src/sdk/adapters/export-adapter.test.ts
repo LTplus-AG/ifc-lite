@@ -2727,7 +2727,6 @@ test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII key
     "#11=IFCWALL('w',#10,'note;#5=old',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'item #5 done',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'#12',$,$,$,$,$,$);",
-    "#11=IFCWALL('w',#10,'see #5=!(x)',$,$,$,$,$,$);",
     "#11=IFCWALL('w',#10,'see #5=_WALL(x)',$,$,$,$,$,$);",
   ];
   for (const wallLine of passWallLines) {
@@ -2742,6 +2741,8 @@ test('hasLiteralRecordBoundary matches parser case-insensitive and non-ASCII key
   }
 
   const refuseSnippets = [
+    "#5=IFCWALL('w',#10,'see #5=!(x)',$,$,$,$,$,$);",
+    "#5=IFCWALL('w',#10,'see #6=!1(x)',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#5=IFCWALL(',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#5=IFCWALL_2(',$,$,$,$,$,$);",
     "#5=IFCWALL('w',#10,'#6 = IFCTASK (',$,$,$,$,$,$);",
@@ -4644,7 +4645,7 @@ test('B2-A: bare-equals entities disable owner selection on literal hazards and 
   }
 });
 
-test('B2-B: non-keyword entity heads are treated as unmatched while valid keywords stay entities (#13370 Neon r3 B2-B)', async () => {
+test('B2-B: digit- and underscore-led heads are unmatched while keywords and any ! lead stay entities (#13370 Neon r3 B2-B)', async () => {
   const tail = "\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);";
 
   const coreRejectedHeads = [

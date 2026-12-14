@@ -54,10 +54,14 @@ function isVersionPr(raw: RawPr, base: string): boolean {
     isReleaseAccount(raw.author?.login) && totalCount === nodes.length &&
     // The commits checked must be the PR's: the head is among them (by id, not list position). Every id is
     // a non-empty string (below), so a missing or empty head id matches nothing.
-    nodes.some(({ commit }) => commit.oid === raw.headRefOid) &&
+    nodes.some((n) => n?.commit?.oid === raw.headRefOid) &&
     // GitHub resolves the author from its email, which anyone can set; only GitHub's own signature
-    // (the release action commits through the API) shows the commit was not made locally.
-    nodes.every(({ commit }) => isId(commit.oid) && isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true);
+    // (the release action commits through the API) shows the commit was not made locally. A null
+    // node cannot be verified, so it fails the rule.
+    nodes.every((n) => {
+      const commit = n?.commit;
+      return isId(commit?.oid) && isReleaseAccount(commit.author?.user?.login) && commit.signature?.isValid === true && commit.signature.wasSignedByGitHub === true;
+    });
 }
 
 /** REST event pages read per PR, newest first (100 events each). */

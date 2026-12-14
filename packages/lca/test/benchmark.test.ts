@@ -314,8 +314,7 @@ describe('lexical matcher benchmark', () => {
     await expect(scoreBenchmark(failing, kbob, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(calls).toBe(4);
-    expect(signals[0]).toBeInstanceOf(AbortSignal);
-    expect(signals.every((s) => s === signals[0])).toBe(true);
+    expect(signals.map((s) => s?.aborted)).toEqual([true, true, true, true]);
     expect(abortedWhenDone).toEqual([true, true, true]);
   });
 

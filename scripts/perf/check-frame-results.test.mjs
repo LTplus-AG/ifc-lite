@@ -226,6 +226,9 @@ test('#13694 artifacts from before the upload split still admit', () => {
     .filter(row => row.metric !== 'gpu_texture_write_kib');
   assert.equal(result.rows.length, 96);
   assert.doesNotThrow(() => requireFrameEvidence(result));
+  const partial = evidence();
+  partial.rows = partial.rows.filter(row => row.metric !== 'gpu_write_calls' || row.fixture !== partial.rows[0].fixture);
+  assert.throws(() => requireFrameEvidence(partial), /partial upload split/);
   // The evidence keeps the same rows out of the ratchet.
   assert.deepEqual(CRITERIA.diagnostic.metrics, [...UPLOAD_BREAKDOWN_METRICS]);
 });

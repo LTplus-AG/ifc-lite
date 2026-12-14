@@ -157,7 +157,7 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   // renderer's render-target-bytes.ts); any other format counts the bytes passed.
   const texelBytes: Record<string, number> = {
     r8unorm: 1, rg8unorm: 2, rg16float: 4, r32uint: 4, r32float: 4, rgba8unorm: 4, 'rgba8unorm-srgb': 4,
-    bgra8unorm: 4, 'bgra8unorm-srgb': 4, rgba16float: 8, rgba32float: 16,
+    bgra8unorm: 4, 'bgra8unorm-srgb': 4, rg32uint: 8, rgba16float: 8, rgba32float: 16,
   };
   patch(proto('GPUQueue'), 'writeTexture', (_self, args) => {
     const destination = args[0] as { texture?: { format?: unknown } } | undefined;

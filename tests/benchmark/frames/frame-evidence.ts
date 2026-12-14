@@ -91,6 +91,8 @@ export function requireFrameEvidence(input: unknown): void {
     values.set(key, row.value);
   }
   if (expected.size) throw new Error(`missing frame metrics: ${[...expected].join(', ')}`);
+  const splitTotal = FRAME_FIXTURES.length * FRAME_SCENARIOS.length * UPLOAD_BREAKDOWN_METRICS.length;
+  if (optional.size !== 0 && optional.size !== splitTotal) throw new Error(`partial upload split: missing ${[...optional].join(', ')}`);
   for (const fixture of FRAME_FIXTURES) for (const scenario of FRAME_SCENARIOS) {
     const value = (metric: string) => values.get(`${fixture.name}/${scenario}/${metric}`)!;
     if (value('frames') < 1 || value('rendered_frames') + value('idle_frames') !== value('frames')

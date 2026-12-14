@@ -52,6 +52,12 @@ export function lcaModelInputs(state: LcaSourceState): LcaModelInput[] {
   return inputs;
 }
 
+/** The parser's own condition for caching a view's relationship overlay (`selectionRelationshipCacheKey`). */
+function cachesRelationships(store: IfcDataStore): boolean {
+  return Boolean(store.source?.length) && !store.relationshipsPending
+    && Boolean(store.relationships?.forward?.edgeRelIds) && typeof store.relationships?.inverse?.getEdges === 'function';
+}
+
 export function collectShares(
   models: readonly LcaModelInput[],
   mutationVersion: number,
@@ -63,8 +69,9 @@ export function collectShares(
     const ids = sharedEffectivePhysicalEntityIds(model.store, model.view, mutationVersion);
     // The parser caches shared relationships per view and never for a null one, so
     // an unedited model would decode a shared material or type once per element.
-    // One empty view for the pass keeps the read linear and changes no result.
-    const readView = model.view ?? new MutablePropertyView(null, model.modelId);
+    // One empty view for the pass keeps the read linear where the parser can
+    // cache; elsewhere null keeps its source-only path.
+    const readView = model.view ?? (cachesRelationships(model.store) ? new MutablePropertyView(null, model.modelId) : null);
     const volumes = Array.from(ids, (id) => read(model.store, id, readView));
     const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, model.modelId, id));
     for (const share of shares) out.push(share);

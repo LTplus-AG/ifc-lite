@@ -6,9 +6,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractMaterialVolumes, IfcParser } from '@ifc-lite/parser';
+import { extractMaterialVolumes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { collectShares } from './collect-shares';
+import type { ReadElementVolumes } from './volumes-reader';
 
 const IFC = `ISO-10303-21;
 HEADER;
@@ -42,25 +43,47 @@ describe('readElementVolumes (#13356)', () => {
   });
 
   it('decodes a shared material association once for an unedited model (Neon r4 on #13582)', async () => {
-    const n = 40;
-    const walls = Array.from({ length: n }, (_, i) => `#${100 + i}=IFCWALL('w${i}',$,'Wall',$,$,$,$,$,$);`).join('\n');
-    const shared = IFC.replace(/#10=IFCWALL[^\n]*\n/, `${walls}\n`)
-      .replace(/#12=IFCRELASSOCIATESMATERIAL\('a',\$,\$,\$,\(#10\),#11\);\n/, `#12=IFCRELASSOCIATESMATERIAL('a',$,$,$,(${Array.from({ length: n }, (_, i) => `#${100 + i}`).join(',')}),#11);\n`);
-    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(shared).buffer, { disableWorkerScan: true });
-    // Count reads of the association's record: the parser decodes it on every uncached lookup.
-    const byId = store.entityIndex.byId;
-    const get = byId.get.bind(byId);
-    let decodes = 0;
-    byId.get = (id) => { if (id === 12) decodes++; return get(id); };
-    const unedited = (read?: Parameters<typeof collectShares>[2]) => collectShares([{ modelId: 'a', store, idOffset: 0, view: null }], 0, read);
-
+    const { store, decodes, unedited } = await sharedModel();
     const linear = unedited();
-    assert.equal(linear.length, n);
-    assert.ok(linear.every((s) => s.materialName === 'Beton'));
-    assert.ok(decodes <= 2, `the association was decoded ${decodes} times for ${n} walls`);
+    assert.deepEqual(linear.map((s) => [s.materialName, s.quantities.m3]), Array(WALLS).fill(['Beton', 8]));
+    assert.ok(decodes() <= 2, `the association was decoded ${decodes()} times for ${WALLS} walls`);
     // Same shares as reading without a view, which decodes it per wall.
-    decodes = 0;
-    assert.deepEqual(unedited((s, id) => extractMaterialVolumes(s, id, null)), linear);
-    assert.ok(decodes >= n);
+    assert.deepEqual(unedited(store, nullView), linear);
+    assert.ok(decodes() >= WALLS);
+  });
+
+  it('keeps the source-only path while relationships are still pending (Neon r5 on #13582)', async () => {
+    const { store, decodes, unedited } = await sharedModel();
+    const pending: IfcDataStore = { ...store, relationshipsPending: true };
+    const expected = unedited(pending, nullView);
+    decodes();
+    assert.deepEqual(unedited(pending), expected);
+    assert.equal(decodes(), 0);
+  });
+
+  it('keeps the source-only path for a store without a relationship graph (Neon r5 on #13582)', async () => {
+    // A second project sends unit resolution through the ownership graph, which an empty view reads directly.
+    const { store, unedited } = await sharedModel("#5=IFCPROJECT('p2',$,'Second',$,$,$,$,$,#2);");
+    const graphless: IfcDataStore = { ...store, relationships: undefined as unknown as IfcDataStore['relationships'] };
+    assert.deepEqual(unedited(graphless), unedited(graphless, nullView));
   });
 });
+
+const WALLS = 40;
+const nullView: ReadElementVolumes = (s, id) => extractMaterialVolumes(s, id, null);
+
+/** 40 walls sharing one material association and one quantity set, plus `extra` records, and a counter of the association's decodes. */
+async function sharedModel(extra = '') {
+  const ids = Array.from({ length: WALLS }, (_, i) => `#${100 + i}`).join(',');
+  const walls = Array.from({ length: WALLS }, (_, i) => `#${100 + i}=IFCWALL('w${i}',$,'Wall',$,$,$,$,$,$);`).join('\n');
+  const text = IFC.replace(/#10=IFCWALL[^\n]*\n/, `${walls}\n`).replaceAll('(#10)', `(${ids})`).replace('#11=', `${extra}\n#11=`);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  // The parser decodes the association's record on every uncached lookup.
+  const byId = store.entityIndex.byId;
+  const get = byId.get.bind(byId);
+  let count = 0;
+  byId.get = (id) => { if (id === 12) count++; return get(id); };
+  const decodes = () => { const n = count; count = 0; return n; };
+  const unedited = (s: IfcDataStore = store, read?: ReadElementVolumes) => collectShares([{ modelId: 'a', store: s, idOffset: 0, view: null }], 0, read);
+  return { store, decodes, unedited };
+}

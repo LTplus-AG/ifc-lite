@@ -15,9 +15,9 @@
  */
 
 import { isFilterRule, type FilterRule } from './filter-rules.js';
-import { emptyFilterGroup, type FilterGroup } from './empty-filter-group.js';
+import type { FilterGroup } from './empty-filter-group.js';
 
-export { emptyFilterGroup, type FilterGroup };
+export { type FilterGroup };
 
 export function isFilterGroup(value: unknown): value is FilterGroup {
   if (typeof value !== 'object' || value === null) return false;

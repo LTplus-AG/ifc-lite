@@ -67,7 +67,7 @@ export function HierarchySortControl({ value, onChange }: HierarchySortControlPr
           <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-[11rem]">
+      <DropdownMenuContent align="start" className="min-w-44">
         <DropdownMenuRadioGroup value={value} onValueChange={(v) => onChange(v as HierarchySortMode)}>
           {SORT_OPTIONS.map(({ value: optValue, labelKey, Icon }) => (
             <DropdownMenuRadioItem key={optValue} value={optValue} className="text-xs gap-2">

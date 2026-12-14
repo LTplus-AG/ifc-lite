@@ -75,7 +75,7 @@ export interface ProjectionBandDepths {
  * `Number.EPSILON * |position|` term keeps the allowance above it at larger ones (a 5e6 m coordinate has an
  * ulp of 9.3e-10 m). Never below the exact comparison it replaces (0), and under 1e-8 m up to 5e6 m.
  */
-export function bandEdgeTolerance(position: number): number {
+function bandEdgeTolerance(position: number): number {
   return 1e-9 + 8 * Number.EPSILON * Math.abs(position);
 }
 

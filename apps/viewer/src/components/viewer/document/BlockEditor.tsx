@@ -17,6 +17,10 @@ import type { ChartSpec } from '@ifc-lite/charts';
 import type { BCFTopic } from '@ifc-lite/bcf';
 import type { ValidationReport } from '@ifc-lite/ids';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { CHART_FONT_SIZE } from '@ifc-lite/charts';
@@ -123,16 +127,16 @@ function ReportBlockPresentation({ block, onChange }: { block: IdsReportBlock; o
       </label>
       {block.variant === 'compact' && (
         <label className="inline-flex items-center gap-1 text-muted-foreground">
-          <input type="checkbox" checked={block.specificationsOnly === true} onChange={(event) => onChange({ ...block, specificationsOnly: event.target.checked || undefined })} />
+          <Checkbox checked={block.specificationsOnly === true} onCheckedChange={(checked) => onChange({ ...block, specificationsOnly: checked || undefined })} />
           {t('document.block.idsReportSpecificationsOnly')}
         </label>
       )}
       <label className="inline-flex items-center gap-1 text-muted-foreground">
-        <input type="checkbox" checked={block.benchmarks === true} onChange={(event) => onChange({ ...block, benchmarks: event.target.checked })} />
+        <Checkbox checked={block.benchmarks === true} onCheckedChange={(checked) => onChange({ ...block, benchmarks: checked })} />
         {t('manualValidation.report.benchmarks')}
       </label>
       <label className="inline-flex items-center gap-1 text-muted-foreground">
-        <input type="checkbox" checked={block.showStamp !== false} onChange={(event) => onChange({ ...block, showStamp: event.target.checked })} />
+        <Checkbox checked={block.showStamp !== false} onCheckedChange={(checked) => onChange({ ...block, showStamp: checked })} />
         {t('manualValidation.report.showStamp')}
       </label>
     </>
@@ -198,9 +202,9 @@ function TextEditor({ block, bindings, onChange }: { block: TextBlock; bindings:
         <FieldPicker bindings={bindings} onInsert={insert} />
       </div>
       <TextColorEditor block={block} onChange={onChange} />
-      <textarea
+      <Textarea
         ref={textarea}
-        className={`${field} min-h-[56px] w-full font-mono`}
+        className={`${field} min-h-14 w-full font-mono`}
         style={{ tabSize: TAB_SIZE }}
         value={block.text}
         rows={block.style === 'body' ? 4 : 2}
@@ -260,19 +264,19 @@ export function BlockEditor({ block, index, count, bindings, topics, charts, ids
             {block.dataUrl ? <img src={block.dataUrl} alt="" className="h-10 rounded border border-border object-contain" /> : <span className="text-muted-foreground">{t('document.block.imageEmpty')}</span>}
             <label className="cursor-pointer rounded border border-border px-2 py-0.5 hover:bg-accent">
               {busy ? t('document.block.imageReading') : t('document.block.imageChoosePrompt')}
-              <input type="file" accept="image/png,image/jpeg" className="hidden" data-image-input onChange={(e) => { void pickImage(e.target.files?.[0]); e.target.value = ''; }} />
+              <HiddenFileInput accept="image/png,image/jpeg" data-image-input onChange={(e) => { void pickImage(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex items-center gap-1 text-muted-foreground">{t('document.block.heightPtLabel')}
-              <input type="number" min={20} max={600} className={`${field} w-16`} value={block.height} onChange={(e) => onChange({ ...block, height: Math.max(20, Number(e.target.value) || 20) })} aria-label={t('document.block.imageHeightAriaLabel')} />
+              <Input type="number" min={20} max={600} className={`${field} w-16`} value={block.height} onChange={(e) => onChange({ ...block, height: Math.max(20, Number(e.target.value) || 20) })} aria-label={t('document.block.imageHeightAriaLabel')} />
             </label>
             <label className="inline-flex items-center gap-1 text-muted-foreground">{t('document.block.alignLabel')}
               <select className={field} value={block.align} onChange={(e) => onChange({ ...block, align: e.target.value as 'left' | 'center' | 'right' })} aria-label={t('document.block.imageAlignAriaLabel')}>
                 <option value="left">{t('document.block.alignLeft')}</option><option value="center">{t('document.block.alignCenter')}</option><option value="right">{t('document.block.alignRight')}</option>
               </select>
             </label>
-            <input className={`${field} flex-1`} value={block.caption ?? ''} placeholder={t('document.block.captionPlaceholder')} onChange={(e) => onChange({ ...block, caption: e.target.value || undefined })} aria-label={t('document.block.imageCaptionAriaLabel')} />
+            <Input className={`${field} w-auto flex-1`} value={block.caption ?? ''} placeholder={t('document.block.captionPlaceholder')} onChange={(e) => onChange({ ...block, caption: e.target.value || undefined })} aria-label={t('document.block.imageCaptionAriaLabel')} />
             <WidthEditor width={block.width} onChange={(width) => onChange({ ...block, width })} />
           </div>
         </>
@@ -298,7 +302,7 @@ export function BlockEditor({ block, index, count, bindings, topics, charts, ids
             </select>
           </label>
           <label className="inline-flex items-center gap-1 text-muted-foreground">
-            <input type="checkbox" checked={block.snapshot && !isRecordedChart(block.chart)} disabled={isRecordedChart(block.chart)} onChange={(e) => onChange({ ...block, snapshot: e.target.checked })} className="accent-[#7aa2f7]" /> {t('document.block.chartSnapshotLabel')}
+            <Checkbox checked={block.snapshot && !isRecordedChart(block.chart)} disabled={isRecordedChart(block.chart)} onCheckedChange={(checked) => onChange({ ...block, snapshot: checked })} /> {t('document.block.chartSnapshotLabel')}
           </label>
           <label className="inline-flex items-center gap-1 text-muted-foreground">{t('document.block.heightPtLabel')}
             <ClampedNumberInput
@@ -348,7 +352,7 @@ export function BlockEditor({ block, index, count, bindings, topics, charts, ids
             </select>
           </label>
           <label className="inline-flex items-center gap-1 text-muted-foreground">
-            <input type="checkbox" checked={block.snapshot} onChange={(e) => onChange({ ...block, snapshot: e.target.checked })} className="accent-[#7aa2f7]" /> {t('document.block.topicSnapshotLabel')}
+            <Checkbox checked={block.snapshot} onCheckedChange={(checked) => onChange({ ...block, snapshot: checked })} /> {t('document.block.topicSnapshotLabel')}
           </label>
         </div>
       )}

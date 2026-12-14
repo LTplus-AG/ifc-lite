@@ -36,7 +36,7 @@ export interface GeorefTrust {
   /** Why each part is untrusted. */
   reasons: Partial<Record<GeorefPart, string[]>>;
   /** Georeferencing records created through the generic API: the reads never see them, a write can neither replace nor remove them. */
-  foreign: string[];
+  foreign: readonly string[];
 }
 
 const CLASS_PART: Readonly<Record<string, GeorefPart>> = Object.freeze({
@@ -48,7 +48,7 @@ const UNIT_REFS: Readonly<Record<string, readonly number[]>> = Object.freeze({
   IFCCONVERSIONBASEDUNIT: [0, 3], IFCCONVERSIONBASEDUNITWITHOFFSET: [0, 3], IFCMEASUREWITHUNIT: [1], IFCSIUNIT: [], IFCDIMENSIONALEXPONENTS: [],
 });
 /** The "nothing changed" assessment, shared and frozen: an assessment is a value, and a caller that needs to add to one builds its own. */
-const NO_TRUST: GeorefTrust = Object.freeze({ reasons: Object.freeze({}), foreign: Object.freeze([]) as unknown as string[] });
+const NO_TRUST: GeorefTrust = Object.freeze({ reasons: Object.freeze({}), foreign: Object.freeze([]) });
 
 /** The entities the georeferencing state is read from, by part, with their STEP class. */
 function readEntities(store: IfcDataStore): Map<number, { part: GeorefPart; type: string }> {
@@ -95,7 +95,8 @@ export function assessTrust(store: IfcDataStore, view: MutablePropertyView, writ
   const changes = view.getEffectiveChanges();
   if (changes.length === 0) return NO_TRUST;
   const reads = readEntities(store);
-  const trust: GeorefTrust = { reasons: {}, foreign: [] };
+  const foreign: string[] = [];
+  const trust: GeorefTrust = { reasons: {}, foreign };
   const flag = (part: GeorefPart, why: string) => { (trust.reasons[part] ??= []).push(why); };
   const covered = (part: GeorefPart, name: string) =>
     exporterKey(name) in ((part === 'MapConversion' ? written?.mapConversion : written?.projectedCRS) ?? {});
@@ -106,7 +107,7 @@ export function assessTrust(store: IfcDataStore, view: MutablePropertyView, writ
       const into = CLASS_PART[String(c.newValue).toUpperCase()];
       if (into) {
         flag(into, `#${c.entityId} was retyped to ${c.newValue} outside bim.georef`);
-        if (into !== 'site') trust.foreign.push(`${c.newValue} #${c.entityId}`);
+        if (into !== 'site') foreign.push(`${c.newValue} #${c.entityId}`);
         continue;
       }
     }
@@ -114,7 +115,7 @@ export function assessTrust(store: IfcDataStore, view: MutablePropertyView, writ
       const part = CLASS_PART[String(c.newValue).toUpperCase()];
       if (!part) continue;
       flag(part, `${c.newValue} #${c.entityId} was created outside bim.georef`);
-      if (part !== 'site') trust.foreign.push(`${c.newValue} #${c.entityId}`);
+      if (part !== 'site') foreign.push(`${c.newValue} #${c.entityId}`);
       continue;
     }
     const read = reads.get(c.entityId);

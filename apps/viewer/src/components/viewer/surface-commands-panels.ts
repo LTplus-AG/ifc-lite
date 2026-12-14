@@ -4,7 +4,7 @@
 
 /** Static panel palette entries. Dynamic extension and export rows stay with their providers. */
 import {
-  BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair,
+  BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, Leaf,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
   Ruler, Scan, TreeDeciduous, Users, Workflow,
@@ -32,7 +32,7 @@ const CHILD_PATH_KEYS: Partial<Record<WorkspacePanelId, TranslationKey>> = {
   bcf: 'commandPalette.paths.panels.bcf', validation: 'commandPalette.paths.panels.ids',
   idsStudio: 'commandPalette.paths.panels.ids', clash: 'commandPalette.paths.panels.clash',
   compare: 'commandPalette.paths.panels.compare', lists: 'commandPalette.paths.panels.quantify',
-  gantt: 'commandPalette.paths.panels.quantify', cost: 'commandPalette.paths.panels.quantify',
+  gantt: 'commandPalette.paths.panels.quantify', cost: 'commandPalette.paths.panels.quantify', lca: 'commandPalette.paths.panels.quantify',
   drawing: 'commandPalette.paths.panels.drawing', appearance: 'commandPalette.paths.panels.appearance',
   pointclouds: 'commandPalette.paths.panels.clouds',
   assistant: 'commandPalette.paths.panels.assistant', semantic: 'commandPalette.paths.panels.semantic',
@@ -116,6 +116,7 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:semantic', 'semantic', 'linked records semantic sparql json rdf dbl dpp passport profile validation identity configuration import profile export profile attach source text restore workspace save workspace projection mapping', Link2, true),
   rightCommand('panel:changeSets', 'changeSets', 'change set changeset edits group active export import share discard', GitBranch, true),
   rightCommand('panel:cost', 'cost', '5d cost schedule item quantity budget estimate rates currency subtotal assignments', Coins, true),
+  rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf),
   {
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',

@@ -54,7 +54,7 @@ const HINTS: Partial<Record<BridgeCallFailure, string>> = {
 };
 
 /** Turn a bridge failure into the tool-result error envelope the agent reads. */
-export function bridgeFailureResult(err: BridgeCallError): CallToolResult {
+function bridgeFailureResult(err: BridgeCallError): CallToolResult {
   return toolError({
     code: FAILURE_CODE[err.reason],
     message: err.message,

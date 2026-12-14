@@ -17,6 +17,7 @@ export const operationLoaders: Record<string, () => Promise<Record<string, unkno
   'analytics-charts': () => import('../analytics-charts'),
   'analytics-cost-schedule': () => import('../analytics-cost-schedule'),
   'analytics-lens': () => import('../analytics-lens'),
+  'analytics-lca': () => import('../analytics-lca'),
   'analytics-measurements': () => import('../analytics-measurements'),
   'analytics-presentation': () => import('../analytics-presentation'),
   'analytics-display': () => import('../analytics-display'),

@@ -36,7 +36,7 @@ export function mintFacetNodes(facet: IDSFacet, newId: () => Uuid, facetId: Uuid
 }
 
 /** Fresh node ids for one specification, plus the spec with its ids stamped. */
-export function mintSpecNodes(
+function mintSpecNodes(
   spec: IDSSpecification,
   newId: () => Uuid,
   specId: Uuid = newId(),

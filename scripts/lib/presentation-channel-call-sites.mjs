@@ -9,9 +9,10 @@
  *
  * Separated from the gate so the question can be asked, and tested, without a
  * filesystem walk or an allowlist: give it source text with comments and
- * strings already stripped, get back the offending call sites. The gate keeps
- * the parts that need the repo -- walking the tree, consulting the allowlists,
- * printing failures, choosing an exit code.
+ * strings already stripped, get back the offending call sites.
+ * presentation-channel-classify.mjs consults the allowlists per file; the gate
+ * keeps the parts that need the repo -- walking the tree, tallying the
+ * allowlisted channels it saw, printing failures, choosing an exit code.
  */
 
 import { POLICED_ACTIONS } from './presentation-channel-allowlist.mjs';

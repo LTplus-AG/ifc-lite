@@ -91,8 +91,13 @@ pub(super) fn rectangle_path(commands: &[f64]) -> Option<Rect> {
     if !(plain || closed_by_line) || ops[0] != 0 || ops[1..4] != [1, 1, 1] {
         return None;
     }
-    if closed_by_line && points.get(4) != points.first() {
-        return None;
+    if closed_by_line {
+        let [first, _, _, _, fifth, ..] = points.as_slice() else {
+            return None;
+        };
+        if fifth != first {
+            return None;
+        }
     }
     let corners = &points[..4];
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);

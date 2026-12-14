@@ -6,7 +6,7 @@ import type { CoordinateInfo, Vec3 } from '@ifc-lite/geometry';
 import { totalYupOffset, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 
 /** Architectural plan cut height above the storey floor, metres. */
-export const DEFAULT_PLAN_CUT_HEIGHT = 1.2;
+const DEFAULT_PLAN_CUT_HEIGHT = 1.2;
 
 /**
  * The parts of `GeometryResult.coordinateInfo` that place a storey in the render

@@ -39,7 +39,7 @@ import type {
 } from './types.js';
 import { specView } from './walk.js';
 
-export const LINT_DOCS_BASE = 'https://ifclite.dev/docs/guide/ids-lint/';
+const LINT_DOCS_BASE = 'https://ifclite.dev/docs/guide/ids-lint/';
 
 const CODE = /^IDSL-[A-Z]+-\d{3}$/;
 

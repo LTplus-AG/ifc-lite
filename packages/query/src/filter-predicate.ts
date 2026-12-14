@@ -101,7 +101,7 @@ const MAX_FILTER_PATTERN_LENGTH = 200;
  * `isError: true` result; the viewer SDK adapter's `entities()` already
  * throws `TypeError` for other invalid input in this same method, so this
  * joins that precedent rather than inventing a new one). */
-export class InvalidFilterPatternError extends Error {
+class InvalidFilterPatternError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'InvalidFilterPatternError';

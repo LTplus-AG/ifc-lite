@@ -26,7 +26,7 @@ import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-
 const SUPERSCRIPT: Readonly<Record<string, string>> = { '2': '²', '3': '³' };
 
 /** `m2` / `m^2` / `m²` all read as `m²`; everything else is compared as typed. */
-export function normalizeUnitSymbol(symbol: string): string {
+function normalizeUnitSymbol(symbol: string): string {
   return symbol.trim().replace(/([A-Za-zµ])\^?([23])(?![0-9])/g, (_, base: string, exp: string) => `${base}${SUPERSCRIPT[exp]}`);
 }
 

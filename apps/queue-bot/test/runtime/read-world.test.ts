@@ -6,14 +6,16 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { isQueueLabelled } from '../../src/core/order.js';
+import { evaluateRuns } from '../../src/core/plan-batches.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
-import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
+import { MAX_JOB_PAGES, readRuns } from '../../src/github/read-runs.js';
+import { QUEUE_ACTION_REQUEST_RESERVE } from '../../src/github/workflow-approval.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
 import { POLICY, POLICY_TEXT } from '../helpers.js';
-import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';
+import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -699,42 +701,260 @@ describe('readWorld', () => {
     expect(contextCursors(gh)).toEqual(['a1', 'b1', 'a2', 'b2']);
   });
 
-  describe('runs with more than 100 jobs', () => {
-    const tip = sha('tip1');
-    const testingBatch = () => {
+  // #13643: job pages of 30 (GitHub 502s at 100), and never a pass on an incomplete job list.
+  describe('runs with more jobs than one page', () => {
+    /** The page size `readJobs` must ask for: GitHub answered 502 at 100 (b-0948). Pinned here, not imported. */
+    const JOB_PAGE_SIZE = 30;
+    const testingBatch = (n = 1) => {
       const memory = emptyMemory();
-      memory.batches.push({
-        id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
-        entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
-        refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
-      });
+      for (let i = 1; i <= n; i++) {
+        memory.batches.push({
+          id: `b-000${i}`, ref: `queue/main/b-000${i}`, baseSha: MAIN_SHA, status: 'testing',
+          entries: [{ pr: 4 + i, headSha: sha(`h${4 + i}`), tree: sha('t'), merged: false }],
+          refSha: sha(`tip${i}`), createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+        });
+      }
       return memory;
     };
     const green = (i: number) => ({ name: `Lane ${i}`, status: 'completed', conclusion: 'success' });
+    const greens = (n: number) => Array.from({ length: n }, (_, i) => green(i));
     const pageOf = (req: RecordedRequest) => Number(new URL(req.url).searchParams.get('page'));
+    const sizeOf = (req: RecordedRequest) => Number(new URL(req.url).searchParams.get('per_page'));
+    const JOBS = `${API}/actions/runs/31/attempts/1/jobs`;
+    /** Serves page `p` of `listAt(p)` at the requested size, reporting `total` as total_count (`null` leaves it out). */
+    const servePaged = (gh: FakeGitHub, listAt: (page: number) => unknown[], total: (list: unknown[]) => number | null = (l) => l.length, path: string | RegExp = JOBS) =>
+      gh.on('GET', path, (req: RecordedRequest) => {
+        const list = listAt(pageOf(req));
+        const from = (pageOf(req) - 1) * sizeOf(req);
+        const jobs = list.slice(from, from + sizeOf(req));
+        const count = total(list);
+        return { status: 200, body: count === null ? { jobs } : { total_count: count, jobs } };
+      });
+    const serveJobs = (gh: FakeGitHub, all: unknown[], total: number | null = all.length, path: string | RegExp = JOBS) =>
+      servePaged(gh, () => all, () => total, path);
+    /** One completed run per testing batch tip: run 30 + n on `tip<n>`. */
+    const serveStackedRuns = (gh: FakeGitHub, memory: ReturnType<typeof testingBatch>) =>
+      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
+        const i = memory.batches.findIndex((b) => b.refSha === new URL(req.url).searchParams.get('head_sha')) + 1;
+        return { status: 200, body: { workflow_runs: [{ id: 30 + i, head_sha: sha(`tip${i}`), head_branch: `queue/main/b-000${i}`, run_attempt: 1, status: 'completed' }] } };
+      });
+    const setup = () => {
+      const h = harness();
+      scriptRepo(h.gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
+      h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: sha('tip1'), head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
+      return h;
+    };
 
-    it('reads every page, so a red required job on page two fails the batch', async () => {
-      const { gh, client } = harness();
-      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
-      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
-      const page1 = Array.from({ length: 100 }, (_, i) => green(i));
-      const page2 = [{ id: 902, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] }];
-      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, (req: RecordedRequest) => ({ status: 200, body: { total_count: 101, jobs: pageOf(req) === 1 ? page1 : page2 } }));
+    // Production batch b-0948 (run 49275032567, attempt 2): GitHub answered 502 at per_page=100 and 200 at 30.
+    it('reads every page of an 88-job attempt, so a red required job on the last page fails the batch', async () => {
+      const { gh, client } = setup();
+      const all = [
+        ...greens(87),
+        { id: 902, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] },
+      ];
+      serveJobs(gh, all);
       gh.on('GET', `${API}/actions/jobs/902/logs`, { status: 200, body: 'boom' });
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
-      expect(r.world.runs[0].jobs).toHaveLength(101);
-      expect(r.world.runs[0].jobs[100]).toMatchObject({ name: POLICY.queueRef.requiredChecks[0], conclusion: 'failure' });
-      expect(gh.calls('GET', `${API}/actions/runs/31/attempts/1/jobs`).map(pageOf)).toEqual([1, 2]);
+      expect(r.world.runs[0].jobs).toHaveLength(88);
+      expect(r.world.runs[0].jobs[87]).toMatchObject({ name: POLICY.queueRef.requiredChecks[0], conclusion: 'failure' });
+      const calls = gh.calls('GET', JOBS);
+      expect(calls.map(pageOf)).toEqual([1, 2, 3]);
+      expect(calls.every((c) => sizeOf(c) === JOB_PAGE_SIZE)).toBe(true);
     });
 
-    it('a run still longer than the page cap is not evaluated: in progress, no jobs', async () => {
+    it('stops at total_count when the last page is exactly full', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(60));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(60);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2]);
+    });
+
+    it('without total_count, an exactly full last page is confirmed by the empty page after it', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(60), null);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(60);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 3]);
+    });
+
+    it('reads exactly the cap, at least 500 jobs, when the run fills every page', async () => {
+      expect(JOB_PAGE_SIZE * MAX_JOB_PAGES).toBeGreaterThanOrEqual(500);
+      const { gh, client } = setup();
+      serveJobs(gh, greens(JOB_PAGE_SIZE * MAX_JOB_PAGES));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(JOB_PAGE_SIZE * MAX_JOB_PAGES);
+      expect(gh.calls('GET', JOBS)).toHaveLength(MAX_JOB_PAGES);
+    });
+
+    it('four stacked 88-job batches cost 16 requests a tick: one run listing and three job pages each', async () => {
       const { gh, client } = harness();
-      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
-      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
-      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, () => ({ status: 200, body: { total_count: 100 * MAX_JOB_PAGES + 1, jobs: Array.from({ length: 100 }, (_, i) => green(i)) } }));
+      const memory = testingBatch(4);
+      serveStackedRuns(gh, memory);
+      serveJobs(gh, greens(88), undefined, /\/actions\/runs\/3\d\/attempts\/1\/jobs$/);
+      const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
+      expect(runs.map((r) => r.jobs.length)).toEqual([88, 88, 88, 88]);
+      expect(gh.apiRequests).toHaveLength(16);
+    });
+
+    it('a tick that runs short of request budget while reading jobs goes pending instead of throwing (#13654)', async () => {
+      const FULL = JOB_PAGE_SIZE * MAX_JOB_PAGES;
+      const { gh, client } = harness({ requestBudget: 60 });
+      const memory = testingBatch(4);
+      scriptRepo(gh, { queueRefs: memory.batches.map((b, i) => ({ name: b.ref, sha: sha(`tip${i + 1}`) })) });
+      serveStackedRuns(gh, memory);
+      // Every run fills all 17 pages; run 31 holds a red job whose log would cost another request.
+      const red = { id: 931, name: 'Docs 1', status: 'completed', conclusion: 'failure' };
+      serveJobs(gh, [red, ...greens(FULL - 1)], undefined, `${API}/actions/runs/31/attempts/1/jobs`);
+      serveJobs(gh, greens(FULL), undefined, /\/actions\/runs\/3[234]\/attempts\/1\/jobs$/);
+      gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      // Run 31 is read in full, and its red job's log still fits: upper tips' pages stop short of the log reads.
+      // Run 32 is cut short (unreadable, pending) and the tips past it are not listed.
+      expect(r.world.runs.map((run) => [run.runId, run.unreadable === true, run.jobs.length])).toEqual([
+        [31, false, FULL],
+        [32, true, 0],
+      ]);
+      expect(r.world.runs[0].jobs[0].logExcerpt).toBe('boom');
+      expect(evaluateRuns(sha('tip2'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      // The switches are still read, and the action reserve is left.
+      expect(gh.calls('GET', `${API}/actions/variables/QUEUE_ENABLED`)).toHaveLength(1);
+      expect(client.remainingBudget).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+    });
+
+    // #13654: `failed` failed jobs on one run, whose only page is sent `resends + 1` times (502s, then 200).
+    const failedAfterResends = async (budget: number, resends: number, failed: number) => {
+      const { gh, client } = harness({ requestBudget: budget, maxRetries: resends });
+      const memory = testingBatch(1);
+      serveStackedRuns(gh, memory);
+      const reds = Array.from({ length: failed }, (_, i) => ({ id: 931 + i, name: `Build ${i}`, status: 'completed', conclusion: 'failure' }));
+      const page = { total_count: failed + 1, jobs: [green(0), ...reds] };
+      const bad = { status: 502, body: { message: 'Bad Gateway' } };
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, ...Array(resends).fill(bad), { status: 200, body: page });
+      gh.on('GET', /\/actions\/jobs\/93\d\/logs$/, { status: 200, body: 'boom' });
+      const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
+      return { runs, logReads: gh.calls('GET', /\/actions\/jobs\/93\d\/logs$/).length, remaining: client.remainingBudget };
+    };
+
+    it('a page that spends its worst case never leaves too few requests for the failed jobs logs (#13654)', async () => {
+      // 4 resends stand for the client's 3 retries plus a token refresh: 5 sends for one page.
+      for (let budget = 12; budget <= 30; budget++) {
+        const { runs, logReads, remaining } = await failedAfterResends(budget, 4, 3);
+        const settled = runs.length === 0 || runs[0].unreadable === true || logReads === 3;
+        expect({ budget, settled }).toEqual({ budget, settled: true });
+        expect(remaining).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+      }
+    });
+
+    it('a log read the budget cannot cover is skipped, not read into the action reserve (#13654)', async () => {
+      // 7 resends spend more than a page's floor counts, which the client's defaults cannot.
+      const { runs, logReads, remaining } = await failedAfterResends(19, 7, 1);
+      expect(logReads).toBe(0);
+      expect(runs[0].jobs[1].logError).toEqual({ stage: 'not-read', status: null });
+      expect(remaining).toBe(QUEUE_ACTION_REQUEST_RESERVE);
+    });
+
+    it('a short page while total_count says jobs remain is not complete: in progress, no jobs', async () => {
+      const { gh, client } = setup();
+      // Page 2 comes back with 20 of 30 jobs while total_count still says 88.
+      serveJobs(gh, greens(50), 88);
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
       expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
-      expect(gh.calls('GET', `${API}/actions/runs/31/attempts/1/jobs`)).toHaveLength(MAX_JOB_PAGES);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2]);
+    });
+
+    it("an unreadable newer run keeps the tip pending: an older run's green required jobs do not stand in (#13643)", async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
+      const listed = (id: number) => ({ id, head_sha: sha('tip1'), head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [listed(30), listed(31)] } });
+      const required = POLICY.queueRef.requiredChecks;
+      // Run 30: every required job green.
+      serveJobs(gh, required.map((name) => ({ name, status: 'completed', conclusion: 'success' })), undefined, `${API}/actions/runs/30/attempts/1/jobs`);
+      // Run 31: page 1 holds a red required job; page 2 is short while total_count says 88.
+      const red = { id: 931, name: required[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] };
+      serveJobs(gh, [red, ...greens(49)], 88, `${API}/actions/runs/31/attempts/1/jobs`);
+      gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs.find((run) => run.runId === 31)).toMatchObject({ unreadable: true, jobs: [] });
+      expect(evaluateRuns(sha('tip1'), r.world.runs, required)).toEqual({ state: 'pending' });
+    });
+
+    /** 60 jobs, the last one red. After page 1 it swaps places with job 29: page 2 repeats job 29 and the red job is never read. */
+    const reorderedAfterPageOne = (() => {
+      const before = [...Array.from({ length: 59 }, (_, i) => ({ ...green(i), id: 1000 + i })), { id: 999, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure' }];
+      const after = [...before];
+      [after[29], after[59]] = [after[59], after[29]];
+      return (page: number) => (page === 1 ? before : after);
+    })();
+
+    it('a job repeated across pages means the list reordered: not evaluated', async () => {
+      const { gh, client } = setup();
+      servePaged(gh, reorderedAfterPageOne);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('without total_count, a job repeated across pages is not evaluated either, though the next page is short (#13643)', async () => {
+      const { gh, client } = setup();
+      servePaged(gh, reorderedAfterPageOne, () => null);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('a total_count that is not a count is not trusted: null on page one is read again, then not evaluated (#13643)', async () => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, { status: 200, body: { total_count: null, jobs: greens(30) } });
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 1]);
+    });
+
+    it('more jobs than total_count says is read again, then not evaluated: the total lags the list (#13643)', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(40), 35);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [], unreadable: true });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('a total_count that changes between pages is not complete: in progress, no jobs', async () => {
+      const { gh, client } = setup();
+      const all = greens(88);
+      // After page 1 a job drops out: page 2 starts one job later, and job 30 is never read.
+      servePaged(gh, (page) => (page === 1 ? all : [...all.slice(0, 5), ...all.slice(6)]));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2]);
+    });
+
+    it('a list that moved during one read is read once more, and counts when the second read holds still', async () => {
+      const { gh, client } = setup();
+      const all = greens(88);
+      let calls = 0;
+      // Only the second request (page 2 of the first read) sees a job dropped.
+      servePaged(gh, () => (++calls === 2 ? [...all.slice(0, 5), ...all.slice(6)] : all));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(88);
+      expect(gh.calls('GET', JOBS).map(pageOf)).toEqual([1, 2, 1, 2, 3]);
+    });
+
+    it('a run longer than the page cap is not evaluated, and costs one request when total_count says so', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(JOB_PAGE_SIZE * MAX_JOB_PAGES + 1));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
+      expect(gh.calls('GET', JOBS)).toHaveLength(1);
+    });
+
+    it('without total_count, a run that fills every page is not evaluated', async () => {
+      const { gh, client } = setup();
+      serveJobs(gh, greens(JOB_PAGE_SIZE * MAX_JOB_PAGES + 1), null);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
+      expect(gh.calls('GET', JOBS)).toHaveLength(MAX_JOB_PAGES);
     });
   });
 

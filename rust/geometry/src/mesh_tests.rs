@@ -824,3 +824,39 @@ fn issue_8156_an_open_mesh_still_loses_its_needles() {
     clean.drop_degenerate_triangles_unless_closed();
     assert_eq!(clean.indices, vec![0, 1, 2]);
 }
+
+#[test]
+fn subdividing_shared_diagonal_keeps_one_midpoint_and_valid_winding_13373() {
+    let mut square = Mesh::new();
+    square.positions = vec![0., 0., 0., 2., 0., 0., 2., 2., 0., 0., 2., 0.];
+    square.normals = [0., 0., 1.].repeat(4);
+    // The two faces traverse the diagonal in opposite directions. The
+    // invalid face and trailing index must never create midpoint vertices.
+    square.indices = vec![0, 1, 2, 0, 2, 3, 0, 1, u32::MAX, 3];
+    square.origin = [100_000., 200_000., 7.];
+    square.rtc_applied = true;
+    square.instance_meta = Some(InstanceMeta::instanceable(42, None));
+
+    let refined = square.subdivided(1);
+    assert_eq!(refined.origin, square.origin);
+    assert!(refined.rtc_applied);
+    assert!(refined.instance_meta.is_none());
+    assert_eq!(refined.triangle_count(), 8);
+    assert_eq!(refined.vertex_count(), 9);
+    assert_eq!(refined.normals, [0., 0., 1.].repeat(9));
+    let point = |i: u32| {
+        let offset = 3 * i as usize;
+        Point3::from_slice(&refined.positions[offset..offset + 3])
+    };
+    let mut center = None;
+    for tri in refined.indices.chunks_exact(3) {
+        let (a, b, c) = (point(tri[0]), point(tri[1]), point(tri[2]));
+        assert_eq!((b - a).cross(&(c - a)).z, 1.);
+        for &i in tri {
+            if point(i) == Point3::new(1., 1., 0.) {
+                assert_eq!(*center.get_or_insert(i), i);
+            }
+        }
+    }
+    assert!(center.is_some());
+}

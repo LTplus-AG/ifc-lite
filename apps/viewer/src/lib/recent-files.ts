@@ -76,14 +76,19 @@ function recentSnapshot(): string | null {
   }
 }
 
+function isRecentFile(entry: unknown): entry is RecentFileEntry {
+  if (!entry || typeof entry !== 'object') return false;
+  return 'name' in entry && typeof entry.name === 'string' && entry.name.trim().length > 0
+    && 'size' in entry && typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0
+    && 'timestamp' in entry && typeof entry.timestamp === 'number' && Number.isFinite(new Date(entry.timestamp).getTime());
+}
+
 function parseRecentFiles(value: string | null): RecentFileEntry[] {
   try {
-    // The catch only covers a PARSE failure. A payload that parses to a
-    // non-array (`{}`, `"5"`, `null`) sails past it and reaches the callers,
-    // which `.map` / `.slice` it during render (CommandPalette, ViewportWelcome)
-    // — a corrupt key would take the whole viewport down. Shape-check here.
+    // Only usable rows count as load history for browsers predating the
+    // completion marker. A corrupt row must not hide its valid siblings.
     const parsed: unknown = JSON.parse(value ?? '[]');
-    return Array.isArray(parsed) ? parsed as RecentFileEntry[] : [];
+    return Array.isArray(parsed) ? parsed.filter(isRecentFile) : [];
   } catch { return []; }
 }
 

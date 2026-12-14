@@ -21,8 +21,8 @@ import type { Vec3 } from '../raycaster.js';
  * Points outside that window clamp onto the boundary cells (they merge
  * buckets there, degrading gracefully instead of breaking).
  */
-export const CELL_KEY_BIAS = 1 << 16; // 65,536 cells = ±32.7 km at 0.5 m cells
-export const CELL_KEY_RANGE = CELL_KEY_BIAS * 2; // 2^17 per axis → max key 2^51, f64-exact
+const CELL_KEY_BIAS = 1 << 16; // 65,536 cells = ±32.7 km at 0.5 m cells
+const CELL_KEY_RANGE = CELL_KEY_BIAS * 2; // 2^17 per axis → max key 2^51, f64-exact
 
 /**
  * Cap on the per-visited-cell neighborhood dilation radius, in cells

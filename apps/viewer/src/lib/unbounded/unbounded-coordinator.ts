@@ -21,7 +21,9 @@ type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
 type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
 
 interface SessionCallbacks {
-  onReady: (info: Bounds & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
+  /** Only now may the loader replace a displayed model. */
+  onAdmitted: () => void;
+  onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
   onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
   onWarning: (error: Error) => void;
@@ -69,6 +71,9 @@ export class UnboundedSessionCoordinator {
       if (!support.supported) throw new Error(support.message ?? 'Insufficient local storage for streaming IFC');
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
+      if (!renderer.getGPUDevice()) throw new Error('WebGPU is unavailable for local streaming');
+      callbacks.onAdmitted();
+      signal.throwIfAborted();
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
@@ -83,7 +88,8 @@ export class UnboundedSessionCoordinator {
         const hasPreview = preview ? this.uploadPreview(layer, preview) : false;
         this.attach(layer);
         const { boundsMinYup, boundsMaxYup } = result;
-        callbacks.onReady({ warmHit: true, dataStore: store, hasPreview, boundsMinYup, boundsMaxYup });
+        callbacks.onReady({ warmHit: true, dataStore: store, hasPreview, boundsMinYup, boundsMaxYup,
+          rtcZup: frame.rtcZup, needsShift: frame.needsShift });
         signal.throwIfAborted();
         this.installIndex(frame, result, layer, store, opfs, callbacks, started);
         this.track(revalidateWarmIndex(file, result.stripeHashes, signal, async () => {
@@ -126,6 +132,7 @@ export class UnboundedSessionCoordinator {
       );
       this.attach(layer);
       callbacks.onReady({ warmHit: false, dataStore: store, hasPreview: layer.hasTile(0),
+        rtcZup: frame.rtcZup, needsShift: frame.needsShift,
         boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });
       signal.throwIfAborted();
       handedOff = true;

@@ -32,12 +32,8 @@ export const REQUIRED_FIELDS: ReadonlySet<FacetFieldName> = new Set<FacetFieldNa
   'partOf.entity.name',
 ]);
 
-export function isFacetFieldName(value: unknown): value is FacetFieldName {
-  return typeof value === 'string' && (ALL_FACET_FIELDS as readonly string[]).includes(value);
-}
-
 /** The facet type a field belongs to (`'property.value'` → `'property'`). */
-export function facetTypeOfField(field: FacetFieldName): FacetType {
+function facetTypeOfField(field: FacetFieldName): FacetType {
   return field.slice(0, field.indexOf('.')) as FacetType;
 }
 

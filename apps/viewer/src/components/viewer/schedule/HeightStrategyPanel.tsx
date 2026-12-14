@@ -10,6 +10,8 @@
  */
 
 import { Ruler } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -48,7 +50,7 @@ export function HeightStrategyPanel({
             })}
           </span>
         </div>
-        <input
+        <Input
           id="gen-tol"
           type="range"
           min={0.5}
@@ -56,7 +58,7 @@ export function HeightStrategyPanel({
           step={0.25}
           value={heightTolerance}
           onChange={(e) => onHeightToleranceChange(parseFloat(e.target.value))}
-          className="w-full accent-primary"
+          className="h-auto w-full border-0 p-0 shadow-none accent-primary"
         />
         <p className="text-2xs text-muted-foreground">
           {t('schedule.heightStrategy.description')}
@@ -107,18 +109,19 @@ interface SubgroupPillProps {
  */
 function SubgroupPill({ label, active, onSelect }: SubgroupPillProps) {
   return (
-    <button
+    <Button
+      variant="ghost"
       type="button"
       onClick={onSelect}
       aria-pressed={active}
       className={
-        'rounded border px-2 py-1 text-xs transition-colors ' +
+        'h-auto w-full rounded border px-2 py-1 text-xs font-normal whitespace-normal transition-colors ' +
         (active
-          ? 'border-primary bg-primary/10 text-primary font-medium'
+          ? 'border-primary bg-primary/10 font-medium text-primary hover:bg-primary/10 hover:text-primary'
           : 'border-input text-muted-foreground hover:bg-muted/40 hover:text-foreground')
       }
     >
       {label}
-    </button>
+    </Button>
   );
 }

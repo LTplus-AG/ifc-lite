@@ -73,11 +73,12 @@ export function pythonRunner(files, { importMode } = {}) {
  * module named 'x'` (quoted, raised from inside a test's own `import`), which
  * means the test SUBJECT's dependency is missing, not the runner itself. Only
  * the unquoted form means "this toolchain is not provisioned"; it is folded
- * into `revert-oracle.mjs`'s `RUNNER_MISSING_PATTERNS` so a missing pytest
- * reports exactly the way an absent `cargo` or `vitest` binary already does —
- * never as a silent pass. Verified against real `python3 -m pytest` output
- * (pytest absent, CPython 3.14): `No module named pytest`. Exported, rather
- * than duplicated as a second regex, so the two files cannot drift apart.
+ * into `revert-oracle-runner-output.mjs`'s `RUNNER_MISSING_PATTERNS` so a
+ * missing pytest reports exactly the way an absent `cargo` or `vitest` binary
+ * already does — never as a silent pass. Verified against real
+ * `python3 -m pytest` output (pytest absent, CPython 3.14): `No module named
+ * pytest`. Exported, rather than duplicated as a second regex, so the two
+ * files cannot drift apart.
  */
 export const PYTEST_MISSING_PATTERN = /No module named pytest\b/;
 

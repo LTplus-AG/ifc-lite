@@ -57,7 +57,7 @@ const REBASE_TARGETS = new Set([...NUMERIC_BASES, 'xs:string']);
 /** XSD allows totalDigits and fractionDigits on these only (decimal and its derivations). */
 const DIGITS_BASES = new Set(['xs:decimal', 'xs:integer']);
 
-export function checkPattern(pattern: string): ValueProblem[] {
+function checkPattern(pattern: string): ValueProblem[] {
   if (pattern === '') return [{ code: 'GATE-VAL-003', message: 'pattern is empty' }];
   try {
     assertGuardedRegexPattern(pattern);

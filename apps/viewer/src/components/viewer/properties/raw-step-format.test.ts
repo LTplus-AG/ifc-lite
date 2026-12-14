@@ -80,6 +80,12 @@ describe('extractRawStepTokens', () => {
     assert.deepStrictEqual(tokens, ["'abc'", '#1']);
   });
 
+  it('tokenizes an entity whose head has a comment on either side of "=" (#13370)', () => {
+    for (const text of ["#42 /* c */=IFCWALL('abc',#1);", "#42=/* c */IFCWALL('abc',#1);"]) {
+      assert.deepStrictEqual(extractRawStepTokens(bytesOf(text), 0, text.length), ["'abc'", '#1']);
+    }
+  });
+
   it('tokenizes an entity body separated from "(" by a block comment', () => {
     const text = "#42=IFCWALL/* c */('abc',#1);";
     const buf = bytesOf(text);
@@ -336,4 +342,27 @@ describe('serializeStepToken / parseRawStepInput round-trip', () => {
     assert.strictEqual(serializeStepToken(value), "'\\\\X2\\\\00FC\\\\X0\\\\'");
     assert.deepStrictEqual(parsedValue(serializeStepToken(value)), value);
   });
+});
+
+it('ignores punctuation in STEP comments while preserving quoted text (#13370)', () => {
+  for (const tail of ['', ' /* end */']) {
+    const buf = bytesOf(`#1/**/=X(/*,*/'a',#1,'/*,*/')${tail};`);
+    assert.deepEqual(extractRawStepTokens(buf, 0, buf.length), ["'a'", '#1', "'/*,*/'"]);
+  }
+});
+
+it('anchors closing paren on the record frame rather than a trailing comment (#13370 code review 3)', () => {
+  for (const text of [
+    "#1=X('a') /* note) /* x */;",
+    "#1=X('a') /* note) /* x */",
+  ]) {
+    const buf = bytesOf(text);
+    assert.deepEqual(extractRawStepTokens(buf, 0, buf.length), ["'a'"]);
+  }
+
+  const stray = bytesOf("#5=IFCPROPERTYSET('g',$,'Wall's; spec',$,(#1,#2));");
+  assert.deepEqual(extractRawStepTokens(stray, 0, stray.length), ["'g'", '$', "'Wall's; spec',$,(#1,#2)"]);
+
+  const unterminatedComment = bytesOf("#1=X('a' /* unterminated );");
+  assert.strictEqual(extractRawStepTokens(unterminatedComment, 0, unterminatedComment.length), null);
 });

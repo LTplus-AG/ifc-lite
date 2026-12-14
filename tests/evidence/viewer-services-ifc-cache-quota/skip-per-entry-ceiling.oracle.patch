@@ -1,0 +1,14 @@
+--- a/apps/viewer/src/services/ifc-cache-quota.ts
++++ b/apps/viewer/src/services/ifc-cache-quota.ts
+@@ -130,6 +130,11 @@
+  * Returns `true` when the write should proceed, `false` when it must be skipped.
+  */
+ export async function ensureRoomForEntry(db: IDBDatabase, bytes: number, keepKey: string): Promise<boolean> {
++  if (bytes > PER_ENTRY_MAX_BYTES) {
++    console.warn(`[IFC Cache] Entry ${(bytes / 1024 / 1024).toFixed(0)}MB exceeds per-entry ceiling; skipping cache write`);
++    return false;
++  }
++
+   const available = await availableQuotaBytes();
+   if (available === Infinity) return true; // no quota signal — rely on the ceiling
+   const required = bytes + QUOTA_HEADROOM_BYTES;

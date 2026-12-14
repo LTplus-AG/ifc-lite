@@ -49,13 +49,13 @@ export interface S3Commands {
   HeadObjectCommand?: new (input: { Bucket: string; Key: string }) => unknown;
 }
 
-export interface PutObjectInput {
+interface PutObjectInput {
   Bucket: string;
   Key: string;
   Body: Uint8Array | Buffer;
   ContentType?: string;
 }
-export interface GetObjectInput {
+interface GetObjectInput {
   Bucket: string;
   Key: string;
 }

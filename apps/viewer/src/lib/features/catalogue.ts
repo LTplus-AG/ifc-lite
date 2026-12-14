@@ -123,6 +123,8 @@ export const FEATURE_CATALOGUE = [
     description: 'The Schedule panel (4D) and its commands.' },
   { id: 'data.cost', group: 'data', label: 'Cost',
     description: 'The Cost panel (5D).' },
+  { id: 'data.lca', group: 'data', label: 'Life cycle assessment',
+    description: 'The LCA panel: material impacts from a KBOB edition, with what-if overrides.' },
   { id: 'data.zones', group: 'data', label: 'Location zones',
     description: 'The Zones panel.' },
   { id: 'data.documents', group: 'data', label: 'Documents',

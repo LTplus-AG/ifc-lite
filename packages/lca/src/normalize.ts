@@ -10,7 +10,7 @@
 
 import { cleaning, COUNTS, folded, ITEM_WORDS, KEYWORDS, trimEndWhile } from './clean.js';
 import { affirmed, GENERIC, NEGATION, spaced, tokens } from './words.js';
-import { cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
+import { ALSO_EXCLUDES, cancelsImplied, FAMILY, IMPLIED_BY_WORD, IMPLIES, IN_COMPOUND, SPELLED_OUT, SYNONYMS, WHOLE_WORD } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -98,9 +98,10 @@ export const within = (outer: string, inner: string): boolean => inner.length >=
  * EPDM` and `Kunststoffdichtungsbahnen ohne EPDM` keep Dichtungsbahn;
  * `Stahlbeton without steel` keeps `stahl` excluded.
  */
-function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
+function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): { terms: string[]; spared: boolean } {
   const spared = synonyms.length > 0 ? [...affirmed()] : [];
-  return [...new Set([...excluded, ...synonyms.filter((term) => !term.split(' ').every((w) => spared.some((t) => headedBy(t, w))))])];
+  const kept = synonyms.filter((term) => !term.split(' ').every((w) => spared.some((t) => headedBy(t, w))));
+  return { terms: [...new Set([...excluded, ...kept])], spared: kept.length < synonyms.length };
 }
 
 /** Whether `t` is `w` or a compound headed by it, inflected too (`Kunststoffdichtungsbahnen`), not one it starts (`Stahlbeton`). */
@@ -185,7 +186,7 @@ function readAlone(text: string): PartsReading {
 /**
  * What any text affirms spares a negated synonym in every part
  * (`Wall:Dichtungsbahn:ohne EPDM`). A name that negates what it affirms,
- * itself or its family, is unclear: which part wins is a guess. Negating the
+ * itself, a synonym or its family, is unclear: which part wins is a guess. Negating the
  * word itself (`Steel without steel`) spares nothing; a negated compound head
  * excludes nothing, as a negated synonym would not (`Sperrholz ohne Holz`
  * reads like `Sperrholz ohne wood`).
@@ -198,7 +199,12 @@ function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReadi
   const headed = (w: string) => words.some((t) => t !== w && headedBy(t, w));
   // Implied words only say what the name has, so they spare nothing.
   const spare = self ? () => new Set<string>() : () => affirmedBy(texts, () => false);
-  return { excluded: withSynonyms(excluded.filter((w) => !headed(w)), synonyms, spare), swallowed, unclear: unclear || contradicts };
+  const { terms, spared } = withSynonyms(excluded.filter((w) => !headed(w)), synonyms, spare);
+  // A spared term or family is affirmed and negated at once: `Timber without wood`, `Rigips ohne Gipsplatte`.
+  // So is a key whose every term the negation rules out: `Edelstahl ohne Blech` leaves no stainless steel.
+  const ruledOut = (term: readonly string[]) => terms.some((x) => x.split(' ').every((w) => term.some((t) => t === w || within(t, w))));
+  const emptied = terms.length > 0 && texts.some((t) => matchConcepts(t).keys.some((k) => k.concept.terms.every(ruledOut)));
+  return { excluded: terms, swallowed, unclear: unclear || contradicts || spared || emptied };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -324,6 +330,8 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
       /** The key when it is one word, which must head a negated compound to count there. */
       word: words.includes(' ') ? undefined : words,
       concept: { terms, shared },
+      /** What a negation of the key rules out. */
+      excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
       family: FAMILY[key],
       affirms,
       implies: IMPLIES[key] ?? [],
@@ -353,11 +361,11 @@ function headSynonyms(item: string, head: string): string[] {
   // A key must start inside the head word; a digit-glued `Putz200Concrete` ends it at `putz`.
   const headEnd = 1 + head.length;
   const out = new Set<string>();
-  for (const { needle, word, concept, family } of SYNONYM_KEYS) {
+  for (const { needle, word, excludes, family } of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
     // A one-word key must head the word: `Stahlbetonbewehrung`, not the modifier of `Bewehrungsmatten`.
     if (k === -1 || k >= headEnd || (word !== undefined && !headedBy(head, word))) continue;
-    for (const t of concept.terms) out.add(t.join(' '));
+    for (const t of excludes) out.add(t);
     if (family) out.add(family);
     from = from.slice(0, k) + ' '.repeat(needle.length) + from.slice(k + needle.length);
   }

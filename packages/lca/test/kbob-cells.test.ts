@@ -8,6 +8,7 @@ interface Cells {
   nameText(v: unknown): string;
   secondBasis(v: unknown): string | undefined;
   massPer(raw: unknown, unit: string, second?: string): unknown;
+  unitOf(v: unknown): string | undefined;
 }
 
 // A plain script, so loaded by URL: it has no type declarations.
@@ -45,6 +46,12 @@ describe('KBOB converter cells (Neon r2 on #13368)', () => {
     expect(cells.nameText('Backstein')).toBe('Backstein');
     // An exponent right after a unit at the end stays (/code-review on 7c3b68e03a).
     expect(cells.nameText({ richText: [{ text: 'Fassadenplatte 20 kg/m' }, sup('2')] })).toBe('Fassadenplatte 20 kg/m2');
+  });
+
+  it('reads only the units KBOB uses, not inherited keys (Neon r3 on #13368)', () => {
+    expect(cells.unitOf('Stk.')).toBe('pcs');
+    expect(cells.unitOf('m2')).toBe('m2');
+    for (const unit of ['constructor', 'toString', '__proto__', 'Liter']) expect(cells.unitOf(unit), unit).toBeUndefined();
   });
 
   it('fails on a formula cell that evaluates to an error', () => {

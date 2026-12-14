@@ -7,6 +7,7 @@ import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
 import { expandSynonyms, nameNegations } from '../src/normalize.js';
+import { conceptCoverage } from '../src/score.js';
 import { tokens } from '../src/words.js';
 import { FAMILY, SYNONYMS } from '../src/synonyms.js';
 import { material, readJson } from './helpers.js';
@@ -162,6 +163,8 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
     // A negated compound headed by a one-word key excludes what the key names.
     expect(nameNegations('Wand ohne Hartgipsplatte').excluded).toContain('gipskartonplatte');
     expect(nameNegations('Dach ohne Polymerbitumenbahn').excluded).toContain('dichtungsbahn bituminoes');
+    // `gipsplatte` reads inside compounds, so `Rigipsplatte` needs no key of its own.
+    expect(expandSynonyms('Rigipsplatte')).toEqual(expandSynonyms('Gipsplatte'));
     // What a key consumed inside a compound leaves forms no whole word: `Betonbewehrung` is rebar, not concrete too.
     expect(expandSynonyms('Betonbewehrung').concepts).toEqual(expandSynonyms('Bewehrung').concepts);
     for (const name of ['Betonbewehrung', 'Bewehrung']) expect(await assigned(name), name).toBe('06.003');
@@ -216,6 +219,50 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
     const withGlued = { ...kbob, materials: [...kbob.materials, glued] };
     expect(lexicalMatch({ name: 'Holzwerkstoff' }, withGlued, 50).map((c) => c.code)).toContain('07.990');
     expect(lexicalMatch({ name: 'Holzwerkstoff ohne sheathing' }, withGlued, 50).map((c) => c.code)).not.toContain('07.990');
+  });
+});
+
+describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 on #13368)', () => {
+  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], kbob)).assignments.get(name)?.code;
+
+  it('never assigns a two-key name on the authored words of one key', async () => {
+    for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // Both keys covered still assigns.
+    expect(await assigned('Beton Glas')).toBe('03.023.01');
+    expect(await assigned('Holz Stahl')).toBe('12.010');
+  });
+
+  it('reads negating a synonym or the family of an affirmed word as unclear', async () => {
+    const selfNegating = ['Timber without wood', 'Wood without timber', 'Hout without wood', 'Bois sans wood', 'Bitumen ohne Bitumenbahn', 'Beton ohne Ortbeton', 'Gipsplatte ohne Rigips', 'Rigips ohne Gipsplatte', 'Plywood without timber'];
+    for (const name of selfNegating) {
+      expect(nameNegations(name).unclear, name).toBe(true);
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // A negation that rules out every term of the affirmed key leaves only its family: `Verchromen, Stahl` is no stainless steel.
+    expect(nameNegations('Edelstahl ohne Blech').unclear).toBe(true);
+    expect(await assigned('Edelstahl ohne Blech')).toBeUndefined();
+    for (const name of ['Dichtungsbahn ohne EPDM', 'Beton ohne Bewehrung', 'Holz ohne Holzfaser', 'Stahlbeton ohne Bewehrungsmatten', 'Stahl ohne Blech']) expect(nameNegations(name).unclear, name).toBe(false);
+    expect(await assigned('Dichtungsbahn ohne EPDM')).toBe('09.003');
+    expect(await assigned('Beton ohne Bewehrung')).toBe('01.002');
+  });
+
+  it('excludes every bituminous membrane, elastomer bitumen too, on ohne Bitumenbahn', async () => {
+    const bituminous = kbob.materials.map((m) => m.code).filter((c) => c.startsWith('09.003'));
+    expect(bituminous).toHaveLength(12);
+    for (const name of ['Dichtungsbahn ohne Bitumenbahn', 'Dach ohne Polymerbitumenbahn', 'Dichtungsbahn ohne Bitumen']) {
+      const listed = codes(name, kbob.materials.length);
+      for (const code of bituminous) expect(listed, `${name}: ${code}`).not.toContain(code);
+    }
+    expect(codes('Dichtungsbahn ohne Bitumenbahn', 2).sort()).toEqual(['09.004', '09.005']);
+    // Only the negation rules them out: a plain Bitumenbahn still takes the generic entry, not a Sopralen product.
+    for (const name of ['Bitumenbahn', 'Bitumen']) expect(await assigned(name), name).toBe('09.003');
+  });
+
+  it('gives a generic candidate word no credit against a specific KBOB term', () => {
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']] }], ['platte'])).toBe(0);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']] }], ['gipskartonplatte'])).toBe(1);
   });
 });
 

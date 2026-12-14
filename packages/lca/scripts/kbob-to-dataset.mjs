@@ -27,7 +27,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
-import { massPer, nameText, num, secondBasis, text } from './kbob-cells.mjs';
+import { massPer, nameText, num, secondBasis, text, unitOf } from './kbob-cells.mjs';
 
 const EDITIONS = {
   '2009-1-2022-v9.0': {
@@ -54,7 +54,6 @@ const TITLE = { row: 1, col: 16 };
 const PHASE_ROW = 7;
 const UNIT_ROW = 9;
 const FIRST_DATA_ROW = 10;
-const UNIT = { kg: 'kg', m3: 'm3', m2: 'm2', m: 'm', Stk: 'pcs', 'Stk.': 'pcs' };
 /** Fail loudly when an edition moves a column instead of reading the wrong factor. */
 function assertLayout(ws) {
   const at = (row, col) => text(ws.getRow(row).getCell(col).value);
@@ -115,7 +114,7 @@ async function main() {
     const impacts = Object.fromEntries(
       Object.entries(BLOCKS).map(([key, b]) => [key, { total: num(cell(b.at)), production: num(cell(b.at + 1)), disposal: num(cell(b.disposal)) }]),
     );
-    const unit = UNIT[text(cell(COL.unit))];
+    const unit = unitOf(cell(COL.unit));
     const uuid = text(cell(COL.uuid)).toLowerCase();
     const name = { de: nameText(cell(COL.nameDe)), fr: nameText(cell(COL.nameFr)) };
     const complete = Object.values(impacts).every((f) => Object.values(f).every(Number.isFinite));

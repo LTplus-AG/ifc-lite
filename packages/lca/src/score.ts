@@ -54,18 +54,22 @@ function bestSimilarity(q: string, candidate: readonly string[], generic: number
   return best;
 }
 
-/** How well candidate tokens cover the query tokens, 0..1. `generic` is the credit for a candidate token inside a query token. */
-export function coverage(query: readonly string[], candidate: readonly string[], generic: number = WEIGHTS.generic): number {
+/** How well candidate tokens cover the query tokens, 0..1. */
+export function coverage(query: readonly string[], candidate: readonly string[]): number {
   if (query.length === 0 || candidate.length === 0) return 0;
   let sum = 0;
   let max = 0;
   for (const q of query) {
-    const best = bestSimilarity(q, candidate, generic);
+    const best = bestSimilarity(q, candidate, WEIGHTS.generic);
     sum += best;
     max = Math.max(max, best);
   }
   return WEIGHTS.mean * (sum / query.length) + WEIGHTS.best * max;
 }
+
+/** The share of query tokens the candidate names at all: `Hochbaubeton` names half of `Beton Stahl`. */
+export const coveredShare = (query: readonly string[], candidate: readonly string[]): number =>
+  query.length === 0 ? 0 : query.filter((q) => bestSimilarity(q, candidate, WEIGHTS.generic) > 0).length / query.length;
 
 /** The share of a KBOB term's words the candidate names: half of `Dichtungsbahn Gummi EPDM` is no EPDM membrane. */
 function termCoverage(term: readonly string[], candidate: readonly string[]): number {

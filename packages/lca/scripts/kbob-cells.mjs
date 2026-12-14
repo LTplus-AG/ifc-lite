@@ -5,6 +5,7 @@
 /** Cell readers of the KBOB converter, apart so tests import them without exceljs or a workbook. */
 
 const BASIS = { kg: 'kg/m3', m3: 'kg/m3', m2: 'kg/m2', m: 'kg/m' };
+const UNIT = { kg: 'kg', m3: 'm3', m2: 'm2', m: 'm', Stk: 'pcs', 'Stk.': 'pcs' };
 /** The second basis a group heading may list next to kg/m3. */
 const SECOND_BASIS = { 'kg/m2': 'kg/m2', 'kg/lm': 'kg/m' };
 
@@ -26,6 +27,12 @@ export function nameText(v) {
   let end = runs.length;
   while (end > 0 && (footnote(end - 1) || runs[end - 1].text.trim() === '')) end--;
   return text({ richText: runs.slice(0, end) });
+}
+
+/** The declared unit of a unit cell, or undefined for one KBOB does not use (`constructor` too). */
+export function unitOf(v) {
+  const unit = text(v);
+  return Object.hasOwn(UNIT, unit) ? UNIT[unit] : undefined;
 }
 
 /** The second basis a group heading lists after kg/m3 (`kg/m3; kg/lm`), if any. */

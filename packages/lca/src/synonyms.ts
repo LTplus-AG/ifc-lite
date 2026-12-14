@@ -77,6 +77,14 @@ const STEEL = /stahl|draht/;
  * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
  * it but never assigned.
  */
+/**
+ * Terms a negated key also rules out, beyond those it ranks: `ohne Bitumenbahn`
+ * excludes the elastomer bitumen products, which a plain `Bitumenbahn` must
+ * not rank over the generic entry. `ohne Bitumen` needs none: the word itself
+ * ends `Elastomerbitumen`.
+ */
+export const ALSO_EXCLUDES: Readonly<Record<string, readonly string[]>> = { bitumenbahn: ['Elastomerbitumen-Dichtungsbahn'] };
+
 const REINFORCED_CONCRETE = ['reinforced concrete', 'concrete with reinforcement', 'stahlbeton', 'beton mit bewehrung', 'bewehrter beton', 'beton bewehrt', 'ortbeton bewehrt'];
 // A key with an implying word (`beton bewehrt`) leaves it to that word, which a denial or a fibre can cancel (`GFK-bewehrter Beton`).
 export const IMPLIES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
@@ -156,7 +164,6 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
   trockenbau: PLASTERBOARD,
   rigips: ['Gipskartonplatte'],
-  rigipsplatte: ['Gipskartonplatte'],
   gipsplatte: ['Gipskartonplatte'],
   naturstein: ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'],
   edelstahl: ['Chromnickelstahlblech', 'Chromstahlblech'],

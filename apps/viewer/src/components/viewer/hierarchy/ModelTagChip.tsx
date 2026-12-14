@@ -8,6 +8,7 @@
  * looks like itself wherever it appears.
  */
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { ModelTag } from '@ifc-lite/rules';
@@ -31,24 +32,25 @@ export function ModelTagChip({ tag, unresolved, onRemove, className }: ModelTagC
       data-unresolved={broken ? 'true' : undefined}
       title={broken ? t('hierarchy.modelTagChip.unresolvedTitle') : label}
       className={cn(
-        'inline-flex max-w-[9rem] items-center gap-1 rounded px-1.5 py-0.5 text-2xs leading-tight',
+        'inline-flex max-w-36 items-center gap-1 rounded px-1.5 py-0.5 text-2xs leading-tight',
         broken
           ? 'border border-dashed border-foreground text-foreground'
-          : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+          : 'bg-muted text-foreground',
         className,
       )}
       style={!broken && tag?.color ? { borderLeft: `3px solid ${tag.color}` } : undefined}
     >
       <span className="truncate">{label}</span>
       {onRemove && (
-        <button
+        <Button
+          variant="ghost"
           type="button"
           aria-label={t('hierarchy.modelTagChip.removeAriaLabel', { name: label })}
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
-          className="text-muted-foreground hover:text-foreground"
+          className="h-auto rounded-none p-0 text-2xs leading-tight text-muted-foreground hover:bg-transparent hover:text-foreground"
         >
           ×
-        </button>
+        </Button>
       )}
     </span>
   );

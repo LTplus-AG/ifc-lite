@@ -21,6 +21,7 @@ import {
   markGpuParametricInFlight,
   noteGpuParametricDrained,
   noteGpuParametricFailed,
+  subscribeGpuParametricBlobs,
   takePendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { extractIfgpLocalEntityIds } from './gpu-parametric-dispatch.js';
@@ -93,22 +94,27 @@ export function dropPendingGpuParametricTerminal(reason: string): void {
   console.warn(`[useGpuParametricDrain] dropping ${dropped.length} pending blob(s): ${reason}`);
   const gen = gpuParametricGeneration();
   const models = useViewerStore.getState().models;
-  const byModel = new Map<string, { modelGen: number; localIds: number[]; globalIds: number[] }>();
+  const byModel = new Map<string, { modelGen: number; localByGlobal: Map<number, number> }>();
   for (const b of dropped) {
     if (b.modelGeneration !== gpuParametricModelGeneration(b.modelId)) continue;
     let entry = byModel.get(b.modelId);
-    if (!entry) { entry = { modelGen: b.modelGeneration, localIds: [], globalIds: [] }; byModel.set(b.modelId, entry); }
+    if (!entry) {
+      entry = { modelGen: b.modelGeneration, localByGlobal: new Map() };
+      byModel.set(b.modelId, entry);
+    }
+    const replaced = getGpuParametricCpuReplacedEntityIds(b.modelId);
     for (const localId of extractIfgpLocalEntityIds(b.bytes)) {
-      entry.localIds.push(localId);
-      entry.globalIds.push(toGlobalIdFromModels(models, b.modelId, localId));
+      const globalId = toGlobalIdFromModels(models, b.modelId, localId);
+      if (!replaced?.has(globalId)) entry.localByGlobal.set(globalId, localId);
     }
   }
   for (const [modelId, entry] of byModel) {
-    if (entry.globalIds.length > 0) {
-      noteGpuParametricFailed(modelId, entry.globalIds);
-      triggerCpuFallbackRemesh(modelId, entry.globalIds, gen, entry.modelGen, entry.localIds);
+    const globalIds = [...entry.localByGlobal.keys()];
+    if (globalIds.length > 0) {
+      noteGpuParametricFailed(modelId, globalIds);
+      triggerCpuFallbackRemesh(modelId, globalIds, gen, entry.modelGen, [...entry.localByGlobal.values()]);
     }
-    noteGpuParametricDrained(modelId, [], entry.globalIds);
+    noteGpuParametricDrained(modelId, [], globalIds);
   }
 }
 
@@ -150,7 +156,13 @@ export function triggerCpuFallbackRemesh(
 
   const isRemeshReady = (s: ReturnType<typeof useViewerStore.getState>) => {
     const m = s.models.get(modelId);
-    return Boolean(m?.ifcDataStore && loadRtcFrame(m));
+    // The early spatial store and a streamed RTC frame can precede the full entity index.
+    return Boolean(m?.ifcDataStore && (!m.loadState || m.loadState === 'complete') && loadRtcFrame(m));
+  };
+  const isStillLoading = (s: ReturnType<typeof useViewerStore.getState>) => {
+    const loadState = s.models.get(modelId)?.loadState;
+    return loadState === 'pending' || loadState === 'streaming-geometry' || loadState === 'hydrating-metadata'
+      || s.loading || s.geometryStreamingActive;
   };
 
   markGpuParametricInFlight(modelId, 1, genAtStart, modelGenAtStart);
@@ -159,14 +171,19 @@ export function triggerCpuFallbackRemesh(
     try {
       while (isStillCurrent() && queue.targets.size > 0) {
         const state = useViewerStore.getState();
-        if (!isRemeshReady(state) && (state.loading || state.geometryStreamingActive)) {
+        if (!isRemeshReady(state) && isStillLoading(state)) {
           await new Promise<void>((resolve) => {
-            const finish = () => { unsub(); resolve(); };
-            const unsub = useViewerStore.subscribe((next) => {
-              if (!isStillCurrent() || isRemeshReady(next) || (!next.loading && !next.geometryStreamingActive)) finish();
+            const check = (next: ReturnType<typeof useViewerStore.getState>) => {
+              if (isStillCurrent() && !isRemeshReady(next) && isStillLoading(next)) return;
+              unsubscribeStore();
+              unsubscribeQueue();
+              resolve();
+            };
+            const unsubscribeStore = useViewerStore.subscribe(check);
+            const unsubscribeQueue = subscribeGpuParametricBlobs((event) => {
+              if (event.kind === 'discarded') check(useViewerStore.getState());
             });
-            const cur = useViewerStore.getState();
-            if (!isStillCurrent() || isRemeshReady(cur) || (!cur.loading && !cur.geometryStreamingActive)) finish();
+            check(useViewerStore.getState());
           });
         }
         if (!isStillCurrent()) return;
@@ -220,7 +237,7 @@ export function triggerCpuFallbackRemesh(
       console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
     } finally {
       queue.running = false;
-      if (fallbackQueues.get(modelId) === queue && queue.targets.size === 0) fallbackQueues.delete(modelId);
+      if (fallbackQueues.get(modelId) === queue && (!isStillCurrent() || queue.targets.size === 0)) fallbackQueues.delete(modelId);
       markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
       if (isStillCurrent()) noteGpuParametricDrained(modelId);
     }

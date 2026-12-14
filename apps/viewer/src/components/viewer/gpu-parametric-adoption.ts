@@ -60,6 +60,7 @@ async function collectRejected(batch: PendingBatch, rejected: Set<number>): Prom
     }
   } catch (error) {
     console.warn('[useGpuParametricDrain] GPU tessellation unavailable for dispatch:', error);
+    batch.result = null;
     for (const id of submitted) rejected.add(id);
     for (const span of handle.result.spans) rejected.add(span.entityId);
   }
@@ -95,7 +96,7 @@ export async function adoptGpuParametricBatches(
     if (!options.isCurrent()) return;
 
     const mixed = rejected.size > 0
-      ? pending.filter(({ handle }) => handle.result.spans.some((span) => rejected.has(span.entityId))) : [];
+      ? pending.filter(({ result }) => result?.spans.some((span) => rejected.has(span.entityId))) : [];
     if (mixed.length > 0) {
       // Settle all copies before releasing buffers, even when a sibling copy fails.
       const copies = await Promise.allSettled(mixed.map(async (entry) => {

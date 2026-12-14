@@ -11,7 +11,7 @@ import { GpuTessellator, IDENTITY_3X4 } from '@ifc-lite/renderer/gpu-tessellatio
 import { setRemeshClientFactory } from '@/lib/remesh/remesh-service';
 import { useViewerStore } from '@/store';
 import {
-  discardGpuParametricBlobs, enqueueGpuParametricBlobs, getGpuParametricCpuReplacedEntityIds,
+  discardGpuParametricBlobs, enqueueGpuParametricBlobs, getGpuParametricCpuReplacedEntityIds, getGpuParametricFailedEntityIds,
   getGpuParametricEntityIds, gpuParametricGeneration, hasPendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -184,6 +184,21 @@ test('a device-lost flag readback routes every affected entity to CPU (#13182)',
   assert.deepEqual(cpuRequests, [[11, 12]]);
   assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
   assert.ok(destroyed.includes(inputs[0]!.vertices));
+});
+
+test('a disabled class waits for the complete model before remeshing on CPU (#13182)', async (t) => {
+  const { inputs, cpuRequests } = await testDrain(t);
+  Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', { configurable: true, value: 'revolved' });
+  useViewerStore.getState().updateModel(MODEL, { loadState: 'hydrating-metadata' });
+  enqueue([{ id: 11, red: 0 }]);
+  await waitFor(() => getGpuParametricFailedEntityIds(MODEL)?.has(local(11)) === true);
+  assert.deepEqual(cpuRequests, []);
+  assert.equal(inputs.length, 0);
+
+  useViewerStore.getState().updateModel(MODEL, { loadState: 'complete' });
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.deepEqual(cpuRequests, [[11]]);
+  assert.deepEqual([...getGpuParametricCpuReplacedEntityIds(MODEL) ?? []], [local(11)]);
 });
 
 test('removing a federated model during flag readback releases its buffers without publishing geometry (#13182)', async (t) => {

@@ -21,7 +21,7 @@ export async function retainGpuTessellatedSpans(
   });
   const { value: indexBuffer, ready } = withGpuErrorScopes(device, () => {
     const buffer = device.createBuffer({
-      label: 'gpu-tess-surviving-indices', size: indexCount * 4,
+      label: 'gpu-tess-surviving-indices', size: Math.max(16, indexCount * 4),
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
     });
     try {

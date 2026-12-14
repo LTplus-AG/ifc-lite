@@ -113,7 +113,14 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
   const { range, pixelWidth, scale } = opts;
   const sessionRef = useRef<DragSession | null>(null);
   const detachListenersRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => { detachListenersRef.current?.(); detachListenersRef.current = null; }, []);
+  useEffect(() => () => {
+    detachListenersRef.current?.();
+    detachListenersRef.current = null;
+    if (sessionRef.current) {
+      useViewerStore.getState().abortScheduleTransaction();
+      sessionRef.current = null;
+    }
+  }, []);
   const [live, setLive] = useState<BarDragLive>({
     taskGlobalId: null, mode: null, liveStartMs: 0, liveFinishMs: 0,
   });

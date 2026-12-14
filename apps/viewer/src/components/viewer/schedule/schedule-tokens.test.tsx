@@ -212,6 +212,8 @@ test('GanttTaskTree adopts Button primitives and status/danger tokens', () => {
   const clearClasses = clearButton.className.trim().split(/\s+/);
   assert.ok(clearClasses.includes('rounded-none'));
   assert.ok(clearClasses.includes('hover:bg-transparent'));
+  assert.ok(clearClasses.includes('focus-visible:outline-solid'));
+  assert.ok(!clearClasses.includes('focus-visible:outline-none'));
 
   assert.ok(container.querySelector('svg.text-status-warn.fill-status-warn'));
   assert.ok(container.querySelector('svg.text-status-danger.fill-status-danger'));
@@ -267,6 +269,11 @@ test('GanttPanel, GanttToolbar, and GanttTimeline use HiddenFileInput, Input ran
 
   const timeline = container.querySelector('[data-testid="gantt-timeline"]');
   assert.ok(timeline);
+  const timelineSlider = timeline.querySelector<HTMLInputElement>('[data-testid="gantt-timeline-slider"]');
+  assert.ok(timelineSlider, 'Expected GanttTimeline range slider');
+  const sliderClasses = timelineSlider.className.trim().split(/\s+/);
+  assert.ok(sliderClasses.includes('focus-visible:outline-solid'));
+  assert.ok(!sliderClasses.includes('focus-visible:outline-none'));
   const cursorLine = Array.from(timeline.querySelectorAll('line')).find(
     (line) => line.getAttribute('stroke-dasharray') === '4 2',
   );
@@ -366,6 +373,38 @@ function DragHarness({ scale }: { scale: 'day' | 'week' }) {
   );
 }
 
+function spyPointerMoveListeners(): { active: Set<EventListenerOrEventListenerObject>; restore: () => void } {
+  const origAdd = window.addEventListener.bind(window);
+  const origRemove = window.removeEventListener.bind(window);
+  const active = new Set<EventListenerOrEventListenerObject>();
+
+  window.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type === 'pointermove') active.add(listener);
+    return origAdd(type, listener, options);
+  }) as typeof window.addEventListener;
+
+  window.removeEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ) => {
+    if (type === 'pointermove') active.delete(listener);
+    return origRemove(type, listener, options);
+  }) as typeof window.removeEventListener;
+
+  return {
+    active,
+    restore: () => {
+      window.addEventListener = origAdd;
+      window.removeEventListener = origRemove;
+    },
+  };
+}
+
 test('useGanttBarDrag removes the exact pointermove listener when scale changes before drag', () => {
   const task = makeTask('task-1');
   const data: ScheduleExtraction = { tasks: [task], workSchedules: [], sequences: [], hasSchedule: true };
@@ -376,28 +415,7 @@ test('useGanttBarDrag removes the exact pointermove listener when scale changes 
     scheduleTransaction: { active: false, label: '', pushedAt: -1 },
   });
 
-  const origAdd = window.addEventListener.bind(window);
-  const origRemove = window.removeEventListener.bind(window);
-  const activeMoveListeners = new Set<EventListenerOrEventListenerObject>();
-
-  window.addEventListener = ((
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    options?: boolean | AddEventListenerOptions,
-  ) => {
-    if (type === 'pointermove') activeMoveListeners.add(listener);
-    return origAdd(type, listener, options);
-  }) as typeof window.addEventListener;
-
-  window.removeEventListener = ((
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    options?: boolean | EventListenerOptions,
-  ) => {
-    if (type === 'pointermove') activeMoveListeners.delete(listener);
-    return origRemove(type, listener, options);
-  }) as typeof window.removeEventListener;
-
+  const spy = spyPointerMoveListeners();
   try {
     const { container, rerender } = renderCommits(<DragHarness scale="day" />, () => null);
     rerender(<DragHarness scale="week" />);
@@ -407,7 +425,7 @@ test('useGanttBarDrag removes the exact pointermove listener when scale changes 
     act(() => {
       bar.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 50 }));
     });
-    assert.equal(activeMoveListeners.size, 1, 'Expected pointermove listener during drag');
+    assert.equal(spy.active.size, 1, 'Expected pointermove listener during drag');
 
     act(() => {
       window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 110 }));
@@ -417,12 +435,58 @@ test('useGanttBarDrag removes the exact pointermove listener when scale changes 
     });
 
     assert.equal(
-      activeMoveListeners.size,
+      spy.active.size,
       0,
       'Expected exact pointermove listener added at pointerdown to be removed on pointerup after scale change',
     );
   } finally {
-    window.addEventListener = origAdd;
-    window.removeEventListener = origRemove;
+    spy.restore();
+  }
+});
+
+test('useGanttBarDrag aborts the open schedule transaction and detaches listeners on unmount mid-drag', () => {
+  const task = makeTask('task-1');
+  const data: ScheduleExtraction = { tasks: [task], workSchedules: [], sequences: [], hasSchedule: true };
+  useViewerStore.setState({
+    scheduleData: data,
+    scheduleUndoStack: [],
+    scheduleRedoStack: [],
+    scheduleTransaction: { active: false, label: '', pushedAt: -1 },
+  });
+
+  const spy = spyPointerMoveListeners();
+  try {
+    const container = render(<DragHarness scale="day" />);
+    const bar = container.querySelector('[data-testid="drag-bar"]');
+    assert.ok(bar);
+
+    act(() => {
+      bar.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 50 }));
+    });
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 110 }));
+    });
+    assert.equal(useViewerStore.getState().scheduleTransaction.active, true);
+    assert.equal(spy.active.size, 1);
+    assert.notEqual(
+      useViewerStore.getState().scheduleData?.tasks[0]?.taskTime?.scheduleStart,
+      task.taskTime?.scheduleStart,
+    );
+
+    cleanup();
+
+    assert.equal(spy.active.size, 0, 'Expected unmount mid-drag to detach pointermove listener');
+    assert.equal(
+      useViewerStore.getState().scheduleTransaction.active,
+      false,
+      'Expected unmount mid-drag to abort open schedule transaction',
+    );
+    assert.equal(
+      useViewerStore.getState().scheduleData?.tasks[0]?.taskTime?.scheduleStart,
+      task.taskTime?.scheduleStart,
+      'Expected unmount mid-drag to roll back tentative task time edits',
+    );
+  } finally {
+    spy.restore();
   }
 });

@@ -277,7 +277,7 @@ export const GanttTaskTree = memo(function GanttTaskTree({
       <Button
         variant="ghost"
         type="button"
-        className="h-auto w-full flex-1 cursor-default rounded-none p-0 hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        className="h-auto w-full flex-1 cursor-default rounded-none p-0 hover:bg-transparent focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         style={{ minHeight: GANTT_BOTTOM_GUTTER_HEIGHT }}
         aria-label={t('schedule.taskTree.clearSelectionAriaLabel')}
         onClick={onBackgroundClick}

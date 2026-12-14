@@ -376,7 +376,7 @@ export const GanttTimeline = memo(function GanttTimeline({
       {/* Native slider also matches the task tree's clear-control scroll gutter. */}
       <Input
         type="range"
-        className="block h-auto w-auto rounded-none border-0 p-0 shadow-none accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
+        className="block h-auto w-auto rounded-none border-0 p-0 shadow-none accent-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         style={{ width: pixelWidth, height: GANTT_BOTTOM_GUTTER_HEIGHT }}
         min={range.start}
         max={range.end}

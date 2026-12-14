@@ -161,7 +161,8 @@ Claude Code plugin marketplace whose `ifc-lite` plugin (`.claude/`) bundles the
 - Unit: catalog document validates against the A2UI v1.0 catalog schema; every example in the
   prompt parses; builders produce payloads `validatePayload` accepts; policy table.
 - Viewer: component tests for each catalog component; chat stream with a split `<a2ui>` block.
-- E2E: load `building-architecture.ifc`, play a recorded model reply, click a row, assert selection.
+- E2E: none. `session.test.ts` parses the recorded demo reply (`lib/a2ui/demo-reply.ts`); no
+  test clicks its table.
 - Eval: recorded prompts across free and BYOK models, pass@1 on producing a valid surface.
 - Bundle: `viewer-eager-js-bytes` unchanged; A2UI code only in on-demand chunks.
 

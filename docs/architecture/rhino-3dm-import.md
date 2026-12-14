@@ -902,9 +902,9 @@ one. Both reacquire until the module is current, through one helper
 (`withCurrentRhino` in `runtime.ts`) that runs the parse or the write in the
 same step as its check, so nothing can discard the module in between. One
 recheck is not enough, because the reacquire is itself an await: a second abort
-during it hands the caller a module that is already dead [test: three reads
-sharing a module, the first two aborting and the third reading a valid file;
-and a write that waits through an abort].
+during it hands the caller a module that is already dead [test: a read that
+waits through one abort, in `read.test.ts`] [unproven: a second abort during
+the reacquire, and a write that waits through an abort].
 
 A table row the binding does not hand out is reported as `not-3dm` too: a
 `count` that disagrees with `get` is damage, and naming it keeps a bare

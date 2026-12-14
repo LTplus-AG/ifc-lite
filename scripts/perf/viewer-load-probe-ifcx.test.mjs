@@ -129,10 +129,12 @@ test('the open picks the IFCX rule only when every file is IFCX', () => {
 
 test('the committed plan names the two fixtures and only the cold lanes; other lanes and formats are refused', () => {
   const template = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
-  assert.deepEqual(template.lanes, IFCX_LANES);
+  assert.deepEqual(template.lanes, ['browser-cold']);
+  assert.ok(template.lanes.every((l) => IFCX_LANES.includes(l)));
   assert.deepEqual(template.fixtures.map((f) => f.path.split('/').pop()), ['Tekla_House_TeklaHouse.ifcx', 'IFC_Hero_Model_IFC_Hero_Model.ifcx']);
   const plan = ifcxPlan(template, { baseDist: 'dist', branchDist: 'dist', aa: true });
   assert.deepEqual([plan.kind, plan.sides.base.label, plan.sides.branch.label], ['aa', 'main-A', 'main-B']);
+  assert.deepEqual(ifcxPlan({ ...template, lanes: IFCX_LANES }, { baseDist: 'dist', branchDist: 'dist', aa: true }).lanes, IFCX_LANES);
   for (const lanes of [['native-cold'], ['browser-warm'], ['browser-cold', 'boot']]) {
     assert.throws(() => ifcxPlan({ ...template, lanes }, { baseDist: 'd', branchDist: 'd' }), /not measurable for IFCX/);
   }

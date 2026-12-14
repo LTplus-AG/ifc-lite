@@ -181,7 +181,7 @@ function replaceAside(leaf, temp) {
     throw error;
   }
   // The new output is in place; a leftover copy of the old one is not a failure.
-  try { fs.unlinkSync(aside); } catch { /* best effort */ }
+  try { fs.unlinkSync(aside); } catch { /* swallow-ok: the swap succeeded; a leftover .old copy is harmless */ }
 }
 
 function removeFile(config) {

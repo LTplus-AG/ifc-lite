@@ -25,6 +25,7 @@ import {
   isDataSectionMarker,
   isDigitCode,
   isSectionKeyword,
+  isStepSpaceCode,
   isTypeLeadCode,
   normalizeExpressIdKey,
   scanTypeTokenEnd,
@@ -76,9 +77,27 @@ export interface StepScanStop {
   attrStart?: number;
 }
 
+/** Linear raw scan of every `#digits<ws>=` token so unedited appends never collide with core resync. */
+function maxRawExpressId(text: string): number {
+  let maxId = 0;
+  for (let i = text.indexOf('#'); i >= 0; i = text.indexOf('#', i + 1)) {
+    let d = i + 1;
+    while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
+    if (d === i + 1) continue;
+    let eq = d;
+    while (eq < text.length && isStepSpaceCode(text.charCodeAt(eq))) eq++;
+    if (eq < text.length && text.charCodeAt(eq) === 0x3d /* = */) {
+      const id = Number(text.slice(i + 1, d));
+      if (isValidExpressId(id) && id > maxId) maxId = id;
+    }
+    i = eq - 1;
+  }
+  return maxId;
+}
+
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
-  let maxId = 0;
+  let maxId = maxRawExpressId(text);
   let ownerHistoryId: number | undefined;
   const trivia = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/'));
   const declarations = stepDeclarations(text, trivia);

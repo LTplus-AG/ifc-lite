@@ -987,7 +987,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(out, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
   // On edited exports, `#N=TYPE(` anywhere inside a literal hits the accepted false refusal.
   assert.throws(
     () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
@@ -1003,7 +1003,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const uneditedOut = injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(uneditedOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(uneditedOut, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
   assert.throws(
     () => injectScheduleIntoStep(spaceLeadRecordLike, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('2', 'IFCTEXT', RECORD_BOUNDARY_DETAIL),
@@ -1016,7 +1016,7 @@ last');
 */
 #10=/**/IFCOWNERHISTORY`);
   const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
-  assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  assert.match(out, /#999=IFCWORKSCHEDULE\('[^']+',#10,/);
 });
 
 for (const head of ['#77/**/=', '#77=/**/']) {
@@ -1148,12 +1148,12 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes on une
       refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unterminated string literal/,
     },
     {
-      label: 'closed leading comment before stopped statement does not reserve commented id',
+      label: 'closed leading comment before stopped statement conservatively reserves commented id without resolving owner',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 /* #9999=IFCWALL(1); */
 #5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
       expectedIds: [1],
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
       refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCOWNERHISTORY\) has an unclosed comment/,
     },
   ];
@@ -1193,7 +1193,7 @@ test('resyncStatement ignores fake heads inside later string literals on unedite
     "#5=IFCTASK('it's',#10,'see;#9999=x',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
   );
   const semiOut = injectScheduleIntoStep(semiLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(semiOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'semi fake head ignored (edited=false)');
+  assert.match(semiOut, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, 'semi fake head over-reserved safely (edited=false)');
   assert.throws(
     () => injectScheduleIntoStep(semiLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('5', 'IFCTASK'),
@@ -1205,7 +1205,7 @@ test('resyncStatement ignores fake heads inside later string literals on unedite
     "#5=IFCTASK('it's',#10,'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
   );
   const newlineOut = injectScheduleIntoStep(newlineLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(newlineOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'newline fake head ignored (edited=false)');
+  assert.match(newlineOut, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, 'newline fake head over-reserved safely (edited=false)');
   assert.throws(
     () => injectScheduleIntoStep(newlineLiteral, null, STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('5', 'IFCTASK'),
@@ -1250,7 +1250,7 @@ test('resyncStatement ends at non-ASCII and user-defined record heads on unedite
     "#5=IFCWALL('it's; #9999=x',$);\n#12=IFCWALL",
   );
   const out = injectScheduleIntoStep(fakeHeadInUncleanLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'fake #9999=x inside unclean literal is ignored (edited=false)');
+  assert.match(out, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, 'fake #9999=x inside unclean literal is over-reserved safely (edited=false)');
   assert.throws(
     () => injectScheduleIntoStep(fakeHeadInUncleanLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('5', 'IFCWALL'),
@@ -1280,7 +1280,7 @@ test('followsArgDelimiter skips STEP comments before a literal during resync on 
   for (const { label, line } of taskCases) {
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
     const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-    assert.match(appendOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} ignores #9999 (edited=false)`);
+    assert.match(appendOut, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} reserves #9999 safely (edited=false)`);
     for (const schedule of [makeGeneratedSchedule(), null] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
@@ -1305,7 +1305,7 @@ test('followsArgDelimiter skips STEP comments before a literal during resync on 
     "#5=IFCWALL('it's',(/* c */'see\n#9999=IFCWALL(1)'));\n#12=IFCWALL",
   );
   const parenOut = injectScheduleIntoStep(parenSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-  assert.match(parenOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'comment after open paren ignores #9999 (edited=false)');
+  assert.match(parenOut, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, 'comment after open paren reserves #9999 safely (edited=false)');
   assert.throws(
     () => injectScheduleIntoStep(parenSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
     malformedRecordRefusal('5', 'IFCWALL'),
@@ -1331,7 +1331,7 @@ test('followsArgDelimiter skips nested-opener comments after unclean literals on
   for (const { label, line } of cases) {
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
     const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
-    assert.match(appendOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} ignores #9999 (edited=false)`);
+    assert.match(appendOut, /#10000=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} reserves #9999 safely (edited=false)`);
     for (const schedule of [makeGeneratedSchedule(), null] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
@@ -1348,31 +1348,31 @@ test('maxReservedIdFrom requires record-head context and shares safe-integer val
       label: 'fake assignment inside unterminated string literal',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('unterminated #9999=IFCWALL(1),$);`,
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
     },
     {
       label: 'fake head inside unclosed comment',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('g',$,/* unclosed #9999=IFCWALL(1));`,
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
     },
     {
       label: 'non-head semicolon assignment inside unclosed comment',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('g',$,/* unclosed; #9999=done);`,
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
     },
     {
       label: 'clean literal with semicolon fake head before unclosed comment',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('see;#9999=IFCWALL(1)',/* unclosed);`,
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
     },
     {
       label: 'clean literal with newline fake head before unclosed comment',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('see\n#9999=IFCWALL(1)',/* unclosed);`,
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#10000=IFCWORKSCHEDULE(',
     },
     {
       label: 'real record head after semicolon on same line in stopped tail',
@@ -3998,6 +3998,35 @@ test('r23 finding 1: repeated resyncStatement calls share trivia skipper in line
 
   for (const { label, body, expectedScheduleId } of cases) {
     assertLinearAppendAndRefusal(label, makeMinimalStep(body), expectedScheduleId);
+  }
+});
+
+test('r23 finding 2: scheduleSourceIds reserves raw #digits= ids inside literals so unedited appends avoid core duplicates (#13370 code review r23 finding 2)', async () => {
+  const cases = [
+    {
+      label: 'newline-anchored #101= inside literal after stray apostrophe',
+      body: "#100=IFCWALL('w',$,'W',$,$,$,$,$,$);\n#1=IFCLABEL('it's','\n#101=IFCWALL($);');",
+    },
+    {
+      label: 'semicolon-anchored #101= inside literal after stray apostrophe',
+      body: "#100=IFCWALL('w',$,'W',$,$,$,$,$,$);\n#1=IFCLABEL('it's',';#101=IFCWALL($);');",
+    },
+  ];
+  for (const { label, body } of cases) {
+    const source = makeMinimalStep(body);
+    const scan = await scanIfcEntities(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    assert.deepEqual(scan.entityRefs.map(r => r.expressId), [100, 101], `${label}: core indexes #100 and #101`);
+
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.ok(!appendOut.includes('#101=IFCWORKSCHEDULE('), `${label}: must not emit duplicate #101`);
+    assert.match(appendOut, /#102=IFCWORKSCHEDULE\('[^']+',\$,/, `${label}: allocates #102`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('1', 'IFCLABEL'),
+      `${label}: edited strip still refuses #1`,
+    );
   }
 });
 

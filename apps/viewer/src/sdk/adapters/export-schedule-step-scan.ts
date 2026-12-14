@@ -98,7 +98,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
   const trivia = createTriviaSkipper(text, 0, text.length, text.lastIndexOf('*/'));
   let maxId = maxRawExpressId(text, trivia);
   let ownerHistoryId: number | undefined;
-  let sawResync = false;
+  let ownerDisabled = false;
   const declarations = stepDeclarations(text, trivia);
   for (;;) {
     const next = declarations.next();
@@ -109,14 +109,16 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       break;
     }
     const stmt = next.value;
-    if (stmt.resynced) sawResync = true;
+    if (stmt.resynced || (stmt.kind === 'unmatched' && stmt.inData && stmt.hasQuote)) {
+      ownerDisabled = true;
+    }
     if (stmt.kind !== 'entity') continue;
     const { id, typeUpper, attrEnd, stoppedAtRecordHead } = stmt;
     if (isValidExpressId(id)) {
       maxId = Math.max(maxId, id);
       if (
         typeUpper === 'IFCOWNERHISTORY'
-        && !sawResync
+        && !ownerDisabled
         && attrEnd >= 0
         && !stoppedAtRecordHead
       ) {

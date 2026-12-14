@@ -4406,3 +4406,50 @@ test('r24 finding 2: ignore express IDs above 0xFFFFFFFF and refuse schedule ove
   assert.ok(!strippedOut.includes('#4294967295=IFCTASK'), 'strips oversized u32 boundary IFCTASK before computing maxId');
   assert.match(strippedOut, /#4=IFCWORKSCHEDULE\('[^']+',\$,/, 're-emits after remaining #3');
 });
+
+test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted unmatched DATA statement (#13370 code review r24 finding 4)', async () => {
+  const exactReproducer = makeMinimalStep(
+    "FOO('/*');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",
+  );
+  const exactCoreIds = await scanCoreExpressIds(exactReproducer);
+  if (exactCoreIds !== null) assert.deepEqual(exactCoreIds, [7], 'exact reproducer: core indexes only #7');
+  const exactOut = injectScheduleIntoStep(exactReproducer, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(exactOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, 'exact reproducer: unedited append omits #5 owner');
+  assert.doesNotMatch(exactOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'exact reproducer: must not reference #5');
+  assert.throws(
+    () => injectScheduleIntoStep(exactReproducer, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite the schedule: malformed STEP statement at character offset \d+ has an unescaped apostrophe/,
+    'exact reproducer: edited export refuses quoted unmatched DATA statement',
+  );
+
+  const quotedUnmatched = makeMinimalStep(
+    "FOO('note');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#7=IFCWALL($);",
+  );
+  const quotedOut = injectScheduleIntoStep(quotedUnmatched, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(quotedOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, 'quoted unmatched DATA: unedited append omits #5 owner');
+  assert.doesNotMatch(quotedOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'quoted unmatched DATA: must not reference #5');
+
+  const preExistingOwner = makeMinimalStep(
+    "#2=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\nFOO('/*');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",
+  );
+  const preExistingCoreIds = await scanCoreExpressIds(preExistingOwner);
+  if (preExistingCoreIds !== null) assert.deepEqual(preExistingCoreIds, [2, 7], 'pre-hazard owner: core indexes #2 and #7');
+  const preExistingOut = injectScheduleIntoStep(preExistingOwner, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(preExistingOut, /#8=IFCWORKSCHEDULE\('[^']+',#2,/, 'pre-hazard #2 IFCOWNERHISTORY is preserved');
+
+  const commentQuoteControl = makeMinimalStep(
+    "FOO(/* ' */);\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#7=IFCWALL($);",
+  );
+  const controlCoreIds = await scanCoreExpressIds(commentQuoteControl);
+  if (controlCoreIds !== null) assert.deepEqual(controlCoreIds, [5, 7], 'comment-only quote control: core indexes #5 and #7');
+  const controlOut = injectScheduleIntoStep(commentQuoteControl, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(controlOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, 'comment-only quote in unmatched DATA allows #5');
+});

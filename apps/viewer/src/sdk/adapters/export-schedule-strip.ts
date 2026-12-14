@@ -155,9 +155,10 @@ export const hasMalformedApostrophe = (text: string, start: number, end: number)
 /**
  * Strip all schedule entities and schedule-only relations from well-formed
  * STEP text, or refuse the entire rewrite on: scanner resync, malformed
- * apostrophe position/close, incomplete records containing an apostrophe,
- * early stop on an unterminated literal or unclosed comment, malformed
- * unmatched/HEADER statements, or a literal spanning a record boundary.
+ * apostrophe position/close, incomplete records or unmatched DATA statements
+ * containing an apostrophe outside comments, early stop on an unterminated
+ * literal or unclosed comment, malformed unmatched/HEADER statements, or a
+ * literal spanning a record boundary.
  * Accepted false refusal: any well-formed literal whose text contains `#N=`
  * followed by any keyword/word in any case (`[A-Za-z]` or non-ASCII, optionally
  * `!`-prefixed, then `[A-Za-z0-9_]` / non-ASCII — as the parser reads keywords,
@@ -186,7 +187,8 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     const stmt = next.value;
     if (stmt.kind === 'unmatched') {
-      const detail = statementFailure(stmt.resynced, stmt.start, stmt.end);
+      const detail = statementFailure(stmt.resynced, stmt.start, stmt.end)
+        ?? (stmt.inData && stmt.hasQuote ? UNESCAPED_APOSTROPHE : undefined);
       if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
       continue;
     }

@@ -160,3 +160,61 @@ export function hasLiteralRecordBoundary(text: string, start: number, end: numbe
   }
   return false;
 }
+
+function matchesAsciiKeyword(text: string, pos: number, upper: string): boolean {
+  if (pos + upper.length > text.length) return false;
+  for (let k = 0; k < upper.length; k++) {
+    let c = text.charCodeAt(pos + k);
+    if (c >= 0x61 && c <= 0x7a) c -= 0x20;
+    if (c !== upper.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
+export type StepSectionMarker = 'data' | 'header' | 'aux' | 'endsec';
+
+/**
+ * Classify an unmatched non-resynced STEP statement `text[start..end)` when
+ * it is a section directive (`HEADER;`, `DATA;`, ed.3 `DATA(...);`,
+ * `ANCHOR;`, `REFERENCE;`, `SIGNATURE;`, or `ENDSEC;`). Every block comment
+ * in `[start, end)` is already closed, so `firstNonTriviaOffset` is exact
+ * and bounded to `[start, end)`.
+ */
+export function classifyStepSectionMarker(
+  text: string,
+  start: number,
+  end: number,
+  firstZeroClose: number,
+  inData: boolean,
+): StepSectionMarker | undefined {
+  const q = firstNonTriviaOffset(text, start, end);
+  if (q >= end) return undefined;
+  if (matchesAsciiKeyword(text, q, 'DATA')) {
+    const after = firstNonTriviaOffset(text, q + 4, end);
+    if (after >= end) return undefined;
+    if (text.charCodeAt(after) === 0x3b /* ; */) return 'data';
+    if (
+      !inData
+      && text.charCodeAt(after) === 0x28 /* ( */
+      && firstZeroClose > after
+      && firstNonTriviaOffset(text, firstZeroClose, end) === end - 1
+      && text.charCodeAt(end - 1) === 0x3b /* ; */
+    ) {
+      return 'data';
+    }
+    return undefined;
+  }
+  for (const [kw, kind] of [
+    ['ENDSEC', 'endsec'],
+    ['HEADER', 'header'],
+    ['ANCHOR', 'aux'],
+    ['REFERENCE', 'aux'],
+    ['SIGNATURE', 'aux'],
+  ] as const) {
+    if (matchesAsciiKeyword(text, q, kw)) {
+      const after = firstNonTriviaOffset(text, q + kw.length, end);
+      return after < end && text.charCodeAt(after) === 0x3b /* ; */ ? kind : undefined;
+    }
+  }
+  return undefined;
+}

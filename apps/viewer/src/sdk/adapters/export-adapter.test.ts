@@ -2825,3 +2825,141 @@ test('hasLiteralRecordBoundary tracks failed equals and failed head offsets sepa
     assert.ok(!out.includes('#20=IFCTASK'), 'trailing #20=IFCTASK must be stripped');
   }
 });
+
+test('stripScheduleEntities refuses unmatched DATA statements with an apostrophe outside comments while keeping HEADER, ENDSEC, and quote-free junk intact (#13370)', () => {
+  const makeMinimalStep = (body: string, dataHeader = 'DATA;'): string => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    dataHeader,
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const refusalCases = [
+    {
+      label: 'unmatched #5 head missing equals before swallowed IFCTASK',
+      source: makeMinimalStep(
+        "#5 IFCWALL(1,2\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      ),
+      marker: '#5 IFCWALL(1,2',
+    },
+    {
+      label: 'preceding block comment before unmatched #5 head in DATA',
+      source: makeMinimalStep(
+        "/* c */ #5 IFCWALL(1,2\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      ),
+      marker: '#5 IFCWALL(1,2',
+    },
+    {
+      label: 'unmatched keyword call with valid string literal in DATA',
+      source: makeMinimalStep(
+        "JUNK('a');\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      ),
+      marker: "JUNK('a');",
+    },
+    {
+      label: 'unmatched DATA statement after ed.3 DATA(name, schema) header',
+      source: makeMinimalStep(
+        "#5 IFCWALL(1,2\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "DATA('section_1', ('IFC4'));",
+      ),
+      marker: '#5 IFCWALL(1,2',
+    },
+    {
+      label: 'DATA directive missing semicolon before IFCTASK',
+      source: makeMinimalStep(
+        "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        'DATA',
+      ),
+      marker: 'DATA\n#6=IFCTASK',
+    },
+  ];
+
+  for (const { label, source, marker } of refusalCases) {
+    const offset = source.indexOf(marker);
+    assert.ok(offset >= 0, `${label}: marker present`);
+    const expected = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expected,
+        `${label}: edited export must refuse at offset ${offset}`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+  }
+
+  const validCases = [
+    {
+      label: 'ed.3 DATA(name, schema) with HEADER comments',
+      source: [
+        'ISO-10303-21;',
+        'HEADER;',
+        "/* header it's fine */",
+        "FILE_DESCRIPTION(('test'),'2;1');",
+        "FILE_NAME('','',(''),(''),'','','');",
+        "FILE_SCHEMA(('IFC4'));",
+        'ENDSEC;',
+        "DATA('section_1', ('IFC4'));",
+        "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+        '',
+      ].join('\n'),
+      kept: "DATA('section_1', ('IFC4'));",
+    },
+    {
+      label: 'quote-free unmatched junk in DATA',
+      source: makeMinimalStep(
+        "#5 IFCWALL(1, 2);\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      ),
+      kept: '#5 IFCWALL(1, 2);',
+    },
+    {
+      label: 'unmatched DATA junk with apostrophe only inside block comment',
+      source: makeMinimalStep(
+        "#5 IFCWALL(1, 2 /* it's */ );\n#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      ),
+      kept: "#5 IFCWALL(1, 2 /* it's */ );",
+    },
+    {
+      label: 'comment with apostrophe before ENDSEC closing DATA',
+      source: [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('test'),'2;1');",
+        "FILE_NAME('','',(''),(''),'','','');",
+        "FILE_SCHEMA(('IFC4'));",
+        'ENDSEC;',
+        'DATA;',
+        "#6=IFCTASK('x',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);",
+        "/* it's done */ ENDSEC;",
+        'END-ISO-10303-21;',
+        '',
+      ].join('\n'),
+      kept: "/* it's done */",
+    },
+  ];
+  for (const { label, source, kept } of validCases) {
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const out = injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(out.includes(kept), `${label}: expected snippet survives edited export`);
+      assert.ok(out.includes('ENDSEC;'), `${label}: ENDSEC survives edited export`);
+      assert.ok(!out.includes('#6=IFCTASK'), `${label}: #6=IFCTASK must be stripped`);
+    }
+  }
+});

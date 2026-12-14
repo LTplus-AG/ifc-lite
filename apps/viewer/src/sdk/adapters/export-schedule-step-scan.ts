@@ -13,6 +13,7 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly, skipStepTrivia } from '@ifc-lite/export';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 import {
+  classifyStepSectionMarker,
   isDigitCode,
   isStepSpaceCode,
   isTypeLeadCode,
@@ -39,6 +40,10 @@ export interface StepUnmatchedStatement {
   start: number;
   end: number;
   resynced: boolean;
+  /** True outside HEADER/auxiliary sections (DATA and malformed inter-section text). */
+  inData: boolean;
+  /** True when an apostrophe appeared outside block comments in the statement. */
+  hasQuote: boolean;
 }
 
 export type StepStatement = StepEntityStatement | StepUnmatchedStatement;
@@ -271,6 +276,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
   const lastCloser = text.lastIndexOf('*/');
   let i = 0;
+  let section: 'pre' | 'header' | 'data' | 'aux' | 'between' = 'pre';
   while (i < text.length) {
     const start = i;
     head.lastIndex = i;
@@ -278,7 +284,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
     if (match) i = head.lastIndex;
     let typeUpper = match ? match[3].toUpperCase() : '';
     let attrStart = i;
-    let hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
+    let hasArgs = match !== null && text.charCodeAt(attrStart) === 0x28 /* ( */;
     if (match && !hasArgs) {
       const extended = extendRawRecordHead(text, match[3], attrStart, lastCloser);
       if (extended) {
@@ -288,6 +294,7 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
       }
     }
     let attrEnd = -1;
+    let firstZeroClose = -1;
     let resyncEnd: number | undefined;
     let sawQuote = false;
     let depth = 0;
@@ -329,27 +336,43 @@ export function* stepDeclarations(text: string): Generator<StepStatement, StepSc
         i = next;
       } else if (c === ';') break;
       else if (c === '(') depth++;
-      else if (c === ')' && --depth === 0 && hasArgs) {
-        tail.lastIndex = i;
-        if (tail.test(text)) {
-          attrEnd = i;
-          i = tail.lastIndex;
-          break;
+      else if (c === ')' && depth > 0 && --depth === 0) {
+        if (hasArgs) {
+          tail.lastIndex = i;
+          if (tail.test(text)) {
+            attrEnd = i;
+            i = tail.lastIndex;
+            break;
+          }
+          hasArgs = false;
+        } else if (!match && firstZeroClose < 0) {
+          firstZeroClose = i;
         }
-        hasArgs = false;
       }
     }
     if (!match) {
+      const stmtEnd = resyncEnd ?? i;
+      const marker = resyncEnd === undefined
+        ? classifyStepSectionMarker(text, start, stmtEnd, firstZeroClose, section === 'data')
+        : undefined;
+      const stmtInData = section !== 'header' && section !== 'aux' && marker !== 'data';
+      if (marker === 'data') section = 'data';
+      else if (marker === 'header') section = 'header';
+      else if (marker === 'aux') section = 'aux';
+      else if (marker === 'endsec') section = 'between';
       if (resyncEnd !== undefined || sawQuote) {
         yield {
           kind: 'unmatched',
           start,
-          end: resyncEnd ?? i,
+          end: stmtEnd,
           resynced: resyncEnd !== undefined,
+          inData: stmtInData,
+          hasQuote: sawQuote,
         };
       }
       continue;
     }
+    if (section === 'pre') section = 'data';
     const declStart = start + match[1].length;
     yield {
       kind: 'entity',

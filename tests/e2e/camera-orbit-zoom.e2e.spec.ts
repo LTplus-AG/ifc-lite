@@ -417,20 +417,18 @@ for (const model of MODELS) {
 }
 
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
-  test.setTimeout(90_000);
-  // Every wait below shares one deadline, 10 s inside the test budget, so a slow run fails
-  // with its own message instead of Playwright's generic timeout.
-  const deadline = Date.now() + 80_000;
+  const BUDGET_MS = 90_000;
+  test.setTimeout(BUDGET_MS);
+  // The load settle, frame warm-up and every notch share one deadline 10 s inside the
+  // budget, so they fail with their own message, not Playwright's timeout (#13673).
+  // goto and setInputFiles keep Playwright's own timeouts.
+  const deadline = Date.now() + BUDGET_MS - 10_000;
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline - Date.now());
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
-  // The smoother advances one step per animation frame (~7 to drain a notch), then the
-  // zoom event fires 150 ms after it settles. Post-load work (the fast-path spare
-  // workers' prewarm) starved frames to 1-2 s apart on loaded runners, so a fixed 3 s
-  // per-notch wait timed out while zoom was fine (#13673). With the scene settled
-  // (loadModel), wait for frames to run steadily before the first notch, then wait for
-  // each notch's zoom event. Both waits wake on a frame or after 100 ms without one, so
-  // they reach the deadline even while animation frames are stalled or suspended.
+  // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later. Frames
+  // can stall for seconds after load (spare-worker prewarm), so wait for steady frames
+  // first. Both waits wake on a frame or after 100 ms, so a stalled page still reaches the deadline.
   await page.evaluate(async (budgetMs) => {
     const end = performance.now() + budgetMs;
     let streak = 0, frames = 0;
@@ -456,7 +454,8 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
         new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
       );
       // The deadline is checked after every wake, the one that sees the event included, so a late event fails too.
-      for (let frames = 0; ; ) {
+      let frames = 0;
+      for (;;) {
         const drew = await new Promise<boolean>((r) => {
           const timer = setTimeout(() => r(false), 100);
           requestAnimationFrame(() => { clearTimeout(timer); r(true); });

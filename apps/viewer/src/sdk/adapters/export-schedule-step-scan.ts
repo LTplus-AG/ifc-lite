@@ -24,10 +24,10 @@ import {
   isCleanHeaderStatement,
   isDataSectionMarker,
   isDigitCode,
-  isRecordHeadLeadCode,
   isSectionKeyword,
   normalizeExpressIdKey,
   scanStepKeywordEnd,
+  scanRecordHeadEnd,
   scanTypeTokenEnd,
 } from './export-schedule-step-tokens.js';
 
@@ -157,9 +157,9 @@ function extendRawRecordHead(
   let kwStart: number;
   let kwEnd: number;
   if (rawType.length === 0) {
-    if (attrStart >= text.length || !isRecordHeadLeadCode(text.charCodeAt(attrStart))) return undefined;
+    kwEnd = scanRecordHeadEnd(text, attrStart);
+    if (kwEnd < 0) return undefined;
     kwStart = attrStart;
-    kwEnd = scanTypeTokenEnd(text, attrStart + 1);
   } else {
     if (attrStart === 0 || text.charCodeAt(attrStart - 1) !== rawType.charCodeAt(rawType.length - 1)) {
       return undefined;

@@ -39,7 +39,7 @@ const isKeywordLeadCode = (code: number): boolean =>
   isAsciiLetterCode(code) || code >= 0x80;
 
 /** A keyword lead core's record-head check accepts after `=`: `[A-Za-z]`, `!` or non-ASCII (scanner.rs next_entity). */
-export const isRecordHeadLeadCode = (code: number): boolean => isKeywordLeadCode(code) || code === 0x21 /* ! */;
+const isRecordHeadLeadCode = (code: number): boolean => isKeywordLeadCode(code) || code === 0x21 /* ! */;
 
 const isStepKeywordContCode = (code: number): boolean =>
   isKeywordLeadCode(code) || isDigitCode(code) || code === 0x5f /* _ */;
@@ -58,6 +58,12 @@ export function scanStepKeywordEnd(text: string, from: number, end = text.length
   return i;
 }
 
+/** End offset of a record-head type token at `from` (core's lead, then `scanTypeTokenEnd`), or -1 when `from` is not a valid lead. */
+export function scanRecordHeadEnd(text: string, from: number, end = text.length): number {
+  if (from >= end || !isRecordHeadLeadCode(text.charCodeAt(from))) return -1;
+  return scanTypeTokenEnd(text, from + 1, end);
+}
+
 /** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
 export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
   if (typeUpper) {
@@ -72,9 +78,9 @@ export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart
     return typeUpper;
   }
   if (attrStart >= 0 && attrStart < text.length) {
-    const lead = text.charCodeAt(attrStart);
-    if (lead === 0x28 /* ( */) return 'complex instance';
-    if (isRecordHeadLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1)).toUpperCase();
+    if (text.charCodeAt(attrStart) === 0x28 /* ( */) return 'complex instance';
+    const headEnd = scanRecordHeadEnd(text, attrStart);
+    if (headEnd >= 0) return text.slice(attrStart, headEnd).toUpperCase();
   }
   return 'unknown type';
 }
@@ -152,9 +158,8 @@ export function hasLiteralRecordBoundary(text: string, start: number, end: numbe
     if (head >= 0 && head < len) {
       if (body.charCodeAt(head) === 0x28 /* ( */) return true;
       if (!failedHead?.has(head)) {
-        const open = isRecordHeadLeadCode(body.charCodeAt(head))
-          ? skipTrivia(scanTypeTokenEnd(body, head + 1, len))
-          : -1;
+        const headEnd = scanRecordHeadEnd(body, head, len);
+        const open = headEnd >= 0 ? skipTrivia(headEnd) : -1;
         if (open >= 0 && open < len && body.charCodeAt(open) === 0x28 /* ( */) return true;
         (failedHead ??= new Set()).add(head);
       }

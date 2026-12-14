@@ -12,9 +12,8 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import {
   isDigitCode,
-  isRecordHeadLeadCode,
   isStepSpaceCode,
-  scanTypeTokenEnd,
+  scanRecordHeadEnd,
 } from './export-schedule-step-tokens.js';
 
 export const MAX_EXPRESS_ID = 0xffffffff;
@@ -145,8 +144,9 @@ function resyncRecordHeadIdWith(text: string, q: number, trivia: TriviaSkipper):
   if (afterEq < 0) return undefined;
   const id = Number(text.slice(q + 1, d));
   if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
-  if (!isRecordHeadLeadCode(text.charCodeAt(afterEq))) return undefined;
-  const open = trivia.skip(scanTypeTokenEnd(text, afterEq + 1));
+  const headEnd = scanRecordHeadEnd(text, afterEq);
+  if (headEnd < 0) return undefined;
+  const open = trivia.skip(headEnd);
   return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
 }
 

@@ -1,6 +1,6 @@
 --- a/apps/viewer/src/components/viewer/export-dialog-runner.ts
 +++ b/apps/viewer/src/components/viewer/export-dialog-runner.ts
-@@ -55,8 +55,15 @@
+@@ -54,8 +54,15 @@
  export function getSchemaConversionDirection(
    sourceSchema: SchemaVersion | '',
    targetSchema: SchemaVersion | '',

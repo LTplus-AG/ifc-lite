@@ -10,7 +10,7 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -18,7 +18,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { resolve } from '@/i18n/registry.js';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
-import { cleanup, click, render, waitFor } from '@/test/render';
+import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { ExportDialog } from './ExportDialog.js';
@@ -40,6 +40,7 @@ const initialState = useViewerStore.getState();
 afterEach(() => {
   cleanup();
   clearDownloads();
+  mock.restoreAll();
   useViewerStore.setState(initialState);
 });
 
@@ -160,5 +161,51 @@ describe('ExportDialog — schema conversion, JSON delta, and STEP runner', () =
     );
     assert.match(downloadedNames()[0], /_export\.ifc$/, 'downloads _export.ifc artifact');
     assert.ok(shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'displays Success result alert');
+  });
+
+  it('memoizes modifiedCount and IFC5 property probe across visibility updates while invalidating on mutations', async () => {
+    const store = await parseIfc4Fixture();
+    const view = new MutablePropertyView(store.properties, 'tower.ifc');
+    const model = { ...fixtureModel('tower.ifc'), ifcDataStore: store, schemaVersion: 'IFC5' as const };
+    useViewerStore.setState({
+      ...fixtureModels(model),
+      activeModelId: model.id,
+      dirtyModels: new Set(),
+      mutationViews: new Map([['tower.ifc', view]]),
+      undoStacks: new Map(),
+      redoStacks: new Map(),
+      mutationBatchTags: new Map(),
+      mutationVersion: 0,
+      editEnabled: true,
+      collabRoomId: null,
+    });
+
+    const ui = render(<ExportDialog surface="ribbon" />);
+    openExportDialog(ui);
+    await settle();
+
+    const filterLabel = resolve('exportDialog.onlyKnownPropertiesLabel');
+    assert.equal(shellText().includes(filterLabel), false, 'no custom IFC5 properties before edits');
+
+    const getChangesSpy = mock.method(MutablePropertyView.prototype, 'getEffectiveChanges');
+    const getModCountSpy = mock.method(MutablePropertyView.prototype, 'getModifiedEntityCount');
+
+    act(() => {
+      useViewerStore.setState({ hiddenEntities: new Set([999]) });
+    });
+    await settle();
+
+    assert.equal(getChangesSpy.mock.callCount(), 0, 'visibility-only update reuses memoized IFC5 property probe');
+    assert.equal(getModCountSpy.mock.callCount(), 0, 'visibility-only update reuses memoized modifiedCount');
+
+    act(() => {
+      useViewerStore.getState().setProperty('tower.ifc', 2, 'Pset_Custom', 'CustomTag', 'X1', PropertyValueType.Label);
+    });
+    await settle();
+
+    assert.ok(shellText().includes(filterLabel), 'mutation invalidates IFC5 probe and reveals property filter');
+    assert.ok(shellText().includes('1 entity has been modified'), 'mutation invalidates modifiedCount banner');
+    assert.ok(getChangesSpy.mock.callCount() > 0);
+    assert.ok(getModCountSpy.mock.callCount() > 0);
   });
 });

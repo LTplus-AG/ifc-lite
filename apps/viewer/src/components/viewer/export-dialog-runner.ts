@@ -7,6 +7,9 @@
  * `ExportDialog.tsx` (`ExportDialog` retains UI state, subscriptions, and JSX).
  */
 
+import { hasFilterableIfc5Properties } from '@/lib/export/ifc5-filterable-properties.js';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
@@ -42,11 +45,7 @@ export type SchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 export type UnitReconciliationMode = 'auto' | 'normalize' | 'assume-shared';
 
 export interface ExportProgressState {
-  phase: string;
-  percent: number;
-  entitiesProcessed: number;
-  entitiesTotal: number;
-  currentModel?: string;
+  phase: string; percent: number; entitiesProcessed: number; entitiesTotal: number; currentModel?: string;
 }
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
@@ -78,10 +77,13 @@ export interface CountExportModificationsParams {
   scheduleData: ViewerState['scheduleData'] | null;
   scheduleIsEdited: boolean;
   scheduleSourceModelId: string | null;
+  /** Revision token invalidating memoized counts when `MutablePropertyView` mutates in place. */
+  mutationVersion: number;
 }
 
 /** Count property, georeferencing, and schedule edits included in the selected export scope. */
 export function countExportModifications(p: CountExportModificationsParams): number {
+  void p.mutationVersion;
   // A single-model export writes only the selected model, so the pending
   // changes banner and the "N modifications" file header must reflect that
   // one model's count — not every loaded model's (getModifiedEntityCount).
@@ -103,16 +105,28 @@ export function countExportModifications(p: CountExportModificationsParams): num
     + (p.schema !== 'IFC2X3' && hasGeorefEdits(p.georefMutations.get(model.id)) ? 1 : 0), 0);
 }
 
+/** Parameter bag for `hasFilterableExportProperties`. */
+export interface FilterableExportPropertiesParams {
+  isIfc5: boolean; dataStore: IfcDataStore | null | undefined;
+  mutationView: MutablePropertyView | null | undefined;
+  /** Revision token invalidating memoized probes when `mutationView` mutates in place. */
+  mutationVersion: number;
+}
+
+/** Probe whether an IFC5 export has custom properties outside the known schema set. */
+export function hasFilterableExportProperties(p: FilterableExportPropertiesParams): boolean {
+  void p.mutationVersion;
+  if (!p.isIfc5 || !p.dataStore) return false;
+  return hasFilterableIfc5Properties(p.dataStore, p.mutationView);
+}
+
 /** Format merged STEP exporter progress ticks for the dialog progress bar. */
 export function formatMergedExportProgress(p: ExportProgress): ExportProgressState {
   return {
     phase: p.phase === 'preparing' ? 'Preparing models...'
       : p.phase === 'entities' ? `Processing entities${p.currentModel ? ` (${p.currentModel})` : ''}...`
       : 'Assembling file...',
-    percent: p.percent,
-    entitiesProcessed: p.entitiesProcessed,
-    entitiesTotal: p.entitiesTotal,
-    currentModel: p.currentModel,
+    percent: p.percent, entitiesProcessed: p.entitiesProcessed, entitiesTotal: p.entitiesTotal, currentModel: p.currentModel,
   };
 }
 

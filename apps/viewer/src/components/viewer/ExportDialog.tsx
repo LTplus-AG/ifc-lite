@@ -42,7 +42,6 @@ import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
 import { exportOutputInfo } from './export-output-format.js';
-import { hasFilterableIfc5Properties } from '@/lib/export/ifc5-filterable-properties.js';
 import { ExportDialogShell } from './ExportDialogShell';
 import { ExportDialogScopeOptions } from './export-dialog-scope-options';
 import { ExportDialogSchemaOptions } from './export-dialog-schema-options';
@@ -51,6 +50,7 @@ import {
   countExportModifications,
   executeExportDialog,
   getSchemaConversionDirection,
+  hasFilterableExportProperties,
   type ExportProgressState,
   type ExportScope,
   type SchemaVersion,
@@ -70,7 +70,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   // Subscribed so the pending-changes count refreshes while the dialog is open
   // (getMutationView is a stable action ref). Schedule
   // edits don't bump mutationVersion, so the schedule fields are subscribed too.
-  useViewerStore((s) => s.mutationVersion);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const scheduleData = useViewerStore((s) => s.scheduleData);
   const scheduleIsEdited = useViewerStore((s) => s.scheduleIsEdited);
   const scheduleSourceModelId = useViewerStore((s) => s.scheduleSourceModelId);
@@ -141,7 +141,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     () => resolveExportModel(models, selectedModelId, legacyIfcDataStore, legacyGeometryResult),
     [models, selectedModelId, legacyIfcDataStore, legacyGeometryResult],
   );
-  const selectedRoomView = selectedModelId ? getMutationView(selectedModelId) ?? undefined : undefined;
+  const selectedMutationView = useViewerStore((s) => (selectedModelId ? s.getMutationView(selectedModelId) : null));
+  const selectedRoomView = selectedMutationView ?? undefined;
   // #4937: not a blanket refusal any more — "are the loaded records covered by
   // the mapping?", answered without building the file.
   const landXmlPlan = useMemo(() => landXmlExportPlan(models, selectedModel, exportScope === 'merged'),
@@ -180,17 +181,21 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [sourceSchema, schema, landXmlPlan?.covered],
   );
 
-  const modifiedCount = countExportModifications({
-    exportScope,
-    selectedModelId,
-    schema,
-    models,
-    getMutationView,
-    georefMutations,
-    scheduleData: scheduleData ?? null,
-    scheduleIsEdited: scheduleIsEdited === true,
-    scheduleSourceModelId: scheduleSourceModelId ?? null,
-  });
+  const modifiedCount = useMemo(
+    () => countExportModifications({
+      exportScope,
+      selectedModelId,
+      schema,
+      models,
+      getMutationView,
+      georefMutations,
+      scheduleData: scheduleData ?? null,
+      scheduleIsEdited: scheduleIsEdited === true,
+      scheduleSourceModelId: scheduleSourceModelId ?? null,
+      mutationVersion,
+    }),
+    [exportScope, selectedModelId, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
+  );
 
   /**
    * Resolve local (per-model) hidden/isolated expressIds for `modelId` from
@@ -216,10 +221,15 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [getExportVisibility],
   );
 
-  const hasFilterableProperties =
-    isIfc5 && selectedModel?.ifcDataStore
-      ? hasFilterableIfc5Properties(selectedModel.ifcDataStore, getMutationView(selectedModelId))
-      : false;
+  const hasFilterableProperties = useMemo(
+    () => hasFilterableExportProperties({
+      isIfc5,
+      dataStore: selectedModel?.ifcDataStore,
+      mutationView: selectedMutationView,
+      mutationVersion,
+    }),
+    [isIfc5, selectedModel?.ifcDataStore, selectedMutationView, mutationVersion],
+  );
   const landXmlSource = useMemo(() => landXmlDownloadInput(landXmlPlan, schema, selectedModel), [landXmlPlan, schema, selectedModel]);
   // Merged scope has no per-model list, so the description is where the dialog
   // says which models the merge will leave out, before the file is written.

@@ -263,7 +263,13 @@ export function readOccurrenceQuantities(
                         let budgetAborted = false;
                         let setChildRefs = 0;
                         const setContext: QuantityReadContext = {
-                            onMissingMember,
+                            onMissingMember: (missingId?: number) => {
+                                onMissingMember(missingId);
+                                if (missingId !== undefined && !view?.isDeleted(missingId)
+                                    && getEntityRefFromStore(store, missingId)?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') {
+                                    setValid = false;
+                                }
+                            },
                             onComplexInvalid: () => { setValid = false; },
                             ...(sourceContext ? { sourceGroups: sourceContext.sourceGroups, sourceReadable: sourceContext.sourceReadable } : {}),
                             childRefs: (refs, groupId) => {
@@ -310,7 +316,8 @@ export function readOccurrenceQuantities(
             const complexReader: GroupReader | undefined = !removed && onComplex
                 ? ((_source, publish) => publish(onComplex))
                 : undefined;
-            const flatReader: QuantityEntityReader | undefined = view && reader && !complexReader && complexRefused
+            const flatReader: QuantityEntityReader | undefined = view && reader && !complexReader && !removed
+                && (complexRefused || Boolean(validityCache))
                 ? memberId => (!view.isDeleted(memberId) && !viewNewEntity(view, memberId)
                     && entityTypeMutation(view, memberId) === undefined
                     && getEntityRefFromStore(store, memberId)?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY'

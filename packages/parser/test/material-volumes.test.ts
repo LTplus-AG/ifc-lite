@@ -17,7 +17,7 @@ import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '
 import { MAX_RELATIONSHIPS, readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import { BufferEntitySource } from '../src/entity-source.js';
-import { SOURCE_ONLY_VIEW, type MetadataReadView } from '../src/effective-metadata-record.js';
+import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { appendRelatedQuantitySets } from '../src/property-set-merge.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
@@ -5787,6 +5787,40 @@ ${extraSets}
             complete: true,
         });
         expect(emptyViewTransient.getReads()).toBe(2);
+    });
+
+    it('does not retain effectiveMetadataRecord rows for SOURCE_ONLY_VIEW across no-view reads (#13363)', async () => {
+        const store = await parse(`#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#20=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#22));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#21=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#20);`);
+        const getEntitySpy = vi.spyOn(store, 'getEntity');
+        try {
+            expect(effectiveMetadataRecord(store, 20, SOURCE_ONLY_VIEW)?.type).toBe('IfcElementQuantity');
+            expect(effectiveMetadataRecord(store, 20, SOURCE_ONLY_VIEW)?.type).toBe('IfcElementQuantity');
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 20)).toHaveLength(2);
+
+            getEntitySpy.mockClear();
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 20).length).toBeGreaterThanOrEqual(2);
+
+            getEntitySpy.mockClear();
+            const view = new MutablePropertyView(null, 'm');
+            expect(effectiveMetadataRecord(store, 20, view)?.type).toBe('IfcElementQuantity');
+            expect(effectiveMetadataRecord(store, 20, view)?.type).toBe('IfcElementQuantity');
+            expect(getEntitySpy.mock.calls.filter(([id]) => id === 20)).toHaveLength(1);
+        } finally {
+            getEntitySpy.mockRestore();
+        }
     });
 });
 

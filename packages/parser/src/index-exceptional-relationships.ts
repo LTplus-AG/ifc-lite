@@ -25,7 +25,7 @@ export async function indexExceptionalTypeCoverage(store: IfcDataStore, index: S
       if (record?.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES') {
         for (const target of new Set(propertyDefinitionRefsOfValue(record.attributes[5]))) add(index.exceptionalDefinitionTargets, target, id);
       }
-      const row = readRelation(store, id, SOURCE_ONLY_VIEW);
+      const row = readRelation(store, id, SOURCE_ONLY_VIEW, record ?? undefined);
       const references = row ? row.members.length * row.targets.length : 0;
       index.typeReferences += references;
       index.typeExceptionalReferences.set(id, references);

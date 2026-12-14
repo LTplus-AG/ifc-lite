@@ -38,7 +38,14 @@ export const SOURCE_ONLY_VIEW: MetadataReadView = {
   getTombstones: () => EMPTY_TOMBSTONES,
 };
 
-const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source']; rows: Map<number, EffectiveEntityRecord | null>; names: SchemaEntityNameSnapshot }>>();
+interface EffectiveMetadataMemo {
+  revision: number;
+  source: IfcDataStore['source'];
+  rows: Map<number, EffectiveEntityRecord | null>;
+  names: SchemaEntityNameSnapshot;
+}
+
+const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, EffectiveMetadataMemo>>();
 
 /** One schema-name snapshot per memo: the memo already pins its answers to one
  * overlay revision, so a registry key change is seen by the next revision. */
@@ -105,12 +112,20 @@ export function retypedSourceType(store: IfcDataStore, expressId: number, view: 
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
-  let modelRecords = records.get(store);
-  if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
-  const revision = view?.getMutationRevision();
-  let memo = view ? modelRecords.get(view) : undefined;
-  if (view && (!memo || memo.revision !== revision || memo.source !== store.source)) { memo = { revision: revision!, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) }; modelRecords.set(view, memo); }
-  if (memo?.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
+  // SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime; do not keep an unbounded row memo for no-view sweeps.
+  const cacheableView = view && view !== SOURCE_ONLY_VIEW ? view : undefined;
+  let memo: EffectiveMetadataMemo | undefined;
+  if (cacheableView) {
+    let modelRecords = records.get(store);
+    if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
+    const revision = cacheableView.getMutationRevision();
+    memo = modelRecords.get(cacheableView);
+    if (!memo || memo.revision !== revision || memo.source !== store.source) {
+      memo = { revision, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) };
+      modelRecords.set(cacheableView, memo);
+    }
+    if (memo.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
+  }
   const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
   // Named/positional edits may still supply a known field on an otherwise unreadable row.

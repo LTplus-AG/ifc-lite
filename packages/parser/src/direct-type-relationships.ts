@@ -104,7 +104,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       else if (!index.typeRefusals.has(id)) {
         const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW);
         if (sourceRecord) sourceRecords.set(id, sourceRecord);
-        const old = readRelation(store, id, SOURCE_ONLY_VIEW);
+        const old = readRelation(store, id, SOURCE_ONLY_VIEW, sourceRecord ?? undefined);
         if (old) references -= new Set(old.members).size * old.targets.length;
       }
     }

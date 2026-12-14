@@ -8,6 +8,9 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
+import type { EffectiveEntityRecord } from './effective-entity-record.js';
+import { createScopedMetadataReader, nativeChildRefs } from './current-type-quantity-helpers.js';
+export { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
@@ -148,16 +151,17 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
     const current = inventory(store, view);
     const typeId = current.relationships.typesOf(entityId)[0];
     if (typeId === undefined) return available(null);
+    const readRecord = createScopedMetadataReader(store, view);
     // Each answer, refusal included, holds for the revision.
     const flat = () => {
         let result = current.quantities.get(typeId);
-        if (!result) current.quantities.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current)));
+        if (!result) current.quantities.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, false, undefined, readRecord)));
         return result;
     };
     if (!admitComplex) return flat();
     const flatAdmitted = () => {
         let result = current.flatAdmitted.get(typeId);
-        if (!result) current.flatAdmitted.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true)));
+        if (!result) current.flatAdmitted.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true, undefined, readRecord)));
         return result;
     };
     const admitted = () => {
@@ -165,7 +169,7 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         if (!result) {
             let incompleteReason: string | undefined;
             const read = refusalOf(() => readTypeQuantities(store, typeId, view, current,
-                undefined, true, reason => { incompleteReason ??= reason; }));
+                undefined, true, reason => { incompleteReason ??= reason; }, readRecord));
             result = read.status === 'available'
                 ? (incompleteReason ? { ...read, status: 'unavailable', reason: incompleteReason } : read)
                 : { ...flatAdmitted(), status: 'unavailable', reason: read.reason ?? 'Native complex type quantities are unavailable' };
@@ -179,7 +183,7 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         const groups: Parameters<ComplexVisitor>[] = [];
         let incompleteReason: string | undefined;
         const result = refusalOf(() => readTypeQuantities(store, typeId, view, current,
-            (...args) => groups.push(args), true, reason => { incompleteReason ??= reason; }));
+            (...args) => groups.push(args), true, reason => { incompleteReason ??= reason; }, readRecord));
         // Complex children add reads and limits of their own. Their refusal must not
         // take away the simple members, read here without them.
         entry = result.status === 'available'
@@ -194,29 +198,16 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
     return entry.complexRefusal ? { ...entry.result, status: 'unavailable', reason: entry.complexRefusal } : entry.result;
 }
 
-// Only native reads have a revision-cached record lookup and tombstones.
-// A missing live child must refuse the visit so the caller can retry flat.
-export function nativeChildRefs(
-    store: IfcDataStore, view: MetadataReadView, refs: unknown[], remaining: number, allowTokens = false,
-): number[] {
-    const ids = refIds(refs, remaining, false, undefined, allowTokens);
-    for (const id of ids) {
-        if (!view.isDeleted(id) && !effectiveMetadataRecord(store, id, view)) {
-            throw new CurrentQuantityRefusal('Native complex quantity child is unreadable');
-        }
-    }
-    return ids;
-}
-
 /** admitComplex skips complex members instead of refusing them; the public flat read keeps the #7353 refusal. */
 function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory,
-    onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined, onIncomplete?: (reason: string) => void): CurrentTypeQuantityResult {
+    onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined, onIncomplete?: (reason: string) => void,
+    readRecord: (id: number) => EffectiveEntityRecord | null = id => effectiveMetadataRecord(store, id, view)): CurrentTypeQuantityResult {
     const onMissingMember = onIncomplete ? (reason?: string) => onIncomplete(reason ?? COMPLEX_CHILD_REFUSAL) : undefined;
-    const type = effectiveMetadataRecord(store, typeId, view);
+    const type = readRecord(typeId);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
     const extractor = new EntityExtractor(store.source);
     const readEntity: QuantityEntityReader = (id) => {
-        const record = effectiveMetadataRecord(store, id, view);
+        const record = readRecord(id);
         return record ? { ...record, expressId: id } : null;
     };
     let unitReads = 0;
@@ -252,7 +243,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const allowChildTokens = (groupId: number) => hasViewAttributeValue(view, groupId, 2, 'HasQuantities');
     const childRefs = (refs: unknown[], groupId?: number) => {
         const ids = nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES - quantityReferences,
-            groupId !== undefined && allowChildTokens(groupId));
+            groupId !== undefined && allowChildTokens(groupId), readRecord);
         charge(ids);
         return ids;
     };

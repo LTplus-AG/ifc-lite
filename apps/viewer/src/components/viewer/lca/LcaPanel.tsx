@@ -12,6 +12,7 @@
 import { useMemo } from 'react';
 import { Eraser, Leaf, Palette, Redo2, Undo2 } from 'lucide-react';
 import type { IndicatorKey, LcaResult, RowIssue } from '@ifc-lite/lca';
+import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useTranslation } from '@/i18n/useTranslation';
@@ -75,7 +76,12 @@ export function LcaPanel({ onClose }: { onClose?: () => void }) {
       />
       <div className="flex-1 space-y-3 overflow-auto p-3">
         {assessment.status === 'loading' && <p className="text-muted-foreground">{t('lcaPanel.loading')}</p>}
-        {assessment.status === 'error' && <p role="alert" className="text-destructive">{t('lcaPanel.error', { message: assessment.message })}</p>}
+        {assessment.status === 'error' && (
+          <div role="alert" className="space-y-2">
+            <p className="text-destructive">{t('lcaPanel.error', { message: assessment.message })}</p>
+            <Button size="sm" variant="outline" onClick={assessment.retry}>{t('lcaPanel.retry')}</Button>
+          </div>
+        )}
         {assessment.status === 'ready' && (
           <>
             <p className="text-xs text-muted-foreground" title={assessment.dataset.attribution}>
@@ -106,9 +112,10 @@ export function LcaPanel({ onClose }: { onClose?: () => void }) {
                 )}
                 {shown && (
                   <ul className="space-y-0.5 text-xs" aria-label={t('lcaPanel.colourBy')}>
-                    {thresholds.map((value, i) => (
+                    {/* With few elements several bins share a bound; only the first of them colours anything. */}
+                    {thresholds.map((value, i) => (i > 0 && value === thresholds[i - 1] ? null : (
                       <li key={i} className="flex items-center gap-2"><Swatch colour={IMPACT_RAMP[i]} />{t('lcaPanel.legend.upTo', { value: `${format(value)} ${UNITS[indicator]}` })}</li>
-                    ))}
+                    )))}
                     <li className="flex items-center gap-2"><Swatch colour={CREDIT_COLOUR} />{t('lcaPanel.legend.credit')}</li>
                     <li className="flex items-center gap-2"><Swatch colour={UNQUANTIFIED_COLOUR} />{t('lcaPanel.legend.unquantified')}</li>
                   </ul>

@@ -9,6 +9,8 @@ export const lcaPanelDe = {
   'lcaPanel.edition': 'Datensatz: {source} {version}',
   'lcaPanel.loading': 'Materialien werden zugeordnet…',
   'lcaPanel.error': 'Die Ökobilanz ist fehlgeschlagen: {message}',
+  'lcaPanel.retry': 'Erneut versuchen',
+  'lcaPanel.rowPartial': { one: '{count} Anteil nicht berechnet', other: '{count} Anteile nicht berechnet' },
   'lcaPanel.empty': 'Die geladenen Modelle haben keine physischen Bauteile.',
   'lcaPanel.indicator.label': 'Indikator',
   'lcaPanel.indicator.gwp': 'THGE',

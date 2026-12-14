@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
+import { entryName, factorText } from '@/lib/lca/labels';
 
 interface Props {
   materialName: string;
@@ -27,7 +28,7 @@ interface Props {
 export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, onApply, onRemove, onDone }: Props) {
   const { t, locale } = useTranslation();
   const [code, setCode] = useState(current?.code ?? initialCode ?? dataset.materials[0]?.code ?? '');
-  const [factor, setFactor] = useState(String(current?.quantityFactor ?? 1));
+  const [factor, setFactor] = useState(() => factorText(locale, current?.quantityFactor ?? 1));
   const value = parseLocaleNumber(locale, factor);
   const valid = value !== null && Number.isFinite(value) && value >= 0;
   return (
@@ -44,7 +45,7 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
       <label className="block text-xs">
         {t('lcaPanel.whatIf.entry')}
         <select className="mt-1 w-full rounded border border-border bg-background p-1 text-xs" value={code} onChange={(e) => setCode(e.target.value)}>
-          {dataset.materials.map((m) => <option key={m.code} value={m.code}>{`${m.code} ${m.name.de} (${m.unit})`}</option>)}
+          {dataset.materials.map((m) => <option key={m.code} value={m.code}>{`${m.code} ${entryName(m, locale)} (${m.unit})`}</option>)}
         </select>
       </label>
       <label className="block text-xs">

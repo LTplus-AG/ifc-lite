@@ -9,7 +9,7 @@
  */
 
 import type { StateCreator } from 'zustand';
-import type { IndicatorKey, Override } from '@ifc-lite/lca';
+import { materialKey, type IndicatorKey, type Override } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride, type OverrideHistory } from '@/lib/lca/override-history';
 import { defineSliceTeardown } from '../teardown.js';
 
@@ -34,6 +34,9 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
 
   setLcaOverride: (override) => {
     const history = get().lcaOverrides;
+    const same = history.present.find((o) => materialKey(o.materialName) === materialKey(override.materialName));
+    // Re-applying the same what-if is not an undo step.
+    if (same && same.code === override.code && same.quantityFactor === override.quantityFactor) return;
     set({ lcaOverrides: commit(history, withOverride(history.present, override)) });
   },
   removeLcaOverride: (materialName) => {

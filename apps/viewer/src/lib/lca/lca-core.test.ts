@@ -6,6 +6,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Factors, IndicatorKey, LcaResult, LcaRow } from '@ifc-lite/lca';
 import { commit, EMPTY_HISTORY, redo, undo, withOverride, withoutOverride } from './override-history';
+import { parseLocaleNumber } from '@/i18n/intlFormat';
+import { useViewerStore } from '@/store';
+import { factorText } from './labels';
 import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, UNQUANTIFIED_COLOUR } from './impact-colours';
 
 const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
@@ -58,5 +61,25 @@ describe('impact colours (#13356)', () => {
 
   it('has no thresholds without a positive total', () => {
     assert.deepEqual(impactColours(result([row(1, null)]), 'gwp').thresholds, []);
+  });
+});
+
+describe('what-if factor text (#13356)', () => {
+  it('reads back unchanged in every shipped locale', () => {
+    for (const locale of ['en', 'de', 'de-CH', 'fr', 'it']) {
+      for (const factor of [1, 1.5, 0.25, 1234.5]) assert.equal(parseLocaleNumber(locale, factorText(locale, factor)), factor, `${locale} ${factor}`);
+    }
+  });
+});
+
+describe('lcaSlice (#13356)', () => {
+  it('does not record re-applying the same what-if as an undo step', () => {
+    useViewerStore.setState({ lcaOverrides: EMPTY_HISTORY });
+    const { setLcaOverride } = useViewerStore.getState();
+    setLcaOverride({ materialName: 'Stahl', code: '06.002', quantityFactor: 1.4 });
+    setLcaOverride({ materialName: ' Stahl ', code: '06.002', quantityFactor: 1.4 });
+    assert.equal(useViewerStore.getState().lcaOverrides.past.length, 1);
+    setLcaOverride({ materialName: 'Stahl', code: '06.002' });
+    assert.equal(useViewerStore.getState().lcaOverrides.past.length, 2);
   });
 });

@@ -9,6 +9,8 @@ export const lcaPanelFr = {
   'lcaPanel.edition': 'Jeu de données : {source} {version}',
   'lcaPanel.loading': 'Attribution des matériaux…',
   'lcaPanel.error': "L'écobilan a échoué : {message}",
+  'lcaPanel.retry': 'Réessayer',
+  'lcaPanel.rowPartial': { one: '{count} part non calculée', other: '{count} parts non calculées' },
   'lcaPanel.empty': "Les modèles chargés n'ont aucun élément physique à évaluer.",
   'lcaPanel.indicator.label': 'Indicateur',
   'lcaPanel.indicator.gwp': 'GES',

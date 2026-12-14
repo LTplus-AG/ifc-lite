@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { selectCostTargets } from '@/lib/cost/select-targets';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
+import { entryName } from '@/lib/lca/labels';
 import { LcaWhatIfEditor } from './LcaWhatIfEditor';
 
 interface Props {
@@ -26,7 +27,7 @@ interface Props {
 }
 
 export function LcaMaterialTable({ result, dataset, indicator, overrides, format }: Props) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const setOverride = useViewerStore((s) => s.setLcaOverride);
   const removeOverride = useViewerStore((s) => s.removeLcaOverride);
   const [editing, setEditing] = useState<string | null>(null);
@@ -59,14 +60,15 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 </button>
                 <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
               </td>
-              <td className="truncate py-1 pr-1" title={entry ? `${entry.code} ${entry.name.de}` : undefined}>
-                {entry ? `${entry.code} ${entry.name.de}` : <span className="text-muted-foreground">{t('lcaPanel.unmatched')}</span>}
+              <td className="truncate py-1 pr-1" title={entry ? `${entry.code} ${entryName(entry, locale)}` : undefined}>
+                {entry ? `${entry.code} ${entryName(entry, locale)}` : <span className="text-muted-foreground">{t('lcaPanel.unmatched')}</span>}
                 {override && <span className="ml-1 rounded bg-primary/15 px-1 text-primary">{t('lcaPanel.whatIf.badge')}</span>}
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}
               <td className="py-1 text-right tabular-nums">
                 {row.quantity ? format(row.impacts[indicator].total) : '–'}
                 {row.quantity && <span className="block text-muted-foreground">{`${format(row.quantity.value)} ${row.quantity.unit}`}</span>}
+                {row.quantity && row.issueCount > 0 && <span className="block text-amber-600 dark:text-amber-400">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
               </td>
               <td className="py-1 text-right">
                 {row.materialName && (
@@ -80,6 +82,8 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
               <tr key={`${key}:edit`}>
                 <td colSpan={4} className="pb-2">
                   <LcaWhatIfEditor
+                    // Undo or redo while open starts the form again from the current what-if.
+                    key={JSON.stringify(override ?? null)}
                     materialName={row.materialName}
                     dataset={dataset}
                     current={override}

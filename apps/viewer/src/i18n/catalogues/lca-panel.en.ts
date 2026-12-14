@@ -12,6 +12,8 @@ export const lcaPanelEn = {
   'lcaPanel.edition': 'Dataset: {source} {version}',
   'lcaPanel.loading': 'Matching materials…',
   'lcaPanel.error': 'The assessment failed: {message}',
+  'lcaPanel.retry': 'Try again',
+  'lcaPanel.rowPartial': { one: '{count} share not calculated', other: '{count} shares not calculated' },
   'lcaPanel.empty': 'The loaded models have no physical elements to assess.',
   'lcaPanel.indicator.label': 'Indicator',
   'lcaPanel.indicator.gwp': 'GWP',

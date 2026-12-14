@@ -8,7 +8,7 @@
  * current what-if overrides layered on. Re-reads on any model edit.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { applyOverrides, calculate, matchMaterials, type Assignment, type LcaDataset, type LcaResult, type MaterialQuantity } from '@ifc-lite/lca';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useShallow } from 'zustand/react/shallow';
@@ -24,7 +24,7 @@ interface Matched {
 
 export type LcaAssessment =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; message: string; retry: () => void }
   | { status: 'ready'; dataset: LcaDataset; result: LcaResult };
 
 function loadedModels(state: Parameters<typeof getAllModelEntries>[0]): [string, IfcDataStore][] {
@@ -45,14 +45,20 @@ export function useLcaAssessment(): LcaAssessment {
   const overrides = useViewerStore((s) => s.lcaOverrides.present);
 
   const [dataset, setDataset] = useState<LcaDataset | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Each error names the attempt (and shares) it came from, so a retry or an edit outdates it.
+  const [datasetError, setDatasetError] = useState<{ attempt: number; message: string } | null>(null);
+  const [matchError, setMatchError] = useState<{ attempt: number; shares: readonly MaterialQuantity[]; message: string } | null>(null);
   const [matched, setMatched] = useState<Matched | null>(null);
+  // Bumped by Retry: reloads a failed dataset and re-runs a failed match.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
+    if (dataset) return;
     let live = true;
-    loadBundledDataset().then((d) => live && setDataset(d), (err: unknown) => live && setError(message(err)));
+    loadBundledDataset().then((d) => live && setDataset(d), (err: unknown) => live && setDatasetError({ attempt, message: message(err) }));
     return () => { live = false; };
-  }, []);
+  }, [dataset, attempt]);
 
   const shares = useMemo(() => {
     const inputs = modelIds.map((modelId, i) => ({ modelId, store: stores[i], view: mutationViews.get(modelId) ?? null }));
@@ -62,18 +68,21 @@ export function useLcaAssessment(): LcaAssessment {
   useEffect(() => {
     if (!dataset) return;
     const abort = new AbortController();
+    // A superseded run must not overwrite a newer one's result or error.
     matchMaterials(shares, dataset, { signal: abort.signal }).then(
-      ({ assignments }) => setMatched({ shares, assignments }),
-      (err: unknown) => { if (!abort.signal.aborted) setError(message(err)); },
+      ({ assignments }) => { if (!abort.signal.aborted) setMatched({ shares, assignments }); },
+      (err: unknown) => { if (!abort.signal.aborted) setMatchError({ attempt, shares, message: message(err) }); },
     );
     return () => abort.abort();
-  }, [shares, dataset]);
+  }, [shares, dataset, attempt]);
 
   return useMemo<LcaAssessment>(() => {
-    if (error) return { status: 'error', message: error };
+    const error = datasetError?.attempt === attempt ? datasetError.message
+      : matchError?.attempt === attempt && matchError.shares === shares ? matchError.message : null;
+    if (error) return { status: 'error', message: error, retry };
     // Matches for older shares would price the wrong elements: wait for the current ones.
     if (!dataset || matched?.shares !== shares) return { status: 'loading' };
     const assignments = applyOverrides(matched.assignments, overrides);
     return { status: 'ready', dataset, result: calculate(shares, dataset, assignments) };
-  }, [error, dataset, matched, shares, overrides]);
+  }, [datasetError, matchError, attempt, retry, dataset, matched, shares, overrides]);
 }

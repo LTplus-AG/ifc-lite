@@ -9,6 +9,8 @@ export const lcaPanelIt = {
   'lcaPanel.edition': 'Set di dati: {source} {version}',
   'lcaPanel.loading': 'Assegnazione dei materiali…',
   'lcaPanel.error': "L'ecobilancio non è riuscito: {message}",
+  'lcaPanel.retry': 'Riprova',
+  'lcaPanel.rowPartial': { one: '{count} quota non calcolata', many: '{count} di quote non calcolate', other: '{count} quote non calcolate' },
   'lcaPanel.empty': 'I modelli caricati non hanno elementi fisici da valutare.',
   'lcaPanel.indicator.label': 'Indicatore',
   'lcaPanel.indicator.gwp': 'GES',

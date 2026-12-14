@@ -8,8 +8,8 @@ Windows Chrome. The gate requires a hardware adapter by default.
 
 ```sh
 node tests/benchmark/gpu-tessellation/run.mjs --fixtures
-node tests/benchmark/gpu-tessellation/run.mjs tests/models --expect-models 114 --json /tmp/gpu-corpus.json
-node tests/benchmark/gpu-tessellation/run.mjs tests/models --gate /tmp/rollout-thresholds.json --json /tmp/gpu-gate.json
+node tests/benchmark/gpu-tessellation/run.mjs --corpus --json /tmp/gpu-corpus.json
+node tests/benchmark/gpu-tessellation/run.mjs --corpus --gate /tmp/rollout-thresholds.json --json /tmp/gpu-gate.json
 ```
 
 The runner sends the production WASM prepass jobs through the flat
@@ -23,32 +23,37 @@ orientation and area-weighted normal agreement. It retains every failing product
 express ID and criterion with numerical details.
 
 The coverage denominator counts unique product IDs per IFC solid class. A
-STEP representation inventory over WASM prepass jobs includes solids behind
-maps or booleans. All emitted products enter the report, including mixed
-products. A product can count in multiple classes. Extrusion descriptor kinds
-are broken out in the JSON. A product with any rejected GPU span counts as
-CPU fallback. The report identifies the stage that rejected it. The current
-WASM interface exposes absence of a descriptor, and the viewer dispatcher
-exposes combined pack or dispatch rejection. Shader flags retain their numeric
-reason. A fallback with no available CPU mesh is counted separately.
+STEP representation inventory includes solids behind maps or booleans, even
+for products missing from the WASM prepass job list. The decoded IFGP kinds
+determine the classes of emitted products. A product can count in multiple
+classes. Extrusion descriptor kinds are broken out in the JSON. The report
+identifies missing jobs, lack of WASM descriptors, and viewer packing or dispatch
+failure as fallback stages. A fallback without a CPU mesh is counted separately.
+Main's viewer adopts flagged dispatches, so shader flags fail equivalence and
+retain their numeric value. Each descriptor span is also checked for usable
+geometry and outward winding before the product-wide comparison.
 
-`--fixtures` uses the checked-in threshold file. For a corpus rollout gate,
+`--corpus` requires each path in the checked-in 114-model inventory. Positional
+paths can select additional or individual IFC files. `--fixtures` uses the
+checked-in threshold file. For a corpus rollout gate,
 supply the same JSON shape with the classes to enforce and their minimum
 accepted counts and coverage percentages. Each selected class must have 100%
-equivalence among GPU-accepted products. Unselected classes remain visible in
-the report. An empty GPU workload, incomplete model run or failed model is a
+equivalence among GPU-accepted products. Unselected classes remain visible with
+eligibility unevaluated. An empty GPU workload, incomplete model run or failed model is a
 gate failure even in reporting mode.
 
-`pnpm test:wasm-contract` runs the committed box, bent disk and cut-wall subset
-in Node. It verifies WASM admission, CPU fallback, IFGP decoding and packing,
+CI runs the committed box, bent disk and cut-wall subset with
+`node --test tests/benchmark/gpu-tessellation/corpus-contracts.test.mjs`. It verifies WASM admission, CPU fallback, IFGP decoding and packing,
 the CPU mesh metrics, and the gate's score accounting. WGSL execution, shader
 flags, hardware buffer readback and full GPU/CPU equivalence require the browser
 run. `--software` permits a software adapter for debugging the browser harness.
 
 Use `--measure` under exclusive fleet benchmark admission. The five alternating
-CPU/GPU pairs use the same accepted product jobs from the correctness run, with
+CPU/GPU pairs use the same equivalent product jobs from the correctness run, with
 separate timing groups for products containing multiple IFC solid classes.
 CPU time covers the WASM batch and mesh array extraction. GPU time covers WASM
 IFGP extraction, decoding, packing, dispatch and readback. File loading,
 prepass, correctness measurements and rendering are outside the timings. These
-are serialized batch timings including the readback used by the gate.
+are serialized batch timings including the readback used by the gate. The
+report's product counts identify the timed cohort. Classes with no equivalent
+GPU products have no paired sample.

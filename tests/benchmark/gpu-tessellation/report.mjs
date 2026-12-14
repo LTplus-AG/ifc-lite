@@ -7,7 +7,7 @@ export function createReport() {
     models: [], modelErrors: [], failures: [], timings: {},
     classes: Object.fromEntries(classes.map(name => [name, {
       seen: 0, accepted: 0, passed: 0, coveragePercent: null, equivalencePercent: null,
-      rolloutEligible: false, cpuFallback: {}, descriptorKinds: {},
+      rolloutEligible: null, cpuFallback: {}, descriptorKinds: {},
     }])),
   };
 }
@@ -54,10 +54,11 @@ export function evaluateGate(report, thresholds, expectedModels) {
     const rule = thresholds[name];
     stats.coveragePercent = stats.seen ? 100 * stats.accepted / stats.seen : null;
     stats.equivalencePercent = stats.accepted ? 100 * stats.passed / stats.accepted : null;
-    const adequateCoverage = stats.accepted >= (rule?.minAccepted ?? 1)
-      && (stats.coveragePercent ?? 0) >= (rule?.minCoveragePercent ?? 0);
+    if (!rule) continue;
+    const adequateCoverage = stats.accepted >= rule.minAccepted
+      && (stats.coveragePercent ?? 0) >= rule.minCoveragePercent;
     stats.rolloutEligible = adequateCoverage && stats.accepted === stats.passed;
-    if (rule && !stats.rolloutEligible) {
+    if (!stats.rolloutEligible) {
       failures.push(`${name}: ${stats.passed}/${stats.accepted} equivalent, ${stats.accepted}/${stats.seen} accepted`);
     }
   }

@@ -20,19 +20,20 @@ function append(map, key, item) {
 
 async function dispatch(tessellator, limits, buckets, visit, rejected) {
   for (const bucket of buckets) {
-    const { handles, fallbackEntityIds } = dispatchColorBucket(bucket, renderer, tessellator, limits);
+    const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, renderer, tessellator, limits);
     for (const id of fallbackEntityIds) rejected.set(id, 'renderer-pack-or-dispatch');
     try {
-      for (const handle of handles) {
+      for (const [handleIndex, handle] of handles.entries()) {
         const error = await handle.ready;
-        if (error) throw new Error(`WebGPU dispatch: ${error.message}`);
+        if (error) {
+          for (const id of handleEntityIds[handleIndex]) rejected.set(id, 'renderer-webgpu-error');
+          continue;
+        }
         const rb = await tessellator.readback(handle.result, handle.fallbackBuffer);
         const vertices = new Float32Array(rb.vertexBytes);
         const lanes = new Uint32Array(rb.vertexBytes);
         for (const [i, span] of handle.result.spans.entries()) {
-          const flag = rb.fallbackFlags[i];
-          if (flag) rejected.set(span.entityId, `shader-flag-${flag}`);
-          visit(span.entityId, { ...span, vertices, lanes, indices: rb.indices });
+          visit(span.entityId, { ...span, vertices, lanes, indices: rb.indices, shaderFlag: rb.fallbackFlags[i] });
         }
       }
     } finally {
@@ -59,9 +60,10 @@ async function measurePairs(model, jobs, ids, runGpu, timing) {
       const start = performance.now();
       const { buckets, products } = decodeBatch(renderer, model.batch(selected, true, readCpuMesh));
       const rejected = new Map();
-      await runGpu(buckets, () => {}, rejected);
+      let flagged = false;
+      await runGpu(buckets, (_id, span) => { flagged ||= Boolean(span.shaderFlag); }, rejected);
       const elapsed = performance.now() - start;
-      if (rejected.size || products.size !== members.length || members.some(id => !products.has(id))) {
+      if (flagged || rejected.size || products.size !== members.length || members.some(id => !products.has(id))) {
         throw new Error(`GPU route changed during measurement of ${name}`);
       }
       return elapsed;
@@ -85,6 +87,7 @@ async function examineModel(model, runGpu, measure) {
   const appendBounds = mesh => growBounds(bounds, mesh.positions, mesh.origin);
   const products = new Map();
   const timing = {};
+  const measuredJobs = [];
   for (let offset = 0; offset < model.jobs.length; offset += JOBS_PER_BATCH * 3) {
     const jobs = model.jobs.subarray(offset, offset + JOBS_PER_BATCH * 3);
     const cpuIds = new Set();
@@ -106,12 +109,9 @@ async function examineModel(model, runGpu, measure) {
       });
     }
 
-    const accepted = new Map();
     for (const [id, kinds] of emitted) {
       if (cpuIds.has(id)) throw new Error(`Product #${id} emitted both CPU and GPU geometry`);
-      const classification = model.candidates.get(id) ?? new Set();
-      for (const kind of kinds) classification.add(classByKind[kind]);
-      model.candidates.set(id, classification);
+      model.candidates.set(id, new Set(kinds.map(kind => classByKind[kind])));
       const fallback = rejected.get(id);
       if (fallback) {
         products.set(id, { kinds, fallback: cpuMeshes.has(id) ? fallback : `${fallback}-no-cpu-mesh` });
@@ -123,7 +123,6 @@ async function examineModel(model, runGpu, measure) {
       }
       products.set(id, { kinds, gpu: measureGpu(renderer, got),
         cpu: cpuMeshes.has(id) ? measureCpu(renderer, cpuMeshes.get(id)) : null });
-      accepted.set(id, kinds);
     }
     for (let i = 0; i < jobs.length; i += 3) {
       const id = jobs[i];
@@ -131,24 +130,30 @@ async function examineModel(model, runGpu, measure) {
         products.set(id, { fallback: cpuIds.has(id) ? 'wasm-no-descriptor' : 'wasm-no-descriptor-no-cpu-mesh' });
       }
     }
-    if (measure) await measurePairs(model, jobs, accepted, runGpu, timing);
+    if (measure && emitted.size) measuredJobs.push({ jobs, ids: emitted });
   }
 
   const modelSize = Math.hypot(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
   const rows = [];
-  for (const [id, row] of products) {
-    const classes = row.kinds && !row.fallback
-      ? [...new Set(row.kinds.map(kind => classByKind[kind]))] : [...model.candidates.get(id)];
+  const equivalent = new Set();
+  for (const [id, classes] of model.candidates) {
+    const row = products.get(id) ?? { fallback: 'wasm-no-job' };
     if (row.gpu && (!Number.isFinite(modelSize) || !(modelSize > 0))) {
       throw new Error(`Cannot derive CPU model bounds for product #${id}`);
     }
-    for (const className of model.candidates.get(id)) {
+    const failures = row.gpu ? compare(renderer, row.gpu, row.cpu, modelSize) : [];
+    if (row.gpu && !failures.length) equivalent.add(id);
+    for (const className of classes) {
       rows.push({
         expressId: id, className, descriptorKinds: row.kinds,
-        fallback: row.fallback ?? (classes.includes(className) ? null : 'wasm-no-class-descriptor'),
-        failures: row.gpu && classes.includes(className) ? compare(renderer, row.gpu, row.cpu, modelSize) : [],
+        fallback: row.fallback ?? null,
+        failures,
       });
     }
+  }
+  for (const { jobs, ids } of measuredJobs) {
+    const eligible = new Map([...ids].filter(([id]) => equivalent.has(id)));
+    await measurePairs(model, jobs, eligible, runGpu, timing);
   }
   return { rows, timing, jobs: model.jobs.length / 3 };
 }

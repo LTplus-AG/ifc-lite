@@ -13,12 +13,12 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    fixtures: { type: 'boolean' }, software: { type: 'boolean' }, measure: { type: 'boolean' },
+    fixtures: { type: 'boolean' }, corpus: { type: 'boolean' }, software: { type: 'boolean' }, measure: { type: 'boolean' },
     gate: { type: 'string' }, json: { type: 'string' }, 'expect-models': { type: 'string' },
   },
 });
-if ((values.fixtures && positionals.length) || (!values.fixtures && !positionals.length)) {
-  throw new Error('Usage: node tests/benchmark/gpu-tessellation/run.mjs (--fixtures | path [path ...]) [--gate thresholds.json] [--json report.json]');
+if ([values.fixtures, values.corpus, positionals.length > 0].filter(Boolean).length !== 1) {
+  throw new Error('Usage: node tests/benchmark/gpu-tessellation/run.mjs (--fixtures | --corpus | path [path ...]) [--gate thresholds.json] [--json report.json]');
 }
 if (values.software && values.measure) throw new Error('Timing requires a hardware adapter');
 const expectedModels = values['expect-models'] === undefined ? undefined : Number(values['expect-models']);
@@ -27,6 +27,7 @@ if (expectedModels !== undefined && (!Number.isSafeInteger(expectedModels) || ex
 }
 
 const fixtures = ['tests/fixtures/synthetic-retained/f-c-extrusion.ifc'];
+const corpus = new URL('./corpus-models.txt', import.meta.url);
 const gateFile = values.gate ?? (values.fixtures ? new URL('./fixture-thresholds.json', import.meta.url) : null);
 const thresholds = gateFile ? validateThresholds(JSON.parse(await readFile(gateFile, 'utf8'))) : {};
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 5413);
@@ -50,7 +51,10 @@ async function discover(path) {
 }
 
 const files = new Set();
-for (const path of values.fixtures ? fixtures.map(path => resolve(root, path)) : positionals) {
+const inputs = values.corpus
+  ? (await readFile(corpus, 'utf8')).trim().split(/\r?\n/).map(path => resolve(root, 'tests/models', path))
+  : values.fixtures ? fixtures.map(path => resolve(root, path)) : positionals;
+for (const path of inputs) {
   for (const f of await discover(resolve(path))) files.add(f);
 }
 if (!files.size) throw new Error('No IFC fixtures found. Populate tests/models with pnpm fixtures or select an IFC file.');
@@ -124,13 +128,14 @@ try {
     await context.close();
   }
 
-  report.gateFailures = evaluateGate(report, thresholds, expectedModels ?? files.size);
+  report.gateFailures = evaluateGate(report, thresholds, expectedModels ?? (values.corpus ? inputs.length : files.size));
   const percent = n => n === null ? '—' : `${n.toFixed(2)}%`;
   console.error('\n| IFC class | Seen | GPU accepted | Coverage | Equivalent | CPU fallback by route | Eligible |');
   console.error('| --- | ---: | ---: | ---: | ---: | --- | --- |');
   for (const [name, s] of Object.entries(report.classes)) {
     const reasons = Object.entries(s.cpuFallback).map(([reason, count]) => `${reason} ${count}`).join(', ');
-    console.error(`| ${name} | ${s.seen} | ${s.accepted} | ${percent(s.coveragePercent)} | ${s.passed}/${s.accepted} (${percent(s.equivalencePercent)}) | ${reasons || '—'} | ${s.rolloutEligible ? 'yes' : 'no'} |`);
+    const eligible = s.rolloutEligible === null ? '—' : s.rolloutEligible ? 'yes' : 'no';
+    console.error(`| ${name} | ${s.seen} | ${s.accepted} | ${percent(s.coveragePercent)} | ${s.passed}/${s.accepted} (${percent(s.equivalencePercent)}) | ${reasons || '—'} | ${eligible} |`);
   }
   if (values.measure) {
     const median = samples => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)];

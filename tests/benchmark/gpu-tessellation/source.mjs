@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { getAttributeNamesAcrossSchemas } from '../../../packages/parser/dist/ifc-schema.js';
+
 export const classes = [
   'IfcExtrudedAreaSolid',
   'IfcSweptDiskSolid',
@@ -34,16 +36,19 @@ const representationSlots = new Map([
   ['IFCBOOLEANCLIPPINGRESULT', [1, 2]],
 ]);
 
-function inventory(api, bytes, jobs, EntityExtractor) {
+function inventory(api, bytes, EntityExtractor) {
   const { ids, starts, lengths, typeIndices, typeStrings } =
     api.scanEntityIndexShard(bytes, 0, bytes.length, true);
   if (!typeIndices || !typeStrings) throw new Error('WASM entity scan omitted STEP types');
-  const jobIds = new Set();
-  for (let i = 0; i < jobs.length; i += 3) jobIds.add(jobs[i]);
+  const types = typeStrings.map(type => type.toUpperCase());
+  const productTypes = types.map(type => getAttributeNamesAcrossSchemas(type)[6] === 'Representation');
+  const products = [];
   const records = new Map();
   for (let i = 0; i < ids.length; i++) {
-    const type = typeStrings[typeIndices[i]].toUpperCase();
-    if (jobIds.has(ids[i]) || classByType.has(type) || representationSlots.has(type)) {
+    const typeIndex = typeIndices[i];
+    const type = types[typeIndex];
+    if (productTypes[typeIndex]) products.push(ids[i]);
+    if (productTypes[typeIndex] || classByType.has(type) || representationSlots.has(type)) {
       records.set(ids[i], {
         expressId: ids[i], type, byteOffset: starts[i], byteLength: lengths[i], lineNumber: 0,
       });
@@ -52,9 +57,8 @@ function inventory(api, bytes, jobs, EntityExtractor) {
   const extractor = new EntityExtractor(bytes);
   const children = new Map();
   const candidates = new Map();
-  for (const id of jobIds) {
+  for (const id of products) {
     const root = records.get(id);
-    if (!root) throw new Error(`No STEP record for geometry job #${id}`);
     // IFC product Representation. The root must refer to a product shape, so
     // a type product or another non-product job cannot enter this inventory.
     const shape = extractor.extractAttribute(root, 6);
@@ -82,7 +86,19 @@ function inventory(api, bytes, jobs, EntityExtractor) {
             if (typeof ref === 'number' && records.has(ref)) refs.push(ref);
           }
         }
-        children.set(next, refs);
+        // A declared Body can supersede a duplicate fallback shape. Use
+        // the emitted classes for GPU products, whose selected tier is known.
+        if (record.type === 'IFCPRODUCTDEFINITIONSHAPE' || record.type === 'IFCPRODUCTREPRESENTATION') {
+          const role = ref => {
+            const child = records.get(ref);
+            return child.type === 'IFCSHAPEREPRESENTATION'
+              ? String(extractor.extractAttribute(child, 1) ?? '').trim().toLowerCase() : '';
+          };
+          const hasBody = refs.some(ref => role(ref) === 'body');
+          children.set(next, refs.filter(ref => !hasBody || role(ref) !== 'body-fallback'));
+        } else {
+          children.set(next, refs);
+        }
       }
       for (const child of children.get(next)) pending.push(child);
     }
@@ -101,7 +117,8 @@ export function openModel(IfcAPI, bytes, EntityExtractor) {
     api.setSourceBytes(bytes);
     const pre = api.buildPrePassOnce(bytes);
     if (pre.unitRefused) throw new Error('WASM prepass refused the model units');
-    const candidates = inventory(api, bytes, pre.jobs, EntityExtractor);
+    if (pre.styleFinishes?.length) api.setStyleFinishes(pre.styleIds, pre.styleFinishes);
+    const candidates = inventory(api, bytes, EntityExtractor);
     const args = [
       pre.unitScale, ...pre.rtcOffset, pre.needsShift,
       pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,

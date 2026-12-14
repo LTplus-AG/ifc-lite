@@ -49,7 +49,26 @@ export function measureGpu(renderer, spans) {
   let vertex = 0;
   let index = 0;
   let invalidEntityLanes = 0;
-  for (const span of spans) {
+  const spanFailures = [];
+  for (const [ordinal, span] of spans.entries()) {
+    const metrics = renderer.measurePackedGpuMesh(span.vertices, span.indices, span.indexOffset, span.indexCount,
+      { offset: span.vertexOffset, count: span.vertexCount });
+    if (span.shaderFlag) {
+      spanFailures.push({ criterion: 'shader-flag', magnitude: { span: ordinal, flag: span.shaderFlag } });
+    }
+    if (!metrics.nonDegenerateTris || metrics.invalidIndices || metrics.invalidVertices) {
+      spanFailures.push({ criterion: 'span-geometry', magnitude: { span: ordinal, triangles: metrics.nonDegenerateTris,
+        invalidIndices: metrics.invalidIndices, invalidVertices: metrics.invalidVertices } });
+    } else {
+      if (metrics.openEdges || metrics.nonManifoldEdges) {
+        spanFailures.push({ criterion: 'span-watertightness', magnitude: { span: ordinal,
+          openEdges: metrics.openEdges, nonManifoldEdges: metrics.nonManifoldEdges } });
+      }
+      if (!(metrics.signedVolume > 0) || metrics.outwardNormalRatio < 0.99) {
+        spanFailures.push({ criterion: 'span-outward-normals', magnitude: { span: ordinal,
+          signedVolume: metrics.signedVolume, aligned: metrics.outwardNormalRatio } });
+      }
+    }
     vertices.set(span.vertices.subarray(span.vertexOffset * words, (span.vertexOffset + span.vertexCount) * words), vertex * words);
     for (let i = span.indexOffset; i < span.indexOffset + span.indexCount; i++) {
       const local = span.indices[i] - span.vertexOffset;
@@ -59,11 +78,11 @@ export function measureGpu(renderer, spans) {
     }
     vertex += span.vertexCount;
   }
-  return { ...renderer.measurePackedGpuMesh(vertices, indices, 0, indices.length), invalidEntityLanes };
+  return { ...renderer.measurePackedGpuMesh(vertices, indices, 0, indices.length), invalidEntityLanes, spanFailures };
 }
 
 export function compare(renderer, gpu, cpu, modelSize) {
-  const failures = [];
+  const failures = [...(gpu.spanFailures ?? [])];
   if (!cpu || cpu.nonDegenerateTris === 0 || cpu.invalidIndices || cpu.invalidVertices) {
     failures.push({ criterion: 'cpu-reference', magnitude: cpu ?? 'missing CPU mesh' });
   }

@@ -12,6 +12,7 @@ export async function scratch<T>(run: (directory: string) => Promise<T>): Promis
   try { return await run(directory); }
   finally { await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
+const artifactLimitError = () => new ServiceError(413, 'artifact-limit', 'The converted model exceeds the configured import limit.');
 interface NativeProcessOptions {
   /** A converter-specific exit code that means its output byte budget was exhausted. */
   readonly artifactLimitExitCode?: number;
@@ -46,7 +47,7 @@ export function runNative(command: string, args: readonly string[], cwd: string,
     child.on('close', (code) => {
       signal.removeEventListener('abort', abort);
       if (signal.aborted) reject(signal.reason);
-      else if (!killed && code === options.artifactLimitExitCode) reject(new ServiceError(413, 'artifact-limit', 'The converted model exceeds the configured import limit.'));
+      else if (!killed && code === options.artifactLimitExitCode) reject(artifactLimitError());
       else if (code !== 0 || killed) reject(new ServiceError(502, 'conversion-failed', 'Autodesk could not export this model. Retry the current version or download IFC from the source application.'));
       else resolve(output);
     });
@@ -60,6 +61,6 @@ export async function readArtifact(directory: string, path: string, maxBytes: nu
     throw new ServiceError(502, 'invalid-artifact', 'The native importer returned an invalid artifact.');
   }
   const size = (await stat(path)).size;
-  if (!size || size > maxBytes) throw new ServiceError(413, 'artifact-limit', 'The converted model exceeds the configured import limit.');
+  if (!size || size > maxBytes) throw artifactLimitError();
   return readFile(path);
 }

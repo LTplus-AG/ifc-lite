@@ -65,9 +65,9 @@ fn reserve_output(reserved: &mut u64, source_bytes: u64, path: &str, limit: u64)
 /// Source payloads are budgeted before queueing, and IFCX records stream to `writer`.
 pub fn write<W: Write>(snapshot: &Snapshot, blobs: &BTreeMap<String, Vec<u8>>, writer: W, max_output_bytes: u64) -> Result<()> {
     let source_bytes: BTreeMap<_, _> = snapshot.elements.iter()
-        .map(|(urn, element)| output::element_output_floor(element).map(|bytes| (urn.clone(), bytes)))
+        .map(|(urn, element)| output::element_output_floor(element).map(|bytes| (urn.as_str(), bytes)))
         .collect::<Result<_>>()?;
-    let root_bytes = (*source_bytes.get(&snapshot.revision_id).ok_or("Missing referenced Forma element")?)
+    let root_bytes = (*source_bytes.get(snapshot.revision_id.as_str()).ok_or("Missing referenced Forma element")?)
         .checked_add(output::value_output_floor(&snapshot.site)?).ok_or(OUTPUT_LIMIT_ERROR)?;
     let mut reserved = 0;
     reserve_output(&mut reserved, root_bytes, "forma", max_output_bytes)?;
@@ -109,7 +109,7 @@ pub fn write<W: Write>(snapshot: &Snapshot, blobs: &BTreeMap<String, Vec<u8>>, w
             let key = format!("key-{key}");
             let child_path = format!("{path}/{key}");
             children.insert(key, child_path.clone());
-            let child_bytes = *source_bytes.get(&child.urn).ok_or("Missing referenced Forma element")?;
+            let child_bytes = *source_bytes.get(child.urn.as_str()).ok_or("Missing referenced Forma element")?;
             reserve_output(&mut reserved, child_bytes, &child_path, max_output_bytes)?;
             stack.push(Task::Enter { urn: child.urn.clone(), path: child_path, transform: transform * matrix(child.transform)? });
             queued_occurrences += 1;
@@ -138,7 +138,7 @@ pub fn write<W: Write>(snapshot: &Snapshot, blobs: &BTreeMap<String, Vec<u8>>, w
             if emitted == 0 { return Err("Forma mesh selection produced no geometry".into()); }
         }
         if record_count >= MAX_OCCURRENCES { return Err("Forma hierarchy exceeds the occurrence limit".into()); }
-        output.write_node(&path, &urn, element, &children, path == "forma", &snapshot.site)?;
+        output.write_node(&path, &urn, element, &children, (path == "forma").then_some(&snapshot.site))?;
         record_count += 1;
     }
     if mesh_count == 0 { return Err("Proposal contains no supported volume meshes".into()); }

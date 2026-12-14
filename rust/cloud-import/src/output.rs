@@ -51,33 +51,18 @@ impl<W: Write> Write for CountingWriter<W> {
     fn flush(&mut self) -> io::Result<()> { self.inner.flush() }
 }
 
-#[derive(Default)]
-struct ByteCounter(u64);
-
-impl Write for ByteCounter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.checked_add(bytes.len() as u64)
-            .ok_or_else(|| io::Error::other(OUTPUT_LIMIT_ERROR))?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+fn json_len<T: ?Sized + Serialize>(value: &T, error: &'static str) -> Result<u64> {
+    let mut counter = CountingWriter::new(io::sink(), u64::MAX);
+    serde_json::to_writer(&mut counter, value).map_err(|_| error)?;
+    Ok(counter.written)
 }
 
 pub fn element_output_floor(element: &Element) -> Result<u64> {
-    let mut counter = ByteCounter::default();
-    for value in [&element.properties, &element.metadata] {
-        serde_json::to_writer(&mut counter, value).map_err(|_| "Invalid Forma element metadata")?;
-    }
-    serde_json::to_writer(&mut counter, &element.representations).map_err(|_| "Invalid Forma element metadata")?;
-    Ok(counter.0)
+    const ERROR: &str = "Invalid Forma element metadata";
+    Ok(json_len(&element.properties, ERROR)? + json_len(&element.metadata, ERROR)? + json_len(&element.representations, ERROR)?)
 }
 
-pub fn value_output_floor(value: &Value) -> Result<u64> {
-    let mut counter = ByteCounter::default();
-    serde_json::to_writer(&mut counter, value).map_err(|_| "Invalid Forma metadata")?;
-    Ok(counter.0)
-}
+pub fn value_output_floor(value: &Value) -> Result<u64> { json_len(value, "Invalid Forma metadata") }
 
 pub struct ArtifactWriter<W> {
     output: CountingWriter<W>,
@@ -116,12 +101,12 @@ impl<W: Write> ArtifactWriter<W> {
     }
 
     pub fn write_node(&mut self, path: &str, urn: &str, element: &Element,
-        children: &BTreeMap<String, String>, site_node: bool, site: &Value) -> Result<()> {
+        children: &BTreeMap<String, String>, site: Option<&Value>) -> Result<()> {
         self.separator()?;
         self.output.raw(br#"{"path":"#)?;
         self.output.json(path)?;
         self.output.raw(br#","attributes":{"bsi::ifc::class":"#)?;
-        let class: &[u8] = if site_node {
+        let class: &[u8] = if site.is_some() {
             br#"{"code":"IfcSite","uri":"https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcSite"}"#
         } else {
             br#"{"code":"IfcBuildingElementProxy","uri":"https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcBuildingElementProxy"}"#
@@ -137,7 +122,7 @@ impl<W: Write> ArtifactWriter<W> {
         self.output.json(&element.metadata)?;
         self.output.raw(br#","autodesk::Representations":"#)?;
         self.output.json(&element.representations)?;
-        if site_node {
+        if let Some(site) = site {
             self.output.raw(br#","autodesk::Site":"#)?;
             self.output.json(site)?;
             self.write_georeference(site)?;

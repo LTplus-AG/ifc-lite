@@ -75,6 +75,15 @@ describe('LcaPanel (#13356)', () => {
     await waitFor(() => !useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer removed');
   });
 
+  it('keeps the colours when the panel closes while they are on, as lca.setColours does without it', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
+    click(container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]')!);
+    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    cleanup();
+    assert.ok(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID));
+  });
+
   it('keeps the table through a model edit while the rematch runs (/code-review on #13356)', async () => {
     const container = render(<LcaPanel />);
     await waitFor(() => container.querySelector('tbody') !== null, 'a material row');

@@ -100,7 +100,7 @@ describe('LCA operations (#13356)', () => {
     await assert.rejects(run('lca.history', { action: 'clear' }), /no what-if overrides/);
   });
 
-  it('refuses an unknown KBOB code, an unassessed material and an invalid factor without writing', async () => {
+  it('refuses an unknown KBOB code, an unassessed or blank material and an invalid factor without writing', async () => {
     await assert.rejects(run('lca.setOverride', { materialName: 'Beton', code: '99.999', quantityFactor: 1 }), /No KBOB entry/);
     const { materials } = await run('lca.assess');
     const code = materials[0].code;
@@ -108,6 +108,7 @@ describe('LCA operations (#13356)', () => {
     const entry = analyticsLcaOperations.find((row) => row.id === 'lca.setOverride');
     assert.ok(entry);
     for (const quantityFactor of [-1, 2e6, '2']) assert.throws(() => entry.validate({ materialName: 'Beton', code, quantityFactor }));
+    assert.throws(() => entry.validate({ materialName: '  ', code, quantityFactor: 1 }));
     assert.equal(useViewerStore.getState().lcaOverrides, EMPTY_HISTORY);
   });
 

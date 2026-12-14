@@ -20,13 +20,13 @@ import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { CREDIT_COLOUR, IMPACT_RAMP, UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
+import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
 import type { RGBA } from '@/store/slices/overlaySlice';
 import { LcaMaterialTable } from './LcaMaterialTable';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
 import { useLcaAssessment } from './useLcaAssessment';
 import { useLcaImpactColours } from './useLcaImpactColours';
 
-const INDICATORS = ['gwp', 'ubp21', 'pe'] as const satisfies readonly IndicatorKey[];
 const UNITS: Record<IndicatorKey, string> = { gwp: 'kg CO2-eq', ubp21: 'UBP', pe: 'kWh oil-eq', peRenewable: 'kWh oil-eq', peNonRenewable: 'kWh oil-eq' };
 const GAP_KEYS: Record<RowIssue, TranslationKey> = {
   unresolved: 'lcaPanel.gap.unresolved', incomplete: 'lcaPanel.gap.incomplete', 'no-quantity': 'lcaPanel.gap.noQuantity',
@@ -35,12 +35,6 @@ const GAP_KEYS: Record<RowIssue, TranslationKey> = {
 };
 
 const css = ([r, g, b]: RGBA) => `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)})`;
-
-function gapCounts(result: LcaResult): [RowIssue, number][] {
-  const counts = new Map<RowIssue, number>();
-  for (const row of result.rows) if (row.issue) counts.set(row.issue, (counts.get(row.issue) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1]);
-}
 
 function Swatch({ colour }: { colour: RGBA }) {
   return <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm border border-border" style={{ background: css(colour) }} />;
@@ -61,7 +55,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
   const result = assessment.status === 'ready' ? assessment.result : null;
   const thresholds = useLcaImpactColours(result, indicator, shown);
   const format = (value: number) => formatLocaleNumber(locale, value, { maximumSignificantDigits: 3 });
-  const gaps = useMemo(() => (result ? gapCounts(result) : []), [result]);
+  const gaps = useMemo(() => (result ? issueCounts(result) : []), [result]);
 
   return (
     <section aria-label={t('lcaPanel.title')} className="flex h-full flex-col text-sm">
@@ -90,7 +84,7 @@ export function LcaPanel({ onClose, readVolumes }: { onClose?: () => void; readV
               {t('lcaPanel.edition', { source: assessment.dataset.source.toUpperCase(), version: assessment.result.datasetVersion })}
             </p>
             <SegmentedControl label={t('lcaPanel.indicator.label')} size="sm" value={indicator} onValueChange={setIndicator}
-              options={INDICATORS.map((key) => ({ value: key, label: t(`lcaPanel.indicator.${key}`) }))} />
+              options={PANEL_INDICATORS.map((key) => ({ value: key, label: t(`lcaPanel.indicator.${key}`) }))} />
             {assessment.result.rows.length === 0 ? <p className="text-muted-foreground">{t('lcaPanel.empty')}</p> : (
               <>
                 <div>

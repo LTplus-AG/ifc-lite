@@ -1256,12 +1256,12 @@ export const operationContracts: readonly OperationContract[] = [
     ["lca.assess", "lca", "Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), s108()],
     ["lca.setIndicator", "lca", "Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.", ["configuration"], obj({ indicator: en("gwp", "ubp21", "pe") }), s108()],
     ["lca.setOverride", "lca", "Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step.", ["configuration"], obj({
-      materialName: s41(),
+      materialName: { type: "string", minLength: 1, maxLength: 500, pattern: "\\S" },
       code: { type: "string", minLength: 1, maxLength: 50 },
       quantityFactor: s109()
     }), s108()],
     ["lca.history", "lca", "Undo or redo one what-if step, or clear every override as one undoable step.", ["configuration"], obj({ action: en("undo", "redo", "clear") }), s108()],
-    ["lca.setColours", "lca", "Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed.", ["configuration","view"], obj({ shown: bool() }), s108()],
+    ["lca.setColours", "lca", "Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed: the colours are those of this call's assessment until the next lca write, while the open panel keeps them current.", ["configuration","view"], obj({ shown: bool() }), s108()],
   ]),
   ...group("analytics-measurements", "analyticsMeasurementOperations", [
     ["measurements.radius", "measurements", "Fit a circular edge from 3–1000 renderer Y-up metre picks using native radius fitting and completion. Report geometric refusal instead of a fabricated radius.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 1000 } }), s110()],

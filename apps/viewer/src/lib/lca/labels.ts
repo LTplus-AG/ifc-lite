@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { LcaMaterial } from '@ifc-lite/lca';
+import type { IndicatorKey, LcaMaterial, LcaResult, RowIssue } from '@ifc-lite/lca';
 import { formatLocaleNumber, parseLocaleNumber } from '@/i18n/intlFormat';
 
 /** The factor as the locale writes it, so `parseLocaleNumber` reads it back unchanged. */
@@ -15,4 +15,14 @@ export function factorText(locale: string, factor: number): string {
 /** A material's name in the dataset's French label for French, its German one otherwise. */
 export function entryName(material: LcaMaterial, locale: string): string {
   return locale.toLowerCase().startsWith('fr') ? material.name.fr : material.name.de;
+}
+
+/** The indicators the panel offers: total primary energy stands for its renewable and non-renewable parts. */
+export const PANEL_INDICATORS = ['gwp', 'ubp21', 'pe'] as const satisfies readonly IndicatorKey[];
+
+/** Uncalculated rows per reason, most frequent first. */
+export function issueCounts(result: LcaResult): [RowIssue, number][] {
+  const counts = new Map<RowIssue, number>();
+  for (const row of result.rows) if (row.issue) counts.set(row.issue, (counts.get(row.issue) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1]);
 }

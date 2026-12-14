@@ -8,16 +8,17 @@ import { useViewerStore } from '@/store';
 import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
 
 /**
- * Colours elements by impact while the panel shows them, and removes the
- * layer otherwise and on unmount. Returns the ramp's bin thresholds.
+ * Colours elements by impact while colours are on. Closing the panel keeps
+ * the last colours, as `lca.setColours` does without it; turning colours
+ * off removes them. Returns the ramp's bin thresholds.
  */
 export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey, shown: boolean): number[] {
   const coloured = useMemo(() => (result && shown ? impactColours(result, indicator) : null), [result, indicator, shown]);
   useEffect(() => {
-    // Turning colours off runs the previous cleanup, which removes the layer.
     if (!coloured) return;
     useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(coloured.colours));
-    return () => useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
+    // A new result replaces the layer; turning colours off removes it.
+    return () => { if (!useViewerStore.getState().lcaColoursShown) useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID); };
   }, [coloured]);
   return coloured?.thresholds ?? [];
 }

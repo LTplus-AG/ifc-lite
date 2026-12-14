@@ -284,6 +284,8 @@ export interface ViewportHealthSource extends DeviceLossContextSource {
 
 /**
  * Always send the base report even if a future context builder throws (#2229).
+ * Logged, never silent: a builder that throws is a defect and must leave a
+ * breadcrumb.
  */
 function buildContextSafely(
   build: (source: DeviceLossContextSource) => DeviceLossContext,
@@ -325,16 +327,16 @@ export function subscribeViewportHealth(
     // time: `ms_since_last_frame`, `gpu_resident_mb` and the last-load fields
     // must describe the moment the device died, not the Viewport mount.
     renderer.onDeviceLost((info) => {
+      if (retired) return;
       // A failed recovery reports the GPU that was lost, not whatever the
       // replacement attempt left behind (often no adapter at all).
-      if (retired) return;
       const lossContext = buildContextSafely(buildContext, renderer);
       const store = useViewerStore.getState();
       const cancelStream = store.activeStreamCanceller;
       // A destroyed speculative device can fail again immediately. Keep the
       // original report and save every recovery attempt for a real model.
-      if (info.reason === 'destroyed' && !recovery && !store.loading && !cancelStream
-        && !store.activeLoadCanceller && retirePrewarm?.()) {
+      const idle = !recovery && !store.loading && !cancelStream && !store.activeLoadCanceller;
+      if (info.reason === 'destroyed' && idle && retirePrewarm?.()) {
         retired = true;
         captureDeviceLoss(info, lossContext);
         return;

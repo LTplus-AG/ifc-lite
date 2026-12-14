@@ -1086,6 +1086,8 @@ export function Viewport({
         applyViewpoint,
       });
 
+      // Without this subscriber, device loss (#2229) and render degradation
+      // (#2417) leave a viewer that silently stopped drawing.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (aborted) return;
         reportRendererReady();

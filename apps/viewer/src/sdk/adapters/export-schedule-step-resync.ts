@@ -138,14 +138,14 @@ export interface ResyncHeadCache {
   /** `=` offsets already known not to lead into `(` or `<record-head-token> (`. */
   failedEq: Set<number>;
   /** Post-`=` non-trivia offsets already known not to start `<record-head-token> (`; separate from `failedHeads` so `ENDSEC;` remains matchable. */
-  failedHead: Set<number>;
+  failedAfterEq: Set<number>;
 }
 
 export function createResyncHeadCache(): ResyncHeadCache {
   return {
     failedHeads: new Set<number>(),
     failedEq: new Set<number>(),
-    failedHead: new Set<number>(),
+    failedAfterEq: new Set<number>(),
   };
 }
 
@@ -154,7 +154,7 @@ function resyncRecordHeadIdWith(
   text: string,
   q: number,
   trivia: TriviaSkipper,
-  cache: Pick<ResyncHeadCache, 'failedEq' | 'failedHead'>,
+  cache: Pick<ResyncHeadCache, 'failedEq' | 'failedAfterEq'>,
 ): number | undefined {
   if (text.charCodeAt(q) !== 0x23 /* # */) return undefined;
   let d = q + 1;
@@ -166,11 +166,11 @@ function resyncRecordHeadIdWith(
   const id = Number(text.slice(q + 1, d));
   if (afterEq >= 0) {
     if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
-    if (!cache.failedHead.has(afterEq)) {
+    if (!cache.failedAfterEq.has(afterEq)) {
       const headEnd = scanRecordHeadEnd(text, afterEq);
       const open = headEnd >= 0 ? trivia.skip(headEnd) : -1;
       if (open >= 0 && text.charCodeAt(open) === 0x28 /* ( */) return id;
-      cache.failedHead.add(afterEq);
+      cache.failedAfterEq.add(afterEq);
     }
   }
   cache.failedEq.add(eq);
@@ -180,7 +180,7 @@ function resyncRecordHeadIdWith(
 export function maxReservedIdFrom(text: string, from: number, trivia: TriviaSkipper): number {
   let maxId = 0;
   const checkedHeads = new Set<number>();
-  const headCache = createResyncHeadCache();
+  const headCache = { failedEq: new Set<number>(), failedAfterEq: new Set<number>() };
   const reserveAfterTrivia = (offset: number): void => {
     const q = trivia.skip(offset, true);
     if (q < 0 || checkedHeads.has(q)) return;

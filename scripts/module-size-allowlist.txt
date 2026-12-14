@@ -83,7 +83,6 @@
    638 apps/viewer/src/services/extensions/host.ts
    992 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
-   877 apps/viewer/src/store/slices/drawing2DSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
    422 apps/viewer/src/utils/spatialHierarchy.ts

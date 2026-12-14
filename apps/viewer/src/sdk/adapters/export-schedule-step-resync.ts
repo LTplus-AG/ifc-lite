@@ -269,8 +269,42 @@ function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): 
   return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
 }
 
+function matchesResyncHeadWith(
+  text: string,
+  q: number,
+  trivia: TriviaSkipper,
+  failedHeads: Set<number>,
+): boolean {
+  if (failedHeads.has(q)) return false;
+  const c = text.charCodeAt(q);
+  if (c === 0x23 /* # */) {
+    if (resyncRecordHeadIdWith(text, q, trivia) !== undefined) return true;
+    failedHeads.add(q);
+    return false;
+  }
+  if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
+    const semi = trivia.skip(q + 6);
+    if (semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */) return true;
+  }
+  failedHeads.add(q);
+  return false;
+}
+
+function resyncHeadAfterTriviaWith(
+  text: string,
+  from: number,
+  trivia: TriviaSkipper,
+  failedHeads: Set<number>,
+  monotonic = false,
+): number {
+  const q = trivia.skip(from, monotonic);
+  return q >= 0 && matchesResyncHeadWith(text, q, trivia, failedHeads) ? q : -1;
+}
+
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
 export function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
+  const trivia = createTriviaSkipper(text, from, text.length, lastCloser);
+  const failedHeads = new Set<number>();
   let p = from;
   let windowStart = from;
   while (p < text.length) {
@@ -286,7 +320,7 @@ export function resyncStatement(text: string, from: number, lastCloser: number):
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
       while (p < text.length && isStepSpaceCode(text.charCodeAt(p))) p++;
-      const head = resyncHeadAfterTrivia(text, p, lastCloser);
+      const head = resyncHeadAfterTriviaWith(text, p, trivia, failedHeads, true);
       if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {
       const afterSemi = p + 1;

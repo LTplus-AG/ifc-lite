@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop ambiguousStorey in spatial-hierarchy-transport.ts spatialHierarchyToColumns so rehydrated spatial hierarchies lose ambiguousStorey (#4311) and fail data-store-transport.test.ts (#13382).",
+  "key": "packages/parser/src/spatial-hierarchy-transport.ts",
+  "mutation": "tests/evidence/parser-spatial-hierarchy-transport/drop-ambiguous-storey.oracle.patch",
+  "test": "packages/parser/test/data-store-transport.test.ts"
+}

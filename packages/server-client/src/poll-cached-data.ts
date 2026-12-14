@@ -8,7 +8,7 @@ import { requestDeadline } from './request-deadline.js';
  * How long one attempt may wait for the response HEADERS. A server that does
  * not answer within it is retried like any transport failure.
  */
-export const HEADER_TIMEOUT_MS = 30_000;
+const HEADER_TIMEOUT_MS = 30_000;
 
 /**
  * Retry transport failures and pending cache entries; absence is distinct from failure.

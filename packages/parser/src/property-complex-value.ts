@@ -37,7 +37,7 @@ const MAX_COMPLEX_PROPERTY_DEPTH = 8;
 const MAX_COMPLEX_PROPERTY_MEMBERS = 1024;
 
 /** `COMPLEX_PROPERTY_OUTPUT_BYTES`: the floor of a model's output budget. */
-export const COMPLEX_PROPERTY_OUTPUT_BYTES = 1 << 20;
+const COMPLEX_PROPERTY_OUTPUT_BYTES = 1 << 20;
 
 /** `COMPLEX_PROPERTY_BYTES_PER_INPUT_BYTE`: what a model's complex properties
  *  may cost per source byte, above the floor. A first listing costs about

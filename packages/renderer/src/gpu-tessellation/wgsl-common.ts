@@ -4,9 +4,10 @@
 
 /**
  * Shared WGSL math, compensated double-single `Affine3x4`, signed-cofactor normal,
- * 28-byte vertex writer, and streaming O(N) convex + O(N*R) reflex-only 2D ear-clipper.
+ * 28-byte vertex writer, and streaming a convex fan and bounded 2D ear clipping.
  */
 
+import { wgslExtrusionVertices } from './wgsl-extrusion-vertices.js';
 import { GPU_VERTEX_WORDS } from './types.js';
 
 export const wgslCommonPrelude = /* wgsl */ `
@@ -83,14 +84,24 @@ fn pointStrictlyInTri2d(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, 
 /**
  * Streaming ear-clipper for extrusions: emits bottom & top cap triangles directly
  * into `outIndices` with ZERO `capTris` local-memory buffer.
- * Uses an O(N) convex fan fast path, O(N*R) reflex-only ear testing, and optimal
- * quad-diagonal selection at `rem == 4` so 3 collinear vertices never become a
- * zero-area final triangle.
+ * Uses an O(N) convex fan fast path and checks each remaining vertex for
+ * contact with an ear. Selects the quad diagonal with the larger minimum
+ * signed area and refuses caps that collapse after placement.
  */
 export function buildWgslExtrudeCapEarClip(maxPoly: number, storagePts = false): string {
   const ptsParam = storagePts ? `ptBase: u32,` : `pts: ptr<function, array<vec2<f32>, ${maxPoly}>>,`;
   const readPt = (idxExpr: string) => storagePts ? `contourPts[ptBase + ${idxExpr}]` : `(*pts)[${idxExpr}]`;
   return /* wgsl */ `
+${wgslExtrusionVertices}
+
+fn emitCapPair(i: u32, bot: u32, top: u32, a: u32, b: u32, c: u32, flip: bool) -> bool {
+  if (!extrusionTriangleFacesForward(bot + a, bot + c, bot + b, flip)
+      || !extrusionTriangleFacesForward(top + a, top + b, top + c, flip)) { return false; }
+  writeTri(i, bot + a, bot + c, bot + b, flip);
+  writeTri(i + 3u, top + a, top + b, top + c, flip);
+  return true;
+}
+
 fn earClipEmitCaps(
   ${ptsParam}
   ring: ptr<function, array<u32, ${maxPoly}>>,
@@ -111,53 +122,39 @@ fn earClipEmitCaps(
   }
   let span = max(maxP.x - minP.x, maxP.y - minP.y);
   let eps = max(1e-12, span * span * 1e-10);
-  let ptEpsSq = max(1e-12, span * span * 1e-11);
 
-  var reflex: array<u32, ${maxPoly}>;
-  var rCnt: u32 = 0u;
-  var xTurns: u32 = 0u;
-  var yTurns: u32 = 0u;
-  var firstDx: f32 = 0.0;
-  var firstDy: f32 = 0.0;
-  var prevDx: f32 = 0.0;
-  var prevDy: f32 = 0.0;
-  let dEps = max(1e-12, span * 1e-6);
+  var convex = true;
+  var turns = vec2<u32>(0u);
+  var firstDirection = vec2<f32>(0.0);
+  var prevDirection = firstDirection;
   for (var i: u32 = 0u; i < rem; i = i + 1u) {
-    let ip = select(i - 1u, rem - 1u, i == 0u);
-    let inx = select(i + 1u, 0u, i + 1u == rem);
-    let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
-    let pa = ${readPt('va')}; let pb = ${readPt('vb')}; let pc = ${readPt('vc')};
-    if (cross2d(pa, pb, pc) < -eps) {
-      reflex[rCnt] = vb;
-      rCnt = rCnt + 1u;
+    let a = ${readPt('(*ring)[i]')};
+    let b = ${readPt('(*ring)[(i + 1u) % rem]')};
+    let c = ${readPt('(*ring)[(i + 2u) % rem]')};
+    if (cross2d(a, b, c) <= eps) {
+      convex = false;
+      break;
     }
-    let dx = pc.x - pb.x;
-    let dy = pc.y - pb.y;
-    if (abs(dx) > dEps) {
-      if (firstDx == 0.0) { firstDx = dx; }
-      else if ((dx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
-      prevDx = dx;
-    }
-    if (abs(dy) > dEps) {
-      if (firstDy == 0.0) { firstDy = dy; }
-      else if ((dy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
-      prevDy = dy;
-    }
+    let direction = sign(b - a);
+    let hasDirection = direction != vec2<f32>(0.0);
+    firstDirection = select(firstDirection, direction, firstDirection == vec2<f32>(0.0));
+    turns += select(vec2<u32>(0u), vec2<u32>(1u), hasDirection & (prevDirection == -direction));
+    prevDirection = select(prevDirection, direction, hasDirection);
   }
-  if (firstDx != 0.0 && (firstDx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
-  if (firstDy != 0.0 && (firstDy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
-  if (rCnt == 0u) {
-    if (xTurns > 2u || yTurns > 2u) { return 0u; }
-    if (rem != 4u) {
-      let v0 = (*ring)[0u];
-      for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
-        let v1 = (*ring)[i]; let v2 = (*ring)[i + 1u];
-        writeTri(*iCur, vBot + v0, vBot + v2, vBot + v1, flip);
-        writeTri(*iCur + 3u, vTop + v0, vTop + v1, vTop + v2, flip);
-        *iCur = *iCur + 6u;
-      }
-      return rem - 2u;
+  // A star can turn left at every corner. A convex ring can change
+  // direction at most twice around each coordinate axis.
+  turns += select(vec2<u32>(0u), vec2<u32>(1u), firstDirection != prevDirection);
+  if (convex && any(turns > vec2<u32>(2u))) { return 0u; }
+  if (convex && rem != 4u) {
+    let v0 = (*ring)[0u];
+    let p0 = ${readPt('v0')};
+    for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
+      let v1 = (*ring)[i]; let v2 = (*ring)[i + 1u];
+      if (cross2d(p0, ${readPt('v1')}, ${readPt('v2')}) <= eps
+          || !emitCapPair(*iCur, vBot, vTop, v0, v1, v2, flip)) { return 0u; }
+      *iCur = *iCur + 6u;
     }
+    return rem - 2u;
   }
 
   var triOut: u32 = 0u;
@@ -173,47 +170,26 @@ fn earClipEmitCaps(
       let inx = select(i + 1u, 0u, i + 1u == rem);
       let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
       let a = ${readPt('va')}; let b = ${readPt('vb')}; let c = ${readPt('vc')};
-      let maxEdgeSq = max(dot(b - a, b - a), max(dot(c - b, c - b), dot(a - c, a - c)));
-      let minArea = max(eps, maxEdgeSq * 1e-5);
-      if (cross2d(a, b, c) <= minArea) { continue; }
-      let triMin = min(a, min(b, c)) - vec2<f32>(span * 1e-5);
-      let triMax = max(a, max(b, c)) + vec2<f32>(span * 1e-5);
+      if (cross2d(a, b, c) <= eps) { continue; }
+      let triMin = min(a, min(b, c)) - vec2<f32>(span * 1e-6);
+      let triMax = max(a, max(b, c)) + vec2<f32>(span * 1e-6);
       var blocked = false;
-      for (var r: u32 = 0u; r < rCnt; r = r + 1u) {
-        let vk = reflex[r];
+      for (var r: u32 = 0u; r < rem; r = r + 1u) {
+        let vk = (*ring)[r];
+        // The bridge revisits the same endpoint indices. Any other point on
+        // the triangle, including on its diagonal, blocks this ear.
         if (vk == va || vk == vb || vk == vc) { continue; }
         let pk = ${readPt('vk')};
         if (pk.x < triMin.x || pk.x > triMax.x || pk.y < triMin.y || pk.y > triMax.y) { continue; }
-        if (dot(pk - a, pk - a) < ptEpsSq || dot(pk - b, pk - b) < ptEpsSq || dot(pk - c, pk - c) < ptEpsSq) { continue; }
         if (pointInTri2d(pk, a, b, c, eps)) { blocked = true; break; }
       }
       if (!blocked) { found = i; break; }
-    }
-    if (found == 0xffffffffu) {
-      for (var i: u32 = 0u; i < rem; i = i + 1u) {
-        let ip = select(i - 1u, rem - 1u, i == 0u);
-        let inx = select(i + 1u, 0u, i + 1u == rem);
-        let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
-        let a = ${readPt('va')}; let b = ${readPt('vb')}; let c = ${readPt('vc')};
-        if (cross2d(a, b, c) > eps) {
-          var blocked = false;
-          for (var r: u32 = 0u; r < rCnt; r = r + 1u) {
-            let vk = reflex[r];
-            if (vk == va || vk == vb || vk == vc) { continue; }
-            let pk = ${readPt('vk')};
-            if (dot(pk - a, pk - a) < ptEpsSq || dot(pk - b, pk - b) < ptEpsSq || dot(pk - c, pk - c) < ptEpsSq) { continue; }
-            if (pointStrictlyInTri2d(pk, a, b, c, eps)) { blocked = true; break; }
-          }
-          if (!blocked) { found = i; break; }
-        }
-      }
     }
     if (found == 0xffffffffu) { break; }
     let ip = select(found - 1u, rem - 1u, found == 0u);
     let inx = select(found + 1u, 0u, found + 1u == rem);
     let va = (*ring)[ip]; let vb = (*ring)[found]; let vc = (*ring)[inx];
-    writeTri(*iCur, vBot + va, vBot + vc, vBot + vb, flip);
-    writeTri(*iCur + 3u, vTop + va, vTop + vb, vTop + vc, flip);
+    if (!emitCapPair(*iCur, vBot, vTop, va, vb, vc, flip)) { return 0u; }
     *iCur = *iCur + 6u;
     triOut = triOut + 1u;
     for (var j: u32 = found; j + 1u < rem; j = j + 1u) { (*ring)[j] = (*ring)[j + 1u]; }
@@ -225,26 +201,21 @@ fn earClipEmitCaps(
     let p0 = ${readPt('v0')}; let p1 = ${readPt('v1')}; let p2 = ${readPt('v2')}; let p3 = ${readPt('v3')};
     let m02 = min(cross2d(p0, p1, p2), cross2d(p0, p2, p3));
     let m13 = min(cross2d(p1, p2, p3), cross2d(p1, p3, p0));
-    if (max(m02, m13) < -eps) { return 0u; }
+    if (max(m02, m13) <= eps) { return 0u; }
     if (m02 >= m13) {
-      writeTri(*iCur + 0u, vBot + v0, vBot + v2, vBot + v1, flip);
-      writeTri(*iCur + 3u, vTop + v0, vTop + v1, vTop + v2, flip);
-      writeTri(*iCur + 6u, vBot + v0, vBot + v3, vBot + v2, flip);
-      writeTri(*iCur + 9u, vTop + v0, vTop + v2, vTop + v3, flip);
+      if (!emitCapPair(*iCur, vBot, vTop, v0, v1, v2, flip)
+          || !emitCapPair(*iCur + 6u, vBot, vTop, v0, v2, v3, flip)) { return 0u; }
     } else {
-      writeTri(*iCur + 0u, vBot + v1, vBot + v3, vBot + v2, flip);
-      writeTri(*iCur + 3u, vTop + v1, vTop + v2, vTop + v3, flip);
-      writeTri(*iCur + 6u, vBot + v1, vBot + v0, vBot + v3, flip);
-      writeTri(*iCur + 9u, vTop + v1, vTop + v3, vTop + v0, flip);
+      if (!emitCapPair(*iCur, vBot, vTop, v1, v2, v3, flip)
+          || !emitCapPair(*iCur + 6u, vBot, vTop, v1, v3, v0, flip)) { return 0u; }
     }
     *iCur = *iCur + 12u;
     triOut = triOut + 2u;
   } else if (rem == 3u) {
     let va = (*ring)[0u]; let vb = (*ring)[1u]; let vc = (*ring)[2u];
     let pa = ${readPt('va')}; let pb = ${readPt('vb')}; let pc = ${readPt('vc')};
-    if (cross2d(pa, pb, pc) < -eps) { return 0u; }
-    writeTri(*iCur, vBot + va, vBot + vc, vBot + vb, flip);
-    writeTri(*iCur + 3u, vTop + va, vTop + vb, vTop + vc, flip);
+    if (cross2d(pa, pb, pc) <= eps) { return 0u; }
+    if (!emitCapPair(*iCur, vBot, vTop, va, vb, vc, flip)) { return 0u; }
     *iCur = *iCur + 6u;
     triOut = triOut + 1u;
   }

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable /* ... */ comment skipping inside extractRefsFromBytes so step-refs-comment.test.ts fails (#13382).",
+  "key": "packages/export/src/reference-byte-scan.ts",
+  "mutation": "tests/evidence/export-ref-byte-scan/skip-comment-guard.oracle.patch",
+  "test": "packages/export/src/step-refs-comment.test.ts"
+}

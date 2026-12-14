@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skipping activePolyline reprojection in computeReprojectedMeasurementState leaves in-progress polyline vertices stuck at old screen coordinates across a camera orbit, failing measurementSlice.test.ts (#13379).",
+  "key": "apps/viewer/src/store/slices/measurementSlice.reprojection.ts",
+  "mutation": "tests/evidence/viewer-store-measurement-reprojection/skip-active-polyline-reprojection.oracle.patch",
+  "test": "apps/viewer/src/store/slices/measurementSlice.test.ts"
+}

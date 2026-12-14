@@ -13,22 +13,23 @@
 //! that looked for a literal `");"` read those records as no record at all:
 //! every named, positional and retype edit on them was dropped and nothing
 //! counted it, while a sibling reader in the same pass edited the same line
-//! fine. Trivia is read by core's rule ([`skip_step_trivia`],
-//! [`is_step_space`]), the one the scanner that found the record uses.
+//! fine. Trivia is read by core's rule ([`skip_step_trivia`]), the one the scanner that found the record uses.
 //!
 //! The TypeScript twin is `packages/export/src/step-record-frame.ts`; the two
 //! are changed together and pinned by the shared parity vectors in
-//! `tests/fixtures/step_log_parity_vectors.json`.
+//! `tests/fixtures/step_record_frame_vectors.json`.
 //!
-//! The close is found from the END, the way the writers found it before: the
-//! last `)` that only trivia and one `;` follow. A forward scan would have to
-//! trust the record's string literals, and a record with an undoubled
-//! apostrophe would then have no frame at all, where it now has one whose
-//! argument list the slot splitter refuses and the caller reports as
-//! unreadable. The candidate found walking back is then checked forward with
-//! the core rule, so a frame returned is always one the scanner agrees with.
+//! A forward scan finds the frame; a malformed string falls back to a backward
+//! anchor (see [`backward_frame`]).
 
 use ifc_lite_core::parser::{is_step_space, skip_step_trivia};
+use ifc_lite_core::step_encoding::step_string_literal_end;
+
+#[path = "step_record_boundary.rs"]
+mod boundary;
+use boundary::{has_embedded_record_boundary, literal_closed_cleanly};
+#[cfg(test)]
+use boundary::{boundary_steps, reset_boundary_steps};
 
 /// `#id=TYPE(`: everything a record's head says, as byte offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,37 +71,8 @@ impl RecordFrame {
     }
 }
 
-/// `#digits TRIVIA =`: the line declares an entity instance, whatever follows
-/// the `=`. Core's scanner indexes records [`record_head`] does not read (a
-/// complex instance `#N=(IFCA(..)IFCB(..));`, a non-ASCII byte after the `=`
-/// or before the `(`), so a line that opens like this and has no frame is an
-/// UNREADABLE record, never "no record": an edit queued for it is reported,
-/// not passed over (#7682 review). Trivia, comments included, sits before the
-/// `=` exactly as the scanner reads it: `#48/* c */=(IFCA(..)IFCB(..));` is a
-/// record.
-pub(crate) fn opens_record(text: &str) -> bool {
-    let b = text.as_bytes();
-    let Some(mut i) = skip_step_trivia(b, 0) else { return false };
-    if b.get(i) != Some(&b'#') {
-        return false;
-    }
-    i += 1;
-    let digits = i;
-    while b.get(i).is_some_and(u8::is_ascii_digit) {
-        i += 1;
-    }
-    i > digits && skip_step_trivia(b, i).is_some_and(|eq| b.get(eq) == Some(&b'='))
-}
-
-fn is_keyword_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// The record's head, or `None` when `text` does not open as
-/// `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
-pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
-    let b = text.as_bytes();
-    let mut i = skip_step_trivia(b, 0)?;
+fn record_eq_from(b: &[u8], from: usize) -> Option<usize> {
+    let mut i = skip_step_trivia(b, from)?;
     if b.get(i) != Some(&b'#') {
         return None;
     }
@@ -113,9 +85,30 @@ pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
         return None;
     }
     let eq = skip_step_trivia(b, i)?;
-    if b.get(eq) != Some(&b'=') {
-        return None;
-    }
+    (b.get(eq) == Some(&b'=')).then_some(eq)
+}
+
+/// `#digits TRIVIA =`: the line declares an entity instance, whatever follows
+/// the `=`. Core's scanner indexes records [`record_head`] does not read (a
+/// complex instance `#N=(IFCA(..)IFCB(..));`, a non-ASCII byte after the `=`
+/// or before the `(`), so a line that opens like this and has no frame is an
+/// UNREADABLE record, never "no record": an edit queued for it is reported,
+/// not passed over (#7682 review). Trivia, comments included, sits before the
+/// `=` exactly as the scanner reads it: `#48/* c */=(IFCA(..)IFCB(..));` is a
+/// record.
+pub(crate) fn opens_record(text: &str) -> bool {
+    record_eq_from(text.as_bytes(), 0).is_some()
+}
+
+fn is_keyword_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The record's head, or `None` when `text` does not open as
+/// `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
+pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
+    let b = text.as_bytes();
+    let eq = record_eq_from(b, 0)?;
     let type_start = skip_step_trivia(b, eq + 1)?;
     let mut type_end = type_start;
     while b.get(type_end).is_some_and(|&c| is_keyword_byte(c)) {
@@ -128,13 +121,6 @@ pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
     (b.get(open) == Some(&b'(')).then_some(RecordHead { eq, type_start, type_end, open })
 }
 
-/// Where a trailing comment that ends just before `k` (with `*/`) starts. A
-/// comment cannot hold `*/`, so it opens at one of the `/*` after the
-/// previous `*/`: the nearest one ([`Opener::Nearest`]) unless the comment
-/// itself holds a `/*`, else the first one ([`Opener::First`]) unless a
-/// string in the record body holds a `*/` and a `/*`. Neither guess is
-/// trusted: [`record_frame`] tries both and keeps the one the forward check
-/// confirms.
 #[derive(Clone, Copy)]
 enum Opener {
     Nearest,
@@ -177,18 +163,57 @@ fn frame_with(b: &[u8], head: RecordHead, opener: Opener) -> Option<RecordFrame>
     if close <= head.open || b[close] != b')' {
         return None;
     }
-    // The walk back is a guess about where the trailing comments begin; the
-    // core rule, run forward, is what decides it.
     let verified = skip_step_trivia(b, close + 1) == Some(semi) && skip_step_trivia(b, semi + 1) == Some(b.len());
-    verified.then_some(RecordFrame { head, close, semi })
+    if !verified || has_embedded_record_boundary(b, head.open + 1, close) {
+        return None;
+    }
+    Some(RecordFrame { head, close, semi })
 }
 
-/// The record's frame, or `None` when `text` is not one whole record:
-/// [`record_head`], then a `)` that only trivia, one `;` and trivia follow.
+/// The frame anchored from the end of `b`, for a string literal that cannot be
+/// paired cleanly at a parameter boundary (an undoubled apostrophe) and defeats
+/// the forward scan: malformed strings containing `;` keep their frame for
+/// diagnostics (#7682, #13370). Checked against `skip_step_trivia`.
+fn backward_frame(b: &[u8], head: RecordHead) -> Option<RecordFrame> {
+    frame_with(b, head, Opener::Nearest).or_else(|| frame_with(b, head, Opener::First))
+}
+
+/// Find a closing parenthesis followed only by trivia, the terminator and trivia.
 pub(crate) fn record_frame(text: &str) -> Option<RecordFrame> {
     let head = record_head(text)?;
     let b = text.as_bytes();
-    frame_with(b, head, Opener::Nearest).or_else(|| frame_with(b, head, Opener::First))
+    let mut i = head.open + 1;
+    while i < b.len() {
+        match b[i] {
+            // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
+            b'\'' => {
+                let Some(end) = step_string_literal_end(b, i) else {
+                    return backward_frame(b, head);
+                };
+                match literal_closed_cleanly(b, end) {
+                    Some(true) => i = end,
+                    Some(false) => return backward_frame(b, head),
+                    None => return None,
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => match skip_step_trivia(b, i) {
+                Some(next) => i = next,
+                None => return None,
+            },
+            b')' => {
+                let close = i;
+                let semi = skip_step_trivia(b, i + 1)?;
+                if b.get(semi) == Some(&b';') {
+                    return (skip_step_trivia(b, semi + 1) == Some(b.len()))
+                        .then_some(RecordFrame { head, close, semi });
+                }
+                i = semi;
+            }
+            b';' => return None,
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

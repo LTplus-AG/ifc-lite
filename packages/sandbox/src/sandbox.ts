@@ -15,22 +15,18 @@
  * - TypeScript is transpiled to JS before execution (type-stripping)
  */
 
-import {
-  type QuickJSWASMModule,
-  type QuickJSContext,
-  type QuickJSHandle,
-  type QuickJSRuntime,
-} from 'quickjs-emscripten';
+import { type QuickJSWASMModule } from 'quickjs-emscripten';
 import type { BimContext } from '@ifc-lite/sdk';
-import type { SandboxConfig, ScriptResult, LogEntry } from './types.js';
+import type { SandboxConfig, ScriptResult } from './types.js';
 import { DEFAULT_LIMITS, DEFAULT_PERMISSIONS } from './types.js';
-import type { buildBridge } from './bridge.js';
 import {
   acquireQuickJSModule,
   isQuickJSModuleRetired,
   markRuntimeAborted,
   retireQuickJSModule,
 } from './quickjs-module.js';
+import { DISPOSED_MESSAGE, SandboxAbortError, ScriptError } from './sandbox-errors.js';
+import { executeSandboxEval, safeDispose, type SandboxEvalState } from './sandbox-eval.js';
 
 /**
  * Re-exported from its own module so every existing import path keeps working;
@@ -38,36 +34,9 @@ import {
  * "scripting is dead" flag — #1922 recovery replaces the poisoned module).
  */
 export { isSandboxRuntimeAborted } from './quickjs-module.js';
+export { SandboxAbortError, ScriptError };
 
 let nextSandboxSessionId = 1;
-
-/**
- * Reported by every entry point that a disposed sandbox refuses: `init()` and
- * both of `runEval`'s disposal checks. One constant so the three cannot drift
- * apart — callers and tests match on this text.
- */
-const DISPOSED_MESSAGE = 'Sandbox disposed. Create a new sandbox to run more scripts.';
-
-/**
- * Disposing a QuickJS handle must never crash the run. If the realm became
- * invalid mid-eval, `.dispose()` throws "Lifetime not alive" — surface that
- * (house rule: no silent catch) so the real error, or value, still gets
- * through instead of being masked by a teardown failure.
- *
- * An already-dead handle returns early rather than warning: `dispose()` and the
- * `finally` in `runEval` can both reach the same eval-result handle now that a
- * run can be torn down mid-flight, and the second one arriving is the intended
- * outcome, not a fault worth reporting.
- */
-function safeDispose(handle: { dispose(): void; alive?: boolean } | undefined): void {
-  if (!handle) return;
-  if (handle.alive === false) return;
-  try {
-    handle.dispose();
-  } catch (err) {
-    console.warn('[ifc-lite/sandbox] QuickJS handle could not be disposed', err);
-  }
-}
 
 function createSandboxSessionId(): string {
   const sessionId = nextSandboxSessionId;
@@ -86,40 +55,16 @@ export class Sandbox {
    * a retired module's heap for as long as the caller holds the sandbox.
    */
   private module: QuickJSWASMModule | null = null;
-  private runtime: QuickJSRuntime | null = null;
-  private vm: QuickJSContext | null = null;
-  private bridge: ReturnType<typeof buildBridge> | null = null;
-  /**
-   * The eval-result handle of the run currently in flight, if any (#2305).
-   *
-   * Before host promises existed, the only suspension point in `runEval` was
-   * the transpile, which happens *before* `evalCode` — so no run could ever be
-   * torn down while holding a live eval-result handle. Waiting for host work
-   * opens exactly that window, and a `dispose()` landing in it (a React
-   * cleanup, `useSandbox.reset()`, an extension unload — the ordinary ways it
-   * happens) would leave the handle alive. A handle created through the context
-   * is an unmanaged lifetime that `vm.dispose()` does NOT free, so the orphan
-   * keeps a JSObject on the runtime's GC list and `JS_FreeRuntime` then trips
-   * `assert(list_empty(&rt->gc_obj_list))` — the #1922 abort, which costs the
-   * whole WASM module (it is retired and rebuilt, not merely this sandbox).
-   *
-   * `dispose()` frees it before the vm and runtime; `runEval`'s `finally`
-   * clears the field and frees it on the ordinary path. `safeDispose` ignores
-   * an already-dead handle, so whichever arrives second is a no-op. Runs are
-   * serialized through `evalQueue`, so at most one is ever in flight.
-   */
-  private pendingEvalHandle: QuickJSHandle | null = null;
   private config: Required<SandboxConfig>;
-  /** Mutable start time — updated by eval(), read by interrupt handler */
-  private evalStartTime = 0;
-  /**
-   * Set by the interrupt handler when it actually cuts execution short.
-   * Cleared at the start of every eval(). QuickJS reports an interrupted
-   * *main body* as an eval error, but an interrupted *promise job* is
-   * swallowed by executePendingJobs(), so this flag is the only signal that
-   * the drained jobs hit the CPU deadline.
-   */
-  private interrupted = false;
+  private readonly state: SandboxEvalState = {
+    runtime: null,
+    vm: null,
+    bridge: null,
+    pendingEvalHandle: null,
+    evalStartTime: 0,
+    interrupted: false,
+    isDisposed: false,
+  };
   private readonly sessionId = createSandboxSessionId();
   /**
    * Tail of the per-sandbox run queue (#2110).
@@ -143,12 +88,6 @@ export class Sandbox {
    * the promise `eval()` returned to it.
    */
   private evalQueue: Promise<void> = Promise.resolve();
-  /**
-   * Set by dispose(). Distinguishes "never initialized" from "torn down" so a
-   * use-after-dispose reports as such instead of advising `init()`, which
-   * would not help — a disposed sandbox is not reusable.
-   */
-  private isDisposed = false;
 
   /**
    * Whether `dispose()` has run. A disposed sandbox rejects every later
@@ -156,7 +95,7 @@ export class Sandbox {
    * an extension unload) can check this instead of catching.
    */
   get disposed(): boolean {
-    return this.isDisposed;
+    return this.state.isDisposed;
   }
 
   /**
@@ -201,12 +140,12 @@ export class Sandbox {
     // and nulled its fields, so nothing will ever free them and no caller is
     // holding anything that could. Both checks precede every allocation, so
     // the rejection leaves nothing behind.
-    if (this.isDisposed) throw new Error(DISPOSED_MESSAGE);
+    if (this.state.isDisposed) throw new Error(DISPOSED_MESSAGE);
     const [module, { buildBridge }] = await Promise.all([
       acquireQuickJSModule(),
       import('./bridge.js'),
     ]);
-    if (this.isDisposed) throw new Error(DISPOSED_MESSAGE);
+    if (this.state.isDisposed) throw new Error(DISPOSED_MESSAGE);
     // Set this.runtime before the try so dispose() can free it if any
     // subsequent step (newContext / buildBridge) throws — otherwise a failed
     // init() leaks the WASM runtime for the page/process lifetime, since the
@@ -214,28 +153,28 @@ export class Sandbox {
     // Recorded alongside it, and for the same reason: a dispose() that has to
     // retire the module must know which instance this runtime came from.
     this.module = module;
-    this.runtime = module.newRuntime();
+    this.state.runtime = module.newRuntime();
 
     try {
       // Apply resource limits
-      this.runtime.setMemoryLimit(this.config.limits.memoryBytes ?? DEFAULT_LIMITS.memoryBytes);
-      this.runtime.setMaxStackSize(this.config.limits.maxStackBytes ?? DEFAULT_LIMITS.maxStackBytes);
+      this.state.runtime.setMemoryLimit(this.config.limits.memoryBytes ?? DEFAULT_LIMITS.memoryBytes);
+      this.state.runtime.setMaxStackSize(this.config.limits.maxStackBytes ?? DEFAULT_LIMITS.maxStackBytes);
 
       // CPU limit via interrupt handler — reads instance field set by eval()
       const timeoutMs = this.config.limits.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
-      this.runtime.setInterruptHandler(() => {
-        if (this.evalStartTime > 0 && Date.now() - this.evalStartTime > timeoutMs) {
-          this.interrupted = true;
+      this.state.runtime.setInterruptHandler(() => {
+        if (this.state.evalStartTime > 0 && Date.now() - this.state.evalStartTime > timeoutMs) {
+          this.state.interrupted = true;
           return true; // Interrupt execution
         }
         return false;
       });
 
-      this.vm = this.runtime.newContext();
+      this.state.vm = this.state.runtime.newContext();
 
       // Build the bim API inside the sandbox
-      this.bridge = buildBridge(
-        this.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments },
+      this.state.bridge = buildBridge(
+        this.state.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments },
         this.config.network.grants, this.config.network.transport, this.config.limits.maxDumpDepth,
         this.config.semantic.grants, this.config.semantic.runner,
       );
@@ -271,175 +210,12 @@ export class Sandbox {
   }
 
   /** One script execution. Only ever called from the `evalQueue` chain. */
-  private async runEval(
+  private runEval(
     code: string,
     options?: { filename?: string; typescript?: boolean },
   ): Promise<ScriptResult> {
-    if (this.isDisposed) {
-      throw new Error(DISPOSED_MESSAGE);
-    }
-    const bridge = this.bridge;
-    if (!this.vm || !bridge) {
-      throw new Error('Sandbox not initialized. Call init() first.');
-    }
-
-    // Reset the per-run output buffers and their budgets.
-    bridge.resetLogs();
-
-    // Transpile TypeScript — always strip types for safety.
-    // The transpiler is a no-op for plain JavaScript, and the heuristic
-    // looksLikeTypeScript missed patterns like Record<string, number>.
-    let jsCode = code;
-    if (options?.typescript !== false) {
-      const { transpileTypeScript } = await import('./transpile.js');
-      jsCode = await transpileTypeScript(code);
-    }
-
-    // Re-check after the await, not only before it. The transpile is this
-    // method's only suspension point, and a `dispose()` landing there — a
-    // React cleanup firing while a run is in flight is the ordinary way it
-    // happens — nulls `this.vm` before the dereference below, which surfaced
-    // as `TypeError: Cannot read properties of null (reading 'evalCode')`.
-    // Rejecting with the same message as the pre-await guard keeps the
-    // contract the `disposed` getter documents: a disposed sandbox always
-    // says so. Queued runs behind this one hit the pre-await guard and settle
-    // the same way, so nothing is left pending.
-    if (this.isDisposed) {
-      throw new Error(DISPOSED_MESSAGE);
-    }
-    if (!this.vm) {
-      throw new Error('Sandbox not initialized. Call init() first.');
-    }
-
-    this.interrupted = false;
-    this.evalStartTime = Date.now();
-
-    const result = this.vm.evalCode(jsCode, options?.filename ?? 'script.js');
-
-    // The eval-result handle is freed in a `finally` covering every exit —
-    // including an unexpected throw from job draining. A handle created
-    // through the context is an unmanaged lifetime that `vm.dispose()` does
-    // NOT free, so leaking one keeps a JSObject on the runtime's GC list and
-    // makes `runtime.dispose()` abort the whole WASM module (#1905).
-    const resultHandle = result.error ?? result.value;
-    // Published before the first `await` below, so a `dispose()` landing in the
-    // host-work drain can free it (#1922 class — see `pendingEvalHandle`).
-    this.pendingEvalHandle = resultHandle;
-    try {
-      // Drain the QuickJS job queue. Promise callbacks and `async`
-      // function bodies are scheduled as jobs — without this, an entry
-      // wrapped as `async function run()` returns a pending promise and
-      // its body never executes (the tool "succeeds" in 1ms doing
-      // nothing). executePendingJobs runs them to completion.
-      //
-      // Its result is disposable and must be freed on both branches: the
-      // failure branch owns a live error handle. Read it before disposing —
-      // discarding it swallowed whatever stopped the queue. Note this does
-      // NOT cover a throw inside an `async` body or a rejected promise:
-      // QuickJS captures those in the promise, and executePendingJobs()
-      // documents that it does not report them (handled after the interrupt
-      // check below). Draining reports through the result rather than as a
-      // host exception, so it still cannot abort the handling below.
-      // The drain result is disposed but NOT inspected. Its `error` branch was
-      // written and then removed: it is unreachable from script — ~20 constructs
-      // across three attempts failed to produce it — and unpinnable, so it was
-      // dead code asserting a capability the package does not have. Disposal
-      // still matters: a leaked handle keeps a JSObject on the runtime's GC list
-      // and makes runtime.dispose() abort the whole module (#1905).
-      if (this.runtime) {
-        safeDispose(this.runtime.executePendingJobs());
-      }
-
-      // A bridge method that returns a host Promise settles on the *host's*
-      // microtask queue, which QuickJS knows nothing about, so the drain above
-      // cannot advance it. Alternate the two queues until the host has no work
-      // left: without this a script that awaits `bim.clash.run(...)` would read
-      // a still-pending promise, and a host rejection would surface as an
-      // unhandled rejection rather than as a script error (#2305).
-      await this.settleHostWork();
-
-      // Re-checked after the drain for the same reason as after the transpile:
-      // it is a suspension point, and a `dispose()` landing in it nulls
-      // `this.vm` before the dereferences below.
-      if (this.isDisposed || !this.vm) {
-        throw new Error(DISPOSED_MESSAGE);
-      }
-
-      const decoder = bridge.decoder;
-      const describeError = (handle: QuickJSHandle): string => {
-        try {
-          return decoder.describeError(handle);
-        } catch (error) {
-          return error instanceof Error ? error.message : String(error);
-        }
-      };
-
-      const elapsedMs = () => Date.now() - this.evalStartTime;
-      if (this.interrupted) {
-        throw new ScriptError('interrupted', bridge.logs, elapsedMs());
-      }
-      if (result.error) {
-        const message = describeError(result.error);
-        throw new ScriptError(this.interrupted ? 'interrupted' : message, bridge.logs, elapsedMs());
-      }
-
-      // Job draining cannot surface rejections captured in the returned promise.
-      // Keep the execution deadline armed while error messages, getters and
-      // toJSON hooks run in the decoder.
-      let value: unknown;
-      try {
-        value = decoder.decodeResult(result.value);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new ScriptError(this.interrupted ? 'interrupted' : message, bridge.logs, elapsedMs());
-      }
-
-      if (this.interrupted) {
-        throw new ScriptError('interrupted', bridge.logs, elapsedMs());
-      }
-      const surfaces = bridge.takeSurfaces();
-      return { value, logs: [...bridge.logs], durationMs: elapsedMs(), ...(surfaces && { surfaces }) };
-    } finally {
-      // Disarm the deadline before teardown so it cannot affect later runs.
-      this.evalStartTime = 0;
-      bridge.takeSurfaces();
-      // Cleared before the free so a `dispose()` racing this `finally` cannot
-      // reach a handle this run is already releasing.
-      this.pendingEvalHandle = null;
-      safeDispose(resultHandle);
-    }
-  }
-
-  /**
-   * Run the host and guest job queues alternately until the host has nothing
-   * left in flight (#2305).
-   *
-   * Bounded by the same `timeoutMs` the CPU interrupt uses, measured from the
-   * run's start: the interrupt handler only fires while *guest* code executes,
-   * so a host promise that never settles is invisible to it and would hang the
-   * run. A timeout here sets `interrupted`, which the caller already reports as
-   * a timed-out run.
-   *
-   * Each host settle enqueues the script's `.then` callbacks as QuickJS jobs,
-   * and those callbacks may start further host work — hence the loop rather
-   * than a single pass.
-   */
-  private async settleHostWork(): Promise<void> {
-    const hostWork = this.bridge?.hostWork;
-    if (!hostWork) return;
     const timeoutMs = this.config.limits.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
-    while (hostWork.size > 0) {
-      if (this.isDisposed || !this.runtime) return;
-      const remainingMs = timeoutMs - (Date.now() - this.evalStartTime);
-      if (remainingMs <= 0 || !(await hostWork.settle(remainingMs))) {
-        this.interrupted = true;
-        // This run is done waiting; the next one must not inherit the wait.
-        hostWork.abandonInFlight();
-        return;
-      }
-      if (this.isDisposed || !this.runtime) return;
-      safeDispose(this.runtime.executePendingJobs());
-    }
+    return executeSandboxEval(this.state, code, options, timeoutMs);
   }
 
   /**
@@ -471,20 +247,20 @@ export class Sandbox {
    * and a fired `ABORT` latch (see quickjs-module.ts).
    */
   dispose(): void {
-    const bridge = this.bridge;
-    const pendingEvalHandle = this.pendingEvalHandle;
-    const vm = this.vm;
-    const runtime = this.runtime;
+    const bridge = this.state.bridge;
+    const pendingEvalHandle = this.state.pendingEvalHandle;
+    const vm = this.state.vm;
+    const runtime = this.state.runtime;
     const module = this.module;
-    this.bridge = null;
-    this.pendingEvalHandle = null;
-    this.vm = null;
-    this.runtime = null;
+    this.state.bridge = null;
+    this.state.pendingEvalHandle = null;
+    this.state.vm = null;
+    this.state.runtime = null;
     this.module = null;
     // Set before the frees, not after: if `runtime.dispose()` aborts, the
     // sandbox must already read as disposed, so a later eval() reports a dead
     // sandbox instead of running against half-freed structures.
-    this.isDisposed = true;
+    this.state.isDisposed = true;
 
     // The in-flight run's eval-result handle goes first: it is an unmanaged
     // lifetime, and leaving it alive is what makes `runtime.dispose()` abort
@@ -505,73 +281,6 @@ export class Sandbox {
     }
   }
 
-}
-
-/**
- * Thrown by `Sandbox.dispose()` when upstream QuickJS aborts while freeing the
- * runtime (#1922).
- *
- * A failure raised inside a *drained promise job* — the reported case is an
- * out-of-memory in the post-`await` body of an `async function run()` — leaves
- * objects orphaned on `rt->gc_obj_list` with leaked refcounts. `JS_FreeRuntime`
- * asserts that list is empty, so teardown comes back as
- * `Aborted(Assertion failed: list_empty(&rt->gc_obj_list))` — long after the
- * `eval()` that caused it resolved normally, with a message that says nothing
- * about which script did it or what to do next.
- *
- * This class does not fix that; it names it. The following were each measured
- * against the issue's reproducer in a **fresh process per trial** — the
- * isolation matters, because emscripten latches `ABORT` per module instance
- * and every trial after the first on one module reports a false clean:
- *
- * - forcing a QuickJS collection before teardown, by allocating 256 through
- *   1,000,000 object literals in the realm: still aborts. The orphaned objects
- *   have leaked refcounts, so the collector cannot reach them.
- * - the same with the memory limit lifted first, and with large retained-then-
- *   dropped allocations to push past the collector's threshold: still aborts.
- * - draining the job queue repeatedly, creating and freeing a second context,
- *   and skipping `context.dispose()`: all still abort.
- *
- * quickjs-emscripten 0.32 exposes no GC entry point, so *preventing* the abort
- * has no in-repo lever. Surviving it does: the aborted module is retired and
- * the next sandbox is built on a fresh instance, so this error means "the
- * script that just ran is over", not "scripting is over until a page reload"
- * (see quickjs-module.ts).
- */
-export class SandboxAbortError extends Error {
-  constructor(public readonly cause: unknown) {
-    super(
-      'QuickJS aborted while freeing the sandbox runtime. This is upstream ' +
-        'quickjs-emscripten behaviour after an out-of-memory or interrupt inside a ' +
-        'drained promise job (ifc-lite#1922); this sandbox is gone and its WASM ' +
-        'module has been retired, so the next sandbox will be created on a fresh ' +
-        'one. Original error: ' +
-        (cause instanceof Error ? cause.message : String(cause)),
-    );
-    this.name = 'SandboxAbortError';
-  }
-}
-
-/** Error thrown when a sandboxed script fails */
-export class ScriptError extends Error {
-  /**
-   * Console output captured before the failure.
-   *
-   * Copied from the caller's array: `eval()` reuses one log buffer and clears
-   * it in place on every run, so storing that array by reference emptied a
-   * caught error's diagnostics the moment the next script started (#2092).
-   */
-  public readonly logs: LogEntry[];
-
-  constructor(
-    message: string,
-    logs: LogEntry[],
-    public readonly durationMs: number,
-  ) {
-    super(message);
-    this.name = 'ScriptError';
-    this.logs = [...logs];
-  }
 }
 
 /**

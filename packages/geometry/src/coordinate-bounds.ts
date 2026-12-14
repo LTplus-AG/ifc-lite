@@ -39,7 +39,7 @@ export const NORMAL_COORD_THRESHOLD_M = 10000;
 export const MAX_REASONABLE_COORD = 1e7;
 
 /** Check if a coordinate value is finite and within the reasonable coordinate limit. */
-export function isReasonableValue(value: number, maxCoord: number = MAX_REASONABLE_COORD): boolean {
+function isReasonableValue(value: number, maxCoord: number = MAX_REASONABLE_COORD): boolean {
     return Number.isFinite(value) && Math.abs(value) < maxCoord;
 }
 

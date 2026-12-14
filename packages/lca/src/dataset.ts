@@ -10,7 +10,7 @@
  * plugs in through {@link LcaDataSource}.
  */
 
-export const DATASET_SCHEMA = 'lcadata/dataset@1';
+const DATASET_SCHEMA = 'lcadata/dataset@1';
 
 export const INDICATOR_KEYS = ['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable'] as const;
 export type IndicatorKey = (typeof INDICATOR_KEYS)[number];

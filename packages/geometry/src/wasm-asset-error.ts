@@ -44,7 +44,7 @@ export const WASM_ASSET_UNAVAILABLE_EVENT = 'ifclite:wasm-asset-unavailable';
  * - `worker-script`: a Worker script failed to load (empty-message onerror
  *                    from a worker that never posted; stale-deploy 404).
  */
-export type WasmAssetUnavailableKind = 'wasm-asset' | 'worker-script';
+type WasmAssetUnavailableKind = 'wasm-asset' | 'worker-script';
 
 function messageOf(err: unknown): string {
   if (err == null) return '';

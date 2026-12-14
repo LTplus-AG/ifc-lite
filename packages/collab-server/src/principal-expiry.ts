@@ -29,16 +29,16 @@ import { DEFAULT_CLOCK_TOLERANCE_SEC } from './room-token.js';
  * clock, the same `exp` claim `expiresAt` was derived from) instead of a
  * second, potentially-drifting constant.
  */
-export const EXPIRY_CLOCK_TOLERANCE_MS = DEFAULT_CLOCK_TOLERANCE_SEC * 1000;
+const EXPIRY_CLOCK_TOLERANCE_MS = DEFAULT_CLOCK_TOLERANCE_SEC * 1000;
 
 /**
  * Period of the periodic re-check sweep, matching the "every 5 minutes"
  * documented on `Principal.expiresAt`.
  */
-export const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 /** The two failures a periodic expiry sweep can observe without aborting every other room. */
-export type ExpirySweepFailure = 'close' | 'room-load';
+type ExpirySweepFailure = 'close' | 'room-load';
 
 /** Injectable so callers and behavioral tests can observe a failure rather than losing it in a catch. */
 export type ExpirySweepErrorReporter = (kind: ExpirySweepFailure, error: unknown) => void;

@@ -73,7 +73,7 @@ export function formaAdapter(command: string, fetcher = fetch, maxBytes = 512 * 
       const json = JSON.stringify({ revisionId: ref.revisionId, elements, blobs, site });
       if (Buffer.byteLength(json) > 64 * 1024 * 1024) throw new ServiceError(413, 'metadata-limit', 'Proposal metadata exceeds the import limit.');
       await writeFile(manifest, json, { mode: 0o600 });
-      await runNative(command, [manifest, artifact], directory, undefined, signal);
+      await runNative(command, [manifest, artifact, String(maxBytes)], directory, undefined, signal, { artifactLimitExitCode: 2 });
       return { revisionId: ref.revisionId, format: 'ifcx', bytes: await readArtifact(directory, artifact, maxBytes) };
     });
   } };

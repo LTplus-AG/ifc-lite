@@ -10,7 +10,12 @@ import { checkedExpressId } from './express-id.js';
 import type { EntityRef } from './types.js';
 import { internType, lastEqualIndex, type CompactEntityIndexColumns } from './compact-entity-index-columns.js';
 import { LazyMembership } from './compact-entity-index-membership.js';
-import { yieldToEventLoop } from '@ifc-lite/data';
+import {
+  growBuilderColumns,
+  packEntityRefsColumns,
+  packEntityRefsColumnsAsync,
+  sortAndCompactBuilderColumns,
+} from './compact-entity-index-pack.js';
 
 /**
  * Compact read-only entity index backed by sorted typed arrays.
@@ -293,65 +298,36 @@ export class CompactEntityIndexBuilder {
   }
 
   private grow(): void {
-    const newCap = Math.max(this.capacity * 2, 1024);
-    const copyU32 = (old: Uint32Array) => {
-      const a = new Uint32Array(newCap);
-      a.set(old);
-      return a;
-    };
-    const copyU16 = (old: Uint16Array) => {
-      const a = new Uint16Array(newCap);
-      a.set(old);
-      return a;
-    };
-    this.expressIds = copyU32(this.expressIds);
-    this.byteOffsets = copyU32(this.byteOffsets);
-    this.byteLengths = copyU32(this.byteLengths);
-    this.typeIndices = copyU16(this.typeIndices);
-    this.capacity = newCap;
+    const grown = growBuilderColumns(
+      this.expressIds,
+      this.byteOffsets,
+      this.byteLengths,
+      this.typeIndices,
+      this.capacity,
+    );
+    this.expressIds = grown.expressIds;
+    this.byteOffsets = grown.byteOffsets;
+    this.byteLengths = grown.byteLengths;
+    this.typeIndices = grown.typeIndices;
+    this.capacity = grown.capacity;
   }
 
   build(lruMaxSize?: number): CompactEntityIndex {
-    const n = this.count;
-
-    // Check if already sorted (true for 99%+ of IFC files)
-    let isSorted = true;
-    for (let i = 1; i < n; i++) {
-      if (this.expressIds[i] < this.expressIds[i - 1]) {
-        isSorted = false;
-        break;
-      }
-    }
-
-    if (!isSorted) {
-      // Build index array, sort it, then reorder all parallel arrays
-      const indices = new Uint32Array(n);
-      for (let i = 0; i < n; i++) indices[i] = i;
-      indices.sort((a, b) => this.expressIds[a] - this.expressIds[b] || a - b);
-
-      const sortedIds = new Uint32Array(n);
-      const sortedOffsets = new Uint32Array(n);
-      const sortedLens = new Uint32Array(n);
-      const sortedTypes = new Uint16Array(n);
-      for (let i = 0; i < n; i++) {
-        const j = indices[i];
-        sortedIds[i] = this.expressIds[j];
-        sortedOffsets[i] = this.byteOffsets[j];
-        sortedLens[i] = this.byteLengths[j];
-        sortedTypes[i] = this.typeIndices[j];
-      }
-      return new CompactEntityIndex(sortedIds, sortedOffsets, sortedLens, sortedTypes, this.typeStrings, lruMaxSize);
-    }
-
-    // Use slice() to create right-sized copies, allowing the builder's
-    // potentially over-allocated buffers to be GC'd.
-    return new CompactEntityIndex(
-      this.expressIds.slice(0, n),
-      this.byteOffsets.slice(0, n),
-      this.byteLengths.slice(0, n),
-      this.typeIndices.slice(0, n),
+    const cols = sortAndCompactBuilderColumns(
+      this.count,
+      this.expressIds,
+      this.byteOffsets,
+      this.byteLengths,
+      this.typeIndices,
       this.typeStrings,
-      lruMaxSize
+    );
+    return new CompactEntityIndex(
+      cols.expressIds,
+      cols.byteOffsets,
+      cols.byteLengths,
+      cols.typeIndices,
+      cols.typeStrings,
+      lruMaxSize,
     );
   }
 }
@@ -364,51 +340,20 @@ export function buildCompactEntityIndex(
   entityRefs: EntityRef[],
   lruMaxSize?: number
 ): CompactEntityIndex {
-  const count = entityRefs.length;
-
-  // Check if already sorted by expressId (true for 99%+ of IFC files since
-  // entities appear sequentially as #1, #2, #3...). This avoids a ~3-5s
-  // .slice() + .sort() on 14M objects.
-  let isSorted = true;
-  for (let i = 1; i < count; i++) {
-    if (entityRefs[i].expressId < entityRefs[i - 1].expressId) {
-      isSorted = false;
-      break;
-    }
-  }
-
-  const sorted = isSorted ? entityRefs : entityRefs.slice().sort((a, b) => a.expressId - b.expressId);
-
-  // Deduplicate type strings
-  const typeStringMap = new Map<string, number>();
-  const typeStrings: string[] = [];
-
-  // Allocate typed arrays
-  const expressIds = new Uint32Array(count);
-  const byteOffsets = new Uint32Array(count);
-  const byteLengths = new Uint32Array(count);
-  const typeIndices = new Uint16Array(count);
-
-  for (let i = 0; i < count; i++) {
-    const ref = sorted[i];
-    checkByteSpan(ref.byteOffset, ref.byteLength);
-    expressIds[i] = checkedExpressId(ref.expressId);
-    byteOffsets[i] = ref.byteOffset;
-    byteLengths[i] = ref.byteLength;
-
-    typeIndices[i] = internType(typeStrings, typeStringMap, ref.type);
-  }
-
+  const cols = packEntityRefsColumns(entityRefs);
   return new CompactEntityIndex(
-    expressIds,
-    byteOffsets,
-    byteLengths,
-    typeIndices,
-    typeStrings,
-    lruMaxSize
+    cols.expressIds,
+    cols.byteOffsets,
+    cols.byteLengths,
+    cols.typeIndices,
+    cols.typeStrings,
+    lruMaxSize,
   );
 }
 
+/**
+ * Asynchronously build a `CompactEntityIndex` from `EntityRef` entries, yielding on a bounded budget.
+ */
 export async function buildCompactEntityIndexAsync(
   entityRefs: EntityRef[],
   lruMaxSize?: number,
@@ -416,52 +361,13 @@ export async function buildCompactEntityIndexAsync(
   // A worker-local time budget bounds event-loop handoffs under stream contention.
   budgetMs: number = 50,
 ): Promise<CompactEntityIndex> {
-  const count = entityRefs.length;
-  let chunkStart = performance.now();
-
-  let isSorted = true;
-  for (let i = 1; i < count; i++) {
-    if ((i % chunkSize) === 0 && performance.now() - chunkStart >= budgetMs) {
-      await yieldToEventLoop();
-      chunkStart = performance.now();
-    }
-    if (entityRefs[i].expressId < entityRefs[i - 1].expressId) {
-      isSorted = false;
-      break;
-    }
-  }
-
-  const sorted = isSorted ? entityRefs : entityRefs.slice().sort((a, b) => a.expressId - b.expressId);
-
-  const typeStringMap = new Map<string, number>();
-  const typeStrings: string[] = [];
-
-  const expressIds = new Uint32Array(count);
-  const byteOffsets = new Uint32Array(count);
-  const byteLengths = new Uint32Array(count);
-  const typeIndices = new Uint16Array(count);
-  chunkStart = performance.now();
-
-  for (let i = 0; i < count; i++) {
-    if ((i % chunkSize) === 0 && performance.now() - chunkStart >= budgetMs) {
-      await yieldToEventLoop();
-      chunkStart = performance.now();
-    }
-    const ref = sorted[i];
-    checkByteSpan(ref.byteOffset, ref.byteLength);
-    expressIds[i] = checkedExpressId(ref.expressId);
-    byteOffsets[i] = ref.byteOffset;
-    byteLengths[i] = ref.byteLength;
-
-    typeIndices[i] = internType(typeStrings, typeStringMap, ref.type);
-  }
-
+  const cols = await packEntityRefsColumnsAsync(entityRefs, chunkSize, budgetMs);
   return new CompactEntityIndex(
-    expressIds,
-    byteOffsets,
-    byteLengths,
-    typeIndices,
-    typeStrings,
-    lruMaxSize
+    cols.expressIds,
+    cols.byteOffsets,
+    cols.byteLengths,
+    cols.typeIndices,
+    cols.typeStrings,
+    lruMaxSize,
   );
 }

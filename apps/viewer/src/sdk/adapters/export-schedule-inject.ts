@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
-import { stripScheduleEntities } from './export-schedule-strip.js';
+import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
+import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
 /**
  * Splice an in-memory `ScheduleExtraction` into a STEP file's DATA section.
@@ -62,16 +63,7 @@ export function injectScheduleIntoStep(
   // ── Rewrite path: strip + re-emit the full schedule ─────────────
   if (edited) {
     const stripped = stripScheduleEntities(stepContent);
-    const maxId = findMaxExpressId(stripped);
-    const ownerHistoryId = findFirstOwnerHistoryId(stripped) ?? undefined;
-
-    const result = serializeScheduleToStep(scheduleData, {
-      nextId: maxId + 1,
-      ownerHistoryId,
-      resolveProductExpressId: resolveProduct,
-    });
-    if (result.lines.length === 0) return stripped;
-    return spliceBeforeEndSec(stripped, result.lines);
+    return serializeAndSpliceSchedule(stripped, scheduleData, resolveProduct);
   }
 
   // ── Append-only path: only generated tasks (legacy behaviour) ───
@@ -96,15 +88,26 @@ export function injectScheduleIntoStep(
     workCalendars: generatedWorkCalendars,
   };
 
-  const maxId = findMaxExpressId(stepContent);
-  const ownerHistoryId = findFirstOwnerHistoryId(stepContent) ?? undefined;
+  return serializeAndSpliceSchedule(stepContent, partitioned, resolveProduct);
+}
 
-  const result = serializeScheduleToStep(partitioned, {
+function serializeAndSpliceSchedule(
+  stepContent: string,
+  scheduleData: ScheduleExtraction,
+  resolveProduct: (gid: string) => number | undefined,
+): string {
+  const { maxId, ownerHistoryId } = scheduleSourceIds(stepContent);
+  const result = serializeScheduleToStep(scheduleData, {
     nextId: maxId + 1,
     ownerHistoryId,
     resolveProductExpressId: resolveProduct,
   });
   if (result.lines.length === 0) return stepContent;
+  if (result.nextId - 1 > MAX_EXPRESS_ID) {
+    throw new Error(
+      `Cannot export the schedule: emitting ${result.nextId - 1 - maxId} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
+    );
+  }
   return spliceBeforeEndSec(stepContent, result.lines);
 }
 
@@ -124,26 +127,6 @@ function spliceBeforeEndSec(stepContent: string, lines: string[]): string {
   const head = stepContent.slice(0, endSecIdx);
   const tail = stepContent.slice(endSecIdx);
   return `${head}${lines.join('\n')}\n${tail}`;
-}
-
-/** Scan the STEP body for the highest `#N=` declaration. Returns 0 when none. */
-function findMaxExpressId(stepContent: string): number {
-  let max = 0;
-  // Pattern: line starts with `#NNN=` (newline-anchored to avoid matching
-  // refs inside attribute lists).
-  const regex = /(?:^|\n)\s*#(\d+)\s*=/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(stepContent)) !== null) {
-    const n = parseInt(m[1], 10);
-    if (Number.isFinite(n) && n > max) max = n;
-  }
-  return max;
-}
-
-/** Find the first IfcOwnerHistory's express ID in the STEP file, if any. */
-function findFirstOwnerHistoryId(stepContent: string): number | null {
-  const m = stepContent.match(/(?:^|\n)\s*#(\d+)\s*=\s*IFCOWNERHISTORY\b/i);
-  return m ? parseInt(m[1], 10) : null;
 }
 
 /** Trigger a browser file download. Unlike the shared helper this throws

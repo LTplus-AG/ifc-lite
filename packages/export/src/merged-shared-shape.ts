@@ -42,6 +42,7 @@ import { decodeEntity } from './merged-subcontext.js';
 import { BARE_REF_RE } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
+import { stepRecordId } from './step-record-frame.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
@@ -372,7 +373,8 @@ export class SharedProductShapes {
     const wanted = new Map(adopted.map(entry => [entry.finalId, entry]));
     for (let index = 0; index < lines.length && wanted.size > 0; index++) {
       if (lines[index].charCodeAt(0) !== 35) continue;
-      const entry = wanted.get(Number(lines[index].slice(1, lines[index].indexOf('='))));
+      const id = stepRecordId(lines[index]);
+      const entry = id === null ? undefined : wanted.get(id);
       if (entry === undefined) continue;
       wanted.delete(entry.finalId);
       const withShape = replaceStepArgument(lines[index], REPRESENTATION_SLOT, `#${entry.rep + offset}`);

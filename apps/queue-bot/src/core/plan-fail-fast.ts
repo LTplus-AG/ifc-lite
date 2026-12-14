@@ -50,7 +50,7 @@
 
 import { classifyBatch } from './classify.js';
 import { jobNameMatches } from './glob.js';
-import { latestJobs, settledJob } from './plan-batches.js';
+import { hasUnreadableRun, latestJobs, settledJob } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { EARLY_KEY_PREFIX, decisionVerdict, ejectCulprit, openUnknownDecision, verdictClass, type FailureOutcome } from './plan-failure.js';
 import type { BatchMemory, JobState } from './world.js';
@@ -64,10 +64,10 @@ export interface EarlyFailure {
   runs: Array<{ runId: number; attempt: number }>;
 }
 
-/** Gated jobs that already failed per still-running workflow run on `refSha`, ordered by run id then attempt. */
+/** Gated jobs that already failed per still-running workflow run on `refSha`, ordered by run id then attempt; none while a run on it is unreadable. */
 export function earlyFailures(ctx: PlanContext, refSha: string): EarlyFailure[] {
   const { failFastJobs, requiredChecks } = ctx.policy.queueRef;
-  if (failFastJobs.length === 0) return [];
+  if (failFastJobs.length === 0 || hasUnreadableRun(refSha, ctx.world.runs)) return [];
   const byRun = new Map<string, EarlyFailure>();
   for (const [name, hit] of latestJobs(refSha, ctx.world.runs)) {
     const { run } = hit;

@@ -16,7 +16,7 @@
  */
 
 import type JSZip from 'jszip';
-import { validateZipStructure } from './zip-structure.js';
+import { declaredUncompressedSize, maxProducibleSize, validateZipStructure } from './zip-structure.js';
 
 /** Little-endian `PK\x03\x04` — the local-file-header signature every
  *  standard zip archive starts with (including .ifcZIP/.bcfzip/.docx/...). */
@@ -82,14 +82,6 @@ function isModelEntry(name: string): boolean {
  * narrower limit through `unwrapIfcZipWithResources`.
  */
 const MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
-
-/** DEFLATE cannot expand input by more than about 1032:1 (STORE is 1:1), so a
- *  declared size beyond that is forged and must not size the output buffer. */
-const MAX_DEFLATE_RATIO = 1032;
-const DEFLATE_RATIO_SLACK_BYTES = 1024;
-/** JSZip compression identifiers (the ZIP method field as a 2-byte string). */
-const STORE_MAGIC = '\x00\x00';
-const DEFLATE_MAGIC = '\x08\x00';
 
 /**
  * If `buffer` is a zip container, unwrap it and return the bytes of the
@@ -188,19 +180,18 @@ export async function unwrapIfcZipWithResources(
     if (originalResources.size >= MAX_IMAGE_ENTRIES) { resourcesIncomplete = true; break; }
     const basename = res.name.split('/').pop()?.toLowerCase();
     if (!basename) continue;
-    const limit = Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES - totalImageBytes);
+    const remaining = MAX_TOTAL_IMAGE_BYTES - totalImageBytes;
+    if (remaining <= 0) { resourcesIncomplete = true; break; }
+    const limit = Math.min(MAX_IMAGE_BYTES, remaining);
     let bytes: Uint8Array;
     try {
       bytes = await extractEntryWithLimit(res, limit);
     } catch (error) {
       if (!(error instanceof ZipEntryLimitError)) throw error;
       resourcesIncomplete = true;
-      // Charge a failed attempt's inflated bytes too, so many entries sharing
-      // one forged stream cannot multiply decompression work.
-      const attempted = declaredUncompressedSize(res);
-      if (attempted !== undefined && attempted <= limit && attempted <= (maxProducibleSize(res) ?? -1)) {
-        totalImageBytes += attempted;
-      }
+      // Charge the bytes a failed attempt actually inflated, so many forged
+      // entries cannot multiply decompression work past the aggregate budget.
+      totalImageBytes += error.inflatedBytes;
       continue;
     }
     // Output is exactly the declared size, already capped by `limit`.
@@ -213,7 +204,13 @@ export async function unwrapIfcZipWithResources(
   return { model, resources, originalResources, modelPath: entry.name, resourcesIncomplete };
 }
 
-class ZipEntryLimitError extends Error {}
+/** A refused entry. `inflatedBytes` is the decompression work already spent
+ *  on it (0 when refused from metadata alone), charged to aggregate budgets. */
+class ZipEntryLimitError extends Error {
+  constructor(message: string, readonly inflatedBytes = 0) {
+    super(message);
+  }
+}
 
 interface ZipUint8Stream {
   on(event: 'data', callback: (chunk: Uint8Array) => void): ZipUint8Stream;
@@ -226,8 +223,8 @@ interface ZipUint8Stream {
 /** Inflate directly into one metadata-sized buffer. Falsified metadata can
  * only make extraction fail; it cannot grow the allocation or retain chunks. */
 function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-  const fail = (detail: string) =>
-    new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`);
+  const fail = (detail: string, inflatedBytes = 0) =>
+    new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, inflatedBytes);
   const declaredSize = declaredUncompressedSize(entry);
   if (declaredSize === undefined) return Promise.reject(fail('has no trustworthy uncompressed size'));
   if (declaredSize > limit) {
@@ -253,7 +250,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       if (next > output.byteLength) {
         settled = true;
         stream.pause();
-        reject(fail('exceeds its declared uncompressed size'));
+        reject(fail('exceeds its declared uncompressed size', next));
         return;
       }
       output.set(chunk, offset);
@@ -262,61 +259,23 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     stream.on('error', (error: Error) => {
       if (settled) return;
       settled = true;
-      // JSZip's own length probe fires here before our 'end' check; classify
-      // it with the other forged/corrupt-entry refusals.
-      reject(Object.assign(fail('could not be inflated'), { cause: error }));
+      // JSZip's own length probe reports a short entry here, before our 'end'
+      // check; refuse that like other forged sizes and rethrow anything else.
+      reject(/uncompressed data size mismatch/.test(error.message)
+        ? fail('is shorter than its declared uncompressed size', offset)
+        : error);
     });
     stream.on('end', () => {
       if (settled) return;
       settled = true;
       if (offset !== output.byteLength) {
-        reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`));
+        reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`, offset));
         return;
       }
       resolve(output);
     });
     stream.resume();
   });
-}
-
-/** JSZip's internal per-entry metadata (`CompressedObject`); not declared in
- * its public types, so every field is validated before use. */
-function zipEntryData(entry: JSZip.JSZipObject): {
-  compressedSize?: number;
-  uncompressedSize?: number;
-  compression?: { magic?: string };
-} | undefined {
-  const data = (entry as unknown as { _data?: unknown })._data;
-  if (typeof data !== 'object' || data === null) return undefined;
-  // JSZip drops the metadata of a zero-length entry and keeps its (empty)
-  // content as a promise. Sizing it as 0 is safe: any streamed byte would
-  // overrun the empty output and be refused.
-  if (typeof (data as { then?: unknown }).then === 'function') {
-    return { compressedSize: 0, uncompressedSize: 0, compression: { magic: STORE_MAGIC } };
-  }
-  return data;
-}
-
-function asSize(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
-/** Central-directory uncompressed size, only when it is a usable allocation bound. */
-function declaredUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
-  return asSize(zipEntryData(entry)?.uncompressedSize);
-}
-
-/** Largest output the entry's compressed bytes can produce: STORE is 1:1,
- * DEFLATE is capped by its maximum ratio, anything else is unknown. */
-function maxProducibleSize(entry: JSZip.JSZipObject): number | undefined {
-  const data = zipEntryData(entry);
-  const compressed = asSize(data?.compressedSize);
-  if (compressed === undefined) return undefined;
-  switch (data?.compression?.magic) {
-    case STORE_MAGIC: return compressed;
-    case DEFLATE_MAGIC: return compressed * MAX_DEFLATE_RATIO + DEFLATE_RATIO_SLACK_BYTES;
-    default: return undefined;
-  }
 }
 
 /** Open the archive, locate the SINGLE model entry, and run the zip-bomb

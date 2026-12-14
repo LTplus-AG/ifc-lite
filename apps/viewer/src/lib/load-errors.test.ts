@@ -913,7 +913,7 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     'This .ifcZIP archive\'s extracted entry "tower.ifc" exceeds its declared uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is 10 bytes, not its declared 20 bytes.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" has no trustworthy uncompressed size.',
-    'This .ifcZIP archive\'s extracted entry "tower.ifc" could not be inflated.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" is shorter than its declared uncompressed size.',
     'This .ifcZIP archive has an invalid ZIP structure: the central directory contains more than 4096 entries.',
   ];
 

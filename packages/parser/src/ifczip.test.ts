@@ -175,8 +175,8 @@ describe('unwrapIfcZip', () => {
     await expect(unwrapIfcZipWithLimit(zip, 10)).rejects.toThrow(/refusing to decompress/);
   });
 
-  // Security regression acf_698f0db9e665ce8b5aea92f5b38fda0e: generic
-  // callers must not materialize unbounded archive metadata or model output.
+  // #13606: generic callers must not materialize unbounded archive metadata
+  // or let forged sizes drive allocation.
   it('keeps the 4 GiB generic ceiling and refuses sizes the compressed data cannot produce', async () => {
     const zip = await makeZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, 512 * 1024 * 1024 + 1);
@@ -198,7 +198,7 @@ describe('unwrapIfcZip', () => {
   it('rejects a deflated model shorter than its declared size', async () => {
     const zip = await makeDeflatedZip({ 'model.ifc': STEP_HEADER });
     const forged = forgeCentralUncompressedSize(zip, STEP_HEADER.length + 10);
-    await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|could not be inflated/);
+    await expect(unwrapIfcZip(forged)).rejects.toThrow(/not its declared|shorter than its declared/);
   });
 
   it('skips an image whose declared size is forged and still loads the model', async () => {

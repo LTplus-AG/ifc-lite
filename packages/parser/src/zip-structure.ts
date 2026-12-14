@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type JSZip from 'jszip';
+
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_ENTRY = 0x02014b50;
 const CENTRAL_DIRECTORY_SIGNATURE = 0x05054b50;
@@ -87,5 +89,53 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
   }
   if (cursor !== directoryEnd) {
     throw invalidStructure('the entry count does not match the central directory');
+  }
+}
+
+/** DEFLATE cannot expand input by more than about 1032:1 (STORE is 1:1), so a
+ *  declared size beyond that is forged and must not size the output buffer. */
+const MAX_DEFLATE_RATIO = 1032;
+const DEFLATE_RATIO_SLACK_BYTES = 1024;
+/** JSZip compression identifiers (the ZIP method field as a 2-byte string). */
+const STORE_MAGIC = '\x00\x00';
+const DEFLATE_MAGIC = '\x08\x00';
+
+/** JSZip's internal per-entry metadata (`CompressedObject`); not declared in
+ * its public types, so every field is validated before use. */
+function zipEntryData(entry: JSZip.JSZipObject): {
+  compressedSize?: number;
+  uncompressedSize?: number;
+  compression?: { magic?: string };
+} | undefined {
+  const data = (entry as unknown as { _data?: unknown })._data;
+  if (typeof data !== 'object' || data === null) return undefined;
+  // JSZip drops the metadata of a zero-length entry and keeps its (empty)
+  // content as a promise. Sizing it as 0 is safe: any streamed byte would
+  // overrun the empty output and be refused.
+  if (typeof (data as { then?: unknown }).then === 'function') {
+    return { compressedSize: 0, uncompressedSize: 0, compression: { magic: STORE_MAGIC } };
+  }
+  return data;
+}
+
+function asSize(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Central-directory uncompressed size, only when it is a usable allocation bound. */
+export function declaredUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
+  return asSize(zipEntryData(entry)?.uncompressedSize);
+}
+
+/** Largest output the entry's compressed bytes can produce: STORE is 1:1,
+ * DEFLATE is capped by its maximum ratio, anything else is unknown. */
+export function maxProducibleSize(entry: JSZip.JSZipObject): number | undefined {
+  const data = zipEntryData(entry);
+  const compressed = asSize(data?.compressedSize);
+  if (compressed === undefined) return undefined;
+  switch (data?.compression?.magic) {
+    case STORE_MAGIC: return compressed;
+    case DEFLATE_MAGIC: return compressed * MAX_DEFLATE_RATIO + DEFLATE_RATIO_SLACK_BYTES;
+    default: return undefined;
   }
 }

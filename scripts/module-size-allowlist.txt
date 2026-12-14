@@ -184,7 +184,6 @@
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
   3589 packages/renderer/src/renderer.ts
-   462 packages/renderer/src/scene-raycaster.ts
   3818 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
    553 packages/renderer/src/shaders/main.wgsl.ts

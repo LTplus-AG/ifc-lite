@@ -108,7 +108,7 @@ END-ISO-10303-21;`);
     const value = { size, usage, destroy: () => { destroyed.push(value); } } as GPUBuffer;
     return value;
   };
-  const device = {
+  const makeDevice = () => ({
     createBuffer: ({ size, usage }: GPUBufferDescriptor) => buffer(size, usage),
     createBindGroup: () => ({}),
     createCommandEncoder: () => ({
@@ -116,13 +116,12 @@ END-ISO-10303-21;`);
       finish: () => ({}),
     }),
     queue: { submit() {}, writeBuffer() {} },
-  } as unknown as GPUDevice;
+  }) as unknown as GPUDevice;
+  let device = makeDevice();
   const renderer = new Renderer({ width: 10, height: 10 } as HTMLCanvasElement, { gpuTessellation: true });
-  const tess = new GpuTessellator(device);
   const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) };
   t.mock.method(renderer, 'getGPUDevice', () => device);
   t.mock.method(renderer, 'getPipeline', () => pipeline);
-  t.mock.method(renderer, 'getGpuTessellator', () => tess);
   t.mock.method(renderer, 'requestRender', () => {});
   const refs: GpuParametricDrainParams = {
     rendererRef: { current: renderer }, isInitialized: true, gpuRecoveryEpoch: 0,
@@ -130,25 +129,36 @@ END-ISO-10303-21;`);
     cameraFittedRef: { current: true }, cameraSnapshotRef: { current: null },
     geometryBoundsRef: { current: BOX }, lastFitPolicyKindRef: { current: null },
   };
-  const inputs: { ids: number[]; flags: Deferred<Uint32Array>; vertices: GPUBuffer }[] = [];
-  t.mock.method(tess, 'dispatchParametricExtrusions', (...[packed, options]: Parameters<typeof tess.dispatchParametricExtrusions>) => {
-    assert.equal(options?.readFallbackFlags, true);
-    const vertices = buffer(packed.totalVertices * 28, 36);
-    const indices = buffer(packed.totalIndices * 4, 28);
-    const flags = deferred<Uint32Array>();
-    inputs.push({ ids: packed.spans.map((span) => span.entityId), flags, vertices });
-    return {
-      result: {
-        vertexBuffer: vertices, indexBuffer: indices, vertexCount: packed.totalVertices, indexCount: packed.totalIndices,
-        spans: packed.spans, fallbackIndices: packed.fallbackIndices, gpuTimeMs: null,
-        destroy() { vertices.destroy(); indices.destroy(); },
-      },
-      fallbackBuffer: buffer(packed.count * 4, 4), fallbackFlags: flags.promise,
-      gpuTimePromise: Promise.resolve(null), ready: Promise.resolve(null),
-    };
-  });
+  const inputs: { device: GPUDevice; flags: Deferred<Uint32Array>; vertices: GPUBuffer }[] = [];
+  const makeTessellator = (owner: GPUDevice) => {
+    const tess = new GpuTessellator(owner);
+    t.mock.method(tess, 'dispatchParametricExtrusions', (...[packed, options]: Parameters<typeof tess.dispatchParametricExtrusions>) => {
+      assert.equal(options?.readFallbackFlags, true);
+      const vertices = buffer(packed.totalVertices * 28, 36);
+      const indices = buffer(packed.totalIndices * 4, 28);
+      const flags = deferred<Uint32Array>();
+      inputs.push({ device: owner, flags, vertices });
+      return {
+        result: {
+          vertexBuffer: vertices, indexBuffer: indices, vertexCount: packed.totalVertices, indexCount: packed.totalIndices,
+          spans: packed.spans, fallbackIndices: packed.fallbackIndices, gpuTimeMs: null,
+          destroy() { vertices.destroy(); indices.destroy(); },
+        },
+        fallbackBuffer: buffer(packed.count * 4, 4), fallbackFlags: flags.promise,
+        gpuTimePromise: Promise.resolve(null), ready: Promise.resolve(null),
+      };
+    });
+    return tess;
+  };
+  let tess = makeTessellator(device);
+  t.mock.method(renderer, 'getGpuTessellator', () => tess);
   t.after(subscribeGpuParametricDrain({ current: refs }, { current: null }));
-  return { inputs, destroyed, copies, cpuRequests, tess, scene: renderer.getScene() };
+  const replaceDevice = () => {
+    device = makeDevice();
+    tess = makeTessellator(device);
+    return device;
+  };
+  return { inputs, destroyed, copies, cpuRequests, tess, replaceDevice, scene: renderer.getScene() };
 }
 
 const local = (id: number) => BIAS + id;
@@ -214,16 +224,19 @@ test('a failed index copy preserves independent GPU entities in another bucket (
 });
 
 test('GPU recovery can restore a product when the earlier CPU attempt produced nothing (#13182)', async (t) => {
-  const { inputs, cpuRequests, scene } = await testDrain(t, { cpuProducesMeshes: false });
+  const { inputs, cpuRequests, scene, replaceDevice } = await testDrain(t, { cpuProducesMeshes: false });
   enqueue([{ id: 11, red: 0 }]);
   await waitFor(() => inputs.length === 1);
-  inputs[0]!.flags.resolve(Uint32Array.of(1));
+  inputs[0]!.flags.reject(new Error('device lost while mapping flags'));
   await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
   assert.deepEqual(cpuRequests, [[11]]);
   assert.ok(getGpuParametricFailedEntityIds(MODEL)?.has(local(11)));
 
+  const newDevice = replaceDevice();
   assert.equal(replayRetainedGpuParametricBlobs(new Set([MODEL])), 1);
   await waitFor(() => inputs.length === 2);
+  assert.notEqual(inputs[0]!.device, newDevice);
+  assert.equal(inputs[1]!.device, newDevice);
   inputs[1]!.flags.resolve(Uint32Array.of(0));
   await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
   assert.deepEqual(scene.getGpuTessellatedBatches?.().flatMap((batch) => batch.expressIds), [local(11)]);

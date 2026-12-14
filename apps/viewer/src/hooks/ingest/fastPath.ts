@@ -62,7 +62,7 @@ export function sameMeshingSettings(a: GeometryMeshingSettings, b: GeometryMeshi
     && (a.tessellationQuality ?? null) === (b.tessellationQuality ?? null)
     && a.skipSmallCuts === b.skipSmallCuts && a.skipVoids === b.skipVoids
     && (a.geometryHashTolerance ?? null) === (b.geometryHashTolerance ?? null)
-    && Boolean(a.gpuParametric) === Boolean(b.gpuParametric);
+    && (a.gpuParametric ?? false) === (b.gpuParametric ?? false);
 }
 
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {

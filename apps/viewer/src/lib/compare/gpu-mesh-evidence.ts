@@ -6,7 +6,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
 import {
-  getGpuParametricEntityIds, getGpuParametricCpuReplacedEntityIds, hasPendingGpuParametricBlobs,
+  getGpuParametricEntityIds, getGpuParametricCpuReplacedEntityIds, getGpuParametricFailedEntityIds,
+  hasPendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { loadRtcFrame } from '@/lib/remesh/render-frame';
 import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
@@ -18,8 +19,9 @@ export async function gpuMeshEvidenceForCompare(
   if (hasPendingGpuParametricBlobs(model.id)) throw new Error('GPU geometry is still loading. Run Compare once both models have settled.');
   const gpuIds = getGpuParametricEntityIds(model.id);
   const cpuIds = getGpuParametricCpuReplacedEntityIds(model.id);
-  if (!gpuIds?.size && !cpuIds?.size) return undefined;
-  const targets = new Set([...(gpuIds ?? []), ...(cpuIds ?? [])]);
+  const unresolvedIds = getGpuParametricFailedEntityIds(model.id);
+  if (!gpuIds?.size && !cpuIds?.size && !unresolvedIds?.size) return undefined;
+  const targets = new Set([...(gpuIds ?? []), ...(cpuIds ?? []), ...(unresolvedIds ?? [])]);
   for (const mesh of model.geometryResult?.meshes ?? []) {
     if (mesh.geometryHash !== undefined) targets.delete(mesh.expressId);
   }

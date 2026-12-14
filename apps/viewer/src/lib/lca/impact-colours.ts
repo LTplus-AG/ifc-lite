@@ -13,6 +13,7 @@
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
 import { isSeededSnapshot, meshedIdsOf } from '@/lib/object-count';
+import { isPhysicalObjectType } from '@/lib/physical-objects';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
 import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
@@ -40,14 +41,17 @@ export const UNQUANTIFIED_COLOUR: RGBA = [0.93, 0.42, 0.1, 1];
 export const NOT_ASSESSED_COLOUR: RGBA = [0.86, 0.86, 0.86, 1];
 
 const ownLookByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
-/** Shown as a room, zone or cut volume, never as a product: grey would read as an unassessed building element. */
-const OWN_LOOK_TYPES = new Set(['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement']);
+/**
+ * Not a product (a space, zone, opening, annotation), so grey would read as an
+ * unassessed building element. `IfcSite` often carries the terrain, which is one.
+ */
+const notProduct = (ifcType: string | undefined) => ifcType !== undefined && ifcType !== 'IfcSite' && !isPhysicalObjectType(ifcType);
 
-/** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or an {@link OWN_LOOK_TYPES} type at any alpha. */
+/** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or {@link notProduct} at any alpha. */
 function ownLookIds(result: GeometryResult): ReadonlySet<number> {
   let ids = ownLookByResult.get(result);
   if (!ids) {
-    const own = result.meshes.filter((m) => m.color[3] < 1 || (m.ifcType !== undefined && OWN_LOOK_TYPES.has(m.ifcType)));
+    const own = result.meshes.filter((m) => m.color[3] < 1 || notProduct(m.ifcType));
     ownLookByResult.set(result, (ids = new Set(own.map((m) => m.expressId))));
   }
   return ids;

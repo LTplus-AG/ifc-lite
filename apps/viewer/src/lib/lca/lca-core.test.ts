@@ -15,8 +15,7 @@ import * as colours from './impact-colours';
 
 // A namespace import, so with #13657's production reverted the new exports read
 // as undefined and fail an assertion instead of the file failing to load.
-const { CREDIT_COLOUR, IMPACT_RAMP, impactColours, UNQUANTIFIED_COLOUR } = colours;
-const NOT_ASSESSED_COLOUR = colours.NOT_ASSESSED_COLOUR;
+const { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, UNQUANTIFIED_COLOUR } = colours;
 const opaqueDrawnIds = (...args: Parameters<typeof colours.opaqueDrawnIds>) => {
   assert.equal(typeof colours.opaqueDrawnIds, 'function', 'opaqueDrawnIds is exported');
   return colours.opaqueDrawnIds(...args);
@@ -131,8 +130,10 @@ describe('impact colours (#13356)', () => {
 
   it('leaves spaces, zones and openings as drawn, whatever their alpha (Astra on 914b015e34)', () => {
     const typed = (expressId: number, ifcType: string) => ({ expressId, ifcType, color: [1, 1, 1, 1] });
-    const model = { meshes: [typed(1, 'IfcSpace'), typed(2, 'IfcSpatialZone'), typed(3, 'IfcOpeningElement'), typed(4, 'IfcWall')] } as unknown as GeometryResult;
-    assert.deepEqual([...opaqueDrawnIds([model])], [4]);
+    const types = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcWall', 'IfcSite', 'IfcGeographicElement'];
+    const model = { meshes: types.map((t, i) => typed(i + 1, t)) } as unknown as GeometryResult;
+    // Walls and terrain (on the site or a geographic element) are products.
+    assert.deepEqual([...opaqueDrawnIds([model])], [5, 6, 7]);
   });
 });
 

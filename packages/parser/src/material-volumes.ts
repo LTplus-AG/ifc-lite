@@ -213,12 +213,13 @@ export function extractMaterialVolumes(
 ): ElementMaterialVolumes {
     const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
     const metadata = view && hasMetadata(view) ? view : undefined;
+    const effectiveView = metadata ?? SOURCE_ONLY_VIEW;
     const cache = volumeCache(store, view);
     const hasSource = Boolean(store.source?.length);
     const { volumeUnits, volumeRefused, lengthUnits, lengthRefused } = hasSource
         ? projectUnits(store, entityId, baseId, cache, metadata)
         : { volumeUnits: null, volumeRefused: false, lengthUnits: null, lengthRefused: false };
-    const state = materialAssignmentState(store, entityId, view);
+    const state = materialAssignmentState(store, entityId, view ?? effectiveView);
     const definitions = state.defIds.map(id => {
         const cached = cache.definitions.get(id);
         if (cached) return cached;
@@ -231,7 +232,6 @@ export function extractMaterialVolumes(
     for (const def of definitions) {
         for (const key of def.uniqueConstituentKeys) eligibleWidthKeys.add(key);
     }
-    const effectiveView = metadata ?? SOURCE_ONLY_VIEW;
     const collector = hasSource && definitions.some(def => def.needsWidths)
         ? widthCollector(lengthUnits, eligibleWidthKeys) : undefined;
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, effectiveView, collector?.visit) : null;

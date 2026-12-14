@@ -15,7 +15,6 @@ import { posthog } from '@/lib/analytics';
 import {
   describeMapInitFailure,
   getMapWebglVerdict,
-  isWebglContextCreationError,
   markMapWebglUnsupported,
   probeMapWebglSupport,
   reconstructMapInitFailure,
@@ -27,7 +26,7 @@ import {
 import { computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
-import { disposeMap, loadMaplibre, purgeMapContainer, releaseMapCanvasContexts, trackMapCanvases, updateOriginMarker } from './location-map-lifecycle';
+import { constructMap, disposeMap, loadMaplibre, purgeMapContainer, releaseFailedMap, updateOriginMarker } from './location-map-lifecycle';
 import { useLocationMapReady } from './use-location-map-ready.js';
 
 /**
@@ -195,45 +194,43 @@ export function useLocationMapInstance({
       // context is created inside that call, and the driver's explanation
       // arrives as a DOM event on it. See `watchContextCreationStatus`.
       const contextStatus = watchContextCreationStatus(container);
-      const mapCanvases = trackMapCanvases(container);
-      let map: InstanceType<typeof maplibregl.Map>;
       appliedDarkRef.current = darkBasemapRef.current;
-      try {
-        map = new maplibregl.Map({
-          container,
-          style: basemapStyleUrl(appliedDarkRef.current),
-          center: [latLon.lon, latLon.lat],
-          zoom: 15,
-          attributionControl: false,
-          interactive: true,
-        });
-      } catch (err) {
+      const built = constructMap(maplibregl, {
+        container,
+        style: basemapStyleUrl(appliedDarkRef.current),
+        center: [latLon.lon, latLon.lat],
+        zoom: 15,
+        attributionControl: false,
+        interactive: true,
+      });
+      if ('error' in built) {
         // Unless `_setupPainter` threw (MapLibre cleans up after that itself),
         // `_setupContainer` has left its class, canvas and control containers
         // in our div. `mapRef` was never assigned, so the unmount cleanup cannot
         // reach them — purge here, before the fallback renders, so no frame
         // shows a dead canvas.
         contextStatus.stop();
-        const canvases = mapCanvases.stop();
-        // Only MapLibre's own context refusal is a device verdict. Anything else,
-        // even from inside its GPU setup, is a bug: it degrades this mount
-        // without latching and keeps its own identity in error tracking (#13645).
-        if (isWebglContextCreationError(err)) {
+        const err = built.error;
+        // Only MapLibre's own context refusal is a device verdict, and only its
+        // own class says so: a message or name that merely looks like it is a
+        // bug (#13645). Refused, the map took no context to hand back.
+        if (err instanceof maplibregl.GPUInitializationError) {
           purgeMapContainer(container);
           degradeMap('map_construction_failed', err);
           return;
         }
-        // The next mount retries, so hand back the context this one took, even
-        // from a canvas MapLibre already took back out of our container.
-        releaseMapCanvasContexts(canvases);
+        // Anything else, even from inside its GPU setup, degrades this mount
+        // without latching and keeps its own identity in error tracking. The
+        // next mount retries, so release what the half-built map holds first.
+        releaseFailedMap(built.partial, container);
         purgeMapContainer(container);
         console.warn('[location-map] map initialisation failed:', err);
         degradeMap('map_load_failed', err);
         return;
       }
-      mapCanvases.stop();
+      const map = built.map;
 
-      // v6 stopped THROWING this failure, so the try/catch above no longer
+      // v6 stopped THROWING this failure, so the error path above no longer
       // sees it. `_setupPainter` now asks for `webgl2`, and on refusal fires an
       // `error` event carrying a `GPUInitializationError` and returns, leaving
       // `painter` undefined. The event goes out from inside the constructor,

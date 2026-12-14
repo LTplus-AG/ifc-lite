@@ -5225,6 +5225,70 @@ ${filler}`);
         expect(overLimitEmpty).toMatchObject({ elementVolume: null, complete: false });
         expect(extractMaterialVolumes(overLimitLegacy, 10)).toEqual(overLimitEmpty);
     });
+
+    it('caches unexpected source relationship read failures per store and warns once (#13363)', async () => {
+        const retryBase = await parse(`#13=IFCWALL('w2',$,'Wall2',$,$,$,$,$,$);
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt1',$,$,$,(#10,#13),#30);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13),#11);
+#75=IFCRELDEFINESBYTYPE('rt2',$,$,$,(#99),#30);`);
+        let badRowReads = 0;
+        const retryStore: IfcDataStore = {
+            ...retryBase,
+            selectionRelationshipIndex: {
+                ...retryBase.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+            getEntity: id => {
+                if (id === 75) {
+                    badRowReads++;
+                    throw new Error('unexpected source read failure');
+                }
+                return retryBase.getEntity(id);
+            },
+        };
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(extractMaterialVolumes(retryStore, 10)).toMatchObject({ elementVolume: null, complete: false });
+            expect(extractMaterialVolumes(retryStore, 13)).toMatchObject({ elementVolume: null, complete: false });
+            expect(badRowReads).toBe(1);
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            warnSpy.mockRestore();
+        }
+
+        const lookupBase = await parse(`#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#76=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#32);`);
+        let lookupReads = 0;
+        const exceptionalStore: IfcDataStore = {
+            ...lookupBase,
+            selectionRelationshipIndex: {
+                ...lookupBase.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map([[10, [76]]]),
+                retryTypeRows: [],
+            },
+            getEntity: id => {
+                if (id === 76) {
+                    lookupReads++;
+                    throw new Error('unexpected lookup failure');
+                }
+                return lookupBase.getEntity(id);
+            },
+        };
+        const lookupWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(extractMaterialVolumes(exceptionalStore, 10)).toMatchObject({ complete: false });
+            expect(extractMaterialVolumes(exceptionalStore, 10)).toMatchObject({ complete: false });
+            expect(lookupReads).toBe(1);
+            expect(lookupWarnSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            lookupWarnSpy.mockRestore();
+        }
+    });
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');

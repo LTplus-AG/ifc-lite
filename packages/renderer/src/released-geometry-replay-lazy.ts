@@ -10,7 +10,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
-import { sceneReplayEpoch } from './scene-replay-host.js';
+import { sceneReplayEpoch } from './scene-replay-epoch.js';
 import type { ReleasedGeometryReplayOptions, ReleasedGeometryReplayResult } from './released-geometry-replay.js';
 
 /**

@@ -28,7 +28,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from './renderer.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import {
-  boundsMap, entityBoundsMap, fragmentArray, fragments, fragmentSet, sceneReplayEpoch, sceneReplayHost, type BatchedFragment, type SceneReplayHost,
+  boundsMap, entityBoundsMap, fragments, fragmentSet, fragmentsInclude, fragmentsWithout, sceneReplayEpoch, sceneReplayHost,
+  type BatchedFragment, type SceneReplayHost,
 } from './scene-replay-host.js';
 import { unionBox } from './released-entity-bounds.js';
 import type { BoundingBox } from './scene-raycaster.js';
@@ -75,11 +76,11 @@ class ReplayTransaction {
   /** Not complete: destroy its fragments still in the scene and drop its staged bounds; idempotent. */
   rollBack(): void {
     const { host } = this;
-    const gone = new Set([...this.fragments].filter((f) => fragmentArray(host.batchedMeshes).includes(f) || fragmentArray(host.streamingFragments).includes(f)));
+    const gone = new Set([...this.fragments].filter((f) => fragmentsInclude(host.batchedMeshes, f) || fragmentsInclude(host.streamingFragments, f)));
     for (const fragment of gone) destroyGpuResources(fragment);
     if (gone.size > 0) {
-      host.streamingFragments = fragmentArray(host.streamingFragments).filter((fragment) => !gone.has(fragment));
-      host.batchedMeshes = fragmentArray(host.batchedMeshes).filter((fragment) => !gone.has(fragment));
+      host.streamingFragments = fragmentsWithout(host.streamingFragments, gone);
+      host.batchedMeshes = fragmentsWithout(host.batchedMeshes, gone);
     }
     this.fragments.clear(); this.boxes.clear(); this.groups.clear();
   }

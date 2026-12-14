@@ -462,6 +462,7 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     ['boundingBoxes', () => ({ modelTranslations: { releasedEntities: new Map() } })],
     ['modelTranslations.releasedEntities', () => ({ boundingBoxes: new Map(), modelTranslations: {} })],
     ['an array streamingFragments (a Set instead)', () => ({ streamingFragments: new Set(), boundingBoxes: new Map(), modelTranslations: { releasedEntities: new Map() } })],
+    ['an object streamingFragments (an iterable string instead)', () => ({ streamingFragments: '', boundingBoxes: new Map(), modelTranslations: { releasedEntities: new Map() } })],
   ] as const) {
     it(`completes a partial-state adapter over a real Scene that lacks ${missing}, as the cast did`, async () => {
       const h = makeReplayHarness();
@@ -488,6 +489,46 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
       assert.ok(h.scene.getEntityBoundingBox(181) !== null);
     });
   }
+
+  it('rolls back a cancelled replay whose batchedMeshes is a list class (includes/filter, not an Array), as the cast did', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(182)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const calls: string[] = [];
+    class FragmentList {
+      includes(): boolean { calls.push('includes'); return false; }
+      filter(): FragmentList { calls.push('filter'); return this; }
+    }
+    const own: Record<string, unknown> = { batchedMeshes: new FragmentList() };
+    const partial = new Proxy(real, {
+      get: (target, key) => {
+        if (key === 'batchedMeshes') return own.batchedMeshes;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+      set: (target, key, value) => {
+        if (key === 'batchedMeshes') { own.batchedMeshes = value; return true; }
+        return Reflect.set(target, key, value);
+      },
+    });
+    const controller = new AbortController();
+    async function* abortAfterFirst(): AsyncIterable<readonly MeshData[]> {
+      yield [triangleMesh(183)];
+      controller.abort();
+      yield [triangleMesh(184)];
+    }
+    const result = await replayReleasedGeometry(adapterRenderer(partial, h.device, h.pipeline), abortAfterFirst(), { signal: controller.signal });
+    assert.deepEqual(result, ROLLBACK_RESULT_ON_MAIN);
+    assert.deepEqual(calls, ROLLBACK_CALLS_ON_MAIN);
+  });
+
+  it('reports unavailable for a primitive scene without a device, reading its epoch as plain JS does', async () => {
+    const primitive = 0 as unknown as ReturnType<Renderer['getScene']>;
+    const result = await replayReleasedGeometry(adapterRenderer(primitive, null, null), meshBatches([triangleMesh(185)]));
+    assert.deepEqual(result, { status: 'unavailable', reason: 'no-device' });
+  });
 
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
@@ -523,3 +564,7 @@ const ADAPTER_READ_LOG_ON_MAIN: readonly string[] = [
   'get replayEpoch', 'get replayEpoch', 'get replayEpoch', 'get replayEpoch',
   'get modelTranslations', 'get streamingFragments', 'get boundingBoxes', 'get replayEpoch',
 ];
+
+/** What origin/main's cast-based rollback returned and called for the list-class row above. */
+const ROLLBACK_RESULT_ON_MAIN = { status: 'cancelled', batches: 1, meshes: 1 };
+const ROLLBACK_CALLS_ON_MAIN: readonly string[] = ['includes', 'filter'];

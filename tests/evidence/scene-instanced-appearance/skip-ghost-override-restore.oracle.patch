@@ -1,0 +1,17 @@
+diff --git a/packages/renderer/src/scene-instanced-appearance.ts b/packages/renderer/src/scene-instanced-appearance.ts
+index 0000000..1111111 100644
+--- a/packages/renderer/src/scene-instanced-appearance.ts
++++ b/packages/renderer/src/scene-instanced-appearance.ts
+@@ -298,6 +298,11 @@ export function setInstancedGhosting(
+   const writer = createOccurrenceWriter(state);
+   for (const eid of toRestore) {
+-    restoreInstanceColor(state, device, eid);
++    const override = state.instancedOverrideColors?.get(eid);
++    if (override) {
++      writeOccurrenceColor(writer, device, eid, override, undefined);
++    } else {
++      restoreInstanceColor(state, device, eid);
++    }
+   }
+ 
+   for (const eid of toFade) {

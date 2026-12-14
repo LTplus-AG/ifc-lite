@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A triangle index equal to the vertex count is already past the end. With a > bound it passes the check, the vertex reads come back undefined, and the one issue that fails a regression model (Invalid triangle indices) is never reported.",
+  "key": "scripts/lib/mesh-quality.mjs",
+  "mutation": "tests/evidence/cleanup-p04-mesh-quality/index-bound-is-exclusive.oracle.patch",
+  "test": "scripts/lib/mesh-quality.test.mjs"
+}

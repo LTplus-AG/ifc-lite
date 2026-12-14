@@ -5,6 +5,7 @@ import { NotSignedInError } from '@ifc-lite/oauth-pkce';
 import { validateConfig, type AutodeskServiceConfig } from './config.js';
 import { Sessions, type Session } from './sessions.js';
 import { ImportJobs } from './import-jobs.js';
+import { PrincipalSlots } from './principal-slots.js';
 import { apsResponse, boundedResponse, downloadSigned, ServiceError } from './upstream.js';
 
 function object(value: unknown): Record<string, unknown> {
@@ -30,27 +31,15 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
   const installed = config.adapters ?? [];
   const jobs = new ImportJobs(config.maxConcurrentImports ?? 2, maxBytes);
   const storageCapacity = config.maxConcurrentStorageStreams ?? 8;
-  const storagePerPrincipal = Math.max(1, Math.floor(storageCapacity / 2));
-  const storageByPrincipal = new Map<string, number>();
-  let activeStorage = 0;
+  const storageSlots = new PrincipalSlots<string>(storageCapacity, Math.max(1, Math.floor(storageCapacity / 2)));
   const acquireStorage = (owner: Session): (() => void) => {
     // The session can be discarded while the access token is resolved; never admit it afterwards.
     if (!owner.active) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.');
     const principal = owner.identity?.id;
     if (!principal) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
-    const owned = storageByPrincipal.get(principal) ?? 0;
-    if (activeStorage >= storageCapacity || owned >= storagePerPrincipal) {
-      throw new ServiceError(429, 'storage-busy', 'Autodesk downloads are busy. Try again shortly.');
-    }
-    activeStorage++; storageByPrincipal.set(principal, owned + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true; activeStorage--;
-      const remaining = (storageByPrincipal.get(principal) ?? 1) - 1;
-      if (remaining === 0) storageByPrincipal.delete(principal);
-      else storageByPrincipal.set(principal, remaining);
-    };
+    const release = storageSlots.tryAcquire(principal);
+    if (!release) throw new ServiceError(429, 'storage-busy', 'Autodesk downloads are busy. Try again shortly.');
+    return release;
   };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -126,15 +115,13 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         const controller = new AbortController(); owner.operations.add(controller);
         const abort = () => controller.abort();
         const timer = setTimeout(abort, 15 * 60_000); timer.unref();
-        let released = false;
         const release = () => {
-          if (released) return;
-          released = true; clearTimeout(timer); request.signal.removeEventListener('abort', abort);
+          clearTimeout(timer); request.signal.removeEventListener('abort', abort);
           owner.operations.delete(controller); releaseSlot();
         };
         // Setup holds the slot until its upstream calls settle; ownedStream releases it on abort afterwards.
         request.signal.addEventListener('abort', abort, { once: true });
-        const signal = AbortSignal.any([request.signal, controller.signal]);
+        const signal = controller.signal;
         try {
           const signed = await apsResponse(fetcher, `/oss/v2/buckets/${encodeURIComponent(match[1])}/objects/${encodeURIComponent(match[2])}/signeds3download`, token, storageRegion, signal);
           const value = object(await signed.json());

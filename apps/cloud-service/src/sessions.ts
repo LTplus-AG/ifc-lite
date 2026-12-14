@@ -7,6 +7,7 @@ import type { SourceIdentity } from '@ifc-lite/plugin-api';
 import { CloudError, endpoints, type CloudConfig, type Vendor } from './config.js';
 import { readJson } from './bounded.js';
 import { downloadStore } from './download-file.js';
+import { PrincipalSlots } from './principal-slots.js';
 export interface CloudSession {
   id: string; csrf: string; active: boolean; expiresAt: number; lastSeen: number;
   vendor: Vendor; generation: number; identity?: SourceIdentity;
@@ -19,13 +20,15 @@ const opaque = () => randomBytes(32).toString('base64url');
 export class CloudSessions {
   private readonly entries = new Map<string, CloudSession>();
   private closed = false;
-  private operations = 0;
-  private readonly operationsByPrincipal = new Map<string, number>();
+  private readonly operations: PrincipalSlots<string>;
   private readonly pending = new Set<Promise<void>>();
   readonly downloads;
   readonly now: () => number;
   readonly fetcher: typeof fetch;
-  constructor(readonly config: CloudConfig) { this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
+  constructor(readonly config: CloudConfig) {
+    const capacity = config.maxOperations ?? 32;
+    this.operations = new PrincipalSlots(capacity, Math.max(1, Math.floor(capacity / 2)));
+    this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
   cookie(vendor: Vendor, session?: CloudSession): string {
     return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 28800 : 0}`;
   }
@@ -56,21 +59,16 @@ export class CloudSessions {
   cancel(session: CloudSession): void { session.generation++; session.transaction = undefined; for (const controller of session.operations) controller.abort(); }
   operation(session: CloudSession, timeout = 30_000, external?: AbortSignal): { signal: AbortSignal; done: () => void } {
     if (!session.active) throw new CloudError(401, 'signed-out', 'Sign in again.');
-    const capacity = this.config.maxOperations ?? 32;
-    const perPrincipalCapacity = Math.max(1, Math.floor(capacity / 2));
     // Before the callback resolves an account, all login work shares one bucket: per-provider buckets
     // would let fresh cookies across both providers fill the whole pool.
     const principal = session.identity ? `${session.vendor}:${session.identity.id}` : 'unsigned';
-    const owned = this.operationsByPrincipal.get(principal) ?? 0;
-    if (this.operations >= capacity || owned >= perPrincipalCapacity) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
-    const controller = new AbortController(); session.operations.add(controller); this.operations++;
-    this.operationsByPrincipal.set(principal, owned + 1); let finished = false;
+    const releaseSlot = this.operations.tryAcquire(principal);
+    if (!releaseSlot) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
+    const controller = new AbortController(); session.operations.add(controller); let finished = false;
     let settled: (() => void) | undefined; const pending = new Promise<void>(resolve => { settled = resolve; }); this.pending.add(pending);
     const signals = [controller.signal, AbortSignal.timeout(timeout)]; if (external) signals.push(external);
     return { signal: AbortSignal.any(signals), done: () => { if (!finished) {
-      finished = true; session.operations.delete(controller); this.operations--;
-      const remaining = (this.operationsByPrincipal.get(principal) ?? 1) - 1;
-      if (remaining === 0) this.operationsByPrincipal.delete(principal); else this.operationsByPrincipal.set(principal, remaining);
+      finished = true; session.operations.delete(controller); releaseSlot();
       this.pending.delete(pending); settled?.();
     } } };
   }

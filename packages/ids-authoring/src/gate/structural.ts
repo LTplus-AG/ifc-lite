@@ -38,7 +38,7 @@ function versionsProblem(versions: readonly string[]): StructuralProblem[] {
  * (`IDSL-SPEC-008`), an area wildcard (`IDSL-SPEC-*`) or every rule
  * (`IDSL-*`), matching `suppressionMatches` in the linter.
  */
-export const SUPPRESSION_RULE = /^IDSL-(?:\*|[A-Z]+-(?:\d{3}|\*))$/;
+const SUPPRESSION_RULE = /^IDSL-(?:\*|[A-Z]+-(?:\d{3}|\*))$/;
 
 /**
  * `meta.suppress` checks that need the document. They live in the gate, not

@@ -6,6 +6,7 @@ import type { TreeNode } from './types';
 import { isLayerSubgroup } from './nodeVisibility';
 import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 export type HierarchyRowAction = 'isolate' | 'filter' | 'solo';
@@ -31,27 +32,29 @@ export function HierarchyRowActions({ name, actions, open, onOpenChange, onActio
       {actions.map((action) => {
         const Icon = ICONS[action];
         return (
-          <button
+          <Button
             key={action}
+            variant="ghost"
             type="button"
             aria-label={t('hierarchy.node.actionAriaLabel', { action: label(action), name })}
             title={label(action)}
-            className="flex size-6 items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            className="flex size-6 rounded-none p-0 hover:bg-muted [&_svg]:size-3.5"
             onClick={() => onAction(action)}
           >
             <Icon className="size-3.5" aria-hidden="true" />
-          </button>
+          </Button>
         );
       })}
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger asChild>
-          <button
+          <Button
+            variant="ghost"
             type="button"
             aria-label={t('hierarchy.node.actionsAriaLabel', { name })}
-            className="flex size-6 items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            className="flex size-6 rounded-none p-0 hover:bg-muted [&_svg]:size-3.5"
           >
             <MoreHorizontal className="size-3.5" aria-hidden="true" />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-36">
           {actions.map((action) => (

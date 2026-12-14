@@ -37,7 +37,7 @@ import {
 import { inv, type StepResult } from './spec-ops.js';
 
 /** Constraint ids for `facet`: keep `previous` ids, else take `given`, else derive. */
-export function constraintIdsFor(
+function constraintIdsFor(
   facet: IDSFacet,
   opId: Uuid,
   given: ConstraintIds | undefined,

@@ -16,7 +16,7 @@ import { isRecord } from './contract.js';
 import { BsddHttpError, BsddUnavailableError, type BsddSource, type BsddUriRecord } from './types.js';
 import { createBsddUriIndex, type BsddUriIndex } from './uri-health.js';
 
-export const BSDD_CACHE_VERSION = 1;
+const BSDD_CACHE_VERSION = 1;
 
 export type BsddCacheKind = 'dictionaries' | 'dictionary' | 'classes' | 'search' | 'class' | 'uri';
 
@@ -61,7 +61,7 @@ export interface CachedBsddSource extends BsddSource {
 }
 
 /** A failure that says "bSDD is not reachable right now", as opposed to a definitive answer. */
-export function isTransportFailure(err: unknown): boolean {
+function isTransportFailure(err: unknown): boolean {
   if (err instanceof BsddHttpError) return err.status === 429 || err.status >= 500;
   return err instanceof TypeError || (err instanceof Error && err.name === 'AbortError');
 }

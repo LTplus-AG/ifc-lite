@@ -901,17 +901,19 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 921, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 },
       // Partial revolution WITH hole: 4 outer + 4 hole -> 10 bridged cap verts -> 2*(10-2)=16 cap tris + 8*8*2=128 wall tris = 144 tris (432 verts/indices)
       { entityId: 922, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[1.5, 0.5, 2.5, 0.5, 2.5, 1.5, 1.5, 1.5]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
-      // Fallbacks: zero axisDir, zero angle partial, out-of-XY axis, TDR segments > 512, hole outside outer
+      // Fallbacks: zero axisDir, zero angle partial, out-of-XY axis, TDR segments > 512, hole outside outer, axis crossing.
       { entityId: 930, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 0], angle: 1, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 931, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: 0, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 933, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 0, 1], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
       { entityId: 934, outer: [1, 0, 2, 0, 2, 1, 1, 1], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 600, fullCircle: true, transform: IDENTITY_3X4 },
       { entityId: 935, outer: [1, 0, 3, 0, 3, 2, 1, 2], holes: [[5, 5, 6, 5, 6, 6, 5, 6]], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 8, fullCircle: true, transform: IDENTITY_3X4 },
+      // A profile on both sides of the revolution axis has opposing orbital velocities (#12952).
+      { entityId: 936, outer: [1, 0, 3, 0, 3, 2, 1, 2], axisLocation: [2, 0, 0], axisDirection: [0, -1, 0], angle: Math.PI, segments: 8, fullCircle: false, transform: IDENTITY_3X4 },
     ]);
     assert.equal(rev.count, 3);
     assert.equal(rev.spans[2]!.vertexCount, 432);
     assert.equal(rev.spans[2]!.indexCount, 432);
-    assert.deepEqual(rev.fallbackIndices, [3, 4, 5, 6, 7]);
+    assert.deepEqual(rev.fallbackIndices, [3, 4, 5, 6, 7, 8]);
     const rf = new Float32Array(rev.descriptors);
     assert.ok(Math.abs(rf[17]! - 1) < 1e-6); // axisDirection normalized from [0,2,0] to [0,1,0]
 

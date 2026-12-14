@@ -13,9 +13,11 @@
  * whole contract this file exists to keep.
  */
 
-import { gh, GhError } from '../../lib/gh.mjs';
+import { gh } from '../../lib/gh.mjs';
 import { wroteAtCommit } from '../../lib/review-provenance.mjs';
-import { MARKER_RE, pageAll, normaliseLogin } from '../../check-review-posted.mjs';
+import { MARKER_RE } from '../../lib/review-marker.mjs';
+import { pageAll } from '../../lib/review-posted-github.mjs';
+import { MAX_PAGES, PER_PAGE, normaliseLogin } from '../../lib/review-posted-verdict.mjs';
 import { PostReviewError } from './post-review-error.mjs';
 import { marker, fingerprint } from './review-findings.mjs';
 import { nothingToReviewBody } from './review-summary.mjs';
@@ -24,7 +26,7 @@ import { resolvedCommentIds } from './resolved-threads.mjs';
 /**
  * Walk one comment surface to exhaustion within a REAL page bound.
  *
- * `pageAll` is the gate's, imported: a second pager would be a second set of
+ * `pageAll` is the review-posted gate's, imported: a second pager would be a second set of
  * boundary conditions to get wrong, and this one is already pinned by tests at
  * the exactly-full-last-page boundary.
  */
@@ -41,8 +43,8 @@ function fetchSurface(repo, pr, surface) {
     throw new PostReviewError(
       'COMMENTS_TRUNCATED',
       `\`${surface}\` still had pages after the bounded walk, so a finding may sit on a page this script ` +
-        'never read. Refusing to count what it could not finish reading. REMEDY: raise the pager budget ' +
-        'in check-review-posted.mjs, or narrow what the reviewer posts.',
+        'never read. Refusing to count what it could not finish reading. REMEDY: raise MAX_PAGES in ' +
+        `scripts/lib/review-posted-verdict.mjs (${MAX_PAGES} pages of ${PER_PAGE}), or narrow what the reviewer posts.`,
     );
   }
   return rows;

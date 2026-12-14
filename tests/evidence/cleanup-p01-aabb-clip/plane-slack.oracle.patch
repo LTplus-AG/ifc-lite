@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/voids/aabb_clip/sat.rs b/rust/geometry/src/router/voids/aabb_clip/sat.rs
+--- a/rust/geometry/src/router/voids/aabb_clip/sat.rs
++++ b/rust/geometry/src/router/voids/aabb_clip/sat.rs
+@@ -59,5 +59,5 @@
+     let radius = projection(&half, &axes, &normal);
+     let slack = SAT_EPSILON.max(center.x.abs().max(center.y.abs()).max(center.z.abs()) * 1e-6);
+-    let plane_slack = slack;
++    let plane_slack = slack * normal.norm().max(1.0);
+     if offset.abs() > radius + plane_slack {
+         return false;

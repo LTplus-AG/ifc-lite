@@ -6,8 +6,9 @@
  * What counts as a posted review, for `scripts/check-review-posted.mjs`: the
  * reviewer config, the comment payload flattened across all three surfaces, and
  * the verdict over it. Pure apart from reading the config file, so every
- * branch runs without a network. The gate keeps the CLI, the GitHub reads, the
- * poll and the exit code; its header documents the failure classes.
+ * branch runs without a network. The GitHub reads and the poll are in
+ * ./review-posted-github.mjs; the gate keeps the CLI and the exit code, and its
+ * header documents the failure classes.
  */
 
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { MARKER_RE, MARKER_SHAPE, certifiesDiff, verdictLines } from './review-m
  * A page cap that is REAL. `gh api --paginate` follows Link headers to
  * exhaustion, so a guard applied after that call bounds nothing and merely turns
  * a fully-read busy PR into a permanent refusal it can never clear. The fetch
- * in check-review-posted.mjs is explicitly paged, and this is the number of
+ * in ./review-posted-github.mjs is explicitly paged, and this is the number of
  * pages it will walk before refusing -- so the limit the message names is the
  * limit that exists.
  */

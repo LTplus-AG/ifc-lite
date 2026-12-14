@@ -329,7 +329,7 @@ export type UnreadableListCondition =
 export const COLUMN_SOURCES = [
   'attribute', 'property', 'quantity', 'material', 'classification', 'spatial', 'model', 'zone', 'geometry', 'customGrouping',
 ] as const;
-export type ColumnSource = (typeof COLUMN_SOURCES)[number];
+type ColumnSource = (typeof COLUMN_SOURCES)[number];
 
 export interface ColumnDefinition {
   id: string;

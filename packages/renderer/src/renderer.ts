@@ -138,7 +138,7 @@ import { WebGPUDevice, type AdapterInfoSnapshot } from './device.js';
 import { RenderPipeline } from './pipeline.js';
 import { ensureMeshUniform } from './mesh-uniform-resources.js';
 import { Camera } from './camera.js';
-import { Scene, type InstancedTemplateGPU } from './scene.js';
+import { Scene } from './scene.js';
 import { remapOverrideColors } from './scene-derived-batches.js';
 import type { SceneContents } from './scene-contents.js';
 import { Picker } from './picker.js';
@@ -193,7 +193,7 @@ import { resolveOpaqueDrawMode } from './opaque-draw-variants.js'; import { sort
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
-import { resolveContributionThresholdPx, projectedAabbRadiusPx, projectedInstancedRadiusPx, type CullCameraState } from './contribution-cull.js';
+import { resolveContributionThresholdPx, projectedAabbRadiusPx, type CullCameraState } from './contribution-cull.js';
 import { drawBatchIndices, partDraw, PartDraw, type LodPart } from './lod-parts.js';
 import { FullDetailBatches, fullDetailParts } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
@@ -201,8 +201,7 @@ import type { SkyPass } from './sky-pass.js';
 import { resolveEnvironment } from './environment.js';
 import type { ShadowPass } from './shadow-pass.js';
 import { drawSkyPass, encodeSunShadowPass, packIndividualMeshUniforms } from './renderer-environment-passes.js';
-import { drawInstanceRuns, uploadInstancedRteDeltas, type InstanceRun } from './instanced-rte.js';
-import { INSTANCED_RTE_DELTA_SLOT } from './instanced-vertex-layout.js';
+import { drawInstancedOpaqueSubpass, drawInstancedTransparentSubpass, drawTexturedSubpass, drawTransparentIndividualMeshes } from './renderer-subpasses.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { poolCullParams } from './gpu-instance-cull.js';
 import { shadowOccluderBatches } from './shadow-occluder-batches.js';
@@ -2371,149 +2370,29 @@ export class Renderer {
                 // path is unchanged). The per-instance matrix already folds the
                 // IFC Z-up→WebGL Y-up swap, so the uniform's model is unused here;
                 // we reuse the frame's viewProj + section + flags from `tpl`.
-                const instancedTemplates = directTemplates;
-                // Cull templates ONCE per frame; the transparent instanced
-                // sub-pass below reuses this list. Frustum: the union of the
-                // occurrences' world AABBs off-screen ⇒ every occurrence is.
-                // Contribution: the LARGEST occurrence projected at the union
-                // box's nearest view depth is an upper bound for any single
-                // occurrence — bolts-scattered-everywhere templates cull as
-                // soon as no bolt can exceed the pixel threshold, even though
-                // the union box itself is model-sized. Templates with a
-                // selected occurrence are exempt so the highlight can't vanish.
-                // CATIA-class models put ~97% of draw calls in this pass, so
-                // this is where interactive frame cost lives (issue #1682).
-                let visibleInstanced: InstancedTemplateGPU[] | readonly InstancedTemplateGPU[] =
-                    instancedTemplates;
-                if (instancedTemplates.length > 0) {
-                    const kept: InstancedTemplateGPU[] = [];
-                    for (const it of instancedTemplates) {
-                        if (it.bounds) {
-                            if (!isRteAabbVisible(frustum, it.bounds, rteCullCamera)) {
-                                frameInstancedFrustumCulled++;
-                                continue;
-                            }
-                            if (
-                                contribThresholdPx > 0 &&
-                                cullCam &&
-                                it.selectedCount === 0 &&
-                                projectedInstancedRadiusPx(it.bounds.min, it.bounds.max, it.maxOccRadius, cullCam) <
-                                    contribThresholdPx
-                            ) {
-                                frameInstancedContributionCulled++;
-                                continue;
-                            }
-                        }
-                        kept.push(it);
-                    }
-                    visibleInstanced = kept;
-                }
-                // Per-template instance runs inside this frame's RTE envelope,
-                // shared by the opaque and transparent instanced sub-passes.
-                let visibleInstancedRuns: (readonly InstanceRun[])[] = [];
-                if (instancePool) {
-                    // Same uniforms, pipeline and shaders as below; the pool binds each
-                    // draw group's compacted region and draws it indirect.
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    const draws = instancePool.draw(pass);
-                    frameDrawCalls += draws;
-                    frameInstancedDrawn += draws;
-                }
-                if (visibleInstanced.length > 0) {
-                    visibleInstancedRuns = uploadInstancedRteDeltas(device, visibleInstanced, relativeToEyeFrame.getCameraWorld());
-                    // Opaque instanced pass. flags.x bit 2 marks "instanced pass" so the
-                    // shader routes per-instance opacity: opaque (or selected) occurrences
-                    // draw here; translucent ones (lens/x-ray/compare overrides) are
-                    // discarded and drawn in the transparent sub-pass below.
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    for (const [i, it] of visibleInstanced.entries()) {
-                        pass.setVertexBuffer(0, it.vertexBuffer);
-                        pass.setVertexBuffer(1, it.instanceBuffer);
-                        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
-                        pass.setIndexBuffer(it.indexBuffer, 'uint32');
-                        const runs = visibleInstancedRuns[i]!;
-                        frameDrawCalls += drawInstanceRuns(pass, it.indexCount, runs);
-                        if (runs.length > 0) frameInstancedDrawn++;
-                    }
-                    // The TRANSPARENT instanced sub-pass is drawn later, alongside the
-                    // flat transparent batches, so it blends after ALL opaque geometry
-                    // (incl. the textured sub-pass below) has written depth.
-                }
+                const instancedOpaque = drawInstancedOpaqueSubpass({
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl,
+                    getOpaqueMode: () => opaqueMode(this.scene.instancedMayDiscard()), deferPost,
+                    instancedTemplates: directTemplates, instancePool,
+                    frustum, rteCullCamera, cullCam, contribThresholdPx, relativeToEyeFrame,
+                });
+                const { visibleInstanced, visibleInstancedRuns } = instancedOpaque;
+                frameDrawCalls += instancedOpaque.drawCalls;
+                frameInstancedDrawn += instancedOpaque.instancedDrawn;
+                frameInstancedFrustumCulled += instancedOpaque.frustumCulled;
+                frameInstancedContributionCulled += instancedOpaque.contributionCulled;
 
                 // #961: textured meshes — dedicated sub-pass right after opaque
                 // batches (writes depth + object-id, so overlay/section/picking
                 // all behave like normal opaque geometry). Each mesh has its own
                 // vertex buffer (with a UV lane), texture, sampler and bindGroup.
-                const texturedMeshes = this.scene.getTexturedMeshes();
-                if (texturedMeshes.length > 0) {
-                    bindPipeline(this.pipeline.getTexturedPipeline());
-                    for (const tm of texturedMeshes) {
-                        // Honour hide/isolate — textured meshes bypass the batch
-                        // visibility filtering above, so apply it per-mesh here or
-                        // hidden/isolated elements would stay visible and keep
-                        // writing depth + object IDs.
-                        if (hasVisibilityFiltering) {
-                            if (options.hiddenIds?.has(tm.expressId)) continue;
-                            if (hasIsolatedFilter && !options.isolatedIds!.has(tm.expressId)) continue;
-                        }
-                        // Per-entity transparency override (e.g. a Pset/lens alpha):
-                        // a fully-transparent override hides the mesh. NOTE: the
-                        // textured pipeline is opaque, so a *partial* alpha can't
-                        // blend — textured surfaces render opaque (acceptable for
-                        // the photo/pattern type-geometry these carry; a transparent
-                        // textured pipeline would be needed for true blending).
-                        const txAlpha = alphaForBatch(
-                            { expressIds: [tm.expressId], color: tm.color },
-                            tm.color[3],
-                        );
-                        if (txAlpha <= 0.01) continue;
-                        // Lens / Pset colour override tints the sampled texel — the
-                        // entity colour table is off for textured draws (#6076),
-                        // so applying the override here is what recolours them.
-                        const txOverride = colorOverrides?.get(tm.expressId);
-                        // `world = origin + position`: the vertex buffer stores
-                        // positions in this mesh's per-element local frame, so the
-                        // model translation carries the world magnitude (#1973).
-                        // Per mesh, which also overwrites the column renderBatch
-                        // left set to the last opaque batch's origin. This used to
-                        // be hoisted out of the loop and hard-zeroed — right only
-                        // for the orphan type-geometry path (origin == 0), and it
-                        // drew every textured occurrence collapsed toward the
-                        // world origin.
-                        tpl[28] = tm.origin[0]; tpl[29] = tm.origin[1]; tpl[30] = tm.origin[2];
-                        if (!relativeToEyeFrame.tryPackDrawableOrigin(tm.origin, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) continue;
-                        tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY; // filtered on the CPU above
-                        tpl[32] = txOverride ? txOverride[0] : tm.color[0];
-                        tpl[33] = txOverride ? txOverride[1] : tm.color[1];
-                        tpl[34] = txOverride ? txOverride[2] : tm.color[2];
-                        tpl[35] = txAlpha;
-                        // Same authored-alpha + material contract as the flat/batched
-                        // paths (mesh-material.ts) — a call with neither argument
-                        // silently gave every textured metal or translucent mesh the
-                        // opaque dielectric default (#5623 review). The pipeline
-                        // itself is still opaque/depth-write only (no blend state,
-                        // see `txAlpha` above), so a translucent authored alpha still
-                        // never actually blends here — only the glass/roughness
-                        // CHOICE in the shader follows the same rule as everywhere
-                        // else, for the same reason `tm.material` does.
-                        packMeshMaterial(tpl, tm.color[3], tm.finish ?? tm.material);
-                        this.uniformOverrideU32[0] = tm.expressId;
-                        device.queue.writeBuffer(tm.uniformBuffer, 0, tpl);
-                        pass.setBindGroup(0, tm.bindGroup);
-                        pass.setVertexBuffer(0, tm.vertexBuffer);
-                        pass.setIndexBuffer(tm.indexBuffer, 'uint32');
-                        pass.drawIndexed(tm.indexCount);
-                        frameDrawCalls++;
-                    }
-                }
+                frameDrawCalls += drawTexturedSubpass(this.scene.getTexturedMeshes(), {
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl, tplFlags,
+                    overrideU32: this.uniformOverrideU32,
+                    hasVisibilityFiltering, hasIsolatedFilter,
+                    hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
+                    alphaForBatch, colorOverrides, relativeToEyeFrame,
+                });
 
                 // The X-Ray and promotion sub-batches: cached subsets of a batch's
                 // pieces, each drawn with one call.
@@ -2588,19 +2467,11 @@ export class Renderer {
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
                 holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? (instancePool ? frameTemplates : visibleInstanced) : []));
                 if (instancedTransparent) {
-                    this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
-                    bindPipeline(instancedTransparentPipeline);
-                    pass.setBindGroup(0, this.pipeline.getBindGroup());
-                    pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
-                    bindSectionExclusions(pass, device, 2);
-                    if (instancePool) frameDrawCalls += instancePool.draw(pass);
-                    for (const [i, it] of visibleInstanced.entries()) {
-                        pass.setVertexBuffer(0, it.vertexBuffer);
-                        pass.setVertexBuffer(1, it.instanceBuffer);
-                        pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
-                        pass.setIndexBuffer(it.indexBuffer, 'uint32');
-                        frameDrawCalls += drawInstanceRuns(pass, it.indexCount, visibleInstancedRuns[i]!);
-                    }
+                    frameDrawCalls += drawInstancedTransparentSubpass({
+                        pass, device, pipeline: this.pipeline,
+                        instancedPipeline: instancedTransparentPipeline,
+                        bindPipeline, tpl, instancePool, visibleInstanced, visibleInstancedRuns,
+                    });
                 }
 
                 // Render transparent BATCHED meshes with transparent pipeline (after opaque batches and selections)
@@ -2612,41 +2483,13 @@ export class Renderer {
                 }
 
                 // Render transparent individual meshes with transparent pipeline
-                if (transparentMeshes.length > 0) {
-                    bindPipeline(this.pipeline.getTransparentPipeline());
-                    for (const mesh of transparentMeshes) {
-                        if (!mesh.bindGroup || !mesh.uniformBuffer) {
-                            continue;
-                        }
-
-                        tpl.set(viewProj, 0);
-                        tpl.set(mesh.transform.m, 16);
-                        tpl[32] = mesh.color[0]; tpl[33] = mesh.color[1];
-                        tpl[34] = mesh.color[2]; tpl[35] = alphaForMesh(mesh.expressId, mesh.color[3]);
-                        packMeshMaterial(tpl, mesh.color[3], mesh.finish ?? mesh.material);
-                        packSectionPlaneLanes(sectionPlaneData, tpl);
-                        tplFlags[0] = 0;
-                        tplFlags[1] =
-                            (sectionPlaneData?.enabled ? 1 : 0) |
-                            (options.sectionPlane?.flipped ? 2 : 0) |
-                            tplClipBit;
-                        tplFlags[2] = 0;
-                        tplFlags[3] = 0;
-                        packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, tpl, extraClipPlanes);
-                        const transparentOrigin = mesh.rteOrigin ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]] as [number, number, number];
-                        if (!relativeToEyeFrame.tryPackDrawableOrigin(transparentOrigin, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) continue;
-                        tplFlags[0] |= MESH_FLAG_RTE_DRAWABLE;
-
-                        this.uniformOverrideU32[0] = mesh.expressId;
-                        device.queue.writeBuffer(mesh.uniformBuffer, 0, tpl);
-
-                        pass.setBindGroup(0, mesh.bindGroup);
-                        pass.setVertexBuffer(0, mesh.vertexBuffer);
-                        pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
-                        pass.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
-                        frameDrawCalls++;
-                    }
-                }
+                frameDrawCalls += drawTransparentIndividualMeshes(transparentMeshes, {
+                    pass, device, pipeline: this.pipeline, bindPipeline, tpl, tplFlags,
+                    overrideU32: this.uniformOverrideU32, viewProj, alphaForMesh,
+                    section: sectionPlaneData, sectionFlipped: options.sectionPlane?.flipped === true,
+                    clipBit: tplClipBit, clipBox: options.clipBox, extraPlanes: extraClipPlanes,
+                    relativeToEyeFrame,
+                });
 
                 // Render selected meshes with highlight LAST (on top of transparent geometry too)
                 glass?.markGlassEnd();

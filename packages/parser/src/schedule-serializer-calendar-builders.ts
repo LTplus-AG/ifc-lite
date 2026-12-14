@@ -22,7 +22,7 @@ import type { WorkCalendarInfo, WorkTimeInfo, RecurrencePatternInfo } from './sc
 import { escStr, optStr, optEnum, ensureGlobalId, refList } from './schedule-serializer-builders.js';
 
 /** An IfcWorkTime line plus the ids of the nested entities emitted for it. */
-export interface BuiltWorkTime {
+interface BuiltWorkTime {
   lines: string[];
   /** Express id of the emitted IFCWORKTIME. */
   workTimeId: number;
@@ -90,7 +90,7 @@ function buildRecurrencePattern(
  * WorkTimeInfo with no `recurrencePattern` emits `$` for that attribute and
  * no extra entities.
  */
-export function buildWorkTime(startId: number, wt: WorkTimeInfo): BuiltWorkTime {
+function buildWorkTime(startId: number, wt: WorkTimeInfo): BuiltWorkTime {
   let nextId = startId;
   const lines: string[] = [];
   let recurrenceRef = '$';

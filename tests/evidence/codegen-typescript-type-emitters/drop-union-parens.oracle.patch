@@ -1,0 +1,11 @@
+--- a/packages/codegen/src/typescript-type-emitters.ts
++++ b/packages/codegen/src/typescript-type-emitters.ts
+@@ -41,7 +41,7 @@ export function mapExpressTypeToTypeScript(expressType: string): string {
+   if (collectionMatch) {
+     const innerType = mapExpressTypeToTypeScript(collectionMatch[2].trim());
+     // Parenthesize union element types to preserve `(union)[]` precedence.
+-    return `${innerType}[]`;
++    return /\|/.test(innerType) ? `(${innerType})[]` : `${innerType}[]`;
+   }
+ 
+   // Handle ENUMERATION OF (...) - these should be handled by enum generation

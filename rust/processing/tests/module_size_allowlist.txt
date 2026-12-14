@@ -167,7 +167,6 @@
 # for external struct literals; the setter lives in router/config.rs.
      703 rust/geometry/src/router/mod.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
-     619 rust/geometry/src/router/voids/aabb_clip.rs
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.
 # C2-7 (#8263): voids/mod.rs is 268 lines after the void-cut stage split; its row is removed.
 # NEW: analytic prism (stepped-extrusion) subtraction on the host mesh — the
@@ -281,11 +280,3 @@
 # +37: geometry_item_id/material_id cross the boundary -- 2 fields, 2 getters, a paired setter, and propagation at all THREE MeshDataJs clone sites (defaulting them there would have made the field inert at collection.get(i)) (#3199).
 # -14: the three hand-written 21-field MeshDataJs copies collapsed to a derived Clone; a hand-written Default (which must agree with new) costs some of it back (#3199 follow-up).
      743 rust/wasm-bindings/src/zero_copy/mesh.rs
-# symbolic.rs +14 (743 -> 757): carries SymbolicData::truncated across the WASM
-# boundary as `truncatedAt` (#2938). A raise rather than a split because the
-# addition is one field, one assignment in `from_data` and one getter -- the
-# file is a god file for reasons that predate this and splitting it is its own
-# change. The alternative was to drop the flag on the browser path, which is
-# the bug being fixed: geometry is client-side only, so that path is the only
-# way a viewer learns its drawing was clipped.
-     757 rust/wasm-bindings/src/zero_copy/symbolic.rs

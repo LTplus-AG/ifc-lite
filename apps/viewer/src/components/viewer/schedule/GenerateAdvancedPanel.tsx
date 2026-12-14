@@ -11,6 +11,7 @@
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useId } from 'react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -69,15 +70,16 @@ export function GenerateAdvancedPanel({
   const { t } = useTranslation();
   return (
     <div className="rounded-md border">
-      <button
+      <Button
+        variant="ghost"
         type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-sm font-medium text-left hover:bg-muted/40 transition-colors"
+        className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2 text-left text-sm font-medium whitespace-normal hover:bg-muted/40"
         onClick={() => onOpenChange(!open)}
         aria-expanded={open}
       >
-        {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        {open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
         {t('schedule.generateAdvanced.toggle')}
-      </button>
+      </Button>
       {open && (
         <div className="grid gap-3 border-t p-3">
           <div className="grid grid-cols-2 gap-3">

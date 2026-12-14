@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Sibling-extracted from source-text-assertion-detect.mjs to shrink that
- * allowlisted file; imported there and nowhere else.
+ * Sibling-extracted from source-text-assertion-detect.mjs when that file was
+ * allowlisted; imported there and by source-text-assertion-taint.mjs.
  *
- * The syntax-tree helpers the detector's taint rules read their input
+ * The syntax-tree helpers the taint rules and the detector read their input
  * through: a depth-first walk, wrapper stripping, callback candidates, callee
  * and function names, bound and value identifiers, returned expressions, and
  * the enclosing statement of a node. None of them decides what is tainted.
@@ -30,7 +30,7 @@ export function walk(node, visit) {
  * on the wrapper answers no and taints nothing.
  *
  * Deliberately NOT applied to a call's CALLEE. `(fn)(source)` must stay in the
- * fail-closed branch of computeTainted (source-text-assertion-detect.mjs),
+ * fail-closed branch of computeTainted (source-text-assertion-taint.mjs),
  * which is where the scanning version put it and where an undecidable callee
  * belongs.
  *
@@ -92,7 +92,7 @@ export function callbackCandidates(node, out = []) {
  * The name a callee resolves to, for `f(…)`, `fs.readFileSync(…)` and
  * `a.b.c(…)` alike — the rightmost identifier, which is the one that says what
  * is being called. `null` when the callee is anything else, which is the
- * fail-closed case in computeTainted (source-text-assertion-detect.mjs).
+ * fail-closed case in computeTainted (source-text-assertion-taint.mjs).
  */
 export function calleeName(expr) {
   if (ts.isIdentifier(expr)) return expr.text;
@@ -144,7 +144,7 @@ export function parameterNames(fn) {
  * The name a function-like is KNOWN BY at its declaration: its own name, or the
  * variable it is assigned to. Anonymous callbacks have none, and taint reaches
  * their parameters through the receiver rule in computeTainted
- * (source-text-assertion-detect.mjs) instead.
+ * (source-text-assertion-taint.mjs) instead.
  */
 export function functionName(fn) {
   if (fn.name && ts.isIdentifier(fn.name)) return fn.name.text;

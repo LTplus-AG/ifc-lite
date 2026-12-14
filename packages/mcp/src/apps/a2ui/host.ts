@@ -11,6 +11,10 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
 
+function isCallToolResult(value: unknown): value is CallToolResult {
+  return !!value && typeof value === 'object' && Array.isArray(record(value).content);
+}
+
 /** MCP Apps view-side protocol, via the immediate parent (host or sandbox proxy). */
 export function connectHost(onResult: (result: CallToolResult) => void, report: (message: string) => void) {
   let nextId = 0;
@@ -78,8 +82,7 @@ export function connectHost(onResult: (result: CallToolResult) => void, report: 
     }
     if (!ready) return;
     if (frame.method === 'ui/notifications/tool-result') {
-      const result = record(frame.params);
-      if (Array.isArray(result.content)) onResult(result as unknown as CallToolResult);
+      if (isCallToolResult(frame.params)) onResult(frame.params);
     }
     if (frame.method === 'ui/notifications/host-context-changed') theme(record(frame.params));
     if (frame.method === 'ui/notifications/tool-cancelled') report('The tool call was cancelled.');

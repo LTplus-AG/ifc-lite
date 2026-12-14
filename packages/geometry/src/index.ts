@@ -112,112 +112,29 @@ import { packGlbMeshBuffers } from './glb-mesh-buffers.js';
 import { exportKmzFromMeshesViaBridge, simplifyMeshesViaBridge } from './mesh-simplify-kmz.js';
 
 // Extracted sub-modules
-import { getStreamingBatchSize, convertMeshCollectionToBatch, withBuildingRotation } from './geometry-coordinate.js';
-import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
+import { withBuildingRotation } from './geometry-coordinate.js';
+import type { RtcFrame } from './rtc-frame.js';
 import { streamNativeGeometry } from './geometry-native.js';
 import { processParallel, type ProcessParallelOptions } from './geometry-parallel.js';
 import { acquireWasmStreamingOperation } from './wasm-streaming-guard.js';
 import { canRunWorkerPool } from './worker-count.js';
 import type { StallPhaseHandle } from './stall-phase.js';
-import type { ByteStreamingPrePassResult, UnitRefusedEvent } from './byte-streaming-prepass-result.js';
-import { buildPrePassWithFinishes } from './style-finishes.js';
-import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
-import { extractCollectionGpuParametric } from './worker-gpu-parametric.js';
+import { omittedTypeRecordsField } from './omitted-type-records.js';
+import {
+  DEFAULT_GEOM_HASH_TOLERANCE,
+  type DynamicBatchConfig,
+  type StreamingGeometryEvent,
+} from './geometry-processor-events.js';
+import {
+  collectMeshesViaPrePass,
+  parseGridAxesViaBridge,
+  processStreamingBytes,
+} from './geometry-wasm-streaming.js';
 
-/**
- * Default quantization grid (metres) for per-entity geometry hashing,
- * mirroring `ifc_lite_geometry::DEFAULT_GEOM_HASH_TOLERANCE` on the Rust
- * side (1 mm). Used by {@link GeometryProcessor.enableGeometryHashes}.
- */
-export const DEFAULT_GEOM_HASH_TOLERANCE = 1.0e-3;
+export { DEFAULT_GEOM_HASH_TOLERANCE, type DynamicBatchConfig, type StreamingGeometryEvent };
 
 export type { GeometryProcessorOptions } from './geometry-processor-options.js';
 import type { GeometryProcessorOptions } from './geometry-processor-options.js';
-
-/**
- * Dynamic batch configuration for streaming.
- *
- * The batch size is a function of the model's size alone: `getStreamingBatchSize`
- * reads `fileSizeMB` (falling back to the buffer's own length when it is absent
- * or zero) and picks a fixed value from a size ladder. There is no ramp-up, and
- * no other field on this object is consulted.
- */
-export interface DynamicBatchConfig {
-  /** File size in MB for adaptive sizing; omitted ⇒ measured from the buffer. */
-  fileSizeMB?: number;
-}
-
-export type StreamingGeometryEvent =
-  | { type: 'start'; totalEstimate: number }
-  | { type: 'model-open'; modelID: number }
-  | {
-      type: 'batch';
-      meshes: MeshData[];
-      totalSoFar: number;
-      coordinateInfo?: import('./types.js').CoordinateInfo;
-      nativeTelemetry?: import('./platform-bridge.js').NativeBatchTelemetry;
-      /** Emit-both GPU-instancing: per-batch IFNS shards (transferable). The
-       *  consumer decodes + uploads them as instanced overlays; present only
-       *  once the wasm exposes processGeometryBatchInstanced. */
-      instancedShards?: ArrayBuffer[];
-      /** Opt-in compact `IFGP` binary GPU parametric descriptor blobs (transferable). */
-      gpuParametricBlobs?: ArrayBuffer[];
-      gpuParametricItems?: number;
-      /** Geometry-diff hashes (#924) for instanced-ONLY entities — those whose
-       *  whole geometry went to the shard, so no flat MeshData carries the hash.
-       *  Parallel arrays (express id → hash) so compare still detects changes on
-       *  repeated opaque elements. Present only when geometry hashing is on. */
-      instancedGeometryHashIds?: Uint32Array;
-      instancedGeometryHashValues?: BigUint64Array;
-      /** World boxes (#1891) for those same instanced-only entities: SIX values
-       *  per `instancedGeometryHashIds` entry, `minXYZ` then `maxXYZ`, absolute
-       *  world in the renderer's Y-up frame. A NaN span means that entity
-       *  produced no box; the whole array is omitted when none did. */
-      instancedGeometryAabbValues?: Float64Array;
-      /** Proved enclosed volumes in m³ (#1993) for those same instanced-only
-       *  entities: ONE value per `instancedGeometryHashIds` entry, `NaN` where
-       *  the kernel could not prove one. The whole array is omitted when no
-       *  entity in the batch had a volume. */
-      instancedGeometryVolumeValues?: Float64Array;
-    }
-  | { type: 'colorUpdate'; updates: Map<number, [number, number, number, number]> }
-  | { type: 'rtcOffset'; rtcOffset: { x: number; y: number; z: number }; hasRtc: boolean }
-  | UnitRefusedEvent
-  | {
-      /**
-       * Per-worker memory snapshot, emitted once per geometry worker once
-       * it has finished processing. Aggregated by the viewer's
-       * `memoryAccounting` module to surface total WASM heap and mesh
-       * byte counts across all parallel workers.
-       */
-      type: 'workerMemory';
-      workerIndex: number;
-      wasmHeapBytes: number;
-      meshBytes: number;
-    }
-  /**
-   * Liveness heartbeat from a long-running pre-pass / parallel pipeline.
-   * Carries no payload other than a phase tag. Consumers should treat any
-   * `progress` event as "pipeline still alive" and reset their watchdog.
-   * Existing consumers safely ignore unknown discriminants — this variant
-   * is additive.
-   */
-  | { type: 'progress'; phase: 'prepass' | 'workers' }
-  | {
-      type: 'complete';
-      totalMeshes: number;
-      coordinateInfo: import('./types.js').CoordinateInfo;
-      /** CSG / opening diagnostics aggregated over the whole load (the
-       *  GeometryDiagnostics contract). Omitted when none were recorded or on
-       *  non-parallel load paths. See ./diagnostics.ts for the field semantics
-       *  and which counts are exact vs batch-summed upper bounds. */
-      diagnostics?: import('./diagnostics.js').GeometryDiagnostics;
-      /** Elements skipped because their geometry never finished (#4884); omitted when none. */
-      skippedHungElements?: import('./hung-job-recovery.js').SkippedHungElements;
-      /** Distinct type records whose type geometry the prepass left out as undecodable (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
-      omittedTypeRecords?: number;
-      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans); absent otherwise. */ globalPlanSkipped?: import('./global-instance-plan.js').GlobalPlanSkip;
-    };
 
 // QueuedNativeStreamingEvent and the native stream constants
 // have been extracted to ./geometry-native.ts
@@ -397,86 +314,13 @@ export class GeometryProcessor {
 
   /**
    * Collect ALL meshes for a buffer via the Family-A pre-pass + job-batch
-   * path — the same WASM entry points (`buildPrePassOnce` +
-   * `processGeometryBatch`) that the worker pool and the >256 MB streaming
-   * path already use. This is the single main-thread mesh-production
-   * implementation; it replaces the legacy whole-file
-   * `IfcLiteMeshCollector` / `parseMeshes` path.
-   *
-   * The merge-layers toggle is stateful on the bridge's IfcAPI (applied in
-   * `init()` via `bridge.setMergeLayers`), so the batch path honours it
-   * without any per-call argument. Bytes are passed straight through —
-   * no `TextDecoder` materialization of the whole file.
+   * path — see `./geometry-wasm-streaming.ts`.
    */
-  /**
-   * Surface the world→render metadata (unit scale + applied RTC offset) from
-   * a pre-pass result onto the coordinate handler (issue #945). Used by the
-   * sync WASM mesh path and the streaming path; the federation-override rule
-   * itself lives in `resolveRtcFrame` (rtc-frame.ts), shared with
-   * `geometry-parallel.ts`.
-   */
-  private applyPrePassMetadata(
-    prePass: ByteStreamingPrePassResult,
-    sharedRtcOffset?: { x: number; y: number; z: number },
-  ): RtcFrame {
-    const frame = resolveRtcFrame(prePass, sharedRtcOffset);
-    this.coordinateHandler.setWasmMetadata(
-      prePass.unitScale,
-      frame.needsShift ? { x: frame.x, y: frame.y, z: frame.z } : null,
-      frame,
-      prePass.siteOrigin,
-    );
-    return frame;
-  }
-
   private collectMeshesViaPrePass(
     buffer: Uint8Array,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
-    if (!this.bridge) {
-      throw new Error('WASM bridge not initialized');
-    }
-
-    const api = this.bridge.getApi();
-    const prePass = buildPrePassWithFinishes(api, buffer);
-    const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
-    const rtc = this.applyPrePassMetadata(prePass, sharedRtcOffset);
-    try {
-      const meshes: MeshData[] = [];
-      const totalJobs = prePass.totalJobs ?? 0;
-
-      if (prePass.jobs && totalJobs > 0) {
-        // One batch over all jobs — synchronous callers want the full set.
-        const collection = api.processGeometryBatch(
-          buffer,
-          prePass.jobs,
-          prePass.unitScale,
-          rtc.x,
-          rtc.y,
-          rtc.z,
-          rtc.needsShift,
-          prePass.voidKeys,
-          prePass.voidCounts,
-          prePass.voidValues,
-          prePass.styleIds,
-          prePass.styleColors,
-          prePass.planeAngleToRadians,
-          prePass.materialElementIds,
-          prePass.materialColorCounts,
-          prePass.materialColors,
-        );
-        // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
-        // and past V8's ~65k argument ceiling that throws RangeError "Maximum
-        // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
-        const batch = convertMeshCollectionToBatch(collection);
-        for (let i = 0; i < batch.length; i++) meshes.push(batch[i]);
-      }
-
-      return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
-    } finally {
-      // Always release the pre-pass cache — even if processGeometryBatch throws.
-      api.clearPrePassCache?.();
-    }
+    return collectMeshesViaPrePass(this.bridge, this.coordinateHandler, buffer, sharedRtcOffset);
   }
 
   /**
@@ -486,10 +330,6 @@ export class GeometryProcessor {
     return this.collectMeshesViaPrePass(buffer);
   }
 
-  // getStreamingBatchSize, convertMeshCollectionToBatch,
-  // convertInstancedCollectionToBatch, and withBuildingRotation have been
-  // extracted to ./geometry-coordinate.ts and are used as free functions.
-
   private async *processStreamingBytes(
     buffer: Uint8Array,
     batchConfig: number | DynamicBatchConfig,
@@ -497,76 +337,14 @@ export class GeometryProcessor {
     // every model shares one coordinate space — mirrors `geometry-parallel.ts`.
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): AsyncGenerator<StreamingGeometryEvent> {
-    if (!this.bridge) {
-      throw new Error('WASM bridge not initialized');
-    }
-
-    const api = this.bridge.getApi();
-    const prePass = buildPrePassWithFinishes(api, buffer);
-    const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
-    const rtc = this.applyPrePassMetadata(prePass, sharedRtcOffset);
-
-    // try/finally releases the pre-pass cache on every exit: the totalJobs===0
-    // early return, a throw, or the consumer abandoning the generator.
-    try {
-      yield { type: 'model-open', modelID: 0 };
-
-      // Always publish the selected frame, including authoritative false/zero.
-      yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
-      if (prePass.unitRefused) yield { type: 'unitRefused' };
-
-      const buildingRotation = prePass.buildingRotation ?? undefined;
-      if (!prePass.jobs || prePass.totalJobs === 0) {
-        const coordinateInfo = withBuildingRotation(
-          this.coordinateHandler.getFinalCoordinateInfo(),
-          buildingRotation,
-        );
-        yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omitted };
-        return;
-      }
-
-      const batchSize = getStreamingBatchSize(buffer, batchConfig);
-      // Cap at ~30 batches max to avoid excessive per-batch overhead
-      const maxBatches = 30;
-      const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
-      let totalMeshes = 0;
-
-      const gpApi = api as { setGpuParametricEnabled?: (enabled: boolean) => void };
-      for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
-        const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
-        const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
-        let collection: ReturnType<typeof api.processGeometryBatch>;
-        // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
-        // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
-        if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(true);
-        try {
-          collection = api.processGeometryBatch(
-            buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
-            prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
-            prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
-          );
-        } finally {
-          if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(false);
-        }
-        const gp = extractCollectionGpuParametric(collection);
-        const batch = convertMeshCollectionToBatch(collection);
-        if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
-        this.coordinateHandler.processMeshesIncremental(batch);
-        totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
-        const currentCoordinateInfo = this.coordinateHandler.getCurrentCoordinateInfo();
-        const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;
-        yield { type: 'batch', meshes: batch, totalSoFar: totalMeshes, coordinateInfo: coordinateInfo || undefined, ...gp };
-        await yieldForPaint();
-      }
-
-      const coordinateInfo = withBuildingRotation(
-        this.coordinateHandler.getFinalCoordinateInfo(),
-        buildingRotation,
-      );
-      yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
-    } finally {
-      api.clearPrePassCache?.();
-    }
+    yield* processStreamingBytes(
+      this.bridge,
+      this.coordinateHandler,
+      this.gpuParametric,
+      buffer,
+      batchConfig,
+      sharedRtcOffset,
+    );
   }
 
   /**
@@ -1015,36 +793,7 @@ export class GeometryProcessor {
    * @param buffer IFC file buffer
    */
   parseGridAxes(buffer: Uint8Array, frame?: RtcFrame): GridAxis[] | null {
-    if (!this.bridge || !this.bridge.isInitialized()) {
-      return null;
-    }
-    const content = safeUtf8Decode(buffer);
-    // GridAxisCollection and each GridAxisJs from getAxis are wasm-bindgen
-    // handles owning WASM memory — free them deterministically (AGENTS.md §7).
-    const collection = this.bridge.parseGridAxes(content, frame);
-    try {
-      const axes: GridAxis[] = [];
-      for (let i = 0; i < collection.length; i++) {
-        const a = collection.getAxis(i);
-        if (!a) continue;
-        try {
-          const start = a.start;
-          const end = a.end;
-          axes.push({
-            gridId: a.gridId,
-            axisId: a.axisId,
-            tag: a.tag,
-            start: [start[0], start[1], start[2]],
-            end: [end[0], end[1], end[2]],
-          });
-        } finally {
-          a.free();
-        }
-      }
-      return axes;
-    } finally {
-      collection.free();
-    }
+    return parseGridAxesViaBridge(this.bridge, buffer, frame);
   }
 
   /** IFC Z-up swept-disk curves in metres; omitted IDs select all, empty IDs none; null until init. */

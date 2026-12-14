@@ -19,7 +19,7 @@ export type CopcSourceDescriptor =
   | { kind: 'blob'; blob: Blob }
   | { kind: 'http'; url: string; headers?: Record<string, string> };
 
-export type WorkerSourceFormat = 'las' | 'laz' | 'ply' | 'pcd' | 'e57' | 'pts' | 'xyz';
+type WorkerSourceFormat = 'las' | 'laz' | 'ply' | 'pcd' | 'e57' | 'pts' | 'xyz';
 
 /** main → worker */
 export type WorkerRequest =

@@ -13,7 +13,7 @@
 import { WORKER_CODE } from './scan-worker-source.js';
 import { accountWorkerMessages } from '@ifc-lite/load-trace';
 
-export interface EntityRefWorkerResult {
+interface EntityRefWorkerResult {
   expressId: number;
   type: string;
   byteOffset: number;

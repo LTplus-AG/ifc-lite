@@ -52,7 +52,7 @@ export const DEFAULT_HUNG_JOB_TIMEOUT_MS = 45_000;
 
 /** A SINGLE-job call is only skipped after this multiple of the budget (90 s by
  *  default), so an element that is merely slow is never dropped. */
-export const SINGLE_JOB_SKIP_FACTOR = 2;
+const SINGLE_JOB_SKIP_FACTOR = 2;
 
 /** Once a busy worker has been silent for this fraction of the budget (30 s by
  *  default, under the viewer's 40 s watchdog) the monitor reports pool liveness
@@ -82,7 +82,7 @@ const SUSPEND_GAP_INTERVALS = 3;
 export const MAX_HUNG_JOB_RECOVERIES = 16;
 
 /** One unfinished job slice as dispatched to a worker. */
-export interface LedgerSlice {
+interface LedgerSlice {
   seq: number;
   /** Flat `[expressId, byteStart, byteEnd]` triples — a private copy. */
   jobs: Uint32Array;

@@ -37,7 +37,7 @@ import { ShadowPass, resolveShadowMapResolution } from './shadow-pass.js';
 import { SkyPass } from './sky-pass.js';
 import type { BatchedMesh, ExtraClipPlane, Mesh, RenderOptions, Vec3 } from './types.js';
 
-export interface SectionPlaneFrameState {
+interface SectionPlaneFrameState {
   normal: [number, number, number];
   distance: number;
   enabled: boolean;
@@ -61,7 +61,7 @@ export interface PackIndividualMeshUniformsInput {
   extraClipPlanes: readonly ExtraClipPlane[];
 }
 
-export interface SunShadowPassState {
+interface SunShadowPassState {
   getShadowPass(): ShadowPass | null;
   setShadowPass(pass: ShadowPass | null): void;
   getShadowsWired(): boolean;
@@ -90,7 +90,7 @@ export interface SunShadowPassInput {
   state: SunShadowPassState;
 }
 
-export interface SkyPassState {
+interface SkyPassState {
   getSkyPass(): SkyPass | null;
   setSkyPass(pass: SkyPass | null): void;
 }

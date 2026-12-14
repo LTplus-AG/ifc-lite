@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return INTERNAL_ERROR instead of READ_ONLY when rejecting mutate tools in readOnly mode so server.test.ts fails (#13375).",
+  "key": "packages/mcp/src/tool-dispatch.ts",
+  "mutation": "tests/evidence/mcp-tool-dispatch/break-readonly-code.oracle.patch",
+  "test": "packages/mcp/src/server.test.ts"
+}

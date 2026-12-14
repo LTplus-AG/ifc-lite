@@ -39,7 +39,7 @@ interface NativeGeometryCacheStreamStatus {
   readyMeshes: number; done: boolean; failed: boolean; errorMessage?: string;
 }
 
-export interface NativeStreamingStatsResponse {
+interface NativeStreamingStatsResponse {
   totalMeshes: number; totalVertices: number; totalTriangles: number;
   parseTimeMs: number; entityScanTimeMs?: number; lookupTimeMs?: number;
   preprocessTimeMs?: number; geometryTimeMs: number; totalTimeMs?: number;
@@ -65,7 +65,7 @@ const MAX_DEFERRED_MESHES_PER_DRAIN = 8192;
 const MAX_DEFERRED_DRAIN_MS = 10;
 
 /** Normalize a native streaming completion payload into `GeometryStats`. */
-export function toGeometryStats(stats: NativeStreamingStatsResponse): GeometryStats {
+function toGeometryStats(stats: NativeStreamingStatsResponse): GeometryStats {
   return {
     totalMeshes: stats.totalMeshes,
     totalVertices: stats.totalVertices,

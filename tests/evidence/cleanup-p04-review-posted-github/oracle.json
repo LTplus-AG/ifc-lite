@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-review-posted's fork check into scripts/lib/review-posted-github.mjs must keep comparing repository names case-insensitively; a case-sensitive compare reads a differently cased --repo as a fork and excuses every failing verdict.",
+  "key": "scripts/lib/review-posted-github.mjs",
+  "mutation": "tests/evidence/cleanup-p04-review-posted-github/case-insensitive-fork.oracle.patch",
+  "test": "scripts/check-review-posted.test.mjs"
+}

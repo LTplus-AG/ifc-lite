@@ -112,8 +112,15 @@ export interface UseGanttBarDragResult {
 export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragResult {
   const { range, pixelWidth, scale } = opts;
   const sessionRef = useRef<DragSession | null>(null);
-  const removeCancelRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => { removeCancelRef.current?.(); removeCancelRef.current = null; }, []);
+  const detachListenersRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    detachListenersRef.current?.();
+    detachListenersRef.current = null;
+    if (sessionRef.current) {
+      useViewerStore.getState().abortScheduleTransaction();
+      sessionRef.current = null;
+    }
+  }, []);
   const [live, setLive] = useState<BarDragLive>({
     taskGlobalId: null, mode: null, liveStartMs: 0, liveFinishMs: 0,
   });
@@ -194,24 +201,6 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
     });
   }, [scale]);
 
-  const onPointerUp = useCallback(() => {
-    detach();
-    endDrag(true);
-  }, [endDrag]);
-
-  const onPointerCancel = useCallback(() => {
-    detach();
-    endDrag(false);
-  }, [endDrag]);
-
-  function detach() {
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerCancel);
-    removeCancelRef.current?.();
-    removeCancelRef.current = null;
-  }
-
   const onPointerDown = useCallback((
     e: React.PointerEvent<SVGElement>,
     taskGlobalId: string,
@@ -259,20 +248,41 @@ export function useGanttBarDrag(opts: UseGanttBarDragOptions): UseGanttBarDragRe
       liveFinishMs: origFinish,
     };
 
+    detachListenersRef.current?.();
+    let removeCancel: (() => void) | null = null;
+    const detach = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      removeCancel?.();
+      removeCancel = null;
+      if (detachListenersRef.current === detach) {
+        detachListenersRef.current = null;
+      }
+    };
+    const handlePointerUp = () => {
+      detach();
+      endDrag(true);
+    };
+    const handlePointerCancel = () => {
+      detach();
+      endDrag(false);
+    };
+
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerCancel);
-    removeCancelRef.current?.();
-    removeCancelRef.current = registerKeyboardCommand('schedule.cancelDrag', () => {
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    removeCancel = registerKeyboardCommand('schedule.cancelDrag', () => {
       detach();
       endDrag(false);
     }, { allowInTextEntry: true, ignoreModifiers: true, priority: KEYBOARD_PRIORITY.pointerDrag });
+    detachListenersRef.current = detach;
 
     setLive({
       taskGlobalId, mode,
       liveStartMs: origStart, liveFinishMs: origFinish,
     });
-  }, [range, pixelWidth, onPointerMove, onPointerUp, onPointerCancel, endDrag]);
+  }, [range, pixelWidth, onPointerMove, endDrag]);
 
   return { onPointerDown, live };
 }

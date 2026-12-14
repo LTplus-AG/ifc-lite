@@ -416,3 +416,33 @@ fn spatial_segment_uses_ref_direction_for_heading_and_axis_for_tilt_13373() {
     };
     assert!(error.to_string().contains("Curve segment must be a reference"));
 }
+
+/// #13567. Exercise the segment sampler directly. The strict alignment
+/// validator would reject bad records before they reached this path.
+#[test]
+fn planar_sampler_defaults_only_an_omitted_heading_13373() {
+    let sample = |coords: &str, ratios: &str, reference: &str| {
+        let data = format!(
+            "DATA;\n#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
+             #3=IFCAXIS2PLACEMENT2D(#1,{reference});\n#4=IFCVECTOR(#2,1.);\n\
+             #5=IFCLINE(#1,#4);\n#6=IFCCURVESEGMENT(.CONTINUOUS.,#3,0.,4.,#5);\nENDSEC;"
+        );
+        let mut decoder = EntityDecoder::new(&data);
+        let segment = decoder.decode_by_id(6).unwrap();
+        let points = crate::curve_segment::sample_curve_segment(&segment, &mut decoder);
+        (points, decoder.refused_record_ids())
+    };
+    let (valid, refused) = sample("7.,-3.", "1.,0.", "$");
+    assert!(refused.is_empty());
+    let [start, end] = valid.as_deref().unwrap() else {
+        panic!("a line segment should have two endpoints");
+    };
+    assert_eq!([start.x, start.y, start.z], [7., -3., 0.]);
+    assert_eq!([end.x, end.y, end.z], [11., -3., 0.]);
+
+    for (coords, ratios, id) in [("7.", "1.,0.", 1), ("7.,-3.", "1.,$", 2)] {
+        let (points, refused) = sample(coords, ratios, "#2");
+        assert!(points.is_none(), "sampled malformed leaf #{id}");
+        assert_eq!(refused, [id]);
+    }
+}

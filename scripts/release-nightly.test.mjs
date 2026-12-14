@@ -108,6 +108,12 @@ test('vetPlan: drops a stable version and a first publish, with every dependent,
   assert.match(got.dropped.join('\n'), /uses-dependent@.*depends on @ifc-lite\/uses-stable/);
 });
 
+test('vetPlan: leaves out server-bin, whose binary only the stable release builds', () => {
+  const got = vetPlan({ plan: [[entry('@ifc-lite/server-bin', nightly('4.2.3')), entry('@ifc-lite/geo', nightly('0.2.1'))]], sha: SHA, privateNames: new Set(), tagsOf: onNpm, depsOf: noDeps });
+  assert.deepEqual(got.plan.flat().map((e) => e.name), ['@ifc-lite/geo']);
+  assert.match(got.dropped[0], /server-v<version> GitHub release/);
+});
+
 test('vetPlan: refuses another commit, a private package and a git-tag entry', () => {
   const plan = [[
     entry('@ifc-lite/old', nightly('1.0.0', OTHER)),

@@ -943,8 +943,8 @@ jobs:
   # the plan (changesets skips them, and the vet refuses one if it were).
   # Install one with `npm i @ifc-lite/<pkg>@nightly`.
   #
-  # Skips cleanly when no commit in the last 40 is green, when nothing is
-  # pending, or when every package's `nightly` already names that commit.
+  # Skips when nothing is pending or every package's `nightly` already names
+  # that commit. Fails (and reports) when no commit in the last 40 is green.
   nightly:
     name: Nightly snapshot release
     # `release-publish` only deploys from main; this keeps a dispatch on any

@@ -93,6 +93,13 @@ export function isNightlyOf(version, sha) {
   return m !== null && m[1] === commitSuffix(sha);
 }
 
+/** Packages a nightly cannot serve, and why. */
+export const NIGHTLY_EXCLUDED = new Map([
+  // Its install downloads the binary from the `server-v<own version>` GitHub
+  // release, which only the stable release creates (packages/server-bin/src/binary.ts).
+  ['@ifc-lite/server-bin', 'its binary comes from the server-v<version> GitHub release, which only the stable release creates'],
+]);
+
 /** Any nightly snapshot version, of any commit. */
 const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
 
@@ -108,7 +115,8 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  *     no changeset): it belongs to the stable release, not to `nightly`;
  *   - a package not on npm at all: a nightly must never be its first version
  *     (npm would point `latest` at it), and trusted publishing cannot create
- *     a package anyway (E404 on PUT). Its first version is published by hand.
+ *     a package anyway (E404 on PUT). Its first version is published by hand;
+ *   - a package in NIGHTLY_EXCLUDED.
  * REFUSED, failing the run: a private package, a git-tag entry, or a nightly
  * of another commit. None can happen unless something upstream broke.
  *
@@ -126,6 +134,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf }) {
     if (entry.kind !== 'publish') problems.push(`${id}: unexpected ${entry.kind} entry (nightlies create no git tags)`);
     else if (privateNames.has(entry.name)) problems.push(`${id}: the package is private`);
     else if (NIGHTLY_VERSION.test(entry.version) && !isNightlyOf(entry.version, sha)) problems.push(`${id}: a nightly of another commit than ${sha.slice(0, 9)}`);
+    else if (NIGHTLY_EXCLUDED.has(entry.name)) why.set(entry.name, `${id}: ${NIGHTLY_EXCLUDED.get(entry.name)}`);
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
   }
@@ -172,7 +181,7 @@ function readTarget(env) {
   const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
-    const page = ghJson(['--method', 'GET', `repos/${repo}/commits/${sha}/check-runs`, '-f', `check_name=${CI_GATE}`, '-F', 'per_page=100', '--jq', '{total: .total_count, runs: [.check_runs[] | {started_at, conclusion, status}]}']);
+    const page = ghJson([`repos/${repo}/commits/${sha}/check-runs`, '--method', 'GET', '-f', `check_name=${CI_GATE}`, '-F', 'per_page=100', '--jq', '{total: .total_count, runs: [.check_runs[] | {started_at, conclusion, status}]}']);
     // A partial read cannot prove "green", and it must not read as "absent" either.
     if (page.total > page.runs.length) throw new Error(`more '${CI_GATE}' runs on ${sha.slice(0, 9)} than one page returned`);
     return latestVerdict(page.runs);

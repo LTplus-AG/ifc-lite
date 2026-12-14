@@ -19,12 +19,137 @@ import {
 
 export const isValidExpressId = (id: number): boolean => Number.isSafeInteger(id);
 
+interface TriviaSkipper {
+  skip: (from: number, monotonic?: boolean) => number;
+}
+
+/**
+ * Memoized STEP trivia skipper with a monotonic comment-closer cache over
+ * `text[start..limit)`. Returns `-1` when an unclosed block comment is hit.
+ */
+function createTriviaSkipper(
+  text: string,
+  start: number,
+  limit: number,
+  lastCloser: number,
+): TriviaSkipper {
+  const closers: number[] = [];
+  let closerScanned = start;
+  let outerIdx = 0;
+  let memo: Map<number, number> | undefined;
+
+  const ensureCloser = (search: number): boolean => {
+    if (lastCloser < search || search + 2 > limit) return false;
+    while (closerScanned < limit && (closers.length === 0 || closers[closers.length - 1] < search)) {
+      const hit = text.indexOf('*/', closerScanned);
+      if (hit < 0 || hit + 2 > limit) {
+        closerScanned = limit;
+        break;
+      }
+      closers.push(hit);
+      closerScanned = hit + 2;
+    }
+    return closers.length > 0 && closers[closers.length - 1] >= search;
+  };
+
+  const findCloserIdx = (search: number, hintIdx: number): number => {
+    if (!ensureCloser(search)) return -1;
+    if (hintIdx >= 0 && hintIdx < closers.length && (hintIdx === 0 || closers[hintIdx - 1] < search)) {
+      let idx = hintIdx;
+      while (idx < closers.length && closers[idx] < search) idx++;
+      return idx < closers.length ? idx : -1;
+    }
+    let lo = 0;
+    let hi = closers.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (closers[mid] < search) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < closers.length ? lo : -1;
+  };
+
+  const skip = (from: number, monotonic = false): number => {
+    const cachedStart = memo?.get(from);
+    if (cachedStart !== undefined) return cachedStart;
+    let p = from;
+    let idx = -1;
+    let trail: number[] | undefined;
+    for (;;) {
+      while (p < limit && isStepSpaceCode(text.charCodeAt(p))) p++;
+      const cached = memo?.get(p);
+      if (cached !== undefined) {
+        p = cached;
+        break;
+      }
+      if (p + 1 >= limit || text.charCodeAt(p) !== 0x2f /* / */ || text.charCodeAt(p + 1) !== 0x2a /* * */) {
+        break;
+      }
+      (trail ??= []).push(p);
+      const hint = idx >= 0 ? idx + 1 : monotonic ? outerIdx : -1;
+      const nextIdx = findCloserIdx(p + 2, hint);
+      if (nextIdx < 0) {
+        p = -1;
+        break;
+      }
+      if (idx < 0 && monotonic) outerIdx = nextIdx;
+      idx = nextIdx;
+      p = closers[idx] + 2;
+      const cachedAfter = memo?.get(p);
+      if (cachedAfter !== undefined) {
+        p = cachedAfter;
+        break;
+      }
+      trail.push(p);
+    }
+    if (trail !== undefined) {
+      memo ??= new Map();
+      for (const node of trail) memo.set(node, p);
+    }
+    return p;
+  };
+
+  return { skip };
+}
+
+function literalClosedCleanlyWith(text: string, end: number, trivia: TriviaSkipper): -1 | 0 | 1 {
+  const after = text.charCodeAt(end);
+  if (after === 0x2c || after === 0x29) return 1;
+  let wrap = end;
+  while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+  if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
+  const next = trivia.skip(end);
+  if (next < 0) return -1;
+  const code = text.charCodeAt(next);
+  return code === 0x2c || code === 0x29 ? 1 : 0;
+}
+
+/** Express id if `q` starts a record head (`#digits = (` or `#digits = TYPE (`), else undefined. */
+function resyncRecordHeadIdWith(text: string, q: number, trivia: TriviaSkipper): number | undefined {
+  if (text.charCodeAt(q) !== 0x23 /* # */) return undefined;
+  let d = q + 1;
+  while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
+  if (d === q + 1) return undefined;
+  const eq = trivia.skip(d);
+  if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return undefined;
+  const afterEq = trivia.skip(eq + 1);
+  if (afterEq < 0) return undefined;
+  const id = Number(text.slice(q + 1, d));
+  if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
+  if (!isTypeLeadCode(text.charCodeAt(afterEq))) return undefined;
+  const open = trivia.skip(scanTypeTokenEnd(text, afterEq + 1));
+  return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
+}
+
 export function maxReservedIdFrom(text: string, from: number, lastCloser: number): number {
   let maxId = 0;
+  const trivia = createTriviaSkipper(text, from, text.length, lastCloser);
+  const checkedHeads = new Set<number>();
   const reserveAfterTrivia = (offset: number): void => {
-    const q = skipTriviaBounded(text, offset, lastCloser);
-    if (q < 0) return;
-    const id = resyncRecordHeadId(text, q, lastCloser);
+    const q = trivia.skip(offset, true);
+    if (q < 0 || checkedHeads.has(q)) return;
+    checkedHeads.add(q);
+    const id = resyncRecordHeadIdWith(text, q, trivia);
     if (id !== undefined && isValidExpressId(id) && id > maxId) maxId = id;
   };
 
@@ -34,13 +159,13 @@ export function maxReservedIdFrom(text: string, from: number, lastCloser: number
   while (p < text.length) {
     const c = text.charCodeAt(p);
     if (c === 0x0d || c === 0x0a) {
-      p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;
+      while (p < text.length && isStepSpaceCode(text.charCodeAt(p))) p++;
       reserveAfterTrivia(p);
       afterDelim = false;
     } else if (isStepSpaceCode(c)) {
       p++;
     } else if (c === 0x2f /* / */ && text.charCodeAt(p + 1) === 0x2a /* * */) {
-      const next = skipTriviaBounded(text, p, lastCloser);
+      const next = trivia.skip(p, true);
       if (next >= 0) {
         p = next;
         reserveAfterTrivia(p);
@@ -51,7 +176,7 @@ export function maxReservedIdFrom(text: string, from: number, lastCloser: number
     } else if (c === 0x27 /* ' */) {
       if (afterDelim) {
         const end = stepStringLiteralEnd(text, p);
-        if (end >= 0 && literalClosedCleanlyBounded(text, end, lastCloser) === 1) {
+        if (end >= 0 && literalClosedCleanlyWith(text, end, trivia) === 1) {
           let wrap = end;
           while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
           if (wrap > end && text.charCodeAt(wrap) === 0x27) {

@@ -3767,3 +3767,104 @@ test('dataMarkerEnd ignores bare semicolons inside ed.3 DATA parameter lists lik
     'unedited null export stays untouched',
   );
 });
+
+class LinearBudgetExceededError extends Error {}
+
+function runWithLinearScanBudget<T>(
+  label: string,
+  budget: number,
+  fn: () => T,
+): { result: T; ops: number } {
+  const origIndexOf = String.prototype.indexOf;
+  const origLastIndexOf = String.prototype.lastIndexOf;
+  const origCharCodeAt = String.prototype.charCodeAt;
+  let ops = 0;
+  let exceeded: LinearBudgetExceededError | undefined;
+  const restorePrototypes = (): void => {
+    String.prototype.indexOf = origIndexOf;
+    String.prototype.lastIndexOf = origLastIndexOf;
+    String.prototype.charCodeAt = origCharCodeAt;
+  };
+  const charge = (cost: number): void => {
+    ops += cost;
+    if (ops > budget && exceeded === undefined) {
+      exceeded = new LinearBudgetExceededError(`${label}: exceeded linear scan budget ${budget} (${ops} ops)`);
+      restorePrototypes();
+      throw exceeded;
+    }
+  };
+  // Temporary prototype spy to enforce O(n) indexOf scanning without wall-clock assertions.
+  // eslint-disable-next-line no-extend-native
+  String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
+    const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
+    const hit = origIndexOf.call(this, search, fromIndex);
+    charge(hit >= 0 ? hit - start + 1 : this.length - start + 1);
+    return hit;
+  };
+  // Temporary prototype spy to enforce O(n) lastIndexOf scanning without wall-clock assertions.
+  // eslint-disable-next-line no-extend-native
+  String.prototype.lastIndexOf = function lastIndexOfSpy(this: string, search: string, fromIndex?: number): number {
+    const num = fromIndex === undefined ? Number.NaN : Number(fromIndex);
+    const start = Number.isNaN(num) ? this.length : Math.max(0, Math.min(this.length, Math.trunc(num)));
+    const hit = origLastIndexOf.call(this, search, fromIndex);
+    charge(hit >= 0 ? start - hit + 1 : start + 1);
+    return hit;
+  };
+  // Temporary prototype spy to enforce O(n) charCodeAt reads without wall-clock assertions.
+  // eslint-disable-next-line no-extend-native
+  String.prototype.charCodeAt = function charCodeAtSpy(this: string, index: number): number {
+    charge(1);
+    return origCharCodeAt.call(this, index);
+  };
+  try {
+    const result = fn();
+    if (exceeded !== undefined) throw exceeded;
+    return { result, ops };
+  } catch (err) {
+    if (exceeded !== undefined) throw exceeded;
+    throw err;
+  } finally {
+    restorePrototypes();
+  }
+}
+
+function makeMinimalStep(body: string): string {
+  return [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    body,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+}
+
+test('B1 A6: maxReservedIdFrom skips repeated newlines in linear time (#13370 Neon r2 B1 A6)', () => {
+  const n = 2_000;
+  const cases = [
+    {
+      label: 'unterminated quote followed by N newlines and X',
+      body: `#1=IFCWALL('unterminated\n${'\n'.repeat(n)}X\n`,
+      expectedScheduleId: '#2=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unterminated quote followed by N newlines and #50 record',
+      body: `#1=IFCWALL('unterminated\n${'\n'.repeat(n)}#50=IFCWALL($);\n`,
+      expectedScheduleId: '#51=IFCWORKSCHEDULE(',
+    },
+  ];
+
+  for (const { label, body, expectedScheduleId } of cases) {
+    const source = makeMinimalStep(body);
+    const budget = source.length * 24;
+    const { result: out } = runWithLinearScanBudget(label, budget, () =>
+      injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false }),
+    );
+    assert.ok(out.includes(expectedScheduleId), `${label}: expected ${expectedScheduleId}`);
+  }
+});

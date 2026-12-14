@@ -17,7 +17,7 @@
  * file in the tree, and the pairing rule's deliberately over-eager taint
  * propagation (a helper's return value taints its own name; any call to that
  * name then taints its binding, regardless of that call's actual arguments --
- * see `computeTainted` in source-text-assertion-detect.mjs) turned one `.mjs`
+ * see `computeTainted` in source-text-assertion-taint.mjs) turned one `.mjs`
  * import into hundreds of unrelated hits on values like a spawned process's
  * `stdout`. `.ts`/`.tsx`/`.mts` never hit this because this repo's TS imports
  * omit the extension, so the same hole was latent there too and this closes it

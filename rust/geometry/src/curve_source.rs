@@ -149,37 +149,26 @@ pub(crate) fn line_basis(
     Ok((origin, (direction * magnitude).into()))
 }
 
-/// Missing or nonnumeric components default to zero on the mesh path.
-fn mesh_components(values: &[AttributeValue]) -> [f64; 3] {
-    std::array::from_fn(|i| {
-        values.get(i).and_then(AttributeValue::as_float).unwrap_or(0.0)
-    })
-}
-
-/// Preserve the mesh reader's recovery for malformed line coordinates and
-/// vectors. Analytic descriptions use [`line_basis`] and reject these values.
+/// Mesh sampling needs a valid origin. An unusable orientation recovers
+/// as a whole vector after the decoder records the malformed leaf.
 pub(crate) fn mesh_line_basis(
     line: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<([f64; 3], [f64; 3])> {
     // get_line_points_3d is public and may receive the wrong record type.
-    let pnt = resolve(line.attr(slot::IfcLine::PNT.index()), decoder)?;
-    let coords = pnt
-        .list_at(slot::IfcCartesianPoint::COORDINATES.index())
-        .ok_or_else(|| invalid("Line Pnt missing coordinates"))?;
-    let origin = mesh_components(coords);
+    let origin = decoder
+        .point3_at(line, slot::IfcLine::PNT.index())?
+        .ok_or_else(|| invalid("Line missing Pnt"))?;
 
     let vector = resolve(line.attr(slot::IfcLine::DIR.index()), decoder)?;
     let magnitude = vector
         .real_at(slot::IfcVector::MAGNITUDE.index())
         .unwrap_or(1.0);
-    let orientation = vector
-        .attr(slot::IfcVector::ORIENTATION.index())
-        .and_then(|a| decoder.resolve_ref(a).ok().flatten())
-        .and_then(|direction| {
-            let ratios = direction.list_at(slot::IfcDirection::DIRECTION_RATIOS.index())?;
-            Some(Vector3::from(mesh_components(ratios)))
-        })
+    let orientation = decoder
+        .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
+        .ok()
+        .flatten()
+        .map(Vector3::from)
         .and_then(|v| v.try_normalize(tol::DIRECTION_MIN_LEN))
         .unwrap_or_else(Vector3::x);
     Ok((origin, (orientation * magnitude).into()))

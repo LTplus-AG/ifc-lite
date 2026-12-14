@@ -57,6 +57,7 @@ pub(super) type BatchOutput = (
     GeometryDiagnostics,
     Vec<ShardOccurrence>,
 );
+pub(super) type BatchOutputWithGpu = (BatchOutput, Vec<u8>);
 type Finish = Option<ifc_lite_processing::style::SpecularMaterial>;
 pub(super) type FinishedMesh = (ifc_lite_processing::MeshData, Finish, u32);
 
@@ -67,7 +68,7 @@ pub(super) fn rtc(wire: &BatchWire<'_>) -> [f64; 3] {
         [0.0; 3]
     }
 }
-pub(super) fn flat((outputs, csg_diag, _): BatchOutput, wire: &BatchWire<'_>) -> MeshCollection {
+pub(super) fn flat(((outputs, csg_diag, _), gpu_parametric): BatchOutputWithGpu, wire: &BatchWire<'_>) -> MeshCollection {
     let mut mesh_collection = MeshCollection::with_capacity(wire.jobs_flat.len() / 3);
     if wire.needs_shift {
         mesh_collection.set_rtc_offset(wire.rtc_x, wire.rtc_y, wire.rtc_z);
@@ -82,6 +83,7 @@ pub(super) fn flat((outputs, csg_diag, _): BatchOutput, wire: &BatchWire<'_>) ->
         }
     }
     mesh_collection.set_diagnostics(csg_diag);
+    mesh_collection.set_gpu_parametric(gpu_parametric);
     mesh_collection
 }
 pub(super) fn instanced((outputs, _, _): BatchOutput, wire: &BatchWire<'_>) -> Vec<u8> {
@@ -131,12 +133,18 @@ pub(super) fn instanced((outputs, _, _): BatchOutput, wire: &BatchWire<'_>) -> V
     ifc_lite_geometry::encode_refs_with_styles(&refs, &collated, &wires, &styles)
 }
 pub(super) fn partitioned(
-    (outputs, csg_diag, shard_occurrences): BatchOutput,
+    ((outputs, csg_diag, shard_occurrences), gpu_parametric): BatchOutputWithGpu,
     wire: &BatchWire<'_>,
     global_plan: Option<super::global_plan::SharedGlobalPlan>,
 ) -> PartitionedBatch {
     if let Some(plan) = global_plan {
-        return super::global_instancing::partitioned_global(outputs, csg_diag, &plan, wire);
+        return super::global_instancing::partitioned_global(
+            outputs,
+            csg_diag,
+            &plan,
+            wire,
+            gpu_parametric,
+        );
     }
     let mut mesh_collection = MeshCollection::with_capacity(wire.jobs_flat.len() / 3);
     if wire.needs_shift {
@@ -203,6 +211,7 @@ pub(super) fn partitioned(
         mesh_collection,
         csg_diag,
         rtc(wire),
+        gpu_parametric,
     )
 }
 fn encode_partition(
@@ -211,6 +220,7 @@ fn encode_partition(
     mut mesh_collection: MeshCollection,
     csg_diag: GeometryDiagnostics,
     rtc: [f64; 3],
+    gpu_parametric: Vec<u8>,
 ) -> PartitionedBatch {
     // Each materialized template and each pose-only occurrence contributes
     // one shard instance to the viewer's mesh total.
@@ -269,5 +279,6 @@ fn encode_partition(
         meshes: Some(mesh_collection),
         shard,
         instanced_occurrences,
+        gpu_parametric,
     }
 }

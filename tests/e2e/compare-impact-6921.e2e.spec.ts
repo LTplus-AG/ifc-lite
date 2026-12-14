@@ -33,7 +33,7 @@ const state = <T>(page: Page, read: (s: StoreState) => T) => page.evaluate((fn) 
 }, read.toString());
 
 gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU load of the same IFC (#13182)', async ({ page }) => {
-  const fixture = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
+  const fixture = 'tests/models/ara3d/ISSUE_034_HouseZ.ifc';
   test.skip(!existsSync(fixture), 'Run pnpm fixtures');
   const buffer = await readFile(fixture);
   await page.addInitScript(() => {
@@ -47,19 +47,19 @@ gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU l
     };
   });
   await new ViewerBenchmarkPage(page).setup({ query: '?perfTrace=1&perf.gpuTessellation=1&perf.opfsCache=0&meshCache=0' });
-  await page.locator('#file-input-open').setInputFiles({ name: 'FZK GPU.ifc', mimeType: 'application/octet-stream', buffer });
+  await page.locator('#file-input-open').setInputFiles({ name: 'HouseZ GPU.ifc', mimeType: 'application/octet-stream', buffer });
   const settled = () => page.evaluate(() => (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__?.() ?? false);
   await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(1);
   await expect.poll(settled, { timeout: 120_000 }).toBe(true);
   await expect.poll(() => page.evaluate(() => (globalThis as { tessellatedDraws?: number }).tessellatedDraws ?? 0)).toBeGreaterThan(0);
 
   await page.evaluate(() => { (globalThis as { __IFC_LITE_GPU_TESSELLATION?: number }).__IFC_LITE_GPU_TESSELLATION = 0; });
-  await page.locator('#file-input-add').setInputFiles({ name: 'FZK CPU.ifc', mimeType: 'application/octet-stream', buffer });
+  await page.locator('#file-input-add').setInputFiles({ name: 'HouseZ CPU.ifc', mimeType: 'application/octet-stream', buffer });
   await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(2);
   await expect.poll(settled, { timeout: 120_000 }).toBe(true);
   await state(page, (s) => {
     const [gpu, cpu] = [...s.models.keys()];
-    if (!gpu || !cpu) throw new Error('Expected both versions of FZK-Haus');
+    if (!gpu || !cpu) throw new Error('Expected both versions of HouseZ');
     s.setCompareBaseModelId(gpu);
     s.setCompareHeadModelId(cpu);
     s.openPanelInHome('compare');

@@ -23,7 +23,8 @@ it('HTTP preparation and polling finish before upstream bytes arrive, with a ses
   });
   try {
     const initial = await app.handle(request('session')); cookie = initial.headers.get('set-cookie')?.split(';')[0] ?? ''; csrf = (await initial.json()).csrf;
-    const auth = await (await app.handle(request('authorize', {}))).json();
+    const authorization = await app.handle(request('authorize', {}));
+    cookie = authorization.headers.get('set-cookie')?.split(';')[0] ?? ''; const auth = await authorization.json();
     const callback = await app.handle(request(`callback?code=fixture-code&state=${auth.state}`));
     expect(callback.status).toBe(303); cookie = callback.headers.get('set-cookie')?.split(';')[0] ?? '';
     csrf = (await (await app.handle(request('session'))).json()).csrf;

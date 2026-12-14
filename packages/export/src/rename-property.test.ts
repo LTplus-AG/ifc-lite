@@ -45,7 +45,7 @@ async function setup(extra = '', source = fixture) {
   };
   const view = fresh();
   const writeView = (current: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, current)
-    .export({ schema: 'IFC4', applyMutations: true }).content);
+    .export({ schema: 'IFC4', applyMutations: true, timeStamp: '2026-01-01T00:00:00' }).content);
   return { store, view, write: () => writeView(view), fresh, writeView };
 }
 

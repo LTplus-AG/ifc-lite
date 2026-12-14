@@ -7,82 +7,47 @@ export const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: [
 /** Abbreviations product names glue into compounds (`XPSDämmplatte`), too short for plain containment. */
 export const ABBREVIATIONS: ReadonlySet<string> = new Set(Object.keys(SPELLED_OUT));
 
-/** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
-export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
-  // Dutch
-  staal: ['Stahl', 'Stahlprofil'],
-  prefab: ['Fertigteil', 'Betonfertigteil'],
-  prefabbeton: ['Betonfertigteil'],
-  isolatie: ['Daemmung', 'Waermedaemmung'],
-  gevel: ['Fassade'],
-  ihwg: ['Hochbaubeton'],
-  hout: ['Holz'],
-  // English
-  concrete: ['Beton', 'Hochbaubeton'],
-  'cast in situ': ['Ortbeton', 'Hochbaubeton'],
-  steel: ['Stahl', 'Stahlprofil'],
-  rebar: ['Armierungsstahl'],
-  insulation: ['Daemmung', 'Waermedaemmung'],
-  'rigid insulation': ['Polystyrol extrudiert', 'XPS', 'EPS'],
-  'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
-  'thermal barriers': ['Waermedaemmung'],
-  masonry: ['Mauerwerk'],
-  brick: ['Backstein', 'Mauerwerk'],
-  'concrete block': ['Zementstein', 'Betonstein'],
-  plasterboard: ['Gipskartonplatte'],
-  plywood: ['Sperrholzplatte'],
-  'dimensional lumber': ['Konstruktionsholz', 'Brettschichtholz'],
-  lumber: ['Konstruktionsholz'],
-  timber: ['Holz', 'Konstruktionsholz'],
-  wood: ['Holz'],
-  'wood flooring': ['Parkett'],
-  sheathing: ['Holzwerkstoff', 'Sperrholzplatte'],
-  epdm: ['Dichtungsbahn', 'EPDM'],
-  roofing: ['Dachdeckung', 'Dichtungsbahn'],
-  'ceramic tile': ['Keramikplatte', 'Steinzeugplatte'],
-  glass: ['Glas', 'Flachglas'],
-  aluminum: ['Aluminium', 'Aluminiumblech'],
-  grout: ['Moertel', 'Zementmoertel'],
-  // French
-  acier: ['Stahl'],
-  bois: ['Holz'],
-  verre: ['Glas'],
-  // German generic to KBOB specific
-  bewehrung: ['Armierungsstahl'],
-  bewehrungsstahl: ['Armierungsstahl'],
-  bewehrungsstaehle: ['Armierungsstahl'],
-  bewehrungseisen: ['Armierungsstahl'],
-  'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
-  'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
-  'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
-  waermedaemmung: ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'],
-  'daemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
-  'daemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
-  'isolierung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
-  ortbeton: ['Hochbaubeton'],
-  stahlbeton: ['Hochbaubeton'],
-  leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
-  trockenbau: ['Gipskartonplatte', 'Gipsfaserplatte'],
-  rigips: ['Gipskartonplatte'],
-  gipsplatte: ['Gipskartonplatte'],
-  naturstein: ['Natursteinplatte'],
-  edelstahl: ['Chromstahl', 'Chromnickelstahl'],
-  zink: ['Zinkblech', 'Titanzinkblech'],
-  aluminium: ['Aluminiumblech'],
-  vorfabriziert: ['Betonfertigteil'],
-  fertigbeton: ['Betonfertigteil'],
-  kies: ['Rundkies', 'Kies'],
-  bitumen: ['Dichtungsbahn bituminös'],
-  bitumenbahn: ['Dichtungsbahn bituminös'],
-  dachdeckung: ['Dichtungsbahn'],
+// Alternatives shared by several authored terms.
+const INSULATION = ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'];
+const PRESSURE_INSULATION = ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'];
+const RIGID_INSULATION = [...PRESSURE_INSULATION, 'Schaumglas'];
+const SOFT_INSULATION = ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'];
+const TIMBER = ['Massivholz', 'Konstruktionsvollholz', 'Brettschichtholz'];
+const GLASS = ['Isolierverglasung'];
+const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
+const PRECAST = ['Betonfertigteil'];
+const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
+
+/**
+ * The German word a foreign key's material family shares, excluded with the
+ * key's terms when the key is negated: `ohne aluminum` also rules out
+ * `Fensterrahmen Aluminium`, which no leaf term names.
+ */
+export const FAMILY: Readonly<Record<string, string>> = {
+  aluminum: 'aluminium',
+  steel: 'stahl',
+  acier: 'stahl',
+  staal: 'stahl',
+  wood: 'holz',
+  timber: 'holz',
+  lumber: 'holz',
+  bois: 'holz',
+  hout: 'holz',
+  glass: 'glas',
+  verre: 'glas',
+  concrete: 'beton',
 };
 
 /**
- * Words a key affirms beyond its terms. Reinforced concrete has rebar, which
- * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
- * it but never assigned.
+ * Where a key may match. By default it starts a word, so `roofing` is no part
+ * of `Fireproofing` and `reinforced concrete` none of `Unreinforced concrete`.
+ * WHOLE_WORD keys also end it: they occur at the start of unrelated
+ * compounds (`holz` in `Holzfenster`, `ortbeton` in `Ortbetonbohrpfahl`).
+ * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
+ * `Stahlbetonbewehrung`).
  */
-export const IMPLIES: Readonly<Record<string, readonly string[]>> = { stahlbeton: ['armierungsstahl'] };
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
  * Whole words that imply as an {@link IMPLIES} key does: `Ortbeton - bewehrt`
@@ -106,3 +71,104 @@ export const cancelsImplied = (before: string | undefined): boolean =>
 const FIBRE = /fasern?$/;
 const FABRIC = /(?:vlies|gewebe)$/;
 const STEEL = /stahl|draht/;
+
+/**
+ * Words a key affirms beyond its terms. Reinforced concrete has rebar, which
+ * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
+ * it but never assigned.
+ */
+const REINFORCED_CONCRETE = ['reinforced concrete', 'concrete with reinforcement', 'stahlbeton', 'beton mit bewehrung', 'bewehrter beton', 'beton bewehrt', 'ortbeton bewehrt'];
+// A key with an implying word (`beton bewehrt`) leaves it to that word, which a denial or a fibre can cancel (`GFK-bewehrter Beton`).
+export const IMPLIES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  REINFORCED_CONCRETE.filter((key) => !key.split(' ').some((w) => IMPLIED_BY_WORD.has(w))).map((key) => [key, ['armierungsstahl']]),
+);
+
+/**
+ * Authored terms (folded) to the German KBOB 9.0 names they imply. The
+ * terms of one key are alternatives; a name that hits several keys should
+ * satisfy each of them.
+ */
+export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  // Dutch
+  staal: ['Stahlprofil'],
+  prefab: PRECAST,
+  prefabbeton: PRECAST,
+  isolatie: INSULATION,
+  gevel: ['Fassadenplatte'],
+  ihwg: ['Hochbaubeton'],
+  hout: TIMBER,
+  // English
+  concrete: ['Hochbaubeton'],
+  'cast in situ': ['Hochbaubeton'],
+  steel: ['Stahlprofil'],
+  rebar: ['Armierungsstahl'],
+  'steel rebar': ['Armierungsstahl'],
+  'reinforcing steel': ['Armierungsstahl'],
+  'rebar steel': ['Armierungsstahl'],
+  'steel reinforcement': ['Armierungsstahl'],
+  'reinforcement steel': ['Armierungsstahl'],
+  insulation: INSULATION,
+  'rigid insulation': PRESSURE_INSULATION,
+  'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
+  'thermal barriers': INSULATION,
+  masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
+  brick: ['Backstein'],
+  'concrete block': ['Zementstein'],
+  plasterboard: ['Gipskartonplatte'],
+  plywood: ['Sperrholz', 'Furniersperrholz'],
+  'dimensional lumber': ['Konstruktionsvollholz', 'Brettschichtholz'],
+  lumber: ['Konstruktionsvollholz'],
+  timber: TIMBER,
+  wood: TIMBER,
+  'wood flooring': ['Parkett'],
+  sheathing: ['Sperrholz', 'OSB Platte'],
+  epdm: ['Dichtungsbahn Gummi EPDM'],
+  roofing: ['Dichtungsbahn'],
+  'ceramic tile': ['Keramik Steinzeugplatte'],
+  glass: GLASS,
+  aluminum: ALUMINIUM,
+  grout: ['Einbettmoertel mineralisch'],
+  // French
+  acier: ['Stahlprofil'],
+  bois: TIMBER,
+  verre: GLASS,
+  // German generic to KBOB specific
+  beton: ['Hochbaubeton'],
+  stahl: ['Stahlprofil', 'Stahlblech'],
+  bewehrung: ['Armierungsstahl'],
+  bewehrungsstahl: ['Armierungsstahl'],
+  bewehrungsstaehle: ['Armierungsstahl'],
+  bewehrungseisen: ['Armierungsstahl'],
+  holz: TIMBER,
+  glas: GLASS,
+  'waermedaemmung druckfest': PRESSURE_INSULATION,
+  'waermedaemmung weich': SOFT_INSULATION,
+  'waermedaemmung hart': RIGID_INSULATION,
+  waermedaemmung: INSULATION,
+  'daemmung hart': RIGID_INSULATION,
+  'daemmung weich': SOFT_INSULATION,
+  'isolierung hart': PRESSURE_INSULATION,
+  isolierung: INSULATION,
+  mineralwolle: ['Glaswolle', 'Steinwolle'],
+  // Wood-fibre insulation is a soft fibre board, not a window frame or door that shares `holz`.
+  holzfaserdaemm: ['Weichfaserplatte'],
+  ortbeton: ['Hochbaubeton'],
+  leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
+  trockenbau: PLASTERBOARD,
+  rigips: ['Gipskartonplatte'],
+  rigipsplatte: ['Gipskartonplatte'],
+  gipsplatte: ['Gipskartonplatte'],
+  naturstein: ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'],
+  edelstahl: ['Chromnickelstahlblech', 'Chromstahlblech'],
+  // The sheet, ahead of the sinks and worktops named after it.
+  chromstahl: ['Chromstahlblech'],
+  zink: ['Titanzinkblech'],
+  aluminium: ALUMINIUM,
+  vorfabriziert: PRECAST,
+  fertigbeton: PRECAST,
+  kies: ['Rundkies', 'Kies gebrochen'],
+  bitumen: ['Dichtungsbahn bituminös'],
+  bitumenbahn: ['Dichtungsbahn bituminös'],
+  // Reinforced concrete is concrete; its rebar is a separate KBOB entry (IMPLIES).
+  ...Object.fromEntries(REINFORCED_CONCRETE.map((key) => [key, ['Hochbaubeton']])),
+};

@@ -1,0 +1,234 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { lexicalMatcher, matchMaterials, parseDataset } from '../src/index.js';
+import { toDeclaredUnit } from '../src/calculate.js';
+import { lexicalMatch } from '../src/match.js';
+import { expandSynonyms, nameNegations, tokens } from '../src/normalize.js';
+import { FAMILY, SYNONYMS } from '../src/synonyms.js';
+import { material, readJson } from './helpers.js';
+
+const kbob = parseDataset(readJson('../datasets/kbob-2009-1-2022-v9.0.json'));
+interface Case {
+  query: string;
+  ifcType: string;
+  accept: string[];
+}
+const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: Case[]; holdout: Case[] };
+
+const codes = (name: string, k = 10) => lexicalMatch({ name }, kbob, k).map((c) => c.code);
+
+const accepted = (code: string, accept: string[]) =>
+  accept.some((a) => (a.endsWith('.') ? code.startsWith(a) : code === a || code.startsWith(`${a}.`)));
+
+describe('bundled KBOB 9.0 dataset', () => {
+  it('parses under the dataset contract', () => {
+    expect(kbob.version).toBe('2009-1-2022-v9.0');
+    expect(kbob.materials).toHaveLength(346);
+    expect(material(kbob, '01.002').impacts.gwp).toEqual({ total: 0.101, production: 0.0887, disposal: 0.0126 });
+  });
+
+  it('reads per-area and per-length masses in mixed-unit groups (Neon r1 on #13368)', () => {
+    // Groups 07 (`kg/m3; kg/lm`) and 09 (`kg/m3; kg/m2`) list two bases; a mass far below any density is the second one.
+    expect(material(kbob, '09.003.13').massPer).toEqual({ unit: 'kg/m2', value: 4 });
+    expect(material(kbob, '09.010.01').massPer).toEqual({ unit: 'kg/m2', value: 0.284 });
+    expect(material(kbob, '07.025.01').massPer).toEqual({ unit: 'kg/m', value: 12.6 });
+    expect(material(kbob, '09.003').massPer).toEqual({ unit: 'kg/m3', value: 1100 });
+    expect(material(kbob, '07.024').massPer).toEqual({ unit: 'kg/m3', value: 272 });
+    expect(toDeclaredUnit({ m2: 100 }, material(kbob, '09.003.13'))).toBe(400);
+  });
+
+  it('drops footnote markers from names, keeps unit superscripts (Neon r1 on #13368)', () => {
+    expect(material(kbob, '05.004').name.de).toBe('Fensterrahmen Aluminium');
+    expect(material(kbob, '03.011').name).toEqual({ de: 'Kies gebrochen', fr: 'Gravier concassé' });
+    expect(material(kbob, '05.003').name.de).toBe('Isolierverglasung 3-fach, Ug-Wert 0.5 W/m2K, Dicke 36 mm');
+  });
+});
+
+describe('synonym table', () => {
+  it('names only terms that occur in the bundled edition', () => {
+    const vocabulary = new Set(kbob.materials.flatMap((m) => [...tokens(m.name.de), ...tokens(m.name.fr)]));
+    const missing = Object.entries(SYNONYMS).flatMap(([key, terms]) =>
+      terms.flatMap((term) => tokens(term).filter((t) => ![...vocabulary].some((v) => v.includes(t))).map((t) => `${key}: ${t}`)),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it('names a family only for a synonym key', () => {
+    expect(Object.keys(FAMILY).filter((k) => !(k in SYNONYMS))).toEqual([]);
+  });
+});
+
+describe('composite names (#13368 review)', () => {
+  const top2 = (name: string) => lexicalMatch({ name }, kbob, 2);
+  it('reads rebar steel as rebar, ahead of other steel', () => {
+    for (const name of ['steel rebar', 'rebar steel', 'reinforcing steel', 'steel reinforcement', 'reinforcement steel']) {
+      const [first, ...rest] = lexicalMatch({ name }, kbob, 5);
+      expect(first.code, name).toBe('06.003');
+      const other = rest.find((c) => !c.code.startsWith('06.003'));
+      expect(other === undefined || first.score > other.score, name).toBe(true);
+    }
+  });
+
+  it('excludes what a negated synonym names, not each of its words', () => {
+    // `sheathing` implies `OSB Platte`: Gipskartonplatte has `platte` but is no OSB board.
+    expect(lexicalMatch({ name: 'Gipskartonplatte ohne: Sheathing' }, kbob, 1)[0]?.code).toBe('03.008');
+    expect(nameNegations('Mauerwerk ohne grout').excluded).not.toContain('mineralisch');
+    // A short word still reaches a branded compound: `eps` in `SwissporEPS`.
+    const polystyrene = lexicalMatch({ name: 'Polystyrol ohne Isolierung' }, kbob, 10).map((c) => c.code);
+    expect(polystyrene).not.toEqual([]);
+    expect(polystyrene.filter((c) => /^10\.004(\.0[123])?$/.test(c))).toEqual([]);
+    // An authored short word excludes only what names it: `Ton` is no part of `Beton`.
+    expect(lexicalMatch({ name: 'Beton ohne Ton' }, kbob, 1)[0]?.code.startsWith('01.')).toBe(true);
+  });
+
+  it('keeps Dämmung compounds off glass wool, so a bare Dämmung stays unassigned', () => {
+    expect(lexicalMatch({ name: 'Dämmung' }, kbob, 1)).toEqual([]);
+    expect(lexicalMatch({ name: 'Holzfaserdämmung' }, kbob, 1)[0]?.code).toBe('10.009');
+    expect(lexicalMatch({ name: 'Mineralwolle' }, kbob, 1)[0]?.code).toMatch(/^10\.00[18]/);
+  });
+
+  it('reads reinforced concrete as concrete, not as its rebar', () => {
+    for (const name of ['Beton mit Bewehrung', 'bewehrter Beton', 'Concrete with reinforcement', 'reinforced concrete']) expect(top2(name)[0].code.startsWith('01.'), name).toBe(true);
+  });
+});
+
+describe('negated and repeated synonyms (Neon r1 on #13368)', () => {
+
+  it('excludes the whole family a negated foreign word names', () => {
+    expect(codes('Fensterrahmen ohne aluminum')).not.toContain('05.004');
+    expect(codes('Aussentüre ohne wood')).not.toContain('12.008');
+    expect(codes('Aussentüre ohne glass')).not.toContain('12.002');
+    // What a custom matcher returns is filtered on the same words: `stahl` drops Armierungsstahl and Stahlblech.
+    expect(nameNegations('Beton ohne steel').excluded).toContain('stahl');
+    expect(nameNegations('Holz ohne concrete').excluded).toContain('beton');
+    // A compound in the name affirms the family word it contains (/code-review on 078b0c7592).
+    expect(codes('Sperrholz ohne wood').some((c) => /^07\.01[78]/.test(c))).toBe(true);
+  });
+
+  it('spares a negated term only when the name affirms it, not one alternative of a broader key', () => {
+    expect(nameNegations('Masonry without Brick').excluded).toContain('backstein');
+    expect(nameNegations('Wärmedämmung ohne Dämmung hart').excluded).toContain('polystyrol expandiert eps');
+    expect(nameNegations('Timber without lumber').excluded).toContain('konstruktionsvollholz');
+    // A multi-word negated key keeps its own terms.
+    expect(nameNegations('Polystyrol ohne rigid insulation').excluded).toContain('polystyrol expandiert eps');
+    expect(nameNegations('Beton ohne steel rebar').excluded).toContain('armierungsstahl');
+    expect(nameNegations('Mauerwerk ohne bewehrter Beton').excluded).toContain('hochbaubeton');
+  });
+
+  it('reads a repeated or digit-glued key like the key alone', () => {
+    // `Glas3` is left out: its 3 rightly picks the 3-fach glazing.
+    for (const [name, alone] of [['Stahl - Stahl', 'Stahl'], ['Holz - Holz', 'Holz'], ['Glas / Glas', 'Glas'], ['Beton - Beton', 'Beton'], ['Stahl235', 'Stahl'], ['Holz100', 'Holz'], ['Beton30', 'Beton']]) {
+      expect(expandSynonyms(name).complete, name).toBe(true);
+      expect(codes(name, 1), name).toEqual(codes(alone, 1));
+    }
+  });
+
+  it('ranks the material a name names over a product that shares the word', () => {
+    expect(lexicalMatch({ name: 'Chromstahl' }, kbob, 1)[0]?.code).toBe('06.006');
+  });
+
+  it('never auto-assigns on one of several concepts or part of a term', () => {
+    const only = (prefix: string) => ({ ...kbob, materials: kbob.materials.filter((m) => m.name.de.startsWith(prefix)) });
+    expect(lexicalMatch({ name: 'steel insulation' }, only('Glaswolle'), 1)[0]?.score ?? 0).toBeLessThan(0.5);
+    expect(lexicalMatch({ name: 'EPDM' }, only('Dichtungsbahn bituminös'), 1)[0]?.score ?? 0).toBeLessThan(0.5);
+  });
+});
+
+describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)', () => {
+  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], kbob)).assignments.get(name)?.code;
+
+  it('never assigns on one of two keys, however long the one', async () => {
+    for (const name of ['rigid insulation steel', 'Wärmedämmung druckfest Stahl', 'semi-rigid insulation steel', 'Wärmedämmung Stahl', 'Vorfabriziertes Holz']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // A candidate in the family every alternative shares covers the key: Sperrholz is wood.
+    expect(await assigned('Wood - Sheathing - plywood')).toMatch(/^07\.01[78]$/);
+  });
+
+  it('lists reinforced concrete under Hochbaubeton but never assigns it', async () => {
+    for (const name of ['reinforced concrete', 'Concrete with reinforcement', 'bewehrter Beton', 'Stahlbeton', 'Ortbeton - bewehrt']) {
+      expect(codes(name, 1), name).toEqual(['01.002']);
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // A key starts a word: `un` is no part of it.
+    for (const name of ['Unreinforced concrete', 'Unbewehrter Beton', 'Beton']) expect(await assigned(name), name).toBe('01.002');
+  });
+
+  it('affirms only a lone term or the family all alternatives share', async () => {
+    const lacking = (de: string) => ({ ...material(kbob, '02.001'), code: '02.990', name: { de, fr: de } });
+    const forced = async (entry: string, name: string) =>
+      (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], { ...kbob, materials: [...kbob.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.990', score: 1 }]) } })).assignments.get(name)?.code;
+    expect(await forced('Mauerwerk (ohne Backstein)', 'Masonry')).toBe('02.990');
+    expect(await forced('Wärmedämmung (ohne EPS)', 'Wärmedämmung')).toBe('02.990');
+  });
+
+  it('keeps a family the name affirms, and leaves a name that negates itself unassigned', async () => {
+    for (const name of ['Timber without lumber', 'Wood without lumber', 'Plywood without wood', 'Plywood without lumber']) expect(codes(name).length, name).toBeGreaterThan(0);
+    expect(codes('Timber without lumber')).not.toContain('07.023');
+    for (const name of ['Stainless steel without steel', 'Concrete without concrete', 'Steel without steel', 'Glass without glass', 'Plywood without wood']) {
+      expect(await assigned(name), name).toBeUndefined();
+    }
+    // German and English read alike and never assign. A negated compound head excludes nothing (Sperrholz is listed);
+    // a word the compound only starts is excluded either way (Glaswolle is not).
+    for (const [de, en] of [['Sperrholz ohne Holz', 'Sperrholz ohne wood'], ['Glaswolle ohne Glas', 'Glaswolle ohne glass'], ['Stahlbeton ohne Stahl', 'Stahlbeton ohne steel']]) {
+      expect(codes(de, 3), de).toEqual(codes(en, 3));
+      expect(await assigned(de), de).toBeUndefined();
+      expect(await assigned(en), en).toBeUndefined();
+    }
+    expect(codes('Sperrholz ohne Holz', 3)[0]).toMatch(/^07\.01[78]$/);
+    expect(codes('Glaswolle ohne Glas')).not.toContain('10.001');
+  });
+
+  it('matches a key or a compound part only where a word starts or ends', async () => {
+    for (const name of ['Fireproofing', 'Soundproofing', 'Plumber']) expect(await assigned(name), name).toBeUndefined();
+    expect(codes('Daemmung mit Aluminiumkaschierung', 1)).not.toEqual(['06.002']);
+    expect(codes('Ortbetonpfahl 700 mm', 3)).not.toContain('01.002');
+    // Compounds the keys are meant for still match.
+    expect(await assigned('Holzfaserdämmung')).toBe('10.009');
+    expect(await assigned('Chromstahl')).toBe('06.006');
+    expect(nameNegations('Beton ohne Stahlbetonbewehrung').excluded).toContain('armierungsstahl');
+  });
+
+  it('breaks ties on the authored words, and reads a short word glued in a KBOB term', () => {
+    // EPS, Glaswolle and Steinwolle tie on `Wärmedämmung`; the authored EPS decides.
+    expect(codes('Wärmedämmung, EPS', 1)).toEqual(['10.004']);
+    // Then the synonym keys: Betonfertigteil covers `prefabbeton`, plain concrete only shares `beton`;
+    // a lone term gives no family credit, or Glasfaserbeton would win on `beton`.
+    expect(lexicalMatch({ name: 'DD prefabbeton gevel', ifcType: 'IfcWall' }, kbob, 1)[0]?.code).toMatch(/^01\.04[12]$/);
+    // `osb` of `OSB Platte` is no abbreviation, yet starts the compound `OSBplatte`.
+    const glued = { ...material(kbob, '07.015'), code: '07.990', name: { de: 'Holzwerkstoff OSBplatte', fr: 'Holzwerkstoff OSBplatte' } };
+    const withGlued = { ...kbob, materials: [...kbob.materials, glued] };
+    expect(lexicalMatch({ name: 'Holzwerkstoff' }, withGlued, 50).map((c) => c.code)).toContain('07.990');
+    expect(lexicalMatch({ name: 'Holzwerkstoff ohne sheathing' }, withGlued, 50).map((c) => c.code)).not.toContain('07.990');
+  });
+});
+
+describe('lexical matcher benchmark', () => {
+  it('labels the bundled edition', () => {
+    expect(bench.dataset).toBe(kbob.version);
+  });
+
+  // `cases` were tuned on, so their floor guards regressions; `holdout` measures generalisation.
+  it.each([
+    ['cases', { top1: 0.95, top3: 0.98 }],
+    ['holdout', { top1: 0.5, top3: 0.6 }],
+  ] as const)('keeps %s accuracy above the floor', async (set, floor) => {
+    const cases = bench[set];
+    let top1 = 0;
+    let top3 = 0;
+    const misses: string[] = [];
+    for (const c of cases) {
+      const got = await lexicalMatcher.match({ name: c.query, ifcType: c.ifcType }, kbob, 3);
+      if (got[0] && accepted(got[0].code, c.accept)) top1++;
+      else misses.push(`${c.query} -> ${got[0]?.code ?? 'none'}`);
+      if (got.some((g) => accepted(g.code, c.accept))) top3++;
+    }
+    const n = cases.length;
+    console.log(`${set}: top-1 ${top1}/${n}, top-3 ${top3}/${n}${misses.map((m) => `\n  ${m}`).join('')}`);
+    expect(top1 / n).toBeGreaterThanOrEqual(floor.top1);
+    expect(top3 / n).toBeGreaterThanOrEqual(floor.top3);
+  });
+});

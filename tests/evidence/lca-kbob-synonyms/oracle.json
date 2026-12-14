@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#13368 adds the KBOB 9.0 synonym table: a full revert removes the module the matcher imports, so this mutation empties the shared alternatives (insulation, timber, glass, plasterboard, precast, aluminium) to prove the benchmark catches names no longer reaching their KBOB 9.0 entries.",
+  "key": "packages/lca/src/synonyms.ts",
+  "mutation": "tests/evidence/lca-kbob-synonyms/behaviour.oracle.patch",
+  "test": "packages/lca/test/benchmark.test.ts"
+}

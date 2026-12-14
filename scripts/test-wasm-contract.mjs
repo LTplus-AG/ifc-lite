@@ -116,6 +116,7 @@ const api = new IfcAPI();
 const { test, skip, drainAndFinish } = createContractRunner();
 
 runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob });
+(await import('./wasm-contract/gpu-corpus-contracts.mjs')).runGpuCorpusContracts({ IfcAPI, test });
 runSkipVoidsContracts({ test, skip, IfcAPI });
 assert.equal(typeof pipelineContracts.runBudgetRefusalContract, 'function', '#9268 budget WASM contract exists');
 pipelineContracts.runBudgetRefusalContract({ IfcAPI, test });

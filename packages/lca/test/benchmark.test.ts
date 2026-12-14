@@ -230,7 +230,7 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
   const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], kbob)).assignments.get(name)?.code;
 
   it('never assigns a two-key name on the authored words of one key', async () => {
-    for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung']) {
+    for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung', 'Stahlbeton Holz']) {
       expect(await assigned(name), name).toBeUndefined();
     }
     // A key named only through its terms counts: no KBOB entry says `vorfabriziert` (/code-review on e0e8ee38cf).
@@ -246,7 +246,7 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     // A key's own words are tokens, so a candidate can name `beton mit bewehrung` (`mit` is no token).
     expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
-    for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand', 'Stahlbeton Holz']) expect(await assigned(name), name).toBeUndefined();
+    for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand']) expect(await assigned(name), name).toBeUndefined();
     // Nor does part of a term through the synonyms: `Dichtungsbahn` is no bitumen (/code-review on 794f237d67).
     for (const name of ['Bitumen EPDM', 'EPDM Bitumen']) expect(await assigned(name), name).toBeUndefined();
     // Both keys named still assigns.

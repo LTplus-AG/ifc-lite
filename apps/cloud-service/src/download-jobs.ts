@@ -76,7 +76,7 @@ export class DownloadJobs {
     }
   }
   private principal(owner: CloudSession): string {
-    if (!owner.identity) throw new CloudError(401, 'signed-out', 'Sign in again.');
+    if (!owner.active || !owner.identity?.id) throw new CloudError(401, 'signed-out', 'Sign in again.');
     return `${owner.vendor}:${owner.identity.id}`;
   }
   private owned(owner: CloudSession, id: unknown): Job {

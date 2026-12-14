@@ -108,6 +108,38 @@ describe('Autodesk session gateway', () => {
     expect(reserved.status).toBe(200);
     await Promise.all([first.text(), reserved.text()]);
   });
+  it('holds a storage slot only until completion, cancellation, disconnect, sign-out or failed setup', async () => {
+    let failNext = false;
+    const h = harness({ maxConcurrentStorageStreams: 2, storageResponse: () => {
+      if (!failNext) return new Response('ISO-10303-21;');
+      failNext = false; return new Response(null, { status: 500 });
+    } });
+    let signed = await login(h.handler);
+    const get = (signal?: AbortSignal, region = 'EMEA') => h.handler(new Request(
+      `${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region })}`,
+      { headers: { cookie: signed.cookie }, signal }));
+    const held = async () => {
+      const blocked = await get(); expect(blocked.status).toBe(429);
+      expect(await blocked.json()).toMatchObject({ code: 'storage-busy' });
+    };
+    // Rejected input never occupies a slot.
+    expect((await get(undefined, 'MARS')).status).toBe(400);
+    const completed = await get(); expect(completed.status).toBe(200); await held();
+    expect(await completed.text()).toBe('ISO-10303-21;');
+    const cancelled = await get(); expect(cancelled.status).toBe(200); await held();
+    await cancelled.body!.cancel();
+    const disconnect = new AbortController();
+    const dropped = await get(disconnect.signal); expect(dropped.status).toBe(200); await held();
+    disconnect.abort();
+    const unread = await get(); expect(unread.status).toBe(200); await held();
+    const { csrf } = await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }))).json() as { csrf: string };
+    expect((await h.handler(new Request(`${origin}/api/autodesk/signout`, { method: 'POST', headers: { cookie: signed.cookie, origin, 'x-ifclite-csrf': csrf } }))).status).toBe(200);
+    signed = await login(h.handler);
+    failNext = true;
+    expect((await get()).status).toBe(502);
+    const last = await get(); expect(last.status).toBe(200);
+    expect(await last.text()).toBe('ISO-10303-21;');
+  });
   it('does not advertise or run missing native conversion adapters', async () => {
     const h = harness(); const signed = await login(h.handler);
     const response = await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }));

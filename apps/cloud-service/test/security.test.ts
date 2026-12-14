@@ -112,4 +112,13 @@ describe('hosted cloud security invariants (#6840)', () => {
     operation.done(); const next = sessions.operation(waiting);
     otherOperation.done(); next.done(); sessions.close();
   });
+  it('shares one reservation across providers for login work before an account is known', () => {
+    const sessions = new CloudSessions({ ...config, maxOperations: 4 });
+    const dropbox = sessions.operation(sessions.create('dropbox'));
+    const microsoft = sessions.operation(sessions.create('msgraph'));
+    expect(() => sessions.operation(sessions.create('dropbox'))).toThrow('busy');
+    const signed = sessions.create('dropbox'); signed.identity = { id: 'account-a' };
+    const owned = sessions.operation(signed);
+    dropbox.done(); microsoft.done(); owned.done(); sessions.close();
+  });
 });

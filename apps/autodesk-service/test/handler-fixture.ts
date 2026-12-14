@@ -6,8 +6,10 @@ import type { AutodeskServiceConfig } from '../src/config.js';
 export const origin = 'https://viewer.example';
 type HarnessOptions = Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcurrentImports' | 'maxConcurrentStorageStreams'> & {
   identities?: readonly string[];
+  /** Signed-URL download response; defaults to a small IFC body. */
+  storageResponse?: () => Response;
 };
-export function harness({ identities = ['autodesk-user'], ...options }: HarnessOptions = {}) {
+export function harness({ identities = ['autodesk-user'], storageResponse, ...options }: HarnessOptions = {}) {
   const calls: { url: string; auth: string | null; form: URLSearchParams }[] = [];
   let identityCall = 0;
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async (input, init) => {
@@ -18,7 +20,7 @@ export function harness({ identities = ['autodesk-user'], ...options }: HarnessO
       return Response.json({ sub, name: 'Test user' });
     }
     if (url.includes('signeds3download')) return Response.json({ url: 'https://bucket.s3.eu-west-1.amazonaws.com/file?sig=private' });
-    if (url.includes('amazonaws.com')) return new Response('ISO-10303-21;');
+    if (url.includes('amazonaws.com')) return storageResponse?.() ?? new Response('ISO-10303-21;');
     return Response.json({ data: [] });
   } });
   return { handler, calls };

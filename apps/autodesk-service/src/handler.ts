@@ -34,6 +34,8 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
   const storageByPrincipal = new Map<string, number>();
   let activeStorage = 0;
   const acquireStorage = (owner: Session): (() => void) => {
+    // The session can be discarded while the access token is resolved; never admit it afterwards.
+    if (!owner.active) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.');
     const principal = owner.identity?.id;
     if (!principal) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
     const owned = storageByPrincipal.get(principal) ?? 0;
@@ -118,25 +120,27 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         const storage = string(url.searchParams.get('id'));
         const match = /^urn:adsk\.objects:os\.object:([^/]+)\/(.+)$/.exec(storage);
         if (!match) throw new ServiceError(400, 'invalid-storage', 'Invalid Autodesk storage reference.');
-        const releaseSlot = acquireStorage(session);
-        const controller = new AbortController(); session.operations.add(controller);
+        const storageRegion = region(url.searchParams.get('region'));
+        const owner = session;
+        const releaseSlot = acquireStorage(owner);
+        const controller = new AbortController(); owner.operations.add(controller);
         const abort = () => controller.abort();
         const timer = setTimeout(abort, 15 * 60_000); timer.unref();
         let released = false;
         const release = () => {
           if (released) return;
           released = true; clearTimeout(timer); request.signal.removeEventListener('abort', abort);
-          session.operations.delete(controller); releaseSlot();
+          owner.operations.delete(controller); releaseSlot();
         };
-        controller.signal.addEventListener('abort', release, { once: true });
+        // Setup holds the slot until its upstream calls settle; ownedStream releases it on abort afterwards.
         request.signal.addEventListener('abort', abort, { once: true });
         const signal = AbortSignal.any([request.signal, controller.signal]);
         try {
-          const signed = await apsResponse(fetcher, `/oss/v2/buckets/${encodeURIComponent(match[1])}/objects/${encodeURIComponent(match[2])}/signeds3download`, token, region(url.searchParams.get('region')), signal);
+          const signed = await apsResponse(fetcher, `/oss/v2/buckets/${encodeURIComponent(match[1])}/objects/${encodeURIComponent(match[2])}/signeds3download`, token, storageRegion, signal);
           const value = object(await signed.json());
           const response = boundedResponse(await downloadSigned(fetcher, value.url, signal), maxBytes, controller);
           // Keep session ownership until the stream is actually consumed/cancelled.
-          return ownedStream(response, session, controller, release);
+          return ownedStream(response, owner, controller, release);
         } catch (error) { controller.abort(); release(); throw error; }
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/import') {
@@ -170,14 +174,23 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
 }
 function ownedStream(response: Response, session: Session, controller: AbortController, release?: () => void): Response {
   const reader = response.body!.getReader();
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true; controller.signal.removeEventListener('abort', settle);
+    session.operations.delete(controller); release?.();
+  };
+  // Sign-out, disconnect and deadlines release ownership even when the body is never read.
+  controller.signal.addEventListener('abort', settle, { once: true });
+  if (controller.signal.aborted) settle();
   return new Response(new ReadableStream<Uint8Array>({
     async pull(output) {
       try {
         const chunk = await reader.read();
-        if (chunk.done) { session.operations.delete(controller); output.close(); release?.(); }
+        if (chunk.done) { settle(); output.close(); }
         else { if (!session.active || controller.signal.aborted) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.'); output.enqueue(chunk.value); }
-      } catch (error) { session.operations.delete(controller); controller.abort(); output.error(error); release?.(); }
+      } catch (error) { settle(); controller.abort(); output.error(error); }
     },
-    async cancel() { session.operations.delete(controller); controller.abort(); release?.(); await reader.cancel(); },
+    async cancel() { settle(); controller.abort(); await reader.cancel(); },
   }, { highWaterMark: 0 }), { headers: response.headers });
 }

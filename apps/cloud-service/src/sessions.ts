@@ -58,8 +58,9 @@ export class CloudSessions {
     if (!session.active) throw new CloudError(401, 'signed-out', 'Sign in again.');
     const capacity = this.config.maxOperations ?? 32;
     const perPrincipalCapacity = Math.max(1, Math.floor(capacity / 2));
-    // Before the callback resolves an account, group login work by provider so fresh cookies cannot bypass the reservation.
-    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : `unsigned:${session.vendor}`;
+    // Before the callback resolves an account, all login work shares one bucket: per-provider buckets
+    // would let fresh cookies across both providers fill the whole pool.
+    const principal = session.identity ? `${session.vendor}:${session.identity.id}` : 'unsigned';
     const owned = this.operationsByPrincipal.get(principal) ?? 0;
     if (this.operations >= capacity || owned >= perPrincipalCapacity) throw new CloudError(503, 'busy', 'Cloud service is busy. Try again.');
     const controller = new AbortController(); session.operations.add(controller); this.operations++;
@@ -128,7 +129,7 @@ export class CloudSessions {
       const raw = await readJson(response, 64 * 1024);
       if (!raw || typeof raw !== 'object') throw new CloudError(502, 'identity-failed', 'Cloud account could not be loaded.');
       const value = raw as Record<string, unknown>; const id = session.vendor === 'dropbox' ? value.account_id : value.id;
-      if (typeof id !== 'string') throw new CloudError(502, 'identity-failed', 'Cloud account returned no identity.');
+      if (typeof id !== 'string' || !id) throw new CloudError(502, 'identity-failed', 'Cloud account returned no identity.');
       const name = value.name && typeof value.name === 'object' ? (value.name as Record<string, unknown>).display_name : value.displayName;
       const email = value.email ?? value.mail ?? value.userPrincipalName;
       identity = { id, displayName: typeof name === 'string' ? name : undefined, email: typeof email === 'string' ? email : undefined };

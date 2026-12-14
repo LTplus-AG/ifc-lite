@@ -296,6 +296,8 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       { 'xl/worksheets/./sheet9.xml': new Uint8Array(1) },
       { 'xl//y.xml': new Uint8Array(1) },
       { 'xl/x.xml': [new Uint8Array(1), { extra: { 0x7075: new Uint8Array(5) } }] },
+      // A Unicode path on what reads as a directory: JSZip may make a file of it.
+      { 'z/': [new Uint8Array(0), { extra: { 0x7075: new Uint8Array(5) } }] },
       // Two names for one part: JSZip reads them as one, the later winning.
       { 'xl/./workbook.xml': unzipSync(odd)['xl/workbook.xml'] },
     ];

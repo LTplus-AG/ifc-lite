@@ -165,7 +165,6 @@
   1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
-   625 packages/geometry/src/native-bridge.ts
    597 packages/ids/src/parser/xml-parser.ts
    628 packages/ids/src/translation/service.ts
    636 packages/ids/src/types.ts

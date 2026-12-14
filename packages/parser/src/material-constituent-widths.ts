@@ -59,7 +59,8 @@ export type ConstituentWidthEntry = number | 'no-width' | 'refused';
 
 /**
  * Shared constituent Layer width collector: only a unique constituent matches a
- * unique Layer complex group by name, and duplicate groups refuse the slot.
+ * unique Layer complex group by name. Distinct duplicate groups (by entity id)
+ * refuse the slot; repeat references to one group count once.
  */
 export function createConstituentWidthCollector(allowedKeys: ReadonlySet<string>) {
     const entries = new Map<string, ConstituentWidthEntry>();

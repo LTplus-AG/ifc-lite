@@ -18,6 +18,14 @@ const entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'If
 let offsetB = 0;
 const ids = () => [10, 11, offsetB + 10, offsetB + 11];
 
+async function renderWithColours(): Promise<HTMLElement> {
+  const container = render(<LcaPanel />);
+  await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
+  click(container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]')!);
+  await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+  return container;
+}
+
 describe('LcaPanel (#13356)', () => {
   beforeEach(() => {
     federationRegistry.clear();
@@ -61,33 +69,22 @@ describe('LcaPanel (#13356)', () => {
   });
 
   it('colours unquantified elements grey while colour by impact is on, and removes the layer when off', async () => {
-    const container = render(<LcaPanel />);
-    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
-    const toggle = container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]');
-    assert.ok(toggle);
-    click(toggle);
-    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    const container = await renderWithColours();
     const colours = useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID)?.colorOverrides;
     assert.deepEqual([...(colours?.keys() ?? [])].sort((x, y) => x - y), ids());
     assert.deepEqual(colours?.get(offsetB + 10), UNQUANTIFIED_COLOUR);
-    click(toggle);
+    click(container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]')!);
     await waitFor(() => !useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer removed');
   });
 
   it('keeps the colours when the panel closes while they are on, as lca.setColours does without it', async () => {
-    const container = render(<LcaPanel />);
-    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
-    click(container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]')!);
-    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    await renderWithColours();
     cleanup();
     assert.ok(useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID));
   });
 
   it('removes the colours when they go off as the panel unmounts (/code-review on 3dca517256)', async () => {
-    const container = render(<LcaPanel />);
-    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
-    click(container.querySelector('[data-panel-action="lca-colour"]')!);
-    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    await renderWithColours();
     // A teardown reset: the flag drops and the panel unmounts with no render in between.
     useViewerStore.setState({ lcaColoursShown: false });
     cleanup();

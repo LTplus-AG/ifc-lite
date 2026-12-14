@@ -18,8 +18,9 @@ export function useLcaImpactColours(result: LcaResult | null, indicator: Indicat
     // A new result replaces the layer. Without a result (loading, a failed
     // rematch) the last colours stay until colours are turned off, here or
     // in the same commit that unmounts the panel.
-    if (coloured) useViewerStore.getState().registerOverlayLayer(lcaOverlayLayer(coloured.colours));
-    return () => { if (!useViewerStore.getState().lcaColoursShown) useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID); };
+    const { registerOverlayLayer, removeOverlayLayer } = useViewerStore.getState();
+    if (coloured) registerOverlayLayer(lcaOverlayLayer(coloured.colours));
+    return () => { if (!useViewerStore.getState().lcaColoursShown) removeOverlayLayer(LCA_OVERLAY_LAYER_ID); };
   }, [coloured, shown]);
   return coloured?.thresholds ?? [];
 }

@@ -13,14 +13,16 @@
 
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 
-import { broken, joined, MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_INFLATED, newBudget, partKind, rebuiltPart, tooBig, unreadable } from './xlsx-parts';
+import { joined, MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_INFLATED, newBudget, partKind, rebuiltPart, tooBig, unreadable } from './xlsx-parts';
 
-export { MAX_XLSX_CELLS, MAX_XLSX_ENTRIES, MAX_XLSX_FORMATS, MAX_XLSX_INFLATED, MAX_XLSX_MERGED_CELLS, MAX_XLSX_MERGES } from './xlsx-parts';
+export { MAX_XLSX_FORMATS, MAX_XLSX_MERGED_CELLS } from './xlsx-parts';
 
 /** Characters of cell text the table may hold: one shared string may fill many cells. */
 export const MAX_XLSX_TEXT = 8_000_000;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
+
+const broken = (cause?: unknown): Error => new Error('the xlsx file is not a zip it can read', { cause });
 
 /** Deflated `data` inflated a slice at a time, stopping once the output passes `budget` bytes, then throwing. */
 export function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Array, budget: number): Uint8Array {

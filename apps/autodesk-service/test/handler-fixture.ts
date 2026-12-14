@@ -10,10 +10,10 @@ type HarnessOptions = Pick<AutodeskServiceConfig, 'now' | 'adapters' | 'maxConcu
   storageResponse?: () => Response;
 };
 export function harness({ identities = ['autodesk-user'], storageResponse, ...options }: HarnessOptions = {}) {
-  const calls: { url: string; auth: string | null; form: URLSearchParams }[] = [];
+  const calls: { url: string; auth: string | null; form: URLSearchParams; signal?: AbortSignal | null }[] = [];
   let identityCall = 0;
   const handler = createAutodeskHandler({ ...options, origin, clientId: 'app', clientSecret: 'secret', fetch: async (input, init) => {
-    const url = String(input); calls.push({ url, auth: new Headers(init?.headers).get('authorization'), form: new URLSearchParams(typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body : undefined) });
+    const url = String(input); calls.push({ url, signal: init?.signal, auth: new Headers(init?.headers).get('authorization'), form: new URLSearchParams(typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body : undefined) });
     if (url.endsWith('/token')) return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', refresh_token: 'PRIVATE_REFRESH_TOKEN', expires_in: 3600 });
     if (url === 'https://api.userprofile.autodesk.com/userinfo') {
       const sub = identities[Math.min(identityCall++, identities.length - 1)] ?? 'autodesk-user';

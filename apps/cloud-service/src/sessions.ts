@@ -27,7 +27,8 @@ export class CloudSessions {
   readonly fetcher: typeof fetch;
   constructor(readonly config: CloudConfig) {
     const capacity = config.maxOperations ?? 32;
-    this.operations = new PrincipalSlots(capacity, Math.max(1, Math.floor(capacity / 2)));
+    // Two per account at minimum: a Microsoft token refresh takes a nested operation inside the caller's.
+    this.operations = new PrincipalSlots(capacity, Math.max(2, Math.floor(capacity / 2)));
     this.now = config.now ?? Date.now; this.fetcher = config.fetch ?? fetch; this.downloads = downloadStore(config.downloadDirectory); }
   cookie(vendor: Vendor, session?: CloudSession): string {
     return `${this.config.insecureLocalhost ? '' : '__Host-'}ifclite-cloud-${vendor}=${session?.id ?? ''}; Path=/; HttpOnly; SameSite=Lax; ${this.config.insecureLocalhost ? '' : 'Secure; '}Max-Age=${session ? 28800 : 0}`;

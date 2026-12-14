@@ -140,6 +140,20 @@ describe('Autodesk session gateway', () => {
     const last = await get(); expect(last.status).toBe(200);
     expect(await last.text()).toBe('ISO-10303-21;');
   });
+  it('aborts storage setup for a request already gone and never ends an abandoned body as complete', async () => {
+    const h = harness({ maxConcurrentStorageStreams: 2 });
+    const signed = await login(h.handler);
+    const url = `${origin}/api/autodesk/storage?${new URLSearchParams({ id: 'urn:adsk.objects:os.object:bucket/file', region: 'EMEA' })}`;
+    const gone = new AbortController(); gone.abort();
+    await h.handler(new Request(url, { headers: { cookie: signed.cookie }, signal: gone.signal }));
+    expect(h.calls.find(call => call.url.includes('signeds3download'))?.signal?.aborted).toBe(true);
+    const unread = await h.handler(new Request(url, { headers: { cookie: signed.cookie } }));
+    expect(unread.status).toBe(200);
+    const { csrf } = await (await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }))).json() as { csrf: string };
+    await h.handler(new Request(`${origin}/api/autodesk/signout`, { method: 'POST', headers: { cookie: signed.cookie, origin, 'x-ifclite-csrf': csrf } }));
+    // Sign-out drops the source; the client sees an error, not a truncated body that looks whole.
+    await expect(unread.text()).rejects.toThrow();
+  });
   it('does not advertise or run missing native conversion adapters', async () => {
     const h = harness(); const signed = await login(h.handler);
     const response = await h.handler(new Request(`${origin}/api/autodesk/session`, { headers: { cookie: signed.cookie } }));

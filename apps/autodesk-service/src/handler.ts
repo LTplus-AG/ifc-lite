@@ -121,6 +121,7 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         };
         // Setup holds the slot until its upstream calls settle; ownedStream releases it on abort afterwards.
         request.signal.addEventListener('abort', abort, { once: true });
+        if (request.signal.aborted) abort();
         const signal = controller.signal;
         try {
           const signed = await apsResponse(fetcher, `/oss/v2/buckets/${encodeURIComponent(match[1])}/objects/${encodeURIComponent(match[2])}/signeds3download`, token, storageRegion, signal);
@@ -164,18 +165,21 @@ function ownedStream(response: Response, session: Session, controller: AbortCont
   let settled = false;
   const settle = () => {
     if (settled) return;
-    settled = true; controller.signal.removeEventListener('abort', settle);
+    settled = true; controller.signal.removeEventListener('abort', abandon);
     session.operations.delete(controller); release?.();
   };
-  // Sign-out, disconnect and deadlines release ownership even when the body is never read.
-  controller.signal.addEventListener('abort', settle, { once: true });
-  if (controller.signal.aborted) settle();
+  // Sign-out, disconnect and deadlines release ownership even when the body is never read, and drop
+  // the source so its bytes are not retained after the slot is returned.
+  const abandon = () => { settle(); reader.cancel().catch(() => {}); };
+  controller.signal.addEventListener('abort', abandon, { once: true });
+  if (controller.signal.aborted) abandon();
   return new Response(new ReadableStream<Uint8Array>({
     async pull(output) {
       try {
         const chunk = await reader.read();
-        if (chunk.done) { settle(); output.close(); }
-        else { if (!session.active || controller.signal.aborted) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.'); output.enqueue(chunk.value); }
+        // Check before `done`: an abandoned source reads as done and must not look like a complete body.
+        if (!session.active || controller.signal.aborted) throw new ServiceError(401, 'signed-out', 'The Autodesk session ended.');
+        if (chunk.done) { settle(); output.close(); } else output.enqueue(chunk.value);
       } catch (error) { settle(); controller.abort(); output.error(error); }
     },
     async cancel() { settle(); controller.abort(); await reader.cancel(); },

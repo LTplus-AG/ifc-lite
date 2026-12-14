@@ -26,7 +26,8 @@ export class DownloadJobs {
   constructor(private readonly sessions: CloudSessions) {}
   start(owner: CloudSession, body: Body): string {
     const principal = this.principal(owner);
-    const retained = [...this.jobs.values()].filter(job => job.principal === principal).length;
+    // Failed jobs hold no bytes, so they do not count against the account's retained downloads.
+    const retained = [...this.jobs.values()].filter(job => job.principal === principal && job.state !== 'failed').length;
     const releaseSlot = this.jobs.size < MAX_RETAINED_DOWNLOADS && retained < MAX_RETAINED_DOWNLOADS_PER_PRINCIPAL
       ? this.active.tryAcquire(principal) : undefined;
     if (!releaseSlot) throw new CloudError(503, 'busy', 'Downloads are busy. Try again.');

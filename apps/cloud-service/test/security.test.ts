@@ -96,21 +96,24 @@ describe('hosted cloud security invariants (#6840)', () => {
   it('requires HTTPS and rejects partial credentials', () => {
     expect(() => validateConfig({ origin: 'http://viewer.example', apps: {} })).toThrow('HTTPS');
     expect(() => validateConfig({ origin, apps: { dropbox: { clientId: 'id', clientSecret: '' } } })).toThrow('both');
-    expect(() => validateConfig({ origin, apps: {}, maxOperations: 1 })).toThrow('reserve space');
+    expect(() => validateConfig({ origin, apps: {}, maxOperations: 3 })).toThrow('reserve space');
+    expect(() => validateConfig({ origin, apps: {}, maxOperations: 4 })).not.toThrow();
   });
   it('reserves operation capacity by provider account and holds cancelled work until settlement', () => {
-    const sessions = new CloudSessions({ ...config, maxOperations: 2 });
+    const sessions = new CloudSessions({ ...config, maxOperations: 4 });
     const session = sessions.create('dropbox'); session.identity = { id: 'account-a' };
     const samePrincipal = sessions.create('dropbox'); samePrincipal.identity = { id: 'account-a' };
     const other = sessions.create('msgraph'); other.identity = { id: 'account-b' };
     const waiting = sessions.create('dropbox'); waiting.identity = { id: 'account-c' };
-    const operation = sessions.operation(session);
+    // Two per account: an operation and the token refresh nested inside it.
+    const operation = sessions.operation(session); const refresh = sessions.operation(samePrincipal);
     expect(() => sessions.operation(samePrincipal)).toThrow('busy');
-    const otherOperation = sessions.operation(other); expect(() => sessions.operation(waiting)).toThrow('busy');
+    const otherOperations = [sessions.operation(other), sessions.operation(other)];
+    expect(() => sessions.operation(waiting)).toThrow('busy');
     sessions.discard(session); expect(operation.signal.aborted).toBe(true);
     expect(() => sessions.operation(waiting)).toThrow('busy');
     operation.done(); const next = sessions.operation(waiting);
-    otherOperation.done(); next.done(); sessions.close();
+    refresh.done(); for (const op of otherOperations) op.done(); next.done(); sessions.close();
   });
   it('shares one reservation across providers for login work before an account is known', () => {
     const sessions = new CloudSessions({ ...config, maxOperations: 4 });

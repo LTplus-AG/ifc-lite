@@ -144,7 +144,23 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
     await page.getByRole('option', { name: 'Gemini API', exact: true }).click();
   };
   await chooseApi();
-  await page.getByLabel(/Gemini API key/).fill('fixture-credential');
+  // #13353: the session outlives the closed dialog, including its pagehide protection.
+  const keyField = page.getByLabel(/Gemini API key/);
+  await keyField.fill('fixture-credential');
+  await page.keyboard.press('Escape');
+  await expect(studio).toBeHidden();
+  await button('IFCRender').click();
+  await expect(keyField).toHaveValue('fixture-credential');
+  await page.keyboard.press('Escape');
+  await expect(studio).toBeHidden();
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await button('IFCRender').click();
+  await expect(keyField).toHaveValue('');
+  await expect(button('Generate · 1 paid request')).toBeDisabled();
+  await keyField.fill('fixture-credential');
   await page.getByLabel(/Save inputs/).check();
   expect(requests).toHaveLength(0);
   await button('Generate · 1 paid request').click();

@@ -129,7 +129,7 @@ export function triggerCpuFallbackRemesh(
   globalIds: readonly number[],
   genAtStart: number,
   modelGenAtStart: number,
-  preResolvedLocalIds?: readonly number[],
+  preResolvedLocalIds?: readonly (number | undefined)[],
 ): void {
   if (globalIds.length === 0) return;
   const isStillCurrent = () => genAtStart === gpuParametricGeneration() && modelGenAtStart === gpuParametricModelGeneration(modelId);
@@ -194,7 +194,7 @@ export function triggerCpuFallbackRemesh(
         if (localIds.length === 0) continue;
         const { requestRemesh } = await import('@/lib/remesh/remesh-service');
         if (!isStillCurrent()) return;
-        const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'shape');
+        const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'gpu-fallback');
         if (!isStillCurrent()) return;
         if (outcome.status === 'applied') {
           staleRetries = 0;

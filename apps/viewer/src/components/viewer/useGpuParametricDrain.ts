@@ -15,8 +15,11 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { getGpuTessellationClasses } from '@/utils/gpuTessellationConfig';
 import {
   getGpuParametricCpuReplacedEntityIds,
+  getGpuParametricFailedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
   gpuParametricReplayEpoch,
@@ -30,9 +33,9 @@ import {
   takePendingGpuParametricBlobs,
   type PendingGpuParametricBlob,
 } from '@/store/gpuParametricQueue';
-import { dispatchColorBucket, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
+import { adoptGpuParametricBatches, addDisabledGpuEntityIds } from './gpu-parametric-adoption.js';
+import { extractIfgpLocalEntityIds, resolveDispatchLimits } from './gpu-parametric-dispatch.js';
 import {
-  destroyGpuDispatchHandle,
   dropPendingGpuParametricTerminal,
   filterCpuReplacedBuckets,
   findUndecodedIfgpEntityIds,
@@ -133,6 +136,7 @@ export function subscribeGpuParametricDrain(
       if (disposed) return;
 
       const dispatchLimits = resolveDispatchLimits(device);
+      const enabledClasses = getGpuTessellationClasses();
       while (!disposed && hasPendingGpuParametricBlobs()) {
         const cur = latest.current;
         const activeRenderer = cur.rendererRef.current;
@@ -175,97 +179,73 @@ export function subscribeGpuParametricDrain(
             }
             continue;
           }
+          const currentModel = () => genAtStart === gpuParametricGeneration()
+            && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
+          const ownsDrain = () => !disposed && ownerToken === activeDrainOwner;
+          const currentDevice = () => latest.current.rendererRef.current === activeRenderer
+            && activeRenderer.getGPUDevice() === device;
+          const isCurrent = () => currentModel() && ownsDrain() && currentDevice();
           const adoptedIds: number[] = [];
-          const failedIds: number[] = [];
+          const rejected = new Set<number>();
+          const models = useViewerStore.getState().models;
           const cpuReplaced = getGpuParametricCpuReplacedEntityIds(item.modelId);
-          const model = liveModels.get(item.modelId);
-          const needsFederationAlign = model?.federationAlignmentStatus === 'same-crs'
-            || model?.federationAlignmentStatus === 'reprojected';
-          let deviceChanged = false;
+          const failed = getGpuParametricFailedEntityIds(item.modelId);
+          const localByGlobal = new Map<number, number>();
+          for (const localId of extractIfgpLocalEntityIds(item.bytes)) {
+            const id = toGlobalIdFromModels(models, item.modelId, localId);
+            if (cpuReplaced?.has(id)) continue;
+            localByGlobal.set(id, localId);
+            // An in-flight remesh can finish during recovery. Keep its entities on CPU.
+            if (failed?.has(id)) rejected.add(id);
+          }
+          const alignment = models.get(item.modelId)?.federationAlignmentStatus;
           try {
-            // Federated models aligned into a different anchor frame ('same-crs' / 'reprojected') route to the
-            // aligned CPU remesh path (`toRenderFrame`) rather than adopting unaligned source-frame GPU geometry (#13182).
-            if (needsFederationAlign) {
-              failedIds.push(...findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, [], cpuReplaced));
+            if (alignment === 'same-crs' || alignment === 'reprojected') {
+              for (const id of localByGlobal.keys()) rejected.add(id);
             } else {
-              // Apply any active exploded lift post-adoption per batch so far-world f32 bounds match Rust 1:1.
-              // Detect unknown-kind/skipped records so they fall back to CPU remesh instead of draining as success,
-              // and skip entities already replaced by CPU fallback meshes so recovery replay never duplicates them.
               const rawBuckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
-              const undecoded = findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, rawBuckets, cpuReplaced);
-              if (undecoded.length > 0) failedIds.push(...undecoded);
+              for (const id of findUndecodedIfgpEntityIds(item.bytes, item.modelId, models, rawBuckets, cpuReplaced)) rejected.add(id);
               const buckets = filterCpuReplacedBuckets(rawBuckets, cpuReplaced);
-              for (const bucket of buckets) {
-                const { handles, handleEntityIds, fallbackEntityIds } = dispatchColorBucket(bucket, mod, tessellator, dispatchLimits);
-                if (fallbackEntityIds.length > 0) failedIds.push(...fallbackEntityIds);
-                if (handles.length === 0) continue;
-
-                // Await all handles together, capturing per-handle rejections so one failure never aborts later blobs.
-                const errors = await Promise.all(handles.map((h) => (
-                  h.ready ? h.ready.catch((err: unknown) => (err instanceof Error ? err : new Error(String(err)))) : Promise.resolve(null)
-                )));
-                deviceChanged = activeRenderer.getGPUDevice() !== device;
-                const stale = disposed || deviceChanged
-                  || genAtStart !== gpuParametricGeneration() || item.modelGeneration !== gpuParametricModelGeneration(item.modelId);
-                const levelY = latest.current.currentLevelY;
-                for (let hi = 0; hi < handles.length; hi++) {
-                  const handle = handles[hi]!;
-                  const submitted = handleEntityIds[hi] ?? [];
-                  const gpuErr = errors[hi] ?? null;
-                  if (stale || gpuErr || handle.result.spans.length === 0 || handle.result.indexCount === 0) {
-                    if (!stale) {
-                      if (gpuErr) console.warn('[useGpuParametricDrain] GPU tessellation dispatch error:', gpuErr);
-                      failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
-                    }
-                    destroyGpuDispatchHandle(handle);
-                    continue;
-                  }
+              addDisabledGpuEntityIds(buckets, enabledClasses, rejected);
+              await adoptGpuParametricBatches(buckets, mod, tessellator, dispatchLimits, rejected, {
+                device, pipeline: activePipeline, modelIndex, isCurrent,
+                adopt: (batch) => {
+                  if (!scene.addGpuTessellatedBatch) throw new Error('Scene cannot adopt GPU tessellation');
+                  scene.addGpuTessellatedBatch(batch);
+                  adoptedIds.push(...batch.expressIds);
+                  uploaded++;
+                  // Lift only the new batch: an entity may have multiple colour buckets.
+                  const levelY = latest.current.currentLevelY;
+                  if (!levelY?.size) return;
                   try {
-                    const batch = mod.createGpuTessellatedBatchedMesh(handle.result, {
-                      colorKey: bucket.colorKey, color: bucket.color, device, pipeline: activePipeline, modelIndex, dispatchHandle: handle,
-                    });
-                    scene.addGpuTessellatedBatch?.(batch, mod.collectSpanEntityBounds(handle.result.spans));
-                    // Lift ONLY this newly adopted batch so multi-bucket or mixed flat+GPU entities are never double-lifted.
-                    const adoptedSet = new Set(batch.expressIds);
-                    for (const id of submitted) { if (!adoptedSet.has(id)) failedIds.push(id); }
-                    const lifted = levelY && levelY.size > 0 ? new Set<number>() : null;
-                    for (const id of batch.expressIds) {
-                      adoptedIds.push(id);
-                      if (lifted && !lifted.has(id)) {
-                        lifted.add(id);
-                        const dy = levelY!.get(id);
-                        if (dy !== undefined && dy !== 0) scene.translateGpuTessellatedBatchEntity?.(batch, id, [0, dy, 0]);
-                      }
+                    for (const id of new Set(batch.expressIds)) {
+                      const dy = levelY.get(id);
+                      if (dy) scene.translateGpuTessellatedBatchEntity?.(batch, id, [0, dy, 0]);
                     }
-                    uploaded++;
-                  } catch (err) {
-                    console.warn('[useGpuParametricDrain] failed to adopt GPU batch:', err);
-                    failedIds.push(...(submitted.length > 0 ? submitted : handle.result.spans.map((sp) => sp.entityId)));
-                    destroyGpuDispatchHandle(handle);
+                  } catch (error) {
+                    console.warn('[useGpuParametricDrain] failed to lift GPU batch:', error);
                   }
-                }
-                if (deviceChanged) break;
-              }
+                },
+              });
             }
-          } catch (err) {
-            console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', err);
-            const adoptedSet = new Set(adoptedIds);
-            for (const gid of findUndecodedIfgpEntityIds(item.bytes, item.modelId, liveModels, [], cpuReplaced)) {
-              if (!adoptedSet.has(gid)) failedIds.push(gid);
-            }
+          } catch (error) {
+            console.warn('[useGpuParametricDrain] failed to process GPU parametric blob:', error);
+            for (const id of localByGlobal.keys()) rejected.add(id);
+            // A CPU replacement removes any previously adopted pieces of this product.
+            adoptedIds.length = 0;
           } finally {
-            const genLive = genAtStart === gpuParametricGeneration() && item.modelGeneration === gpuParametricModelGeneration(item.modelId);
-            const current = !disposed && ownerToken === activeDrainOwner && genLive;
-            if (genLive && (disposed || deviceChanged || activeRenderer.getGPUDevice() !== device)) {
-              // Keep retained blobs intact and hold for requeue unless a recovery replay took ownership.
+            if (currentModel() && (!ownsDrain() || !currentDevice())) {
+              // Recovery replays the retained blob. An old drain cannot publish it to the replacement device.
               waiting.push(item);
               if (!disposed) wakePending = true;
             } else {
               markGpuParametricInFlight(item.modelId, -1, genAtStart, item.modelGeneration);
-              if (current) {
+              if (isCurrent()) {
+                const failedIds = [...rejected];
                 if (failedIds.length > 0) {
                   noteGpuParametricFailed(item.modelId, failedIds);
-                  triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration);
+                  triggerCpuFallbackRemesh(item.modelId, failedIds, genAtStart, item.modelGeneration,
+                    failedIds.map((id) => localByGlobal.get(id)));
                 }
                 noteGpuParametricDrained(item.modelId, adoptedIds, failedIds);
               }

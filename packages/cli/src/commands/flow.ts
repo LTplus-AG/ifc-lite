@@ -48,7 +48,7 @@ import {
   validateFlowWiring, type FlowDocument, type RunResult
 } from '@ifc-lite/flow';
 import { resumeOutputs } from '@ifc-lite/flow/checkpoint';
-import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { parseCapabilities, parseCapability, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
@@ -223,22 +223,33 @@ export async function flowCommand(args: string[]): Promise<void> {
     // then produce nothing at run time.
     const wiring = validateFlowWiring(doc, registry);
     const grants = invocationGrants(args);
-    // `flow run` refuses these before anything else, so validate must too.
-    const caps = parseCapabilities(doc.capabilities);
-    const ungranted = caps.ok ? missingExternalGrants(caps.value, grants).map((capability) => capability.raw) : [];
+    // `flow run` refuses both before anything else, so validate must too. Parse
+    // each entry alone: one malformed capability must not hide the valid
+    // ungranted requests beside it.
+    const capabilityErrors: string[] = [];
+    const caps: Capability[] = [];
+    for (const raw of doc.capabilities) {
+      const parsed = parseCapability(raw);
+      if (parsed.ok) caps.push(parsed.value);
+      else capabilityErrors.push(`${JSON.stringify(raw)}: ${parsed.errors.map((error) => error.message).join('; ')}`);
+    }
+    const ungranted = missingExternalGrants(caps, grants).map((capability) => capability.raw);
     const availability = checkAvailability(doc, registry, cliFeatures(grants));
     const problems = availability.filter((a) => a.status === 'unavailable' || a.status === 'unknown');
     // The report goes out in either format FIRST, then the exit code — a
     // `--json` run that printed `ok: false` and returned 0 let CI read an
     // unrunnable graph as a successful validation.
-    if (json) printJson({ ok: problems.length === 0 && wiring.length === 0 && ungranted.length === 0, wiring, ungranted, nodes: availability });
+    const failed = problems.length > 0 || wiring.length > 0 || ungranted.length > 0 || capabilityErrors.length > 0;
+    if (json) printJson({ ok: !failed, wiring, capabilityErrors, ungranted, nodes: availability });
     else {
       for (const w of wiring) process.stdout.write(`  wiring      ${w.path}: ${w.message}\n`);
+      for (const error of capabilityErrors) process.stdout.write(`  capability  ${error}\n`);
       for (const capability of ungranted) process.stdout.write(`  ungranted   ${capability}: pass --grant ${capability} to approve it\n`);
       for (const a of availability) process.stdout.write(`  ${a.status.padEnd(11)} ${a.nodeId} (${a.type})${a.reasons.length ? `: ${a.reasons.join('; ')}` : ''}\n`);
     }
-    if (problems.length > 0 || wiring.length > 0 || ungranted.length > 0) {
+    if (failed) {
       if (wiring.length > 0) process.stderr.write(`${wiring.length} wiring problem(s)\n`);
+      if (capabilityErrors.length > 0) process.stderr.write(`${capabilityErrors.length} malformed capability(ies)\n`);
       if (ungranted.length > 0) process.stderr.write(`${ungranted.length} external capability request(s) not granted\n`);
       if (problems.length > 0) process.stderr.write(`${problems.length} node(s) cannot run on this host\n`);
       process.exit(2);

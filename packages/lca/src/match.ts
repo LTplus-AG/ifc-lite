@@ -43,6 +43,8 @@ interface Indexed {
   /** The name's tokens and the words it implies outside its negations (armierungsstahl for `Stahlbeton`), which an exclusion also hits. */
   excludable: readonly string[];
   groupTokens: string[];
+  /** The German name when it is one word (`sand` for `Sand`). */
+  soleWord?: string;
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
   /** {@link valueGroups} keys of the name, lengths included, so `Bohrpfahl 900` finds `900 mm`. */
@@ -124,9 +126,11 @@ function indexed(dataset: LcaDataset): Indexed[] {
     entries = dataset.materials.map((material) => {
       const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
       const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
+      const de = tokens(material.name.de);
       return {
         material,
         nameTokens,
+        soleWord: de.length === 1 ? de[0] : undefined,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
         excludable: [...new Set([...nameTokens, ...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
         groupTokens: tokens(material.group.de),
@@ -152,10 +156,9 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const cleaned = cleanMaterialName(query.name);
   const { excluded, swallowed } = nameNegations(query.name);
   const synonyms = expandSynonyms(cleaned);
-  // A key that names no entry (`sand lime`) explains its words as a material
-  // KBOB lacks: they match no entry on their own (`sand` of `Sand lime wall`).
-  const noEntry = new Set(synonyms.concepts.flatMap((c) => (c.terms.length === 0 ? c.words : [])));
-  const direct = [...tokens(cleaned), ...swallowed].filter((t) => !noEntry.has(t));
+  const direct = [...tokens(cleaned), ...swallowed];
+  // A key that names no entry (`sand lime`) is a material KBOB lacks.
+  const noEntry = synonyms.concepts.some((c) => c.terms.length === 0);
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);
@@ -175,7 +178,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   // (`fenster` in Fensterrahmen) or nowhere (`plate`) cost nothing.
   const best = Math.max(0, ...coverages);
   const rankedGroups = new Set(best > 0 ? entries.filter((_, i) => coverages[i] === best).map((e) => e.material.group.de) : []);
-  const specific = synonyms.unexplained.filter((w) => entries.some((e) => rankedGroups.has(e.material.group.de) && e.nameTokens.includes(w)));
+  // So is a word that is a whole entry's name (`sand` of `Granite paving sand`).
+  const specific = synonyms.unexplained.filter((w) => entries.some((e) => e.soleWord === w || (rankedGroups.has(e.material.group.de) && e.nameTokens.includes(w))));
   const keys = synonyms.concepts.length;
   const scored = entries.map((e, i) => {
     // Without keys the coverage is 0; `|| 1` only avoids 0/0.
@@ -188,7 +192,9 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
     // keysNamed counts a key named only by its own words, which conceptCoverage
     // counts only when a term covers it too: `Betonfertigteil` names `beton`.
-    const share = keys > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
+    // A key that names no entry counts as a key no candidate names: in `Sand
+    // lime wall` or `Granite composite` the other words alone assign nothing.
+    const share = keys > 1 || noEntry ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
     // Guarded for ties too: the words of keys a candidate does not name rank nothing.
     const directScore = coverage(direct, e.nameTokens) * share;
     const name = synonyms.complete

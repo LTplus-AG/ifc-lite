@@ -25,15 +25,20 @@ const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 const NO_ENTRY: readonly string[] = [];
 // Sand-lime and calcium silicate are Kalksandstein only as masonry; as mortar, render or board they are not.
 const SAND_LIME_MASONRY = Object.fromEntries([
-  ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'block', 'masonry'].map((use) => `${k} ${use}`)),
+  ...['sand lime', 'sandlime', 'calcium silicate'].flatMap((k) => ['brick', 'bricks', 'block', 'blocks', 'masonry'].map((use) => `${k} ${use}`)),
   // `stone_sand-lime`: the stone is the masonry unit.
   'stone sand lime',
   'sand lime stone',
+  'sand lime stones',
 ].map((key) => [key, ['Kalksandstein']]));
 // Stone as a slab is the generic natural stone slab; as aggregate (`crushed granite`, `Natural stone gravel`) it is not.
 const STONE_SLABS = Object.fromEntries(
-  ['granite', 'natural stone'].flatMap((stone) => ['slab', 'tile', 'paving', 'cladding', 'floor'].map((use) => [`${stone} ${use}`, ['Natursteinplatte']])),
+  ['granite', 'natural stone'].flatMap((stone) =>
+    ['slab', 'slabs', 'tile', 'tiles', 'paving', 'cladding', 'floor', 'floors', 'flooring'].map((use) => [`${stone} ${use}`, ['Natursteinplatte']]),
+  ),
 );
+// Whole words, so `Granite floorboards` and `Sand lime stoneware` are no slab or brick.
+const PHRASES = [...Object.keys(SAND_LIME_MASONRY), ...Object.keys(STONE_SLABS)];
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -63,7 +68,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'granite', 'ihwg', 'kies', 'natural stone', 'ortbeton', 'rebar', 'sand lime', 'sandlime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink', ...PHRASES]);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -142,6 +147,9 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   sandlime: NO_ENTRY,
   ...SAND_LIME_MASONRY,
   granite: NO_ENTRY,
+  // Products KBOB names in German only: beside a stone they are a second concept (`Granite tile adhesive`).
+  mortar: NO_ENTRY,
+  adhesive: NO_ENTRY,
   'natural stone': NO_ENTRY,
   ...STONE_SLABS,
   'concrete block': ['Zementstein'],

@@ -339,7 +339,7 @@ describe('ifc-lite flow run — secrets (#5167 phase 3.5)', () => {
     expect(process.env.DEFINITELY_NOT_SET_5167).toBeUndefined();
     const c = capture();
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
-    await expect(flowCommand(['run', graph, SAMPLE_IFC])).rejects.toThrow('exit');
+    await expect(flowCommand(['run', graph, SAMPLE_IFC, '--grant', 'secret.read:DEFINITELY_NOT_SET_5167'])).rejects.toThrow('exit');
     expect(exit).toHaveBeenCalledWith(1);
     expect(c.err.join('')).toMatch(/declared but not set/);
   });

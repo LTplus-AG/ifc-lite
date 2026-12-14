@@ -39,6 +39,14 @@ describe('native Autodesk import boundaries', () => {
       expect(await readdir(directory)).toEqual(['large.ifcx']);
     });
   });
+  // Security regression acf_faceae005bc52ffa1d8e37e7a4725a86.
+  it('preserves artifact-limit errors from a budgeted native converter', async () => {
+    await scratch(async (directory) => {
+      const signal = new AbortController().signal;
+      await expect(runNative(globalThis.process.execPath, ['-e', 'process.exit(2)'], directory, undefined, signal,
+        { artifactLimitExitCode: 2 })).rejects.toMatchObject({ status: 413, code: 'artifact-limit' });
+    });
+  });
   it('rejects cross-project immutable revisions before any network access', async () => {
     const fetcher: typeof fetch = async () => { throw new Error('Network must not run'); };
     await expect(formaAdapter(command, fetcher).convert({ ...input,

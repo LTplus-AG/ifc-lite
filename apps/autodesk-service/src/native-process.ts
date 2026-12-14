@@ -12,8 +12,13 @@ export async function scratch<T>(run: (directory: string) => Promise<T>): Promis
   try { return await run(directory); }
   finally { await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
+interface NativeProcessOptions {
+  /** A converter-specific exit code that means its output byte budget was exhausted. */
+  readonly artifactLimitExitCode?: number;
+}
 /** No shell. Request token is passed only through stdin, with bounded protocol output. */
-export function runNative(command: string, args: readonly string[], cwd: string, input: string | undefined, signal: AbortSignal): Promise<string> {
+export function runNative(command: string, args: readonly string[], cwd: string, input: string | undefined, signal: AbortSignal,
+  options: NativeProcessOptions = {}): Promise<string> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -41,6 +46,7 @@ export function runNative(command: string, args: readonly string[], cwd: string,
     child.on('close', (code) => {
       signal.removeEventListener('abort', abort);
       if (signal.aborted) reject(signal.reason);
+      else if (!killed && code === options.artifactLimitExitCode) reject(new ServiceError(413, 'artifact-limit', 'The converted model exceeds the configured import limit.'));
       else if (code !== 0 || killed) reject(new ServiceError(502, 'conversion-failed', 'Autodesk could not export this model. Retry the current version or download IFC from the source application.'));
       else resolve(output);
     });

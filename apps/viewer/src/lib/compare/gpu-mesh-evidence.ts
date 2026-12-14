@@ -28,7 +28,7 @@ export async function gpuMeshEvidenceForCompare(
   const localIds: number[] = [];
   for (const id of targets) {
     const local = localIdInParseRange(model, id);
-    // A deleted product is absent from the effective STEP source by design.
+    // @raw-entity-enumeration-ok Compare uses the effective STEP snapshot, with session deletions already applied.
     if (local !== null && store.entityIndex.byId.has(local)) localIds.push(local);
   }
   if (localIds.length === 0) return undefined;

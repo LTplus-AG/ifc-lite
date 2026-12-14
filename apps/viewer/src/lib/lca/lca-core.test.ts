@@ -111,6 +111,9 @@ describe('impact colours (#13356)', () => {
     const reopened = { meshes: [] } as unknown as GeometryResult;
     seedSharedMeshedIds(reopened, new Set([20, 21]));
     assert.deepEqual([...opaqueDrawnIds([reopened])], []);
+    // A live model drawn only through GPU instancing has no flat meshes but is opaque (Astra on 7d3ae04654).
+    const instanced = { meshes: [], instancedGeometryHashes: new Map([[30, 1n], [31, 2n]]) } as unknown as GeometryResult;
+    assert.deepEqual([...opaqueDrawnIds([instanced])].sort((a, b) => a - b), [30, 31]);
   });
 });
 

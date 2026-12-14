@@ -1272,7 +1272,7 @@ export const operationContracts: readonly OperationContract[] = [
       quantityFactor: s109()
     }), s108()],
     ["lca.history", "lca", "Undo or redo one what-if step, or clear every override as one undoable step.", ["configuration"], obj({ action: en("undo", "redo", "clear") }), s108()],
-    ["lca.setColours", "lca", "Colour elements by their impact on the current indicator, or remove the colours. Uncalculated elements are grey. Works with the panel closed: the colours are those of this call's assessment until the next lca write, while the open panel keeps them current.", ["configuration","view"], obj({ shown: bool() }), s108()],
+    ["lca.setColours", "lca", "Colour elements by their impact on the current indicator, or remove the colours. Elements not fully calculated are orange, opaque elements outside the assessment light grey. Works with the panel closed: the colours are those of this call's assessment until the next lca write, while the open panel keeps them current.", ["configuration","view"], obj({ shown: bool() }), s108()],
   ]),
   ...group("analytics-measurements", "analyticsMeasurementOperations", [
     ["measurements.radius", "measurements", "Fit a circular edge from 3–1000 renderer Y-up metre picks using native radius fitting and completion. Report geometric refusal instead of a fabricated radius.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 1000 } }), s110()],

@@ -12,7 +12,7 @@
 
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
-import { meshedIdsOf } from '@/lib/object-count';
+import { isSeededSnapshot, meshedIdsOf } from '@/lib/object-count';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
 import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
@@ -51,10 +51,11 @@ function translucentIds(result: GeometryResult): ReadonlySet<number> {
 /**
  * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one.
  * A snapshot reopened without its meshes (OPFS) says nothing about
- * see-through, so its elements keep their own colours.
+ * see-through, so its elements keep their own colours. Instanced-only
+ * geometry is opaque.
  */
 export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
-  const known = results.filter((r): r is GeometryResult => !!r && r.meshes.length > 0);
+  const known = results.filter((r): r is GeometryResult => !!r && !isSeededSnapshot(r));
   const translucent = known.map(translucentIds);
   for (const id of meshedIdsOf(known)) if (!translucent.some((t) => t.has(id))) yield id;
 }

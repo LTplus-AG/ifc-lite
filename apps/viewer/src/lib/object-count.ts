@@ -167,10 +167,17 @@ export function meshedIdsOf(results: readonly MeshedResult[]): ReadonlySet<numbe
   return ids;
 }
 
+const seededSnapshots = new WeakSet<object>();
+
 /** Pre-seed the meshed-id set for a GPU-resident snapshot whose `meshes` array is empty. */
 export function seedSharedMeshedIds(result: object, ids: ReadonlySet<number>): void {
   meshedIdsByResult.set(result, ids);
+  seededSnapshots.add(result);
 }
+
+/** Whether `result` is a reopened snapshot drawn from seeded ids, with no meshes of its own to read. */
+export const isSeededSnapshot = (result: { meshes?: readonly unknown[] } & object): boolean =>
+  seededSnapshots.has(result) && !result.meshes?.length;
 
 /** Geometry-bearing express ids, including entities rendered only through GPU instancing. */
 export function collectMeshedIds(

@@ -336,6 +336,7 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
       tag: 'dummy-base-r0',
       pass: 'timing',
       arm: 'quiet',
+      instructions: true,
     });
     assert.equal(events.launchedPersistent, false);
     assert.deepEqual(events.cdpUrls, ['http://127.0.0.1:19876']);
@@ -351,6 +352,8 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
     // Unknown, never a measured 0: the attached Chrome runs outside this job.
     assert.equal(sample.meta.browserOutside.cpuMs, null);
     assert.equal(sample.meta.browserOutside.pressureUs, null);
+    assert.match(sample.meta.browserOutside.reason, /IFC_GPU_CDP_URL/);
+    assert.match(sample.meta.instructionsUnavailable, /IFC_GPU_CDP_URL/, 'the counter wraps a local Chrome only');
     assert.equal(sample.meta.vramMiB, null);
   } finally {
     if (prevCdp === undefined) delete process.env.IFC_GPU_CDP_URL; else process.env.IFC_GPU_CDP_URL = prevCdp;
@@ -363,7 +366,7 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
 test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the memory pass, and refuses the boot lane (#13035)', async () => {
   const { spawn, spawnSync } = await import('node:child_process');
   const { createServer } = await import('node:http');
-  const { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
@@ -419,6 +422,10 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the me
     const traces = readdirSync(join(dir, 'out-with-cdp', 'traces'));
     assert.ok(traces.some((f) => f.endsWith('.console.log')), 'the timed samples ran');
     assert.deepEqual(traces.filter((f) => f.includes('-mem')), [], 'no Linux PSS memory pass over CDP');
+    // The settled host record keeps the attached browser's CPU unknown instead of subtracting 0 from foreign CPU.
+    const rows = readFileSync(join(dir, 'out-with-cdp', 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.equal(row.host.foreignCpuMs, null);
 
     const boot = await runAsync([scoreboard, 'run', '--plan', bootPlanPath, '--out', join(dir, 'out-boot')], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
     assert.equal(boot.status, 1);

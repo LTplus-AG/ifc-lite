@@ -1272,10 +1272,11 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
   when set, and the installed Chrome on other hosts. Provenance records the launch mode, the flags and whether the
   run was inside benchmark admission (`timedEvidence`).
-- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
-  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
-  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
-  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+- **What it measures.** Each round is a fresh Chrome profile (a fresh browser context over `IFC_GPU_CDP_URL`) per
+  fixture of `ifcx-load-plan.json`: one cold open, then commits in that page, 5 rounds of 5 by default. Both use the
+  IFCX readiness rule above, from the input's change event. A commit picks a one-layer overlay through
+  `#file-input-add`, the product route into `addIfcxOverlays`, so the stack grows by one layer each time. The cold
+  open is the first load of a tab and also pays one-time setup.
 - **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
   authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
   parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh

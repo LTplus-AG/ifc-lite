@@ -106,23 +106,22 @@ async function loadPrecisionGrid(spec: PrecisionGridSpec, state: EngineState): P
                   ModelPixelScale: [Math.abs(scaleX), Math.abs(scaleY), 0],
                 };
               }
-              const value = (target as unknown as Record<string | symbol, unknown>)[
-                property as string
-              ];
+              const value = Reflect.get(target, property);
               return typeof value === 'function'
-                ? (value as (...args: unknown[]) => unknown).bind(target)
+                ? value.bind(target)
                 : value;
             },
           });
         },
       };
 
-      // proj4js types lag the actual adapter shape; cast at the boundary.
-      const grid = (proj4 as unknown as {
-        nadgrid: (key: string, source: unknown) => { ready?: Promise<unknown> } | undefined;
-      }).nadgrid(state.gridName(spec.key), adapter);
-      const ready = grid?.ready;
-      if (ready && typeof ready.then === 'function') {
+      // proj4js types lag the actual adapter shape; reach nadgrid dynamically at the boundary.
+      const registerNadgrid = Reflect.get(proj4, 'nadgrid');
+      const grid = typeof registerNadgrid === 'function'
+        ? Reflect.apply(registerNadgrid, proj4, [state.gridName(spec.key), adapter])
+        : undefined;
+      const ready = grid && typeof grid === 'object' ? Reflect.get(grid, 'ready') : undefined;
+      if (ready instanceof Promise) {
         await ready;
       }
       loadedGrids.add(spec.key);

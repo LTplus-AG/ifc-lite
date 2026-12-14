@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Use Number() instead of numberUnlessBlank() on lt comparisons so blank cells coerce to 0 and fail engine.empty-vs-number.test.ts.",
+  "key": "packages/lists/src/conditions.ts",
+  "mutation": "tests/evidence/lists-conditions/coerce-blank-to-zero.oracle.patch",
+  "test": "packages/lists/src/engine.empty-vs-number.test.ts"
+}

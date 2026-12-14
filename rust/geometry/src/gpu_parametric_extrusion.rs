@@ -279,3 +279,34 @@ pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<([
     // every hole boundary accounts for thin webs and walls around voids.
     (area > 0.0).then_some(([2.0 * area / dy, 2.0 * area / dx], clearance))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{profile_widths, Profile2D};
+    use nalgebra::Point2;
+
+    #[test]
+    fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {
+        fn ring(points: &[[f64; 2]]) -> Vec<Point2<f64>> {
+            points.iter().map(|&[x, y]| Point2::new(x, y)).collect()
+        }
+        let rectangle = |a: f64, b: f64, c: f64, d: f64| ring(&[[a, b], [c, b], [c, d], [a, d]]);
+        let outer = rectangle(0., 0., 10., 10.);
+        let hole = rectangle(1., 1., 5., 5.);
+        let profile = |outer, holes| profile_widths(&Profile2D { outer, holes }, 0., 0.);
+        assert!(profile(outer.clone(), vec![hole.clone(), rectangle(6., 6., 8., 8.)]).is_some());
+        assert!(profile(outer.clone(), vec![hole.clone(), rectangle(4., 4., 8., 8.)]).is_none());
+        assert!(profile(outer.clone(), vec![hole.clone(), rectangle(2., 2., 3., 3.)]).is_none());
+        assert!(profile(outer.clone(), vec![hole, rectangle(6., 6., 10., 8.)]).is_none());
+        // Points inside a concave outline are insufficient: the hole's top edge
+        // crosses the notch despite having both endpoints inside.
+        let concave = ring(&[[0., 0.], [10., 0.], [10., 10.], [6., 10.], [6., 4.], [4., 4.], [4., 10.], [0., 10.]]);
+        assert!(profile(concave, vec![rectangle(3., 2., 7., 6.)]).is_none());
+        let self_touch = ring(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.], [5., 0.]]);
+        assert!(profile(self_touch, vec![]).is_none());
+        let backtrack = ring(&[[0., 0.], [10., 0.], [5., 0.], [10., 10.], [0., 10.]]);
+        assert!(profile(backtrack, vec![]).is_none());
+        let quantized_duplicate = ring(&[[0., 0.], [10., 0.], [10. + 1e-8, 1e-49], [10., 10.], [0., 10.]]);
+        assert!(profile(quantized_duplicate, vec![]).is_none());
+    }
+}

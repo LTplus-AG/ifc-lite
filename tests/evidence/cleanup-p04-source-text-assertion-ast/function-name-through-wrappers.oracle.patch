@@ -1,0 +1,10 @@
+--- a/scripts/source-text-assertion-ast.mjs
++++ b/scripts/source-text-assertion-ast.mjs
+@@ -152,6 +152,7 @@
+   // the parenthesis, not the declaration, so the helper had no name and its
+   // call sites tainted nothing.
+   let parent = fn.parent;
++  while (parent && unwrap(parent) !== parent) parent = parent.parent;
+   if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
+   if (parent && ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
+   if (

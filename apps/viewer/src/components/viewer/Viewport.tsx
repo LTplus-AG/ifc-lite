@@ -21,7 +21,7 @@ import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { isTextEntryElement } from '@/lib/keyboard-event';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { useDaylight } from './useDaylight.js';
-import { realTime, useRasterLighting } from './useRasterLighting.js';
+import { useLiveRendering, useRasterLighting } from './useRasterLighting.js';
 import { composeLightingEnvironment } from '@/lib/compose-environment';
 import { sunDirectionForTimeOfDay } from '@/lib/sun-time-of-day';
 import {
@@ -303,10 +303,11 @@ export function Viewport({
   // Theme-aware clear color ref (updated when theme changes); starts on the
   // dark canvas shell token until the theme effect runs.
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
+  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile);
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
     enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {
-      quality: isMobile ? 'off' : realTime ? 'high' : contactShadingQuality,
+      quality: isMobile ? 'off' : realTime ? (draft ? 'low' : 'high') : contactShadingQuality,
       intensity: contactShadingIntensity,
       radius: contactShadingRadius,
     },
@@ -317,7 +318,7 @@ export function Viewport({
       radius: isMobile ? 1.0 : separationLinesRadius,
     },
   }), [
-    visualEnhancementsEnabled,
+    realTime, draft, visualEnhancementsEnabled,
     isMobile,
     contactShadingQuality,
     contactShadingIntensity,
@@ -381,7 +382,7 @@ export function Viewport({
       { cesiumActive: !!cesiumActive, solar },
     );
   }, [
-    envPreset,
+    realTime, envPreset,
     envExposure,
     envHardness,
     envSoftness,
@@ -392,7 +393,7 @@ export function Viewport({
     sunTimeEnabled,
     sunTime,
   ]);
-  const lighting = useRasterLighting(rendererRef, isInitialized, baseEnvironment);
+  const lighting = useRasterLighting(rendererRef, realTime, baseEnvironment);
   const volume = useDaylight(rendererRef, realTime && isInitialized && !cesiumActive && !sectionPlane.enabled,
     hiddenEntities, isolatedEntities);
   const environment = useMemo(() => volume ? { ...lighting, daylightVolume: volume } : lighting, [lighting, volume]);
@@ -407,8 +408,8 @@ export function Viewport({
   const shadowResolution = useViewerStore((s) => s.envShadowResolution);
   const sunShadows = useMemo<SunShadowSettings | null>(() => {
     if (cesiumActive || (!realTime && !shadowsEnabled)) return null;
-    return { enabled: true, resolution: realTime && !shadowResolution ? 2048 : shadowResolution, sunAngleDeg: shadowSunAngle };
-  }, [cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
+    return { enabled: true, resolution: realTime && !shadowResolution ? (draft ? 1024 : 2048) : shadowResolution, sunAngleDeg: shadowSunAngle };
+  }, [realTime, draft, cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
   const sunShadowsRef = useLatestRef(sunShadows);
   useEffect(() => { rendererRef.current?.requestRender(); }, [sunShadows]);
 
@@ -623,7 +624,7 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const renderer = new Renderer(canvas, { rasterHdr: realTime, gpuTessellation: isGpuTessellationEnabled() });
+    const renderer = new Renderer(canvas, { gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)

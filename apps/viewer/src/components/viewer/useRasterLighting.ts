@@ -4,13 +4,45 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { LightingEnvironment, Renderer } from '@ifc-lite/renderer';
-import { getPhotorealHdri, getPhotorealSettings, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
+import { getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
 
-export const realTime = typeof location !== 'undefined' && new URLSearchParams(location.search).get('realTime') === '1';
+import { manualSunDirection } from '@/lib/photoreal/photoreal-settings';
+import { photorealPanelShown, publishLiveStatus, readLiveStatus, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
-export function useRasterLighting(ref: RefObject<Renderer | null>, ready: boolean, base: LightingEnvironment) {
+export function useLiveRendering(ref: RefObject<Renderer | null>, ready: boolean, blocked: boolean) {
+  const shown = useSyncExternalStore(subscribePhotoreal, photorealPanelShown);
+  const status = useSyncExternalStore(subscribePhotoreal, readLiveStatus);
+  useEffect(() => {
+    const renderer = ref.current;
+    if (!shown || !ready || !renderer) return;
+    if (blocked) {
+      publishLiveStatus('unsupported');
+      return () => publishLiveStatus('off');
+    }
+    let current = true;
+    publishLiveStatus('preparing');
+    void renderer.setLiveRendering(true).then(ok => {
+      if (current) publishLiveStatus(ok ? 'ready' : 'unsupported');
+    }).catch(error => {
+      console.warn('[Live rendering]', error);
+      if (current) publishLiveStatus('unsupported');
+    });
+    return () => {
+      current = false;
+      void renderer.setLiveRendering(false);
+      publishLiveStatus('off');
+    };
+  }, [ref, shown, ready, blocked]);
+  const quality = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings).quality;
+  return { realTime: shown && !blocked && status === 'ready', draft: quality === 'draft' };
+}
+
+export function useRasterLighting(ref: RefObject<Renderer | null>, realTime: boolean, base: LightingEnvironment) {
   const settings = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings);
   const hdri = useSyncExternalStore(subscribePhotorealSettings, getPhotorealHdri);
+  useEffect(() => {
+    if (realTime && settings.environment === 'hdri') void loadPhotorealHdri();
+  }, [realTime, settings.environment]);
   const source = realTime && settings.environment === 'hdri' ? hdri : null;
   const degrees = settings.environmentRotationDeg;
   const request = useMemo(() => source && { bytes: source.bytes, degrees, token: Symbol() }, [source, degrees]);
@@ -30,11 +62,23 @@ export function useRasterLighting(ref: RefObject<Renderer | null>, ready: boolea
     worker.postMessage({ bytes: request.bytes, degrees: request.degrees });
     return () => worker.terminate();
   }, [request]);
-  const { exposureEv, toneMapping, environmentIntensity } = settings;
+  const { quality, exposureEv, toneMapping, environmentIntensity } = settings;
   useEffect(() => {
-    if (!realTime || !ready) return;
-    ref.current?.setRasterResolveOptions({ exposureEv, toneMapping: toneMapping === 'linear' ? 'none' : toneMapping });
-  }, [ref, ready, exposureEv, toneMapping]);
-  return useMemo(() => probe ? { ...base, ...probe, ambientIntensity: environmentIntensity * (base.ambientIntensity ?? 0.38) } : base,
-    [probe, base, environmentIntensity]);
+    if (!realTime) return;
+    ref.current?.setRasterResolveOptions({
+      temporalAA: quality === 'high' || quality === 'final',
+      reflections: quality === 'final',
+      exposureEv, toneMapping: toneMapping === 'linear' ? 'none' : toneMapping });
+  }, [ref, realTime, quality, exposureEv, toneMapping]);
+  const { sunSource, sunElevationDeg, sunAzimuthDeg } = settings;
+  return useMemo(() => {
+    if (!realTime) return base;
+    return {
+      ...base, ...probe,
+      sunDirection: sunSource === 'manual' && !probe
+        ? manualSunDirection(sunElevationDeg, sunAzimuthDeg) : base.sunDirection,
+      ambientIntensity: environmentIntensity * (base.ambientIntensity ?? 0.38),
+      sunIntensity: environmentIntensity * (base.sunIntensity ?? 1),
+    };
+  }, [realTime, probe, base, environmentIntensity, sunSource, sunElevationDeg, sunAzimuthDeg]);
 }

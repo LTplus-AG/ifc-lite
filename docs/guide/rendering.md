@@ -95,15 +95,24 @@ the SDR canvas before screen-space effects. With HDR enabled, shading writes
 scene-linear colour and the resolve applies exposure, tone mapping, and sRGB
 encoding. Call `renderer.setRasterResolveOptions({ toneMapping: 'agx', exposureEv: 1 })`
 to choose AgX at one stop above neutral exposure. The available modes are
-`none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer defaults to SDR. For the experimental HDR viewport,
-open the viewer with `?realTime=1`. Choose an HDRI in the Render panel and
-stop tracing to inspect the raster view. The viewport follows Render exposure,
-AgX or ACES (Linear uses the raster highlight roll-off), HDRI intensity and
-rotation. The visible sky and direct sun still follow viewer lighting.
-The experiment enables sun shadows (2048 by default) and contact shading.
+`none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer defaults to SDR. Open **View → Render** on desktop
+to enter **Live**. Closing the panel restores SDR and drafting overlays.
+Live follows Render exposure, AgX or ACES (Linear uses the raster highlight
+roll-off), light intensity, manual sun direction, HDRI and rotation. The
+visible sky still uses the viewer gradient. Draft reduces contact shading
+and the automatic shadow map from 2048 to 1024. High enables temporal AA.
+Final also enables screen-space reflections.
+
+SDK callers with an initialized SDR renderer can await
+`renderer.setLiveRendering(true)` to switch the current IFC scene to HDR.
+It returns false when unavailable, superseded or incompatible with loaded
+layers (external tiles, point clouds, splats or reference images).
+Call `await renderer.setLiveRendering(false)` to restore the SDR pipeline.
+Both pipelines share the camera, scene and GPU device. The viewer keeps
+its existing tracing controls on mobile and when Live is unavailable.
 Once geometry settles, a worker estimates sky visibility and one diffuse
-bounce on a 96³ grid. Thin walls can leak light. Reflections still come
-from the environment, so nearby objects do not appear in glass.
+bounce on a 96³ grid. Thin walls can leak light. Environment reflections cannot
+show local objects outside the screen-space reflection pass.
 For scenes above 40,000 entities or 750,000 triangles, or when the sampling
 budget runs out, the viewer skips the grid and procedural finishes.
 Finishes approximate untextured surfaces from material names and IFC types,
@@ -1773,7 +1782,14 @@ same hook.
 
 ## Experimental Render mode
 
-Render is a live path-traced view. One press of the View ribbon's Render button (or opening the Render panel) starts it; pressing it again, the panel's Stop button or closing the panel stops it. The raster renderer still owns navigation, picking, and the viewport. Render collects the visible IFC mesh data in interruptible main-thread slices, rebases it around a model-local origin, and transfers the resulting buffers to a dedicated worker. The worker owns its OffscreenCanvas, WebGPU device, acceleration structures, and denoising.
+Open **View → Render** for a Live preview. Choose **Trace** for progressive
+path tracing, then **Live** to return to the same view. Closing the panel
+or pressing the ribbon button again ends the preview. The camera, lighting
+controls and IFC material names are shared. Trace additionally supports
+authored optics, depth of field and photographic grading. The download
+icon saves the displayed mode. Fixed-size exports use the path tracer.
+
+In Trace mode, the raster renderer still owns navigation, picking, and the viewport. Render collects the visible IFC mesh data in interruptible main-thread slices, rebases it around a model-local origin, and transfers the resulting buffers to a dedicated worker. The worker owns its OffscreenCanvas, WebGPU device, acceleration structures, and denoising.
 
 The viewer streams every camera change to the worker without pausing it. While the camera moves, MuTracer's RenderLoop presents its preview render: an adaptive, reduced resolution with few bounces, denoised every sample, with camera edits coalesced so each preview completes. When the camera stops, the full-resolution final render takes over with batched sampling and progressive denoising. The overlay stays up through navigation and through light, sun, HDRI, and quality edits, which keep the previous image until the new one arrives. A geometry or viewport-size change hides it until an image of the new scene is ready. The shadow-catching ground is composed outside the denoiser, so the moving preview can show sparse specks on it; the final image is clean.
 

@@ -273,6 +273,8 @@ export class Renderer {
     private rasterResolve: RasterResolve | null = null;
     private rasterResolveOptions: RasterResolveOptions = {};
     private readonly rasterHdr: boolean;
+    private parkedPipeline: RenderPipeline | null = null;
+    private liveTicket = 0;
     /** GPU copies of the hovered entity for the hover outline (#5390); see hover-mesh-cache.ts. */
     private readonly hoverMeshes = new HoverMeshCache();
     private readonly hoverBatches = new HoverBatches();
@@ -405,7 +407,7 @@ export class Renderer {
     /** BIM ↔ scan deviation: owns the compute pipeline + its BVH cache. Null under `@ifc-lite/renderer/core`. */
     private deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
     private readonly gaussianLayer = new GaussianSplatLayer({ lifetime: () => ({ ready: this.isReady(), lost: this.deviceLost, disposed: this.destroyed, generation: this.initGeneration }), // #8564
-        rasterHdr: () => this.rasterHdr, device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
+        rasterHdr: () => this.rasterHdr || !!this.parkedPipeline, device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
         extentChanged: (b) => this.camera.setDepthOnlyBounds(b && { min: { x: b.min[0], y: b.min[1], z: b.min[2] }, max: { x: b.max[0], y: b.max[1], z: b.max[2] } }) }); // depth range only; never model/fit bounds
     private readonly visualEnhancementResolver = new VisualEnhancementResolver();
 
@@ -1072,7 +1074,7 @@ export class Renderer {
     }
 
     private ensurePointCloudRenderer(): PointCloudRenderer {
-        return (this.pointCloudRenderer ??= createLazyPointCloudRenderer(this.device, this.pipeline, this.rasterResolve ? 'rgba16float' : null, this.deviceLost, this.pointCloudNextHandleId, this.pendingPointCloudOptions));
+        return (this.pointCloudRenderer ??= createLazyPointCloudRenderer(this.device, this.parkedPipeline ?? this.pipeline, this.rasterHdr ? 'rgba16float' : null, this.deviceLost, this.pointCloudNextHandleId, this.pendingPointCloudOptions));
     }
     /** Replace the embedded clouds with single-chunk inline IFCx `assets` (`pcd::base64`, `points::array`, `points::base64`); streamed scans stay. */
     setPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
@@ -1552,6 +1554,61 @@ export class Renderer {
         this.rasterResolve?.setOptions(options);
         if (this.rasterResolve) this.requestRender();
     }
+    /**
+     * Temporarily render IFC in HDR on an SDR viewport. Keep the scene, device,
+     * camera and SDR-only overlays alive. Last request wins during shader warmup.
+     */
+    async setLiveRendering(enabled: boolean): Promise<boolean> {
+        const ticket = ++this.liveTicket;
+        if (this.rasterHdr || !this.isReady() || !this.pipeline) return false;
+        if (!enabled) {
+            if (this.parkedPipeline) {
+                const live = this.pipeline;
+                this.activateRasterPipeline(this.parkedPipeline);
+                this.parkedPipeline = null;
+                live.destroy();
+                this.rasterResolve?.destroy();
+                this.rasterResolve = null;
+            }
+            return true;
+        }
+        if (this.parkedPipeline) return true;
+        const original = this.pipeline;
+        const valid = () => ticket === this.liveTicket && this.isReady() && original === this.pipeline
+            && !this.externalTileLayer && !this.gaussianLayer.getBounds() && !this.pointCloudRenderer?.hasAssets()
+            && !this.referenceImages.hasImages();
+        if (!valid()) return false;
+        const { RasterResolve } = await import('./raster-resolve.js');
+        if (!valid()) return false;
+        const live = new RenderPipeline(this.device, 1, 1, 'rgba16float');
+        try {
+            // A quantized batch may be uploaded while either pipeline is parked.
+            if (!await live.ensureQuantizedPipelines() || !valid()) return false;
+            if (!await original.ensureQuantizedPipelines() || !valid()) return false;
+            const resolve = new RasterResolve(this.device.getDevice(), this.device.getFormat(), this.rasterResolveOptions);
+            this.parkedPipeline = original;
+            this.rasterResolve = resolve;
+            this.activateRasterPipeline(live);
+            original.resize(1, 1);
+            return true;
+        } finally {
+            if (this.pipeline !== live) live.destroy();
+        }
+    }
+
+    private activateRasterPipeline(next: RenderPipeline): void {
+        next.resize(this.canvas.width || 1, this.canvas.height || 1);
+        next.selectionColorUniform.update(this.overlayTheme.selection);
+        this.drawStream.destroy();
+        this.skyPass?.destroy(); this.skyPass = null;
+        this.shadowPass?.destroy(); this.shadowPass = null;
+        this.postPasses?.destroy(); this.postPasses = null;
+        this.depthProbe?.destroy();
+        this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), next);
+        this.pipeline = next;
+        this.requestRender();
+    }
+
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
     getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), ...(this.rasterResolve?.renderTargets() ?? [])], picker: this.picker?.renderTargets(),
         post: this.postPasses?.renderTargets(), shadowResolution: this.shadowPass?.getResolution() ?? null }); }
@@ -2538,7 +2595,7 @@ export class Renderer {
             // points occlude triangles and vice versa. The splat shader needs the
             // viewport size to convert pixel sizes into clip-space offsets.
             let drewPoints = false;
-            if (this.pointCloudRenderer && this.pointCloudRenderer.hasAssets()) {
+            if (!this.parkedPipeline && this.pointCloudRenderer && this.pointCloudRenderer.hasAssets()) {
                 drewPoints = this.pointCloudRenderer.draw(pass, {
                     hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
                     viewProj: relativeToEyeFrame.getViewProjection().m,
@@ -2555,13 +2612,13 @@ export class Renderer {
             // Section-plane gizmo, 2D section cap and every standalone 3D
             // overlay (annotation / alignment / grid / DXF / clash / symbolic
             // text). One draw call into the pass — see RendererOverlays.draw().
-            this.referenceImages.draw(
+            if (!this.parkedPipeline) this.referenceImages.draw(
                 pass,
                 viewProj,
                 relativeToEyeFrame.getViewProjection().m,
                 relativeToEyeFrame.getCameraWorld(),
             );
-            this.overlays.draw(pass, {
+            if (!this.parkedPipeline) this.overlays.draw(pass, {
                 options,
                 viewProj,
                 modelBounds: this.getModelBounds(),
@@ -2921,7 +2978,7 @@ export class Renderer {
      * which rebuilds on the next settled frame.
      */
     setDrawStreamConfig(config: Readonly<DrawStreamConfig>): void { this.drawStream.configure(config); this.scene.setDrawStreamArena(config.arena); this.requestRender(); }
-    setExternalTileLayer(layer: ExternalTileLayer | null): void { if (this.externalTileLayer && this.externalTileLayer !== layer) this.externalTileLayer.destroy(); this.externalTileLayer = layer; this.scene.setExternalGpuBytesProvider(layer ? () => layer.getResidentGpuBytes() : null); this.requestRender(); }
+    setExternalTileLayer(layer: ExternalTileLayer | null): void { if (layer && this.parkedPipeline) void this.setLiveRendering(false); if (this.externalTileLayer && this.externalTileLayer !== layer) this.externalTileLayer.destroy(); this.externalTileLayer = layer; this.scene.setExternalGpuBytesProvider(layer ? () => layer.getResidentGpuBytes() : null); this.requestRender(); }
     getExternalTileLayer(): ExternalTileLayer | null { return this.externalTileLayer; }
 
     /**
@@ -3248,6 +3305,7 @@ export class Renderer {
 
         releaseRendererGpuTiming(this);
         this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
+        this.liveTicket++; this.parkedPipeline?.destroy(); this.parkedPipeline = null;
         this.pipeline?.destroy();
         this.pipeline = null; this.gpuTessellation.reset();
         cancelDeferredQuantizedProbe(this.recoveryHost());

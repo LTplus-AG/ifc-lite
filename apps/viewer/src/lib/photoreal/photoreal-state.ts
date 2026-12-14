@@ -121,6 +121,14 @@ export function stopPhotorealLazily(): void {
   void import('./photoreal-controls.js').then((c) => { if (ticket === startRequest) c.stopRender(); });
 }
 
+let liveStatus: 'off' | 'preparing' | 'ready' | 'unsupported' = 'off';
+export function readLiveStatus() { return liveStatus; }
+export function publishLiveStatus(value: typeof liveStatus) {
+  if (value === liveStatus) return;
+  liveStatus = value;
+  notify();
+}
+
 let holders = 0;
 let autoStartSettled = false;
 
@@ -142,6 +150,7 @@ export function photorealPanelShown(): boolean { return holders > 0; }
  */
 export function holdPhotoreal(): () => void {
   holders++;
+  if (holders === 1) notify();
   clearPanelOpening();
   let released = false;
   return () => {
@@ -150,6 +159,7 @@ export function holdPhotoreal(): () => void {
     holders--;
     setTimeout(() => {
       if (holders > 0) return;
+      notify();
       autoStartSettled = false;
       stopPhotorealLazily();
     }, 0);

@@ -602,6 +602,8 @@ export function Viewport({
     onRendererHealthChange('prewarm-failed');
     return true;
   });
+
+  // ===== Renderer initialization =====
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;

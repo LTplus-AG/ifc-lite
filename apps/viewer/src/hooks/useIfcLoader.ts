@@ -428,7 +428,7 @@ export function useIfcLoader() {
         releaseCanceller.commit(); currentSession = ++loadSessionRef.current; sessionOwner.value = currentSession; primaryCommitted = true;
         clearDirectSnapshotOwner(); // release the old GPU scene only after admitting the replacement
       };
-      const initializeModel = () => {
+      const initializeModel = (mode?: 'unbounded') => {
         if (initialized) return;
         commitPrimarySession();
         initialized = true;
@@ -482,7 +482,9 @@ export function useIfcLoader() {
             schemaVersion: 'IFC4',
             loadedAt: Date.now(),
             fileSize,
-            ...(processedModel ? { processedModel } : options?.ifcxOverlays ? {} : { sourceFile: file }), // a composition's source is its whole stack, not the base file (#12217)
+            // Never expose the streaming File to whole-buffer subscribers, even during insertion.
+            ...(mode === 'unbounded' ? { isUnboundedStreaming: true }
+              : processedModel ? { processedModel } : options?.ifcxOverlays ? {} : { sourceFile: file }), // a composition's source is its whole stack, not the base file (#12217)
             sourceHandle: options?.sourceHandle,
             idOffset: 0,
             maxExpressId: 0,
@@ -719,7 +721,7 @@ export function useIfcLoader() {
           if (isStale()) return;
           await loadUnboundedIfc({
             file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError,
-            begin: () => beginLoad(true),
+            begin: () => initializeModel('unbounded'),
             publish: () => {
               activity.published = true; trace.finish({ loadPath: 'wasm' });
               settleLoadUi(LOAD_COMPLETE);

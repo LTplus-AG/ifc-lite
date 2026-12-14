@@ -60,10 +60,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
       onAdmitted() {
         if (!isCurrent()) return dispose();
         args.begin();
-        // Guard federation and edits before the first asynchronous scan.
-        // The session retains the File. Full-buffer fingerprinting and export
-        // subscribers must not acquire a multi-gigabyte source from the row.
-        useViewerStore.getState().updateModel(modelId, { isUnboundedStreaming: true, sourceFile: undefined });
+        if (!owns()) return dispose();
         unsubscribe = useViewerStore.subscribe(() => { if (!owns()) dispose(); });
       },
       onProgress(phase, percent) {

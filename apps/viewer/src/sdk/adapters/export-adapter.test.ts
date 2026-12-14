@@ -4407,7 +4407,7 @@ test('r24 finding 2: ignore express IDs above 0xFFFFFFFF and refuse schedule ove
   assert.match(strippedOut, /#4=IFCWORKSCHEDULE\('[^']+',\$,/, 're-emits after remaining #3');
 });
 
-test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted unmatched DATA statement (#13370 code review r24 finding 4)', async () => {
+test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted statement whose literal holds /* or # (#13370 code review r24 finding 4)', async () => {
   const exactReproducer = makeMinimalStep(
     "FOO('/*');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",
   );
@@ -4434,6 +4434,17 @@ test('r24 finding 4: scheduleSourceIds stops accepting owners after a quoted unm
     scheduleIsEdited: false,
   });
   assert.match(quotedOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, 'quoted unmatched DATA without hazard keeps the #5 owner');
+
+  // An incomplete entity (its `;` does not follow `)`) hides later records the same way once core re-hunts past it.
+  const incompleteHazard = makeMinimalStep(
+    "#1=IFCLABEL('/*',;\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",
+  );
+  const incompleteCoreIds = await scanCoreExpressIds(incompleteHazard);
+  if (incompleteCoreIds !== null) assert.ok(!incompleteCoreIds.includes(5), 'incomplete entity hazard: core does not index #5');
+  const incompleteOut = injectScheduleIntoStep(incompleteHazard, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.doesNotMatch(incompleteOut, /IFCWORKSCHEDULE\('[^']+',#5,/, 'incomplete entity hazard: must not reference #5');
 
   const preExistingOwner = makeMinimalStep(
     "#2=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\nFOO('/*');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);",

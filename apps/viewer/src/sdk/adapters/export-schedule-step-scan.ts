@@ -114,9 +114,10 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       break;
     }
     const stmt = next.value;
-    // Core's between-record scanner ignores quotes, so only a `/*` or `#` inside such a literal can hide later records.
-    if (stmt.resynced || (stmt.kind === 'unmatched' && stmt.inData && stmt.hasQuote
-      && hasLiteralScannerHazard(text, stmt.start, stmt.end))) {
+    // Core's between-record scanner ignores quotes, so only a `/*` or `#` inside such a literal can hide later
+    // records: in an unmatched DATA statement, or in an incomplete entity that core refuses and re-hunts past.
+    const rehunted = (stmt.kind === 'unmatched' && stmt.inData) || (stmt.kind === 'entity' && stmt.attrEnd < 0);
+    if (stmt.resynced || (rehunted && stmt.hasQuote && hasLiteralScannerHazard(text, stmt.start, stmt.end))) {
       ownerDisabled = true;
     }
     if (stmt.kind !== 'entity') continue;
@@ -169,7 +170,8 @@ function extendRawRecordHead(
 /**
  * Rust `next_entity` does not track quotes between records: it opens a comment
  * at `/*` and reads `#N=` inside a literal. A quoted statement exempted as an
- * inert header or late DATA marker must carry neither inside a literal.
+ * inert header or late DATA marker must carry neither inside a literal, and a
+ * quoted statement core re-hunts past disables owner selection when it does.
  */
 function hasLiteralScannerHazard(text: string, start: number, end: number): boolean {
   for (let i = start; i < end; i++) {

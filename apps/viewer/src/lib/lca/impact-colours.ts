@@ -48,10 +48,15 @@ function translucentIds(result: GeometryResult): ReadonlySet<number> {
   return ids;
 }
 
-/** The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one. */
+/**
+ * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque one.
+ * A snapshot reopened without its meshes (OPFS) says nothing about
+ * see-through, so its elements keep their own colours.
+ */
 export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
-  const translucent = results.flatMap((r) => (r ? [translucentIds(r)] : []));
-  for (const id of meshedIdsOf(results)) if (!translucent.some((t) => t.has(id))) yield id;
+  const known = results.filter((r): r is GeometryResult => !!r && r.meshes.length > 0);
+  const translucent = known.map(translucentIds);
+  for (const id of meshedIdsOf(known)) if (!translucent.some((t) => t.has(id))) yield id;
 }
 
 export interface ImpactColours {

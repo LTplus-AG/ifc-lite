@@ -10,6 +10,7 @@ import { parseLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import { factorText } from './labels';
 import type { GeometryResult } from '@ifc-lite/geometry';
+import { seedSharedMeshedIds } from '@/lib/object-count';
 import { CREDIT_COLOUR, IMPACT_RAMP, impactColours, NOT_ASSESSED_COLOUR, opaqueDrawnIds, UNQUANTIFIED_COLOUR } from './impact-colours';
 
 const factors = (total: number): Factors => ({ total, production: total, disposal: 0 });
@@ -106,6 +107,10 @@ describe('impact colours (#13356)', () => {
     // 2 is a window: an opaque frame and a glass pane.
     const ids = [...opaqueDrawnIds([model(mesh(1, 1), mesh(2, 1), mesh(2, 0.3)), null, model(mesh(10, 0.5), mesh(11, 1))])];
     assert.deepEqual(ids.sort((a, b) => a - b), [1, 11]);
+    // A reopened snapshot has seeded ids but no meshes to read see-through from.
+    const reopened = { meshes: [] } as unknown as GeometryResult;
+    seedSharedMeshedIds(reopened, new Set([20, 21]));
+    assert.deepEqual([...opaqueDrawnIds([reopened])], []);
   });
 });
 

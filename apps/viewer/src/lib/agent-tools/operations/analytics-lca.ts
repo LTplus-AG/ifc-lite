@@ -56,7 +56,7 @@ const priced = ({ dataset, shares, assignments }: Matched) =>
 /** Publish or remove the impact-colour layer to match `lcaColoursShown`. */
 function syncColours(result: LcaResult) {
   const s = useViewerStore.getState();
-  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, opaqueDrawnIds(drawnGeometry(s.models, s.geometryResult))).colours));
+  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, opaqueDrawnIds(s.geometryStreamingActive ? [] : drawnGeometry(s.models, s.geometryResult))).colours));
   else s.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
 }
 

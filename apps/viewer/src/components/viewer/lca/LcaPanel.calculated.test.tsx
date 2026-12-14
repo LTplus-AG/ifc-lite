@@ -42,7 +42,7 @@ function mount(entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, 
 describe('LcaPanel with volumes (#13356)', () => {
   beforeEach(() => {
     federationRegistry.clear();
-    useViewerStore.setState({ mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, lcaIndicator: 'gwp' });
+    useViewerStore.setState({ mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, lcaIndicator: 'gwp', geometryStreamingActive: false });
   });
   afterEach(() => {
     cleanup();

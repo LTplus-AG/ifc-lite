@@ -153,14 +153,19 @@ const writePlan = (root, plan) => {
   return file;
 };
 
-test('CLI target: writes the green sha, or an empty one and fails', async () => {
+test('CLI target: writes the sha only when the newest green commit is the run\'s own; none green fails', async () => {
   const w = workspace('target');
-  await run(['target'], { env: w.env, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'failure' }] }) });
+  const env = { ...w.env, GITHUB_SHA: SHA };
+  await run(['target'], { env, target: () => ({ sha: SHA, skipped: [] }) });
   assert.equal(w.output(), `sha=${SHA}\n`);
-  const none = await run(['target'], { env: w.env, target: () => ({ sha: null, skipped: [] }) });
+  // The tip is still in CI: an older commit is green, but provenance would name the tip.
+  const older = await run(['target'], { env: { ...w.env, GITHUB_SHA: OTHER }, target: () => ({ sha: SHA, skipped: [{ sha: OTHER, verdict: 'in_progress' }] }) });
+  assert.equal(older.code, 0);
+  assert.match(older.line, /not the newest green one/);
+  const none = await run(['target'], { env, target: () => ({ sha: null, skipped: [] }) });
   assert.equal(none.code, 1);
   assert.ok(none.line.includes(`no commit in the last 40 on main has a green '${CI_GATE}'`), none.line);
-  assert.equal(w.output(), `sha=${SHA}\nsha=\n`);
+  assert.equal(w.output(), `sha=${SHA}\nsha=\nsha=\n`);
 });
 
 test('CLI pending: zero is a skip, the count is written either way', async () => {
@@ -250,7 +255,10 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   const runs = nightlyJob.steps.map((s) => s.run ?? '').join('\n');
   const vet = step('Version, plan and vet the snapshot').run;
   assert.match(vet, /^pnpm changeset version --snapshot nightly\n/);
-  assert.match(vet, /release-nightly\.mjs" vet/);
+  assert.match(vet, /node scripts\/release-nightly\.mjs vet/);
+  // Provenance names GITHUB_SHA, so the job builds the commit it checked out: no second checkout.
+  assert.equal(nightlyJob.steps.filter((s) => s.uses?.startsWith('actions/checkout')).length, 1);
+  assert.doesNotMatch(runs, /git (fetch|checkout)/);
   assert.match(step('Pack').run, /changeset pack --from-publish-plan "\$\{RUNNER_TEMP\}\/nightly\/vetted\.json"/);
   const publish = step('Publish to the nightly dist-tag');
   assert.equal(publish.run, 'pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag');

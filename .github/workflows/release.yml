@@ -34,10 +34,11 @@ on:
     branches:
       - main
   schedule:
-    # 01:43 UTC: after the European working day, off the top of the hour and
-    # clear of the other crons. A dropped run is a day without a nightly;
-    # dispatch by hand to catch up.
-    - cron: '43 1 * * *'
+    # Three tries a night, off the top of the hour and clear of the other
+    # crons. The nightly publishes only when main's tip is green (provenance
+    # names the run's commit), so a tip still in CI at 01:43 is caught at
+    # 03:43 or 05:43; once a commit is out, the later runs skip.
+    - cron: '43 1,3,5 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -935,7 +936,7 @@ jobs:
   #
   # Publishes Changesets snapshot versions (`X.Y.Z-nightly-<UTC datetime>.g<commit>`,
   # .changeset/config.json `snapshot`) of every package with a pending
-  # changeset to the npm `nightly` dist-tag, from the newest main commit whose
+  # changeset to the npm `nightly` dist-tag, from main's tip once its
   # `Build + WASM + Rust + Node` passed. Never `latest`: the vetted plan
   # carries the tag, and scripts/release-nightly.mjs refuses any entry that is
   # not a nightly of that commit. Nothing is pushed and no git tag is made; the
@@ -943,8 +944,9 @@ jobs:
   # the plan (changesets skips them, and the vet refuses one if it were).
   # Install one with `npm i @ifc-lite/<pkg>@nightly`.
   #
-  # Skips when nothing is pending or every package's `nightly` already names
-  # that commit. Fails (and reports) when no commit in the last 40 is green.
+  # Skips when the tip is not green yet, nothing is pending, or every
+  # package's `nightly` already names the tip. Fails (and reports) when no
+  # commit in the last 40 is green.
   nightly:
     name: Nightly snapshot release
     # `release-publish` only deploys from main; this keeps a dispatch on any
@@ -970,30 +972,20 @@ jobs:
           lfs: false
           persist-credentials: false
 
-      # The scripts of THIS run's commit decide; the target tree may predate
-      # them. So they are copied out before the checkout moves.
-      - name: Pick the newest green commit on main
+      # npm provenance names the run's commit (GITHUB_SHA), so the build must
+      # be that commit: `target` writes a sha only when the newest green
+      # commit on main is this run's own.
+      - name: Is this commit the newest green one on main
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: |
-          mkdir -p "${RUNNER_TEMP}/nightly"
-          cp -R scripts "${RUNNER_TEMP}/nightly/scripts"
-          node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" target
-
-      - name: Check out that commit
-        if: steps.target.outputs.sha != ''
-        env:
-          SHA: ${{ steps.target.outputs.sha }}
-        run: |
-          git fetch --no-tags --depth=1 origin "${SHA}"
-          git checkout --detach "${SHA}"
+        run: node scripts/release-nightly.mjs target
 
       - name: Count pending changesets
         id: pending
         if: steps.target.outputs.sha != ''
-        run: node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" pending
+        run: node scripts/release-nightly.mjs pending
 
       - name: Setup pnpm
         if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
@@ -1022,7 +1014,7 @@ jobs:
         run: |
           pnpm changeset version --snapshot nightly
           pnpm changeset publish-plan --output "${RUNNER_TEMP}/nightly/plan.json"
-          node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" vet \
+          node scripts/release-nightly.mjs vet \
             --plan "${RUNNER_TEMP}/nightly/plan.json" --out "${RUNNER_TEMP}/nightly/vetted.json" --sha "${SHA}"
 
       - name: Setup WASM build toolchain

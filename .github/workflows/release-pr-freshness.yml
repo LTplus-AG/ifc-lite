@@ -34,7 +34,8 @@ name: Version Packages PR freshness
 # stops after about 300 events, so the newest label events were unreadable
 # and the label was never verified (apps/queue-bot/src/github/label-provenance.ts).
 # The release PR is bot-owned, so a draft of it is always this workflow's to
-# undo; to hold a release, take `queue` off or use `/queue hold`.
+# undo. To hold a release use `/queue hold`: a draft is undone here, and a
+# removed `queue` is re-added by release-pr-cadence.yml at the next window.
 #
 # WHAT THIS NARROWS AND WHAT IT DOES NOT. Between a push to `main` and this
 # job acting (a minute or two) the stale PR is still mergeable, and a person

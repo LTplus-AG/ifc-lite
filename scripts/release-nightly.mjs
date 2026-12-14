@@ -17,10 +17,13 @@
  *
  * The workflow orders the steps; this script makes the three decisions:
  *
- *   target   Which commit. The newest commit on main's first-parent line
- *            whose latest `Build + WASM + Rust + Node` run succeeded, the
- *            walk deploy-nightly.yml uses (40 commits, one named check per
- *            commit, so no page to fall off). None green fails the run.
+ *   target   Whether this run's commit ships. The newest commit on main's
+ *            first-parent line whose latest `Build + WASM + Rust + Node` run
+ *            succeeded, the walk deploy-nightly.yml uses (40 commits, one
+ *            named check per commit, so no page to fall off). It must be the
+ *            run's own GITHUB_SHA, because npm provenance names that commit;
+ *            otherwise the run skips and a later one tonight retries. None
+ *            green fails the run.
  *   pending  Is there anything to snapshot. Counted by @changesets/read's
  *            file rule (lib/pending-changesets.mjs), before any install.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
@@ -235,11 +238,15 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const { sha, skipped } = target(env);
     for (const s of skipped) console.log(`  skipping ${s.sha.slice(0, 9)}: '${CI_GATE}' is ${s.verdict}`);
     outputs.sha = sha ?? '';
+    const self = env.GITHUB_SHA;
     // None green in 40 commits is main red for a day, or a renamed gate that
     // reads `absent` everywhere: loud, as deploy-nightly.yml, so the
     // scheduled-failure report opens an issue.
-    if (sha) {
-      line = `nightly target: ${sha} (newest commit on main with a green '${CI_GATE}')`;
+    if (sha && sha === self) {
+      line = `nightly target: ${sha} (main's tip, with a green '${CI_GATE}')`;
+    } else if (sha) {
+      outputs.sha = '';
+      line = `nightly skipped: this run's commit ${String(self).slice(0, 9)} is not the newest green one (${sha.slice(0, 9)} is), and provenance must name the commit that was built; a later run retries`;
     } else {
       line = `nightly failed: no commit in the last ${MAX_WALK} on main has a green '${CI_GATE}' (main red that long, or the gate was renamed)`;
       console.log(`::error title=No green commit for the nightly::${line}`);

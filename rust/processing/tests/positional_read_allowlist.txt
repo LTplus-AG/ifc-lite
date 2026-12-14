@@ -70,13 +70,6 @@
 3 rust/processing/src/processor/opening_filter.rs
 16 rust/processing/src/processor/properties.rs
 1 rust/processing/src/processor/quick_metadata.rs
-8 rust/processing/src/symbolic/color.rs
-1 rust/processing/src/symbolic/conic.rs
-10 rust/processing/src/symbolic/fill.rs
-5 rust/processing/src/symbolic/grid.rs
-5 rust/processing/src/symbolic/text.rs
-1 rust/processing/src/symbolic/transform.rs
-4 rust/processing/src/symbolic/trimmed_curve.rs
 3 rust/wasm-bindings/src/api/grid_lines.rs
 2 rust/wasm-bindings/src/api/scan_outline.rs
 1 rust/wasm-bindings/src/utils.rs

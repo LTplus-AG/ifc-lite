@@ -144,8 +144,6 @@ const escaped = (text: string, attribute = false): string => {
  * counted as they are read.
  */
 function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: keyof typeof TREES, merges: Merges): Uint8Array {
-  // exceljs reads an empty part as empty.
-  if (!xml) return new Uint8Array(0);
   const tree = TREES[kind];
   // Written as bytes a 64 KB piece at a time: millions of small appends to one string hold millions of rope nodes.
   const encoder = new TextEncoder();
@@ -208,9 +206,7 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   // Not closed, as exceljs does not close it: a part cut off before its root ends is read as far as it goes.
   parser.write(xml);
   chunks.push(encoder.encode(out));
-  const bytes = joined(chunks);
-  if (bytes.length === 0) throw broken();
-  return bytes;
+  return joined(chunks);
 }
 
 /**
@@ -338,8 +334,13 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   const bounded = await boundedXlsx(new Uint8Array(bytes));
   const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
-  // zipSync returns an array filling its own buffer, so the buffer is the zip.
-  await wb.xlsx.load(bounded.buffer as ArrayBuffer);
+  // zipSync returns an array filling its own buffer, so the buffer is the zip. A part exceljs cannot make sense
+  // of (empty, cut off, missing what it reads) fails inside exceljs with its own errors.
+  try {
+    await wb.xlsx.load(bounded.buffer as ArrayBuffer);
+  } catch (cause) {
+    throw new Error('the xlsx file is not a workbook it can read', { cause });
+  }
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');
   const grid: string[][] = [];

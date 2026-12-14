@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Emitting a hardcoded project heading instead of projectName breaks scaffolded React app verification in templates.test.ts.",
+  "key": "packages/create-ifc-lite/src/templates/react-app.ts",
+  "mutation": "tests/evidence/create-ifc-lite-react-app/wrong-heading.oracle.patch",
+  "test": "packages/create-ifc-lite/test/templates.test.ts"
+}

@@ -1,0 +1,11 @@
+--- a/scripts/lib/review-posted-verdict.mjs
++++ b/scripts/lib/review-posted-verdict.mjs
+@@ -285,7 +285,7 @@
+         // SCOPED FIRST, THEN READ. `inlineCommentAnchors` refuses an
+         // unreadable row, and only a row this check would have COUNTED may
+         // take the gate down.
+-        true,
++        wroteAtCommit(c.raw, headSha),
+     ).length;
+     if (posted === 0) {
+       lines.push(

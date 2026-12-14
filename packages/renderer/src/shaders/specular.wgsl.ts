@@ -126,7 +126,8 @@ export const specularWgsl = `
           // lobe gathers from around the normal, so lean the lookup toward N.
           let R = reflect(-V, N);
           let Rd = normalize(mix(R, N, roughness * roughness));
-          let sky = mix(env.groundColor, env.skyColor, Rd.y * 0.5 + 0.5) * env.ambientIntensity;
+          var sky = mix(env.groundColor, env.skyColor, Rd.y * 0.5 + 0.5) * env.ambientIntensity;
+          // HDR_SPECULAR_LOOKUP
           let reflectance = envBrdfApprox(F0, roughness, NdotV);
 
           out.light = sun + sky * reflectance;

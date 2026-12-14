@@ -340,6 +340,7 @@ nav:
   - Contributing:
     - Development Setup: contributing/setup.md
     - Testing: contributing/testing.md
+    - Live and Trace Monitoring: contributing/render-monitoring.md
     - CI Cache Measurements: contributing/ci-cache-measurements.md
     - Queue Cutover and Rollback: contributing/queue-cutover-rollback-rehearsal.md
     - Collaboration Testing: contributing/collaboration-testing.md

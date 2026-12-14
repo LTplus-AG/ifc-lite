@@ -103,6 +103,7 @@ const CHUNK_LABEL_KEYS = {
   'Placement panel': 'placementPanel.title',
   'Model panel': 'modelInspector.panel.title',
   'Plan view': 'modelWorkspace.plan.title',
+  '3D view': 'classVisibility.viewHeading',
   'Hierarchy panel': 'hierarchy.panel.title',
   'Properties panel': 'properties.panel.title',
   'Zones panel': 'zonesPanel.header.title',

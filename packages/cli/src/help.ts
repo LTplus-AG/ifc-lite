@@ -73,7 +73,8 @@ export function buildHelp(version: string): string {
               [--assign MATERIAL=CODE ...] [--min-score N]  Replace an automatic KBOB match (2.002 from a spreadsheet = 02.002);
                                                   leave matches scoring below N unassigned (default 0.5)
               [--dataset FILE | --edition E [--refresh]]  KBOB data (default 2009-1-2022-v9.0): fetched from lcadata.ch once and cached, or a file
-    mutate    <file.ifc> --id N --set P=V --out F  Modify properties/attributes and save
+    mutate    <file.ifc> --id N --out F           Modify properties or attributes and save
+              --set P=V | --rename Old=New        Rename a set or use Set.Old=Set.New or Source.Prop=Target.Prop
     generate-spaces <file.ifc> --out F           Derive IfcSpace from walls (slab/roof-aware height)
     derive-structural <file.ifc> --out F         Derive a linked structural analysis model from beams, columns, slabs, walls
     storey    <file.ifc> list|add|rename|edit|delete|constrain|copy  Author storeys; geometry follows ("storey --help" for actions)

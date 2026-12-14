@@ -191,8 +191,15 @@ export const RASTER_RESOLVE_SHADER = `
 `;
 
 /** History only sees options affecting scene colour before the tone-map resolve. */
+const probeIds = new WeakMap<object, number>();
+let nextProbeId = 1;
+
 export function rasterTemporalAppearanceKey(version: number, options: RenderOptions, environment: ResolvedEnvironment): string {
-  return JSON.stringify([version, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]);
+  const levels = options.environment?.specularMipmaps;
+  if (levels && !probeIds.has(levels)) probeIds.set(levels, nextProbeId++);
+  const volume = options.environment?.daylightVolume;
+  if (volume && !probeIds.has(volume)) probeIds.set(volume, nextProbeId++);
+  return JSON.stringify([version, volume && probeIds.get(volume), levels && probeIds.get(levels), options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]);
 }
 
 /**
@@ -221,7 +228,7 @@ export class RasterResolve {
   }
 
   encodeTemporal(encoder: GPUCommandEncoder, frame: RelativeToEyeFrame, depth: GPUTextureView, samples: number,
-    visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions, environment: ResolvedEnvironment): GPUTextureView | undefined {
+    visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions, environment: ResolvedEnvironment, surface: GPUTextureView): GPUTextureView | undefined {
     if (!this.target || (!this.options.temporalAA && !this.options.reflections)) return undefined;
     const { width, height } = this.target.texture;
     let source = this.target.view;
@@ -230,7 +237,7 @@ export class RasterResolve {
         this.reflections?.destroy();
         this.reflections = new RasterReflections(this.device, samples);
       }
-      source = this.reflections.encode(encoder, frame.getViewProjection(), source, depth, width, height);
+      source = this.reflections.encode(encoder, frame.getViewProjection(), source, depth, width, height, surface);
     }
     if (!this.options.temporalAA) return source;
     this.temporal ??= new RasterTemporalPass(this.device, samples);

@@ -17,6 +17,30 @@ import { describeLight } from './guide';
 
 const options = { trace: false, selection: false, framing: 'current' } as const;
 
+it('compares Live grids by replacement without serializing their pixels', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    await act(async () => { await seedModelingSession(); });
+    const light = new Uint8Array(96 ** 3 * 4);
+    Object.defineProperty(light, 'toJSON', { value: () => assert.fail('read the light grid') });
+    const grid = { origin: [0, 0, 0], size: 1, light };
+    h.params.environmentRef.current = { daylightVolume: grid };
+    h.step();
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    assert.equal(shotStatus(shot), 'ready');
+    h.params.environmentRef.current = { daylightVolume: { ...grid } };
+    h.step();
+    assert.equal(shotStatus(shot), 'changed');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
 it('refuses World, provider clipping remaining after exit, and site layers even outside World', async () => {
   const h = await captureLifecycle(1);
   try {

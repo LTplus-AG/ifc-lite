@@ -147,6 +147,9 @@ if (args.includes('--expect-lazy')) {
     '/packages/drawing-2d/src/level-markers.ts',
     '/packages/drawing-2d/src/grid-symbols.ts',
     '/packages/drawing-2d/src/drawing-pen.ts',
+    // Overlay write runtime and rename/replay helpers load on first authoring or edit use.
+    '/packages/mutations/src/mutable-property-view.ts',
+    '/packages/mutations/src/store-editor.ts',
     '/components/viewer/lca/LcaPanel.tsx',
     // Shared by the panel and lca operations; only its layer id lives in the eager store.
     '/lib/lca/impact-colours.ts',

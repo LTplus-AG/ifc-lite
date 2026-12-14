@@ -996,6 +996,11 @@ ifc-lite mutate model.ifc --id 42 --set Pset_WallCommon.IsExternal=true --out ou
 # Set an attribute (no dot = attribute)
 ifc-lite mutate model.ifc --id 42 --set Name=TestWall --out out.ifc
 
+# Rename a set, rename a member, then move it to another set
+ifc-lite mutate model.ifc --id 42 --rename Specs=Safety \
+  --rename Safety.Rating=Safety.FireRating \
+  --rename Safety.FireRating=Compliance.FireRating --out out.ifc
+
 # Bulk: all walls matching a filter
 ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=true" \
   --set Pset_WallCommon.FireRating=REI60 --out out.ifc
@@ -1008,9 +1013,16 @@ ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=tru
 | `--id <N>` | Target a single entity by express ID |
 | `--type <T>` | Target all entities of a type |
 | `--where <filter>` | Narrow `--type` targets: `Pset.Prop<op>Value` (`=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`) |
-| `--set <P=V>` | Property (`Pset.Prop=Value`) or attribute (`Name=Value`) to set; repeatable (required) |
+| `--set <P=V>` | Set a property (`Pset.Prop=Value`) or attribute (`Name=Value`). Repeatable. |
+| `--rename <old=new>` | Rename a set (`A=B`), rename a member (`A.X=A.Y`), or move a member (`A.X=B.X`). Repeatable. |
 | `--out <file>` | Output file (required) |
 | `--json` | Mutation stats as JSON |
+
+Supply at least one `--rename` or `--set`. Renames run in order before value edits. The first dot separates the set name from the member name. Spaces around each name are trimmed. Select the type object itself to edit its directly owned sets. Other owners of a shared set keep their original data.
+
+A move creates a missing destination set and removes an emptied source set. With `--type`, each rename skips owners missing its source set or property. The command reports each skip on stderr or in the JSON `skipped` array with the express ID and reason. The JSON `mutated` count includes each changed owner once. Later edits still apply to the full selection.
+
+With `--id`, a missing source is an error. Ambiguous sources, predefined sets and occupied destinations still stop the command before it writes output.
 
 ---
 
@@ -2084,7 +2096,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
-| `mutate` | Modify properties/attributes and save |
+| `mutate` | Modify properties or attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |
 | `storey` | Author storeys; geometry follows ("storey --help" for actions) |

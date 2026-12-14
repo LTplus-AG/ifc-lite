@@ -7,17 +7,15 @@ import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
   EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
 import { quantityKey } from './types.js';
-/**
- * Everything `deleteEntity` purges out of the live overlay maps for a
- * forgotten-created entity, captured so `restoreNewEntity` can put it all
- * back. See the field doc on `MutablePropertyView.forgottenEntityOverlay`.
- */
+/** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
   quantityEntries: Array<[key: string, mutation: QuantityMutation]>;
@@ -35,7 +33,7 @@ export interface ForgottenEntityOverlay {
 export class MutableOverlayState {
   protected propertyTargets: Map<string, readonly [string, string]> = new Map();
   protected quantityTargets: Map<string, readonly [string, string]> = new Map();
-  protected propertyMutations: Map<string, PropertyMutation> = new Map();
+  protected propertyMutations: Map<string, PropertyMutation> = new OrderedOverlayMap();
   protected quantityMutations: Map<string, QuantityMutation> = new Map();
   /**
    * Secondary indices: entityId → mutation keys for that entity.
@@ -44,12 +42,12 @@ export class MutableOverlayState {
    * `quantityMutations` map per pset to find newly-added properties — O(M·P)
    * per call. These indices keep that step O(M_entity) instead.
    */
-  protected propertyKeysByEntity: Map<number, Set<string>> = new Map();
+  protected propertyKeysByEntity: Map<number, Set<string>> = new OrderedOverlayMap();
   protected quantityKeysByEntity: Map<number, Set<string>> = new Map();
   protected attributeKeysByEntity: Map<number, Set<string>> = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
-  protected newPsets: Map<number, Map<string, PropertySet>> = new Map(); // entityId -> psetName -> PropertySet
+  protected newPsets: Map<number, Map<string, PropertySet>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
   protected attributeMutations: Map<string, AttributeMutation> = new Map(); // `${entityId}:attr:${attrName}`
   protected positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>> = new Map(); // entityId -> argIndex -> value
@@ -164,6 +162,11 @@ export class MutableOverlayState {
     return this.quantityMutations.get(quantityKey(entityId, qsetName, quantityName));
   }
 
+  /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
+  getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
+    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations, this.propertyTargets);
+  }
+
   protected markOverlayChanged(entityId?: number): void { this.mutationRevision++; overlayChanged(this, entityId); }
 
   /** Narrow creations by effective class; source rows remain conservative
@@ -262,15 +265,17 @@ export class MutableOverlayState {
     return removed;
   }
 
-  /**
-   * Capture every overlay row one set owns on one entity (#5965). Deep-copied,
-   * so later edits to the live maps cannot reach into a recorded snapshot.
-   */
+  /** Deep-copy only the rows owned by this set on this entity (#5965). */
   protected captureSetOverlay(kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): SetOverlaySnapshot {
     const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
+    const owns = kind === 'property'
+      ? (key: string) => targetsSet(this.propertyTargets, key, setName)
+      : (key: string) => key.startsWith(prefix);
     const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
-      [...(keys ?? [])].filter((key) => key.startsWith(prefix)).map((key): [string, M] => [key, rows.get(key)!]);
+      [...(keys ?? [])]
+        .filter(owns)
+        .map((key): [string, M] => [key, rows.get(key)!]);
     return structuredClone(kind === 'property'
       ? {
         kind, entityId, setName, masked: this.deletedPsets.has(maskKey),
@@ -284,11 +289,7 @@ export class MutableOverlayState {
       });
   }
 
-  /**
-   * Put one set's overlay rows back exactly as `snapshot` captured them,
-   * dropping any row the set has gained since. Undo restores a whole-set
-   * mutation's `setOverlay.before`, redo its `after` (#5965).
-   */
+  /** Replace the set's current rows with its undo or redo snapshot (#5965). */
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;
@@ -307,7 +308,7 @@ export class MutableOverlayState {
     else sets.delete(entityId);
     if (copy.kind === 'property') {
       for (const key of this.propertyKeysByEntity.get(entityId) ?? []) {
-        if (key.startsWith(prefix)) this.deletePropertyMutation(entityId, key);
+        if (targetsSet(this.propertyTargets, key, setName)) this.deletePropertyMutation(entityId, key);
       }
       for (const [key, row] of copy.entries) this.setPropertyMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     } else {
@@ -328,14 +329,10 @@ export class MutableOverlayState {
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */
-  isPropertySetDeleted(entityId: number, psetName: string): boolean {
-    return this.deletedPsets.has(`${entityId}:${psetName}`);
-  }
+  isPropertySetDeleted(entityId: number, psetName: string): boolean { return this.deletedPsets.has(`${entityId}:${psetName}`); }
 
   /** Whether a base quantity set is masked by a whole-set deletion. */
-  isQuantitySetDeleted(entityId: number, qsetName: string): boolean {
-    return this.deletedQsets.has(`${entityId}:${qsetName}`);
-  }
+  isQuantitySetDeleted(entityId: number, qsetName: string): boolean { return this.deletedQsets.has(`${entityId}:${qsetName}`); }
 
   /** Borrowed only for synchronous comparison; never returned to callers. */
   protected overlayState() {
@@ -379,6 +376,9 @@ export class MutableOverlayState {
         for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
       } else this.mutationRevision = revision;
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
+      this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
+      this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
+      this.newPsets = OrderedOverlayMap.from(this.newPsets);
       this.newEntities = NewEntityMap.from(this.newEntities);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
     });

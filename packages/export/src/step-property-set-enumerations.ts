@@ -67,13 +67,15 @@ export function editedSourceEnumerations(
   const seen = new Set<string>();
   // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
-  for (const { id: memberId, name, record, reusable } of members) {
+  for (const { id: memberId, name, record, reusable, removed } of members) {
+    if (removed) continue;
+    const mutation = view.getPropertyMutation(entityId, setName, name);
+    if (mutation?.renamedFrom?.sourceId !== undefined && mutation.renamedFrom.sourceId !== memberId) continue;
     // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
     if (seen.has(name)) { found.delete(name); continue; }
     seen.add(name);
     if (reusable === false) continue;
-    const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
+    if (mutation?.operation !== 'SET' || (mutation.deleteAll && !mutation.renamedFrom) || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
     const enumRef = record.attributes[ENUMERATION_REFERENCE_SLOT];
     if (typeof enumRef !== 'number') continue;
     // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.

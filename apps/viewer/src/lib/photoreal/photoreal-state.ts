@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { beginRenderTransition } from '../analytics-render.js';
+
 /** The ribbon and palette read this without loading the Render host. */
 let status: 'unavailable' | 'off' | 'on' = 'unavailable';
 const listeners = new Set<() => void>();
@@ -74,6 +76,7 @@ export type PhotorealStartOutcome = 'started' | 'empty' | 'failed' | 'cancelled'
  * notice, for a start that will try again on its own.
  */
 export function requestPhotorealStart(options: { quietWhenEmpty?: boolean } = {}): Promise<PhotorealStartOutcome> {
+  const finish = beginRenderTransition('trace');
   const ticket = ++startRequest;
   setStartPending(true);
   return import('./photoreal-controls.js')
@@ -93,7 +96,14 @@ export function requestPhotorealStart(options: { quietWhenEmpty?: boolean } = {}
         return 'failed' as const;
       },
     )
-    .then((outcome) => (ticket === startRequest ? outcome : 'cancelled' as const))
+    .then((outcome) => {
+      const result = ticket === startRequest ? outcome : 'cancelled';
+      finish(result);
+      return result;
+    }, (error: unknown) => {
+      finish(ticket === startRequest ? 'failed' : 'cancelled');
+      throw error;
+    })
     .finally(() => { if (ticket === startRequest) setStartPending(false); });
 }
 
@@ -113,12 +123,30 @@ export function cancelPhotorealStartRequest(): void {
  * host registered.
  */
 export function stopPhotorealLazily(): void {
+  // A switch back to an already prepared Live pipeline bypasses Live setup.
+  const resume = photorealPanelShown() && photorealActive() && !startPending && liveStatus === 'ready'
+    ? beginRenderTransition('live') : undefined;
   cancelPhotorealStartRequest();
   if (status === 'unavailable') return;
   // A start asked for after this stop (a quick re-press, a panel remount)
   // wins: stopping then would cancel it and leave rendering off.
   const ticket = startRequest;
-  void import('./photoreal-controls.js').then((c) => { if (ticket === startRequest) c.stopRender(); });
+  void import('./photoreal-controls.js').then((c) => {
+    if (ticket !== startRequest) return resume?.('cancelled');
+    c.stopRender();
+    resume?.(photorealPanelShown() && liveStatus === 'ready' && !photorealActive() ? 'resumed' : 'cancelled');
+  }).catch(() => {
+    resume?.('failed');
+    console.warn('[photoreal] Failed to stop render');
+  });
+}
+
+let liveStatus: 'off' | 'preparing' | 'ready' | 'unsupported' = 'off';
+export function readLiveStatus() { return liveStatus; }
+export function publishLiveStatus(value: typeof liveStatus) {
+  if (value === liveStatus) return;
+  liveStatus = value;
+  notify();
 }
 
 let holders = 0;
@@ -142,6 +170,7 @@ export function photorealPanelShown(): boolean { return holders > 0; }
  */
 export function holdPhotoreal(): () => void {
   holders++;
+  if (holders === 1) notify();
   clearPanelOpening();
   let released = false;
   return () => {
@@ -150,6 +179,7 @@ export function holdPhotoreal(): () => void {
     holders--;
     setTimeout(() => {
       if (holders > 0) return;
+      notify();
       autoStartSettled = false;
       stopPhotorealLazily();
     }, 0);

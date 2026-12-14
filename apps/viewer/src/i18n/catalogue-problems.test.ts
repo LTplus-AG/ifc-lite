@@ -130,6 +130,12 @@ it('#9523 startup metadata matches every lazy agent bridge key and placeholder',
   assert.equal(lazyMessageParameters('agentBridge.notAKey'), null);
 });
 
+it('#13687 validates Render translations before the panel registers its English catalogue', async () => {
+  const { renderPanelEn } = await import('./catalogues/render-panel.en');
+  assert.deepEqual(checkCatalogue(renderPanelEn).problems, []);
+  assert.equal(lazyMessageParameters('renderPanel.notAKey'), null);
+});
+
 it('A2UI startup metadata matches every lazy a2ui key and placeholder', async () => {
   const { a2uiEn } = await import('./catalogues/a2ui.en');
   for (const [key, value] of Object.entries(a2uiEn)) {

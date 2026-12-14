@@ -2731,25 +2731,27 @@ ${quantities('#22,#23')}`);
             expect(sourceResult).toMatchObject(expected);
         };
 
-        // 1. Valid row with unclosed paren comment before attribute list (`/* see (A */`).
+        // 1. A comment holding `(` before the attribute list (`/* see (A */`) is
+        // trivia: the byte reader indexes the row like the same row without the
+        // comment (#13685), so it is not an unindexed row. Cases 2-4 are.
         const commentType = await parse(`${typeBase}
 #75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#30),#32);`);
-        expect(commentType.onDemandQuantityMap?.get(30)).toBeUndefined();
-        expect(commentType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        expect(commentType.onDemandQuantityMap?.get(30)).toEqual([32]);
+        expect(commentType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toBeUndefined();
         expect(hasDanglingDefinedTarget(commentType, 30)).toBe(false);
         expect(readCurrentTypeQuantities(commentType, 10, new MutablePropertyView(null, 'm')).status).toBe('available');
         assertSourceMatchesEmptyView(commentType, { elementVolume: 8, complete: true });
 
         const commentOcc = await parse(`${occBase}
 #75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
-        expect(commentOcc.onDemandQuantityMap?.get(10)).toBeUndefined();
-        expect(commentOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        expect(commentOcc.onDemandQuantityMap?.get(10)).toEqual([32]);
+        expect(commentOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toBeUndefined();
         expect(hasDanglingDefinedTarget(commentOcc, 10)).toBe(false);
-        assertSourceMatchesEmptyView(commentOcc, { elementVolume: null, complete: false });
+        assertSourceMatchesEmptyView(commentOcc, { elementVolume: 8, complete: true });
 
         const commentOccWithType = await parse(`${occWithTypeFallbackBase}
 #75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
-        assertSourceMatchesEmptyView(commentOccWithType, { elementVolume: 20, complete: false });
+        assertSourceMatchesEmptyView(commentOccWithType, { elementVolume: 8, complete: true });
 
         // 2. Non-plain set `(#32,'bad')`.
         const badSetType = await parse(`${typeBase}
@@ -6074,23 +6076,20 @@ ${extraSets}
         const occQty = `#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#22));
 #22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #21=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#10),#20);`;
-        const cases = [
-            {
-                name: 'unclosed paren comment on IFCRELDEFINESBYTYPE',
-                unindexedRelId: 34,
-                body: `${occQty}
+        // A comment holding `(` in a record head is trivia, so these rows are
+        // indexed and read like the same rows without it (#13685), not unindexed.
+        const headRows = (comment: string) => `${occQty}
 #31=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
-#34=IFCRELDEFINESBYTYPE /* see (A */ ('rt',$,$,$,(#10),#31);
-#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#31),#11);`,
-                expectedComplete: true,
-            },
-            {
-                name: 'unclosed paren comment on IFCRELASSOCIATESMATERIAL',
-                unindexedRelId: 51,
-                body: `${occQty}
-#51=IFCRELASSOCIATESMATERIAL /* see (A */ ('a',$,$,$,(#10),#11);`,
-                expectedComplete: true,
-            },
+#34=IFCRELDEFINESBYTYPE${comment}('rt',$,$,$,(#10),#31);
+#51=IFCRELASSOCIATESMATERIAL${comment}('a',$,$,$,(#10),#11);`;
+        const commentedHeads = await parse(headRows(' /* see (A */ '));
+        const plainHeads = await parse(headRows(''));
+        expect(Array.from(commentedHeads.relationships.forward.edgeRelIds)).toEqual(expect.arrayContaining([34, 51]));
+        expect(extractMaterialVolumes(commentedHeads, 10)).toEqual(extractMaterialVolumes(plainHeads, 10));
+        expect(extractMaterialVolumes(commentedHeads, 10)).toMatchObject({ elementVolume: 8, complete: true });
+        expect(extractMaterialVolumes(commentedHeads, 10).associations.map(a => a.definitionId)).toEqual([11]);
+
+        const cases = [
             {
                 name: 'malformed member in IFCRELASSOCIATESMATERIAL',
                 unindexedRelId: 51,

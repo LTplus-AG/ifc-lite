@@ -24,7 +24,7 @@
  * `SET [0:?]` in IFC4/IFC4X3, and IFC2X3 declares no such inverse.
  */
 
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -184,8 +184,34 @@ export class SharedSetDetachments {
   }
 }
 
+/** Reuse by destination name. A different source name requires a renamed copy. */
+export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
+export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
+
+/** True when `mut` is a rename DELETE that hides member `id` (no named ids means every member at the key). */
+export function renameRemovalHidesMember(
+  mut: ReturnType<MutablePropertyView['getPropertyMutation']>, id: number,
+): boolean {
+  if (mut?.operation !== 'DELETE' || !mut.renameRemoval || mut.deleteAll) return false;
+  const ids = removedMemberIds(mut);
+  return ids === undefined || ids.includes(id);
+}
+
+/** Apply a rename's removal to the extractor's row, even when another
+ * member has since acquired that name. Unrelated edits keep their live keys. */
+export function overlayMemberName(
+  view: MutablePropertyView, entityId: number, setName: string, { id, name, sourceName }: LiveMember,
+): string {
+  if (!sourceName) return name;
+  const orig = view.getPropertyMutation?.(entityId, setName, sourceName);
+  const curr = view.getPropertyMutation?.(entityId, setName, name);
+  const currForeign = curr?.operation === 'DELETE' && !!curr.renameRemoval && !curr.deleteAll && !removedMemberIds(curr)?.includes(id);
+  if (renameRemovalHidesMember(orig, id) || currForeign) return sourceName;
+  return name;
+}
+
 /**
- * Source member ids by property name, for every live member whose property
+ * Source members by property name, for every live member whose property
  * the session left unedited, in set order, preserving row alignment (`null`
  * at non-reusable positions) so created/source name collisions keep exact rows.
  */
@@ -194,17 +220,21 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   members: readonly LiveMember[],
-): Map<string, Array<number | null>> {
-  const found = new Map<string, Array<number | null>>();
+): Map<string, Array<SourceMember | null>> {
+  const found = new Map<string, Array<SourceMember | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
-  for (const { id, name, reusable } of members) {
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    const entry = reusable === false ? null : id;
-    const ids = found.get(name);
-    if (ids) ids.push(entry);
+  for (const member of members) {
+    if (member.removed) continue;
+    const { id, reusable } = member;
+    const name = overlayMemberName(view, entityId, setName, member);
+    const mut = view.getPropertyMutation(entityId, setName, name);
+    if (mut !== undefined && !deletePassesThroughMember(mut, id)) continue;
+    const entry = reusable === false ? null : { id, name };
+    const rows = found.get(name);
+    if (rows) rows.push(entry);
     else found.set(name, [entry]);
   }
-  for (const [name, ids] of found) if (ids.every((id) => id === null)) found.delete(name);
+  for (const [name, rows] of found) if (rows.every(row => row === null)) found.delete(name);
   return found;
 }
 
@@ -312,13 +342,17 @@ export function editedSourceMemberUnits(
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
   if (typeof view.getPropertyMutation !== 'function') return units;
-  for (const { name, record, reusable } of members) {
+  for (const { id, name, record, reusable, removed } of members) {
+    if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined || mutation.unit !== undefined) continue;
+    if (mutation?.operation !== 'SET' || (mutation.deleteAll && !mutation.renamedFrom)) continue;
+    if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
+    // A rename pinned to another source id keeps this occurrence's slot as null, so later occurrences stay aligned.
+    const donates = mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id;
+    const unitRef = donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);
     if (list) list.push(unit);
@@ -334,10 +368,20 @@ export function editedSourceMemberUnits(
  * edit, and the copy would then name a line nobody wrote.
  */
 export function retainReusedSourceMembers(pass: ExportPass): void {
-  for (const { sourceMembers } of pass.newPropertySets) {
-    for (const members of sourceMembers?.values() ?? []) {
-      for (const ids of members.values()) {
-        for (const memberId of ids) if (memberId !== null) pass.skipPropertySetIds.delete(memberId);
+  for (const { psets, sourceMembers } of pass.newPropertySets) {
+    if (!sourceMembers) continue;
+    for (const pset of psets) {
+      const members = sourceMembers.get(pset.name);
+      if (!members) continue;
+      const occurrences = new Map<string, number>();
+      for (const prop of pset.properties) {
+        const rows = members.get(prop.name);
+        if (!rows) continue;
+        const index = occurrences.get(prop.name) ?? 0;
+        occurrences.set(prop.name, index + 1);
+        // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
+        const row = rows[index];
+        if (row?.name === prop.name) pass.skipPropertySetIds.delete(row.id);
       }
     }
   }

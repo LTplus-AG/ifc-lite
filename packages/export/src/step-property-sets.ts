@@ -81,10 +81,10 @@ export function generatePropertyAndQuantitySetEntities(
 ): void {
   // Generate new property entities for mutations (these REPLACE the skipped ones)
   const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
-  // A reused source member must actually be written, and survive a schema
-  // downgrade, or the copy would name a line the file does not have (#5794).
-  const canReferenceSourceMember = (id: number): boolean =>
-    pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
+  // A copied record needs a readable, schema-eligible source, but only a
+  // direct reference needs the original id to be emitted as well (#5794).
+  const canReferenceSourceMember = (id: number, copying = false): boolean =>
+    pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && (copying || !pass.skipPropertySetIds.has(id));
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
   const freshGlobalId = freshSetGlobalIds(pass, ctx, options);

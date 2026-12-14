@@ -468,9 +468,9 @@ describe('readWorld label provenance budget (#13196)', () => {
 describe('release PR admission (automation-applied queue label)', () => {
   // Release automation labels the version PR as `github-actions` (#13017, 2026-12-13 22:47 UTC).
   const botLabel = slice(1, [gql('labeled', 'github-actions')]);
-  type Commit = RawPr['commits']['nodes'][number];
+  type Commit = NonNullable<RawPr['commits']['nodes'][number]>;
   const HEAD = rawPr(13017).headRefOid;
-  const commit = (oid: string, over: Partial<Commit['commit']> = {}): Commit => ({
+  const commit = (oid: string, over: Partial<NonNullable<Commit['commit']>> = {}): Commit => ({
     commit: {
       oid,
       message: 'chore: version packages',
@@ -516,6 +516,9 @@ describe('release PR admission (automation-applied queue label)', () => {
     ['a head commit not signed by GitHub', { commits: { totalCount: 1, nodes: [commit(HEAD, { signature: { isValid: true, wasSignedByGitHub: false } })] } }],
     ['a signed release commit that is not the head', { commits: { totalCount: 1, nodes: [commit('b'.repeat(40))] } }],
     ['a commit with no id', { commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    // GitHub can return a null node: the rule cannot verify it, so it refuses (#13681).
+    ['a null commit node (#13681)', { commits: { totalCount: 2, nodes: [null, versionCommit] } }],
+    ['a node with no commit (#13681)', { commits: { totalCount: 2, nodes: [{ commit: null }, versionCommit] } }],
     // Missing ids must fail closed (#13672 review).
     ['an earlier commit with no id', withEarlier(commit(undefined as unknown as string))],
     ['no head id and a commit with no id', { headRefOid: undefined as unknown as string, commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],

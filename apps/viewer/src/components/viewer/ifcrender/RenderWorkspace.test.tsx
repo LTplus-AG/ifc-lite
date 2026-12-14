@@ -11,6 +11,7 @@ import { cleanup, click, mouseDown, render, type } from '@/test/render';
 import { captureLifecycle } from '@/test/capture-lifecycle';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { resetFeaturesForTest } from '@/lib/features';
+import { publishLiveStatus, readLiveStatus } from '@/lib/photoreal/photoreal-state';
 import { useViewerStore } from '@/store';
 import { RenderPanel } from '../RenderPanel';
 
@@ -22,8 +23,17 @@ function button(ui: HTMLElement, name: string) {
   return match;
 }
 
-it('keeps Local mounted and preserves the brief across native Render tabs (#13352)', () => {
+it('keeps Live and Trace mounted and preserves the brief across native Render tabs (#13352)', t => {
+  const previous = readLiveStatus();
+  t.after(() => { act(() => publishLiveStatus(previous)); });
+  publishLiveStatus('ready');
   const ui = render(<RenderPanel />);
+  assert.deepEqual([...ui.querySelectorAll('[role=tab]')].map(tab => tab.textContent),
+    ['Local', 'AI Generate', 'Results']);
+  const live = ui.querySelector<HTMLInputElement>('input[value=live]');
+  const trace = ui.querySelector<HTMLInputElement>('input[value=trace]');
+  assert.ok(live?.checked);
+  assert.ok(trace && !trace.checked);
   const local = ui.querySelector('button[aria-label="Save viewport as PNG"]');
   assert.ok(local);
   mouseDown(button(ui, 'AI Generate'));
@@ -35,6 +45,9 @@ it('keeps Local mounted and preserves the brief across native Render tabs (#1335
   mouseDown(button(ui, 'Results'));
   assert.match(ui.textContent ?? '', /compare it here/);
   mouseDown(button(ui, 'Local'));
+  assert.equal(ui.querySelector('input[value=live]'), live);
+  assert.equal(ui.querySelector('input[value=trace]'), trace);
+  assert.ok(live.checked);
   assert.equal(local.closest('[hidden]'), null);
   assert.equal(ui.querySelector('button[aria-label="Save viewport as PNG"]'), local);
   mouseDown(button(ui, 'AI Generate'));

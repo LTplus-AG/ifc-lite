@@ -36,7 +36,7 @@
  */
 
 import { referencedSecrets, replaceSecretRefs, type FlowDocument, type FlowNode } from '@ifc-lite/flow';
-import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { hasCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
 
 export { referencedSecrets };
 
@@ -48,27 +48,31 @@ export interface SecretValidationError {
   readonly message: string;
 }
 
-/** Secret grants are exact by grammar: wildcards and multi-segment targets are invalid. */
-function grantsSecret(grants: readonly Capability[], name: string): boolean {
-  return grants.some((cap) => {
-    if (cap.scope !== 'secret' || cap.action !== 'read' || cap.target?.segments.length !== 1) return false;
+/** Exact `secret.read:<NAME>` names in `caps`; wildcards and multi-segment targets never match. */
+function secretNames(caps: readonly Capability[]): Set<string> {
+  const names = new Set<string>();
+  for (const cap of caps) {
+    if (cap.scope !== 'secret' || cap.action !== 'read' || cap.target?.segments.length !== 1) continue;
     const segment = cap.target.segments[0];
-    return segment.kind === 'literal' && segment.value === name;
-  });
+    if (segment.kind === 'literal') names.add(segment.value);
+  }
+  return names;
+}
+
+/** Capabilities a graph may only request: a host must grant them independently. */
+export function isExternalCapability(cap: Capability): boolean {
+  return (cap.scope === 'secret' && cap.action === 'read') || (cap.scope === 'network' && cap.action === 'fetch');
+}
+
+/** The graph's external requests that `granted` does not cover. */
+export function missingExternalGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
+  return requested.filter((cap) => isExternalCapability(cap) && !hasCapability(granted, cap));
 }
 
 /** Every `secret:NAME` the graph's capabilities declare (from `secret.read:<NAME>` grants). */
 export function declaredSecrets(doc: FlowDocument): ReadonlySet<string> {
   const parsed = parseCapabilities(doc.capabilities);
-  const names = new Set<string>();
-  if (!parsed.ok) return names;
-  for (const cap of parsed.value) {
-    if (cap.scope === 'secret' && cap.action === 'read' && cap.target?.segments.length === 1) {
-      const seg = cap.target.segments[0];
-      if (seg.kind === 'literal') names.add(seg.value);
-    }
-  }
-  return names;
+  return parsed.ok ? secretNames(parsed.value) : new Set();
 }
 
 /**
@@ -83,6 +87,7 @@ export function validateSecretReferences(
   hostGrants: readonly Capability[],
 ): SecretValidationError[] {
   const declared = declaredSecrets(doc);
+  const granted = secretNames(hostGrants);
   const errors: SecretValidationError[] = [];
   for (const ref of referencedSecrets(doc)) {
     if (!declared.has(ref.name)) {
@@ -95,7 +100,7 @@ export function validateSecretReferences(
       });
       continue;
     }
-    if (!grantsSecret(hostGrants, ref.name)) {
+    if (!granted.has(ref.name)) {
       errors.push({
         nodeId: ref.nodeId,
         param: ref.param,
@@ -125,10 +130,11 @@ export function resolveSecretValues(
   hostGrants: readonly Capability[],
 ): ReadonlyMap<string, string> {
   const values = new Map<string, string>();
+  const granted = secretNames(hostGrants);
   for (const ref of referencedSecrets(doc)) {
     // Keep the authorization check at the read itself as well as preflight:
     // future callers cannot bypass the boundary by skipping validation.
-    if (!grantsSecret(hostGrants, ref.name)) {
+    if (!granted.has(ref.name)) {
       throw new Error(`host did not grant "secret.read:${ref.name}"; refusing to read it from the environment`);
     }
     const v = env[ref.name];
@@ -223,15 +229,10 @@ export function usableSecretNames(
   env: Readonly<Record<string, string | undefined>>,
   hostGrants: readonly Capability[],
 ): string[] {
-  const names = new Set<string>();
-  for (const grant of hostGrants) {
-    if (grant.scope !== 'secret' || grant.action !== 'read' || grant.target?.segments.length !== 1) continue;
-    const segment = grant.target.segments[0];
-    if (segment.kind !== 'literal') continue;
-    const value = env[segment.value];
-    if (typeof value === 'string' && value.length >= MIN_REDACTED_SECRET_LENGTH) names.add(segment.value);
-  }
-  return [...names];
+  return [...secretNames(hostGrants)].filter((name) => {
+    const value = env[name];
+    return typeof value === 'string' && value.length >= MIN_REDACTED_SECRET_LENGTH;
+  });
 }
 
 /**

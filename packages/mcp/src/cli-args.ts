@@ -16,6 +16,7 @@
 
 import { resolve } from 'node:path';
 import { parseCapability } from '@ifc-lite/extensions';
+import { isExternalCapability } from '@ifc-lite/flow-nodes';
 
 /** Flags that consume the following argv token as their value. */
 export const MCP_VALUE_FLAGS: readonly string[] = [
@@ -215,8 +216,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
       const digest = raw.slice(0, separator);
       const capability = raw.slice(separator + 1);
       const parsed = parseCapability(capability);
-      const external = parsed.ok && ((parsed.value.scope === 'secret' && parsed.value.action === 'read')
-        || (parsed.value.scope === 'network' && parsed.value.action === 'fetch'));
+      const external = parsed.ok && isExternalCapability(parsed.value);
       if (separator < 0 || !/^[0-9a-f]{64}$/.test(digest) || !external) {
         opts.errors.push('--flow-grant must be <64-character-lowercase-graph-digest>=<secret.read or network.fetch capability>.');
       } else {

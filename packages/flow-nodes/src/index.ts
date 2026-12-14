@@ -47,6 +47,8 @@ export {
   redactDeep,
   MIN_REDACTED_SECRET_LENGTH,
   usableSecretNames,
+  isExternalCapability,
+  missingExternalGrants,
 } from './secrets.js';
 export type { SecretValidationError } from './secrets.js';
 

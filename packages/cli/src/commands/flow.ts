@@ -48,7 +48,7 @@ import {
   validateFlowWiring, type FlowDocument, type RunResult
 } from '@ifc-lite/flow';
 import { resumeOutputs } from '@ifc-lite/flow/checkpoint';
-import { hasCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
@@ -57,6 +57,8 @@ import {
   redactDeep,
   resolveSecretValues,
   usableSecretNames,
+  isExternalCapability,
+  missingExternalGrants,
   validateSecretReferences,
 } from '@ifc-lite/flow-nodes';
 import { aiNodes, AI_FEATURE, FLOW_AI_BUDGET } from '@ifc-lite/flow-nodes/ai';
@@ -144,20 +146,10 @@ function invocationGrants(args: string[]): readonly Capability[] {
   }
   const parsed = parseCapabilities(raws);
   if (!parsed.ok) fatal(`invalid --grant: ${parsed.errors.map((error) => error.message).join('; ')}`);
-  if (parsed.value.some((capability) => !independentlyAuthorized(capability))) {
+  if (parsed.value.some((capability) => !isExternalCapability(capability))) {
     fatal('--grant accepts only secret.read or network.fetch capabilities');
   }
   return parsed.value;
-}
-
-function independentlyAuthorized(capability: Capability): boolean {
-  return (capability.scope === 'secret' && capability.action === 'read')
-    || (capability.scope === 'network' && capability.action === 'fetch');
-}
-
-/** External capabilities are document requests intersected with this invocation's grants. */
-function missingInvocationGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
-  return requested.filter((capability) => independentlyAuthorized(capability) && !hasCapability(granted, capability));
 }
 
 /**
@@ -266,7 +258,7 @@ export async function flowCommand(args: string[]): Promise<void> {
   const capsResult = parseCapabilities(doc.capabilities);
   if (!capsResult.ok) fatal(`the graph declares malformed capabilities: ${capsResult.errors.map((e) => e.message).join('; ')}`);
   const hostGrants = invocationGrants(args);
-  const missingGrants = missingInvocationGrants(capsResult.value, hostGrants);
+  const missingGrants = missingExternalGrants(capsResult.value, hostGrants);
   if (missingGrants.length > 0) {
     fatal(
       `the graph requests external capabilities this invocation did not grant: ${missingGrants.map((capability) => capability.raw).join(', ')}; `

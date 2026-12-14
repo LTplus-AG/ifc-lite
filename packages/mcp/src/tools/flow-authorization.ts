@@ -6,15 +6,10 @@
 
 import { graphDigest } from '@ifc-lite/flow/checkpoint';
 import type { FlowDocument, NodeRegistry } from '@ifc-lite/flow';
-import { hasCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
-import type { FlowHost } from '@ifc-lite/flow-nodes';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { isExternalCapability, missingExternalGrants, type FlowHost } from '@ifc-lite/flow-nodes';
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-
-function independentlyAuthorized(capability: Capability): boolean {
-  return (capability.scope === 'secret' && capability.action === 'read')
-    || (capability.scope === 'network' && capability.action === 'fetch');
-}
 
 /** Resolve grants for the exact document and Player inputs, refusing every unapproved external request. */
 export function authorizedExternalCapabilities(
@@ -24,6 +19,7 @@ export function authorizedExternalCapabilities(
   ctx: ToolContext,
   requested: readonly Capability[],
 ): readonly Capability[] {
+  if (!requested.some(isExternalCapability)) return [];
   const authorizationDigest = graphDigest(doc, inputs, registry);
   const configured = ctx.config.flowGrants?.[authorizationDigest] ?? [];
   const parsed = parseCapabilities(configured);
@@ -33,8 +29,7 @@ export function authorizedExternalCapabilities(
       message: `the host has malformed Flow grants for authorization digest ${authorizationDigest}`,
     });
   }
-  const missing = requested.filter((capability) =>
-    independentlyAuthorized(capability) && !hasCapability(parsed.value, capability));
+  const missing = missingExternalGrants(requested, parsed.value);
   if (missing.length > 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,

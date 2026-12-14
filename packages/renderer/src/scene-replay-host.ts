@@ -17,24 +17,30 @@ import type { BoundingBox } from './scene-raycaster.js';
 
 export type BatchedFragment = Parameters<typeof destroyGpuResources>[0];
 
-/** Internal fragment lists and released-entity bounds owned by `Scene`. */
+/** Internal fragment lists and released-entity bounds owned by `Scene` (its replay epoch is read on its own: `sceneReplayEpoch`). */
 export interface SceneReplayHost {
   streamingFragments: BatchedFragment[];
   batchedMeshes: BatchedFragment[];
-  readonly replayEpoch: number;
   boundingBoxes: Map<number, BoundingBox>;
   modelTranslations: { releasedEntities: Map<number, Map<number, BoundingBox>> };
 }
 
 /** Whether `scene` carries `Scene`'s replay state (checked on the object itself, so wrappers and package copies pass). */
 export function isSceneReplayHost<T extends object>(scene: T): scene is T & SceneReplayHost {
-  if (!('replayEpoch' in scene) || typeof scene.replayEpoch !== 'number') return false;
   if (!('streamingFragments' in scene) || !Array.isArray(scene.streamingFragments)) return false;
   if (!('batchedMeshes' in scene) || !Array.isArray(scene.batchedMeshes)) return false;
   if (!('boundingBoxes' in scene) || typeof scene.boundingBoxes !== 'object' || scene.boundingBoxes === null) return false;
   if (!('modelTranslations' in scene)) return false;
   const translations = scene.modelTranslations;
   return typeof translations === 'object' && translations !== null && 'releasedEntities' in translations;
+}
+
+/**
+ * The scene's replay epoch, read straight off the object as the former cast read it: `undefined`
+ * when absent (a custom adapter), whether or not the scene carries the rest of the replay state.
+ */
+export function sceneReplayEpoch(scene: object): number | undefined {
+  return 'replayEpoch' in scene && typeof scene.replayEpoch === 'number' ? scene.replayEpoch : undefined;
 }
 
 /** The scene's own replay state, or `undefined` for a custom `SceneContents` adapter. */

@@ -334,6 +334,35 @@ describe('replayReleasedGeometry keeps origin/main outcomes beyond the renderer\
     assert.deepEqual(blank.calls, ['ephemeral:true', 'finalize']);
   });
 
+  it('replays into a real Scene seen without a replay epoch (epoch read on its own, as the cast read it)', async () => {
+    const h = makeReplayHarness();
+    h.scene.appendToBatches([triangleMesh(37)], h.device, h.pipeline, false);
+    h.scene.releaseGeometryData();
+    h.scene.resetReleasedForRebuild();
+    const real = h.renderer.getScene();
+    const withoutEpoch = new Proxy(real, {
+      has: (target, key) => key !== 'replayEpoch' && Reflect.has(target, key),
+      get: (target, key, receiver) => (key === 'replayEpoch' ? undefined : Reflect.get(target, key, receiver)),
+    });
+    const result = await replayReleasedGeometry(adapterRenderer(withoutEpoch, h.device, h.pipeline), meshBatches([triangleMesh(38)]));
+    assert.deepEqual(result, { status: 'complete', batches: 1, meshes: 1 });
+    assert.ok(h.scene.getEntityBoundingBox(38) !== null);
+  });
+
+  it('reports superseded when an adapter scene\'s own numeric replayEpoch moves mid-replay', async () => {
+    const h = makeReplayHarness();
+    const { scene, calls } = streamingAdapter();
+    const epochHolder = Object.assign(scene, { replayEpoch: 0 });
+    async function* moving(): AsyncIterable<readonly MeshData[]> {
+      yield [];
+      epochHolder.replayEpoch = 1;
+      yield [triangleMesh(39)];
+    }
+    const result = await replayReleasedGeometry(adapterRenderer(epochHolder, h.device, h.pipeline), moving());
+    assert.deepEqual(result, { status: 'superseded', batches: 0, meshes: 0 });
+    assert.deepEqual(calls, ['ephemeral:true']);
+  });
+
   it('still rejects with TypeError when an adapter scene receives a non-empty batch, without appending', async () => {
     const h = makeReplayHarness();
     const { scene, calls } = streamingAdapter();

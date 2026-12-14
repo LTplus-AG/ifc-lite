@@ -205,6 +205,19 @@ describe('hosted cloud security invariants (#6840)', () => {
       expect(redirect(await signIn.callback())).toMatchObject({ connected: null, error: 'access_denied' });
     } finally { await h.app.close(); }
   });
+  it('lets a signed-in viewer re-authorize at full capacity, since rotation needs no new slot (#13665)', async () => {
+    const h = gatedCloud({ maxSessions: 2 }); h.release();
+    try {
+      const cookie = redirect(await (await h.pendingSignIn()).callback()).cookie ?? '';
+      h.hold(); const anonymous = (await h.pendingSignIn()).callback(); await h.exchanges(2);
+      const { csrf } = await (await h.handle('session', { headers: { cookie } })).json() as { csrf: string };
+      const { state } = await (await h.handle('authorize', { method: 'POST', headers: { cookie, Origin: origin, 'x-ifclite-csrf': csrf } })).json() as { state: string };
+      const rotation = h.handle(`callback?code=fixture&state=${state}`, { headers: { cookie } }); await h.exchanges(3);
+      h.release();
+      expect(redirect(await rotation)).toMatchObject({ connected: '1', session: true });
+      expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
+    } finally { h.release(); await h.app.close(); }
+  });
   it('shutdown aborts an anonymous exchange, leaves no session and refuses later sign-ins (#13665)', async () => {
     const h = gatedCloud();
     const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];

@@ -204,14 +204,17 @@ export class Sessions {
     const value = payload as Record<string, unknown>;
     if (typeof value.access_token !== 'string' || typeof value.expires_in !== 'number' || value.expires_in <= 0) throw new ServiceError(502, 'invalid-token', 'Invalid Autodesk token response.');
     if (!session.active || generation !== session.signInGeneration) throw new ServiceError(401, 'signed-out', 'Autodesk sign-in was cancelled.');
-    // Rotate the opaque session at login; tokens never enter browser cookies.
-    beforeCreate?.(); const signedIn = this.create();
+    // Rotate the opaque session at login; tokens never enter browser cookies. A signed-in re-authorize replaces
+    // its own stored session, so it needs no new slot: the new session joins the store only when it takes over.
+    const rotating = this.sessions.get(session.id) === session;
+    beforeCreate?.(); const signedIn = rotating ? this.makeSession() : this.create();
     await signedIn.tokens.setTokens({ accessToken: value.access_token, expiresAt: this.now() + value.expires_in * 1000,
       refreshToken: typeof value.refresh_token === 'string' ? value.refresh_token : undefined });
     try {
       signedIn.identity = await this.identity(signedIn);
       if (!session.active || generation !== session.signInGeneration) throw new ServiceError(401, 'signed-out', 'Autodesk sign-in was cancelled.');
       this.discard(session);
+      if (rotating) this.sessions.set(signedIn.id, signedIn);
       return signedIn;
     } catch (error) {
       this.discard(signedIn);

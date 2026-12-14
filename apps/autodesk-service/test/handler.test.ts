@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it, vi } from 'vitest';
 import { createAutodeskHandler } from '../src/handler.js';
-import { harness, authorize, bootstrap, gatedHarness, login, origin, pendingSignIn, redirect } from './handler-fixture.js';
+import { harness, authorize, bootstrap, gatedHarness, login, origin, pendingSignIn, reauthorize, redirect } from './handler-fixture.js';
 import { boundedResponse, apsUrl, signedUrl } from '../src/upstream.js';
 describe('Autodesk session gateway', () => {
   it('keeps tokens server-side and rotates the opaque session after PKCE login', async () => {
@@ -142,11 +142,32 @@ describe('Autodesk session gateway', () => {
     expect((await h.handler(new Request(`${origin}/api/autodesk/authorize`, { method: 'POST', headers: { cookie, origin, 'x-ifclite-csrf': signIn.csrf } }))).status).toBe(200);
     expect(redirect(await h.handler(signIn.callback()))).toMatchObject({ connected: null, error: 'expired-transaction' });
   });
+  it('lets a signed-in viewer re-authorize at full capacity, since rotation needs no new slot (#13665)', async () => {
+    const h = gatedHarness({ maxSessions: 2 }); h.release();
+    try {
+      const signedIn = redirect(await h.handler((await h.pendingSignIn()).callback()));
+      h.hold(); const anonymous = h.handler((await h.pendingSignIn()).callback()); await h.exchanges(2);
+      const rotation = h.handler(await reauthorize(h.handler, signedIn.cookie ?? '')); await h.exchanges(3);
+      h.release();
+      expect(redirect(await rotation)).toMatchObject({ connected: '1', session: true });
+      expect(redirect(await anonymous)).toMatchObject({ connected: '1', session: true });
+    } finally { h.release(); }
+  });
+  it('frees the slot of a sign-in whose identity lookup fails (#13665)', async () => {
+    let identityCalls = 0;
+    const handler = createAutodeskHandler({ origin, clientId: 'app', clientSecret: 'secret', maxSessions: 1, fetch: async input => {
+      if (String(input).endsWith('/token')) return Response.json({ access_token: 'PRIVATE_ACCESS_TOKEN', expires_in: 3600 });
+      return identityCalls++ === 0 ? new Response('unavailable', { status: 500 }) : Response.json({ sub: 'autodesk-user' });
+    } });
+    expect(redirect(await handler((await pendingSignIn(handler)).callback()))).toMatchObject({ connected: null, session: false });
+    expect(redirect(await handler((await pendingSignIn(handler)).callback()))).toMatchObject({ connected: '1', session: true });
+  });
   it('shutdown during an anonymous exchange leaves no session and refuses later sign-ins (#13665)', async () => {
     const h = gatedHarness(); const [inFlight, later] = [await h.pendingSignIn(), await h.pendingSignIn()];
     const callback = h.handler(inFlight.callback()); await h.exchanges(1);
     await h.handler.close(); h.release();
-    expect(redirect(await callback)).toMatchObject({ connected: null, session: false });
+    // Shutdown ended the exchange itself (signed-out), rather than leaving it to be refused later by create().
+    expect(redirect(await callback)).toMatchObject({ connected: null, error: 'signed-out', session: false });
     expect(h.counts.userinfo).toBe(0);
     expect(await h.beforeExchange(2, later.callback())).toMatchObject({ connected: null, error: 'service-stopping', session: false });
     expect(h.counts.token).toBe(1);

@@ -13,6 +13,18 @@ import { nameAffirms, nameImplies, nameNegations, negated, synonymTokensFor, tok
 import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 
+/**
+ * CPU milliseconds `run` takes. The wall clock also counts the time a loaded
+ * runner did not schedule us, which failed merge-queue batches at 217 ms; CPU
+ * time measures the work (see @ifc-lite/timing-ladder for the measurements).
+ */
+function cpuMs(run: () => void): number {
+  const start = process.cpuUsage();
+  run();
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
+}
+
 const ds = synthetic();
 
 describe('cleanMaterialName', () => {
@@ -163,23 +175,20 @@ describe('lexicalMatch', () => {
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
     for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `${'('.repeat(n)}1234567${')'.repeat(n)}`, `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`, 'A'.repeat(n)]) {
-      const started = performance.now();
-      lexicalMatch({ name }, ds);
-      expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
+      expect(cpuMs(() => lexicalMatch({ name }, ds)), name.slice(0, 12)).toBeLessThan(200);
     }
     // Cleaning drops long digit runs as ids, so read them directly.
     for (const name of ['1'.repeat(n), 'c1 / '.repeat(n / 5), `c1${' '.repeat(n)}/2`, `c1 /${' '.repeat(n)}q2`]) {
-      const started = performance.now();
-      valueGroups(name);
-      expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
+      expect(cpuMs(() => valueGroups(name)), name.slice(0, 12)).toBeLessThan(200);
     }
   });
 
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
-    const started = performance.now();
-    expect(numbers(`Beton ohne ${'1.'.repeat(20_000)})`)).toEqual([]);
-    negated(`Beton ohne Putz 10 und 2${' '.repeat(40_000)}x`);
-    expect(performance.now() - started).toBeLessThan(1000);
+    const ms = cpuMs(() => {
+      expect(numbers(`Beton ohne ${'1.'.repeat(20_000)})`)).toEqual([]);
+      negated(`Beton ohne Putz 10 und 2${' '.repeat(40_000)}x`);
+    });
+    expect(ms).toBeLessThan(1000);
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {

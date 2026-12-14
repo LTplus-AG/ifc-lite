@@ -164,9 +164,8 @@ const handle = await startCollabServer({
   },
   revokeEndpoint: { secret, recordRevocation: (jti) => { revoked.add(jti); } },
   kickEndpoint: { secret },
-  // Room tokens never authorize the blob route's default authorizer, so
-  // supply authorizeBlob (as createAccessControl does) if clients upload blobs.
-  // authorizeBlob: (token, method) => ...,
+  // Room tokens never pass the default blob authorizer; supply authorizeBlob
+  // (as createAccessControl does) if clients upload blobs.
   // blobStorage: new S3BlobStorage(...),   // durable geometry blobs
   // cors: { origin: ['https://app.example.com'] },
 });

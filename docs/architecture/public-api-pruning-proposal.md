@@ -4,7 +4,7 @@ Charter: #13377 (Part 5/10). Baseline `scripts/api-surface.json` at `12131f40af`
 
 ## How to read this
 
-All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7905 hand-written pairs in the snapshot were checked three ways:
+All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7904 hand-written pairs in the snapshot were checked three ways:
 
 1. **Consumers by specifier.** Any scanned file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any scanned file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
@@ -101,7 +101,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
 | **All listed packages** | | | 7796 | 110 | 37 | 442 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7904 symbols = 147 A + 2104 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 

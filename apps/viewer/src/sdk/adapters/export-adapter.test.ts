@@ -4643,3 +4643,144 @@ test('B2-A: bare-equals entities disable owner selection on literal hazards and 
     assert.ok(!strippedEdit.includes('#20=IFCTASK'), `${label}: strips #20 on edited rewrite`);
   }
 });
+
+test('B2-B: non-keyword entity heads are treated as unmatched while valid keywords stay entities (#13370 Neon r3 B2-B)', async () => {
+  const tail = "\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#7=IFCWALL($);";
+
+  const coreRejectedHeads = [
+    { label: 'digit-led head #1=123', body: `#1=123('/*');${tail}` },
+    { label: 'underscore-led head #1=_FOO', body: `#1=_FOO('/*');${tail}` },
+    { label: 'digit-led head with trivia', body: `#1 /* id */ = /* kw */ 123 /* p */ ('/*');${tail}` },
+    { label: 'underscore-led head with trivia', body: `#1 /* id */ = /* kw */ _FOO /* p */ ('/*');${tail}` },
+    { label: 'digit-led non-ASCII tail #1=123Ä', body: `#1=123Ä('/*');${tail}` },
+    { label: 'underscore-led non-ASCII tail #1=_FOOÄ', body: `#1=_FOOÄ('/*');${tail}` },
+  ];
+
+  for (const { label, body } of coreRejectedHeads) {
+    const source = makeMinimalStep(body);
+    const coreIds = await scanCoreExpressIds(source);
+    if (coreIds !== null) assert.deepEqual(coreIds, [7], `${label}: core indexes only #7`);
+
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, `${label}: unedited append omits #5 owner`);
+    assert.doesNotMatch(appendOut, /IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: must not reference #5`);
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays untouched`,
+    );
+
+    const offset = source.indexOf('#1');
+    assert.ok(offset >= 0);
+    const expectedRefusal = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expectedRefusal,
+        `${label}: edited strip refuses unmatched statement`,
+      );
+    }
+  }
+
+  const invalidBangHeads = [
+    { label: 'bang + digits #1=!123', body: `#1=!123('/*');${tail}` },
+    { label: 'bang + underscore #1=!_FOO', body: `#1=!_FOO('/*');${tail}` },
+    { label: 'bare bang #1=!', body: `#1=!('/*');${tail}` },
+  ];
+  for (const { label, body } of invalidBangHeads) {
+    const source = makeMinimalStep(body);
+    const appendOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, /#8=IFCWORKSCHEDULE\('[^']+',\$,/, `${label}: unedited append omits #5 owner`);
+    assert.doesNotMatch(appendOut, /IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: must not reference #5`);
+
+    const offset = source.indexOf('#1');
+    assert.ok(offset >= 0);
+    const expectedRefusal = new RegExp(
+      `Cannot rewrite the schedule: malformed STEP statement at character offset ${offset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        expectedRefusal,
+        `${label}: edited strip refuses unmatched statement`,
+      );
+    }
+  }
+
+  const preHazardOwner = makeMinimalStep(
+    `#2=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#1=123('/*');${tail}`,
+  );
+  const preHazardCoreIds = await scanCoreExpressIds(preHazardOwner);
+  if (preHazardCoreIds !== null) {
+    assert.deepEqual(preHazardCoreIds, [2, 7], 'pre-hazard owner before #1=123: core indexes #2 and #7');
+  }
+  const preHazardAppend = injectScheduleIntoStep(preHazardOwner, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(preHazardAppend, /#8=IFCWORKSCHEDULE\('[^']+',#2,/, 'pre-hazard #2 owner is preserved');
+  assert.doesNotMatch(preHazardAppend, /IFCWORKSCHEDULE\('[^']+',#5,/, 'must not pick swallowed #5 owner');
+
+  const quoteWithoutHazard = makeMinimalStep(
+    "#1=123('note');\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#7=IFCWALL($);",
+  );
+  const noHazardCoreIds = await scanCoreExpressIds(quoteWithoutHazard);
+  if (noHazardCoreIds !== null) {
+    assert.deepEqual(noHazardCoreIds, [5, 7], 'quote-without-hazard #1=123: core indexes #5 and #7');
+  }
+  const noHazardAppend = injectScheduleIntoStep(quoteWithoutHazard, makeGeneratedSchedule(), STUB_STORE, {
+    scheduleIsEdited: false,
+  });
+  assert.match(
+    noHazardAppend,
+    /#8=IFCWORKSCHEDULE\('[^']+',#5,/,
+    'quote-without-hazard #1=123 keeps #5 owner on unedited append',
+  );
+  const noHazardOffset = quoteWithoutHazard.indexOf('#1=123');
+  assert.ok(noHazardOffset >= 0);
+  const noHazardRefusal = new RegExp(
+    `Cannot rewrite the schedule: malformed STEP statement at character offset ${noHazardOffset} has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(quoteWithoutHazard, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      noHazardRefusal,
+      'quote-without-hazard #1=123 refuses edited strip',
+    );
+  }
+
+  const validKeywordControls = [
+    { label: 'lowercase ifcwall', line: "#1=ifcwall('/*');" },
+    { label: 'mixed-case IfcLabel', line: "#1=IfcLabel('/*');" },
+    { label: 'user-defined !USERDEF', line: "#1=!USERDEF('/*');" },
+    { label: 'lowercase user-defined !userDef', line: "#1=!userDef('/*');" },
+    { label: 'non-ASCII user-defined !ÄWALL', line: "#1=!ÄWALL('/*');" },
+    { label: 'non-ASCII ÄWALL', line: "#1=ÄWALL('/*');" },
+    { label: 'complex instance', line: "#1=(IFCA('/*')IFCB(1));" },
+  ];
+  for (const { label, line } of validKeywordControls) {
+    const appendSource = makeMinimalStep(`${line}${tail}`);
+    const coreIds = await scanCoreExpressIds(appendSource);
+    if (coreIds !== null) {
+      assert.deepEqual(coreIds, [1, 5, 6, 7], `${label}: core indexes #1, #5, #6, #7`);
+    }
+    const appendOut = injectScheduleIntoStep(appendSource, makeGeneratedSchedule(), STUB_STORE, {
+      scheduleIsEdited: false,
+    });
+    assert.match(appendOut, /#8=IFCWORKSCHEDULE\('[^']+',#5,/, `${label}: unedited append keeps #5 owner`);
+
+    const stripSource = makeMinimalStep(
+      `${line}\n#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n#6=IFCLABEL('*/');\n#20=IFCTASK('t20',#5,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#7=IFCWALL($);`,
+    );
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      const stripped = injectScheduleIntoStep(stripSource, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(stripped.includes(line), `${label}: survives edited strip`);
+      assert.ok(!stripped.includes('#20=IFCTASK'), `${label}: strips #20=IFCTASK`);
+    }
+  }
+});

@@ -15,11 +15,6 @@ export const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x
 
 export const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
 
-export function isTypeLeadCode(code: number): boolean {
-  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
-    || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
-}
-
 function isTypeTokenCode(code: number): boolean {
   return !isStepSpaceCode(code) && code !== 0x28 /* ( */ && code !== 0x29 /* ) */
     && code !== 0x27 /* ' */ && code !== 0x2c /* , */ && code !== 0x3b /* ; */
@@ -53,7 +48,7 @@ const isStepKeywordContCode = (code: number): boolean =>
  * followed by `[A-Za-z0-9_]` or non-ASCII (`>= 0x80`). Returns -1 when `from`
  * does not start a valid keyword.
  */
-function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
+export function scanStepKeywordEnd(text: string, from: number, end = text.length): number {
   let i = from;
   if (i < end && text.charCodeAt(i) === 0x21 /* ! */) i++;
   if (i >= end || !isKeywordLeadCode(text.charCodeAt(i))) return -1;
@@ -78,7 +73,8 @@ export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart
   if (attrStart >= 0 && attrStart < text.length) {
     const lead = text.charCodeAt(attrStart);
     if (lead === 0x28 /* ( */) return 'complex instance';
-    if (isTypeLeadCode(lead)) return text.slice(attrStart, scanTypeTokenEnd(text, attrStart + 1)).toUpperCase();
+    const kwEnd = scanStepKeywordEnd(text, attrStart);
+    if (kwEnd >= 0) return text.slice(attrStart, scanTypeTokenEnd(text, kwEnd)).toUpperCase();
   }
   return 'unknown type';
 }

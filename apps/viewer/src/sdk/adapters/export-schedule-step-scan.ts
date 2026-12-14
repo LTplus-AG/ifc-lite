@@ -25,8 +25,8 @@ import {
   isDataSectionMarker,
   isDigitCode,
   isSectionKeyword,
-  isTypeLeadCode,
   normalizeExpressIdKey,
+  scanStepKeywordEnd,
   scanTypeTokenEnd,
 } from './export-schedule-step-tokens.js';
 
@@ -156,9 +156,10 @@ function extendRawRecordHead(
   let kwStart: number;
   let kwEnd: number;
   if (rawType.length === 0) {
-    if (attrStart >= text.length || !isTypeLeadCode(text.charCodeAt(attrStart))) return undefined;
+    const stepKwEnd = scanStepKeywordEnd(text, attrStart);
+    if (stepKwEnd < 0) return undefined;
     kwStart = attrStart;
-    kwEnd = scanTypeTokenEnd(text, attrStart + 1);
+    kwEnd = scanTypeTokenEnd(text, stepKwEnd);
   } else {
     if (attrStart === 0 || text.charCodeAt(attrStart - 1) !== rawType.charCodeAt(rawType.length - 1)) {
       return undefined;
@@ -227,17 +228,39 @@ export function* stepDeclarations(
   while (i < text.length) {
     const start = i;
     head.lastIndex = i;
-    const match = head.exec(text);
+    let match = head.exec(text);
     if (match) i = head.lastIndex;
-    let typeUpper = match ? match[3].toUpperCase() : '';
+    let typeUpper = '';
     let attrStart = i;
-    let hasArgs = match !== null && text.charCodeAt(attrStart) === 0x28 /* ( */;
-    if (match && !hasArgs) {
-      const extended = extendRawRecordHead(text, match[3], attrStart, trivia);
-      if (extended) {
-        ({ typeUpper, attrStart } = extended);
-        i = attrStart;
+    let hasArgs = false;
+    if (match) {
+      const rawType = match[3];
+      if (rawType.length > 0) {
+        if (scanStepKeywordEnd(rawType, 0) < 0) {
+          match = null;
+        } else {
+          typeUpper = rawType.toUpperCase();
+          hasArgs = text.charCodeAt(attrStart) === 0x28 /* ( */;
+          if (!hasArgs) {
+            const extended = extendRawRecordHead(text, rawType, attrStart, trivia);
+            if (extended) {
+              ({ typeUpper, attrStart } = extended);
+              i = attrStart;
+              hasArgs = true;
+            }
+          }
+        }
+      } else if (text.charCodeAt(attrStart) === 0x28 /* ( */) {
         hasArgs = true;
+      } else if (text.charCodeAt(attrStart) === 0x21 /* ! */ && scanStepKeywordEnd(text, attrStart) < 0) {
+        match = null;
+      } else {
+        const extended = extendRawRecordHead(text, '', attrStart, trivia);
+        if (extended) {
+          ({ typeUpper, attrStart } = extended);
+          i = attrStart;
+          hasArgs = true;
+        }
       }
     }
     let attrEnd = -1;

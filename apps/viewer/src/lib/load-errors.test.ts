@@ -912,7 +912,6 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     'This .ifcZIP archive\'s extracted entry "tower.ifc" declares an uncompressed size its compressed data cannot produce.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" exceeds its declared uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is 10 bytes, not its declared 20 bytes.',
-    'This .ifcZIP archive\'s extracted entry "tower.ifc" has no trustworthy uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is shorter than its declared uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is 2 GiB or larger, beyond what the ZIP reader can extract.',
     'This .ifcZIP archive has an invalid ZIP structure: the central directory starts beyond the 2 GiB the reader can address.',
@@ -967,6 +966,9 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     assert.equal(classifyLoadError('out of memory while decompressing archive'), 'out_of_memory');
     assert.equal(classifyLoadError(
       'This .ifcZIP archive has an invalid ZIP structure: the end-of-directory record is missing.',
+    ), 'unknown');
+    assert.equal(classifyLoadError(
+      'This .ifcZIP archive\'s extracted entry "tower.ifc" has unreadable size metadata.',
     ), 'unknown');
     assert.equal(classifyLoadError(
       'This .ifcZIP archive entry could not be extracted: array buffer allocation failed.',

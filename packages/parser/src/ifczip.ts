@@ -229,7 +229,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
   const fail = (detail: string, spentBytes = 0) =>
     new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, spentBytes);
   const declaredSize = declaredUncompressedSize(entry);
-  if (declaredSize === undefined) return Promise.reject(fail('has no trustworthy uncompressed size'));
+  if (declaredSize === undefined) return Promise.reject(fail('has unreadable size metadata'));
   if (declaredSize > limit) {
     return Promise.reject(fail(`exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit`));
   }
@@ -239,18 +239,22 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     return Promise.reject(fail('is 2 GiB or larger, beyond what the ZIP reader can extract'));
   }
   const producible = maxProducibleSize(entry);
-  if (producible === undefined || declaredSize > producible) {
+  if (producible === undefined) return Promise.reject(fail('has unreadable size metadata'));
+  if (declaredSize > producible) {
     return Promise.reject(fail('declares an uncompressed size its compressed data cannot produce'));
   }
 
   let output: Uint8Array<ArrayBuffer>;
   try {
     output = new Uint8Array(declaredSize);
-  } catch {
+  } catch (cause) {
     // Engines differ in what they throw for a failed allocation. No entry
     // name here: names are file data and must not steer the viewer's
     // out-of-memory classification.
-    return Promise.reject(new ZipEntryLimitError('This .ifcZIP archive entry could not be extracted: array buffer allocation failed.'));
+    return Promise.reject(Object.assign(
+      new ZipEntryLimitError('This .ifcZIP archive entry could not be extracted: array buffer allocation failed.'),
+      { cause },
+    ));
   }
 
   return new Promise((resolve, reject) => {

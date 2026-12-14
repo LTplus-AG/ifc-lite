@@ -108,7 +108,7 @@
    565 packages/drawing-2d/src/gpu-section-cutter.ts
    561 packages/drawing-2d/src/index.ts
    805 packages/drawing-2d/src/types.ts
-   999 packages/export/src/reference-collector.ts
+   613 packages/export/src/reference-collector.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts

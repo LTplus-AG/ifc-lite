@@ -61,7 +61,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     for (const [label, at, text] of cases) {
       const forged = zip.slice();
       forged.set(new TextEncoder().encode(text), at);
-      await assert.rejects(xlsxTable(forged.slice().buffer, label), /not a zip it can read/, label);
+      await assert.rejects(xlsxTable(forged.buffer, label), /not a zip it can read/, label);
     }
     // A local name of another length is refused too (stored, so the shifted data still reads as some part).
     const stored = zipSync(parts, { level: 0 });
@@ -290,6 +290,8 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal((await xlsxTable(mixed.slice().buffer, 'mixed')).headers[0], 'x');
     const deep = edited('xl/_rels/workbook.xml.rels', (x) => x.replace(/Target="worksheets\/sheet1\.xml"/, `Target="${' '.repeat(4_000_000)}${'/xl/'.repeat(1_000_000)}worksheets/sheet2.xml"`));
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(deep))).filter((n) => n.startsWith('xl/worksheets/')), ['xl/worksheets/sheet2.xml']);
+    // exceljs strips them with its own regex, which overflows: the file is refused, not thrown out of the reader.
+    await assert.rejects(xlsxTable(deep.slice().buffer, 'deep'), /not a workbook it can read/);
     const twice = edited('xl/_rels/workbook.xml.rels', (x) => x.replace('</Relationships>', `<Relationship Id="${rid}" Type="t" Target="worksheets/sheet2.xml"/></Relationships>`));
     assert.equal((await xlsxTable(twice.slice().buffer, 'twice')).headers[0], 'x');
     // A part the table never reads may be named twice: it is not read either way.

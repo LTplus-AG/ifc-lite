@@ -125,7 +125,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // JSZip takes a part's name from its local header, this from the directory: they must be the same bytes.
     if (u16(bytes, local + 26) !== nameLength || local + 30 + nameLength > bytes.length) throw broken();
     for (let k = 0; k < nameLength; k++) if (bytes[local + 30 + k] !== bytes[nameAt + k]) throw broken();
-    const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
+    const from = local + 30 + nameLength + u16(bytes, local + 28);
     if (from + size > bytes.length) throw broken();
     const data = bytes.subarray(from, from + size);
     const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);

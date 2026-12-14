@@ -49,14 +49,16 @@ export const createLcaSlice: StateCreator<LcaSlice, [], [], LcaSlice> = (set, ge
   };
 };
 
+const reset = () => ({ lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false });
+
 /** Overrides name the assessed models' materials: they go with those models. The indicator is a preference. */
 export const lcaTeardown = defineSliceTeardown(
   'lcaSlice',
   ['lcaOverrides', 'lcaColoursShown'],
   {
-    'session-reset': () => ({ lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false }),
+    'session-reset': reset,
     // Overrides are keyed by material name, which the remaining models may still use.
     'model-removed': () => ({}),
-    'all-models-cleared': () => ({ lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false }),
+    'all-models-cleared': reset,
   },
 );

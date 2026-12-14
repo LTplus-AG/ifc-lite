@@ -52,7 +52,7 @@ export function findOverride(list: readonly Override[], materialName: string): O
 
 /** The list with `override` replacing any earlier one on the same material. */
 export function withOverride(list: readonly Override[], override: Override): Override[] {
-  return [...list.filter((o) => !sameMaterial(o.materialName, override.materialName)), override];
+  return [...withoutOverride(list, override.materialName), override];
 }
 
 export function withoutOverride(list: readonly Override[], materialName: string): Override[] {

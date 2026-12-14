@@ -7,9 +7,10 @@
  * factor. Applying records it in the panel's undo history.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { LcaDataset, Override } from '@ifc-lite/lca';
 import { Button } from '@/components/ui/button';
+import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n/useTranslation';
@@ -32,6 +33,11 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
   const [factor, setFactor] = useState(() => factorText(locale, current?.quantityFactor ?? 1));
   const value = parseLocaleNumber(locale, factor);
   const valid = value !== null && Number.isFinite(value) && value >= 0;
+  // Hundreds of entries: build them once, not on every keystroke in the factor.
+  const entries = useMemo(
+    () => dataset.materials.map((m) => <SelectItem key={m.code} value={m.code} className="text-xs">{`${m.code} ${entryName(m, locale)} (${m.unit})`}</SelectItem>),
+    [dataset, locale],
+  );
   return (
     <form
       className="space-y-2 rounded border border-border p-2"
@@ -43,20 +49,15 @@ export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, o
         onDone();
       }}
     >
-      <div className="text-xs">
-        {t('lcaPanel.whatIf.entry')}
+      <Field label={t('lcaPanel.whatIf.entry')} labelClassName="text-xs font-normal">
         <Select value={code} onValueChange={setCode}>
-          <SelectTrigger className="mt-1 h-7 text-xs" aria-label={t('lcaPanel.whatIf.entry')}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {dataset.materials.map((m) => <SelectItem key={m.code} value={m.code} className="text-xs">{`${m.code} ${entryName(m, locale)} (${m.unit})`}</SelectItem>)}
-          </SelectContent>
+          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>{entries}</SelectContent>
         </Select>
-      </div>
-      <label className="block text-xs">
-        {t('lcaPanel.whatIf.factor')}
-        <Input className="mt-1 h-7 text-xs" inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} aria-invalid={!valid} />
-      </label>
-      {!valid && <p className="text-xs text-destructive">{t('lcaPanel.whatIf.factorInvalid')}</p>}
+      </Field>
+      <Field label={t('lcaPanel.whatIf.factor')} labelClassName="text-xs font-normal" error={valid ? undefined : t('lcaPanel.whatIf.factorInvalid')}>
+        <Input className="h-7 text-xs" inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} />
+      </Field>
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!valid || !code}>{t('lcaPanel.whatIf.apply')}</Button>
         {current && <Button type="button" size="sm" variant="outline" onClick={() => { onRemove(materialName); onDone(); }}>{t('lcaPanel.whatIf.remove')}</Button>}

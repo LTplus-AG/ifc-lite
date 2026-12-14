@@ -10,6 +10,7 @@
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { IndicatorKey, LcaDataset, LcaResult, Override } from '@ifc-lite/lca';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';
@@ -53,6 +54,7 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
           const key = row.materialName ?? '';
           const label = row.materialName ?? t('lcaPanel.unnamed');
           const entry = row.code ? byCode.get(row.code) : undefined;
+          const entryLabel = entry ? `${entry.code} ${entryName(entry, locale)}` : undefined;
           const override = row.materialName ? findOverride(overrides, row.materialName) : undefined;
           return [
             <tr key={key} className="border-t border-border align-top">
@@ -62,15 +64,19 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 </Button>
                 <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
               </td>
-              <td className="truncate py-1 pr-1" title={entry ? `${entry.code} ${entryName(entry, locale)}` : undefined}>
-                {entry ? `${entry.code} ${entryName(entry, locale)}` : <span className="text-muted-foreground">{t('lcaPanel.unmatched')}</span>}
-                {override && <span className="ml-1 rounded bg-primary/15 px-1 text-primary">{t('lcaPanel.whatIf.badge')}</span>}
+              <td className="truncate py-1 pr-1" title={entryLabel}>
+                {entryLabel ?? <span className="text-muted-foreground">{t('lcaPanel.unmatched')}</span>}
+                {override && <Badge variant="secondary" className="ml-1">{t('lcaPanel.whatIf.badge')}</Badge>}
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}
               <td className="py-1 text-right tabular-nums">
-                {row.quantity ? format(row.impacts[indicator].total) : '–'}
-                {row.quantity && <span className="block text-muted-foreground">{`${format(row.quantity.value)} ${row.quantity.unit}`}</span>}
-                {row.quantity && row.issueCount > 0 && <span className="block text-amber-600 dark:text-amber-400">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
+                {row.quantity ? (
+                  <>
+                    {format(row.impacts[indicator].total)}
+                    <span className="block text-muted-foreground">{`${format(row.quantity.value)} ${row.quantity.unit}`}</span>
+                    {row.issueCount > 0 && <span className="block text-amber-600 dark:text-amber-400">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
+                  </>
+                ) : '–'}
               </td>
               <td className="py-1 text-right">
                 {row.materialName && (

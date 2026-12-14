@@ -132,7 +132,7 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     });
     for (let frames = 0; frames < 4; ) {
       if (await nextFrame()) frames++;
-      if (deadline !== undefined && Date.now() > deadline) throw new Error(`Only ${frames} of 4 animation frames seen after load before the test deadline`);
+      if (deadline !== undefined && Date.now() > deadline) throw new Error(`Saw ${frames} of 4 animation frames after load by the test deadline`);
     }
   }, deadline);
   return page.evaluate(() => {
@@ -431,9 +431,9 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
   const BUDGET_MS = 90_000;
   test.setTimeout(BUDGET_MS);
   // The load settle, the post-load frame wait and every notch share one deadline (epoch ms)
-  // 10 s inside the budget, checked in the page against Date.now(), so they fail with their
-  // own message, not Playwright's timeout (#13673). loadModel's goto and setInputFiles keep
-  // Playwright's own timeouts.
+  // 10 s inside the budget (#13673). The frame and notch waits check it in the page against
+  // Date.now() and fail with their own message; the settle wait uses it as its timeout.
+  // loadModel's goto and setInputFiles keep Playwright's own timeouts.
   const deadline = Date.now() + BUDGET_MS - 10_000;
   const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);

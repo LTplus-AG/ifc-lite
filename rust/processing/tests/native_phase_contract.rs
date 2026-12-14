@@ -93,8 +93,8 @@ fn issue_7782_sink_cancellation_keeps_only_the_completed_chunk() {
 }
 
 /// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f: a request already
-/// cancelled by its transport must not begin parsing or geometry, while the
-/// same source remains processable by a fresh request.
+/// cancelled by its transport must not scan the model or mesh it, while the
+/// same source stays processable by a fresh request.
 #[test]
 fn cancelled_native_request_stops_without_poisoning_the_source() {
     use std::sync::atomic::AtomicBool;
@@ -107,8 +107,10 @@ fn cancelled_native_request_stops_without_poisoning_the_source() {
         &mut (),
     );
     assert!(stopped.meshes.is_empty());
-    assert_eq!(stopped.stats.total_meshes, 0);
+    assert_eq!(stopped.metadata.entity_count, 0, "a cancelled request scanned the model");
+    assert_eq!(stopped.metadata.geometry_entity_count, 0);
 
     let fresh = process(&content, &ProcessingRequest::full_pass(), &mut ());
     assert!(!fresh.meshes.is_empty());
+    assert!(fresh.metadata.entity_count > 0);
 }

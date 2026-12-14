@@ -9,9 +9,9 @@ use crate::services::OpeningFilterMode;
 use crate::types::{with_finishes, CollectedFinishes, ParseResponse, SymbolicParseResponse};
 use bytes::Bytes;
 use ifc_lite_processing::{
-    process, Batching, ProcessingRequest, SymbolicDataWithProvenance, TessellationQuality,
+    process, ProcessingRequest, SymbolicDataWithProvenance, TessellationQuality,
 };
-use std::sync::Arc;
+use std::sync::{atomic::AtomicBool, Arc};
 
 pub(super) struct FullParseJob {
     pub(super) content: Bytes,
@@ -19,7 +19,6 @@ pub(super) struct FullParseJob {
     pub(super) opening_filter: OpeningFilterMode,
     pub(super) tessellation_quality: TessellationQuality,
     pub(super) layer_slicing: bool,
-    pub(super) parse_batch_size: usize,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) admission: AdmissionGuard,
 }
@@ -37,7 +36,6 @@ pub(super) fn run_full_parse(job: FullParseJob) -> Result<FullParseOutput, ApiEr
         opening_filter,
         tessellation_quality,
         layer_slicing,
-        parse_batch_size,
         cancel,
         admission,
     } = job;
@@ -47,17 +45,13 @@ pub(super) fn run_full_parse(job: FullParseJob) -> Result<FullParseOutput, ApiEr
         .opening_filter(opening_filter)
         .quality(tessellation_quality)
         .layer_slicing(layer_slicing)
-        .batching(Batching::new(parse_batch_size, parse_batch_size))
         .cancel(Arc::clone(&cancel));
     let result = process(&content, &with_finishes(request), &mut finishes);
     refuse_cancelled(&cancel)?;
 
     // Symbols share the mesh frame, and the same token bounds their native walk.
     let symbolic = ifc_lite_geometry::resource::with_cancellation(Arc::clone(&cancel), || {
-        ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(
-            &content,
-            result.frame,
-        )
+        ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(&content, result.frame)
     })?;
     refuse_cancelled(&cancel)?;
     let mut meshes = finishes.attach(result.meshes);
@@ -70,12 +64,13 @@ pub(super) fn run_full_parse(job: FullParseJob) -> Result<FullParseOutput, ApiEr
 
     // The native mapping the FFI shares (#8341 C4-13b), with this route's
     // additions explicit: Y-up meshes keep their finishes and symbolic provenance.
-    let rest = ifc_lite_processing::ProcessingResult { meshes: Vec::new(), ..result };
-    let response = SymbolicParseResponse::new(
-        ParseResponse::from_result(response_key, rest),
-        symbolic,
-    )
-    .with_meshes(meshes);
+    let rest = ifc_lite_processing::ProcessingResult {
+        meshes: Vec::new(),
+        ..result
+    };
+    let response =
+        SymbolicParseResponse::new(ParseResponse::from_result(response_key, rest), symbolic)
+            .with_meshes(meshes);
     let body = encode_response(&response)?;
     Ok(FullParseOutput {
         body,

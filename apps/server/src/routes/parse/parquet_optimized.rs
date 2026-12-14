@@ -31,8 +31,8 @@ use axum::{
     response::Response,
 };
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, Batching, ProcessingRequest,
-    ProcessingResult, SymbolicDataWithProvenance, TessellationQuality,
+    extract_symbolic_data_with_provenance_in_frame, process, ProcessingRequest, ProcessingResult,
+    SymbolicDataWithProvenance, TessellationQuality,
 };
 use std::sync::Arc;
 
@@ -209,7 +209,6 @@ async fn run_optimized_parse_blocking(
     // occupies an async worker. Guard rides the blocking task (see
     // parse_full).
     tokio::task::spawn_blocking(move || -> Result<OptimizedParseOutput, ApiError> {
-        let parse_batch_size = rayon::current_num_threads().max(1);
         // First: geometry and the data model in parallel, mirroring
         // `parse_parquet` -- independent extractions over the same bytes,
         // each on its own rayon thread.
@@ -225,7 +224,6 @@ async fn run_optimized_parse_blocking(
                                 .opening_filter(opening_filter)
                                 .quality(tessellation_quality)
                                 .layer_slicing(layer_slicing)
-                                .batching(Batching::new(parse_batch_size, parse_batch_size))
                                 .cancel(Arc::clone(&cancel)),
                         ),
                         &mut finishes,

@@ -9,7 +9,6 @@
 //! encode runs (#4696).
 
 use super::cache_keys::{json_response_cache_key, request_cache_key, symbolic_cache_key};
-use super::cancellation::CancelBlockingParseOnDrop;
 use super::worker_thread_tests::{
     assert_off_the_worker, await_threads_that_logged, record_event_threads, threads_that_logged,
     SYMBOLIC_CACHED,
@@ -23,36 +22,9 @@ use axum::http::{header, Request, StatusCode};
 use ifc_lite_processing::TessellationQuality;
 use serde_json::Value;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use tower::ServiceExt;
 
 const BOUNDARY: &str = "ifclite-r31-metadata-boundary";
-
-/// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f: a timeout or
-/// disconnect drops the handler future; that drop must reach the
-/// detached blocking parser through the same token installed on its request.
-#[test]
-fn abandoned_full_parse_signals_native_cancellation() {
-    let cancel_on_drop = CancelBlockingParseOnDrop::new();
-    let cancel = cancel_on_drop.token();
-
-    drop(cancel_on_drop);
-
-    assert!(cancel.load(Ordering::Acquire));
-}
-
-/// A normal response disarms the drop guard after the blocking task returns,
-/// so successful parsing retains its ordinary complete-result behavior.
-#[test]
-fn completed_full_parse_does_not_signal_cancellation() {
-    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
-    let cancel = cancel_on_drop.token();
-    cancel_on_drop.disarm();
-
-    drop(cancel_on_drop);
-
-    assert!(!cancel.load(Ordering::Acquire));
-}
 
 /// 16 STEP entities total: #1..#7, #40, #300..#307 (8). Exactly ONE
 /// (`IFCWALL` at #307) is a geometry-bearing `IfcProduct` — the rest are

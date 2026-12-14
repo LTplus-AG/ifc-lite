@@ -14,6 +14,7 @@ use super::{
 };
 use crate::admission::ResidentBytes;
 use crate::error::ApiError;
+use crate::services::axis::mesh_to_yup_in_place;
 use crate::services::process_streaming;
 use crate::types::{MetadataResponse, SymbolicParseResponse, StreamEvent};
 use crate::AppState;
@@ -102,9 +103,6 @@ pub async fn parse_full(
     let content = data;
     let opening_filter = query.opening_filter;
     let response_key = cache_key.clone();
-    // One wave keeps every Rayon worker useful while bounding the work that can
-    // already be in flight when request cancellation reaches the chunk loop.
-    let parse_batch_size = rayon::current_num_threads().max(1);
     let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
     let cancel_for_task = cancel_on_drop.token();
 
@@ -126,7 +124,6 @@ pub async fn parse_full(
             opening_filter,
             tessellation_quality,
             layer_slicing: query.layer_slicing,
-            parse_batch_size,
             cancel: cancel_for_task,
             admission: admission_guard,
         })

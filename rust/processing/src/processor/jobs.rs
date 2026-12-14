@@ -134,18 +134,15 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
         ctx.foreign_resource_scope.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let run = || {
-        if ifc_lite_geometry::resource::check_current().is_err() {
-            return Vec::new();
-        }
         with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
             mesh_job(job, ctx, points, decoder)
         })
     };
+    // Request cancellation reaches the worker explicitly: a job not yet started
+    // is skipped, and one already meshing sees it at the kernels' checkpoints.
     match ctx.cancel.as_ref() {
-        Some(cancel) => ifc_lite_geometry::resource::with_cancellation(
-            std::sync::Arc::clone(cancel),
-            run,
-        ),
+        Some(cancel) if cancel.load(std::sync::atomic::Ordering::Acquire) => Vec::new(),
+        Some(cancel) => ifc_lite_geometry::resource::with_cancellation(std::sync::Arc::clone(cancel), run),
         None => run(),
     }
 }

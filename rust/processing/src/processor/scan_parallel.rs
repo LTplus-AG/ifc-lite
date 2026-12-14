@@ -52,13 +52,13 @@ fn shard_offset(i: usize, n_chunks: usize, len: usize) -> usize {
     }
 }
 
-fn scan_shard(
-    content: &[u8],
+fn scan_shard<'a>(
+    content: &'a [u8],
     i: usize,
     n_chunks: usize,
     need_index: bool,
     cancel: Option<&AtomicBool>,
-) -> ShardResult<'_> {
+) -> ShardResult<'a> {
     let range_start = shard_offset(i, n_chunks, content.len());
     let end = shard_offset(i + 1, n_chunks, content.len());
     let mut scanner = if range_start == 0 {
@@ -104,11 +104,11 @@ fn scan_shard(
 /// Returns `None` when the `#3921` row budget (`content.len() / 50`) is exceeded
 /// so the caller falls back to the serial `IndexBuilder` hash path.
 #[inline(never)]
-pub(super) fn scan_shards(
-    content: &[u8],
+pub(super) fn scan_shards<'a>(
+    content: &'a [u8],
     need_index: bool,
     cancel: Option<&AtomicBool>,
-) -> Option<ParallelScanBatch<'_>> {
+) -> Option<ParallelScanBatch<'a>> {
     let n_chunks = rayon::current_num_threads()
         .min((content.len() / MIN_CHUNK_BYTES).max(1))
         .max(1);

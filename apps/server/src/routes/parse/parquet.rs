@@ -31,7 +31,7 @@ use axum::{
     response::Response,
 };
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, Batching, MeshCoordinateSpace,
+    extract_symbolic_data_with_provenance_in_frame, process, MeshCoordinateSpace,
     ProcessingRequest, ProcessingResult, SymbolicDataWithProvenance, TessellationQuality,
 };
 use serde::{Deserialize, Serialize};
@@ -273,7 +273,6 @@ async fn run_parquet_parse_blocking(
     // Guard rides the blocking task (see parse_full): a cancelled handler
     // future must not release the admission slot while the work runs on.
     tokio::task::spawn_blocking(move || -> Result<ParquetParseOutput, ApiError> {
-        let parse_batch_size = rayon::current_num_threads().max(1);
         // First: extract geometry and the data model in parallel.
         // #5984: the pass joins each mesh's finish itself (`with_finishes`).
         let mut finishes = CollectedFinishes::default();
@@ -287,7 +286,6 @@ async fn run_parquet_parse_blocking(
                                 .opening_filter(opening_filter)
                                 .quality(tessellation_quality)
                                 .layer_slicing(layer_slicing)
-                                .batching(Batching::new(parse_batch_size, parse_batch_size))
                                 .cancel(Arc::clone(&cancel)),
                         ),
                         &mut finishes,

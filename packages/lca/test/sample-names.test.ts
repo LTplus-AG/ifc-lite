@@ -19,7 +19,7 @@ const assigned = async (name: string) => (await match(name)).assignments.get(nam
 
 describe('sample material names (#13669)', () => {
   it('reads sand-lime as Kalksandstein, not Sand', async () => {
-    for (const name of ['stone_sand-lime', 'Calcium silicate']) expect(await assigned(name), name).toBe('02.002');
+    for (const name of ['stone_sand-lime', 'Calcium silicate brick']) expect(await assigned(name), name).toBe('02.002');
   });
 
   it('assigns no masonry block to granite masonry, and natural stone to granite', async () => {
@@ -27,11 +27,23 @@ describe('sample material names (#13669)', () => {
     expect(assignments.has('stone_granite_masonry')).toBe(false);
     // Still listed for the user to pick.
     expect(matches[0].candidates.map((c) => c.code)).toContain('02.002');
-    for (const name of ['Granite', 'Natural stone']) expect(await assigned(name), name).toBe('11.015');
+    expect(await assigned('Granite')).toBe('11.015');
+    // Natural stone is any of the entries `Naturstein` ranks.
+    expect(await assigned('Natural stone')).toMatch(/^(?:11\.015|03\.009|03\.017)$/);
   });
 
   it('ranks the product a word names over its family: MDF, not Brettschichtholz', async () => {
     expect(await assigned('wood_mdf_plate')).toBe('07.012');
+  });
+
+  it('keeps calcium silicate boards and sand limestone off Kalksandstein (code review)', async () => {
+    for (const name of ['Calcium silicate board', 'Sand limestone']) expect(await assigned(name), name).not.toBe('02.002');
+  });
+
+  it('charges a word only an entry has whole, not a compound part (code review)', async () => {
+    // `fibre` is inside MDF's `fibres`, `fenster` inside Fensterrahmen: neither asks for a more specific product.
+    expect(await assigned('Wood fibre board')).toBe('07.002');
+    expect(await assigned('Glas Fenster')).toBe('05.001');
   });
 
   it('charges a leftover word only in the group of the best candidates', async () => {

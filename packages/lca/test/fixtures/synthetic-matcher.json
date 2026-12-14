@@ -230,6 +230,96 @@
    }
   },
   {
+   "code": "04.011",
+   "uuid": "00000000-0000-4000-8000-000000000016",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Silikatputz (Dispersionssilikatputz)",
+    "fr": "Crépi silicate (silicate de dispersion)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.001",
+   "uuid": "00000000-0000-4000-8000-000000000017",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Isolierverglasung 2-fach, Ug-Wert 1.1 W/m2K, Dicke 24 mm",
+    "fr": "Double vitrage, U<1.1 W/m2K, épaisseur 24 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
    "code": "05.006",
    "uuid": "00000000-0000-4000-8000-000000000006",
    "group": {
@@ -266,6 +356,51 @@
      "total": 0.54,
      "production": 0.432,
      "disposal": 0.108
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.008",
+   "uuid": "00000000-0000-4000-8000-000000000018",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassade, Pfosten-Riegel, Alu/Glas",
+    "fr": "Façade, à montants et traverses, Alu/Glas"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
     }
    },
    "biogenicCarbon": 0,
@@ -536,6 +671,51 @@
      "total": 0.756,
      "production": 0.605,
      "disposal": 0.151
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.006.03",
+   "uuid": "00000000-0000-4000-8000-000000000019",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Polyurethan, puren, mit Kaschierung aus Glasfaservlies",
+    "fr": "Polyuréthane, puren, avec laminage en non-tissé de fibre de verre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
     }
    },
    "biogenicCarbon": 0,

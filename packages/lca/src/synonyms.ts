@@ -17,6 +17,7 @@ const GLASS = ['Isolierverglasung'];
 const PLASTERBOARD = ['Gipskartonplatte', 'Gipsfaserplatte'];
 const PRECAST = ['Betonfertigteil'];
 const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
+const NATURAL_STONE = ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'];
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -46,7 +47,7 @@ export const FAMILY: Readonly<Record<string, string>> = {
  * IN_COMPOUND keys also match inside a German compound (`bewehrung` in
  * `Stahlbetonbewehrung`).
  */
-export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
+export const WHOLE_WORD = new Set(['acier', 'aluminium', 'aluminum', 'beton', 'bois', 'brick', 'epdm', 'gevel', 'glas', 'glass', 'grout', 'holz', 'hout', 'ihwg', 'kies', 'ortbeton', 'rebar', 'sand lime', 'staal', 'stahl', 'steel', 'verre', 'wood', 'zink']);
 export const IN_COMPOUND = new Set(['bewehrung', 'bitumen', 'bitumenbahn', 'gipsplatte', 'isolierung', 'mineralwolle', 'stahlbeton', 'waermedaemmung']);
 
 /**
@@ -122,9 +123,12 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   masonry: ['Backstein', 'Kalksandstein', 'Zementstein'],
   brick: ['Backstein'],
   'sand lime': ['Kalksandstein'],
-  'calcium silicate': ['Kalksandstein'],
+  // Calcium silicate boards are no masonry: only the masonry phrasings.
+  'calcium silicate brick': ['Kalksandstein'],
+  'calcium silicate block': ['Kalksandstein'],
+  'calcium silicate masonry': ['Kalksandstein'],
   granite: ['Natursteinplatte'],
-  'natural stone': ['Natursteinplatte'],
+  'natural stone': NATURAL_STONE,
   'concrete block': ['Zementstein'],
   plasterboard: ['Gipskartonplatte'],
   plywood: ['Sperrholz', 'Furniersperrholz'],
@@ -169,7 +173,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   trockenbau: PLASTERBOARD,
   rigips: ['Gipskartonplatte'],
   gipsplatte: ['Gipskartonplatte'],
-  naturstein: ['Natursteinplatte', 'Kalksteinplatte', 'Hartsandsteinplatte'],
+  naturstein: NATURAL_STONE,
   edelstahl: ['Chromnickelstahlblech', 'Chromstahlblech'],
   // The sheet, ahead of the sinks and worktops named after it.
   chromstahl: ['Chromstahlblech'],

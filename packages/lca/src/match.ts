@@ -166,13 +166,15 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const entries = indexed(dataset).filter((e) => admitted(e, excludedWords));
   const coverages = entries.map((e) => conceptCoverage(synonyms.concepts, e.nameTokens));
   // A word no key explains that an entry in the group of the keys' best
-  // candidates names (`mdf` of `wood mdf plate`, beside Brettschichtholz)
-  // asks for that more specific product: a candidate the keys rank that does
-  // not name it scores less. Words named only elsewhere (`metal` of `Metal -
-  // Steel`, in window frames) or nowhere (`plate`) cost nothing.
+  // candidates has as a whole word (`mdf` of `wood mdf plate`, beside
+  // Brettschichtholz) asks for that more specific product: a candidate the
+  // keys rank that does not name it scores less. Words named only elsewhere
+  // (`metal` of `Metal - Steel`, in window frames), only inside a compound
+  // (`fenster` of `Glas Fenster`, in Fensterrahmen) or nowhere (`plate`) cost
+  // nothing.
   const best = Math.max(0, ...coverages);
   const rankedGroups = new Set(best > 0 ? entries.filter((_, i) => coverages[i] === best).map((e) => e.material.group.de) : []);
-  const specific = synonyms.unexplained.filter((w) => entries.some((e) => rankedGroups.has(e.material.group.de) && namesTerm([w], e.nameTokens)));
+  const specific = synonyms.unexplained.filter((w) => entries.some((e) => rankedGroups.has(e.material.group.de) && e.nameTokens.includes(w)));
   const keys = synonyms.concepts.length;
   const scored = entries.map((e, i) => {
     // Without keys the coverage is 0; `|| 1` only avoids 0/0.

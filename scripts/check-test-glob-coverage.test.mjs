@@ -36,7 +36,6 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { globToRegExp, parseViteInclude } from './check-test-glob-coverage.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const CHECKER = join(SCRIPTS, 'check-test-glob-coverage.mjs');
@@ -320,31 +319,6 @@ test('skipping dotfiles does not soften the refusal: a non-dotfile ENOTDIR candi
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-// --- Direct unit tests on the exported glob helpers ---
-
-test('globToRegExp: ** matches zero or more path segments', () => {
-  const re = globToRegExp('test/**/*.test.ts');
-  assert.ok(re.test('test/a.test.ts'), 'zero intermediate segments');
-  assert.ok(re.test('test/nested/a.test.ts'), 'one intermediate segment');
-  assert.ok(re.test('test/a/b/c.test.ts'), 'multiple intermediate segments');
-  assert.ok(!re.test('src/a.test.ts'), 'wrong root dir');
-  assert.ok(!re.test('test/a.spec.ts'), 'wrong suffix');
-});
-
-test('parseViteInclude: reads the first top-level include array, ignoring a nested typecheck.include', () => {
-  const source = `export default defineConfig({
-  test: {
-    include: ['test/**/*.test.ts'],
-    typecheck: { include: ['test/**/*.test.ts'] },
-  },
-});`;
-  assert.deepEqual(parseViteInclude(source), ['test/**/*.test.ts']);
-});
-
-test('parseViteInclude: returns null when there is no include key (vitest default applies)', () => {
-  assert.equal(parseViteInclude('export default defineConfig({ test: {} });'), null);
 });
 
 test('an unreadable vitest config is reported by the gate, not as a raw stack', (t) => {

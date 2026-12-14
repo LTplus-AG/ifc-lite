@@ -22,9 +22,9 @@ const ALUMINIUM = ['Aluminiumblech', 'Aluminiumprofil'];
 // rather than let the other words pick a product (`Granite façade`).
 const STONES = ['granite', 'granit', 'natural stone', 'pierre naturelle'];
 const SAND_LIMES = ['sand lime', 'sandlime', 'calcium silicate', 'silico calcaire'];
-/** Both orders of each stem with each form word: `sand lime brick`, `brick sand lime`. */
-const paired = (stems: readonly string[], forms: readonly string[], terms: readonly string[]) =>
-  Object.fromEntries(stems.flatMap((s) => forms.flatMap((f) => [`${s} ${f}`, `${f} ${s}`])).map((key) => [key, terms]));
+/** Both orders of each stem with each form word (`sand lime brick`, `brick sand lime`), and any keys `as is`. */
+const paired = (stems: readonly string[], forms: readonly string[], terms: readonly string[], asIs: readonly string[] = []) =>
+  Object.fromEntries([...stems.flatMap((s) => forms.flatMap((f) => [`${s} ${f}`, `${f} ${s}`])), ...asIs].map((key) => [key, terms]));
 // Sand-lime and calcium silicate masonry units are Kalksandstein (`stone_sand-lime`).
 const SAND_LIME_UNITS = paired(
   SAND_LIMES,
@@ -38,15 +38,11 @@ const STONE_SLABS = paired(
   STONES,
   ['slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'bodenbelag', 'belag'],
   ['Natursteinplatte'],
+  // German writes it as one word (`Granitplatte`, which `platte` alone ranks as OSB); French joins it (`dalles en pierre naturelle`).
+  ['granitplatte', 'granitplatten', 'granitfliese', 'granitfliesen', ...['dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement']
+    .flatMap((form) => STONES.flatMap((stone) => [`${form} en ${stone}`, `${form} de ${stone}`]))],
 );
-// German writes the slab as one word (`Granitplatte`, which `platte` alone ranks as OSB).
-for (const key of ['granitplatte', 'granitplatten', 'granitfliese', 'granitfliesen']) STONE_SLABS[key] = ['Natursteinplatte'];
-// French joins them (`dalles en pierre naturelle`, `plaque de granit`).
-for (const form of ['dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement']) {
-  for (const stone of STONES) for (const joint of ['en', 'de']) STONE_SLABS[`${form} ${joint} ${stone}`] = ['Natursteinplatte'];
-}
-const STONE_WORKTOPS = paired(STONES, ['worktop', 'countertop', 'arbeitsplatte', 'plan de travail'], ['Arbeitsplatte Naturstein']);
-STONE_WORKTOPS.granitarbeitsplatte = ['Arbeitsplatte Naturstein'];
+const STONE_WORKTOPS = paired(STONES, ['worktop', 'countertop', 'arbeitsplatte', 'plan de travail'], ['Arbeitsplatte Naturstein'], ['granitarbeitsplatte']);
 /** The word KBOB names a no-entry key's material by: beside it the key is a gloss (`Natursteinplatte (granite)`). */
 export const NO_ENTRY_FAMILY: Readonly<Record<string, string>> = Object.fromEntries([
   ...STONES.map((key) => [key, 'naturstein']),

@@ -157,8 +157,12 @@ export function cleaning(name: string): Cleaned {
   return { text: q || name, parts, kept };
 }
 
-/** A stone-look product (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`) is read without the stone it imitates. */
-export function withoutImitatedStone(name: string): string {
-  const flat = folded(name);
-  return IMITATIONS.some((i) => flat.includes(i)) ? name.replace(STONE_WORDS, ' ').trim() : name;
+/**
+ * The name as the lexical matcher reads it: cleaned, and a stone-look product
+ * (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`) without the stone it imitates.
+ */
+export function lexicalName(name: string): string {
+  const cleaned = cleanMaterialName(name);
+  const flat = folded(cleaned);
+  return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
 }

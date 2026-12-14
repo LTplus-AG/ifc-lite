@@ -1,0 +1,11 @@
+--- a/packages/cli/src/commands/ask-helpers.ts
++++ b/packages/cli/src/commands/ask-helpers.ts
+@@ -109,7 +109,7 @@
+   }
+   const label = mode === 'largest' ? 'Largest' : 'Smallest';
+   return {
+-    answer: `${label} ${ifcType}: "${bestEntity.name ?? '(unnamed)'}" with ${round(bestValue)} (m2 or m3)`,
++    answer: `${label} ${ifcType}: "${firstNonBlank(bestEntity.name) ?? '(unnamed)'}" with ${round(bestValue)} (m2 or m3)`,
+     name: bestEntity.name,
+     globalId: bestEntity.globalId,
+     value: round(bestValue),

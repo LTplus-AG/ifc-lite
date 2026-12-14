@@ -314,4 +314,36 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
       processor.dispose();
     }
   });
+
+  it('clears the pre-pass cache when metadata setup throws on non-finite sharedRtcOffset', async () => {
+    wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(1));
+    const processor = new GeometryProcessor({ preferNative: false });
+    try {
+      await expect(async () => {
+        for await (const _event of processor.processStreaming(
+          new Uint8Array([65, 66]),
+          undefined,
+          25,
+          { x: Number.NaN, y: 0, z: 0 },
+        )) {
+          // drain until error
+        }
+      }).rejects.toThrow(/finite coordinates/i);
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
+      expect(wasmMocks.clearPrePassCache).toHaveBeenCalledTimes(1);
+
+      wasmMocks.clearPrePassCache.mockClear();
+      await expect(async () => {
+        for await (const _event of processor.processAdaptive(new Uint8Array([65, 66]), {
+          sharedRtcOffset: { x: Number.POSITIVE_INFINITY, y: 0, z: 0 },
+        })) {
+          // drain until error
+        }
+      }).rejects.toThrow(/finite coordinates/i);
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
+      expect(wasmMocks.clearPrePassCache).toHaveBeenCalledTimes(1);
+    } finally {
+      processor.dispose();
+    }
+  });
 });

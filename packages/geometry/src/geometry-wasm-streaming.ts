@@ -60,10 +60,10 @@ export function collectMeshesViaPrePass(
   }
 
   const api = bridge.getApi();
-  const prePass = buildPrePassWithFinishes(api, buffer);
-  const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
-  const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   try {
+    const prePass = buildPrePassWithFinishes(api, buffer);
+    const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
+    const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
     const meshes: MeshData[] = [];
     const totalJobs = prePass.totalJobs ?? 0;
 
@@ -115,13 +115,13 @@ export async function* processStreamingBytes(
   }
 
   const api = bridge.getApi();
-  const prePass = buildPrePassWithFinishes(api, buffer);
-  const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
-  const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
-
-  // try/finally releases the pre-pass cache on every exit: the totalJobs===0
-  // early return, a throw, or the consumer abandoning the generator.
+  // try/finally releases the pre-pass cache on every exit: metadata setup throw,
+  // totalJobs===0 early return, a streaming throw, or consumer abandonment.
   try {
+    const prePass = buildPrePassWithFinishes(api, buffer);
+    const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
+    const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
+
     yield { type: 'model-open', modelID: 0 };
 
     // Always publish the selected frame, including authoritative false/zero.

@@ -87,7 +87,7 @@ fn wide_repeated_instances_are_bounded_before_the_queue_expands() {
 }
 
 #[test]
-// Security regression acf_faceae005bc52ffa1d8e37e7a4725a86.
+// Regression for #13607.
 fn repeated_occurrences_reserve_output_before_queue_expansion() {
     let mut snapshot = snapshot();
     snapshot.elements.get_mut("part").unwrap().metadata = json!({"payload":"x".repeat(4096)});
@@ -106,7 +106,7 @@ fn repeated_occurrences_reserve_output_before_queue_expansion() {
 }
 
 #[test]
-// Security regression acf_faceae005bc52ffa1d8e37e7a4725a86.
+// Regression for #13607.
 fn counting_writer_never_crosses_output_limit() {
     let snapshot = snapshot();
     let blobs = BTreeMap::from([(":blob".into(), triangle())]);

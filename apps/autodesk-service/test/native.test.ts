@@ -20,6 +20,17 @@ const input = {
     fileId: root.slice(0, root.lastIndexOf(':')), revisionId: root },
   region: 'EMEA' as const, accessToken: 'delegated-secret', signal: new AbortController().signal,
 };
+const fixtureFetcher = (requests: { url: URL; headers: Headers }[] = []): typeof fetch => async (raw, init) => {
+  const url = new URL(String(raw)); const headers = new Headers(init?.headers); requests.push({ url, headers });
+  if (url.hostname === 'fixture.s3.eu-west-1.amazonaws.com') return new Response(new Uint8Array(triangle()));
+  if (url.pathname.includes('/sites/')) return Response.json({ id: 'site', projectId: 'project', coordinateSystem: { srid: 32632, refPoint: [500000, 6000000] } });
+  if (url.pathname.includes('/blobs/')) return new Response(null, { status: 302, headers: { Location: 'https://fixture.s3.eu-west-1.amazonaws.com/blob?signature=private' } });
+  const urn = decodeURIComponent(url.pathname.split('/').at(-1)!);
+  return Response.json({ element: { [urn]: urn === root ? { urn, children: [
+    { key: 'first', urn: child }, { key: 'second', urn: child, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1] },
+  ] } : { urn, properties: { name: 'Repeated floor', category: 'building' },
+    representations: { volumeMesh: { type: 'linked', blobId: 'blob', selection: { type: 'equals', value: 'part' } } } } }, elements: {} });
+};
 describe('native Autodesk import boundaries', () => {
   it('cancels a real child process and cleans request scratch files', async () => {
     let directory = '';
@@ -39,13 +50,19 @@ describe('native Autodesk import boundaries', () => {
       expect(await readdir(directory)).toEqual(['large.ifcx']);
     });
   });
-  // Security regression acf_faceae005bc52ffa1d8e37e7a4725a86.
+  // Regression for #13607.
   it('preserves artifact-limit errors from a budgeted native converter', async () => {
     await scratch(async (directory) => {
       const signal = new AbortController().signal;
       await expect(runNative(globalThis.process.execPath, ['-e', 'process.exit(2)'], directory, undefined, signal,
         { artifactLimitExitCode: 2 })).rejects.toMatchObject({ status: 413, code: 'artifact-limit' });
     });
+  });
+  // Regression for #13607: the real converter must report its own budget refusal as 413, not 502.
+  it.skipIf(!existsSync(command))('maps a real converter budget refusal to artifact-limit', async () => {
+    const { bytes } = await formaAdapter(command, fixtureFetcher()).convert(input);
+    await expect(formaAdapter(command, fixtureFetcher(), bytes.byteLength - 1).convert(input))
+      .rejects.toMatchObject({ status: 413, code: 'artifact-limit' });
   });
   it('rejects cross-project immutable revisions before any network access', async () => {
     const fetcher: typeof fetch = async () => { throw new Error('Network must not run'); };
@@ -54,17 +71,7 @@ describe('native Autodesk import boundaries', () => {
   });
   it.skipIf(!existsSync(command))('converts signed GLB blobs through Rust into selectable IFCX geometry and georeference', async () => {
     const requests: { url: URL; headers: Headers }[] = [];
-    const fetcher: typeof fetch = async (raw, init) => {
-      const url = new URL(String(raw)); const headers = new Headers(init?.headers); requests.push({ url, headers });
-      if (url.hostname === 'fixture.s3.eu-west-1.amazonaws.com') return new Response(new Uint8Array(triangle()));
-      if (url.pathname.includes('/sites/')) return Response.json({ id: 'site', projectId: 'project', coordinateSystem: { srid: 32632, refPoint: [500000, 6000000] } });
-      if (url.pathname.includes('/blobs/')) return new Response(null, { status: 302, headers: { Location: 'https://fixture.s3.eu-west-1.amazonaws.com/blob?signature=private' } });
-      const urn = decodeURIComponent(url.pathname.split('/').at(-1)!);
-      return Response.json({ element: { [urn]: urn === root ? { urn, children: [
-        { key: 'first', urn: child }, { key: 'second', urn: child, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1] },
-      ] } : { urn, properties: { name: 'Repeated floor', category: 'building' },
-        representations: { volumeMesh: { type: 'linked', blobId: 'blob', selection: { type: 'equals', value: 'part' } } } } }, elements: {} });
-    };
+    const fetcher = fixtureFetcher(requests);
     const artifact = await formaAdapter(command, fetcher).convert(input);
     const model = await parseIfcx(new Uint8Array(artifact.bytes).buffer);
     expect(model.meshes).toHaveLength(2);

@@ -130,6 +130,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `validate` - structural validation checks
 - `check` - run a `.rules.json` information-validation rule set (same engine as the viewer)
 - `stats` - auto-calculated model KPIs and health check
+- `lca` - life cycle assessment (GWP, UBP, primary energy) against bundled KBOB 2009/1:2022 v9.0 (`--json`, `--csv`, `--mass-range`, `--out`)
 - `clash` - geometric clash detection, `--matrix`, `--bcf` output
 - `bcf` - create and inspect BCF collaboration files
 - `create` - create IFC elements from scratch (walls, slabs, stairs, 29 types)

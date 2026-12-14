@@ -299,6 +299,33 @@ ifc-lite stats model.ifc --json
 
 ---
 
+### `lca` - Life Cycle Assessment
+
+Calculate per-material and model-wide embodied impacts (GWP, UBP 2021, and primary energy) against the bundled KBOB 2009/1:2022 v9.0 edition (`@ifc-lite/lca`). Physical elements (`IfcElement`, excluding `IfcFeatureElement` and `IfcVirtualElement`) are split into material shares via `extractMaterialVolumes` and `sharesFromVolumes`, matched lexically with `matchMaterials`, and summed with `calculate`.
+
+Any share that cannot be quantified, matched, or unit-converted is omitted from the totals rather than counted as zero, and all uncalculated shares are listed by reason (`unresolved`, `incomplete`, `no-quantity`, `unassigned`, `unknown-code`, `unit-mismatch`, `mass-range`, `invalid-quantity`, `overflow`) so partial totals are clearly marked.
+
+```bash
+ifc-lite lca model.ifc
+ifc-lite lca model.ifc --json
+ifc-lite lca model.ifc --csv --out lca.csv
+ifc-lite lca model.ifc --format csv --separator ';'
+ifc-lite lca model.ifc --mass-range mean --json
+```
+
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--json` | Output full LCA report as JSON (`--format json`) |
+| `--csv` | Output RFC-4180 CSV breakdown, total, and uncalculated rows (`--format csv`) |
+| `--format <mode>` | Output format: `table` (default), `json`, or `csv` |
+| `--mass-range <mode>` | Density choice (`min`, `mean`, `max`) for KBOB entries published with a density range |
+| `--separator <char>` | CSV delimiter (default `,`; supports `\t` for TSV) |
+| `--out <file>` | Write output to a file instead of stdout |
+
+---
+
 ### `query` — Query Entities
 
 Filter entities by type, properties, or spatial structure. Optionally include properties, quantities, materials, classifications, attributes, relationships, type properties, and documents.
@@ -1973,6 +2000,7 @@ Add this to your project's `CLAUDE.md` to help Claude Code use ifc-lite:
 Use `ifc-lite` CLI for BIM/IFC file operations:
 - `ifc-lite info <file>` - model summary
 - `ifc-lite stats <file>` - model KPIs and health check
+- `ifc-lite lca <file> --json` - life cycle assessment (KBOB 2009/1:2022 v9.0)
 - `ifc-lite query <file> --type <T> --json` - query entities
 - `ifc-lite query <file> --type <T> --all --json` - full entity data
 - `ifc-lite props <file> --id <N>` - single entity details
@@ -2043,6 +2071,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `validate` | Structural validation checks |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
+| `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB 2009/1:2022 v9.0 |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |

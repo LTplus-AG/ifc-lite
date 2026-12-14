@@ -68,6 +68,8 @@ export function buildHelp(version: string): string {
     validate  <file.ifc>                          Structural validation checks
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
+    lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB 2009/1:2022 v9.0
+              [--mass-range min|mean|max] [--separator CHAR] [--out F]  Per-material breakdown, totals, and uncalculated shares by reason
     mutate    <file.ifc> --id N --set P=V --out F  Modify properties/attributes and save
     generate-spaces <file.ifc> --out F           Derive IfcSpace from walls (slab/roof-aware height)
     derive-structural <file.ifc> --out F         Derive a linked structural analysis model from beams, columns, slabs, walls
@@ -177,6 +179,9 @@ export function buildHelp(version: string): string {
     ifc-lite diff model-v1.ifc model-v2.ifc --key-from Pset_Asset.AssetId --lineage-out lineage.json
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
+    ifc-lite lca model.ifc
+    ifc-lite lca model.ifc --json
+    ifc-lite lca model.ifc --csv --out lca.csv
     ifc-lite bsdd class IfcWall
     ifc-lite bsdd search "concrete wall"
     ifc-lite bsdd psets IfcWall

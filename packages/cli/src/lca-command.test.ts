@@ -1,0 +1,468 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * End-to-end CLI tests for `ifc-lite lca <file>` (#13585).
+ *
+ * Runs the CLI entrypoint directly through `tsx` (mirroring
+ * `structural-command.test.ts` and `out-flag-main.test.ts`) with no static
+ * imports of new modules so the CI revert oracle cleanly observes failure when
+ * the production change is reverted.
+ */
+
+import { describe, it, expect, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const entry = fileURLToPath(new URL('./index.ts', import.meta.url));
+const preload = createRequire(import.meta.url).resolve('tsx');
+const SAMPLE_ARCH = fileURLToPath(new URL('../../../apps/viewer/public/samples/building-architecture.ifc', import.meta.url));
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeTempDir(prefix = 'ifc-lite-lca-test-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function runCli(args: string[], cwd?: string) {
+  const workDir = cwd ?? makeTempDir();
+  const config = join(workDir, 'tsconfig.test-run.json');
+  writeFileSync(
+    config,
+    JSON.stringify({ compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022', paths: {} } }),
+  );
+  return spawnSync(process.execPath, ['--import', preload, entry, ...args], {
+    cwd: workDir,
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, TSX_TSCONFIG_PATH: config },
+  });
+}
+
+function buildIfc(dataLines: string[], units = '#3,#4'): string {
+  return [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+    "FILE_NAME('lca.ifc','2026-12-14T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,#2);",
+    `#2=IFCUNITASSIGNMENT((${units}));`,
+    '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+    ...dataLines,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+}
+
+function parseCsvLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      cells.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current);
+  return cells;
+}
+
+describe('ifc-lite lca command (#13585)', () => {
+  it('computes per-material and total KBOB impacts for single-material and layered elements', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'layered.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        // Wall #10: 3 m3 multi-layer wall (2 m3 Hochbaubeton 01.002 + 1 m3 Backstein 02.001)
+        "#10=IFCWALL('0Wall00000000000000001',$,'LayeredWall',$,$,$,$,$,$);",
+        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#12=IFCMATERIAL('Backstein',$,$);",
+        "#13=IFCMATERIALLAYER(#11,0.2,$,'Core',$,$,$);",
+        "#14=IFCMATERIALLAYER(#12,0.1,$,'Finish',$,$,$);",
+        "#15=IFCMATERIALLAYERSET((#13,#14),'WallLayers',$);",
+        '#16=IFCMATERIALLAYERSETUSAGE(#15,.AXIS2.,.POSITIVE.,0.,$);',
+        "#17=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#16);",
+        "#20=IFCQUANTITYVOLUME('NetVolume',$,$,3.,$);",
+        "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
+        "#22=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#21);",
+      ]),
+    );
+
+    const res = runCli(['lca', modelPath, '--json'], dir);
+    expect(res.status, res.stderr).toBe(0);
+    const report = JSON.parse(res.stdout);
+
+    expect(report.dataset.source).toBe('kbob');
+    expect(report.dataset.version).toBe('2009-1-2022-v9.0');
+    expect(report.dataset.attribution).toContain('KBOB');
+    expect(report.summary).toEqual({
+      physicalElements: 1,
+      totalShares: 2,
+      calculatedShares: 2,
+      uncalculatedShares: 0,
+      partial: false,
+    });
+    expect(report.uncalculatedByReason).toEqual([]);
+
+    // 01.002: 2 m3 * 2300 kg/m3 = 4600 kg -> GWP 4600 * 0.101 = 464.6, UBP 4600 * 153 = 703800, PE 4600 * 0.19 = 874
+    // 02.001: 1 m3 * 900 kg/m3  = 900 kg  -> GWP 900 * 0.266  = 239.4, UBP 900 * 371  = 333900, PE 900 * 0.867 = 780.3
+    const concrete = report.materials.find((m: { code: string }) => m.code === '01.002');
+    const brick = report.materials.find((m: { code: string }) => m.code === '02.001');
+    expect(concrete).toBeDefined();
+    expect(brick).toBeDefined();
+    expect(concrete.kbobName).toBe('Hochbaubeton (ohne Bewehrung)');
+    expect(concrete.matchScore).toBeGreaterThan(0.5);
+    expect(concrete.quantity).toEqual({ value: 4600, unit: 'kg' });
+    expect(concrete.impacts.gwp.total).toBeCloseTo(464.6, 6);
+    expect(concrete.impacts.gwp.production).toBeCloseTo(408.02, 6);
+    expect(concrete.impacts.gwp.disposal).toBeCloseTo(57.96, 6);
+    expect(concrete.impacts.ubp21.total).toBeCloseTo(703800, 6);
+    expect(concrete.impacts.pe.total).toBeCloseTo(874, 6);
+
+    expect(brick.quantity).toEqual({ value: 900, unit: 'kg' });
+    expect(brick.impacts.gwp.total).toBeCloseTo(239.4, 6);
+    expect(brick.impacts.ubp21.total).toBeCloseTo(333900, 6);
+    expect(brick.impacts.pe.total).toBeCloseTo(780.3, 6);
+
+    expect(report.totals.gwp.total).toBeCloseTo(704.0, 6);
+    expect(report.totals.ubp21.total).toBeCloseTo(1037700, 6);
+    expect(report.totals.pe.total).toBeCloseTo(1654.3, 6);
+
+    // Zero measured volume is a calculated 0, distinct from an uncalculated null quantity
+    const zeroPath = join(dir, 'zero-volume.ifc');
+    writeFileSync(
+      zeroPath,
+      buildIfc([
+        "#10=IFCWALL('0Wall00000000000000001',$,'ZeroWall',$,$,$,$,$,$);",
+        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#12=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#11);",
+        "#20=IFCQUANTITYVOLUME('NetVolume',$,$,0.,$);",
+        "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
+        "#22=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#21);",
+      ]),
+    );
+    const zeroRes = runCli(['lca', zeroPath, '--json'], dir);
+    expect(zeroRes.status, zeroRes.stderr).toBe(0);
+    const zeroReport = JSON.parse(zeroRes.stdout);
+    expect(zeroReport.summary).toEqual({
+      physicalElements: 1,
+      totalShares: 1,
+      calculatedShares: 1,
+      uncalculatedShares: 0,
+      partial: false,
+    });
+    expect(zeroReport.materials[0].quantity).toEqual({ value: 0, unit: 'kg' });
+    expect(zeroReport.materials[0].impacts.gwp.total).toBe(0);
+  }, 60_000);
+
+  it('excludes non-physical entities (openings, spaces, virtual elements, storeys, types)', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'physical-filter.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        "#10=IFCWALL('0Wall00000000000000001',$,'PhysicalWall',$,$,$,$,$,$);",
+        "#11=IFCOPENINGELEMENT('0Open00000000000000001',$,'Opening',$,$,$,$,$,$);",
+        "#12=IFCSPACE('0Space0000000000000001',$,'Room',$,$,$,$,$,$,$,$);",
+        "#13=IFCVIRTUALELEMENT('0Virt00000000000000001',$,'Boundary',$,$,$,$,$);",
+        "#14=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);",
+        "#15=IFCWALLTYPE('0WallType0000000000001',$,'WallType',$,$,$,$,$,$,.STANDARD.);",
+        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#21=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10,#11,#12,#13,#14),#20);",
+        "#30=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+        "#31=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#30));",
+        "#32=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10,#11,#12,#13),#31);",
+      ]),
+    );
+
+    const res = runCli(['lca', modelPath, '--json'], dir);
+    expect(res.status, res.stderr).toBe(0);
+    const report = JSON.parse(res.stdout);
+    expect(report.summary.physicalElements).toBe(1);
+    expect(report.summary.totalShares).toBe(1);
+    expect(report.materials).toHaveLength(1);
+    expect(report.materials[0].elementIds).toEqual([10]);
+  }, 60_000);
+
+  it('converts non-SI project volume units to m3 before calculating KBOB impacts', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'imperial.ifc');
+    const cubicFootUnits = [
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#4=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);",
+      '#5=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+      '#6=IFCMEASUREWITHUNIT(IFCVOLUMEMEASURE(0.028316846592),#5);',
+      "#7=IFCCONVERSIONBASEDUNIT(#4,.VOLUMEUNIT.,'cubic foot',#6);",
+    ];
+    writeFileSync(
+      modelPath,
+      [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+        "FILE_NAME('imperial.ifc','2026-12-14T00:00:00',(''),(''),'','','');",
+        "FILE_SCHEMA(('IFC4'));",
+        'ENDSEC;',
+        'DATA;',
+        "#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,#2);",
+        '#2=IFCUNITASSIGNMENT((#3,#7));',
+        ...cubicFootUnits,
+        "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
+        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#12=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#11);",
+        "#20=IFCQUANTITYVOLUME('NetVolume',$,$,100.,$);",
+        "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
+        "#22=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#21);",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+        '',
+      ].join('\n'),
+    );
+
+    const res = runCli(['lca', modelPath, '--json'], dir);
+    expect(res.status, res.stderr).toBe(0);
+    const report = JSON.parse(res.stdout);
+    const expectedKg = 100 * 0.028316846592 * 2300;
+    expect(report.materials[0].quantity.value).toBeCloseTo(expectedKg, 4);
+    expect(report.totals.gwp.total).toBeCloseTo(expectedKg * 0.101, 4);
+  }, 60_000);
+
+  it('lists uncalculated shares by reason and resolves mass-range with --mass-range', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'gaps.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        // #10: calculated concrete wall (1 m3 -> 2300 kg)
+        "#10=IFCWALL('0Wall00000000000000001',$,'ConcreteWall',$,$,$,$,$,$);",
+        // #11: matched concrete wall with no volume -> no-quantity
+        "#11=IFCWALL('0Wall00000000000000002',$,'NoVolConcreteWall',$,$,$,$,$,$);",
+        // #12: unmatchable material with volume -> unassigned
+        "#12=IFCWALL('0Wall00000000000000003',$,'UnknownMatWall',$,$,$,$,$,$);",
+        // #13: no material at all with volume -> unassigned
+        "#13=IFCWALL('0Wall00000000000000004',$,'BareWall',$,$,$,$,$,$);",
+        // #14: Steinwolle (10.008, density range 32..160 kg/m3) with 1 m3 -> mass-range unless --mass-range given
+        "#14=IFCWALL('0Wall00000000000000005',$,'WoolWall',$,$,$,$,$,$);",
+
+        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#21=IFCMATERIAL('XyzUnobtainium9999',$,$);",
+        "#22=IFCMATERIAL('Steinwolle',$,$);",
+        "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10,#11),#20);",
+        "#31=IFCRELASSOCIATESMATERIAL('0RelMat000000000000002',$,$,$,(#12),#21);",
+        "#32=IFCRELASSOCIATESMATERIAL('0RelMat000000000000003',$,$,$,(#14),#22);",
+
+        "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+        "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
+        "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10,#12,#13,#14),#41);",
+      ]),
+    );
+
+    const baseline = runCli(['lca', modelPath, '--json'], dir);
+    expect(baseline.status, baseline.stderr).toBe(0);
+    const report = JSON.parse(baseline.stdout);
+
+    expect(report.summary).toEqual({
+      physicalElements: 5,
+      totalShares: 5,
+      calculatedShares: 1,
+      uncalculatedShares: 4,
+      partial: true,
+    });
+    expect(report.uncalculatedByReason).toEqual([
+      { reason: 'unassigned', label: 'No KBOB match', count: 2 },
+      { reason: 'mass-range', label: 'KBOB gives a density range', count: 1 },
+      { reason: 'no-quantity', label: 'No volume', count: 1 },
+    ]);
+
+    const wool = report.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle');
+    expect(wool.code).toBe('10.008');
+    expect(wool.quantity).toBeNull();
+    expect(wool.impacts).toBeNull();
+    expect(wool.issues).toEqual([{ reason: 'mass-range', label: 'KBOB gives a density range', count: 1 }]);
+
+    const bare = report.materials.find((m: { materialName: string | null }) => m.materialName === null);
+    expect(bare.impacts).toBeNull();
+    expect(bare.issues).toEqual([{ reason: 'unassigned', label: 'No KBOB match', count: 1 }]);
+
+    // Default text output renders dataset, table, totals, partial note, and gap reasons
+    const text = runCli(['lca', modelPath], dir);
+    expect(text.status, text.stderr).toBe(0);
+    expect(text.stdout).toContain('KBOB 2009-1-2022-v9.0');
+    expect(text.stdout).toContain('Totals:');
+    expect(text.stdout).toContain('kg CO2-eq');
+    expect(text.stdout).toContain('kWh oil-eq');
+    expect(text.stdout).toContain('totals are partial');
+    expect(text.stdout).toContain('Uncalculated shares by reason:');
+    expect(text.stdout).toContain('KBOB gives a density range (mass-range): 1');
+
+    // Re-running with --mass-range mean calculates Steinwolle at (32+160)/2 = 96 kg/m3
+    const withMean = runCli(['lca', modelPath, '--mass-range', 'mean', '--json'], dir);
+    expect(withMean.status, withMean.stderr).toBe(0);
+    const meanReport = JSON.parse(withMean.stdout);
+    expect(meanReport.summary).toEqual({
+      physicalElements: 5,
+      totalShares: 5,
+      calculatedShares: 2,
+      uncalculatedShares: 3,
+      partial: true,
+    });
+    expect(meanReport.uncalculatedByReason.some((g: { reason: string }) => g.reason === 'mass-range')).toBe(false);
+    const woolMean = meanReport.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle');
+    expect(woolMean.quantity).toEqual({ value: 96, unit: 'kg' });
+    expect(woolMean.impacts.gwp.total).toBeCloseTo(96 * 0.816, 6);
+    expect(meanReport.totals.gwp.total).toBeCloseTo(2300 * 0.101 + 96 * 0.816, 6);
+  }, 60_000);
+
+  it('supports CSV output (--csv / --format csv), custom separator, formula guard, and --out', () => {
+    const dir = makeTempDir();
+    const modelPath = join(dir, 'csv-test.ifc');
+    writeFileSync(
+      modelPath,
+      buildIfc([
+        "#10=IFCWALL('0Wall00000000000000001',$,'WallA',$,$,$,$,$,$);",
+        "#11=IFCWALL('0Wall00000000000000002',$,'WallB',$,$,$,$,$,$);",
+        "#12=IFCWALL('0Wall00000000000000003',$,'WallC',$,$,$,$,$,$);",
+        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#21=IFCMATERIAL('=SUM(A1:A2)',$,$);",
+        "#22=IFCMATERIAL('Special, \"Mat\";1',$,$);",
+        "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
+        "#31=IFCRELASSOCIATESMATERIAL('0RelMat000000000000002',$,$,$,(#11),#21);",
+        "#32=IFCRELASSOCIATESMATERIAL('0RelMat000000000000003',$,$,$,(#12),#22);",
+        "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
+        "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
+        "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10,#11,#12),#41);",
+      ]),
+    );
+
+    const viaCsvFlag = runCli(['lca', modelPath, '--csv'], dir);
+    const viaFormatCsv = runCli(['lca', modelPath, '--format', 'CSV'], dir);
+    expect(viaCsvFlag.status, viaCsvFlag.stderr).toBe(0);
+    expect(viaFormatCsv.status, viaFormatCsv.stderr).toBe(0);
+    expect(viaCsvFlag.stdout).toBe(viaFormatCsv.stdout);
+
+    const lines = viaCsvFlag.stdout.trimEnd().split('\n');
+    expect(lines[0]).toBe('RowType,Material,Code,KBOBName,Elements,Quantity,Unit,GWP_kgCO2eq,UBP,PE_kWhOilEq,UncalculatedShares,UncalculatedReasons');
+    // 1 header + 3 materials + 1 total + 1 uncalculated reason row
+    expect(lines).toHaveLength(6);
+    const parsedRows = lines.slice(1).map((csvLine) => parseCsvLine(csvLine, ','));
+    const formulaRow = parsedRows.find((cols) => cols[1] === "'=SUM(A1:A2)");
+    expect(formulaRow?.[0]).toBe('material');
+    expect(formulaRow?.[10]).toBe('1');
+    expect(formulaRow?.[11]).toBe('unassigned:1');
+    const quotedRow = parsedRows.find((cols) => cols[1] === 'Special, "Mat";1');
+    expect(quotedRow?.[0]).toBe('material');
+    expect(quotedRow?.[11]).toBe('unassigned:1');
+    const totalRow = parsedRows.find((cols) => cols[0] === 'total');
+    expect(totalRow?.[1]).toBe('Total');
+    expect(totalRow?.[4]).toBe('3');
+    expect(totalRow?.[10]).toBe('2');
+    expect(totalRow?.[11]).toBe('partial');
+    const uncalcRow = parsedRows.find((cols) => cols[0] === 'uncalculated');
+    expect(uncalcRow?.slice(0, 3)).toEqual(['uncalculated', 'No KBOB match', 'unassigned']);
+    expect(uncalcRow?.[10]).toBe('2');
+
+    // Custom semicolon separator and --out file write
+    const outCsv = join(dir, 'out.csv');
+    const written = runCli(['lca', modelPath, '--format', 'csv', '--separator', ';', '--out', outCsv], dir);
+    expect(written.status, written.stderr).toBe(0);
+    expect(written.stdout).toBe('');
+    const diskLines = readFileSync(outCsv, 'utf8').trimEnd().split('\n');
+    expect(diskLines).toHaveLength(lines.length);
+    expect(parseCsvLine(diskLines[0], ';')).toEqual(parseCsvLine(lines[0], ','));
+    expect(diskLines.slice(1).map((diskLine) => parseCsvLine(diskLine, ';'))).toEqual(parsedRows);
+
+    // Refuses overwriting the input IFC file
+    const before = readFileSync(modelPath, 'utf8');
+    const clobber = runCli(['lca', modelPath, '--csv', '--out', modelPath], dir);
+    expect(clobber.status).toBe(1);
+    expect(clobber.stderr).toContain('input model');
+    expect(readFileSync(modelPath, 'utf8')).toEqual(before);
+  }, 60_000);
+
+  it('handles --help, empty models, invalid flags, and the committed sample model cleanly', () => {
+    const help = runCli(['lca', '--help']);
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('ifc-lite lca');
+    expect(help.stdout).toContain('--mass-range');
+    expect(help.stdout).toContain('--csv');
+
+    const dir = makeTempDir();
+    const emptyPath = join(dir, 'empty.ifc');
+    writeFileSync(emptyPath, buildIfc([]));
+    const emptyJson = runCli(['lca', emptyPath, '--json'], dir);
+    expect(emptyJson.status, emptyJson.stderr).toBe(0);
+    const emptyParsed = JSON.parse(emptyJson.stdout);
+    expect(emptyParsed.summary).toEqual({
+      physicalElements: 0,
+      totalShares: 0,
+      calculatedShares: 0,
+      uncalculatedShares: 0,
+      partial: false,
+    });
+
+    const emptyText = runCli(['lca', emptyPath], dir);
+    expect(emptyText.status, emptyText.stderr).toBe(0);
+    expect(emptyText.stdout).toContain('No physical elements found to assess.');
+
+    // Usage / flag validation errors keep stdout clean and exit 1
+    for (const badArgs of [
+      ['lca'],
+      ['lca', join(dir, 'missing.ifc'), '--json'],
+      ['lca', emptyPath, '--json', '--csv'],
+      ['lca', emptyPath, '--format', 'yaml'],
+      ['lca', emptyPath, '--mass-range', 'median'],
+      ['lca', emptyPath, '--csv', '--separator', 'ab'],
+      ['lca', emptyPath, '--unknown-flag'],
+    ]) {
+      const bad = runCli(badArgs, dir);
+      expect(bad.status, `expected exit 1 for ${badArgs.join(' ')}`).toBe(1);
+      expect(bad.stdout).toBe('');
+      expect(bad.stderr).toContain('Error');
+    }
+
+    // Committed sample IFC model runs cleanly with pure JSON on stdout
+    const sample = runCli(['lca', SAMPLE_ARCH, '--json'], dir);
+    expect(sample.status, sample.stderr).toBe(0);
+    const sampleReport = JSON.parse(sample.stdout);
+    expect(sampleReport.dataset.version).toBe('2009-1-2022-v9.0');
+    expect(sampleReport.summary.physicalElements).toBeGreaterThan(0);
+    expect(sampleReport.summary.totalShares).toBeGreaterThan(0);
+  }, 90_000);
+});

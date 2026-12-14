@@ -13,6 +13,7 @@ import { useViewerStore } from '@/store';
 import {
   discardGpuParametricBlobs, enqueueGpuParametricBlobs, getGpuParametricCpuReplacedEntityIds, getGpuParametricFailedEntityIds,
   getGpuParametricEntityIds, gpuParametricGeneration, hasPendingGpuParametricBlobs,
+  replayRetainedGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { subscribeGpuParametricDrain, type GpuParametricDrainParams } from './useGpuParametricDrain.js';
@@ -53,7 +54,7 @@ function triangle(expressId: number): MeshData {
   };
 }
 
-async function testDrain(t: TestContext) {
+async function testDrain(t: TestContext, { cpuProducesMeshes = true } = {}) {
   const initialState = useViewerStore.getState();
   const globals = {
     navigator: { gpu: {} }, __IFC_LITE_GPU_TESSELLATION: 1,
@@ -91,7 +92,7 @@ END-ISO-10303-21;`);
     alive: true,
     remesh: async ({ targets }) => {
       cpuRequests.push([...targets]);
-      return { meshes: Array.from(targets, triangle), csgFailures: 0, ms: { prepass: 0, produce: 0 } };
+      return { meshes: cpuProducesMeshes ? Array.from(targets, triangle) : [], csgFailures: 0, ms: { prepass: 0, produce: 0 } };
     },
     styleWire: async () => ({
       styleIds: new Uint32Array(), styleColors: new Uint8Array(),
@@ -184,6 +185,37 @@ test('a device-lost flag readback routes every affected entity to CPU (#13182)',
   assert.deepEqual(cpuRequests, [[11, 12]]);
   assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
   assert.ok(destroyed.includes(inputs[0]!.vertices));
+});
+
+test('GPU recovery can restore a product when the earlier CPU attempt produced nothing (#13182)', async (t) => {
+  const { inputs, cpuRequests, scene } = await testDrain(t, { cpuProducesMeshes: false });
+  enqueue([{ id: 11, red: 0 }]);
+  await waitFor(() => inputs.length === 1);
+  inputs[0]!.flags.resolve(Uint32Array.of(1));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.deepEqual(cpuRequests, [[11]]);
+  assert.ok(getGpuParametricFailedEntityIds(MODEL)?.has(local(11)));
+
+  assert.equal(replayRetainedGpuParametricBlobs(new Set([MODEL])), 1);
+  await waitFor(() => inputs.length === 2);
+  inputs[1]!.flags.resolve(Uint32Array.of(0));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.deepEqual(scene.getGpuTessellatedBatches?.().flatMap((batch) => batch.expressIds), [local(11)]);
+  assert.equal(getGpuParametricFailedEntityIds(MODEL), undefined);
+});
+
+test('a model alignment change fences pending flag reads before GPU adoption (#13182)', async (t) => {
+  const { inputs, destroyed, scene } = await testDrain(t);
+  enqueue([{ id: 11, red: 0 }]);
+  await waitFor(() => inputs.length === 1);
+  useViewerStore.getState().updateModel(MODEL, { federationAlignmentStatus: 'none' });
+  inputs[0]!.flags.resolve(Uint32Array.of(0));
+  await waitFor(() => inputs.length === 2);
+  assert.ok(destroyed.includes(inputs[0]!.vertices));
+  assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
+  inputs[1]!.flags.resolve(Uint32Array.of(0));
+  await waitFor(() => !hasPendingGpuParametricBlobs(MODEL));
+  assert.equal(scene.getGpuTessellatedBatches?.().length, 1);
 });
 
 test('a disabled class waits for the complete model before remeshing on CPU (#13182)', async (t) => {

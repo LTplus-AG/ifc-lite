@@ -9,6 +9,7 @@ import { dispatchColorBucket, type DispatchLimits } from './gpu-parametric-dispa
 import { destroyGpuDispatchHandle, filterCpuReplacedBuckets } from './gpu-parametric-fallback.js';
 
 type GpuModule = typeof import('@ifc-lite/renderer/gpu-tessellation');
+type Tessellator = InstanceType<GpuModule['GpuTessellator']>;
 type Bucket = ReturnType<GpuModule['decodeGpuParametricBlob']>[number];
 type Batch = ReturnType<GpuModule['createGpuTessellatedBatchedMesh']>;
 
@@ -74,11 +75,31 @@ interface AdoptionOptions {
   readonly adopt: (batch: Batch) => void;
 }
 
+async function compactRejectedBatches(pending: readonly PendingBatch[], tessellator: Tessellator, rejected: Set<number>): Promise<void> {
+  // A copy failure can reject an entity with pieces in another batch. Iterate until
+  // every surviving index buffer reflects the complete set of failed products.
+  for (;;) {
+    const mixed = pending.filter(({ result }) => result?.spans.some((span) => rejected.has(span.entityId)));
+    if (mixed.length === 0) return;
+    await Promise.all(mixed.map(async (entry) => {
+      const previous = entry.result!;
+      try {
+        entry.result = await tessellator.retainSpans(previous, rejected);
+      } catch (error) {
+        console.warn('[useGpuParametricDrain] GPU index compaction failed:', error);
+        for (const span of previous.spans) rejected.add(span.entityId);
+        entry.result = null;
+      }
+      if (!entry.result && previous !== entry.handle.result) previous.indexBuffer.destroy();
+    }));
+  }
+}
+
 /** Resolve every solid in the blob before adopting any part of a product. */
 export async function adoptGpuParametricBatches(
   buckets: readonly Bucket[],
   mod: GpuModule,
-  tessellator: InstanceType<GpuModule['GpuTessellator']>,
+  tessellator: Tessellator,
   limits: DispatchLimits,
   rejected: Set<number>,
   options: AdoptionOptions,
@@ -95,14 +116,8 @@ export async function adoptGpuParametricBatches(
     await Promise.all(pending.map((entry) => collectRejected(entry, rejected)));
     if (!options.isCurrent()) return;
 
-    const mixed = rejected.size > 0
-      ? pending.filter(({ result }) => result?.spans.some((span) => rejected.has(span.entityId))) : [];
-    if (mixed.length > 0) {
-      // Settle all copies before releasing buffers, even when a sibling copy fails.
-      const copies = await Promise.allSettled(mixed.map(async (entry) => {
-        entry.result = await tessellator.retainSpans(entry.handle.result, rejected);
-      }));
-      for (const copy of copies) if (copy.status === 'rejected') throw copy.reason;
+    if (rejected.size > 0) {
+      await compactRejectedBatches(pending, tessellator, rejected);
       if (!options.isCurrent()) return;
     }
 

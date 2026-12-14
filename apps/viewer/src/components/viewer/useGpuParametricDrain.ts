@@ -19,7 +19,6 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { getGpuTessellationClasses } from '@/utils/gpuTessellationConfig';
 import {
   getGpuParametricCpuReplacedEntityIds,
-  getGpuParametricFailedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
   gpuParametricReplayEpoch,
@@ -39,6 +38,7 @@ import {
   dropPendingGpuParametricTerminal,
   filterCpuReplacedBuckets,
   findUndecodedIfgpEntityIds,
+  pendingGpuParametricCpuIds,
   triggerCpuFallbackRemesh,
 } from './gpu-parametric-fallback.js';
 import { captureCameraFit, unionBounds, userMovedCamera, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
@@ -187,28 +187,32 @@ export function subscribeGpuParametricDrain(
             && activeRenderer.getGPUDevice() === device;
           const currentMapping = () => mappedValue(latest.current.modelIdToIndex) === modelIndex
             && mappedValue(latest.current.modelIdToOffset) === idOffset;
-          const isCurrent = () => currentModel() && ownsDrain() && currentDevice() && currentMapping();
           const adoptedIds: number[] = [];
           const rejected = new Set<number>();
           const models = useViewerStore.getState().models;
+          const model = models.get(item.modelId);
+          const currentAlignment = () => {
+            const live = useViewerStore.getState().models.get(item.modelId);
+            return live?.federationAlignmentStatus === model?.federationAlignmentStatus && live?.alignmentReference === model?.alignmentReference;
+          };
+          const isCurrent = () => currentModel() && ownsDrain() && currentDevice() && currentMapping() && currentAlignment();
           const cpuReplaced = getGpuParametricCpuReplacedEntityIds(item.modelId);
-          const failed = getGpuParametricFailedEntityIds(item.modelId);
+          const cpuPending = pendingGpuParametricCpuIds(item.modelId);
+          const cpuOwned = cpuPending?.size ? new Set([...(cpuReplaced ?? []), ...cpuPending]) : cpuReplaced;
           const localByGlobal = new Map<number, number>();
           for (const localId of extractIfgpLocalEntityIds(item.bytes)) {
             const id = toGlobalIdFromModels(models, item.modelId, localId);
-            if (cpuReplaced?.has(id)) continue;
+            if (cpuOwned?.has(id)) continue;
             localByGlobal.set(id, localId);
-            // An in-flight remesh can finish during recovery. Keep its entities on CPU.
-            if (failed?.has(id)) rejected.add(id);
           }
-          const alignment = models.get(item.modelId)?.federationAlignmentStatus;
+          const alignment = model?.federationAlignmentStatus;
           try {
             if (alignment === 'same-crs' || alignment === 'reprojected') {
               for (const id of localByGlobal.keys()) rejected.add(id);
             } else {
               const rawBuckets = mod.decodeGpuParametricBlob(item.bytes, { entityIdBias: idOffset });
-              for (const id of findUndecodedIfgpEntityIds(item.bytes, item.modelId, models, rawBuckets, cpuReplaced)) rejected.add(id);
-              const buckets = filterCpuReplacedBuckets(rawBuckets, cpuReplaced);
+              for (const id of findUndecodedIfgpEntityIds(item.bytes, item.modelId, models, rawBuckets, cpuOwned)) rejected.add(id);
+              const buckets = filterCpuReplacedBuckets(rawBuckets, cpuOwned);
               addDisabledGpuEntityIds(buckets, enabledClasses, rejected);
               await adoptGpuParametricBatches(buckets, mod, tessellator, dispatchLimits, rejected, {
                 device, pipeline: activePipeline, modelIndex, isCurrent,
@@ -237,7 +241,7 @@ export function subscribeGpuParametricDrain(
             // A CPU replacement removes any previously adopted pieces of this product.
             adoptedIds.length = 0;
           } finally {
-            if (currentModel() && (!ownsDrain() || !currentDevice() || !currentMapping())) {
+            if (currentModel() && (!ownsDrain() || !currentDevice() || !currentMapping() || !currentAlignment())) {
               // Recovery replays the retained blob. An old drain cannot publish it to the replacement device.
               waiting.push(item);
               if (!disposed) wakePending = true;

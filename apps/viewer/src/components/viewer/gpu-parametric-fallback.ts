@@ -8,12 +8,15 @@
  */
 
 import type { DecodedGpuParametricBucket, GpuDispatchHandle } from '@ifc-lite/renderer/gpu-tessellation';
+import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { loadRtcFrame } from '@/lib/remesh/render-frame';
+import { modelIndices } from '@/lib/model-placement/model-indices';
 import {
   clearGpuParametricFailed,
   getGpuParametricCpuReplacedEntityIds,
+  getGpuParametricEntityIds,
   getGpuParametricFailedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
@@ -124,10 +127,37 @@ interface PendingFallbackQueue {
   running: boolean;
   /** Map of global entity ID -> optional pre-resolved local express ID. */
   targets: Map<number, number | undefined>;
+  active?: ReadonlyMap<number, number | undefined>;
 }
 
 const fallbackQueues = new Map<string, PendingFallbackQueue>();
 const MAX_STALE_RETRIES = 2;
+
+/** Only an outstanding CPU attempt claims ownership. A failed attempt may be retried on the next GPU device. */
+export function pendingGpuParametricCpuIds(modelId: string): ReadonlySet<number> | undefined {
+  const queue = fallbackQueues.get(modelId);
+  if (!queue || queue.gen !== gpuParametricGeneration() || queue.modelGen !== gpuParametricModelGeneration(modelId)) return undefined;
+  return new Set([...queue.targets.keys(), ...(queue.active?.keys() ?? [])]);
+}
+
+/** Tessellated positions are in the source frame. Rebuild that model's GPU products after alignment commits. */
+export function remeshAlignedGpuParametricModels(renderer: Renderer | null): void {
+  if (!renderer) return;
+  const scene = renderer.getScene();
+  const { models } = useViewerStore.getState();
+  const indices = modelIndices(models);
+  for (const [modelId, model] of models) {
+    if (model.federationAlignmentStatus !== 'same-crs' && model.federationAlignmentStatus !== 'reprojected') continue;
+    const ids = getGpuParametricEntityIds(modelId);
+    const modelIndex = indices.get(modelId);
+    if (!ids?.size || modelIndex === undefined || !scene.removeGpuTessellatedModel?.(modelIndex)) continue;
+    const rejected = [...ids];
+    noteGpuParametricFailed(modelId, rejected);
+    triggerCpuFallbackRemesh(modelId, rejected, gpuParametricGeneration(), gpuParametricModelGeneration(modelId));
+    noteGpuParametricDrained(modelId, [], rejected);
+    renderer.requestRender();
+  }
+}
 
 /** Lazily re-mesh GPU-rejected/failed entities on the CPU worker, serialized per model generation so overlapping blobs never strand entities (#13182). */
 export function triggerCpuFallbackRemesh(
@@ -189,6 +219,7 @@ export function triggerCpuFallbackRemesh(
         if (!isStillCurrent()) return;
         const batch = new Map(queue.targets);
         queue.targets.clear();
+        queue.active = batch;
         const replaced = getGpuParametricCpuReplacedEntityIds(modelId);
         const curState = useViewerStore.getState();
         const localIds: number[] = [];
@@ -208,10 +239,11 @@ export function triggerCpuFallbackRemesh(
             localIds.push(localId);
           }
         }
-        if (localIds.length === 0) continue;
+        if (localIds.length === 0) { queue.active = undefined; continue; }
         const { requestRemesh } = await import('@/lib/remesh/remesh-service');
         if (!isStillCurrent()) return;
         const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'gpu-fallback');
+        queue.active = undefined;
         if (!isStillCurrent()) return;
         if (outcome.status === 'applied') {
           staleRetries = 0;
@@ -237,6 +269,7 @@ export function triggerCpuFallbackRemesh(
       console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
     } finally {
       queue.running = false;
+      queue.active = undefined;
       if (fallbackQueues.get(modelId) === queue && (!isStillCurrent() || queue.targets.size === 0)) fallbackQueues.delete(modelId);
       markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
       if (isStillCurrent()) noteGpuParametricDrained(modelId);

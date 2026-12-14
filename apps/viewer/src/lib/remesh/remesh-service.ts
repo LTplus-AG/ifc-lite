@@ -345,6 +345,9 @@ async function remeshHeld(
     const framed = await toRenderFrame(result.meshes, current, store, get().georefMutations.get(modelId));
     if (!framed.ok) return refuse(modelId, 'alignment');
     if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
+    const live = get().models.get(modelId);
+    if (cause === 'gpu-fallback' && (live?.federationAlignmentStatus !== current.federationAlignmentStatus
+      || live?.alignmentReference !== current.alignmentReference)) return { status: 'stale' };
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)

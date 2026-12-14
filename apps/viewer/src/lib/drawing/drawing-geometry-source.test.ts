@@ -177,6 +177,25 @@ function watchLeases(backing: ModelGeometryBacking) {
 }
 
 describe('drawing geometry source over released geometry', () => {
+  it('cuts GPU-tessellated and CPU fallback meshes together (#13182)', async () => {
+    const w = await world();
+    try {
+      const fallback = box(1, 0, [0, 0, 0], [1, 3, 1]);
+      const deviceMesh = box(201, 1, [3, 0, 0], [4, 3, 1], '');
+      const drawing = new DrawingGeometry([fallback], deps(w, {
+        scene: null,
+        tessellated: { ids: new Set([201]), read: async function* (ids) { if (ids.has(201)) yield [deviceMesh]; } },
+      }));
+      assert.equal(drawing.isEmpty((mesh) => mesh.ifcType === 'IfcColumn', { instanced: true }), false);
+      const result = await new Drawing2DGenerator().generateFromSource(drawing.source(keepAll, { instanced: true }), CONFIGS[0][1], OPTIONS);
+      const expected = await new Drawing2DGenerator().generate([fallback, { ...deviceMesh, ifcType: 'IfcColumn' }], CONFIGS[0][1], OPTIONS);
+      assert.deepEqual(canonical(result), canonical(expected));
+      assert.deepEqual(new Set(result.cutPolygons.map((polygon) => polygon.entityId)), new Set([1, 201]));
+    } finally {
+      await w.registry.close();
+    }
+  });
+
   for (const [name, config] of CONFIGS) {
     it(`${name}: resident and released drawings both equal the independent complete-model oracle`, async () => {
       const w = await world(0); // no decoded cache: every released lease leaves no retained bytes

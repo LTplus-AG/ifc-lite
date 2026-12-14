@@ -13,6 +13,8 @@
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { remeshAlignedGpuParametricModels } from '../components/viewer/gpu-parametric-fallback.js';
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
@@ -257,6 +259,7 @@ export function useIfcFederation(
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.
     const frameCommitted = commitRealignmentFrame(state.models, anchorGeoref);
+    remeshAlignedGpuParametricModels(getGlobalRenderer());
 
     // Everything keyed on "whose geometry actually moved", not on the align
     // count — a restored anchor (#2007) and a restored-then-skipped model both

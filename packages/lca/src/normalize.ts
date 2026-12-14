@@ -333,7 +333,7 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
       all,
       /** The key when it is one word, which must head a negated compound to count there. */
       word: words.includes(' ') ? undefined : words,
-      concept: { terms, shared, words: words.split(' ') },
+      concept: { terms, shared, words: tokens(key) },
       /** What a negation of the key rules out. */
       excludes: [...terms, ...(ALSO_EXCLUDES[key] ?? []).map(tokens)].map((t) => t.join(' ')),
       family: FAMILY[key],

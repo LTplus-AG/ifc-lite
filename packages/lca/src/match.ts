@@ -164,11 +164,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // word itself still counts, as a fallback below them. With several keys,
     // the words count only as far as the candidate names the keys: `Beton
     // Stahl` and `Beton Stahl Sichtqualität` are no Hochbaubeton.
-    const directScore = coverage(direct, e.nameTokens);
     const share = synonyms.concepts.length > 1 ? keysNamed(synonyms.concepts, e.nameTokens) : 1;
+    // Guarded for ties too: the words of keys a candidate does not name rank nothing.
+    const directScore = coverage(direct, e.nameTokens) * share;
     const name = synonyms.complete
-      ? Math.max(viaSynonyms, WEIGHTS.explained * directScore * share)
-      : Math.max(directScore * share, WEIGHTS.synonym * viaSynonyms);
+      ? Math.max(viaSynonyms, WEIGHTS.explained * directScore)
+      : Math.max(directScore, WEIGHTS.synonym * viaSynonyms);
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);

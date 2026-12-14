@@ -229,6 +229,10 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung']) {
       expect(await assigned(name), name).toBeUndefined();
     }
+    // A key named only through its terms counts: no KBOB entry says `vorfabriziert` (/code-review on e0e8ee38cf).
+    expect(await assigned('_Beton_C50-60_vorfabrizierte_Elemente_wg')).toMatch(/^01\.04[12]$/);
+    // A key's own words are tokens, so a candidate can name `beton mit bewehrung` (`mit` is no token).
+    expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
     for (const name of ['Beton Stahl Sichtqualität', 'Beton Holz Platte', 'Wärmedämmung Beton Wand']) expect(await assigned(name), name).toBeUndefined();
     // Both keys named still assigns.
@@ -263,8 +267,8 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
   });
 
   it('gives a generic candidate word no credit against a specific KBOB term', () => {
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: ['rigips'] }], ['platte'])).toBe(0);
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: ['rigips'] }], ['gipskartonplatte'])).toBe(1);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['platte'])).toBe(0);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['gipskartonplatte'])).toBe(1);
   });
 });
 

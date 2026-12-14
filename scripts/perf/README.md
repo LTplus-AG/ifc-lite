@@ -1241,11 +1241,17 @@ parametric-objects PRs that touch ingest get a before and after.
   witnesses the upload pass, not its success) and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
   no `camera.fit` fails the sample after 5 s with that reason; it never takes the publish time as its mark.
   `viewer-load-probe.mjs` picks this rule when every picked file is `.ifcx`.
-- **Lanes.** Only `browser-cold` and `browser-cold-settled`. `native-cold` runs Rust `perf_probe`, which cannot load
-  IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a reopen
-  would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses other
-  lanes and non-IFCX fixtures. Fixtures: `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest)
-  and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Lanes.** Only `browser-cold` and `browser-cold-settled` are allowed. `native-cold` runs Rust `perf_probe`, which
+  cannot load IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a
+  reopen would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses
+  other lanes and non-IFCX fixtures. The committed plan runs `browser-cold` only: the viewer exposes no
+  `__ifc_lite_boot_settled__()`, so every `browser-cold-settled` sample fails at its arm. Fixtures:
+  `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest) and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Launch.** Headed Chrome on a private Xvfb with the Vulkan flags of `load-scoreboard-browser.mjs` by default.
+  With `IFC_GPU_CDP_URL` set (the PC's `ifc-gpu-check` / `ifc-benchmark-gpu` export it: WSL Chrome only gets
+  SwiftShader there), each sample attaches to that Windows Chrome in a fresh context and picks files through CDP
+  `DOM.setFileInputFiles` with `wslpath -w` paths. Chrome then runs outside Linux, so the PSS memory pass, VRAM and
+  the instruction counter are skipped and its CPU outside the job cgroup is unknown.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
@@ -1261,7 +1267,10 @@ through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit
 tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
 
 - **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
-  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
+  `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
+  with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
+  when set, and the installed Chrome on other hosts. Provenance records the launch mode, the flags and whether the
+  run was inside benchmark admission (`timedEvidence`).
 - **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
   commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
   event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
@@ -1270,8 +1279,8 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
   parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
   profile the first commit also opens the Layers panel, and later commits run with it open.
-- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
-  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
+- **Outstanding (M0.5).** A timed bench-host run with an A/A (two runs over one build), for this probe and the load
+  probe's noise floor. The launch above is what it needs; no timed number has been recorded with it yet.
 
 ## Presentation layer attribute reads (#9928)
 

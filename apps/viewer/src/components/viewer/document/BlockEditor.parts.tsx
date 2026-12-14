@@ -4,11 +4,12 @@
 
 /** Inputs the block editors share (#4940, #5142): the field class, the width picker, the clamped number. */
 import { useState } from 'react';
+import { Input } from '@/components/ui/input';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { BLOCK_SCALE_MAX, BLOCK_SCALE_MIN, type BlockWidth } from '@/lib/document/types';
 
-export const field = 'min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs';
+export const field = 'h-auto min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs shadow-none';
 
 /** Chart and image blocks share this "two-up" width picker (#4940). */
 export function WidthEditor({ width, onChange }: { width: BlockWidth | undefined; onChange: (width: BlockWidth) => void }) {
@@ -68,7 +69,7 @@ export function ClampedNumberInput({ value, min, max, placeholder, ariaLabel, al
     onCommit(clamped);
   };
   return (
-    <input
+    <Input
       type="number"
       min={min}
       max={max}

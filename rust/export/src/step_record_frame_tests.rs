@@ -74,3 +74,55 @@ fn with_args_keeps_every_other_byte() {
     let frame = record_frame(text).unwrap();
     assert_eq!(frame.with_args(text, "'b',#1"), "#5 = IFCWALL ('b',#1) /* c */ ;");
 }
+
+fn assert_linear_frame(label: &str, payload: &str) -> usize {
+    let text = format!("#1=IFCWALL({payload});");
+    let budget = text.len() * 20;
+    reset_boundary_steps();
+    let frame = record_frame(&text).unwrap_or_else(|| panic!("{label}: expected frame"));
+    let steps = boundary_steps();
+    assert_eq!(frame.args(&text), payload, "{label}");
+    assert!(steps <= budget, "{label}: expected linear steps <= {budget}, got {steps}");
+    steps
+}
+
+#[test]
+fn embedded_boundary_scan_is_linear_on_repeated_comment_semicolons() {
+    let cases = [
+        ("repeated /*;/*/", format!("'a'b{}X", "/*;/*/".repeat(2_000))),
+        (
+            "combined ;/*, /*;/*/, and #111...X",
+            format!("'a'b{}*/{}#{}X", ";/*".repeat(1_000), "/*;/*/".repeat(1_000), "1".repeat(1_000)),
+        ),
+    ];
+    for (label, payload) in cases {
+        assert_linear_frame(label, &payload);
+    }
+}
+
+// #13370 Neon r5: failed `=` and post-`=` offsets are cached apart from failed heads, keeping the scan linear.
+#[test]
+fn embedded_boundary_caches_failed_after_eq_long_type_token() {
+    const N: usize = 2_000;
+    let payload = format!("'a'b{}*/!{}X", ";#9=/*".repeat(N), "A".repeat(N));
+    assert_linear_frame("shared comment to long !AAAA... afterEq", &payload);
+}
+
+#[test]
+fn embedded_boundary_caches_failed_eq_before_spaced_token() {
+    const N: usize = 2_000;
+    let payload = format!("'a'b{}*/={}X", ";#9/*".repeat(N), " ".repeat(N));
+    assert_linear_frame("shared comment to spaced = X afterEq", &payload);
+}
+
+#[test]
+fn embedded_boundary_caches_failed_after_eq_before_spaced_non_paren() {
+    const N: usize = 2_000;
+    let payload = format!("'a'b{}*/!{}X", ";#9=/*".repeat(N), " ".repeat(N));
+    assert_linear_frame("shared comment to ! + spaces + X afterEq", &payload);
+}
+
+#[test]
+fn embedded_boundary_keeps_failed_after_eq_separate_from_failed_heads() {
+    assert_eq!(record_frame("#1=IFCWALL('a'b;#9=/*\n;/**/#10=IFCWALL(1));"), None);
+}

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Discard parsed entity name constraint in parseEntityFacet so entity facet assertions in xml-parser.test.ts fail (#13375).",
+  "key": "packages/ids/src/parser/parse-facet.ts",
+  "mutation": "tests/evidence/ids-parse-facet/drop-entity-name-constraint.oracle.patch",
+  "test": "packages/ids/src/parser/xml-parser.test.ts"
+}

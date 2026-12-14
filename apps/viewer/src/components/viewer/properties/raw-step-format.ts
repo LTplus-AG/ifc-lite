@@ -21,71 +21,24 @@
  *   (a,b,c)            → JS array, recursively
  */
 
-import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { frameArgs, stepRecordFrame } from '@ifc-lite/export';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { asSourceBytes, STEP_TRIVIA, type IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
- * `#N=TYPE(...)` record, with STEP trivia (whitespace and/or a
- * `/* ... *​/` comment, #3789) tolerated between the type name and `(` —
- * same adjacency fix as `entity-extractor.ts`'s `extractEntity`. Without it
- * a wrapped record's tokens are silently unreadable here, and the Raw STEP
- * properties panel loses its token list for exactly the entities #3789
- * describes.
- */
-const RAW_ENTITY_RE = new RegExp(`^#\\d+\\s*=\\s*[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)\\s*;?\\s*$`, 'i');
-
-/**
- * A typed-value token's leading `TYPE(` — used by {@link isInlineEditableToken}
- * to classify a token as display-only. Same trivia tolerance as
- * {@link RAW_ENTITY_RE}.
+ * A typed-value token's leading `TYPE(` - used by {@link isInlineEditableToken}
+ * to classify a token as display-only. Accepts STEP whitespace and
+ * `/* ... *​/` comments (#3789), same adjacency fix as `entity-extractor.ts`.
  */
 const TYPED_VALUE_HEAD_RE = new RegExp(`^[A-Z][A-Z0-9_]*${STEP_TRIVIA}\\(`, 'i');
-
-/**
- * Tokenize the inside of a STEP entity body (`,`-separated arguments)
- * with awareness of nested parens and quoted strings. Same semantics
- * as `splitTopLevelArgs` in `@ifc-lite/export` (kept inline here to
- * avoid leaking a private util across the package boundary).
- */
-function splitTopLevelArgs(text: string): string[] {
-  const parts: string[] = [];
-  let current = '';
-  let depth = 0;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "'") {
-      // The whole literal joins the token at once. `stepStringLiteralEnd` knows
-      // `''` and a PAGE directive's apostrophe operand (`'Para \S\' 5'`, #7589);
-      // a string that never closes takes the rest of the text.
-      const end = stepStringLiteralEnd(text, i);
-      const stop = end < 0 ? text.length : end;
-      current += text.slice(i, stop);
-      i = stop - 1;
-    } else if (ch === '(') {
-      depth++;
-      current += ch;
-    } else if (ch === ')') {
-      depth--;
-      current += ch;
-    } else if (ch === ',' && depth === 0) {
-      parts.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  if (current.trim() || parts.length > 0) parts.push(current.trim());
-  return parts;
-}
 
 /**
  * Read raw positional argument tokens directly from the STEP source
  * buffer for an entity. Returns `null` if the entity body can't be
  * parsed (mismatched parens, no source bytes, …).
  *
- * Each token is the verbatim on-disk literal — `#42` for refs,
+ * Tokens retain their on-disk literals with comments treated as whitespace — `#42` for refs,
  * `.AREA.` for enums, `'My Column'` for strings, `1.5` for numbers.
  * This is the most faithful representation for the "Raw STEP" view
  * and it side-steps the need to round-trip references through the
@@ -102,11 +55,12 @@ export function extractRawStepTokens(
   // `dataStore.source` SAB-backed for zero-copy worker sharing, and
   // Firefox/Chrome reject `TextDecoder.decode()` on SAB views).
   const text = asSourceBytes(buffer).decodeUtf8(byteOffset, byteOffset + byteLength);
-  // Match #N=TYPE( ... ) — the trailing `;` is optional in case the
-  // ref slice doesn't include it.
-  const match = text.match(RAW_ENTITY_RE);
-  if (!match) return null;
-  return splitTopLevelArgs(match[1]);
+  // Frame #N=TYPE( ... ) via the shared STEP record reader - the trailing `;`
+  // is optional in case the ref slice doesn't include it.
+  const frame = stepRecordFrame(text, { allowMissingSemicolon: true });
+  if (!frame) return null;
+  const tokens = splitStepTopLevel(frameArgs(text, frame));
+  return tokens.length === 1 && tokens[0] === '' ? [] : tokens;
 }
 
 /**

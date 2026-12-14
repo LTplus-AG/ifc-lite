@@ -31,7 +31,7 @@ import type { AppearancePreview } from './appearance-preview.js';
 import { createReferenceImageManager } from './reference-image-host.js';
 export type { ReferenceImages, ReferenceImageInput, ReferenceImageHit, ReferenceCorners } from './reference-image-types.js';
 import { CanvasCssSize, MAX_DRAWING_BUFFER_PIXEL_RATIO, measureDrawingBuffer, resizeRendererViewport } from './renderer-viewport.js';
-import { flushMeshUniforms, stageMeshUniforms } from './mesh-uniform-arena.js';
+import { flushMeshUniforms } from './mesh-uniform-arena.js';
 export type { ProjectionMode } from './camera-state.js';
 export type { InteractionMode } from './camera-controls.js';
 export { pickFitPolicy } from './camera-fit-policy.js';
@@ -158,18 +158,13 @@ import type {
     BatchedMesh,
 } from './types.js';
 import { VisualEnhancementResolver, livePostEffects } from './visual-enhancement.js';
-import { packClipBox } from './clip-box.js';
 import { resolveSectionPlaneFrames, type SectionFrameInput, type SectionPlaneFrame } from './section-plane-frames.js';
 import {
     MESH_FLAGS_BYTE_OFFSET,
     MESH_FLAG_RTE_DRAWABLE,
     MESH_UNIFORM_FLOATS,
     MESH_UNIFORM_OFFSET,
-    packRteCameraOrigin,
-    packRteFragmentSpace,
-    packSectionPlaneLanes,
 } from './mesh-rte-uniforms.js';
-import { packMeshMaterial } from './mesh-material.js';
 import type { CutPolygon2D, DrawingLine2D, LineOverlayChannel, LineOverlayOptions } from './section-2d-overlay.js';
 import type { SymbolicFillInput, SymbolicTextInput } from './symbolic-overlay-pipelines.js';
 import { RendererOverlays } from './renderer-overlays.js';
@@ -193,27 +188,33 @@ import { resolveOpaqueDrawMode } from './opaque-draw-variants.js'; import { sort
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
-import { resolveContributionThresholdPx, projectedAabbRadiusPx, type CullCameraState } from './contribution-cull.js';
-import { drawBatchIndices, partDraw, PartDraw, type LodPart } from './lod-parts.js';
-import { FullDetailBatches, fullDetailParts } from './full-detail-batches.js';
+import { resolveContributionThresholdPx, projectedAabbRadiusPx } from './contribution-cull.js';
+import { partDraw, PartDraw, type LodPart } from './lod-parts.js';
+import { FullDetailBatches } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
 import type { SkyPass } from './sky-pass.js';
 import { resolveEnvironment } from './environment.js';
 import type { ShadowPass } from './shadow-pass.js';
 import { drawSkyPass, encodeSunShadowPass, packIndividualMeshUniforms } from './renderer-environment-passes.js';
 import { drawInstancedOpaqueSubpass, drawInstancedTransparentSubpass, drawTexturedSubpass, drawTransparentIndividualMeshes } from './renderer-subpasses.js';
+import {
+    buildCullCameraState,
+    classifyFrameBatches,
+    drawPartialSubBatches,
+    encodeBatchedMeshDraw,
+    initBatchUniformTemplate,
+    resolveBatchPipeline,
+    type BatchDrawCounters,
+} from './renderer-batch-pass.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { poolCullParams } from './gpu-instance-cull.js';
 import { shadowOccluderBatches } from './shadow-occluder-batches.js';
-import { batchForWholeDraw, pushSplit } from './residency.js';
-import { BatchVisibilityCache, batchEntities, canFilterOnGpu } from './batch-visibility.js';
+import { BatchVisibilityCache } from './batch-visibility.js';
 import { FrameEntityVisibility, MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import { captureRendererScreenshot } from './renderer-screenshot.js';
 import { traceRendererColorFrameEncoder, beginRendererColorFrameCapture, cancelRendererColorFrame, discardRendererColorFrameReadback, encodeRendererColorFrameCapture, requestRendererColorFrame, retryRendererColorFrame, settleRendererColorFrameCapture, type RendererColorFrame, type RendererColorFrameCapture } from './renderer-color-readback.js';
-import { shouldRouteMeshTransparent, shouldRouteBatchTransparent, DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
-import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from './entity-color-table.js';
+import { shouldRouteMeshTransparent, DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.js';
-import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
@@ -2119,50 +2120,11 @@ export class Renderer {
                 // No LOD1 under sun shadows: the map holds full detail, and a simplified receiver sits off
                 // that surface, so it self-shadows into ragged acne that flips as parts cross the LOD radius.
                 const lodScreenPx = !shadowsThisFrame && options.lod && options.lod.screenPx > 0 ? options.lod.screenPx : 0;
-                const lodBatches = new Set<number>();
-                let cullCam: CullCameraState | null = null;
-                if (contribThresholdPx > 0 || lodScreenPx > 0) {
-                    const eye = this.camera.getPosition();
-                    const tgt = this.camera.getTarget();
-                    const dx = tgt.x - eye.x, dy = tgt.y - eye.y, dz = tgt.z - eye.z;
-                    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    cullCam = {
-                        eye,
-                        // Degenerate (eye == target) stays zero-length — the
-                        // projection helper fails open (never culls) on it.
-                        viewDir: len > 0 ? { x: dx / len, y: dy / len, z: dz / len } : { x: 0, y: 0, z: 0 },
-                        mode: this.camera.getProjectionMode(),
-                        fovYRadians: this.camera.getFOV(),
-                        orthoHalfHeight: this.camera.getOrthoSize(),
-                        viewportHeightPx: this.canvas.height / this.pixelRatio, // CSS px, like the thresholds
-                    };
-                }
+                const cullCam = (contribThresholdPx > 0 || lodScreenPx > 0)
+                    ? buildCullCameraState(this.camera, this.canvas.height, this.pixelRatio)
+                    : null;
 
-                // Separate batches into opaque and transparent, filtering by visibility.
-                // A partly hidden batch is drawn whole and the GPU discards its hidden
-                // entities (#10264 S2): `filtered` maps each such draw to its visible
-                // part, which decides its fade, ghosting and routing.
-                const opaqueBatches: typeof allBatchedMeshes = [];
-                const transparentBatches: typeof allBatchedMeshes = [];
-                const filtered = new Map<BatchedMesh, AlphaBatchLike>();
-                const drawnPart = (batch: BatchedMesh): AlphaBatchLike => filtered.get(batch) ?? batch;
-
-                // Sub-batches only for colour, never for visibility: the override-
-                // promotion split (#677) and the per-entity X-Ray alpha split (#4129),
-                // see partial-batch-requests.ts.
-                const partialRequests = new PartialBatchRequests(
-                    colorOverrides,
-                    xray,
-                    (b) => this.scene.canPartitionBatch(b), xray.fades,
-                );
-                const partiallyVisibleBatches = partialRequests.items;
-                const route = (b: BatchedMesh, part: AlphaBatchLike | null): void => {
-                    if (part) filtered.set(b, part);
-                    const drawn = part ?? b;
-                    (shouldRouteBatchTransparent(alphaForBatch(drawn, b.color[3]), batchEntities(drawn), colorOverrides, xray.fades) ? transparentBatches : opaqueBatches).push(b);
-                };
-
-                // Discard-free / no-object-id twins when nothing clips (opaque-draw-variants.ts); clipBox.enabled = packClipBox's bit below.
+                // Discard-free / no-object-id twins when nothing clips (opaque-draw-variants.ts); clipBox.enabled = packClipBox's bit inside initBatchUniformTemplate.
                 const opaqueMode = (instancedDiscards?: boolean) => resolveOpaqueDrawMode({ perspective: this.camera.getProjectionMode() !== 'orthographic',
                     clipping: sectionPlaneData?.enabled === true || options.clipBox?.enabled === true || extraClipPlanes.length > 0, edges: needsObjectIdPass, instancedDiscards });
                 const flatMode = opaqueMode();
@@ -2174,167 +2136,65 @@ export class Renderer {
                         forEachPiece: (visit) => this.scene.forEachFlatMeshData(visit), requestRender: () => this.requestRender(),
                     }, flatMode, !deferPost);
                 const fullDetail = lodScreenPx > 0 || this.drawStream.engaged ? this.fullDetail.resolve(allBatchedMeshes, this.scene.getPickGeometryRevision(), selectedExpressIds, options.hoverOutline?.id ?? null, indexedBatchesHolding(this.scene)) : undefined; frameBatchesFullDetail = fullDetail?.size ?? 0;
-                for (let batch of loopBatches) {
-                    // Frustum culling: skip batches entirely outside the camera view
-                    if (batch.bounds) {
-                        if (!isRteAabbVisible(frustum, batch.bounds, rteCullCamera)) {
-                            frameBatchesFrustumCulled++;
-                            continue; // Entire batch is off-screen
-                        }
-                        if (cullCam && !batch.lodParts) { // a batch with parts decides per part as it draws (lod-parts.ts)
-                            const px = projectedAabbRadiusPx(batch.bounds.min, batch.bounds.max, cullCam);
-                            // Contribution cull: the whole batch projects below the
-                            // pixel threshold — drawing it could change at most a
-                            // (sub-)pixel. Selected entities still highlight: the
-                            // selection pass draws per-mesh, independent of batches.
-                            if (contribThresholdPx > 0 && px < contribThresholdPx) {
-                                frameBatchesContributionCulled++;
-                                continue;
-                            }
-                            // LOD1: small-but-visible batches draw the simplified
-                            // index range over the same vertices.
-                            if (lodScreenPx > 0 && px < lodScreenPx && batch.lod1IndexBuffer && !fullDetail?.has(batch)) {
-                                lodBatches.add(batch.id);
-                            }
-                        }
-                    }
 
-                    // Skip a completely hidden batch; a partly hidden one keeps its visible part.
-                    const vis = hasVisibilityFiltering ? this._batchVisibility.classify(batch, this._visibilityVersion, options.hiddenIds, options.isolatedIds) : 'all';
-                    if (vis === 'none') continue;
-                    const part = vis === 'all' ? null : vis;
-                    const alpha = alphaForBatch(part ?? batch, batch.color[3]);
-                    const nativelyTransparent = alpha < 0.99;
-
-                    // Drawn as sub-batches: per X-Ray alpha (#4129), or promoted/remaining
-                    // for a transparent batch with mixed overrides (#677). Decided before
-                    // the residency step, since the subsets never read the parent's own
-                    // GPU buffers (#9136).
-                    const split = pushSplit(partialRequests, this.scene, batch, nativelyTransparent, part?.visibleIds ?? null);
-                    if (split !== 'whole') { if (split === 'pieces') frameBatchesNotResident++; continue; }
-                    // Never drawn with its hidden entities: without the GPU test it stays out.
-                    if (part && !canFilterOnGpu(batch, this._gpuVisibility)) { frameBatchesNotResident++; continue; }
-
-                    // Drawn from its OWN GPU buffers. An evicted batch (residency budget,
-                    // #1682 phase 3a) is skipped for a frame while its rebuild is queued;
-                    // an evicted parent past the rebuild cap draws last frame's subsets (#9227),
-                    // under this frame's visibility test when it is partly hidden.
-                    const whole = batchForWholeDraw(this.scene, batch, device, this.pipeline);
-                    if (!whole) {
-                        frameBatchesNotResident++;
-                        for (const sub of this.scene.subsetStandIns(batch)) route(sub, part);
-                        continue;
-                    }
-                    route(whole, part); // an evicted parent's rebuild when its subset was on screen (#9050)
-                }
-
-                // Retire the alpha-split slots this frame's classification did NOT
-                // ask for (#4129 review): an X-Ray edit that makes a batch uniform
-                // again, or that shrinks its group count, orphans slots the draw
-                // loop below never revisits. Only on an epoch change — while the
-                // state holds, the split shape is stable and nothing can be
-                // orphaned, so the steady-state cost is zero.
-                if (partialEpochChanged) {
-                    this.scene.retireUnusedAlphaSlots(partialRequests.requestedKeys());
-                }
+                // Separate batches into opaque and transparent, filtering by visibility.
+                // A partly hidden batch is drawn whole and the GPU discards its hidden
+                // entities (#10264 S2): `filtered` maps each such draw to its visible
+                // part, which decides its fade, ghosting and routing.
+                const {
+                    opaqueBatches,
+                    transparentBatches,
+                    filtered,
+                    lodBatches,
+                    partiallyVisibleBatches,
+                    frustumCulled,
+                    contributionCulled,
+                    notResident,
+                } = classifyFrameBatches({
+                    loopBatches, frustum, rteCullCamera, cullCam, contribThresholdPx, lodScreenPx, fullDetail,
+                    hasVisibilityFiltering, batchVisibility: this._batchVisibility, visibilityVersion: this._visibilityVersion,
+                    hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
+                    alphaForBatch, colorOverrides, xray, scene: this.scene, gpuVisibility: this._gpuVisibility,
+                    device, pipeline: this.pipeline, partialEpochChanged,
+                });
+                frameBatchesFrustumCulled += frustumCulled;
+                frameBatchesContributionCulled += contributionCulled;
+                frameBatchesNotResident += notResident;
+                const drawnPart = (batch: BatchedMesh): AlphaBatchLike => filtered.get(batch) ?? batch;
 
                 const tpl = this.uniformScratch;
                 const tplFlags = this.uniformScratchU32;
-                tpl.set(viewProj, 0);
-                relativeToEyeFrame.packUniforms(tpl, MESH_UNIFORM_OFFSET.rteViewProj);
-                packRteCameraOrigin(relativeToEyeFrame, tpl);
-                // Identity model matrix (positions already in world space)
-                tpl[16] = 1; tpl[17] = 0; tpl[18] = 0; tpl[19] = 0;
-                tpl[20] = 0; tpl[21] = 1; tpl[22] = 0; tpl[23] = 0;
-                tpl[24] = 0; tpl[25] = 0; tpl[26] = 1; tpl[27] = 0;
-                tpl[28] = 0; tpl[29] = 0; tpl[30] = 0; tpl[31] = 1;
-                // Colour + material row (tpl[32..39]) are patched per draw; the
-                // instanced passes keep this opaque default.
-                packMeshMaterial(tpl);
-                packSectionPlaneLanes(sectionPlaneData, tpl);
-                // Clip box (offset 48-55: min.xyz + pad, max.xyz + pad) → enable bit
-                const tplClipBit = packClipBox(options.clipBox, tpl, 48);
-                // flags layout (main shader):
-                //   x = isSelected (0/1)
-                //   y = section/clip bitfield:
-                //       bit 0 = sectionEnabled, bit 1 = flipped, bit 2 = clipBoxEnabled
-                //   z, w = unused, written as 0. They fed the in-shader derivative
-                //          edge darkening, removed in #5746; edges come from the
-                //          edge pass. The lanes stay so the struct layout is unchanged.
-                tplFlags[0] = 0;
-                tplFlags[1] =
-                    (sectionPlaneData?.enabled ? 1 : 0) |
-                    (options.sectionPlane?.flipped ? 2 : 0) |
-                    tplClipBit;
-                tplFlags[2] = 0;
-                tplFlags[3] = 0;
-                // Flat/quantized/textured batches enter WGSL in the single
-                // camera-relative frame. Their fragment clip inputs must use
-                // that same frame; mixing a local vertex with a 5,000 km f32
-                // world plane loses centimetre cuts before the comparison.
-                packRteFragmentSpace(relativeToEyeFrame, sectionPlaneData, options.clipBox, tpl, extraClipPlanes);
+                const tplClipBit = initBatchUniformTemplate({
+                    tpl, tplFlags, viewProj, relativeToEyeFrame, sectionPlaneData,
+                    sectionFlipped: options.sectionPlane?.flipped === true,
+                    clipBox: options.clipBox, extraClipPlanes,
+                });
 
                 // Helper function to render a batch — patches color into the shared template.
                 // Opaque draws shade colour overrides from the entity colour table (#6076).
                 const choosePart = (p: LodPart): PartDraw => (cullCam ? partDraw(p, projectedAabbRadiusPx(p.bounds.min, p.bounds.max, cullCam), contribThresholdPx, lodScreenPx) : PartDraw.Lod0);
-                // A transparent draw holding a user-faded id paints every deliberate colour in it, keeping alpha (#13179).
+                const batchDrawCtx = {
+                    getPass: () => pass,
+                    tpl, tplFlags, overrideU32: this.uniformOverrideU32, relativeToEyeFrame,
+                    filtered, drawnPart, alphaForBatch, colorOverrides, colorOverrideGen, xray,
+                    emphasizeOverrides: options.emphasizeOverrides === true,
+                    lodBatches, fullDetail, choosePart,
+                };
+                const batchStats: BatchDrawCounters = { drawCalls: 0, batchesDrawn: 0, batchesAtLod1: 0, batchesContributionCulled: 0 };
                 const renderBatch = (batch: typeof allBatchedMeshes[0], transparent: boolean) => {
-                    if (!batch.bindGroup || !batch.uniformSlot) return;
-
-                    // Patch the per-batch colour, and the material its AUTHORED
-                    // alpha implies: an X-Ray fade is not glass (#5386).
-                    tpl[32] = batch.color[0];
-                    tpl[33] = batch.color[1];
-                    tpl[34] = batch.color[2];
-                    tpl[35] = alphaForBatch(drawnPart(batch), batch.color[3]);
-                    packMeshMaterial(tpl, batch.color[3], batch.finish);
-
-                    // Rebase batch-local vertices; translation lives in tpl[28..30].
-                    const o = batch.origin;
-                    tpl[28] = o ? o[0] : 0;
-                    tpl[29] = o ? o[1] : 0;
-                    tpl[30] = o ? o[2] : 0;
-                    // The regular model matrix remains for absolute-space
-                    // fragment work (section/shadow); vertex projection uses
-                    // this f64-subtracted high/low origin instead.
-                    if (!relativeToEyeFrame.tryPackDrawableOrigin(o ?? [0, 0, 0], tpl, MESH_UNIFORM_OFFSET.drawableDelta)) return;
-                    tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY | (filtered.has(batch) ? MESH_FLAG_ENTITY_VISIBILITY : 0);
-
-                    // Quantized dequantization params (issue #1682 phase 6);
-                    // zeroed for f32 batches (their pipelines ignore them).
-                    const qz = batch.quantized;
-                    tpl[56] = qz ? qz.min[0] : 0;
-                    tpl[57] = qz ? qz.min[1] : 0;
-                    tpl[58] = qz ? qz.min[2] : 0;
-                    tpl[59] = qz ? qz.step : 0;
-
-                    const painted = batchHasColorOverride(batch, colorOverrides, colorOverrideGen)
-                        && (!transparent || xray.holdsFade(drawnPart(batch)));
-                    packOverrideParams(this.uniformOverrideU32, batchEntityIdAnchor(batch), painted, options.emphasizeOverrides === true, transparent);
-                    this.uniformOverrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
-                    stageMeshUniforms(batch.uniformSlot, tpl); // uploaded by flushMeshUniforms before submit
-                    this.uniformOverrideU32.fill(0);
-
-                    // Single draw call for entire batch! LOD1-selected batches
-                    // bind their simplified index range over the same vertices.
-                    const useLod1 = batch.lod1IndexBuffer && batch.lod1IndexCount && lodBatches.has(batch.id);
-                    pass.setBindGroup(0, batch.bindGroup);
-                    pass.setVertexBuffer(0, batch.vertexBuffer);
-                    const drawn = drawBatchIndices(pass, batch, !!useLod1, fullDetail?.has(batch) ? fullDetailParts(choosePart) : choosePart); // draw calls * 2 + LOD1 bit (lod-parts.ts)
-                    if (drawn & 1) frameBatchesAtLod1++;
-                    frameDrawCalls += drawn >> 1;
-                    if (drawn > 0) frameBatchesDrawn++; else if (batch.lodParts) frameBatchesContributionCulled++; // 0: every part culled (1: only an empty LOD1 range)
+                    encodeBatchedMeshDraw(batch, transparent, batchDrawCtx, batchStats);
                 };
 
                 // Quantized batches (issue #1682 phase 6) draw through the quantized
                 // variants; scene only quantizes once the probe verified they exist, so
                 // the f32 fallback is type-safety (`flatMode`: see the draw stream above).
                 const filteredMode = { ...flatMode, discardFree: false }; // the visibility test discards
-                const pipeFor = (batch: typeof allBatchedMeshes[0], kind: 'opaque' | 'transparent'): GPURenderPipeline => {
-                    if (kind === 'opaque') return this.pipeline!.opaquePipeline(batch.quantized ? 'quantized' : 'flat', filtered.has(batch) ? filteredMode : flatMode, !deferPost);
-                    const ghost = xray.isGhostBatch(drawnPart(batch)) ? this.pipeline!.getGhostPipeline(!!batch.quantized, () => this.requestRender()) : null;
-                    return ghost ?? (batch.quantized ? this.pipeline!.getQuantizedPipelineVariant('transparent') : null) ?? this.pipeline!.getTransparentPipeline();
+                const batchPipeCtx = {
+                    flatMode, filteredMode, filtered, deferPost, xray, drawnPart,
+                    requestRender: () => this.requestRender(),
                 };
+                const pipeFor = (batch: typeof allBatchedMeshes[0], kind: 'opaque' | 'transparent'): GPURenderPipeline =>
+                    resolveBatchPipeline(this.pipeline!, batch, kind, batchPipeCtx);
 
                 // Render opaque batches with the opaque (double-sided) pipeline,
                 // nearest first so early depth rejects the overdraw (opaque-draw-order.ts).
@@ -2396,53 +2256,24 @@ export class Renderer {
 
                 // The X-Ray and promotion sub-batches: cached subsets of a batch's
                 // pieces, each drawn with one call.
-                if (partiallyVisibleBatches.length > 0) {
-                    // Transparent sub-batches are deferred to a second pass below:
-                    // they write no depth, so an opaque sub-batch drawn after one
-                    // paints straight over it. That is routine since #4129 — an
-                    // X-Rayed batch emits a faded group AND a solid one.
-                    const transparentSubBatches: typeof allBatchedMeshes = [];
-                    for (const { sourceBatch, sourceBatchKey, colorKey, visibleIds, color } of partiallyVisibleBatches) {
-                        // Get or create a cached sub-batch for this visibility state
-                        const subBatch = this.scene.getOrCreatePartialBatch(
-                            sourceBatchKey,
-                            colorKey,
-                            visibleIds,
-                            device,
-                            this.pipeline,
-                            this._partialBatchEpoch
-                        );
-
-                        if (subBatch) {
-                            this.scene.recordBatchSubsetDrawn(sourceBatch, true, sourceBatchKey); // keeps its pieces warm, not its own buffers (#9034, #9050)
-                            // Use opaque or transparent pipeline based on resolved alpha
-                            // (not the parent batch's color[3] — that ignores transparencyOverrides).
-                            // Promote to opaque if any expressId in the sub-batch carries a
-                            // lens/Pset colour override, so the colour table paints it (#6076).
-                            const isTransparent = shouldRouteBatchTransparent(
-                                alphaForBatch(subBatch, color[3]),
-                                batchEntities(subBatch),
-                                colorOverrides, xray.fades,
-                            );
-                            if (isTransparent) {
-                                transparentSubBatches.push(subBatch);
-                                continue;
-                            }
-                            // Opaque (incl. material-layer slices): double-sided.
-                            // Layer slices are NOT culled — since #1311 they are
-                            // open watertight-skin bands with unreliable winding,
-                            // so culling punched holes (wall read hollow). See the
-                            // full-batch path above.
-                            bindPipeline(pipeFor(subBatch, 'opaque'));
-                            renderBatch(subBatch, false); // one draw call for the whole subset
-                        }
-                    }
-                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? (instancePool ? frameTemplates : visibleInstanced) : []));
-                    for (const subBatch of transparentSubBatches) {
-                        bindPipeline(pipeFor(subBatch, 'transparent'));
-                        renderBatch(subBatch, true);
-                    }
-                }
+                drawPartialSubBatches({
+                    partiallyVisibleBatches,
+                    scene: this.scene,
+                    device,
+                    pipeline: this.pipeline,
+                    partialBatchEpoch: this._partialBatchEpoch,
+                    alphaForBatch,
+                    colorOverrides,
+                    xrayFades: xray.fades,
+                    bindPipeline,
+                    pipeFor,
+                    drawBatch: renderBatch,
+                    holdGlass,
+                    relativeToEyeFrame,
+                    transparentBatches,
+                    transparentMeshes,
+                    transparentInstances: this.scene.hasTransparentInstances() ? (instancePool ? frameTemplates : visibleInstanced) : [],
+                });
 
                 // Filled, hatched 3D cut surfaces are now rendered by
                 // Section2DOverlayRenderer using the exact polygons from
@@ -2497,6 +2328,10 @@ export class Renderer {
                     viewProj, section: sectionPlaneData, sectionFlipped: options.sectionPlane?.flipped === true, clipBit: tplClipBit, clipBox: options.clipBox, extraPlanes: extraClipPlanes,
                     relativeToEyeFrame, onBatchDrawn: (batch) => this.scene.recordBatchDrawn(batch) });
                 this.uniformOverrideU32.fill(0);
+                frameDrawCalls += batchStats.drawCalls;
+                frameBatchesDrawn += batchStats.batchesDrawn;
+                frameBatchesAtLod1 += batchStats.batchesAtLod1;
+                frameBatchesContributionCulled += batchStats.batchesContributionCulled;
             } else {
                 // Fallback: render individual meshes (only when no batches exist)
                 // Render opaque meshes with per-mesh bind groups

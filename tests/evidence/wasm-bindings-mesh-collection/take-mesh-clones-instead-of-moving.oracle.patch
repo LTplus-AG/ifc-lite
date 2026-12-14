@@ -1,0 +1,9 @@
+--- a/rust/wasm-bindings/src/zero_copy/mesh_collection.rs
++++ b/rust/wasm-bindings/src/zero_copy/mesh_collection.rs
+@@ -74,5 +74,5 @@ impl MeshCollection {
+     /// contract and the wasm-contract test pins this.
+     #[wasm_bindgen(js_name = takeMesh)]
+     pub fn take_mesh(&mut self, index: usize) -> Option<MeshDataJs> {
+-        self.meshes.get(index).cloned()
++        self.meshes.get_mut(index).map(std::mem::take)
+     }

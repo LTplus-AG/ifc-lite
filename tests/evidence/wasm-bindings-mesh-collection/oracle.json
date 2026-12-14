@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Clone instead of moving inside MeshCollection::take_mesh so mesh_zero_copy.rs fails (#13382).",
+  "key": "rust/wasm-bindings/src/zero_copy/mesh_collection.rs",
+  "mutation": "tests/evidence/wasm-bindings-mesh-collection/take-mesh-clones-instead-of-moving.oracle.patch",
+  "test": "rust/wasm-bindings/tests/mesh_zero_copy.rs"
+}

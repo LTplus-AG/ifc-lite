@@ -41,7 +41,7 @@ export function visibleDraftIds(ws: LayerWorkspace, caller?: string): string[] {
     .map((d) => d.id);
 }
 
-export function visibleReviewIds(ws: LayerWorkspace, caller?: string): string[] {
+function visibleReviewIds(ws: LayerWorkspace, caller?: string): string[] {
   return Array.from(ws.reviews.values())
     .filter((r) => reviewVisibleTo(r, caller))
     .map((r) => r.id);
@@ -64,7 +64,7 @@ function unknownReviewError(ws: LayerWorkspace, id: string, caller?: string): To
 }
 
 /** Existence check only — read paths; `caller` just filters error details. */
-export function requireDraft(ws: LayerWorkspace, id: string, caller?: string): DraftLayer {
+function requireDraft(ws: LayerWorkspace, id: string, caller?: string): DraftLayer {
   const draft = ws.drafts.get(id);
   if (!draft) throw unknownDraftError(ws, id, caller);
   return draft;

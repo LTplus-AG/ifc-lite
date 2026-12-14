@@ -12,6 +12,7 @@ export interface AutodeskServiceConfig {
   readonly now?: () => number;
   readonly maxSessions?: number;
   readonly maxConcurrentImports?: number;
+  readonly maxConcurrentStorageStreams?: number;
   readonly maxArtifactBytes?: number;
   readonly adapters?: readonly NativeArtifactAdapter[];
 }
@@ -29,8 +30,14 @@ export function validateConfig(config: AutodeskServiceConfig): URL {
   const origin = new URL(config.origin);
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
   if (config.insecureLocalhost && !loopback) throw new Error('Insecure Autodesk cookies are allowed only on loopback development origins.');
-  for (const value of [config.maxSessions, config.maxArtifactBytes, config.maxConcurrentImports]) {
+  for (const value of [config.maxSessions, config.maxArtifactBytes, config.maxConcurrentImports, config.maxConcurrentStorageStreams]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) throw new Error('Autodesk capacity and byte limits must be positive safe integers.');
+  }
+  if (config.maxConcurrentImports !== undefined && config.maxConcurrentImports < 2) {
+    throw new Error('Autodesk import capacity must reserve space for more than one account.');
+  }
+  if (config.maxConcurrentStorageStreams !== undefined && config.maxConcurrentStorageStreams < 2) {
+    throw new Error('Autodesk storage stream capacity must reserve space for more than one account.');
   }
   if (origin.origin !== config.origin || origin.username || origin.password ||
       (origin.protocol !== 'https:' && !(config.insecureLocalhost && loopback && origin.protocol === 'http:'))) {

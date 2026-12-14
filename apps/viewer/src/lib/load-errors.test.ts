@@ -915,8 +915,7 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     'This .ifcZIP archive\'s extracted entry "tower.ifc" has no trustworthy uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is shorter than its declared uncompressed size.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" is 2 GiB or larger, beyond what the ZIP reader can extract.',
-    'This .ifcZIP archive\'s extracted entry "tower.ifc" is too large to allocate.',
-    'This .ifcZIP archive has an invalid ZIP structure: archives of 2 GiB or more are unsupported.',
+    'This .ifcZIP archive has an invalid ZIP structure: the central directory starts beyond the 2 GiB the reader can address.',
     'This .ifcZIP archive has an invalid ZIP structure: the central directory contains more than 4096 entries.',
   ];
 
@@ -965,6 +964,9 @@ describe('invalid .ifcZIP contents (#8258)', () => {
       ), 'invalid_archive');
     }
     assert.equal(classifyLoadError('out of memory while decompressing archive'), 'out_of_memory');
+    assert.equal(classifyLoadError(
+      'This .ifcZIP archive\'s extracted entry "tower.ifc" could not be extracted: array buffer allocation failed.',
+    ), 'out_of_memory');
   });
 
   it('keeps unrelated archive bugs and quoted or extended refusals loud', () => {

@@ -184,19 +184,19 @@ export async function unwrapIfcZipWithResources(
     if (!basename) continue;
     const remaining = MAX_TOTAL_IMAGE_BYTES - totalImageBytes;
     if (remaining <= 0) { resourcesIncomplete = true; break; }
-    const limit = Math.min(MAX_IMAGE_BYTES, remaining);
+    const imageLimit = Math.min(MAX_IMAGE_BYTES, remaining);
     let bytes: Uint8Array;
     try {
-      bytes = await extractEntryWithLimit(res, limit);
+      bytes = await extractEntryWithLimit(res, imageLimit);
     } catch (error) {
       if (!(error instanceof ZipEntryLimitError)) throw error;
       resourcesIncomplete = true;
       // Charge the memory a failed attempt allocated or inflated, so many
       // forged entries cannot multiply that work past the aggregate budget.
-      if (error instanceof ZipEntryLimitError) totalImageBytes += error.spentBytes;
+      totalImageBytes += error.spentBytes;
       continue;
     }
-    // Output is exactly the declared size, already capped by `limit`.
+    // Output is exactly the declared size, already capped by `imageLimit`.
     totalImageBytes += bytes.byteLength;
     originalResources.set(res.name, bytes);
     // Preserve basename first-wins compatibility, retaining every original.
@@ -222,8 +222,9 @@ interface ZipUint8Stream {
   resume(): ZipUint8Stream;
 }
 
-/** Inflate directly into one metadata-sized buffer. Falsified metadata can
- * only make extraction fail; it cannot grow the allocation or retain chunks. */
+/** Inflate directly into one buffer of the declared size. That size is capped
+ * by the caller limit and by what the compressed bytes can produce, so forged
+ * metadata can make extraction fail but cannot grow or duplicate the buffer. */
 function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   const fail = (detail: string, spentBytes = 0) =>
     new ZipEntryLimitError(`This .ifcZIP archive's extracted entry "${entry.name}" ${detail}.`, spentBytes);
@@ -247,7 +248,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
     output = new Uint8Array(declaredSize);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return Promise.reject(fail('is too large to allocate'));
+    return Promise.reject(fail('could not be extracted: array buffer allocation failed'));
   }
 
   return new Promise((resolve, reject) => {

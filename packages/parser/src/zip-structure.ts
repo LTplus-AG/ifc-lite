@@ -71,7 +71,7 @@ export function validateZipStructure(buffer: ArrayBuffer): void {
 
   let cursor = directoryOffset + prepended;
   // JSZip reads offsets as signed 32-bit integers.
-  if (cursor > 0x7fffffff) throw invalidStructure('archives of 2 GiB or more are unsupported');
+  if (cursor > 0x7fffffff) throw invalidStructure('the central directory starts beyond the 2 GiB the reader can address');
   let extraFieldBytes = 0;
   for (let index = 0; index < entryCount; index++) {
     if (cursor + 46 > directoryEnd || view.getUint32(cursor, true) !== CENTRAL_DIRECTORY_ENTRY) {

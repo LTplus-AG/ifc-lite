@@ -58,7 +58,7 @@ const canReadPage = (client: GitHubClient): boolean =>
 
 const FAILED = new Set(['failure', 'timed_out']);
 
-/** Rethrows unless GitHub is unavailable (a 5xx or no answer after the client's retries, or a failed token mint): that read degrades instead of aborting the tick (#13701). */
+/** Rethrows unless GitHub is unavailable (a 5xx or no answer, from the GET after its retries or from the unretried token mint): that read degrades instead of aborting the tick (#13701). */
 function degradeOrThrow(error: unknown, what: string): void {
   if (!(error instanceof GitHubTransportError || (error instanceof GitHubApiError && error.status >= 500))) throw error;
   console.warn(`queue-bot: ${what} unreadable this tick: ${error.message}`);
@@ -158,8 +158,8 @@ export async function readRuns(
     }
     return 4;
   };
-  // A backstop: pages already hold back room for these reads.
-  await addExcerpts(out, rank, (id) => readJobLog(client, api, id), () => client.remainingBudget > QUEUE_ACTION_REQUEST_RESERVE);
+  // No budget check: every page read held back MAX_EXCERPTS requests, and a log read costs one (#13701).
+  await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
   return out.map((o) => o.run);
 }
 
@@ -250,7 +250,6 @@ async function addExcerpts(
   runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }>,
   rank: (run: RunState, bottom: boolean, name: string) => number,
   read: (jobId: number) => Promise<JobLogResult>,
-  budgetLeft: () => boolean,
 ): Promise<void> {
   const failed = runs.flatMap(({ run, raws, bottom }, r) =>
     raws
@@ -260,7 +259,7 @@ async function addExcerpts(
   failed.sort((a, b) => rank(a.run, a.bottom, a.raw.name) - rank(b.run, b.bottom, b.raw.name) || a.order - b.order);
   let excerpts = 0;
   for (const { raw, job } of failed) {
-    if (excerpts >= MAX_EXCERPTS || raw.id === undefined || !budgetLeft()) {
+    if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {
       job.logError = { stage: 'not-read', status: null };
       continue;
     }

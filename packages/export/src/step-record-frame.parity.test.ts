@@ -103,7 +103,6 @@ describe('STEP record frame parity with the Rust writer (#7682)', () => {
       };
 
       // Temporary prototype spy to enforce O(n) indexOf scanning without wall-clock assertions.
-      // eslint-disable-next-line no-extend-native
       String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
         const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
         const hit = origIndexOf.call(this, search, fromIndex);
@@ -111,7 +110,6 @@ describe('STEP record frame parity with the Rust writer (#7682)', () => {
         return hit;
       };
       // Temporary prototype spy to enforce O(n) lastIndexOf scanning without wall-clock assertions.
-      // eslint-disable-next-line no-extend-native
       String.prototype.lastIndexOf = function lastIndexOfSpy(this: string, search: string, fromIndex?: number): number {
         const num = fromIndex === undefined ? Number.NaN : Number(fromIndex);
         const start = Number.isNaN(num) ? this.length : Math.max(0, Math.min(this.length, Math.trunc(num)));
@@ -120,7 +118,6 @@ describe('STEP record frame parity with the Rust writer (#7682)', () => {
         return hit;
       };
       // Temporary prototype spy to enforce O(n) charCodeAt reads without wall-clock assertions.
-      // eslint-disable-next-line no-extend-native
       String.prototype.charCodeAt = function charCodeAtSpy(this: string, index: number): number {
         charge(1);
         return origCharCodeAt.call(this, index);

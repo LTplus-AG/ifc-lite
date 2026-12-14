@@ -1727,7 +1727,6 @@ test('stripScheduleEntities scans 100k quote-free records before a quoted record
   let stripped = '';
 
   // Temporary prototype spy to measure O(1) quote-scan calls without wall-clock flakiness.
-  // eslint-disable-next-line no-extend-native
   String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
     const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
     const hit = origIndexOf.call(this, search, fromIndex);
@@ -2178,7 +2177,6 @@ test('hasLiteralRecordBoundary bounds comment-closer search to each literal in l
   let stripped = '';
 
   // Temporary prototype spy to measure bounded comment-closer scanning without wall-clock flakiness.
-  // eslint-disable-next-line no-extend-native
   String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
     const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
     const hit = origIndexOf.call(this, search, fromIndex);
@@ -2566,7 +2564,6 @@ test('hasLiteralRecordBoundary scans 100k repeated comment and #1/**/ literals i
     };
 
     // Temporary prototype spy to enforce O(n) character scanning without wall-clock assertions.
-    // eslint-disable-next-line no-extend-native
     String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
       const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
       const hit = origIndexOf.call(this, search, fromIndex);
@@ -2582,7 +2579,6 @@ test('hasLiteralRecordBoundary scans 100k repeated comment and #1/**/ literals i
     };
 
     // Temporary prototype spy to enforce O(n) character reads without wall-clock assertions.
-    // eslint-disable-next-line no-extend-native
     String.prototype.charCodeAt = function charCodeAtSpy(this: string, index: number): number {
       charCodeAtCalls++;
       if (indexOfScannedChars + charCodeAtCalls > budget) {
@@ -3814,7 +3810,6 @@ function runWithLinearScanBudget<T>(
     }
   };
   // Temporary prototype spy to enforce O(n) indexOf scanning without wall-clock assertions.
-  // eslint-disable-next-line no-extend-native
   String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
     const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
     const hit = origIndexOf.call(this, search, fromIndex);
@@ -3822,7 +3817,6 @@ function runWithLinearScanBudget<T>(
     return hit;
   };
   // Temporary prototype spy to enforce O(n) lastIndexOf scanning without wall-clock assertions.
-  // eslint-disable-next-line no-extend-native
   String.prototype.lastIndexOf = function lastIndexOfSpy(this: string, search: string, fromIndex?: number): number {
     const num = fromIndex === undefined ? Number.NaN : Number(fromIndex);
     const start = Number.isNaN(num) ? this.length : Math.max(0, Math.min(this.length, Math.trunc(num)));
@@ -3831,7 +3825,6 @@ function runWithLinearScanBudget<T>(
     return hit;
   };
   // Temporary prototype spy to enforce O(n) charCodeAt reads without wall-clock assertions.
-  // eslint-disable-next-line no-extend-native
   String.prototype.charCodeAt = function charCodeAtSpy(this: string, index: number): number {
     charge(1);
     return origCharCodeAt.call(this, index);

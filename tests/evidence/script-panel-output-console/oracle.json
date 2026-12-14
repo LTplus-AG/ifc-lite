@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Returning false from isSandboxBrowserGlobalError hides the browser-API sandbox hint and fails ScriptPanel.console-and-toolbar.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/ScriptOutputConsole.tsx",
+  "mutation": "tests/evidence/script-panel-output-console/skip-sandbox-hint.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ScriptPanel.console-and-toolbar.test.tsx"
+}

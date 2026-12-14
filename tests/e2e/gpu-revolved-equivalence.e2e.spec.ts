@@ -106,8 +106,8 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
         if (error) throw new Error(error.message);
         const { vertexBytes, indices, fallbackFlags } = await tessellator.readback(result, fallbackBuffer);
         const vertices = new Float32Array(vertexBytes);
-        const minNormalAlignment = (indexOffset: number, indexCount: number) => {
-          let min = 1;
+        const maxNormalError = (indexOffset: number, indexCount: number) => {
+          let max = 0;
           for (let i = indexOffset; i < indexOffset + indexCount; i += 3) {
             const a = indices[i]! * vertexWords;
             const b = indices[i + 1]! * vertexWords;
@@ -118,16 +118,17 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
             const area = Math.hypot(nx, ny, nz);
             if (area === 0) continue; // The separate triangle count catches degenerate faces.
             for (const v of [a, b, c]) {
-              const dot = nx * vertices[v + 3]! + ny * vertices[v + 4]! + nz * vertices[v + 5]!;
-              min = Math.min(min, dot / area);
+              const error = Math.hypot(vertices[v + 3]! - nx / area,
+                vertices[v + 4]! - ny / area, vertices[v + 5]! - nz / area);
+              max = Math.max(max, error);
             }
           }
-          return min;
+          return max;
         };
         const spans = result.spans.map((span, i) => ({
           inputIndex: span.inputIndex,
           fallback: fallbackFlags[i],
-          minNormalAlignment: minNormalAlignment(span.indexOffset, span.indexCount),
+          maxNormalError: maxNormalError(span.indexOffset, span.indexCount),
           metrics: measurePackedGpuMesh(vertices, indices, span.indexOffset, span.indexCount,
             { offset: span.vertexOffset, count: span.vertexCount }),
         }));
@@ -138,8 +139,22 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
         fallbackBuffer?.destroy();
       }
     };
+    const loss = device.lost.then(info => ({ loss: info.message || info.reason }));
     try {
-      return await Promise.race([readback(), device.lost.then(info => ({ loss: info.message || info.reason }))]);
+      return await Promise.race([readback(), loss]);
+    } catch (error) {
+      // Chrome can reject a readback before resolving device.lost. Give the
+      // loss signal time to arrive before our own destroy() can resolve it.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const observed = await Promise.race([loss, new Promise<undefined>(resolve => {
+          timer = setTimeout(resolve, 1000);
+        })]);
+        if (observed) return observed;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     } finally {
       device.destroy();
     }
@@ -151,11 +166,11 @@ test('#12952 revolved solids retain their volume and outward closed shells on We
   }
   expect(results.packerFallbacks).toEqual([]);
   expect(results.spans.map(({ inputIndex }) => inputIndex)).toEqual(matrix.map((_, i) => i));
-  for (const { inputIndex, fallback, metrics, minNormalAlignment } of results.spans) {
+  for (const { inputIndex, fallback, metrics, maxNormalError } of results.spans) {
     const { expected, name } = matrix[inputIndex]!;
     expect(fallback, name).toBe(0);
     expect(metrics.nonDegenerateTris, name).toBe(expected.triangleCount);
-    expect(minNormalAlignment, name).toBeGreaterThan(0.9999);
+    expect(maxNormalError, name).toBeLessThan(1e-4);
     const modelSize = Math.hypot(...expected.bboxMax.map((x, i) => x - expected.bboxMin[i]!));
     expect(checkMeshEquivalence(metrics, expected, modelSize).reasons, name).toEqual([]);
   }

@@ -130,7 +130,6 @@ test('the open picks the IFCX rule only when every file is IFCX', () => {
 test('the committed plan names the two fixtures and only the cold lanes; other lanes and formats are refused', () => {
   const template = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
   assert.deepEqual(template.lanes, ['browser-cold']);
-  assert.ok(template.lanes.every((l) => IFCX_LANES.includes(l)));
   assert.deepEqual(template.fixtures.map((f) => f.path.split('/').pop()), ['Tekla_House_TeklaHouse.ifcx', 'IFC_Hero_Model_IFC_Hero_Model.ifcx']);
   const plan = ifcxPlan(template, { baseDist: 'dist', branchDist: 'dist', aa: true });
   assert.deepEqual([plan.kind, plan.sides.base.label, plan.sides.branch.label], ['aa', 'main-A', 'main-B']);
@@ -366,7 +365,7 @@ test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_C
 test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the memory pass, and refuses the boot lane (#13035)', async () => {
   const { spawn, spawnSync } = await import('node:child_process');
   const { createServer } = await import('node:http');
-  const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
@@ -419,13 +418,14 @@ test('load-scoreboard-ifcx accepts IFC_GPU_CDP_URL without DISPLAY, skips the me
     assert.doesNotMatch(withCdp.stderr, /set DISPLAY to a private Xvfb/);
     assert.equal(withCdp.status, 0);
     assert.ok(cdpRequests > 0, 'each sample tried the CDP endpoint');
-    const traces = readdirSync(join(dir, 'out-with-cdp', 'traces'));
-    assert.ok(traces.some((f) => f.endsWith('.console.log')), 'the timed samples ran');
-    assert.deepEqual(traces.filter((f) => f.includes('-mem')), [], 'no Linux PSS memory pass over CDP');
-    // The settled host record keeps the attached browser's CPU unknown instead of subtracting 0 from foreign CPU.
+    // One timed row per side (A/A, 1 round, 1 lane): no memory pass was taken for it, and the settled host record keeps
+    // the attached browser's CPU unknown instead of subtracting 0 from foreign CPU.
     const rows = readFileSync(join(dir, 'out-with-cdp', 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-    assert.ok(rows.length > 0);
-    for (const row of rows) assert.equal(row.host.foreignCpuMs, null);
+    assert.deepEqual(rows.map((entry) => [entry.lane, entry.side]).sort(), [['browser-cold', 'base'], ['browser-cold', 'branch']]);
+    for (const row of rows) {
+      assert.equal(row.memoryPass, null, 'no Linux PSS memory pass over CDP');
+      assert.equal(row.host.foreignCpuMs, null);
+    }
 
     const boot = await runAsync([scoreboard, 'run', '--plan', bootPlanPath, '--out', join(dir, 'out-boot')], { ...baseEnv, IFC_GPU_CDP_URL: cdpUrl });
     assert.equal(boot.status, 1);

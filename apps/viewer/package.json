@@ -137,7 +137,7 @@
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "4.24.1",
     "remark-gfm": "^4.0.0",
-    "rhino3dm": "8.35.0",
+    "rhino3dm": "9.2.0",
     "saxes": "^5.0.1",
     "svg2pdf.js": "^2.9.0",
     "tailwind-merge": "^3.7.0",

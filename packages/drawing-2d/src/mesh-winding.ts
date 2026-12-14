@@ -3,25 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Outward/inward winding test for triangle meshes (issue #2682), split out of
- * `edge-extractor.ts`.
+ * Signed-volume winding test for `EdgeExtractor` (issue #2682): `-1` only for a
+ * decisively inward-wound closed solid, `+1` whenever the test is inconclusive.
  */
 
 /**
  * Scale-relative floor for trusting the signed-volume winding test (issue
  * #2682).
  *
- * The silhouette test is NOT symmetric under a global winding flip: it keeps
- * an edge whose faces differ in "is front-facing", and the deadband lumps
- * perpendicular faces in with back-facing ones. For an outward-wound box in
- * plan that yields the TOP rim (the face pointing at the viewer against the
- * four perpendicular sides); flip the winding and the same test yields the
- * BOTTOM rim instead — the far side of the solid. Both project to the same
- * square, so the defect hides until the far rim falls outside the projection
- * band, at which point the line work is simply GONE (a blank sheet, produced
- * successfully). See `meshWindingSign`.
- *
- * The fix orients the mesh by its signed volume before classifying, which is
+ * Orienting a mesh by its signed volume (see `EdgeExtractor.extractEdges`) is
  * only meaningful when the volume is decisively non-zero. An open shell or a
  * flat sheet integrates to ~0 and an inconsistently wound mesh to something
  * arbitrary, so the sign is only trusted when |V| clears this fraction of the

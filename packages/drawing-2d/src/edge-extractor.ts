@@ -127,10 +127,17 @@ export class EdgeExtractor {
       this.registerEdge(edgeMap, vertexCount, r2, r0, face);
     }
 
-    // Orient solids outward before classification (issue #2682). Callers that
-    // already oriented a mesh (such as pre-oriented roof plans) opt out via
-    // `preserveNormals: true` so an open shell's `indices[0]`-dependent volume
-    // sum cannot undo their orientation.
+    // Orient solids outward before classification (issue #2682). The silhouette
+    // test is NOT symmetric under a global winding flip: it keeps an edge whose
+    // faces differ in "is front-facing", and the deadband lumps perpendicular
+    // faces in with back-facing ones. For an outward-wound box in plan that
+    // yields the TOP rim; flip the winding and the same test yields the BOTTOM
+    // rim instead — the far side of the solid. Both project to the same square,
+    // so the defect hides until the far rim falls outside the projection band,
+    // at which point the line work is simply GONE (a blank sheet, produced
+    // successfully). Callers that already oriented a mesh (such as pre-oriented
+    // roof plans) opt out via `preserveNormals: true` so an open shell's
+    // `indices[0]`-dependent volume sum cannot undo their orientation.
     if (!options?.preserveNormals && meshWindingSign(positions, indices) < 0) {
       for (let f = 0; f < faceNormals.length; f++) {
         const n = faceNormals[f];

@@ -1,7 +1,7 @@
 {
   "issue": 7955,
-  "why": "meshWindingSign must return -1 only for a closed solid wound inward, so EdgeExtractor reorients inward-wound solids and leaves outward-wound or inconclusive meshes alone (issue #2682).",
+  "why": "meshWindingSign must only report an inward-wound solid when |signed volume| clears the WINDING_VOLUME_EPSILON trust floor, so EdgeExtractor leaves a nearly flat open mesh exactly as wound instead of flipping it on rounding-level volume (issue #2682).",
   "key": "packages/drawing-2d/src/mesh-winding.ts",
-  "mutation": "tests/evidence/cleanup-p03-drawing-2d-edge-extractor/winding-sign-flip.oracle.patch",
+  "mutation": "tests/evidence/cleanup-p03-drawing-2d-edge-extractor/winding-trust-floor.oracle.patch",
   "test": "packages/drawing-2d/src/edge-extractor-winding.test.ts"
 }

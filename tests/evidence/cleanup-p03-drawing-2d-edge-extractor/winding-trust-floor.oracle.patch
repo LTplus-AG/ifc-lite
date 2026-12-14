@@ -1,9 +1,9 @@
 --- a/packages/drawing-2d/src/mesh-winding.ts
 +++ b/packages/drawing-2d/src/mesh-winding.ts
-@@ -89,5 +89,5 @@
+@@ -79,5 +79,5 @@
    const diagonal = Math.sqrt(dx * dx + dy * dy + dz * dz);
    const floor = WINDING_VOLUME_EPSILON * diagonal * diagonal * diagonal;
  
--  return volume6 / 6 > floor ? -1 : 1;
+-  return volume6 / 6 < 0 ? -1 : 1;
 +  return volume6 / 6 < -floor ? -1 : 1;
  }

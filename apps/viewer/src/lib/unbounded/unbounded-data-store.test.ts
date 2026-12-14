@@ -546,6 +546,7 @@ describe('OpfsStorageClient (#13165)', () => {
         schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
         blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
         voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+        matKeys: empty, matVals: empty, typeKeys: empty, typeVals: empty,
         window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
       },
     });
@@ -782,6 +783,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.deepEqual(Array.from(side.voidVals), [7000]);
     assert.deepEqual(Array.from(side.styleVals), [8000]);
     assert.deepEqual(Array.from(side.matVals), [9000]);
+    assert.deepEqual(Array.from(side.typeKeys), [4200]);
+    assert.deepEqual(Array.from(side.typeVals), [6000]);
     const cached = ctrl.readCachedTile(1);
     assert.equal(new TextDecoder().decode(cached!), 'TILE-PAYLOAD-1');
 

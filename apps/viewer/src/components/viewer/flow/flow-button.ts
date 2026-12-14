@@ -4,8 +4,8 @@
 
 import { cn } from '@/lib/utils';
 
-/** The Flow panels' outlined button. */
-export const FLOW_BUTTON = 'rounded border border-border px-2 py-0.5 hover:bg-muted disabled:opacity-50';
+/** The Flow panels' outlined button (merged onto `<Button variant="ghost">`). */
+export const FLOW_BUTTON = 'h-auto rounded border border-border px-2 py-0.5 text-xs font-normal hover:bg-muted [&_svg]:size-3';
 
 /** The same button for a panel's next action: Run, Approve or Resume. */
-export const FLOW_PRIMARY_BUTTON = cn(FLOW_BUTTON, 'border-primary text-primary');
+export const FLOW_PRIMARY_BUTTON = cn(FLOW_BUTTON, 'border-primary text-primary hover:text-primary');

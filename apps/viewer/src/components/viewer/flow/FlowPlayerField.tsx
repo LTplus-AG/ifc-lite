@@ -11,18 +11,21 @@
 
 import { FlowFilesField } from './FlowFilesField';
 import type { EntityData } from '@ifc-lite/sdk';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslatableMessage } from '@/i18n/types';
 import type { PlayerField } from '@/lib/flow/player-fields';
 
-const input = 'w-full min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs';
+const input = 'h-auto w-full min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs shadow-none';
 
 function ScalarWidget({ field, value, onChange }: { field: PlayerField; value: unknown; onChange: (v: unknown) => void }) {
   switch (field.paramKind) {
     case 'boolean':
-      return <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="accent-[#7aa2f7]" />;
+      return <Checkbox checked={value === true} onCheckedChange={(checked) => onChange(checked)} className="accent-overlay-accent" />;
     case 'number':
-      return <input type="number" className={input} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
+      return <Input type="number" className={input} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
     case 'enum':
       return (
         <select className={input} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)}>
@@ -31,11 +34,11 @@ function ScalarWidget({ field, value, onChange }: { field: PlayerField; value: u
         </select>
       );
     case 'json':
-      return <textarea className={`${input} font-mono`} rows={2} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea className={`${input} min-h-0 font-mono`} rows={2} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
     case 'code':
-      return <textarea className={`${input} font-mono`} rows={3} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea className={`${input} min-h-0 font-mono`} rows={3} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
     default:
-      return <input className={input} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
+      return <Input className={input} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} />;
   }
 }
 
@@ -67,8 +70,8 @@ export function FlowPlayerField({ field, value, error, storeys, onChange }: Flow
     );
   } else if (kind === 'entitySet') {
     widget = (
-      <textarea
-        className={`${input} font-mono`}
+      <Textarea
+        className={`${input} min-h-0 font-mono`}
         rows={2}
         placeholder={t('flowPanel.player.entitySetPlaceholder')}
         value={typeof value === 'string' ? value : ''}
@@ -86,7 +89,7 @@ export function FlowPlayerField({ field, value, error, storeys, onChange }: Flow
     widget = <FlowFilesField field={field} value={value} onChange={onChange} />;
   } else if (kind === 'file') {
     widget = (
-      <input
+      <Input
         type="file"
         className={input}
         onChange={(e) => {
@@ -100,8 +103,8 @@ export function FlowPlayerField({ field, value, error, storeys, onChange }: Flow
     );
   } else if (kind === 'table') {
     widget = (
-      <textarea
-        className={`${input} font-mono`}
+      <Textarea
+        className={`${input} min-h-0 font-mono`}
         rows={3}
         placeholder={t('flowPanel.player.tablePlaceholder')}
         value={typeof value === 'string' ? value : ''}

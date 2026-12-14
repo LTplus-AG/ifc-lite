@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { type CheckJob, type ModelSelector } from '@ifc-lite/flow-nodes';
 import { parseRuleSetFile } from '@ifc-lite/rules';
 import { parseIDS } from '@ifc-lite/ids';
@@ -72,15 +75,15 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
       const targets = job.targets ?? [];
       return <fieldset key={index} className="rounded border border-border p-2 space-y-1">
         <legend>{t('automationEditor.job', { index: index + 1 })}</legend>
-        <label><input type="checkbox" checked={job.enabled} onChange={(event) => update(index, { enabled: event.target.checked })} />{t('automationEditor.enabled')}</label>
-        <input className={automationInput} aria-label={t('automationEditor.jobId')} value={job.id} onChange={(event) => update(index, { id: event.target.value })} />
+        <label className="inline-flex items-center gap-1"><Checkbox checked={job.enabled} onCheckedChange={(checked) => update(index, { enabled: checked })} />{t('automationEditor.enabled')}</label>
+        <Input className={automationInput} aria-label={t('automationEditor.jobId')} value={job.id} onChange={(event) => update(index, { id: event.target.value })} />
         <select className={automationInput} aria-label={t('automationEditor.resourceMode')} value={job.source.kind} onChange={(event) => update(index, {
           source: event.target.value === 'embedded' ? { kind: 'embedded', value: null } : { kind: 'slot', slotId: slots[0] ?? '' },
         })}>
           <option value="embedded">{t('automationEditor.embed')}</option><option value="slot">{t('automationEditor.chooseEachRun')}</option>
         </select>
         {job.source.kind === 'embedded' ? <label>{t('automationEditor.importResource')}
-          <input className={automationInput} type="file" aria-label={t('automationEditor.importResource')} accept={kind === 'validation' ? '.json,.ids' : '.comparison.json,.json'}
+          <Input className={automationInput} type="file" aria-label={t('automationEditor.importResource')} accept={kind === 'validation' ? '.json,.ids' : '.comparison.json,.json'}
             onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(index, file); }} />
           <span>{job.source.name}</span>
         </label> : <>
@@ -88,16 +91,16 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
             onChange={(event) => update(index, { source: { kind: 'slot', slotId: event.target.value } })}>
             <option value="">{t('automationEditor.chooseSlot')}</option>{slots.map((slot) => <option key={slot}>{slot}</option>)}
           </select>
-          <input className={automationInput} aria-label={t('automationEditor.resourceFilename')} value={job.source.filename ?? ''} onChange={(event) => {
+          <Input className={automationInput} aria-label={t('automationEditor.resourceFilename')} value={job.source.filename ?? ''} onChange={(event) => {
             if (job.source.kind === 'slot') update(index, { source: { ...job.source, filename: event.target.value || undefined } });
           }} />
         </>}
         <p>{t('automationEditor.targetsHint')}</p>
         {targets.map((target, ti) => <div key={ti} className="flex gap-1">
           <ModelSelectorEditor value={target} slots={slots} label={t('automationEditor.target')} onChange={(next) => update(index, { targets: targets.map((value, i) => i === ti ? next : value) })} />
-          <button className={automationButton} type="button" onClick={() => update(index, { targets: targets.filter((_, i) => i !== ti) })}>{t('common.remove')}</button>
+          <Button variant="ghost" className={automationButton} type="button" onClick={() => update(index, { targets: targets.filter((_, i) => i !== ti) })}>{t('common.remove')}</Button>
         </div>)}
-        <button className={automationButton} type="button" onClick={() => update(index, { targets: [...targets, { kind: 'filename', filename: 'model.ifc' } satisfies ModelSelector] })}>{t('automationEditor.addTarget')}</button>
+        <Button variant="ghost" className={automationButton} type="button" onClick={() => update(index, { targets: [...targets, { kind: 'filename', filename: 'model.ifc' } satisfies ModelSelector] })}>{t('automationEditor.addTarget')}</Button>
         <TagBindingsEditor referenced={referenced} value={job.tagBindings ?? {}} onChange={(tagBindings) => update(index, { tagBindings })} />
         {comparison && job.source.kind === 'embedded' && <>
           <ModelSelectorEditor value={comparison.base} slots={slots} label={t('automationEditor.base')} onChange={(base) => {
@@ -107,11 +110,11 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
             if (job.source.kind === 'embedded') update(index, { source: { ...job.source, value: { ...comparison, head } } });
           }} />
         </>}
-        <button className={automationButton} type="button" disabled={index === 0} onClick={() => { const next = [...jobs]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; onChange(next); }}>{t('automationEditor.up')}</button>
-        <button className={automationButton} type="button" onClick={() => onChange(jobs.filter((_, i) => i !== index))}>{t('common.remove')}</button>
+        <Button variant="ghost" className={automationButton} type="button" disabled={index === 0} onClick={() => { const next = [...jobs]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; onChange(next); }}>{t('automationEditor.up')}</Button>
+        <Button variant="ghost" className={automationButton} type="button" onClick={() => onChange(jobs.filter((_, i) => i !== index))}>{t('common.remove')}</Button>
       </fieldset>;
     })}
-    <button className={automationButton} type="button" disabled={jobs.length >= 100} onClick={() => onChange([...jobs, { id: crypto.randomUUID(), enabled: true,
-      source: { kind: 'embedded', value: null } }])}>{t('automationEditor.addJob')}</button>
+    <Button variant="ghost" className={automationButton} type="button" disabled={jobs.length >= 100} onClick={() => onChange([...jobs, { id: crypto.randomUUID(), enabled: true,
+      source: { kind: 'embedded', value: null } }])}>{t('automationEditor.addJob')}</Button>
   </div>;
 }

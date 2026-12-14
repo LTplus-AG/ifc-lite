@@ -69,11 +69,12 @@ export function editedSourceEnumerations(
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
   for (const { id: memberId, name, record, reusable, removed } of members) {
     if (removed) continue;
+    const mutation = view.getPropertyMutation(entityId, setName, name);
+    if (mutation?.renamedFrom?.sourceId !== undefined && mutation.renamedFrom.sourceId !== memberId) continue;
     // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
     if (seen.has(name)) { found.delete(name); continue; }
     seen.add(name);
     if (reusable === false) continue;
-    const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || (mutation.deleteAll && !mutation.renamedFrom) || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
     const enumRef = record.attributes[ENUMERATION_REFERENCE_SLOT];
     if (typeof enumRef !== 'number') continue;

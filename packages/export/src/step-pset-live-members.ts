@@ -171,8 +171,9 @@ export function refuseUnwritableMembers(
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       if (!movedTo && name !== '') {
-        if (renamedFromBySet.get(setName) === sourceName) continue;
         const removal = view.getPropertyMutation(entityId, setName, name);
+        if (renamedFromBySet.get(setName) === sourceName
+          && !(removal?.operation === 'SET' && !removal.renamedFrom && !removal.deleteAll)) continue;
         if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
         if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
         if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;

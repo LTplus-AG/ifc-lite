@@ -1985,7 +1985,7 @@ it('defers a leading removed sibling to the restored sourceId in liveSetMembers 
   ]);
 });
 
-it('skips unwritable dead source members by id even when a new or renamed-in property reuses the name on a whole-set rename destination (#13362)', async () => {
+it('skips unwritable dead source members by id when renamed-in, while refusing metadata-donating delete+set replacements (#13362)', async () => {
   const newValueCases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
     {
       label: 'unwritable #9 -> delete(P.Width) -> P -> R -> set(R.Width, 40)',
@@ -2011,19 +2011,8 @@ it('skips unwritable dead source members by id even when a new or renamed-in pro
     const { store, view, write } = await setup(pSetExtra);
     act(view);
 
-    const out = write();
-    expect(out, `${label} (full)`).not.toMatch(/^#9=/m);
-    expect(out, `${label} (full)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\);/m);
-    expect(out, `${label} (full)`).toContain("#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);");
-    expect(await parsedSetProps(out, 'R'), `${label} (parsed)`).toEqual([
-      { name: 'Height', value: 100 },
-      { name: 'Width', value: 40 },
-    ]);
-
-    const delta = writeDelta(store, view);
-    expect(delta, `${label} (delta)`).not.toMatch(/^#9=/m);
-    expect(delta, `${label} (delta)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\);/m);
-    expect(delta, `${label} (delta)`).toMatch(/IFCPROPERTYSET\('0ddddddddddddddddddddd',\$,'R','Set P',\(#12,#1[3-9]\)\);/);
+    expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   }
 
   const renamedInCases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
@@ -2076,6 +2065,123 @@ it('skips unwritable dead source members by id even when a new or renamed-in pro
   liveEdited.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
   expect(liveEdited.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(liveEdited.store, liveEdited.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});
+
+it('refuses slot-3 unwritable Unit and EnumerationReference on whole-set rename delete+set coherently with metadata donation (#13362 Neon r11 R11-2)', async () => {
+  const enumExtra = [
+    "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
+    "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
+    "#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);",
+    "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));",
+    "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+  ].join('\n');
+
+  const unitSlot3Cases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
+    {
+      label: '#9 slot-3 Unit BAD -> P -> R -> delete(R.Width) -> set(R.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.deleteProperty(1, 'R', 'Width');
+        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+    {
+      label: '#9 slot-3 Unit BAD -> delete(P.Width) -> P -> R -> set(R.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Width');
+        view.renameProperty([1], path('P'), path('R'));
+        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+    {
+      label: '#9 slot-3 Unit BAD -> P -> R -> P -> delete(P.Width) -> set(P.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.renameProperty([1], path('R'), path('P'));
+        view.deleteProperty(1, 'P', 'Width');
+        view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+    {
+      label: '#9 slot-3 Unit BAD -> no-rename delete(P.Width) -> set(P.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Width');
+        view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+  ];
+
+  for (const { label, act } of unitSlot3Cases) {
+    const { store, view, write } = await setup(pSetExtra);
+    act(view);
+    expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+
+  const enumSlot3Cases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
+    {
+      label: '#13 slot-3 EnumRef BAD -> P -> R -> delete(R.Status) -> set(R.Status, EXISTING)',
+      act: (view) => {
+        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.deleteProperty(1, 'R', 'Status');
+        view.setProperty(1, 'R', 'Status', 'EXISTING');
+      },
+    },
+    {
+      label: '#13 slot-3 EnumRef BAD -> delete(P.Status) -> P -> R -> set(R.Status, EXISTING)',
+      act: (view) => {
+        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Status');
+        view.renameProperty([1], path('P'), path('R'));
+        view.setProperty(1, 'R', 'Status', 'EXISTING');
+      },
+    },
+    {
+      label: '#13 slot-3 EnumRef BAD -> P -> R -> P -> delete(P.Status) -> set(P.Status, EXISTING)',
+      act: (view) => {
+        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.renameProperty([1], path('R'), path('P'));
+        view.deleteProperty(1, 'P', 'Status');
+        view.setProperty(1, 'P', 'Status', 'EXISTING');
+      },
+    },
+    {
+      label: '#13 slot-3 EnumRef BAD -> no-rename delete(P.Status) -> set(P.Status, EXISTING)',
+      act: (view) => {
+        view.setPositionalAttribute(13, 3, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Status');
+        view.setProperty(1, 'P', 'Status', 'EXISTING');
+      },
+    },
+  ];
+
+  for (const { label, act } of enumSlot3Cases) {
+    const { store, view, write } = await setup(enumExtra);
+    act(view);
+    expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  }
+
+  // Writable metadata donation controls stay coherent: without the BAD edit, #3 and #5 are still donated.
+  const writableUnit = await setup(pSetExtra);
+  writableUnit.view.renameProperty([1], path('P'), path('R'));
+  writableUnit.view.deleteProperty(1, 'R', 'Width');
+  writableUnit.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+  expect(writableUnit.write()).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\)/);
+  expect(writeDelta(writableUnit.store, writableUnit.view)).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\)/);
+
+  const writableEnum = await setup(enumExtra);
+  writableEnum.view.renameProperty([1], path('P'), path('R'));
+  writableEnum.view.deleteProperty(1, 'R', 'Status');
+  writableEnum.view.setProperty(1, 'R', 'Status', 'EXISTING');
+  expect(writableEnum.write()).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
+  expect(writeDelta(writableEnum.store, writableEnum.view)).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
 });
 
 it('refuses unwritable members on whole-set rename destinations when liveSetMembers drops the set or member, including empty-name edits (#13362)', async () => {

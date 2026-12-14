@@ -342,10 +342,11 @@ export function editedSourceMemberUnits(
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
   if (typeof view.getPropertyMutation !== 'function') return units;
-  for (const { name, record, reusable, removed } of members) {
+  for (const { id, name, record, reusable, removed } of members) {
     if (removed) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (!mutation || (mutation.deleteAll && !mutation.renamedFrom)) continue;
+    if (mutation.renamedFrom?.sourceId !== undefined && mutation.renamedFrom.sourceId !== id) continue;
     if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4

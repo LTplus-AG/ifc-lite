@@ -38,6 +38,11 @@ export const SOURCE_ONLY_VIEW: MetadataReadView = {
   getTombstones: () => EMPTY_TOMBSTONES,
 };
 
+/** SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime, so long-lived per-view caches must skip it. */
+export function cacheableReadView<V>(view: V | null | undefined): V | undefined {
+  return view && (view as unknown) !== SOURCE_ONLY_VIEW ? view : undefined;
+}
+
 interface EffectiveMetadataMemo {
   revision: number;
   source: IfcDataStore['source'];
@@ -112,8 +117,7 @@ export function retypedSourceType(store: IfcDataStore, expressId: number, view: 
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
-  // SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime; do not keep an unbounded row memo for no-view sweeps.
-  const cacheableView = view && view !== SOURCE_ONLY_VIEW ? view : undefined;
+  const cacheableView = cacheableReadView(view);
   let memo: EffectiveMetadataMemo | undefined;
   if (cacheableView) {
     let modelRecords = records.get(store);

@@ -9,7 +9,7 @@ import { parsedWriteValue } from './property-value-parser.js';
 import { resolveOwnMaterialDefIds } from './material-associations.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
-import { SOURCE_ONLY_VIEW } from './effective-metadata-record.js';
+import { cacheableReadView } from './effective-metadata-record.js';
 import { selectionRelationshipIds, selectionRelationshipCacheKey } from './selection-relationship-ids.js';
 import { selectionRelationshipOverlay, selectedRelationshipMembers } from './selection-relationship-overlay.js';
 
@@ -35,8 +35,7 @@ function writtenMarker(value: unknown): unknown {
 /** Source-empty accessors may retain closures over bytes the transport did not supply. */
 export function materialRecordReader(store: IfcDataStore, view?: MaterialReadView | null): MaterialRecordReader {
   const extractor = new EntityExtractor(store.source);
-  // SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime; do not retain unbounded rows for no-view sweeps.
-  const cacheableView = view && view !== SOURCE_ONLY_VIEW ? view : undefined;
+  const cacheableView = cacheableReadView(view);
   const revision = cacheableView?.getMutationRevision?.();
   let memo: { revision: number; rows: Map<number, EffectiveEntityRecord | null> } | undefined;
   if (cacheableView && revision !== undefined) {
@@ -74,8 +73,7 @@ interface Edges { own: Map<number, number[]>; types: Map<number, number[]>; unav
 const edgesCache = new WeakMap<IfcDataStore, WeakMap<MaterialReadView, { revision: number; data: Map<number, Edges> }>>();
 const relTypes = ['IFCRELASSOCIATESMATERIAL', 'IFCRELDEFINESBYTYPE'];
 function materialEdges(store: IfcDataStore, view: MaterialReadView, entityId: number, primaryId = entityId): Edges {
-  // SOURCE_ONLY_VIEW stays at revision 0 for the store's lifetime; do not retain unbounded edge caches for no-view sweeps.
-  const cacheableView = view !== SOURCE_ONLY_VIEW ? view : undefined;
+  const cacheableView = cacheableReadView(view);
   const revision = cacheableView?.getMutationRevision?.();
   const cached = cacheableView ? edgesCache.get(store)?.get(cacheableView) : undefined;
   const cacheKey = selectionRelationshipCacheKey(store, view, entityId, cached && cached.revision === revision ? cached.data : undefined, primaryId);

@@ -219,7 +219,7 @@ export function extractMaterialVolumes(
     const { volumeUnits, volumeRefused, lengthUnits, lengthRefused } = hasSource
         ? projectUnits(store, entityId, baseId, cache, metadata)
         : { volumeUnits: null, volumeRefused: false, lengthUnits: null, lengthRefused: false };
-    const state = materialAssignmentState(store, entityId, view ?? effectiveView);
+    const state = materialAssignmentState(store, entityId, view ?? SOURCE_ONLY_VIEW);
     const definitions = state.defIds.map(id => {
         const cached = cache.definitions.get(id);
         if (cached) return cached;

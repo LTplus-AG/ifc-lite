@@ -21,8 +21,8 @@
  *            whose latest `Build + WASM + Rust + Node` run succeeded, the
  *            walk deploy-nightly.yml uses (40 commits, one named check per
  *            commit, so no page to fall off). None green: skip, with a warning.
- *   pending  Is there anything to snapshot. Counted with @changesets/read
- *            from the target tree, as release.yml's `changesets-read` step.
+ *   pending  Is there anything to snapshot. Counted by @changesets/read's
+ *            file rule (lib/pending-changesets.mjs), before any install.
  *   vet      Is the publish plan safe. Reads `changeset publish-plan` output
  *            after `changeset version --snapshot nightly` and refuses unless
  *            every entry is a nightly version of THIS commit and no entry is
@@ -43,12 +43,11 @@
 
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 
 import { ghApiWithRetry } from './ci-release-cadence.mjs';
 import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { pendingChangesets } from './lib/pending-changesets.mjs';
 
 /** The repo's composite verdict on a push to main; deploy-nightly.yml gates on the same check. */
 export const CI_GATE = 'Build + WASM + Rust + Node';
@@ -138,9 +137,12 @@ const ghJson = (args) => JSON.parse(ghApiWithRetry(args));
 function readTarget(env) {
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
-  const tip = ghJson([`repos/${repo}/commits/main`, '--jq', '{sha}']).sha;
-  // One listing usually covers the walk; a commit missing from it is read on its own.
-  const listed = new Map(ghJson([`repos/${repo}/commits?sha=${tip}&per_page=100`, '--jq', '[.[] | {sha, parent: (.parents[0].sha // null)}]']).map((c) => [c.sha, c.parent]));
+  // The listing starts at main's tip and usually covers the walk; a commit
+  // missing from it (a long side branch merged in) is read on its own.
+  const commits = ghJson([`repos/${repo}/commits?sha=main&per_page=100`, '--jq', '[.[] | {sha, parent: (.parents[0].sha // null)}]']);
+  const tip = commits[0]?.sha;
+  if (!tip) throw new Error(`could not read main of ${repo}`);
+  const listed = new Map(commits.map((c) => [c.sha, c.parent]));
   const parentOf = (sha) => (listed.has(sha) ? listed.get(sha) : ghJson([`repos/${repo}/commits/${sha}`, '--jq', '{parent: (.parents[0].sha // null)}']).parent);
   const verdictOf = (sha) => {
     const page = ghJson(['--method', 'GET', `repos/${repo}/commits/${sha}/check-runs`, '-f', `check_name=${CI_GATE}`, '-F', 'per_page=100', '--jq', '{total: .total_count, runs: [.check_runs[] | {started_at, conclusion, status}]}']);
@@ -151,22 +153,16 @@ function readTarget(env) {
   return pickGreenCommit({ tip, parentOf, verdictOf });
 }
 
-/** The pending changesets in `cwd`, read as changesets/action reads them. */
-async function countPending(cwd) {
-  const req = createRequire(createRequire(join(cwd, '/')).resolve('@changesets/cli/package.json'));
-  const { readPreState } = await import(req.resolve('@changesets/pre'));
-  const { readChangesets } = await import(req.resolve('@changesets/read'));
-  const pre = await readPreState(cwd);
-  if (pre?.mode === 'pre') throw new Error('changesets is in pre mode; snapshot releases are not allowed there');
-  return (await readChangesets(cwd)).length;
-}
+const countPending = (cwd) => pendingChangesets(cwd).length;
 
 /** The `nightly` dist-tag of a package on npm, or null (no tag, or no package). */
 function npmNightly(name) {
   try {
     return execFileSync('npm', ['view', name, `dist-tags.${NIGHTLY_TAG}`], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim() || null;
   } catch (error) {
-    if (/E404|404 Not Found/.test(`${error.stderr ?? ''}`)) return null;
+    // As verify-npm-publish.js: npm's own E404 line, colour codes stripped.
+    // eslint-disable-next-line no-control-regex
+    if (/^npm (?:error|ERR!) code E404\b/m.test(String(error.stderr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))) return null;
     throw error;
   }
 }
@@ -206,7 +202,8 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     if (file?.version !== 1 || !Array.isArray(file.plan)) throw new Error('not a version 1 publish plan');
     const privateNames = new Set(readManifests(cwd).filter((m) => m.json.private === true).map((m) => m.json.name));
     const { plan, releases, problems } = vetPlan({ plan: file.plan, sha, privateNames });
-    for (const r of releases) console.log(`  ${r.name}@${r.version} -> ${r.tag}`);
+    const list = releases.map((r) => `${r.name}@${r.version} (${r.tag})`);
+    for (const l of list) console.log(`  ${l}`);
     if (problems.length > 0) {
       for (const p of problems) console.log(`::error title=Nightly publish plan refused::${p}`);
       outputs.publish = 'false';
@@ -221,7 +218,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     } else {
       writeFileSync(out, `${JSON.stringify({ version: 1, plan }, null, 2)}\n`);
       outputs.publish = 'true';
-      line = `nightly: ${releases.length} package(s) to publish to "${NIGHTLY_TAG}" from ${sha.slice(0, 9)}`;
+      line = `nightly: ${releases.length} package(s) to publish to "${NIGHTLY_TAG}" from ${sha.slice(0, 9)}\n\n\`\`\`\n${list.join('\n')}\n\`\`\``;
     }
   } else {
     throw new Error('usage: release-nightly.mjs target | pending | vet --plan <file> --out <file> --sha <commit>');

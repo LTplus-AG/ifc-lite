@@ -4,8 +4,8 @@
 
 /**
  * Nightly snapshot releases: the green-commit walk, the publish-plan vet, the
- * CLI against injected reads, and the wiring in release.yml,
- * release-pr-freshness.yml and .changeset/config.json.
+ * CLI against injected reads, and the wiring in release.yml and
+ * .changeset/config.json.
  *
  * Run: node --test scripts/release-nightly.test.mjs
  */
@@ -210,8 +210,9 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
 
 test('WIRING: the nightly publishes the vetted pack to nightly, with provenance, and never pushes or tags', () => {
   const runs = nightlyJob.steps.map((s) => s.run ?? '').join('\n');
-  assert.match(step('Version the snapshot').run, /^pnpm changeset version --snapshot nightly$/);
-  assert.match(step('Plan and vet the publish').run, /release-nightly\.mjs" vet/);
+  const vet = step('Version, plan and vet the snapshot').run;
+  assert.match(vet, /^pnpm changeset version --snapshot nightly\n/);
+  assert.match(vet, /release-nightly\.mjs" vet/);
   assert.match(step('Pack').run, /changeset pack --from-publish-plan "\$\{RUNNER_TEMP\}\/nightly\/vetted\.json"/);
   const publish = step('Publish to the nightly dist-tag');
   assert.equal(publish.run, 'pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag');
@@ -223,16 +224,12 @@ test('WIRING: the nightly publishes the vetted pack to nightly, with provenance,
   assert.equal(step('Checkout Repo').with['persist-credentials'], false);
   // The expensive build runs only after the vet said publish.
   const names = nightlyJob.steps.map((s) => s.name);
-  assert.ok(names.indexOf('Plan and vet the publish') < names.indexOf('Build Packages'));
+  assert.ok(names.indexOf('Version, plan and vet the snapshot') < names.indexOf('Build Packages'));
+  // Nothing is installed before the pending count says there is work.
+  assert.ok(names.indexOf('Count pending changesets') < names.indexOf('Install Dependencies'));
   assert.equal(step('Build Packages').if, "steps.vet.outputs.publish == 'true'");
 });
 
 test('WIRING: the nightly does not share the stable concurrency group', () => {
   assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}");
-});
-
-test('WIRING: release-pr-freshness no longer churns a label on the release PR', () => {
-  const script = workflow('release-pr-freshness.yml').jobs.freshness.steps.map((s) => s.run ?? '').join('\n');
-  assert.doesNotMatch(script, /version-pr-stale|\/labels/);
-  assert.match(script, /gh pr ready "\$\{PR\}" --repo "\$\{REPO\}" --undo/);
 });

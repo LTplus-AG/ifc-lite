@@ -990,12 +990,17 @@ jobs:
           git fetch --no-tags --depth=1 origin "${SHA}"
           git checkout --detach "${SHA}"
 
-      - name: Setup pnpm
+      - name: Count pending changesets
+        id: pending
         if: steps.target.outputs.sha != ''
+        run: node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" pending
+
+      - name: Setup pnpm
+        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        if: steps.target.outputs.sha != ''
+        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # npm >= 11.5.1 for trusted publishing; see the `release` job.
@@ -1003,27 +1008,19 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install Dependencies
-        if: steps.target.outputs.sha != ''
+        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
         run: pnpm install --frozen-lockfile
-
-      - name: Count pending changesets
-        id: pending
-        if: steps.target.outputs.sha != ''
-        run: node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" pending
 
       # No GITHUB_TOKEN here on purpose: the changelog's GitHub enrichment
       # then falls back to the plain summary (.changeset/changelog-resilient.cjs)
       # instead of one API call per changeset for a changelog nobody commits.
-      - name: Version the snapshot
-        if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
-        run: pnpm changeset version --snapshot nightly
-
-      - name: Plan and vet the publish
+      - name: Version, plan and vet the snapshot
         id: vet
         if: steps.pending.outputs.count != '' && steps.pending.outputs.count != '0'
         env:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
+          pnpm changeset version --snapshot nightly
           pnpm changeset publish-plan --output "${RUNNER_TEMP}/nightly/plan.json"
           node "${RUNNER_TEMP}/nightly/scripts/release-nightly.mjs" vet \
             --plan "${RUNNER_TEMP}/nightly/plan.json" --out "${RUNNER_TEMP}/nightly/vetted.json" --sha "${SHA}"
@@ -1047,6 +1044,10 @@ jobs:
         if: steps.vet.outputs.publish == 'true' && steps.fixtures-cache.outputs.cache-hit != 'true'
         run: pnpm fixtures
 
+      - name: Verify fixtures
+        if: steps.vet.outputs.publish == 'true'
+        run: pnpm fixtures:check
+
       # Built AFTER versioning, so anything that embeds its package version
       # embeds the nightly one. The same checks `pnpm release` runs.
       - name: Build Packages
@@ -1061,29 +1062,22 @@ jobs:
           for f in ifc-lite_bg.wasm ifc-lite.js ifc-lite.d.ts; do
             test -s "packages/wasm/pkg-core/$f" || { echo "::error::packages/wasm/pkg-core/$f missing: BUILD_CORE=1 did not reach scripts/build-wasm.sh"; exit 1; }
           done
+          grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
 
       # Exactly the vetted plan is packed and then published.
       - name: Pack
         if: steps.vet.outputs.publish == 'true'
-        run: pnpm changeset pack --from-publish-plan "${RUNNER_TEMP}/nightly/vetted.json" --out-dir "${RUNNER_TEMP}/nightly/packs"
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          pnpm changeset pack --from-publish-plan "${RUNNER_TEMP}/nightly/vetted.json" --out-dir "${RUNNER_TEMP}/nightly/packs"
+          if [ "${DRY_RUN}" = "true" ]; then echo "Dry run: packed, not published." | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Publish to the nightly dist-tag
         if: steps.vet.outputs.publish == 'true' && inputs.dry_run != true
         env:
           NPM_CONFIG_PROVENANCE: 'true'
         run: pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag
-
-      - name: Summarize
-        if: ${{ !cancelled() && steps.vet.outputs.publish == 'true' }}
-        env:
-          DRY_RUN: ${{ inputs.dry_run == true }}
-        run: |
-          {
-            if [ "${DRY_RUN}" = "true" ]; then echo "Dry run: packed, not published."; fi
-            echo '```'
-            node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plan.flat()) console.log(r.name + "@" + r.version + " (" + r.tag + ")")' "${RUNNER_TEMP}/nightly/vetted.json"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
   report-nightly-failure:
     needs: [nightly]

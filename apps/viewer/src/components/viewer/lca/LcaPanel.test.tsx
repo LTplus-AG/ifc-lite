@@ -1,0 +1,77 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { federationRegistry } from '@ifc-lite/renderer';
+import { render, cleanup, click, waitFor } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { EMPTY_HISTORY } from '@/lib/lca/override-history';
+import { UNQUANTIFIED_COLOUR } from '@/lib/lca/impact-colours';
+import { LCA_OVERLAY_LAYER_ID } from './useLcaImpactColours';
+import { LcaPanel } from './LcaPanel.js';
+
+const entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'IfcSlab' }];
+// The same local ids in both models: only the federated ids tell them apart.
+let offsetB = 0;
+const ids = () => [10, 11, offsetB + 10, offsetB + 11];
+
+describe('LcaPanel (#13356)', () => {
+  beforeEach(() => {
+    federationRegistry.clear();
+    federationRegistry.registerModel('a', 100);
+    federationRegistry.registerModel('b', 100);
+    offsetB = federationRegistry.getOffset('b')!;
+    assert.ok(offsetB > 11);
+    useViewerStore.setState({
+      ...fixtureModels(fixtureModel('a', { idOffset: 0, entities }), fixtureModel('b', { idOffset: offsetB, entities })),
+      mutationViews: new Map(),
+      mutationVersion: 0,
+      lcaOverrides: EMPTY_HISTORY,
+      lcaColoursShown: false,
+      lcaIndicator: 'gwp',
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    federationRegistry.clear();
+    useViewerStore.getState().removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
+  });
+
+  it('shows the dataset edition and lists unquantified shares instead of pricing them at zero', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.textContent?.includes('Dataset: KBOB 2009-1-2022-v9.0') ?? false, 'the dataset edition');
+    const gaps = container.querySelector('[data-testid="lca-gaps"]');
+    assert.match(gaps?.textContent ?? '', /No material volumes\s*4/);
+    assert.match(container.textContent ?? '', /4 shares were not calculated, so the total is partial\./);
+    // Nothing calculated: the material shows no impact rather than 0.
+    const row = [...container.querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('(no material)'));
+    assert.ok(row, 'the unnamed shares form one row');
+    assert.match(row.textContent ?? '', /4 elements/);
+    assert.match(row.textContent ?? '', /–/);
+  });
+
+  it('selects a row across models by federated id', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
+    click(container.querySelector('tbody button')!);
+    assert.deepEqual([...useViewerStore.getState().selectedEntityIds].sort((x, y) => x - y), ids());
+  });
+
+  it('colours unquantified elements grey while colour by impact is on, and removes the layer when off', async () => {
+    const container = render(<LcaPanel />);
+    await waitFor(() => container.querySelector('tbody button') !== null, 'a material row');
+    const toggle = container.querySelector<HTMLButtonElement>('[data-panel-action="lca-colour"]');
+    assert.ok(toggle);
+    click(toggle);
+    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer');
+    const colours = useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID)?.colorOverrides;
+    assert.deepEqual([...(colours?.keys() ?? [])].sort((x, y) => x - y), ids());
+    assert.deepEqual(colours?.get(offsetB + 10), UNQUANTIFIED_COLOUR);
+    click(toggle);
+    await waitFor(() => !useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the impact layer removed');
+  });
+});

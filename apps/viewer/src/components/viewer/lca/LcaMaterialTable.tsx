@@ -1,0 +1,98 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Impacts by material, largest first for the chosen indicator. A row selects
+ * its elements; its pencil opens the what-if editor.
+ */
+
+import { useMemo, useState } from 'react';
+import { Pencil } from 'lucide-react';
+import { materialKey, type IndicatorKey, type LcaDataset, type LcaResult, type Override } from '@ifc-lite/lca';
+import { IconButton } from '@/components/ui/icon-button';
+import { useTranslation } from '@/i18n/useTranslation';
+import { useViewerStore } from '@/store';
+import { selectLcaElements } from '@/lib/lca/select-elements';
+import { LcaWhatIfEditor } from './LcaWhatIfEditor';
+
+interface Props {
+  result: LcaResult;
+  dataset: LcaDataset;
+  indicator: IndicatorKey;
+  overrides: readonly Override[];
+  format: (value: number) => string;
+}
+
+export function LcaMaterialTable({ result, dataset, indicator, overrides, format }: Props) {
+  const { t } = useTranslation();
+  const setOverride = useViewerStore((s) => s.setLcaOverride);
+  const removeOverride = useViewerStore((s) => s.removeLcaOverride);
+  const [editing, setEditing] = useState<string | null>(null);
+  const byCode = useMemo(() => new Map(dataset.materials.map((m) => [m.code, m])), [dataset]);
+  const rows = useMemo(
+    () => [...result.byMaterial].sort((a, b) => Math.abs(b.impacts[indicator].total) - Math.abs(a.impacts[indicator].total)),
+    [result, indicator],
+  );
+  return (
+    <table className="w-full table-fixed text-xs">
+      <thead className="text-left text-muted-foreground">
+        <tr>
+          <th className="w-[38%] py-1 font-normal">{t('lcaPanel.col.material')}</th>
+          <th className="w-[38%] py-1 font-normal">{t('lcaPanel.col.entry')}</th>
+          <th className="py-1 text-right font-normal">{t('lcaPanel.col.impact')}</th>
+          <th className="w-7"><span className="sr-only">{t('lcaPanel.whatIf.badge')}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const key = row.materialName ?? '';
+          const label = row.materialName ?? t('lcaPanel.unnamed');
+          const entry = row.code ? byCode.get(row.code) : undefined;
+          const override = row.materialName ? overrides.find((o) => materialKey(o.materialName) === key) : undefined;
+          return [
+            <tr key={key} className="border-t border-border align-top">
+              <td className="py-1 pr-1">
+                <button type="button" className="w-full truncate text-left hover:underline" title={t('lcaPanel.select', { material: label })} onClick={() => selectLcaElements(row.elementIds)}>
+                  {label}
+                </button>
+                <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
+              </td>
+              <td className="truncate py-1 pr-1" title={entry ? `${entry.code} ${entry.name.de}` : undefined}>
+                {entry ? `${entry.code} ${entry.name.de}` : <span className="text-muted-foreground">{t('lcaPanel.unmatched')}</span>}
+                {override && <span className="ml-1 rounded bg-primary/15 px-1 text-primary">{t('lcaPanel.whatIf.badge')}</span>}
+              </td>
+              {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}
+              <td className="py-1 text-right tabular-nums">
+                {row.quantity ? format(row.impacts[indicator].total) : '–'}
+                {row.quantity && <span className="block text-muted-foreground">{`${format(row.quantity.value)} ${row.quantity.unit}`}</span>}
+              </td>
+              <td className="py-1 text-right">
+                {row.materialName && (
+                  <IconButton label={t('lcaPanel.whatIf.edit', { material: label })} size="icon-sm" variant="ghost" onClick={() => setEditing(editing === key ? null : key)}>
+                    <Pencil />
+                  </IconButton>
+                )}
+              </td>
+            </tr>,
+            editing === key && row.materialName ? (
+              <tr key={`${key}:edit`}>
+                <td colSpan={4} className="pb-2">
+                  <LcaWhatIfEditor
+                    materialName={row.materialName}
+                    dataset={dataset}
+                    current={override}
+                    initialCode={row.code}
+                    onApply={setOverride}
+                    onRemove={() => removeOverride(row.materialName ?? '')}
+                    onDone={() => setEditing(null)}
+                  />
+                </td>
+              </tr>
+            ) : null,
+          ];
+        })}
+      </tbody>
+    </table>
+  );
+}

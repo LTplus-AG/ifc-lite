@@ -1,0 +1,61 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * One material's what-if: the KBOB entry to use instead and a quantity
+ * factor. Applying records it in the panel's undo history.
+ */
+
+import { useState } from 'react';
+import type { LcaDataset, Override } from '@ifc-lite/lca';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { useTranslation } from '@/i18n/useTranslation';
+
+interface Props {
+  materialName: string;
+  dataset: LcaDataset;
+  current: Override | undefined;
+  initialCode: string | null;
+  onApply: (override: Override) => void;
+  onRemove: () => void;
+  onDone: () => void;
+}
+
+export function LcaWhatIfEditor({ materialName, dataset, current, initialCode, onApply, onRemove, onDone }: Props) {
+  const { t } = useTranslation();
+  const [code, setCode] = useState(current?.code ?? initialCode ?? dataset.materials[0]?.code ?? '');
+  const [factor, setFactor] = useState(String(current?.quantityFactor ?? 1));
+  const value = Number(factor);
+  const valid = factor.trim() !== '' && Number.isFinite(value) && value >= 0;
+  return (
+    <form
+      className="space-y-2 rounded border border-border p-2"
+      aria-label={t('lcaPanel.whatIf.edit', { material: materialName })}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid || !code) return;
+        onApply({ materialName, code, ...(value === 1 ? {} : { quantityFactor: value }) });
+        onDone();
+      }}
+    >
+      <label className="block text-xs">
+        {t('lcaPanel.whatIf.entry')}
+        <select className="mt-1 w-full rounded border border-border bg-background p-1 text-xs" value={code} onChange={(e) => setCode(e.target.value)}>
+          {dataset.materials.map((m) => <option key={m.code} value={m.code}>{`${m.code} ${m.name.de} (${m.unit})`}</option>)}
+        </select>
+      </label>
+      <label className="block text-xs">
+        {t('lcaPanel.whatIf.factor')}
+        <Input className="mt-1 h-7 text-xs" inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} aria-invalid={!valid} />
+      </label>
+      {!valid && <p className="text-xs text-destructive">{t('lcaPanel.whatIf.factorInvalid')}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={!valid || !code}>{t('lcaPanel.whatIf.apply')}</Button>
+        {current && <Button type="button" size="sm" variant="outline" onClick={() => { onRemove(); onDone(); }}>{t('lcaPanel.whatIf.remove')}</Button>}
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>{t('lcaPanel.whatIf.cancel')}</Button>
+      </div>
+    </form>
+  );
+}

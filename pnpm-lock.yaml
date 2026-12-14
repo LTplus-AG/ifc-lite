@@ -375,6 +375,9 @@ importers:
       '@ifc-lite/ifcx':
         specifier: workspace:^
         version: link:../../packages/ifcx
+      '@ifc-lite/lca':
+        specifier: workspace:^
+        version: link:../../packages/lca
       '@ifc-lite/lens':
         specifier: workspace:^
         version: link:../../packages/lens

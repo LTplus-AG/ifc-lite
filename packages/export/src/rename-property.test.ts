@@ -1688,14 +1688,20 @@ it('keeps native members, units, metadata base, and unwritable checks after whol
   expect(fallbackOut).toContain("#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);");
   expect(fallbackOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',");
 
-  // 4. Unwritable native member edit on P (with moved empty after delete+set) still refuses export after P -> R -> P.
-  const unwritable = await setup(extra);
-  unwritable.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
-  unwritable.view.renameProperty([1], path('P'), path('R'));
-  unwritable.view.renameProperty([1], path('R'), path('P'));
-  unwritable.view.deleteProperty(1, 'P', 'Width');
-  unwritable.view.setProperty(1, 'P', 'Width', 40, PropertyValueType.Real);
-  expect(unwritable.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  // 4a. Unwritable set-level HasProperties edit on P refuses export after P -> R -> P.
+  const unwritableSet = await setup(extra);
+  unwritableSet.view.setPositionalAttribute(10, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+  unwritableSet.view.deleteProperty(1, 'P', 'Status');
+  unwritableSet.view.renameProperty([1], path('P'), path('R'));
+  unwritableSet.view.renameProperty([1], path('R'), path('P'));
+  expect(unwritableSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  // 4b. Unwritable member Name edit on #9 (absent from moved) refuses export after P -> R -> P.
+  const unwritableMember = await setup(extra);
+  unwritableMember.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+  unwritableMember.view.renameProperty([1], path('P'), path('R'));
+  unwritableMember.view.renameProperty([1], path('R'), path('P'));
+  expect(unwritableMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
   // 5. Control: genuine deletePropertySet + createPropertySet followed by P -> R -> P still blocks deleted unit #3.
   const recreated = await setup(extra);
@@ -1888,14 +1894,13 @@ it('agrees between full and deltaOnly export for deleted vs live/set-level unwri
   expect(badSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(badSet.store, badSet.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
-  // Control 2: deleted and recreated member still refuses in both full and deltaOnly.
-  const recreated = await setup(pSetExtra);
-  recreated.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
-  recreated.view.renameProperty([1], path('P'), path('R'));
-  recreated.view.deleteProperty(1, 'R', 'Width');
-  recreated.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
-  expect(recreated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(recreated.store, recreated.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  // Control 2: live edited member (no delete) still refuses in both full and deltaOnly.
+  const liveEdited = await setup(pSetExtra);
+  liveEdited.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  liveEdited.view.renameProperty([1], path('P'), path('R'));
+  liveEdited.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+  expect(liveEdited.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(liveEdited.store, liveEdited.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
   // Control 3: live renamed member still refuses in both full and deltaOnly.
   const renamedMember = await setup(pSetExtra);
@@ -1953,4 +1958,97 @@ it('defers a leading removed sibling to the restored sourceId in liveSetMembers 
     { name: 'Status', value: 'NEW' },
     { name: 'Width', value: 35 },
   ]);
+});
+
+it('skips unwritable dead source members by id even when a new or renamed-in property reuses the name on a whole-set rename destination (#13362)', async () => {
+  const newValueCases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
+    {
+      label: 'unwritable #9 -> delete(P.Width) -> P -> R -> set(R.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Width');
+        view.renameProperty([1], path('P'), path('R'));
+        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+    {
+      label: 'unwritable #9 -> P -> R -> delete(R.Width) -> set(R.Width, 40)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.deleteProperty(1, 'R', 'Width');
+        view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+      },
+    },
+  ];
+
+  for (const { label, act } of newValueCases) {
+    const { store, view, write } = await setup(pSetExtra);
+    act(view);
+
+    const out = write();
+    expect(out, `${label} (full)`).not.toMatch(/^#9=/m);
+    expect(out, `${label} (full)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\);/m);
+    expect(out, `${label} (full)`).toContain("#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);");
+    expect(await parsedSetProps(out, 'R'), `${label} (parsed)`).toEqual([
+      { name: 'Height', value: 100 },
+      { name: 'Width', value: 40 },
+    ]);
+
+    const delta = writeDelta(store, view);
+    expect(delta, `${label} (delta)`).not.toMatch(/^#9=/m);
+    expect(delta, `${label} (delta)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width',\$,IFCREAL\(40\.?0*\),#3\);/m);
+    expect(delta, `${label} (delta)`).toMatch(/IFCPROPERTYSET\('0ddddddddddddddddddddd',\$,'R','Set P',\(#12,#1[3-9]\)\);/);
+  }
+
+  const renamedInCases: Array<{ label: string; act: (view: MutablePropertyView) => void }> = [
+    {
+      label: 'variant (a): delete(P.Width) -> P -> R -> rename(R.Height -> R.Width)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.deleteProperty(1, 'P', 'Width');
+        view.renameProperty([1], path('P'), path('R'));
+        view.renameProperty([1], path('R', 'Height'), path('R', 'Width'));
+      },
+    },
+    {
+      label: 'variant (b): P -> R -> delete(R.Width) -> rename(R.Height -> R.Width)',
+      act: (view) => {
+        view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+        view.renameProperty([1], path('P'), path('R'));
+        view.deleteProperty(1, 'R', 'Width');
+        view.renameProperty([1], path('R', 'Height'), path('R', 'Width'));
+      },
+    },
+  ];
+
+  for (const { label, act } of renamedInCases) {
+    const { store, view, write } = await setup(pSetExtra);
+    act(view);
+
+    const out = write();
+    expect(out, `${label} (full)`).not.toMatch(/^#9=/m);
+    expect(out, `${label} (full)`).not.toMatch(/^#12=/m);
+    expect(out, `${label} (full)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width','Nominal',IFCLENGTHMEASURE\(100\.\),#3\);/m);
+    expect(await parsedSetProps(out, 'R'), `${label} (parsed)`).toEqual([
+      { name: 'Width', value: 100 },
+    ]);
+
+    const delta = writeDelta(store, view);
+    expect(delta, `${label} (delta)`).not.toMatch(/^#9=/m);
+    expect(delta, `${label} (delta)`).toMatch(/^#1[3-9]=IFCPROPERTYSINGLEVALUE\('Width','Nominal',IFCLENGTHMEASURE\(100\.\),#3\);/m);
+  }
+
+  // Controls where #9 is live (no delete) with the unwritable edit must still refuse.
+  const liveUntouched = await setup(pSetExtra);
+  liveUntouched.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  liveUntouched.view.renameProperty([1], path('P'), path('R'));
+  expect(liveUntouched.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+
+  const liveEdited = await setup(pSetExtra);
+  liveEdited.view.setPositionalAttribute(9, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  liveEdited.view.renameProperty([1], path('P'), path('R'));
+  liveEdited.view.setProperty(1, 'R', 'Width', 40, PropertyValueType.Real);
+  expect(liveEdited.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(() => writeDelta(liveEdited.store, liveEdited.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });

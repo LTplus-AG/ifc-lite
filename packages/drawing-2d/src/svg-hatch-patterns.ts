@@ -5,7 +5,7 @@
 import type { HatchPatternType } from './styles.js';
 
 /** Hatch types filled through a `<pattern>`; solid, glass and none fill without one. */
-export type PatternHatchType = Exclude<HatchPatternType, 'solid' | 'glass' | 'none'>;
+type PatternHatchType = Exclude<HatchPatternType, 'solid' | 'glass' | 'none'>;
 
 type PatternBody = (s: number) => { size: number; rotate?: number; body: string };
 

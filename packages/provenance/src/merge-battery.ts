@@ -593,7 +593,7 @@ export interface MergeBatteryOptions {
 }
 
 /** Ground-truth tally for one class of flagged schedule (B4.2). */
-export interface ConflictClassTally {
+interface ConflictClassTally {
   flagged: number;
   /** Ground truth says the orders genuinely do not commute. */
   trueConflicts: number;

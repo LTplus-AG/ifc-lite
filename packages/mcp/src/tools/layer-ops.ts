@@ -21,7 +21,7 @@ import type { IfcxFile } from '@ifc-lite/ifcx';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { ifcClassOfAttributes } from './layer-store.js';
 
-export type DraftOpKind = 'create_entity' | 'set_attribute' | 'set_property' | 'delete_entity';
+type DraftOpKind = 'create_entity' | 'set_attribute' | 'set_property' | 'delete_entity';
 
 export interface DraftOpInput {
   op: DraftOpKind;
@@ -41,7 +41,7 @@ const PSET_QTO_RE = /(?:^|::)((?:Pset|Qto)_[A-Za-z0-9_]+)(?:::|$)/;
  * key carries one, else the last `::` segment (write-time and publish-time
  * use the same normalization so they cannot drift).
  */
-export function mutationTarget(attributeKey: string): string {
+function mutationTarget(attributeKey: string): string {
   const match = PSET_QTO_RE.exec(attributeKey);
   if (match) return match[1];
   const segments = attributeKey.split('::');
@@ -91,7 +91,7 @@ export function assertOpWithinClaims(
   });
 }
 
-export interface ScopeMismatch {
+interface ScopeMismatch {
   path: string;
   capability: string;
   ifcType?: string;

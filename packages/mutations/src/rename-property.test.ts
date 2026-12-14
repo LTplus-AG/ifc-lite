@@ -3526,3 +3526,68 @@ it('keeps a plain-deleted base property hidden after moving another property int
   expect(control.getPropertyValue(1, 'Q', 'Y')).toBe('from11');
   expect(control.getPropertyValue(1, 'R', 'W')).toBe('from10');
 });
+
+it('reports no effective change for round-trip property renames while preserving real same-value moves (#13362 code review r15 finding 3)', () => {
+  // 1. Same-set round trip P.X -> P.Y -> P.X leaves no effective change.
+  const sameSet = new MutablePropertyView(null, 'model');
+  sameSet.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  sameSet.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  sameSet.renameProperty([1], member('P', 'Y'), member('P', 'X'));
+  expect(sameSet.getEffectiveChanges()).toEqual([]);
+  expect(sameSet.getModifiedEntityCount()).toBe(0);
+
+  // 2. Cross-set round trip P.X -> Q.Y -> P.X leaves no effective change.
+  const crossSet = new MutablePropertyView(null, 'model');
+  crossSet.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  crossSet.renameProperty([1], member('P', 'X'), member('Q', 'Y'));
+  crossSet.renameProperty([1], member('Q', 'Y'), member('P', 'X'));
+  expect(crossSet.getEffectiveChanges()).toEqual([]);
+  expect(crossSet.getModifiedEntityCount()).toBe(0);
+
+  // 3. Id-less round trip P.X -> P.Y -> P.X leaves no effective change.
+  const idless = new MutablePropertyView(null, 'model');
+  idless.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ name: 'X', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  idless.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  idless.renameProperty([1], member('P', 'Y'), member('P', 'X'));
+  expect(idless.getEffectiveChanges()).toEqual([]);
+
+  // 4. Control: cross-set move into a deleted same-value slot still reports the move.
+  const sameValMove = new MutablePropertyView(null, 'model');
+  sameValMove.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ expressId: 10, name: 'Width', value: 'x', type: PropertyValueType.String }] },
+    { name: 'B', properties: [{ expressId: 20, name: 'Size', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  sameValMove.deleteProperty(1, 'B', 'Size');
+  sameValMove.renameProperty([1], member('A', 'Width'), member('B', 'Size'));
+  expect(sameValMove.getEffectiveChanges()).toContainEqual({
+    entityId: 1,
+    kind: 'property',
+    setName: 'B',
+    name: 'Size',
+    previousValue: 'x',
+    newValue: 'x',
+  });
+
+  // 5. Control: in-session property (renameDestination without renamedFrom) moved into a deleted same-value slot still reports the move.
+  const inSessionMove = new MutablePropertyView(null, 'model');
+  inSessionMove.setOnDemandExtractor(() => [
+    { name: 'B', properties: [{ expressId: 20, name: 'Size', value: 'x', type: PropertyValueType.String }] },
+  ]);
+  inSessionMove.setProperty(1, 'N', 'Temp', 'x');
+  inSessionMove.deleteProperty(1, 'B', 'Size');
+  inSessionMove.renameProperty([1], member('N', 'Temp'), member('B', 'Size'));
+  expect(inSessionMove.getEffectiveChanges()).toContainEqual({
+    entityId: 1,
+    kind: 'property',
+    setName: 'B',
+    name: 'Size',
+    previousValue: 'x',
+    newValue: 'x',
+  });
+});

@@ -215,7 +215,10 @@ function collectPropertyChanges(
           newValue: mutation.operation === 'DELETE' ? undefined : stringifyEffectiveValue(mutation.value),
           deleted: mutation.operation === 'DELETE' ? true : undefined,
         };
-        if (mutation.renamedFrom || mutation.renameDestination || mutation.renameRemoval || mutation.deleteAll) {
+        const movedIntoKey = mutation.renamedFrom
+          ? mutation.renamedFrom.psetName !== pset.name || mutation.renamedFrom.property.name !== prop.name
+          : Boolean(mutation.renameDestination);
+        if (movedIntoKey || mutation.renameRemoval || mutation.deleteAll) {
           preserveNoOp.add(change);
         }
         changes.push(change);

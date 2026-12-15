@@ -53,10 +53,12 @@ afterEach(() => {
 function stubMap(error?: Error, { painterDestroyThrows = false, modelLoadStarts = false } = {}) {
   const counts = { constructed: 0, released: 0, paintersDestroyed: 0 };
   let loseFromGpu: (() => void) | undefined;
+  let restoreFromGpu: (() => void) | undefined;
   const probeContext = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => {} } : null) };
   mock.method(HTMLCanvasElement.prototype, 'getContext', function (this: HTMLCanvasElement, kind: string) {
     if (kind !== 'webgl2') return null;
     if (!this.classList.contains('maplibregl-canvas')) return probeContext;
+    restoreFromGpu = () => this.dispatchEvent(new Event('webglcontextrestored'));
     let lost = false;
     const dispatchLoss = () => {
       lost = true;
@@ -82,16 +84,24 @@ function stubMap(error?: Error, { painterDestroyThrows = false, modelLoadStarts 
   });
   // No sizing or style fetch: the map only has to get far enough to take its controls.
   mock.method(maplibre.Map.prototype, 'resize', function (this: maplibre.Map) { return this; });
+  mock.method(maplibre.Map.prototype, '_resizeInternal', () => undefined);
   mock.method(maplibre.Map.prototype, 'setStyle', function (this: maplibre.Map) { return this; });
   mock.method(maplibre.Map.prototype, 'addControl', function (this: maplibre.Map) {
     if (modelLoadStarts) useViewerStore.setState({ loading: true });
     if (error) throw error;
     return this;
   });
-  return { counts, loseFromGpu: () => {
-    assert.ok(loseFromGpu, 'the map acquired a context');
-    loseFromGpu();
-  } };
+  return {
+    counts,
+    loseFromGpu: () => {
+      assert.ok(loseFromGpu, 'the map acquired a context');
+      loseFromGpu();
+    },
+    restoreFromGpu: () => {
+      assert.ok(restoreFromGpu, 'the map acquired a context');
+      restoreFromGpu();
+    },
+  };
 }
 
 /** Net listeners MapLibre left on `window` and `document`, by type, and on its worker pool. */
@@ -188,6 +198,30 @@ it('GPU loss during deferred release contains the painter throw and preserves th
   assert.deepEqual(capture.mock.calls.map((call) => call.arguments[0]), [error], 'the backstop reports the original error once');
   assert.equal(counts.released, 0, 'a context already lost by the GPU is not lost again');
   assert.deepEqual(live(), { online: 0, blur: 0, mousemove: 0, mouseup: 0, restart: 0 });
+});
+
+it('deferred release cleans up a throwing replacement painter after GPU restoration (#13809)', async () => {
+  const error = new TypeError('control failed');
+  const { counts, loseFromGpu, restoreFromGpu } = stubMap(error, { painterDestroyThrows: true, modelLoadStarts: true });
+  const capture = mock.method(posthog, 'captureException', () => undefined);
+  const live = trackMapListeners();
+
+  try {
+    await mountUntilFallback();
+    loseFromGpu();
+    restoreFromGpu();
+    assert.equal(counts.constructed, 2, 'MapLibre reinstalled a painter before release');
+    assert.equal(counts.paintersDestroyed, 1, 'only the lost painter has been destroyed');
+    assert.equal(counts.released, 0, 'the restored context is still live during the model load');
+  } finally {
+    act(() => useViewerStore.setState({ loading: false }));
+    await waitFor(() => counts.paintersDestroyed === 2, 'the deferred release reaches the replacement painter');
+  }
+
+  assert.deepEqual(live(), { online: 0, blur: 0, mousemove: 0, mouseup: 0, restart: 0 }, 'remove detaches the listeners after destroying the replacement painter');
+  assert.equal(counts.released, 1, 'the restored context is released once');
+  assert.deepEqual(uncaught, []);
+  assert.deepEqual(capture.mock.calls.map((call) => call.arguments[0]), [error]);
 });
 
 /** `MAP_CONSTRUCTION_ATTEMPTS` (#13699), spelled out so this file still loads, and fails, without the cap. */

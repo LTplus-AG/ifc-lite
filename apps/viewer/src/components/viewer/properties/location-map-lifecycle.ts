@@ -147,6 +147,8 @@ function deferRelease(release: () => void) {
   });
 }
 
+const guardedPainters = new WeakSet<MapInstance['painter']>();
+
 /**
  * Make `painter.destroy()` log instead of throw. `remove()`
  * destroys the painter before it detaches the map's input handlers, worker-pool
@@ -154,7 +156,7 @@ function deferRelease(release: () => void) {
  * would keep all of them and the map with them (#13713).
  */
 function containPainterTeardown(painter: MapInstance['painter'] | undefined) {
-  if (!painter) return;
+  if (!painter || guardedPainters.has(painter)) return;
   try {
     const destroy = painter.destroy.bind(painter);
     painter.destroy = () => {
@@ -164,6 +166,7 @@ function containPainterTeardown(painter: MapInstance['painter'] | undefined) {
         console.warn('[location-map] painter teardown threw; continuing map cleanup:', err);
       }
     };
+    guardedPainters.add(painter);
   } catch (err) {
     // Release can run while handling a setup error. Preserve that error if
     // the half-built painter cannot be wrapped.
@@ -182,11 +185,11 @@ function containPainterTeardown(painter: MapInstance['painter'] | undefined) {
  * - With a painter, `remove()` releases everything, its context included.
  *   Its ResizeObserver is cut at once, so a deferred release cannot see the
  *   purged container resize and re-run the step that threw. Guard the painter
- *   before deferring release: MapLibre can destroy it on context loss while
- *   the model loads. The same guard lets `remove()` reach the listeners, the
- *   style and the context if the painter throws. If
- *   `remove()` stops partway anyway (the constructor threw before building its
- *   input handlers), MapLibre's context-lost listener is detached first and
+ *   before deferring release because MapLibre can destroy it on context loss
+ *   while the model loads. Guard it again before `remove()` in case context
+ *   restoration installed a new painter. If `remove()` stops partway anyway
+ *   because the constructor threw before building its input handlers,
+ *   MapLibre's context-lost listener is detached first and
  *   the context lost only then: losing it under that listener re-enters the
  *   teardown that just threw. If the listener cannot be detached, the context
  *   is left for the browser to collect. What `remove()` releases after the
@@ -208,6 +211,7 @@ export function releaseFailedMap(map: MapInstance | undefined, container: HTMLEl
     containPainterTeardown(map.painter);
     map._resizeObserver?.disconnect();
     deferRelease(() => {
+      containPainterTeardown(map.painter);
       try {
         map.remove();
         return;

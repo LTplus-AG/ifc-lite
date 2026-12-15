@@ -12,7 +12,7 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MDF_CODES, MDF_FORMS, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
@@ -159,7 +159,7 @@ export function undecided(
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
-  if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !(forms.includes(MDF_FORMS) && MDF_CODES.has(t)) && !ownShort(t))) return true;
+  if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !isForm(t) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = [...decidingWords];
   const rest = words.flatMap((w, i) => {

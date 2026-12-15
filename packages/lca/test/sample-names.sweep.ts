@@ -126,8 +126,7 @@ const KNOWN = [
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
   'antik', 'satiniert', 'feingeschliffen', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'rectifiée?',
-  'cloison', 'bad', 'sockel', '[mkg]pa', 'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite',
-  'xella', 'silka', 'calsitherm', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
+  'cloison', 'bad', 'sockel', '[mkg]pa', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
 ];
 /**
  * The words a decisive pick may stand beside, typed out here rather than read
@@ -146,7 +145,7 @@ const STONE_FINISH = ['rau', 'sandblasted', 'gestrahlt', 'textured', 'strukturie
 const STONE_FINISHED = new RegExp(`(?<!\\p{L})(?:${STONE_FINISH.join('|')})(?!\\p{L})`, 'iu');
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
-    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', ...STONE_FINISH],
+    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', 'xella', 'silka', 'calsitherm', ...STONE_FINISH],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
     'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?',
     // Folded, `plaqué` (veneered) is `plaque`, the slab.
@@ -160,7 +159,7 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding', 'lastr[ae]', 'pannell[oi]', 'lackiert', 'painted', 'primed', 'furniert', 'veneered', '(?:melamin)?beschichtet',
     'grundiert', 'feuchtebeständig', 'hydrofuge', 'ignifuge', 'laquée?', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste', 'laccato', 'verniciato',
-    'impiallacciato', 'peinte?', 'plaques?', 'plaquée?', 'mélaminée?', 'skirting', 'wand[bv]e[rk]{0,2}kleidung', 'türblatt', 'fronten', 'carb2?', 'durchgefärbt',
+    'impiallacciato', 'peinte?', 'plaques?', 'plaquée?', 'mélaminée?', 'skirting', 'wand[bv]e[rk]{0,2}kleidung', 'türblatt', 'fronten', 'carb2?', 'durchgefärbt', 'mr', 'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite',
     ...STONE_FINISH],
 };
 const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|kn|mk|ae|ca|nr|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
@@ -191,19 +190,20 @@ const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*�
 /** A `:` wrapper part: an id, a level, or Revit categories, trades and known words only, typed here apart from the matcher. */
 const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*(?:er|e|st|nd|rd|th)?\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|(?:erd|ober|unter|dach)?geschoss|attika|niveau|storey|stockwerk|ebene|rdc|rez\P{L}+de\P{L}+chaussée|sous\P{L}+sol|ground\P{L}+floor|basement|piano\P{L}+terra)(?:\P{L}*(?:\d{1,3}\p{L}?|\p{L}))?\P{L}*$/iu;
 const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings|doors|türen|portes|windows|fenster|fenêtres|railings|stairs|columns?|structural|framing|rectangular|single|flush|(?:wand)?bekleidung|einbaumöbel|structure|core|substrate|finish|layer|(?:trag)?schicht|couche|verkleidung|belag)$/iu;
-const KNOWN_WORD = new RegExp(`^(?:${KNOWN.join('|')})$`, 'iu');
+/** The words known beside `now`: its own, then {@link KNOWN}; one regex per code. */
+const KNOWN_RE = new Map<string, RegExp>();
+const knownFor = (now: string) => KNOWN_RE.get(now) ?? KNOWN_RE.set(now, new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu')).get(now)!;
 /** A type mark (`T-01`) or wall type (`IW 175`), not a code before a number (`PU 20`, `GK 12.5`), typed here apart from the matcher. */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:\p{Lu}-\d+|(?:IW|AW|TW)[- ]?\d+)(?![\p{L}\d])/gu;
-const wrapper = (part: string, own: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : KNOWN_WORD.test(w) || CATEGORY.test(w) || own.test(w)));
+const wrapper = (part: string, known: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : known.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
-const allKnown = (text: string, now: string) => {
+const allKnown = (text: string, now: string, known: RegExp) => {
   const affirmed = text.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ');
   const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(PER_UNIT, '$1').replace(UNIT_LETTER, '$1');
   if (LETTER_PAIR.test(plainLetters)) return false;
   if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u').replace(/λ/gu, ' '))) return false;
-  const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
-  return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) || (now === '07.012' && /^mr$/i.test(w)) : w.length < 2 || known.test(w)));
+  return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) || known.test(w) : w.length < 2 || known.test(w)));
 };
 /** A negation keyword and the word after it, as the matcher reads a look or a binder. */
 const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
@@ -234,10 +234,10 @@ export function allowedChange(authored: string, main: string | null, now: string
   // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
   // `St` is Stück only after a number; oak veneer is a veneer.
   const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\d\s*)st(?!\p{L})/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
-  const own = new RegExp(`^(?:${(KNOWN_FOR[now] ?? []).join('|')})$`, 'iu');
-  if (parts.some((p) => !KEYED.test(p) && !wrapper(p, own))) return false;
+  const known = knownFor(now);
+  if (parts.some((p) => !KEYED.test(p) && !wrapper(p, known))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
-  if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
+  if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now, known)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (stone && now !== '07.012' && STONE_FINISHED.test(affirmed)) return false;

@@ -119,8 +119,6 @@ export const QUALIFIERS = new Set([
   'cloison', 'partition', 'partitions', 'bad', 'sockel',
   // Engineering units (`15MPa`; `kN` is a short qualifier) (Astra on 715ad158c7)
   'mpa', 'kpa', 'gpa',
-  // Board and sand-lime makers (`EGGER MDF Platte`) (Astra on 03964789a0)
-  'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite', 'xella', 'silka', 'calsitherm',
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
@@ -129,6 +127,8 @@ export const QUALIFIERS = new Set([
 const MASONRY_FORMS = new Set([
   'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry',
   'mauerwerk', 'stein', 'steine', 'planstein', 'kalksandstein', 'kalksandsteine', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
+  // Sand-lime makers (`Xella Kalksandstein`) (Astra on 03964789a0)
+  'xella', 'silka', 'calsitherm',
 ]);
 const SLAB_FORMS = new Set([
   'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',
@@ -147,11 +147,13 @@ const BOARD_FORMS = new Set([
   'lastra', 'lastre', 'pannello', 'pannelli',
 ]);
 /** A treated or shaped board is still the board (`MDF lackiert`, `Panneau MDF hydrofuge`, `MDF Sockelleiste`) (Opus on 715ad158c7). */
-export const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'furniert', 'veneered', 'melaminbeschichtet', 'beschichtet', 'grundiert',
+const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'furniert', 'veneered', 'melaminbeschichtet', 'beschichtet', 'grundiert',
   'feuchtebestaendig', 'hydrofuge', 'ignifuge', 'laque', 'laquee', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste',
   // Opus and Astra on 03964789a0: Italian and French treatments, more uses, emission classes, through-coloured MDF.
   'laccato', 'verniciato', 'impiallacciato', 'peint', 'plaque', 'melamine', 'skirting', 'wandverkleidung', 'wandbekleidung', 'tuerblatt', 'fronten',
-  'carb', 'durchgefaerbt']);
+  'carb', 'durchgefaerbt', 'mr',
+  // Board makers (`EGGER MDF Platte`) (Astra on 03964789a0)
+  'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite']);
 /** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
 export function formsOf(key: string): ReadonlySet<string> {
   if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
@@ -188,8 +190,6 @@ export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'kn', 'ae
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);
-/** Moisture-resistant MDF, beside an MDF pick only (`MDF MR`) (Opus on 03964789a0). */
-export const MDF_CODES = new Set(['mr']);
 
 /**
  * The German word a foreign key's material family shares, excluded with the

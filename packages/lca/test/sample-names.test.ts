@@ -337,7 +337,7 @@ describe('sample material names (#13669, #13691)', () => {
       'MDF Sockelleiste': '07.012', 'Lastra in MDF 19 mm': '07.012', 'Pannello MDF 19 mm': '07.012', 'MDF board 15MPa': '07.012',
       'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012',
       // Astra and Opus on 03964789a0.
-      'EGGER MDF™ Platte 19 mm': '07.012', 'SWISS KRONO MDF Platte 19 mm': '07.012', 'MDF Platte 10 St': '07.012',
+      'EGGER MDF™ Platte 19 mm': '07.012', 'SWISS KRONO MDF Platte 19 mm': '07.012', 'Xella Sand lime brick 175': '02.002', 'MDF Platte 10 St': '07.012',
       'Doors:M_Single-Flush:MDF board 19 mm': '07.012', 'EG:Türen:T-01 MDF 40 mm:lackiert': '07.012', 'Panneau MDF peint 19 mm': '07.012',
       'Piano terra:Pannello MDF laccato 19 mm': '07.012', 'MDF Türblatt': '07.012', 'MDF MR': '07.012', 'MDF CARB2': '07.012', 'MDF Eiche furniert': '07.012', 'TW 3:MDF board': '07.012',
       // Mutation on 8552e5b9a6: `λ` is in the closed set.

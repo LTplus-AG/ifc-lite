@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/raster-pipeline-variants.ts
++++ b/packages/renderer/src/raster-pipeline-variants.ts
+@@ -140,3 +140,3 @@
+     private createQuantized(kind: 'opaque' | 'transparent' | 'selection'): Promise<GPURenderPipeline> {
+-        return Promise.resolve(this.visibility.create({ ...this.descriptors[kind], vertex: this.descriptors.quantizedVertex }));
++        return this.visibility.createAsync({ ...this.descriptors[kind], vertex: this.descriptors.quantizedVertex });
+     }

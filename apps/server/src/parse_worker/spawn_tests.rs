@@ -211,3 +211,114 @@ fn a_non_finite_float_crosses_in_an_event() {
     let site = site_transform.expect("site transform");
     assert!(site[0].is_nan() && site[1] == f64::INFINITY && site[2] == 1.5, "{site:?}");
 }
+
+/// A worker that never reads its input: `sleep` under the worker flag.
+#[cfg(unix)]
+fn stand_in_worker(label: &str) -> Mode {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}-{label}", std::process::id()));
+    std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Mode::Process(path)
+}
+
+#[cfg(unix)]
+fn stream_job(kind: JobKind) -> Job {
+    Job {
+        kind,
+        query: String::new(),
+        cache_key: String::new(),
+        worker_threads: 1,
+        initial_batch_size: 1,
+        max_batch_size: 1,
+    }
+}
+
+/// More than a pipe buffer, so the hand-over blocks on a worker not reading.
+#[cfg(unix)]
+fn big_model() -> Bytes {
+    Bytes::from(vec![b' '; 8 << 20])
+}
+
+/// Wait until every strong reference to the admission is gone.
+#[cfg(unix)]
+async fn released<T>(weak: &std::sync::Weak<T>, within: Duration) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    while std::time::Instant::now() < deadline {
+        if weak.upgrade().is_none() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// #13710 review (Astra 1): a worker stalled before it reads its input is
+/// killed after the silence bound, and only then releases what it held.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_that_never_reads_its_input_is_stalled_and_then_releases() {
+    let (held, gone) = tokio::sync::oneshot::channel::<()>();
+    let started = tokio::time::timeout(
+        Duration::from_secs(10),
+        Worker::start(
+            &stand_in_worker("stall"),
+            stream_job(JobKind::Stream),
+            big_model(),
+            0,
+            Some(Duration::from_millis(200)),
+            held,
+        ),
+    )
+    .await
+    .expect("the hand-over is bounded by the silence timeout");
+    let Err(error) = started else {
+        panic!("a worker that read nothing was started");
+    };
+    assert!(matches!(error, ApiError::ParseWorkerDied(ref m) if m.contains("stalled")), "{error:?}");
+    let dropped = tokio::time::timeout(Duration::from_secs(5), gone).await;
+    assert!(matches!(dropped, Ok(Err(_))), "the admission outlived the reaped worker");
+}
+
+/// #13710 review (Astra 1, and the fix in 5bbd0bb7e0): a client that leaves
+/// during the hand-over ends it, with no timeout configured; but a stream
+/// that still owes its data model keeps going until the worker ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
+    use crate::services::process_streaming;
+    let state = crate::parity_tests::test_state("stand-in-leave").await;
+
+    let guard = Arc::new(state.admission.acquire(0).await.unwrap());
+    let weak = Arc::downgrade(&guard);
+    let stream = process_streaming(
+        &stand_in_worker("leave"),
+        stream_job(JobKind::Stream),
+        big_model(),
+        0,
+        None,
+        Some(guard),
+        None,
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(stream);
+    assert!(released(&weak, Duration::from_secs(5)).await, "the slot outlived the client");
+
+    let guard = Arc::new(state.admission.acquire(0).await.unwrap());
+    let weak = Arc::downgrade(&guard);
+    let fill = crate::routes::parse::DataModelFill::begin(&state, "owed", Default::default());
+    let stream = process_streaming(
+        &stand_in_worker("owed"),
+        stream_job(JobKind::StreamWithDataModel),
+        big_model(),
+        0,
+        Some(Duration::from_millis(600)),
+        Some(guard),
+        Some(fill),
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(stream);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(weak.upgrade().is_some(), "the data model was given up with the client");
+    assert!(released(&weak, Duration::from_secs(5)).await, "the stalled worker kept its slot");
+}

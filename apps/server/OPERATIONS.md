@@ -51,7 +51,7 @@ is refused with `413 MEMORY_BUDGET_EXCEEDED`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size (`/parse/metadata`, which builds no geometry, uses 4) |
+| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size (`/parse/metadata`, which builds no geometry, uses at most 4) |
 | `IFC_PARSE_MEM_MIN_MB` | `256` | Smallest parse limit, for small models with a large fixed cost |
 
 Measured heap peaks are 20-33x the upload (53.7 MiB model: `parquet-stream`

@@ -63,9 +63,10 @@ pub(crate) async fn charge_parse(
 ) -> Result<u64, ApiError> {
     let config = &state.config;
     // A metadata scan builds no geometry: its worker peaks at about 1.1-1.4x
-    // the model (177 MB and 35 MB models, Linux release).
+    // the model (177 MB and 35 MB models, Linux release). A lower setting
+    // still applies.
     let factor = match kind {
-        crate::parse_worker::JobKind::Metadata => METADATA_PARSE_MEM_FACTOR,
+        crate::parse_worker::JobKind::Metadata => config.parse_mem_factor.min(METADATA_PARSE_MEM_FACTOR),
         _ => config.parse_mem_factor,
     };
     let limit = state.admission.parse_limit(

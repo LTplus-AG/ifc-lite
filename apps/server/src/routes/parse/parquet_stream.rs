@@ -130,13 +130,6 @@ pub async fn parse_parquet_stream(
     );
 
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
-    let mut live_state = LiveStreamState::new(
-        cache_key.clone(),
-        layout,
-        stream_shapes,
-        state.cache.clone(),
-        symbolic_fill,
-    );
     // ONE admission and ONE worker for the whole request (#7676, SERVER-8):
     // the worker extracts the data model beside the stream, under the same
     // limit, and the admission is released when the worker, the stream and
@@ -151,13 +144,22 @@ pub async fn parse_parquet_stream(
     )
     .await?;
     let data_model = DataModelFill::begin(&state, &cache_key, query.data_model_entities);
+    let admission = Arc::new(admission_guard);
+    let mut live_state = LiveStreamState::new(
+        cache_key.clone(),
+        layout,
+        stream_shapes,
+        state.cache.clone(),
+        symbolic_fill,
+        admission.clone(),
+    );
     let stream = process_streaming(
         &state.config.parse_worker,
         job,
         data,
         limit,
         state.config.stream_silence(),
-        Some(Arc::new(admission_guard)),
+        Some(admission),
         Some(data_model),
     )
     .map(move |event: StreamEvent| live_state.handle_event(event));

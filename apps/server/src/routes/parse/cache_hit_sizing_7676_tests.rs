@@ -134,10 +134,15 @@ async fn a_hit_that_misses_gives_the_bytes_back_to_the_parse() {
     let reparsed = send(&state, "POST", "/api/v1/parse", Some(JOBS_NE_MESHES_FIXTURE)).await;
     assert_eq!(reparsed.status(), StatusCode::OK);
     drain(reparsed).await;
-    assert!(
-        state.admission.acquire(14 * MIB).await.is_ok(),
-        "the re-parse's reservation was not given back after the response"
-    );
+    // The background cache writes hold the reservation until they end
+    // (#13710), so wait for them rather than a fixed queue timeout.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while state.admission.acquire(14 * MIB).await.is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the re-parse's reservation was not given back after the response"
+        );
+    }
 }
 
 /// A replay that is not a hit (here: the symbolic sidecar is gone, so the

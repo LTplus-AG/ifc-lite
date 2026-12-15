@@ -278,16 +278,16 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
     let mut refused = false;
     loop {
         let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
-        if status == 200 {
-            break;
-        }
-        assert_eq!(status, 503, "{body}");
-        refused = true;
         assert!(
             dropped.elapsed() < full_parse / 2,
             "the dropped parse held its slot for {:?}; a whole parse takes {full_parse:?}",
             dropped.elapsed()
         );
+        if status == 200 {
+            break;
+        }
+        assert_eq!(status, 503, "{body}");
+        refused = true;
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(refused, "the dropped parse never held the slot: the test saw no drop");

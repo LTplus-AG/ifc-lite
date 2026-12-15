@@ -27,13 +27,15 @@ const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,
  * 715ad158c7). Two other letters before a number may be a material (`PU 20`, `GK 12.5`, `CW 50`); glued ones (`K01`) are no lone letters.
  */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:[A-Z]-\d{1,4}|(?:IW|AW|TW)[- ]?\d{1,4})(?![\p{L}\d])/gu;
-/** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95). */
-const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu;
+/** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95); not a steel grade (`U100 ST37`). */
+const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST(?!(?:33|37|44|52)(?!\d))\d{1,2}(?!\d)/gu;
 /**
- * `St` after a number is Stück (`10 St`, `10 St. 2800 × 2070 mm`, `10 St 12 mm`) unless a steel grade follows (`19 St 37-2`); alone it is
- * steel (`St 37`) (Astra on 03964789a0, bf6aa23f95).
+ * `St` after a number is Stück where it ends a clause or a dimension with a unit follows (`10 St`, `10 St, lackiert`, `10 St 12 mm`,
+ * `10 St. 2800 × 2070 mm`); anything else may be a steel grade (`St 37`, `19 St 37-2`, `2 St 37.4`, `2 St 37 x 50`) (Astra on 03964789a0,
+ * bf6aa23f95).
  */
-const STUECK = new RegExp(String.raw`(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|(?:${UNITS})(?!\p{L}))))`, 'giu');
+const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
+const STUECK = new RegExp(String.raw`(\d\s*)st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`, 'giu');
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
 const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**

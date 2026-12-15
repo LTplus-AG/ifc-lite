@@ -83,7 +83,8 @@ const REALISTIC = [
   // Astra and Opus on 03964789a0: steel grades, makers, a family prefix or treatment in its own part, more treatments and uses.
   'Stairs:St 37-2:Granitplatte 30 mm', 'MDF Platte 19 mm:Schicht St 37-2 2 mm', 'MDF Platte 10 St', 'Kalksandstein St 37', 'EGGER MDF™ Platte 19 mm',
     'Kronospan MDF Platte 19 mm', 'SWISS KRONO MDF Platte 19 mm', 'Xella Kalksandstein 175', 'Silka Kalksandstein', 'Calsitherm calcium silicate 50 mm', 'Xella calcium silicate', 'MDF Platte 19 St 37-2', 'Plaqué granit', 'MDF Platte 19 mm W1000 ST9', 'MDF Platte 19 mm H1145 ST19',
-  'MDF Platte 19 mm:10 St. 2800 × 2070 mm', 'MDF Platte ST9', 'Schicht 2 St-37 2 mm:MDF Platte',
+  'MDF Platte 19 mm:10 St. 2800 × 2070 mm', 'MDF Platte ST9', 'Schicht 2 St-37 2 mm:MDF Platte', 'MDF Platte 2 St 37.4',
+  'MDF Platte 19 St 37, lackiert', 'MDF Platte U100 ST37', 'MDF Platte 19 St 37 m2', 'MDF Platte 2 St 37 x 50', 'MDF Platte 10 St, lackiert',
   'Dalle granit plaquée', 'Panneau MDF plaqué', 'Doors:M_Single-Flush:MDF board 19 mm',
     'EG:Türen:T-01 MDF 40 mm:lackiert', 'Granite slab:lackiert', 'MDF Platte:Eiche', 'Panneau MDF sans formol', 'Granite slab MR', 'Sand lime brick MR',
   ...['laccato', 'verniciato', 'impiallacciato', 'peint', 'plaqué', 'mélaminé', 'skirting', 'Wandverkleidung', 'Wandbekleidung', 'Türblatt', 'Fronten', 'MR',
@@ -195,10 +196,10 @@ const KNOWN_RE = new Map<string, RegExp>();
 const knownFor = (now: string) => KNOWN_RE.get(now) ?? KNOWN_RE.set(now, new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu')).get(now)!;
 /** A type mark (`T-01`) or wall type (`IW 175`), not a code before a number (`PU 20`, `GK 12.5`), typed here apart from the matcher. */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:\p{Lu}-\d+|(?:IW|AW|TW)[- ]?\d+)(?![\p{L}\d])/gu;
-/** An EGGER texture after its décor (`W1000 ST9`). */
-const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu;
-/** `St` after a number is Stück, unless a steel grade follows (`19 St 37-2`); a dimension is no grade (`10 St 12 mm`). */
-const STUECK = /(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|[mcd]?m(?!\p{L}))))/giu;
+/** EGGER textures after a décor code (`W1000 ST9`), a closed list typed here apart from the matcher; no steel grade. */
+const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST(?:2|9|10|12|15|16|19|20|22|28|38)(?!\d)/gu;
+/** `St` after a number is Stück only at the end of a part or before a length (`10 St 12 mm`, `10 St. 2800 × 2070 mm`). */
+const STUECK = /(\d\s*)st\.?(?![\p{L}\d])(?=\s*(?:$|,|\d[\d.,]*\s*(?:mm|cm|m)(?![\p{L}\d])|\d+\s*[x×]\s*\d+\s*(?:mm|cm|m)(?![\p{L}\d])))/giu;
 const OAK_VENEER = /(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu;
 const wrapper = (part: string, known: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) || known.test(w) : known.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;

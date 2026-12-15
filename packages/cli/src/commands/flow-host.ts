@@ -54,9 +54,8 @@ export function createCliFlowSession(initial: HeadlessModel, networkGrants: read
     get bim() { return active.bim; },
     // Present only when the environment names a provider (`flow-ai.ts`).
     ...(ai ? { ai } : {}),
-    // `networkGrants` is always the graph's own declared capabilities: a
-    // trusted local run is still not trusted to reach a host the graph never
-    // declared (see `FlowHost.networkGrants`).
+    // The command entry point has already intersected graph requests with
+    // this invocation's explicit --grant values.
     networkGrants,
     bcfWrites: createNativeBcfWriteGateway(publication),
     review: { snapshot(request) {

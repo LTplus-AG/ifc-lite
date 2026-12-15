@@ -118,10 +118,10 @@ export function supersededCancel(run: RawCheckRun, all: readonly RawCheckRun[]):
 }
 
 /** One head's rollup nodes (check runs and commit statuses) → state per name. */
-export function foldContexts(raw: ReadonlyArray<RawContext | Record<string, never>>): Record<string, CheckState> {
+export function foldContexts(raw: ReadonlyArray<RawContext | Record<string, never> | null>): Record<string, CheckState> {
   const runs: Record<string, CheckState> = {};
   const statuses: Record<string, CheckState> = {};
-  const nodes = raw.filter((n): n is RawContext => '__typename' in n);
+  const nodes = raw.filter((n): n is RawContext => n !== null && '__typename' in n);
   const checkRuns = nodes.filter((n): n is RawCheckRun => n.__typename === 'CheckRun');
   for (const node of nodes) {
     if (node.__typename === 'CheckRun') {

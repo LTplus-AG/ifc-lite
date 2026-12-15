@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const ifcrenderIt = {
+  "ifcrender.local": "Locale",
+  "ifcrender.aiGenerate": "Genera con IA",
+  "ifcrender.results": "Risultati",
+  "ifcrender.capture": "Cattura vista",
+  "ifcrender.consent": "Accetto di inviare questi dati a Google e di pagare le richieste selezionate.",
   "ifcrender.importResult": "Importa immagine generata",
   "ifcrender.imported": "Immagine importata",
   "ifcrender.retakeRequired": "Questa acquisizione non è più utilizzabile. Torna al modello e ripeti l’acquisizione.",
@@ -21,7 +26,7 @@ export const ifcrenderIt = {
   "ifcrender.frameSelection": "Inquadra selezione",
   "ifcrender.includeSelectionAsAFinish": "Usa la selezione come guida per le finiture. L’IA può modificare anche altre aree.",
   "ifcrender.selectionGuide": "Guida alla selezione",
-  "ifcrender.checkTheCropGroundContact": "Controlla il ritaglio, il contatto con il terreno e i colori visibili. I comandi del visualizzatore sono esclusi. Chiudi per regolare la fotocamera, poi acquisisci di nuovo la vista.",
+  "ifcrender.checkTheCropGroundContact": "Regola la fotocamera nella vista e ripeti la cattura. Verifica l’inquadratura e i materiali visibili.",
   "ifcrender.describeYourRefinement": "Descrivi le modifiche desiderate",
   "ifcrender.sceneBrief": "Descrizione della scena",
   "ifcrender.aQuietHarbourWarmTimber": "Un porto tranquillo, le tonalità calde del legno, il profilo della città in lontananza…",
@@ -71,7 +76,7 @@ export const ifcrenderIt = {
   "ifcrender.couldNotReadSavedImages": "Impossibile leggere le immagini salvate in questo browser.",
   "ifcrender.couldNotUpdateBrowserStorage": "Impossibile aggiornare i dati nel browser. Scarica le immagini per conservarle.",
   "ifcrender.noFavoritesYet": "Ancora nessun preferito.",
-  "ifcrender.yourAiConceptsWillAppear": "Le proposte generate dall’IA appariranno qui.",
+  "ifcrender.yourAiConceptsWillAppear": "Prepara una vista o importa un risultato in “Genera con IA” per confrontarlo qui.",
   "ifcrender.aiConcept": "Proposta dell’IA",
   "ifcrender.refinement": " · Modifica",
   "ifcrender.parentVersion": "Versione di partenza",

@@ -149,6 +149,8 @@ export const FEATURE_CATALOGUE = [
   { id: 'automate.extensions', group: 'automate', label: 'Extensions',
     description: 'Installing and running extensions and profiles. When off, installed extensions are not started.' },
 
+  { id: 'ai.ifcrender', group: 'ai', label: 'IFCRender',
+    description: 'Create architectural images with a personal Gemini API key or prepare a shot for the Gemini app.' },
   { id: 'ai.assistant', group: 'ai', label: 'AI assistant',
     description: 'Every AI feature: the Assistant panel, the AI chat in the Script panel, "Discuss with AI", the IDS and Flow assistants, extension ideas, the local agent bridge and the AI key settings.' },
 

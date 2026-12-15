@@ -49,6 +49,7 @@ export const lcaPanelIt = {
   'lcaPanel.whatIf.cancel': 'Annulla',
   'lcaPanel.legend.credit': 'Credito (0 o meno)',
   'lcaPanel.legend.unquantified': 'Non completamente calcolato',
+  'lcaPanel.legend.notAssessed': 'Non valutato',
   'lcaPanel.legend.upTo': 'fino a {value}',
   'panelNoModel.line.lca': 'Valuta i materiali del modello con i dati KBOB e prova delle varianti. Carica un modello per valutarlo.',
 } satisfies Catalogue;

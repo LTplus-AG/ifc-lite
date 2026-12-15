@@ -4,10 +4,12 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment } from './step-comment-skip.js';
+import { stepArgumentListOpen } from './step-record-frame.js';
 
 /**
- * Locate the outer STEP argument list of one entity line: the first `(` (nothing
- * is quoted before the type name) and its matching `)`, honouring quoted strings
+ * Locate the outer STEP argument list of one entity line: the `(` after the type
+ * name ({@link stepArgumentListOpen}: a head comment may hold a `(`) and its
+ * matching `)`, honouring quoted strings
  * (with the `''` escape) and `/* ... *​/` comments so a literal `)`, `'`, or `(`
  * inside either never shifts the match. Returns `null` for a line without
  * arguments, or one whose span this scan cannot delimit cleanly.
@@ -28,7 +30,7 @@ import { skipStepComment } from './step-comment-skip.js';
  * hardened against for LTplus-AG/ifc-lite#4162.
  */
 export function findOuterArgs(line: string): { open: number; close: number } | null {
-  const open = line.indexOf('(');
+  const open = stepArgumentListOpen(line);
   if (open === -1) return null;
   let depth = 0;
   for (let i = open; i < line.length; i++) {

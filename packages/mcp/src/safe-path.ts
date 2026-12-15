@@ -41,6 +41,18 @@ import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
 export interface PathContext {
   config: Pick<ServerConfig, 'allowedPaths'>;
   registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
+  /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
+  signal?: AbortSignal;
+}
+
+/**
+ * A context whose allowed roots are fixed to the ones in force now. Without
+ * `--allow`, roots include loaded models' directories; a long-lived writer
+ * (a flow's checkpoint store) must not lose its root when a model unloads.
+ * The live registry still guards against overwriting a loaded model.
+ */
+export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
+  return { config: { allowedPaths: await buildAllowedRoots(ctx) }, registry: ctx.registry, signal: ctx.signal };
 }
 
 /**

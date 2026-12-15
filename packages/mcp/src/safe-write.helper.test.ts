@@ -1,0 +1,93 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const child = vi.hoisted(() => ({ source: undefined as string | undefined }));
+vi.mock('./safe-write-child.js', async (original) => {
+  const actual = await original<typeof import('./safe-write-child.js')>();
+  return { get SAFE_WRITE_CHILD_SOURCE() { return child.source ?? actual.SAFE_WRITE_CHILD_SOURCE; } };
+});
+
+const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS } = await import('./safe-write.js');
+const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
+const { fullScope } = await import('./auth/scope.js');
+
+/** A helper that never answers, like one blocked opening a FIFO. */
+const HUNG = 'setInterval(() => {}, 1000);';
+
+describe('safe write helper lifecycle (#13675)', () => {
+  let scratch: string;
+  beforeEach(async () => {
+    scratch = await realpath(await mkdtemp(join(tmpdir(), 'mcp-helper-')));
+  });
+  afterEach(async () => {
+    child.source = undefined;
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  const ctx = (signal = new AbortController().signal) => ({
+    config: { allowedPaths: [scratch] },
+    registry: { list: () => [] },
+    signal,
+  });
+
+  it('stops a hung helper when the tool call is cancelled', async () => {
+    child.source = HUNG;
+    const abort = new AbortController();
+    const write = writeOutputFile(join(scratch, 'out.ifc'), 'x', ctx(abort.signal));
+    setTimeout(() => abort.abort(), 200);
+    await expect(write).rejects.toMatchObject({ code: 'CANCELLED' });
+  }, 10_000);
+
+  it('stops a hung payload-free operation after its timeout', async () => {
+    child.source = HUNG;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const remove = removeOutputFile(join(scratch, 'out.ifc'), ctx());
+    const settled = expect(remove).rejects.toMatchObject({ code: 'TIMEOUT' });
+    // Let planning finish and the timer get armed before advancing past it.
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(SHORT_OPERATION_TIMEOUT_MS + 1);
+    await settled;
+  }, 10_000);
+
+  it('explains a helper that cannot start because the Node binary is gone', async () => {
+    const execPath = process.execPath;
+    process.execPath = join(scratch, 'missing-node');
+    try {
+      await expect(writeOutputFile(join(scratch, 'out.ifc'), 'x', ctx())).rejects.toMatchObject({
+        code: 'INTERNAL_ERROR',
+        message: expect.stringContaining('could not start (ENOENT)'),
+      });
+    } finally {
+      process.execPath = execPath;
+    }
+  });
+
+  it('keeps a checkpoint store working after the model that granted its root unloads', async () => {
+    // No --allow: roots are cwd, the temp dir, and loaded models' folders.
+    // Move the temp dir elsewhere so only the model folder covers `scratch`.
+    vi.stubEnv('TMPDIR', await realpath(await mkdtemp(join(tmpdir(), 'mcp-helper-other-'))));
+    vi.stubEnv('TMP', process.env.TMPDIR);
+    vi.stubEnv('TEMP', process.env.TMPDIR);
+    let models = [{ filePath: join(scratch, 'model.ifc') }];
+    const toolCtx = {
+      registry: Object.assign(new InMemoryModelRegistry(), { list: () => models }),
+      scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+      signal: new AbortController().signal,
+      config: { ...DEFAULT_CONFIG, allowedPaths: undefined },
+    };
+    const store = new SafeCheckpointStore(join(scratch, 'review.json'), toolCtx as never);
+    await expect(store.read('missing')).resolves.toBeNull();
+    models = [];
+    await expect(store.read('missing')).resolves.toBeNull();
+    await rm(process.env.TMPDIR as string, { recursive: true, force: true });
+  });
+});

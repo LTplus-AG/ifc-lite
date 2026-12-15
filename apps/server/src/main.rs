@@ -352,8 +352,6 @@ async fn serve() -> anyhow::Result<()> {
             }
         }
     } else {
-        // Streams' copies are held to a reserve of their charge.
-        parse_worker::cap_alloc::purge_eagerly();
         tracing::info!(
             max_concurrent_parses = config.max_concurrent_parses,
             mem_budget_mb = config.mem_budget_mb,

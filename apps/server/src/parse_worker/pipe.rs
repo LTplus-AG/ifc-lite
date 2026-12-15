@@ -57,7 +57,7 @@ pub(super) fn read_frames(
 }
 
 /// One frame, or `None` at the end, held to `limit`, a batch frame to
-/// `batch_limit` (`0`: none). Each read gets `silence`, so a frame that keeps
+/// `batch_limit` (`u64::MAX`: none). Each read gets `silence`, so a frame that keeps
 /// arriving, however slowly, is not taken as stalled.
 pub(super) async fn read_frame(
     out: &mut (impl AsyncRead + Unpin),
@@ -71,7 +71,7 @@ pub(super) async fn read_frame(
     }
     fill(out, &mut header[1..], silence).await?;
     let (tag, len) = parse_header(&header).map_err(io_error)?;
-    if tag == Tag::Batch && batch_limit > 0 && len > batch_limit {
+    if tag == Tag::Batch && len > batch_limit {
         // The worker cuts batches below this: only one mesh alone gets here.
         return Err(ApiError::MeshTooLarge {
             frame_mb: len.div_ceil(1 << 20),

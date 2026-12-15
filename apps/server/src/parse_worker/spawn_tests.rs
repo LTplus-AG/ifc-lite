@@ -65,16 +65,16 @@ async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
 
     let mut written = Vec::new();
     write_frame(&mut written, Tag::Event, b"{}").unwrap();
-    let frame = read_frame(&mut written.as_slice(), MIB, 0, None).await.unwrap().unwrap();
+    let frame = read_frame(&mut written.as_slice(), MIB, u64::MAX, None).await.unwrap().unwrap();
     assert_eq!((frame.tag, &frame.payload[..]), (Tag::Event, &b"{}"[..]));
-    assert!(read_frame(&mut &[][..], MIB, 0, None).await.unwrap().is_none(), "the end");
+    assert!(read_frame(&mut &[][..], MIB, u64::MAX, None).await.unwrap().is_none(), "the end");
     assert!(
-        read_frame(&mut &written[..4], MIB, 0, None).await.is_err(),
+        read_frame(&mut &written[..4], MIB, u64::MAX, None).await.is_err(),
         "a worker that died mid-header"
     );
     write_frame(&mut written, Tag::Blob, &[0; 64]).unwrap();
     assert!(
-        read_frame(&mut &written[written.len() - 74..], 32, 0, None).await.is_err(),
+        read_frame(&mut &written[written.len() - 74..], 32, u64::MAX, None).await.is_err(),
         "a frame past the limit is refused before it is read"
     );
 }
@@ -87,16 +87,21 @@ async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
 #[tokio::test]
 async fn a_batch_frame_past_the_server_reserve_is_refused() {
     use crate::parse_worker::{stream_limits, StreamLimits};
-    let none = StreamLimits { worker: 0, frame: 0, fill: u64::MAX };
+    let none = StreamLimits { worker: 0, frame: u64::MAX, fill: u64::MAX };
     assert_eq!(stream_limits(0), none, "no budget, no limits");
     let gib = 1u64 << 30;
-    let reserve = gib / 10 * 3;
+    let reserve = gib * 3 / 10;
     let at_gib = StreamLimits { worker: gib - reserve, frame: reserve / 16, fill: reserve / 4 };
     assert_eq!(stream_limits(gib), at_gib, "30% of the limit");
     let at_least = StreamLimits { worker: 136 * MIB, frame: 4 * MIB, fill: 16 * MIB };
     assert_eq!(stream_limits(200 * MIB), at_least, "at least 64 MiB");
     let at_most = StreamLimits { worker: 50 * MIB, frame: 50 * MIB / 16, fill: 50 * MIB / 4 };
     assert_eq!(stream_limits(100 * MIB), at_most, "at most half the limit");
+    let budget = 716 * MIB;
+    assert_eq!(stream_limits(budget).worker, budget - budget * 3 / 10, "multiplied before divided");
+    let empty = stream_limits(1);
+    assert_eq!((empty.frame, empty.frame_cut()), (0, 0), "an empty reserve refuses every batch frame");
+    assert_eq!(none.frame_cut(), crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES);
     let mut frames = Vec::new();
     write_frame(&mut frames, Tag::Batch, &vec![0; 3 * MIB as usize]).unwrap();
     write_frame(&mut frames, Tag::Event, &[0; 64]).unwrap();
@@ -576,25 +581,39 @@ async fn a_frame_that_keeps_arriving_is_not_stalled() {
         tokio::time::sleep(Duration::from_secs(10)).await;
     });
     let silence = Some(Duration::from_millis(500));
-    let read = read_frame(&mut server, MIB, 0, silence).await.unwrap().unwrap();
+    let read = read_frame(&mut server, MIB, u64::MAX, silence).await.unwrap().unwrap();
     assert_eq!(read.payload.len(), 1000);
-    let stalled = read_frame(&mut server, MIB, 0, silence).await;
+    let stalled = read_frame(&mut server, MIB, u64::MAX, silence).await;
     assert!(
         matches!(&stalled, Err(ApiError::ParseWorkerDied(m)) if m.contains("stalled")),
         "{stalled:?}"
     );
 }
 
-/// #13710 round 11: the option `purge_eagerly` sets is mimalloc's purge
-/// delay (its default: 1000 ms in v3, 10 ms in v2), and it is set to 0.
+/// #13710 rounds 11-12 (Astra): under a memory budget the server and its
+/// workers hand freed pages back at once. The admission sets mimalloc's
+/// purge delay to 0 in the server, and a worker with a limit is started with
+/// it at 0; an operator's `MIMALLOC_PURGE_DELAY` wins.
 #[test]
 #[cfg(feature = "mimalloc")]
-fn the_allocator_purges_freed_pages_at_once() {
-    use crate::parse_worker::cap_alloc::{purge_delay, purge_eagerly};
-    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+fn a_budget_turns_on_the_eager_purge_in_server_and_worker() {
+    use crate::parse_worker::cap_alloc::{purge_delay, PURGE_DELAY_ENV};
+    if std::env::var_os(PURGE_DELAY_ENV).is_some() {
         return; // the operator's setting stands
     }
-    assert!(matches!(purge_delay(), Some(10 | 1000)), "not mimalloc's purge delay");
-    purge_eagerly();
-    assert_eq!(purge_delay(), Some(0));
+    let _admission = crate::admission::Admission::new(crate::admission::AdmissionCfg {
+        max_concurrent_parses: 1,
+        mem_budget_bytes: 1 << 30,
+        queue_depth: 0,
+        queue_timeout: std::time::Duration::from_millis(10),
+        shed_pct: 0,
+    });
+    assert_eq!(purge_delay(), Some(0), "the server's purge delay");
+    let worker = |limit| {
+        let command = worker_command(std::path::Path::new("worker"), limit);
+        let env = command.as_std().get_envs().find(|(name, _)| *name == PURGE_DELAY_ENV);
+        env.and_then(|(_, value)| value.map(|v| v.to_owned()))
+    };
+    assert_eq!(worker(1 << 30), Some("0".into()), "a limited worker's purge delay");
+    assert_eq!(worker(0), None, "an unlimited worker keeps mimalloc's default");
 }

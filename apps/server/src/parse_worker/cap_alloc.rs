@@ -181,6 +181,9 @@ static GLOBAL: CappedAlloc<mimalloc::MiMalloc> =
 static GLOBAL: CappedAlloc<std::alloc::System> =
     CappedAlloc(std::alloc::System);
 
+/// The operator's purge delay, which wins over [`purge_eagerly`].
+pub const PURGE_DELAY_ENV: &str = "MIMALLOC_PURGE_DELAY";
+
 /// `mi_option_purge_delay` in mimalloc's `mi_option_t` (v2 and v3).
 #[cfg(feature = "mimalloc")]
 const MI_OPTION_PURGE_DELAY: std::ffi::c_int = 15;
@@ -201,7 +204,7 @@ extern "C" {
 /// It costs full parses some speed, so only a process under a memory budget
 /// or limit turns it on, and an explicit `MIMALLOC_PURGE_DELAY` wins.
 pub fn purge_eagerly() {
-    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+    if std::env::var_os(PURGE_DELAY_ENV).is_some() {
         return;
     }
     #[cfg(feature = "mimalloc")]

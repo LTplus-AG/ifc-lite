@@ -103,7 +103,7 @@ async fn seed_cache_from_batches(
     for batch in batches {
         writer.append(batch).unwrap();
     }
-    let combined = writer.finish_combined().unwrap();
+    let combined = writer.finish_combined().unwrap().unwrap();
 
     let metadata_bytes = serde_json::to_vec(&sample_metadata_header(cache_key, total_meshes)).unwrap();
     state

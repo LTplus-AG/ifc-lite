@@ -22,7 +22,7 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
         state.cache.clone(),
         state.data_model_in_flight.begin("live-cache-holds-symbolic".into()),
         admission,
-        u64::MAX,
+        0,
     );
     let wall = MeshData::new(
         7,
@@ -66,51 +66,104 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
     );
 }
 
-/// #13710 round 10 (Opus), round 11: the geometry cache fill lives in the
-/// server, outside the worker's limit, and grows with the model. Past its
-/// share of the stream's limit (`stream_limits`) it is dropped; the client
-/// still gets every batch.
+/// Stream `batches` through a parquet stream made with `limit`, calling
+/// `each` after every batch, and return the length of the geometry it
+/// cached, if any. The admission is charged far more than `limit`, so a fill
+/// sized from the charge instead of the limit would show.
+async fn stream_through(
+    key: &str,
+    limit: u64,
+    batches: impl IntoIterator<Item = Vec<MeshData>>,
+    mut each: impl FnMut(&LiveStreamState),
+) -> Option<usize> {
+    let state = crate::parity_tests::test_state(key).await;
+    let mut live = LiveStreamState::new(
+        key.to_string(),
+        ParquetLayout::default(),
+        StreamShapes::default(),
+        state.cache.clone(),
+        state.data_model_in_flight.begin(format!("{key}-symbolic")),
+        Arc::new(state.admission.acquire(2 << 30).await.unwrap()),
+        limit,
+    );
+    for (i, meshes) in batches.into_iter().enumerate() {
+        let batch = StreamEvent::Batch { meshes, batch_number: i + 1, baked_basis: None };
+        let _sse = live.handle_event(batch).expect("the client's batch");
+        each(&live);
+    }
+    let _sse = live.handle_event(StreamEvent::Complete {
+        stats: Default::default(),
+        metadata: Default::default(),
+        mesh_coordinate_space: None,
+        site_transform: None,
+        building_transform: None,
+        symbolic_data: Default::default(),
+    });
+    let geometry = parquet_geometry_key(key, ParquetLayout::default());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        // Taken before the lookup, so a write that lands between the two is seen.
+        let done = Arc::strong_count(&live.cache_writer) == 1 && live.cache_writer.lock().unwrap().is_none();
+        if let Some(blob) = state.cache.lookup(&geometry).await.unwrap() {
+            return Some(blob.size() as usize);
+        }
+        if done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+/// A surface of `vertices` varied floats, so its tables do not compress away.
+fn surface(id: u32, vertices: usize) -> MeshData {
+    let floats = || (0..3 * vertices).map(|i| ((i + id as usize) as f32 * 0.37).sin()).collect::<Vec<_>>();
+    MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..3 * vertices as u32).rev().collect(), [0.5; 4])
+}
+
+/// #13710 round 10 (Opus), rounds 11-12: the geometry cache fill lives in
+/// the server, outside the worker's limit, and grows with the model. Past its
+/// share of the stream's limit (`stream_limits`, from the limit the state is
+/// made with, not the admission's charge) it is dropped; the client still
+/// gets every batch.
 #[tokio::test]
 async fn a_cache_fill_past_its_share_is_skipped_and_the_stream_goes_on() {
-    // Varied, so the tables do not compress away: about 28 MiB in all.
-    let floats = || (0..3 * 400_000).map(|i| (i as f32 * 0.37).sin()).collect::<Vec<_>>();
-    let surface = |id| MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..1_200_000).rev().collect(), [0.5; 4]);
-    // A 100 MiB limit leaves the fill 12.5 MiB, 1 GiB about 77 MiB.
+    // About 28 MiB in all. A 100 MiB limit leaves the fill 12.5 MiB, 1 GiB
+    // about 77 MiB.
     for (limit, cached) in [(100u64 << 20, false), (1 << 30, true)] {
-        let key = format!("live-cache-cap-{limit}");
-        let state = crate::parity_tests::test_state(&key).await;
-        let mut live = LiveStreamState::new(
-            key.clone(),
-            ParquetLayout::default(),
-            StreamShapes::default(),
-            state.cache.clone(),
-            state.data_model_in_flight.begin(format!("{key}-symbolic")),
-            Arc::new(state.admission.acquire(0).await.unwrap()),
-            crate::parse_worker::stream_limits(limit).fill,
-        );
-        for batch_number in 1..=2 {
-            let batch = StreamEvent::Batch {
-                meshes: vec![surface(batch_number as u32)],
-                batch_number,
-                baked_basis: None,
-            };
-            let _sse = live.handle_event(batch).expect("the client's batch");
-        }
-        let _sse = live.handle_event(StreamEvent::Complete {
-            stats: Default::default(),
-            metadata: Default::default(),
-            mesh_coordinate_space: None,
-            site_transform: None,
-            building_transform: None,
-            symbolic_data: Default::default(),
-        });
-        let geometry = parquet_geometry_key(&key, ParquetLayout::default());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let mut found = false;
-        while !found && std::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            found = state.cache.lookup(&geometry).await.unwrap().is_some();
-        }
-        assert_eq!(found, cached, "limit {limit}: cached {found}");
+        let batches = (1..=2).map(|id| vec![surface(id, 400_000)]);
+        let found = stream_through(&format!("live-cache-cap-{limit}"), limit, batches, |_| {}).await;
+        assert_eq!(found.is_some(), cached, "limit {limit}: cached {found:?}");
     }
+}
+
+/// #13710 round 12 (Astra): one large write took the fill past its share
+/// before the check after the batch (16 to 19 MiB at a 200 MiB limit). The
+/// budget is taken before each chunk is allocated, so it never passes.
+#[tokio::test]
+async fn a_large_batch_never_takes_the_fill_past_its_share() {
+    let limit = 200u64 << 20;
+    let fill = crate::parse_worker::stream_limits(limit).fill as usize;
+    let batches = (1..=5).map(|id| vec![surface(id, 150_000)]);
+    let mut peak = 0;
+    stream_through("live-cache-large-batch", limit, batches, |live| {
+        if let Some(writer) = live.cache_writer.lock().unwrap().as_ref() {
+            peak = peak.max(writer.allocated());
+        }
+    })
+    .await;
+    assert!(peak <= fill, "the fill held {peak} bytes against {fill}");
+}
+
+/// #13710 round 12 (Astra): the footers are written at the finish, after
+/// the last batch's check; 2,000 one-mesh batches at a 48 MiB limit cached
+/// 8.1 MB against a 6 MiB share. They are written within the budget now, so
+/// what is cached never passes the share.
+#[tokio::test]
+async fn the_cache_finish_stays_within_the_fill_share() {
+    let limit = 48u64 << 20;
+    let fill = crate::parse_worker::stream_limits(limit).fill as usize;
+    let batches = (1..=2000).map(|id| vec![surface(id, 24)]);
+    let cached = stream_through("live-cache-finish", limit, batches, |_| {}).await;
+    assert!(cached.is_none_or(|len| len <= fill), "cached {cached:?} against {fill}");
 }

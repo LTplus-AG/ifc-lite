@@ -71,11 +71,12 @@ impl<H: Send + 'static> Worker<H> {
         match mode {
             Mode::Inline => Ok(Self::inline(job, content, limit, silence, held)),
             Mode::Process(path) => {
+                // The worker gets the limit less the server's reserve; its
+                // exit still reports the parse's limit.
                 let limits = super::stream_limits(limit);
-                let limit = limits.worker;
-                let mut child = spawn(path, limit, Stdio::piped())?;
+                let mut child = spawn(path, limits.worker, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
-                let (frames, fed) = read_frames(stdout, limit, limits.frame, silence);
+                let (frames, fed) = read_frames(stdout, limits.worker, limits.frame, silence);
                 let mut worker = Self {
                     frames: Some(frames),
                     input: None,
@@ -347,9 +348,7 @@ pub(crate) fn decode_error(payload: &[u8]) -> ApiError {
 }
 
 fn spawn(path: &std::path::Path, limit: u64, stdout: Stdio) -> Result<WorkerChild, ApiError> {
-    Command::new(path)
-        .arg(WORKER_FLAG)
-        .env(LIMIT_ENV, limit.to_string())
+    worker_command(path, limit)
         .stdin(Stdio::piped())
         .stdout(stdout)
         .stderr(Stdio::inherit())
@@ -358,6 +357,17 @@ fn spawn(path: &std::path::Path, limit: u64, stdout: Stdio) -> Result<WorkerChil
         .spawn()
         .map(WorkerChild::new)
         .map_err(|e| ApiError::Internal(format!("could not start a parse worker: {e}")))
+}
+
+/// The worker's command: its limit, and under one, mimalloc's purge delay at
+/// 0 (read when its allocator starts) unless the operator set one.
+pub(super) fn worker_command(path: &std::path::Path, limit: u64) -> Command {
+    let mut command = Command::new(path);
+    command.arg(WORKER_FLAG).env(LIMIT_ENV, limit.to_string());
+    if limit > 0 && std::env::var_os(super::cap_alloc::PURGE_DELAY_ENV).is_none() {
+        command.env(super::cap_alloc::PURGE_DELAY_ENV, "0");
+    }
+    command
 }
 
 pub(super) fn io_error(e: io::Error) -> ApiError {

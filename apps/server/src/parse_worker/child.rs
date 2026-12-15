@@ -22,9 +22,6 @@ pub fn worker_main() -> ! {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
     cap_alloc::set_limit(limit);
-    if limit > 0 {
-        cap_alloc::purge_eagerly();
-    }
     prefer_this_process_for_the_oom_killer();
     watch_resident_set(limit);
 
@@ -55,8 +52,10 @@ pub fn worker_main() -> ! {
     }
 
     let emit = WriteEmit(Mutex::new(BufWriter::with_capacity(1 << 20, io::stdout())));
-    run_reporting(&job, content, &emit, &cancel);
-    std::process::exit(0);
+    // Unreported means the server stopped reading: abandoned, which keeps
+    // the server's own error when it stopped us and fails the parse when not.
+    let reported = run_reporting(&job, content, &emit, &cancel);
+    std::process::exit(if reported { 0 } else { EXIT_ABANDONED });
 }
 
 /// The server holds the worker's stdin until the worker has exited, so its

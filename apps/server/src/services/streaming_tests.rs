@@ -281,3 +281,46 @@ fn a_cut_batch_stops_at_the_first_frame_that_does_not_go_out() {
 fn surface(id: u32) -> ifc_lite_processing::MeshData {
     ifc_lite_processing::MeshData::new(id, "IfcSlab".into(), vec![0.5; 3 * 20_000], vec![0.0; 3 * 20_000], (0..20_000).collect(), [0.5; 4])
 }
+
+/// #13710 round 12 (hosted review): a stream whose ending (`Complete`, or
+/// the error in its place) could not be written told the server nothing: the
+/// worker exited 0 and the server took the parse as done. The job now fails,
+/// and a worker that cannot write that failure either reports it unsent, to
+/// exit non-zero.
+#[test]
+fn a_stream_whose_ending_is_not_sent_fails() {
+    use crate::parse_worker::protocol::from_cbor;
+    use std::sync::atomic::AtomicUsize;
+    struct Lossy {
+        refuse_errors: bool,
+        errors: AtomicUsize,
+    }
+    impl Emit for Lossy {
+        fn frame(&self, tag: Tag, payload: &[u8]) -> std::io::Result<()> {
+            let ending = tag == Tag::Event && matches!(from_cbor(payload), Ok(StreamEvent::Complete { .. }));
+            let error = tag == Tag::Error;
+            self.errors.fetch_add(usize::from(error), Ordering::Relaxed);
+            if ending || (error && self.refuse_errors) {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let job = Job {
+        kind: JobKind::Stream,
+        query: String::new(),
+        cache_key: String::new(),
+        worker_threads: 1,
+        initial_batch_size: 1,
+        max_batch_size: 1,
+        frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    for refuse_errors in [false, true] {
+        let emit = Lossy { refuse_errors, errors: AtomicUsize::new(0) };
+        let reported = crate::parse_worker::run_reporting(&job, walls_fixture(2).into_bytes(), &emit, &cancel);
+        assert_eq!(reported, !refuse_errors, "refusing errors: {refuse_errors}");
+        assert_eq!(emit.errors.into_inner(), 1, "the failure went out as an error frame");
+    }
+}

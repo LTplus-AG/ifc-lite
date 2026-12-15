@@ -119,6 +119,10 @@ impl Drop for AdmissionGuard {
 
 impl Admission {
     pub fn new(cfg: AdmissionCfg) -> Self {
+        if cfg.mem_budget_bytes > 0 {
+            // Streams' frame copies are held to a reserve of their charge.
+            crate::parse_worker::cap_alloc::purge_eagerly();
+        }
         let mem = (cfg.mem_budget_bytes > 0).then(|| {
             let permits = (cfg.mem_budget_bytes / BYTES_PER_PERMIT).max(1) as usize;
             Arc::new(Semaphore::new(permits))

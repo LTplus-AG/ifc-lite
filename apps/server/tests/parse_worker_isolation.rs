@@ -202,8 +202,13 @@ fn a_parse_over_its_memory_limit_fails_alone_and_the_server_keeps_serving() {
 #[test]
 fn a_streamed_parse_over_its_memory_limit_ends_in_an_error_event() {
     let mut server = start("stream");
-    let (status, body) = post_model(&server, "/api/v1/parse/parquet-stream", &walls(20_000));
+    let model = walls(20_000);
+    let (status, body) = post_model(&server, "/api/v1/parse/parquet-stream", &model);
     assert_eq!(status, 200, "the stream starts before the parse: {body}");
+    // The parse's limit, what the 64 MiB budget leaves beside the model, not
+    // the worker's share of it (#13710 round 12).
+    let limit_mb = 64 - (model.len() as u64).div_ceil(1 << 20);
+    assert!(body.contains(&format!("the {limit_mb} MB this server allows")), "{body}");
     assert!(
         body.contains("\"type\":\"error\"") && body.contains("more than"),
         "no memory-limit error event in {body}"

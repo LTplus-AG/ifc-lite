@@ -57,7 +57,8 @@ const LIMIT_ENV: &str = "IFC_PARSE_WORKER_LIMIT_BYTES";
 pub(crate) struct StreamLimits {
     /// The worker's own limit (`0`: none).
     pub worker: u64,
-    /// The largest batch frame the server reads (`0`: none). The worker cuts
+    /// The largest batch frame the server reads (`u64::MAX`: none; at most
+    /// the reserve, so an empty reserve refuses every one). The worker cuts
     /// its batches at this or [`mesh_codec::BATCH_FRAME_BYTES`], whichever is
     /// smaller, so only one mesh alone can pass it, and is refused with `413`.
     pub frame: u64,
@@ -68,10 +69,7 @@ pub(crate) struct StreamLimits {
 impl StreamLimits {
     /// The bytes the worker cuts a batch frame at.
     pub fn frame_cut(&self) -> usize {
-        match self.frame {
-            0 => mesh_codec::BATCH_FRAME_BYTES,
-            frame => mesh_codec::BATCH_FRAME_BYTES.min(frame as usize),
-        }
+        self.frame.min(mesh_codec::BATCH_FRAME_BYTES as u64) as usize
     }
 }
 
@@ -85,12 +83,12 @@ impl StreamLimits {
 /// that, a half, once the stream is over). No budget, no limits.
 pub(crate) fn stream_limits(limit: u64) -> StreamLimits {
     if limit == 0 {
-        return StreamLimits { worker: 0, frame: 0, fill: u64::MAX };
+        return StreamLimits { worker: 0, frame: u64::MAX, fill: u64::MAX };
     }
-    let reserve = (limit / 10 * 3).max(64 << 20).min(limit / 2);
+    let reserve = (limit.saturating_mul(3) / 10).max(64 << 20).min(limit / 2);
     StreamLimits {
         worker: limit - reserve,
-        frame: (reserve / 16).max(1),
+        frame: reserve / 16,
         fill: reserve / 4,
     }
 }
@@ -113,15 +111,20 @@ impl<W: Write + Send> Emit for WriteEmit<W> {
 }
 
 /// Run `job`, ending its frames with an `Error` frame if it fails or panics:
-/// what a worker process and [`Mode::Inline`] both do.
-pub(crate) fn run_reporting(job: &Job, content: Vec<u8>, emit: &dyn Emit, cancel: &Arc<AtomicBool>) {
+/// what a worker process and [`Mode::Inline`] both do. Returns whether the
+/// outcome reached the server: a worker whose error frame could not be
+/// written exits non-zero instead.
+pub(crate) fn run_reporting(job: &Job, content: Vec<u8>, emit: &dyn Emit, cancel: &Arc<AtomicBool>) -> bool {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::routes::parse::run_job(job, content, emit, cancel)
     }))
     .unwrap_or_else(|_| Err(ApiError::Internal("the parse panicked".into())));
-    if let Err(error) = outcome {
-        let wire = serde_json::to_vec(&WireError::from(&error)).unwrap_or_default();
-        let _ = emit.frame(Tag::Error, &wire);
+    match outcome {
+        Ok(()) => true,
+        Err(error) => {
+            let wire = serde_json::to_vec(&WireError::from(&error)).unwrap_or_default();
+            emit.frame(Tag::Error, &wire).is_ok()
+        }
     }
 }
 

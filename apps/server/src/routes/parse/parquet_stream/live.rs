@@ -51,8 +51,6 @@ pub(super) struct LiveStreamState {
     // The request's admission: each background cache write at Complete holds
     // a clone, so the bytes it keeps alive stay charged until it ends.
     admission: Arc<AdmissionGuard>,
-    /// The fill is dropped past this (`stream_limits`).
-    fill_cap: u64,
 }
 
 struct CompleteCacheJob {
@@ -78,9 +76,12 @@ impl LiveStreamState {
         cache: Arc<DiskCache>,
         symbolic_fill: InFlightGuard,
         admission: Arc<AdmissionGuard>,
-        fill_cap: u64,
+        limit: u64,
     ) -> Self {
-        let writer = match StreamingParquetCacheWriter::new(layout) {
+        // The fill sits in the server beside the worker: it gets its share
+        // of the stream's reserve.
+        let fill = crate::parse_worker::stream_limits(limit).fill;
+        let writer = match StreamingParquetCacheWriter::within(layout, fill) {
             Ok(w) => Some(w),
             Err(e) => {
                 tracing::error!(error = %e, "Failed to create streaming cache writer");
@@ -98,7 +99,6 @@ impl LiveStreamState {
             progress_recorder: StreamProgressRecorder::default(),
             symbolic_fill: Some(symbolic_fill),
             admission,
-            fill_cap,
         }
     }
 
@@ -199,7 +199,6 @@ impl LiveStreamState {
                 baked_basis.as_ref(),
                 self.planner.as_mut(),
                 &self.cache_writer,
-                self.fill_cap,
             )
         });
 
@@ -252,9 +251,16 @@ async fn finalize_stream_cache(job: CompleteCacheJob) {
     // then copying it a second time into an outer buffer.
     let finish_result = tokio::task::spawn_blocking(move || writer.finish_combined()).await;
 
-    let Ok(Ok(combined_parquet)) = finish_result else {
-        tracing::error!("Failed to serialize accumulated meshes for caching");
-        return;
+    let combined_parquet = match finish_result {
+        Ok(Ok(Some(combined))) => combined,
+        Ok(Ok(None)) => {
+            tracing::warn!("{}", stream_batch::FILL_DROPPED);
+            return;
+        }
+        _ => {
+            tracing::error!("Failed to serialize accumulated meshes for caching");
+            return;
+        }
     };
 
     // Cache geometry (same format as non-streaming)

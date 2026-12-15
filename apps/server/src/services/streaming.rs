@@ -221,15 +221,15 @@ pub(crate) fn stream_job(
             // the ProcessingResult would double peak memory.
             .retain_meshes(false),
     );
-    std::thread::scope(|scope| {
+    let delivered = std::thread::scope(|scope| {
         if job.kind == JobKind::StreamWithDataModel {
             let options = DataModelOptions::for_entities(query.data_model_entities);
             let content = &content;
             scope.spawn(move || data_model_job(content, options, emit));
         }
-        stream_geometry(&content, &request, job.frame_bytes, emit, cancel);
+        stream_geometry(&content, &request, job.frame_bytes, emit, cancel)
     });
-    Ok(())
+    delivered.then_some(()).ok_or_else(|| ApiError::Internal("the stream's last event was not sent".into()))
 }
 
 fn data_model_job(content: &[u8], options: DataModelOptions, emit: &dyn Emit) {
@@ -256,7 +256,7 @@ fn stream_geometry(
     frame_bytes: usize,
     emit: &dyn Emit,
     cancel: &Arc<AtomicBool>,
-) {
+) -> bool {
     let mut sink = FrameSink {
         emit,
         frame_bytes,
@@ -274,18 +274,18 @@ fn stream_geometry(
         // parse - skip Complete AND the symbolic extraction (which re-scans
         // the file).
         tracing::info!("SSE client disconnected; streaming parse stopped early");
-        return;
+        return true;
     }
-    if !started {
-        event(emit, &StreamEvent::Start { total_estimate: 0 });
-    }
+    let opened = started || event(emit, &StreamEvent::Start { total_estimate: 0 });
     // In the frame the batches above were baked in (#4706), stopped like the
     // parse when the client leaves (#13611).
     let symbolic = crate::routes::parse::jobs::symbolic_in_frame(content, result.frame, cancel);
     if cancel.load(Ordering::Relaxed) {
-        return;
+        return true;
     }
-    match symbolic {
+    // Whether the stream's ending went out: the server takes a worker that
+    // exits without one as a parse that ended cleanly.
+    opened && match symbolic {
         Ok(symbolic_data) => event(
             emit,
             &StreamEvent::Complete {
@@ -303,7 +303,7 @@ fn stream_geometry(
             let code = ApiError::from(error).status_and_code().1.to_string();
             event(emit, &StreamEvent::Error { message, code: Some(code) })
         }
-    };
+    }
 }
 
 fn event(emit: &dyn Emit, event: &StreamEvent) -> bool {

@@ -47,12 +47,15 @@ limit = min(max(model x IFC_PARSE_MEM_FACTOR, IFC_PARSE_MEM_MIN_MB), budget - mo
 
 The request is charged its model plus this limit, so the limits of the
 parses running at once never add up past the budget. On a budget too small
-for the floor beside the model the limit is what is left, below the floor,
-so a small deployment still parses on the full routes (a 100 MB model on a
-200 MB budget gets 100 MB); a model that fills the whole budget is refused
-with `413 MEMORY_BUDGET_EXCEEDED`. A stream's worker always gets that limit
-less the server's reserve (see below), so on any budget a model a full route
-parses can end a stream in a `PARSE_MEMORY_LIMIT` error.
+for the floor beside the model the limit is what is left, below the floor.
+The worker reads its own copy of the model inside that limit, so it parses
+in the limit less the model: a 100 MB model on a 200 MB budget gets a
+100 MB limit, which its copy fills, and fails with `413 PARSE_MEMORY_LIMIT`;
+it needs a budget of about two models plus its parse. A model that fills the
+whole budget is refused up front with `413 MEMORY_BUDGET_EXCEEDED`. A
+stream's worker always gets the limit less the server's reserve (see below),
+so a model a full route parses can end a stream in a `PARSE_MEMORY_LIMIT`
+error.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -118,22 +121,25 @@ purge delay is set to 0), so those copies do not stay resident after the
 frame; this costs full parses some speed. A stream's charge keeps a
 reserve for them and for the parquet stream's geometry cache fill: the worker
 is held to its limit less the reserve, which is 30% of the limit, at least
-64 MiB and at most half the limit (a 1 GiB limit keeps about 307 MiB). Of the
-reserve:
+64 MiB and at most half the limit (a 1 GiB limit keeps about 307 MiB, so its
+worker gets about 70%; a 200 MiB limit keeps 64 MiB, 68%). Of the reserve:
 
 - A frame gets a sixteenth (about 19 MiB on a 1 GiB limit, down to 4 MiB
   or less on small limits), so its copies take a little over half. The
   worker cuts geometry into frames of at most that or 8 MiB, whichever is
   smaller; only a single mesh goes past the cut, and one past the frame cap
-  is refused with `413 PARSE_MEMORY_LIMIT`, naming the mesh and the cap.
+  ends the stream (`200`, then an `error` event with code
+  `PARSE_MEMORY_LIMIT`) naming the mesh and the cap.
 - The cache fill gets a quarter (about 77 MiB), counted by what its buffers
-  have allocated. Past it the fill is dropped, that model is not cached, and
-  the stream goes on. Finishing the fill copies it once more, after the last
+  have allocated, footers included: a chunk is taken from it before it is
+  allocated. Past it the fill is dropped, that model is not cached, and the
+  stream goes on. Finishing the fill copies it once more, after the last
   frame, so it then holds up to half the reserve.
 
-The data model frame of a parquet stream is not in the reserve: it is held
-to the worker's limit, and the server keeps it while it writes it to the
-cache.
+Frames other than geometry batches are not in the reserve: they are held to
+the worker's limit. That is the `Complete` event, which carries the model's
+symbolic data, and the parquet stream's data model, which the server keeps
+while it writes it to the cache.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

@@ -37,13 +37,13 @@ export function PlaygroundWelcome({
         >
           {model ? t('mcp.playgroundChat.askAboutModel', { name: model.name }) : t('mcp.playgroundChat.loadModelAskAgent')}
         </h2>
-        <p className="mt-2 max-w-md text-sm leading-snug text-white/60">
+        <p className="mt-2 max-w-md text-sm leading-snug text-stage-light/60">
           {t('mcp.playgroundChat.toolsIntro', { count: anthropicToolDefinitions().length })}
         </p>
       </div>
       {model && (
         <div className="mt-2 flex flex-col gap-1.5">
-          <span className="text-2xs uppercase tracking-[0.22em] text-white/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+          <span className="text-2xs uppercase tracking-stage-caps-22 text-stage-light/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
             {t('mcp.playgroundChat.try')}
           </span>
           <div className="flex flex-col gap-1.5">
@@ -51,7 +51,7 @@ export function PlaygroundWelcome({
               <button
                 key={p}
                 onClick={() => onPickPrompt(p)}
-                className="text-left text-xs leading-snug text-white/80 underline-offset-4 hover:text-[#d6ff3f] hover:underline"
+                className="text-left text-xs leading-snug text-stage-light/80 underline-offset-4 hover:text-stage-accent hover:underline"
               >
                 ↳ {p}
               </button>
@@ -70,7 +70,7 @@ export function PlaygroundMessageView({ msg }: { msg: ChatMessage }): ReactNode 
   if (msg.role === 'user') {
     return (
       <div className="flex flex-col items-end">
-        <div className="max-w-[85%] rounded-md border border-white/10 bg-white/[0.04] px-3 py-2 text-sm leading-snug">
+        <div className="max-w-17/20 rounded-md border border-stage-light/10 bg-stage-light/4 px-3 py-2 text-sm leading-snug">
           {msg.text}
         </div>
       </div>
@@ -102,18 +102,18 @@ export function PlaygroundMessageView({ msg }: { msg: ChatMessage }): ReactNode 
         </ul>
       )}
       {(msg.text || msg.displayTextKey) && (
-        <div className="prose-playground max-w-[95%] text-sm leading-relaxed text-white/95">
+        <div className="prose-playground max-w-19/20 text-sm leading-relaxed text-stage-light/95">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
             {msg.displayTextKey ? t(msg.displayTextKey) : msg.text}
           </ReactMarkdown>
-          {msg.pending && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-[#d6ff3f]" />}
+          {msg.pending && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-stage-accent" />}
         </div>
       )}
       {msg.pending && !msg.text && !msg.displayTextKey && msg.toolCalls && msg.toolCalls.length > 0 && (
-        <div className="text-2xs text-white/40">{t('mcp.playgroundChat.composingAnswer')}</div>
+        <div className="text-2xs text-stage-light/40">{t('mcp.playgroundChat.composingAnswer')}</div>
       )}
       {msg.pending && !msg.text && !msg.displayTextKey && (!msg.toolCalls || msg.toolCalls.length === 0) && (
-        <div className="text-2xs text-white/40">{t('mcp.playgroundChat.thinking')}</div>
+        <div className="text-2xs text-stage-light/40">{t('mcp.playgroundChat.thinking')}</div>
       )}
     </div>
   );
@@ -129,7 +129,7 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
     <div
       className={cn(
         'rounded-md border text-xs',
-        isErr ? 'border-red-500/40 bg-red-500/[0.04]' : 'border-white/10 bg-white/[0.025]',
+        isErr ? 'border-stage-danger/40 bg-stage-danger/4' : 'border-stage-light/10 bg-stage-light/2.5',
       )}
     >
       <button
@@ -137,11 +137,11 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
         className="flex w-full items-center gap-2 px-3 py-2 text-left"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <Wrench size={12} className={isErr ? 'text-red-400' : 'text-[#d6ff3f]'} />
+        <Wrench size={12} className={isErr ? 'text-stage-danger-400' : 'text-stage-accent'} />
         <code className="font-mono text-xs" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
           {call.name}
         </code>
-        <span className="ml-auto inline-flex items-center gap-2 text-2xs text-white/40">
+        <span className="ml-auto inline-flex items-center gap-2 text-2xs text-stage-light/40">
           {call.result == null ? (
             <Spinner size="xs" />
           ) : (
@@ -149,8 +149,8 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
               {ms != null && <span style={{ fontFamily: '"JetBrains Mono", monospace' }}>{t('mcp.playgroundChat.msSuffix', { ms })}</span>}
               <span
                 className={cn(
-                  'rounded px-1 py-px uppercase tracking-[0.15em]',
-                  isErr ? 'bg-red-500/15 text-red-300' : 'bg-[#d6ff3f]/15 text-[#d6ff3f]',
+                  'rounded px-1 py-px uppercase tracking-stage-caps-15',
+                  isErr ? 'bg-stage-danger/15 text-stage-danger-300' : 'bg-stage-accent/15 text-stage-accent',
                 )}
                 style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
@@ -166,14 +166,14 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
           download is opt-in: it ONLY fires when this button is clicked. */}
       {download && <InlineDownload download={download} />}
       {open && (
-        <div className="border-t border-white/10 px-3 py-2.5">
+        <div className="border-t border-stage-light/10 px-3 py-2.5">
           {Object.keys(call.args).length > 0 && (
             <>
-              <div className="mb-1 text-2xs uppercase tracking-[0.22em] text-white/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+              <div className="mb-1 text-2xs uppercase tracking-stage-caps-22 text-stage-light/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
                 {t('mcp.playgroundChat.argsLabel')}
               </div>
               <pre
-                className="mb-3 overflow-x-auto rounded bg-black/40 p-2 text-2xs"
+                className="mb-3 overflow-x-auto rounded bg-stage-shade/40 p-2 text-2xs"
                 style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
                 {JSON.stringify(call.args, null, 2)}
@@ -182,20 +182,20 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
           )}
           {call.result && (
             <>
-              <div className="mb-1 text-2xs uppercase tracking-[0.22em] text-white/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+              <div className="mb-1 text-2xs uppercase tracking-stage-caps-22 text-stage-light/40" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
                 {t('mcp.playgroundChat.resultLabel')}
               </div>
               <pre
                 className={cn(
                   'overflow-x-auto whitespace-pre-wrap rounded p-2 text-2xs leading-snug',
-                  isErr ? 'bg-red-500/10 text-red-200' : 'bg-black/40 text-white/85',
+                  isErr ? 'bg-stage-danger/10 text-stage-danger-200' : 'bg-stage-shade/40 text-stage-light/85',
                 )}
                 style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
                 {call.result.textKey ? t(call.result.textKey) : call.result.text}
               </pre>
               {(call.result.hint || call.result.hintKey) && (
-                <p className="mt-1.5 text-2xs italic text-white/50">
+                <p className="mt-1.5 text-2xs italic text-stage-light/50">
                   {call.result.hintKey ? t(call.result.hintKey) : call.result.hint}
                 </p>
               )}

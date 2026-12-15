@@ -96,8 +96,11 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
 const SHORT = /^(?:mm|cm|dm|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
+/** Two lone letters joined by a dot or dash: a spelled abbreviation (`H.P.L.`, `P-U`), not a known word. */
+const SPELLED_OUT = /(?<!\p{L})\p{L}[^\p{L}\s]\p{L}(?!\p{L})/u;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
+  if (SPELLED_OUT.test(affirmed)) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) : w.length < 2 || known.test(w)));
 };
@@ -113,12 +116,13 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * KBOB's own `colle UF` aside) may only drop to unassigned, and so may a
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
-export function allowedChange(name: string, main: string | null, now: string | null): boolean {
+export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
+  const name = authored.normalize('NFKC');
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
-  // KBOB's own MDF names `colle UF`; beside any other code it is a binder.
-  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /colle[^\p{L}]+uf/giu : /$^/, ' ');
+  // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
+  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=mdf\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
   if (!allKnown(affirmed, now)) return false;

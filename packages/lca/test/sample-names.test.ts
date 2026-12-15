@@ -219,6 +219,10 @@ describe('sample material names (#13669, #13691)', () => {
       'Backstein Thinbedmortar',
       // /code-review on c985c42afa: a slab key beside a worktop word and back.
       'Granitplatte Arbeitsplatte', 'Granite worktop tiles',
+      // Astra on 8f0b696101: a no-entry stem beside a treatment, spelled or non-Latin codes, the adhesive itself, a family prefix.
+      'Mastic pour plan de travail en granit', 'Nettoyant pour plan de travail en granit', 'Hydrofuge pour dalle extérieure en granit',
+      'Mastic pour dalle de sol en granit', 'Sand lime Kalksandstein + PU', 'H.P.L. granite worktop', 'P.V.C. granite tiles', 'Granite tiles + P‑U',
+      'Granite tiles + ＰＵ', 'Granite tiles + бетон', 'Colle UF pour MDF brut', 'MDF + Timbercrete',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -232,6 +236,9 @@ describe('sample material names (#13669, #13691)', () => {
     const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 3 cm': '11.015',
       'Dalle de granit, ép. 3 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
     expect(await assigned(Object.keys(placed))).toEqual(placed);
+    // Astra on 8f0b696101: a qualifier between a no-entry stem and its form, and a stem pick of known words.
+    const stemmed = { 'Sand lime white masonry': '02.002', 'Sand lime blanc masonry': '02.002', 'Plan de travail en granit': '21.007', 'Dalle de sol en granit': '11.015' };
+    expect(await assigned(Object.keys(stemmed))).toEqual(stemmed);
   });
 
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {
@@ -242,6 +249,8 @@ describe('sample material names (#13669, #13691)', () => {
       ['Cement backer board for granite tiles', '11.015'], ['Sand lime brick stoneware', '02.002'],
       ['MDF Sand', '07.012'], ['Granitplatte MDF', '11.015'], ['Granite tiles Holz', '11.015'], ['Granite tiles colle UF', '11.015'], ['Sand lime brick Stahlfrei', '02.002'],
       ['Granitplatte PU', '11.015'], ['Granite tiles sealant, grey', '11.015'], ['MDF colle UF Silikon', '07.012'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
+      // Astra on 8f0b696101: spelled abbreviations and the adhesive itself.
+      ['H.P.L. granite worktop', '21.007'], ['Granite tiles + P‑U', '11.015'], ['Granite tiles + ＰＵ', '11.015'], ['Colle UF pour MDF brut', '07.012'],
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
     const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002']];

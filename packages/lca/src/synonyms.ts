@@ -130,6 +130,11 @@ export function formsOf(key: string): ReadonlySet<string> {
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return BOARD_FORMS;
 }
+/** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
+export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
+  if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];
+  return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
+}
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
 export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);

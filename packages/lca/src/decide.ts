@@ -12,8 +12,12 @@ import type { LcaMaterial } from './dataset.js';
 import { cleanMaterialName, folded, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf } from './synonyms.js';
 import { affirmed, tokens } from './words.js';
+
+/** Letters spelled apart (`H.P.L.`, `P‑U`) joined into one word, after NFKC (`ＰＵ`). */
+const SPELLED = /(?<!\p{L})\p{L}(?:[.\u002d\u2010-\u2013]\p{L}(?!\p{L}))+\.?/gu;
+const spelled = (name: string) => name.normalize('NFKC').replace(SPELLED, (m) => m.replace(/\P{L}/gu, ''));
 
 const ENDING = '(?:e|en|er|es|em)?$';
 const WITHOUT_ENDING = new RegExp(`(?:frei|los)${ENDING}`);
@@ -46,40 +50,49 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
-  const name = cleanMaterialName(materialName);
+  const name = cleanMaterialName(spelled(materialName));
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
   const words = tokens(name);
-  const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
+  const concepts = expandSynonyms(name).concepts;
+  const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
+  // A key with no entry (`granit`) reached the entry through its family; the same allowlist applies (`Mastic pour plan de travail en granit`).
+  const stems = concepts.filter((c) => c.key in NO_ENTRY_FAMILY);
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
   // A binder and the `free` after it say the units come without it (`mortar-free`).
   const without = new Set(words.flatMap((w, i) => (isBinder(w) && PRIVATIVE.has(words[i + 1]) ? [i, i + 1] : [])));
   const entryNames = [e.material.name.de, e.material.name.fr];
-  const bound = (w: string, i: number) => isBinder(w) && !without.has(i) && !qualifiedAlike(name, w, entryNames);
+  // A binder before every key word is the product itself (`Colle UF pour MDF brut`), however the entry qualifies it.
+  const first = words.findIndex((w) => [...units, ...stems].some((c) => c.words.includes(w)));
+  const leads = (i: number) => i < first;
+  const bound = (w: string, i: number) => isBinder(w) && !without.has(i) && (leads(i) || !qualifiedAlike(name, w, entryNames));
   if (unit && words.some(bound)) return true;
-  if (units.length === 0) return false;
+  if (units.length === 0 && stems.length === 0) return false;
   // Only the keys that name this entry decide it; another decisive key is another product (`MDF Granitplatte`).
-  const deciding = units.filter((c) => keysNamed([c], e.nameTokens) > 0);
+  const deciding = units.length > 0 ? units.filter((c) => keysNamed([c], e.nameTokens) > 0) : stems;
   if (deciding.length === 0) return true;
+  // A letter outside Latin script is a word no list can know (`бетон`).
+  if (/[^\P{L}\p{Script=Latin}]/u.test(name)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`.
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
   if (affirmed(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = deciding.flatMap((c) => c.words);
-  const rest = words.filter((w, i) => {
-    if (without.has(i)) return false;
+  const rest = words.flatMap((w, i) => {
+    if (without.has(i)) return [];
     const at = unitWords.indexOf(w);
     if (at >= 0) unitWords.splice(at, 1);
-    return at < 0;
+    return at < 0 ? [[w, i] as const] : [];
   });
-  const families = deciding.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
-  // A word of the key's family is no other material either (`holz` beside MDF).
-  const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families));
-  // Nor is a whole word of the entry's own name (`colle UF` of KBOB's MDF, KBOB's `Grès` for sand-lime); `Sandstein` inside Kalksandstein is another stone.
-  const own = (w: string) => e.nameTokens.includes(w);
-  const forms = deciding.map((c) => formsOf(c.key));
+  const families = deciding.map((c) => PHRASE_FAMILY[c.key] ?? NO_ENTRY_FAMILY[c.key]).filter((f) => f !== undefined);
+  // A whole word of the key's family is no other material either (`holz` beside MDF, not `Timbercrete`).
+  const ofFamily = (w: string) => expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families) && c.words.includes(w));
+  // Nor is a whole word of the entry's own name (`colle UF` of KBOB's MDF, KBOB's `Grès` for sand-lime), unless a binder leads the name;
+  // `Sandstein` inside Kalksandstein is another stone.
+  const own = (w: string, i: number) => e.nameTokens.includes(w) && !(isBinder(w) && leads(i));
+  const forms = units.length > 0 ? deciding.map((c) => formsOf(c.key)) : entryForms(e.material.code, e.nameTokens);
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
-  return rest.some((w) => !ofFamily(w) && !own(w) && !QUALIFIERS.has(w) && !forms.some((f) => f.has(w)));
+  return rest.some(([w, i]) => !ofFamily(w) && !own(w, i) && !QUALIFIERS.has(w) && !forms.some((f) => f.has(w)));
 }

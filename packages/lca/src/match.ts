@@ -16,7 +16,7 @@ import { isFamilyKey, undecided } from './decide.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS, NO_ENTRY_FAMILY, PHRASE_FAMILY } from './synonyms.js';
+import { ABBREVIATIONS, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS } from './synonyms.js';
 import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
@@ -173,11 +173,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const noEntry = expanded.concepts.filter((c) => c.terms.length === 0);
   const families = noEntry.map((c) => NO_ENTRY_FAMILY[c.key]);
   const stemWords = new Set(noEntry.flatMap((c) => c.words));
-  // Beside a stem, only words that name an entry count (`plancher` may not pick a worktop by resembling `plan`),
+  // Beside a stem, only words that name an entry and are no qualifier count (`plancher` may not pick a worktop by resembling `plan`;
+  // `Sand lime white masonry` is no swissporLAMBDA White),
   // unless the name names the family itself and ranks as main does (`Naturstein - Granit grau`).
   const words = tokens(cleaned);
   const glossed = families.every((f) => words.some((w) => w.includes(f)));
-  const authored = words.filter((w) => !stemWords.has(w) && (glossed || outright(w, dataset) !== undefined));
+  const authored = words.filter((w) => !stemWords.has(w) && (glossed || !QUALIFIERS.has(w) && outright(w, dataset) !== undefined));
   const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) &&
     (glossed || authored.every((w) => e.nameTokens.includes(w) || outright(w, dataset)?.code === e.material.code));
   const direct = [...authored, ...swallowed];

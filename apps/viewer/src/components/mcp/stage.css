@@ -8,8 +8,9 @@
    paper/ink shell. Their colours sit on the `.mcp-stage` subtree root, which
    no `.dark` or `[data-theme]` rule touches, so they never follow the user's
    light/dark theme. The `@theme inline` entries only lend them Tailwind names
-   (`bg-stage-accent/10`, `text-stage-light/40`), which resolve inside a
-   `.mcp-stage` root. Each value is the literal it replaced, so the pages render
+   (`bg-stage-accent/10`, `text-stage-light/40`), which resolve only inside a
+   `.mcp-stage` root: a `stage-*` class outside it (a portal under `<body>`
+   included) computes to transparent, so give such a root the class too. Each value is the literal it replaced, so the pages render
    pixel for pixel as before. `STAGE_NIGHT_HEX` (use-mcp-page.ts) mirrors
    `--stage-night` for the meta theme-color and WebGL, which cannot read CSS.
    ═══════════════════════════════════════════════════════════════════════════ */

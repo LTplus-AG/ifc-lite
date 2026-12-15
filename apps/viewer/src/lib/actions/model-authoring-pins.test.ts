@@ -24,14 +24,36 @@ describe('parseSplitSnapshot (#13379)', () => {
     for (const pin of [wall, linear, slab]) assert.deepEqual(parseSplitSnapshot(structuredClone(pin), 'expected'), pin);
   });
 
-  it('refuses a pin whose summary dimensions are not finite numbers', () => {
-    for (const bad of [
-      { ...wall, chain: { ...wall.chain, wallLength: '4' } },
-      { ...wall, chain: { ...wall.chain, startCoordinates: [0, 0] } },
-      { ...linear, chain: { ...linear.chain, profileWidth: null } },
-      { ...linear, chain: { ...linear.chain, profile: 'I' } },
-      { ...slab, chain: { footprint: slab.chain.footprint } },
-    ]) assert.throws(() => parseSplitSnapshot(bad, 'expected'), /full canonical native split shape/, JSON.stringify(bad.chain));
+  for (const [kind, pin, dimensions] of [
+    ['wall', wall, ['wallLength', 'height', 'thickness']],
+    ['linear', linear, ['depth', 'profileWidth', 'profileHeight']],
+    ['slab', slab, ['thickness']],
+  ] as const) {
+    for (const dimension of dimensions) {
+      it(`refuses a ${kind} pin with a non-number ${dimension}`, () => {
+        const bad = { ...pin, chain: { ...pin.chain, [dimension]: '0' } };
+        assert.throws(() => parseSplitSnapshot(bad, 'expected'), /full canonical native split shape/);
+      });
+    }
+  }
+
+  for (const pin of [wall, linear]) {
+    it(`refuses ${pin.kind} coordinates with a missing or non-number coordinate`, () => {
+      for (const startCoordinates of [[0, 0], [0, '0', 0]]) {
+        assert.throws(() => parseSplitSnapshot({ ...pin, chain: { ...pin.chain, startCoordinates } }, 'expected'),
+          /full canonical native split shape/);
+      }
+    });
+
+    it(`refuses ${pin.kind} coordinates containing infinity`, () => {
+      assert.throws(() => parseSplitSnapshot({ ...pin, chain: { ...pin.chain, startCoordinates: [0, Infinity, 0] } }, 'expected'),
+        /full canonical native split shape/);
+    });
+  }
+
+  it('refuses a linear profile that is not a record', () => {
+    assert.throws(() => parseSplitSnapshot({ ...linear, chain: { ...linear.chain, profile: 'I' } }, 'expected'),
+      /full canonical native split shape/);
   });
 });
 
@@ -51,6 +73,11 @@ describe('parseReplacementPin (#13379)', () => {
 });
 
 describe('parseSizeParams (#13379)', () => {
+  it('rejects an array size kind instead of coercing it to linear (#13816)', () => {
+    assert.throws(() => parseSizeParams({ kind: ['linear'], length: 0.1 }, 'm', 'size', false),
+      /state the native size kind wall, slab or linear/);
+  });
+
   it('builds the expected size of its kind, and a patch with only the changed dimensions', () => {
     assert.deepEqual(parseSizeParams({ kind: 'linear', length: 2000, width: 200, cross: 400, profiled: true }, 'mm', 'expected', true),
       { kind: 'linear', length: 2000, width: 200, cross: 400, profiled: true });

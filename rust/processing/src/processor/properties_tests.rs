@@ -164,3 +164,64 @@ fn a_two_string_list_joins_both_members_core_4_7776() {
     let typed = AttributeValue::Typed { name: "IFCLABEL".into(), value: Box::new(s("Marie")) };
     assert_eq!(attribute_value_to_string(&typed).as_deref(), Some("Marie"));
 }
+
+/// `IfcPropertyBoundedValue` is [Name, Description, UpperBoundValue,
+/// LowerBoundValue, Unit] in IFC2X3, with SetPointValue appended in IFC4, and
+/// `IfcPropertyReferenceValue` is [Name, Description, UsageName,
+/// PropertyReference]. The space/zone display map wrote the range as
+/// upper..lower and the reference as its UsageName; its twins
+/// (`data_model/properties.rs`, `packages/parser/src/property-value-parser.ts`)
+/// put the lower bound first and label the reference by the referenced
+/// object's Name, else `#id` (#5475). Found reviewing #13738. Driven through
+/// the strict-reals scan decoder the processor really uses, so reading a
+/// named target that holds an unrepresentable REAL must not refuse it.
+#[test]
+fn space_zone_bounded_range_reads_lower_first_and_reference_reads_its_label() {
+    let content: &[u8] = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+      #1=IFCPROPERTYBOUNDEDVALUE('Temp',$,IFCREAL(30.),IFCREAL(10.),$,$);\n\
+      #2=IFCPROPERTYBOUNDEDVALUE('UpperOnly',$,IFCREAL(30.),$,$,$);\n\
+      #3=IFCPROPERTYBOUNDEDVALUE('LowerOnly',$,$,IFCREAL(10.),$,$);\n\
+      #4=IFCPROPERTYREFERENCEVALUE('Ref',$,'Usage',#30);\n\
+      #5=IFCPROPERTYREFERENCEVALUE('Unnamed',$,'Usage',#31);\n\
+      #6=IFCPROPERTYREFERENCEVALUE('NoTarget',$,'Usage',$);\n\
+      #7=IFCPROPERTYREFERENCEVALUE('Layer',$,'Usage',#32);\n\
+      #20=IFCPROPERTYSET('gid1',$,'Pset_T',$,(#1,#2,#3,#4,#5,#6,#7));\n\
+      #30=IFCMATERIAL('Oak',$,$);\n\
+      #31=IFCCARTESIANPOINT((0.,0.,0.));\n\
+      #32=IFCMATERIALLAYER(#30,1.E400,$,'Core',$,$,$);\n\
+      #40=IFCRELDEFINESBYPROPERTIES('gid2',$,$,$,(#50),#20);\n\
+      ENDSEC;\nEND-ISO-10303-21;\n";
+    let index = build_entity_index(content);
+    let rel_defines_spans = [index[&40]];
+    let mut decoder = EntityDecoder::with_index(content, index).with_strict_reals();
+    let mut jobs = vec![EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
+
+    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &rel_defines_spans);
+
+    // Each property lands under its bare name and its `Pset_T.` scoped name.
+    let expected: BTreeMap<String, String> = [
+        ("Temp", "10..30"),
+        ("UpperOnly", "30"),
+        ("LowerOnly", "10"),
+        ("Ref", "Oak"),
+        ("Unnamed", "#31"),
+        ("Layer", "Core"),
+    ]
+    .into_iter()
+    .flat_map(|(k, v)| {
+        [
+            (k.to_owned(), v.to_owned()),
+            (format!("Pset_T.{k}"), v.to_owned()),
+        ]
+    })
+    .collect();
+    assert_eq!(
+        jobs[0].space_zone_properties.as_ref(),
+        Some(&expected),
+        "lower-first ranges, reference labels, and the $ reference dropped"
+    );
+    assert!(
+        decoder.refused_record_ids().is_empty(),
+        "a reference target is read losslessly"
+    );
+}

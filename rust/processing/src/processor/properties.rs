@@ -117,7 +117,10 @@ fn attribute_value_to_string(value: &AttributeValue) -> Option<String> {
     }
 }
 
-pub(super) fn extract_property_name_and_value(property_entity: &DecodedEntity) -> Option<(String, String)> {
+pub(super) fn extract_property_name_and_value(
+    property_entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<(String, String)> {
     let property_name = normalize_ifc_property_name(property_entity.get_string(0))
         .or_else(|| normalize_ifc_property_name(property_entity.get_string(2)))?;
 
@@ -126,9 +129,11 @@ pub(super) fn extract_property_name_and_value(property_entity: &DecodedEntity) -
         "IfcPropertySingleValue" => property_entity.get(2).and_then(attribute_value_to_string),
         "IfcPropertyEnumeratedValue" => property_entity.get(2).and_then(attribute_value_to_string),
         "IfcPropertyListValue" => property_entity.get(2).and_then(attribute_value_to_string),
+        // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue (IFC4+)]:
+        // lower bound first, the order of the `[lo – hi]` range both twins write.
         "IfcPropertyBoundedValue" => {
-            let lower = property_entity.get(2).and_then(attribute_value_to_string);
-            let upper = property_entity.get(3).and_then(attribute_value_to_string);
+            let upper = property_entity.get(2).and_then(attribute_value_to_string);
+            let lower = property_entity.get(3).and_then(attribute_value_to_string);
             match (lower, upper) {
                 (Some(lo), Some(hi)) => Some(format!("{lo}..{hi}")),
                 (Some(lo), None) => Some(lo),
@@ -136,7 +141,12 @@ pub(super) fn extract_property_name_and_value(property_entity: &DecodedEntity) -
                 (None, None) => None,
             }
         }
-        "IfcPropertyReferenceValue" => property_entity.get(2).and_then(attribute_value_to_string),
+        // [Name, Description, UsageName, PropertyReference]: the referenced
+        // object's label (slot 3 in IFC2X3, IFC4 and IFC4X3), as both twins read it.
+        "IfcPropertyReferenceValue" => property_entity
+            .get(3)
+            .and_then(AttributeValue::as_entity_ref)
+            .map(|id| crate::data_model::property_reference_label(decoder, id)),
         _ => None,
     }?;
 
@@ -366,7 +376,8 @@ pub(super) fn resolve_space_zone_properties_lazy(
                     continue;
                 }
                 if let Ok(property_entity) = decoder.decode_by_id_lossless(property_id) { // #7678
-                    if let Some((name, value)) = extract_property_name_and_value(&property_entity)
+                    if let Some((name, value)) =
+                        extract_property_name_and_value(&property_entity, decoder)
                     {
                         property_values_by_id.insert(property_id, (name, value));
                     }

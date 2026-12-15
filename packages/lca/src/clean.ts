@@ -157,6 +157,7 @@ export function cleaning(name: string): Cleaned {
   return { text: q || name, parts, kept };
 }
 
+const LOOK_WORD = new RegExp(String.raw`(?<!\p{L})(?:${IMITATION_WORDS.join('|')})(?!\p{L})`, 'u');
 /** A negation keyword and the one word after it, spaces only between: `ohne, Dekor` ends the negation at the comma. */
 const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\p{L}+`, 'gu');
 
@@ -168,7 +169,7 @@ const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\
 export function withoutImitatedStone(cleaned: string): string {
   // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
   const flat = folded(cleaned).replace(NEGATED_WORD, ' ');
-  const look = IMITATIONS.some((i) => flat.includes(i)) || IMITATION_WORDS.some((w) => new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(flat));
+  const look = IMITATIONS.some((i) => flat.includes(i)) || LOOK_WORD.test(flat);
   return look ? cleaned.replace(STONE_WORDS, ' ').replace(/\s+/g, ' ').trim() : cleaned;
 }
 

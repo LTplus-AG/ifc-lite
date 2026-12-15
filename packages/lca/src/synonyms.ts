@@ -93,7 +93,7 @@ export const QUALIFIERS = new Set([
   // Laid
   'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
   // Colour
-  'hellgrau', 'dunkelgrau', 'mittelgrau', 'silber', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben', 'graphit',
+  'hellgrau', 'dunkelgrau', 'mittelgrau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
   'white', 'weiss', 'blanc', 'blanche', 'grey', 'gray', 'grau', 'gris', 'grise', 'black', 'schwarz', 'noir', 'noire', 'red', 'rot', 'rouge',
   'beige', 'brown', 'braun', 'brun', 'green', 'gruen', 'vert', 'verte', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell',
   'clair', 'claire', 'dark', 'dunkel', 'fonce', 'foncee', 'anthracite', 'anthrazit', 'cream', 'creme',
@@ -144,7 +144,7 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'ae', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 
 /**

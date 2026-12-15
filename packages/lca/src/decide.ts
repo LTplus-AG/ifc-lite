@@ -15,8 +15,10 @@ import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
-/** Letters spelled apart (`H.P.L.`, `P‑U`) joined into one word, after NFKC (`ＰＵ`). */
-const SPELLED = /(?<!\p{L})\p{L}(?:[.\u002d\u2010-\u2013]\p{L}(?!\p{L}))+\.?/gu;
+/** Capitals spelled apart (`H.P.L.`, `P‑U`, `P/U`) joined into one word, after NFKC (`ＰＵ`); not `z.B.` or `o.ä.`. */
+const SPELLED = /(?<!\p{L})\p{Lu}(?:[^\p{L}\p{N}\s]\p{Lu}(?!\p{L}))+\.?/gu;
+/** Words that may stand beside a stem but name no form of it (`Granit Küche`, `Granit Stein`). */
+const NO_FORM = new Set(['kitchen', 'kueche', 'cuisine', 'stone', 'stones', 'stein', 'steine']);
 const spelled = (name: string) => name.normalize('NFKC').replace(SPELLED, (m) => m.replace(/\P{L}/gu, ''));
 
 const ENDING = '(?:e|en|er|es|em)?$';
@@ -75,8 +77,9 @@ export function undecided(
   if (byStem && stems.length === 0) return false;
   // Only the keys that name this entry decide it; another key's words are then unknown (`MDF Granitplatte`, `Granite worktop` without the worktop entry).
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
-  // A letter outside Latin script is a word no list can know (`бетон`).
-  if (/[^\P{L}\p{Script=Latin}]/u.test(name)) return true;
+  if (deciding.length === 0) return true;
+  // A letter outside Latin script is a word no list can know (`бетон`); the micro sign is a unit.
+  if (/[^\P{L}\p{Script=Latin}]/u.test(name.replace(/[µμ]/gu, ''))) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
   if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;
@@ -99,7 +102,7 @@ export function undecided(
   // A stem names no form, so the name must, alone or ending a compound (`Natursteinplatte`); `Granite Naturstein plancher` is no worktop.
   // Not headedBy: its 4-letter heads would let `plan` or `bloc` end a compound.
   const formWords = forms.flatMap((f) => [...f]).filter((x) => x.length > 5);
-  const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
+  const formed = (w: string) => !NO_FORM.has(w) && (isForm(w) || formWords.some((x) => w.endsWith(x)));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
   return rest.some(([w, i]) => !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));

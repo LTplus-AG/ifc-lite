@@ -84,7 +84,7 @@ const KNOWN = [
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
   'gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen',
   'cut', 'coupée?', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'geschnitten', 'rectifiée?',
-  'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'silber', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben', 'graphit',
+  'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
 ];
 /**
  * The words a decisive pick may stand beside, typed out here rather than read
@@ -102,11 +102,11 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|kg|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|kg|ae|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
-/** Two lone letters joined by a dot or dash: a spelled abbreviation (`H.P.L.`, `P-U`), not a known word. */
-const SPELLED_OUT = /(?<!\p{L})\p{L}[^\p{L}\s]\p{L}(?!\p{L})/u;
+/** Two lone capitals joined by a mark: a spelled abbreviation (`H.P.L.`, `P-U`), not a known word nor `z.B.`. */
+const SPELLED_OUT = /(?<!\p{L})\p{Lu}[^\p{L}\p{N}\s]\p{Lu}(?!\p{L})/u;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
   if (SPELLED_OUT.test(affirmed)) return false;
@@ -131,7 +131,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
-  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=mdf\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
+  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
   if (!allKnown(affirmed, now)) return false;

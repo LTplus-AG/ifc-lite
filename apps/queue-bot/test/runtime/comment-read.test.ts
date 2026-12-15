@@ -317,7 +317,8 @@ describe('how a workflow approval binds (#13768 review)', () => {
     ['REST lists only a comment before the null', [rest(6, 'chatter', NOW - 150_000)]],
     ['REST lists only a comment after the null\'s next neighbour', [rest(6, 'chatter', NOW - 30_000)], [gql(7, 'chatter', NOW - 90_000)]],
     ['the null may be older than the floor REST reads from', [rest(6, 'chatter', NOW - 60_000)], [], READ_AT - 60_000],
-  ] as const)('keeps the approval before a null unread when %s', async (_, rows, after: readonly RawComment[] = [], at = NOW - 120_000) => {
+    ['a shifted REST page lists one row twice, for two nulls', [rest(6, 'chatter', NOW - 30_000), rest(6, 'chatter', NOW - 30_000)], [null]],
+  ] as const)('keeps the approval before a null unread when %s', async (_, rows, after: readonly (RawComment | null)[] = [], at = NOW - 120_000) => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, at), null, ...after])] });
     gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: rows });

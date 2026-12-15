@@ -170,6 +170,14 @@ describe('workflow approval and comment heads', () => {
     expect(workflowApproval(rawPr(4, { comments: { nodes: [null, approval, null] } }), 0)).toBeNull();
   });
 
+  it('takes the latest approval by time then id, whatever order GitHub lists them in (#13768 review)', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const marked = comment(5, '/queue approve-workflows\n<!-- grok-bot-run: run-1 -->', at);
+    const nodes = [marked, comment(4, '/queue approve-workflows', at)];
+    expect(workflowApproval(rawPr(4, { comments: { nodes } }), 0)).toMatchObject({ commentId: 5, grokRun: 'run-1' });
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [marked, null, comment(4, '/queue approve-workflows', at)] } }), 0)).toBeNull();
+  });
+
   it('ignores bot comments and the queue bot\'s own replies', () => {
     expect(isBotComment(comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot'))).toBe(true);
     expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);

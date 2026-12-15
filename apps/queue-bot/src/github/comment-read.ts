@@ -19,6 +19,7 @@ import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
+import { byCreation } from './null-nodes.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
 import type { WorkflowApprovalAnchor } from './workflow-approval.js';
@@ -145,11 +146,6 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   return { comments, covered, capped, fill };
 }
 
-/** Creation order that cannot tie: GitHub dates comments to the second, and their ids only grow (#13768 review). */
-export function byCreation(a: RawComment, b: RawComment): number {
-  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.databaseId ?? 0) - (b.databaseId ?? 0);
-}
-
 /**
  * True when the REST rows account for every null: each run of nulls lies after a readable comment made since `floor`,
  * and REST listed at least as many comments the window lacks strictly between its neighbours, each for one null. Only
@@ -158,7 +154,8 @@ export function byCreation(a: RawComment, b: RawComment): number {
  */
 function nullsListed(nodes: ReadonlyArray<RawComment | null>, rest: readonly RawComment[], floor: Millis): boolean {
   const inWindow = new Set(nodes.map((c) => c?.databaseId));
-  const extra = rest.filter((c) => !inWindow.has(c.databaseId)).sort(byCreation);
+  // A REST page can repeat a row when a comment lands mid-read and shifts the pages: each id counts once (#13768 review).
+  const extra = [...new Map(rest.filter((c) => !inWindow.has(c.databaseId)).map((c) => [c.databaseId, c])).values()].sort(byCreation);
   let k = 0;
   for (let i = 0; i < nodes.length; i++) {
     if (nodes[i] !== null) continue;

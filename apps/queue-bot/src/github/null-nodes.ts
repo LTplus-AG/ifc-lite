@@ -8,11 +8,21 @@ import type { RawComment, RawPr } from './read-world-query.js';
 
 const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
 
+/** Creation order that cannot tie: GitHub dates comments to the second, and their ids only grow (#13768 review). */
+export function byCreation(a: RawComment, b: RawComment): number {
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.databaseId ?? 0) - (b.databaseId ?? 0);
+}
+
+/** Where the latest approval is, by `byCreation` rather than the order GitHub listed them in; -1 when none. */
+export function latestApproval(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): number {
+  let last = -1;
+  nodes.forEach((c, i) => { if (c && isApproval(c) && (last < 0 || byCreation(c, nodes[last] as RawComment) > 0)) last = i; });
+  return last;
+}
+
 /** A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot (#13724). */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
-  let last = -1;
-  nodes.forEach((c, i) => { if (c && isApproval(c)) last = i; });
-  return nodes.slice(last + 1).includes(null);
+  return nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null);
 }
 
 /** Readable label names. */

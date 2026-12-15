@@ -22,7 +22,7 @@ import { commandVerb } from '../core/commands.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
-import { approvalUnread, labelNames, readIncomplete } from './null-nodes.js';
+import { approvalUnread, labelNames, latestApproval, readIncomplete } from './null-nodes.js';
 
 export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js'; // re-exported for existing callers
 export type { RawContext } from './check-run-fold.js';
@@ -389,8 +389,7 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  // The last by position: GraphQL and the merged REST read both list comments in creation order, ties broken by id.
-  const latest = pr.comments.nodes.filter((c): c is RawComment => c !== null && isApproval(c)).at(-1);
+  const latest = pr.comments.nodes[latestApproval(pr.comments.nodes, isApproval)];
   if (!latest || approvalUnread(pr.comments.nodes, isApproval)) return null;
   return { by: latest.author?.login ?? '', atHeadSha: headAtComment(pr, Date.parse(latest.createdAt), headSeenAt) ?? '', grokRun: grokMarker(latest.body), commentId: latest.databaseId };
 }

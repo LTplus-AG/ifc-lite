@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Splits export_merged_models into merged/run.rs setup and run state plus merged/run/line.rs per-line emission; verifies the emit-time GlobalId re-stamp in line.rs against merged/tests.rs.",
+  "key": "rust/export/src/merged/run/line.rs",
+  "mutation": "tests/evidence/cleanup-p02-export-merged-run/emit-time-restamp.oracle.patch",
+  "test": "rust/export/src/merged/tests.rs"
+}

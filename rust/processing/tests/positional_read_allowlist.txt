@@ -6,7 +6,6 @@
 # rust/landxml is exempt (XML, not STEP records). Seeded at 1,291 reads in 183 files (F3e-0b,
 # #7780), re-seeded at 1,223 in 184 on main after F3b, F3c, F4-3 and C2-2; the router and
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
-2 rust/export/src/merged/spatial.rs
 19 rust/geometry/src/curve_source.rs
 9 rust/geometry/src/material_layer_index.rs
 2 rust/geometry/src/placement/grid.rs

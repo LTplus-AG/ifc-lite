@@ -6,7 +6,11 @@
 //! the `_tests.rs` suffix convention.
 
 use super::*;
+use crate::schema_detect::detect_schema;
+use crate::schema_enum::ConversionChecks;
+use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use ifc_lite_core::{express_id::parse_express_id, EntityScanner};
+use std::collections::HashSet;
 
 fn scan_ids(step: &str) -> Vec<u32> {
     let bytes = step.as_bytes();

@@ -12,15 +12,15 @@
   },
   {
     "name": "i_overlay",
-    "version": "9.2.1",
+    "version": "9.3.0",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-APACHE",
         "file": "texts/59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b.txt",
         "sha256": "59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b"
       },
       {
-        "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-MIT",
         "file": "texts/260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e.txt",
         "sha256": "260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e"
       }
@@ -259,15 +259,15 @@
   },
   {
     "name": "oxigraph",
-    "version": "0.5.13",
+    "version": "0.5.14",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -275,15 +275,15 @@
   },
   {
     "name": "oxjsonld",
-    "version": "0.2.7",
+    "version": "0.2.8",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -291,15 +291,15 @@
   },
   {
     "name": "oxrdf",
-    "version": "0.3.5",
+    "version": "0.3.6",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -307,15 +307,15 @@
   },
   {
     "name": "oxrdfio",
-    "version": "0.2.7",
+    "version": "0.2.8",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -323,15 +323,15 @@
   },
   {
     "name": "oxrdfxml",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -339,15 +339,15 @@
   },
   {
     "name": "oxsdatatypes",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -355,15 +355,15 @@
   },
   {
     "name": "oxttl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -371,15 +371,15 @@
   },
   {
     "name": "sparesults",
-    "version": "0.3.5",
+    "version": "0.3.6",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -387,15 +387,15 @@
   },
   {
     "name": "spareval",
-    "version": "0.2.9",
+    "version": "0.2.10",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -403,15 +403,15 @@
   },
   {
     "name": "spargebra",
-    "version": "0.4.8",
+    "version": "0.4.9",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }
@@ -419,15 +419,15 @@
   },
   {
     "name": "sparopt",
-    "version": "0.3.9",
+    "version": "0.3.10",
     "notices": [
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
         "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
         "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
       },
       {
-        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+        "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
         "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
         "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
       }

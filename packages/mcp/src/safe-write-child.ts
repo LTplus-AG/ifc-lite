@@ -134,14 +134,43 @@ async function writeNew(name, payload, mode, exact) {
   }
 }
 
-/** flag 'wx': refuse any existing entry, including a dangling link. */
-async function createExclusive(config, payload) {
-  const current = lstatIfPresent(config.leaf);
+/** Fixed-length name: embedding the leaf would push long legal names past NAME_MAX. */
+function tempName(extension) {
+  return '.ifclite-' + crypto.randomBytes(12).toString('hex') + extension;
+}
+
+function refuseExisting(leaf) {
+  const current = lstatIfPresent(leaf);
   if (current && current.isSymbolicLink()) {
     failure('SAFE_PATH_CHANGED', 'The output destination became a symbolic link.');
   }
   if (current) failure('EEXIST', 'The output destination already exists.');
-  await writeNew(config.leaf, payload, config.mode == null ? 0o666 : config.mode);
+}
+
+/**
+ * flag 'wx': refuse any existing entry, including a dangling link. The body
+ * streams into a temp that is then linked into place, so a helper killed
+ * mid-stream leaves a temp for the reaper, never a partial file at the
+ * final name that would refuse the next exclusive write.
+ */
+async function createExclusive(config, payload) {
+  refuseExisting(config.leaf);
+  const temp = tempName('.tmp');
+  await writeNew(temp, payload, config.mode == null ? 0o666 : config.mode);
+  try {
+    try {
+      fs.linkSync(temp, config.leaf);
+    } catch (error) {
+      if (error && error.code === 'EEXIST') refuseExisting(config.leaf);
+      // A filesystem without hard links (FAT, some shares): an exclusive copy
+      // still never replaces an entry or follows a link.
+      if (!error || !['EPERM', 'ENOTSUP', 'ENOSYS', 'EOPNOTSUPP'].includes(error.code)) throw error;
+      fs.copyFileSync(temp, config.leaf, fs.constants.COPYFILE_EXCL);
+    }
+  } finally {
+    // swallow-ok: the output is in place or the link error propagates; a stale temp is reaped later.
+    try { fs.unlinkSync(temp); } catch { /* swallow-ok */ }
+  }
 }
 
 /**
@@ -165,8 +194,7 @@ async function replaceFile(config, payload) {
   const mode = config.mode == null
     ? (previous ? Number(previous.mode & 0o777n) : 0o666)
     : config.mode;
-  // Fixed-length name: embedding the leaf would push long legal names past NAME_MAX.
-  const temp = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.tmp';
+  const temp = tempName('.tmp');
   // Clean up only a temp file this helper created: an EEXIST from the
   // exclusive open must leave the existing entry alone.
   let created = false;
@@ -195,7 +223,7 @@ async function replaceFile(config, payload) {
 
 /** Windows fallback: move the original aside, swap, and restore it on failure. */
 function replaceAside(leaf, temp) {
-  const aside = '.ifclite-' + crypto.randomBytes(12).toString('hex') + '.old';
+  const aside = tempName('.old');
   fs.renameSync(leaf, aside);
   try {
     fs.renameSync(temp, leaf);
@@ -293,7 +321,8 @@ function reapStaleTemps(leaf) {
   // (a write-only drop-box directory cannot even be listed).
   try {
     for (const name of fs.readdirSync('.')) {
-      if (!HELPER_TEMP.test(name) && !storeTemp.test(name)) continue;
+      // The destination itself may carry a temp-like name: never reap it.
+      if (name === leaf || (!HELPER_TEMP.test(name) && !storeTemp.test(name))) continue;
       try {
         const entry = fs.lstatSync(name);
         if (entry.isFile() && entry.mtimeMs < cutoff) fs.unlinkSync(name);
@@ -307,7 +336,8 @@ async function main() {
   if (config.operation !== 'write' && payload.length !== 0) failure('EINVAL', 'Only a write carries a payload.');
   const createMissing = config.operation === 'prepare' || config.operation === 'write';
   const entered = enterParent(config, createMissing);
-  if (entered && (config.operation === 'write' || config.checkpointMethod === 'write')) reapStaleTemps(config.leaf);
+  const writes = config.operation === 'write' || config.checkpointMethod === 'write';
+  if (entered && writes && !config.fileRoot) reapStaleTemps(config.leaf);
   let result = null;
   if (!entered) result = missingParent(config);
   // prepare runs before a transform removes its old sidecar; refusing an

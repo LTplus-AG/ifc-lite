@@ -4,7 +4,7 @@
 
 /** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lutimes, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,11 +81,11 @@ describe('safe write helper lifecycle (#13675)', () => {
     }
   });
 
-  it('streams the payload to disk instead of buffering it whole', async () => {
-    const target = join(scratch, 'big.ifc');
+  /** Start the real helper on a write and send only the first half of its body. */
+  async function halfSentWrite(target: string, options: { exclusive?: boolean } = {}) {
     const half = Buffer.alloc(4 * 1024 * 1024, 0x61);
     const plan = await prepareSafeWritePath(target, ctx());
-    const header = Buffer.from(JSON.stringify({ ...plan, operation: 'write', payloadLength: half.length * 2 }));
+    const header = Buffer.from(JSON.stringify({ ...plan, ...options, operation: 'write', payloadLength: half.length * 2 }));
     const length = Buffer.alloc(4);
     length.writeUInt32BE(header.length);
     const helper = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], { cwd: plan.anchor });
@@ -98,12 +98,49 @@ describe('safe write helper lifecycle (#13675)', () => {
       const temp = (await readdir(scratch)).find((name) => extname(name) === '.tmp');
       expect(temp && (await stat(join(scratch, temp))).size).toBe(half.length);
     }, { timeout: 5000 });
+    return { helper, half, output, closed };
+  }
+
+  it('streams the payload to disk instead of buffering it whole', async () => {
+    const target = join(scratch, 'big.ifc');
+    const { helper, half, output, closed } = await halfSentWrite(target);
     helper.stdin.end(half);
     await closed;
     expect(JSON.parse(Buffer.concat(output).toString('utf-8'))).toEqual({ ok: true, result: null });
     expect((await readFile(target)).length).toBe(half.length * 2);
     expect((await readdir(scratch)).filter((name) => extname(name) === '.tmp')).toEqual([]);
   }, 10_000);
+
+  it('leaves nothing at the final name when an exclusive write is killed mid-stream', async () => {
+    const target = join(scratch, 'map.json');
+    const { helper, closed } = await halfSentWrite(target, { exclusive: true });
+    helper.kill('SIGKILL');
+    await closed;
+    expect((await readdir(scratch)).filter((name) => extname(name) !== '.tmp')).toEqual([]);
+    await writeOutputFile(target, 'whole', ctx(), { exclusive: true });
+    expect(await readFile(target, 'utf-8')).toBe('whole');
+  }, 10_000);
+
+  it.skipIf(process.platform === 'win32')('never reaps the destination even when its name looks like a temp', async () => {
+    const target = join(scratch, '.ifclite-0123456789abcdef01234567.tmp');
+    await writeFile(target, 'previous');
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(target, twoHoursAgo, twoHoursAgo);
+    await expect(writeOutputFile(target, 'new', ctx(), { exclusive: true })).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(target, 'utf-8')).toBe('previous');
+  });
+
+  it.skipIf(process.platform === 'win32')('reaps nothing beside a file that is the only allowed root', async () => {
+    const target = join(scratch, 'out.ifc');
+    const stale = join(scratch, '.ifclite-0123456789abcdef01234567.tmp');
+    await writeFile(target, 'old');
+    await writeFile(stale, 'x');
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(stale, twoHoursAgo, twoHoursAgo);
+    await writeOutputFile(target, 'new', { config: { allowedPaths: [target] }, registry: { list: () => [] } });
+    expect(await readFile(target, 'utf-8')).toBe('new');
+    expect(await readFile(stale, 'utf-8')).toBe('x');
+  });
 
   it.skipIf(process.platform === 'win32')('removes temporary files a killed helper left, and only those', async () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
@@ -118,7 +155,9 @@ describe('safe write helper lifecycle (#13675)', () => {
       await writeFile(join(scratch, name), 'x');
       if (name !== kept[0]) await utimes(join(scratch, name), twoHoursAgo, twoHoursAgo);
     }
+    // An aged link with a temp name is not a file the helper made: keep it.
     await symlink(join(scratch, 'notes.tmp'), join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'));
+    await lutimes(join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'), twoHoursAgo, twoHoursAgo);
     await writeOutputFile(join(scratch, 'out.ifc'), 'new', ctx());
     expect((await readdir(scratch)).sort()).toEqual(
       [...kept, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp', 'out.ifc'].sort());
@@ -155,4 +194,26 @@ describe('safe write helper lifecycle (#13675)', () => {
     models = [];
     await expect(store.read('missing')).resolves.toBeNull();
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses every checkpoint when no configured root survives pinning', async () => {
+      const locked = join(scratch, 'locked');
+      await mkdir(join(locked, 'root'), { recursive: true });
+      await chmod(locked, 0o000);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const toolCtx = {
+          registry: new InMemoryModelRegistry(),
+          scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+          signal: new AbortController().signal,
+          config: { ...DEFAULT_CONFIG, allowedPaths: [join(locked, 'root')] },
+        };
+        // `scratch` is under the default temp-dir root, which must not come back.
+        const store = new SafeCheckpointStore(join(scratch, 'review.json'), toolCtx as never);
+        await expect(store.read('missing')).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+      } finally {
+        warn.mockRestore();
+        await chmod(locked, 0o755);
+      }
+    });
 });

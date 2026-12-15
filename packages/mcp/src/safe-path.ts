@@ -43,16 +43,20 @@ export interface PathContext {
   registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
   /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
   signal?: AbortSignal;
+  /** Roots fixed by `pinAllowedRoots`, used as they are: empty allows nothing. */
+  pinnedRoots?: readonly string[];
 }
 
 /**
  * A context whose allowed roots are fixed to the ones in force now. Without
  * `--allow`, roots include loaded models' directories; a long-lived writer
  * (a flow's checkpoint store) must not lose its root when a model unloads.
- * The live registry still guards against overwriting a loaded model.
+ * The live registry still guards against overwriting a loaded model. If no
+ * root survives (every one inaccessible), the pin stays empty and refuses
+ * everything; it never falls back to the default workspace roots.
  */
 export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
-  return { config: { allowedPaths: await buildAllowedRoots(ctx) }, registry: ctx.registry };
+  return { config: ctx.config, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -135,7 +139,9 @@ export async function prepareSafeWritePath(
     }
     if (rootStat.isSymbolicLink()) continue;
     if (rootStat.isDirectory()) return writePlan(canonical, root);
-    if (canonical === root && rootStat.isFile()) return writePlan(canonical, dirname(root));
+    // The swap stages a sibling temp in the file's folder, which is not itself
+    // allowed: never reap other files there.
+    if (canonical === root && rootStat.isFile()) return { ...await writePlan(canonical, dirname(root)), fileRoot: true };
   }
 
   throw new ToolExecutionError({
@@ -270,6 +276,7 @@ const statIfPresent = (path: string) => entryIfPresent(path, true);
 const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
+  if (ctx.pinnedRoots) return [...ctx.pinnedRoots];
   const raw = new Set<string>();
   for (const p of ctx.config.allowedPaths ?? []) {
     raw.add(resolve(p));

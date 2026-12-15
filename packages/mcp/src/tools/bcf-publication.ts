@@ -4,6 +4,7 @@
 
 import { createHash } from 'node:crypto';
 import { parseCapabilities } from '@ifc-lite/extensions';
+import { missingExternalGrants } from '@ifc-lite/flow-nodes';
 import { createNativeBcfWriteGateway } from '@ifc-lite/flow-nodes/bcf-publication-node';
 import type { ToolContext } from '../context.js';
 import { scopeAllows } from '../auth/scope.js';
@@ -60,10 +61,10 @@ const list: Tool = {
 };
 const check: Tool = {
   name: 'bcf_publication_check', scope: 'mutate', title: 'Check BCF publication target', annotations: EDIT_IDEMPOTENT_NETWORK,
-  description: 'Read the original BCF target under explicitly supplied network.fetch grants and record the matching candidate GUIDs on the local publication entry (hence mutate scope). Read-only on the server: never sends a write or blindly retries. token_env needs its exact secret.read grant; unsafe credential-bearing results are refused; protocol keys and identifiers are preserved.',
+  description: 'Read the original BCF target under explicitly supplied network.fetch grants and record the matching candidate GUIDs on the local publication entry (hence mutate scope). Read-only on the server: never sends a write or blindly retries. token_env needs its exact secret.read request and the same host grant (--bcf-grant); unsafe credential-bearing results are refused; protocol keys and identifiers are preserved.',
   inputSchema: { type: 'object', properties: { ...entryProperty,
-    capabilities: { type: 'array', items: { type: 'string' }, description: 'Explicit current network.fetch:<host> and optional secret.read:<NAME> grants; no prior run grant is reused.' },
-    token_env: { type: 'string', description: 'Environment variable containing the BCF bearer token, authorized by secret.read:<NAME>.' },
+    capabilities: { type: 'array', items: { type: 'string' }, description: 'Explicit current network.fetch:<host> grants and an optional secret.read:<NAME> request for token_env; no prior run grant is reused.' },
+    token_env: { type: 'string', description: 'Environment variable containing the BCF bearer token. Requested by secret.read:<NAME> in capabilities; read only when the server operator granted it with --bcf-grant secret.read:<NAME>.' },
     confirm_full_read_access: { type: 'boolean', description: 'Explicit caller confirmation that this read sees the original write’s full access scope. A bearer token alone never proves visibility; required before an empty collection can prove absence.' },
     confirm_owner_stopped: { type: 'boolean', description: 'Persist an explicit operator assertion for an unverifiable sender. Never overrides an observed live process.' },
   }, required: ['entry_id', 'capabilities'], additionalProperties: false },
@@ -86,8 +87,20 @@ const check: Tool = {
     let token: string | undefined;
     if (input.token_env !== undefined) {
       const name = required(input, 'token_env');
-      if (!input.capabilities.includes(`secret.read:${name}`)) {
+      const requested = parsed.value.filter(capability => capability.raw === `secret.read:${name}`);
+      if (requested.length === 0) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'token_env requires its exact secret.read capability.' });
+      }
+      // The caller's capability is only a request: the host grants which
+      // environment secret this tool may read, before the environment is read.
+      const hostGrants = parseCapabilities(ctx.config.bcfPublicationGrants ?? []);
+      if (!hostGrants.ok) {
+        throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'the host has malformed BCF publication grants.' });
+      }
+      if (missingExternalGrants(requested, hostGrants.value).length > 0) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED,
+          message: `the host did not grant secret.read:${name} for BCF publication checks.`,
+          hint: `The server operator can grant it with --bcf-grant secret.read:${name}.` });
       }
       token = process.env[name]?.trim();
       if (!token) {

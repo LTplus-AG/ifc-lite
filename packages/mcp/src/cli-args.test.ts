@@ -122,6 +122,15 @@ describe('flag fixes (#11534)', () => {
     }
   });
 
+  it('takes repeatable exact secret.read grants for bcf_publication_check (#13715)', () => {
+    const opts = parseArgs(['--bcf-grant', 'secret.read:BCF_TOKEN', '--bcf-grant', 'secret.read:OTHER']);
+    expect(opts.bcfPublicationGrants).toEqual(['secret.read:BCF_TOKEN', 'secret.read:OTHER']);
+    expect(opts.errors).toEqual([]);
+    for (const refused of ['secret.read:*', 'secret.read:BCF*', 'secret.read', 'network.fetch:bcf.example.com', 'model.read']) {
+      expect(parseArgs(['--bcf-grant', refused]).errors).toHaveLength(1);
+    }
+  });
+
   it('keeps every --token and --read-only-token, not only the last', () => {
     const opts = parseArgs(['--token', 'a', '--token', 'b', '--read-only-token', 'r1', '--read-only-token', 'r2']);
     expect(opts.tokens).toEqual(['a', 'b']);

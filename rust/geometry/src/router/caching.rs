@@ -271,7 +271,7 @@ fn f32_bits_eq(a: &[f32], b: &[f32]) -> bool {
 }
 
 mod shape_keys;
-pub(super) use shape_keys::SignatureCache;
+pub(super) use shape_keys::ShapeKeys;
 
 /// The item key of an element's item signatures: their sorted multiset folded
 /// into one hash, or `None` without items.

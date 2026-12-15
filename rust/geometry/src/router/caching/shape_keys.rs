@@ -7,17 +7,13 @@ use crate::representation::structural::{
 use crate::router::content_hash::item_signature;
 use ifc_lite_core::{execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, Error};
 use rustc_hash::FxHashMap;
-use std::cell::RefMut;
 
+// Keep planner hashes separate from the routing memo: routing deliberately
+// supports a warm id even when a later decoder lacks its record.
 #[derive(Default)]
-pub(crate) struct SignatureCache {
+pub(in crate::router) struct ShapeKeys {
     owner: Option<ExecutionIdentity>,
     items: FxHashMap<u32, u128>,
-    shapes: Option<Box<ShapeKeys>>,
-}
-
-#[derive(Default)]
-struct ShapeKeys {
     // A second visit earns a map entry. A collision only admits a key early:
     // the answer always uses the full id. At most 128 KiB for this filter.
     seen: Vec<u64>,
@@ -31,27 +27,6 @@ struct ShapeKeys {
 }
 
 impl GeometryRouter {
-    fn signatures(&self, decoder: &EntityDecoder) -> RefMut<'_, SignatureCache> {
-        let mut cache = self.content_sig_memo.borrow_mut();
-        let owner = decoder.execution_identity();
-        // Sparse lookups have observable misses even on an unchanged arena.
-        // Neither failed projections nor recursive signatures survive a call.
-        if decoder.is_sparse() || cache.owner != Some(owner) {
-            *cache = SignatureCache {
-                owner: Some(owner),
-                ..Default::default()
-            };
-        }
-        cache
-    }
-
-    pub(in crate::router) fn signature_memo(
-        &self,
-        decoder: &EntityDecoder,
-    ) -> RefMut<'_, FxHashMap<u32, u128>> {
-        RefMut::map(self.signatures(decoder), |cache| &mut cache.items)
-    }
-
     /// Sorted multiset of geometry item signatures, ignoring wrapper identity.
     /// Returns None without items. Only the shape is reusable across products.
     pub fn geometry_item_key(
@@ -89,9 +64,16 @@ impl GeometryRouter {
         budget: Option<usize>,
         decoder: &mut EntityDecoder,
     ) -> Option<Option<u128>> {
-        let mut cache = self.signatures(decoder);
-        let SignatureCache { items, shapes, .. } = &mut *cache;
-        let shapes = shapes.get_or_insert_with(Default::default);
+        let mut cache = self.shape_keys.borrow_mut();
+        let shapes = cache.get_or_insert_with(Default::default);
+        let owner = decoder.execution_identity();
+        // Sparse lookups have observable misses even on an unchanged arena.
+        if decoder.is_sparse() || shapes.owner != Some(owner) {
+            **shapes = ShapeKeys {
+                owner: Some(owner),
+                ..Default::default()
+            };
+        }
         if let Some(key) = shapes.keys.get(&id) {
             for &record in shapes.refusals.get(&id).into_iter().flatten() {
                 decoder.refuse_record(record);
@@ -111,7 +93,7 @@ impl GeometryRouter {
         let mut oversized = self.content_hash_oversized_ref_drops.borrow_mut();
         let key = fold_item_signatures(
             ids.into_iter()
-                .map(|item| item_signature(decoder, item, items, &mut oversized))
+                .map(|item| item_signature(decoder, item, &mut shapes.items, &mut oversized))
                 .collect(),
         );
         if !decoder.is_sparse() && shapes.seen_before(id) {

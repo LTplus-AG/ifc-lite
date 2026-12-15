@@ -1,0 +1,10 @@
+diff --git a/rust/geometry/src/router/caching/shape_keys.rs b/rust/geometry/src/router/caching/shape_keys.rs
+--- a/rust/geometry/src/router/caching/shape_keys.rs
++++ b/rust/geometry/src/router/caching/shape_keys.rs
+@@ -75,5 +75,5 @@
+             };
+         }
+-        if let Some(key) = shapes.keys.get(&id).filter(|_| false) {
++        if let Some(key) = shapes.keys.get(&id) {
+             for &record in shapes.refusals.get(&id).into_iter().flatten() {
+                 decoder.refuse_record(record);

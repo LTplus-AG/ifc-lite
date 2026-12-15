@@ -53,8 +53,8 @@ fn shared_wrapper_work_is_linear() {
                     assert_eq!(decoder.take_refused_record_ids(), [1]);
                 }
             }
-            let cache = router.content_sig_memo.borrow();
-            let work = &cache.shapes.as_ref().unwrap().work;
+            let cache = router.shape_keys.borrow();
+            let work = &cache.as_ref().unwrap().work;
             // Distinct PDS records still require one decode apiece. Their
             // common failed representation must be attempted only once.
             assert_eq!(
@@ -104,8 +104,8 @@ fn mostly_unique_shapes_retain_only_repeated_keys() {
             );
         }
     }
-    let cache = router.content_sig_memo.borrow();
-    let shapes = cache.shapes.as_ref().unwrap();
+    let cache = router.shape_keys.borrow();
+    let shapes = cache.as_ref().unwrap();
     assert_eq!(shapes.work.decodes, 0);
     assert_eq!(shapes.keys.len(), 100);
     assert!(shapes.keys.capacity() <= 224);
@@ -192,8 +192,8 @@ fn malformed_representation_is_decoded_only_once_across_shapes() {
         let product = decoder.decode_by_id(id).unwrap();
         assert_eq!(router.geometry_item_key(&product, &mut decoder), None);
     }
-    let cache = router.content_sig_memo.borrow();
-    let shapes = cache.shapes.as_ref().unwrap();
+    let cache = router.shape_keys.borrow();
+    let shapes = cache.as_ref().unwrap();
     assert_eq!(shapes.work.decodes, 513);
     assert_eq!(shapes.failures.len(), 1);
     assert!(shapes.keys.is_empty());

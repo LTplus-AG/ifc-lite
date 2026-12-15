@@ -148,12 +148,11 @@ pub struct GeometryRouter {
     /// `geometry_id` (colour/palette/texture), voids and placement are applied by
     /// the caller, so reuse never changes an instance's appearance.
     ///
-    /// Shared across native per-element and wasm per-batch routers. A hit skips building;
-    /// so the lock is held only for a map get/clone (hit) or insert (miss); the
-    /// build runs outside it. `None` ⇒ dedup disabled (e.g. `new()` in tests).
+    /// Shared by native and wasm routers. Lock only for lookup/insert, never for builds.
     item_dedup_cache: Option<ItemDedupCache>,
     /// Generic recursive hashes stay local: depth/cycle context may differ.
-    content_sig_memo: RefCell<caching::SignatureCache>,
+    content_sig_memo: RefCell<FxHashMap<u32, u128>>,
+    shape_keys: RefCell<Option<Box<caching::ShapeKeys>>>,
     shared_brep_signatures: Option<SharedBrepSignatureCache>,
     /// Content-hash refs refused above `u32::MAX` (#3421/#3752); diagnostic only.
     content_hash_oversized_ref_drops: RefCell<usize>,
@@ -256,7 +255,8 @@ impl GeometryRouter {
             mapped_cache_accounts: RefCell::new(Vec::new()),
             geometry_hash_cache: RefCell::new(FxHashMap::default()),
             item_dedup_cache: None, // armed by `with_units` / `enable_content_dedup_shared`
-            content_sig_memo: RefCell::default(),
+            content_sig_memo: RefCell::new(FxHashMap::default()),
+            shape_keys: RefCell::default(),
             shared_brep_signatures: None,
             content_hash_oversized_ref_drops: RefCell::new(0),
             length_unit_refused: false,
@@ -500,7 +500,7 @@ impl GeometryRouter {
     /// on one worker, so the simpler whole-representation hash is used.)
     pub fn geometry_routing_key(&self, element: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<u128> {
         let rep = crate::representation::structural::product_shape_id(element)?;
-        let mut memo = self.signature_memo(decoder);
+        let mut memo = self.content_sig_memo.borrow_mut();
         let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
         Some(content_hash::item_signature(decoder, rep, &mut memo, &mut refused))
     }

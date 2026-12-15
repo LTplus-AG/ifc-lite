@@ -51,7 +51,7 @@ import {
 import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
 import { addedLineRanges } from './lib/patch-lines.mjs';
 // #3652: the retry prompt this file's own tests exercise below.
-import { buildPrompt } from './run-reviewer.mjs';
+import { buildPrompt } from './review-prompt.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
 import { DEFECT_CLASSES, CLASS_VERDICTS } from './lib/defect-classes.mjs'; // #3831
 import { APPLIES, applicableClasses } from './lib/class-applicability.mjs'; // #3831 round 2
@@ -1306,7 +1306,7 @@ test('PROOF_OF_WORK_FAILED names a remedy the model can actually carry out', () 
 // reverted or never landed. What #3652 actually reported was that a model
 // gets exactly ONE chance to nominate a quotable line, and a re-run of the
 // SAME prompt reliably repeats the SAME bad choice -- so the fix here is
-// `run-reviewer.mjs`'s retry block (`buildPrompt`'s `retryNote` option) and
+// `retry-prompt.mjs`'s `buildRetrySection` (`buildPrompt`'s `retryNote` option) and
 // `claude-review.yml`'s one-retry-on-this-reason step, not a looser check.
 // These tests prove the check still rejects every one of the three measured
 // shapes, and that recovery comes from a corrected SECOND answer -- never

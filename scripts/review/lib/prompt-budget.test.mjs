@@ -16,7 +16,7 @@ import {
   promptEnvelopeBytes,
 } from './prompt-budget.mjs';
 import { buildInput } from '../build-review-input.mjs';
-import { buildPrompt } from '../run-reviewer.mjs';
+import { buildPrompt } from '../review-prompt.mjs';
 
 const SHA = 'a'.repeat(40);
 const row = (filename, status = 'modified') => ({

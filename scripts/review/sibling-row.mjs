@@ -5,7 +5,7 @@
 /**
  * THE SINGLE TEMPLATE for a rendered sibling row -- charged against the budget
  * in `build-context-pack.mjs`'s `buildPack` and rendered into the prompt in
- * `run-reviewer.mjs`'s `buildPrompt`. #3732: those two used to recompute the
+ * `review-prompt.mjs`'s `buildUserPrompt`. #3732: those two used to recompute the
  * same template independently, and the charge was `Buffer.byteLength(h.text,
  * 'utf8') + 120` -- `h.key` never entered it, even though the render puts
  * `JSON.stringify(h.key)` on the wire. `h.key` is unbounded: `searchKeys`'s

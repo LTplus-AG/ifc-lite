@@ -3,7 +3,7 @@
 // A single-model adapter for rubric-eval. No ensemble pooling or failover can
 // silently attribute another model's findings to the candidate being measured.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { buildUserPrompt } from './run-reviewer.mjs';
+import { buildUserPrompt } from './review-prompt.mjs';
 import { requestOpenRouterReviewWithUsage } from './openrouter-reviewer.mjs';
 import { resolveModelPrice } from './lib/review-cost.mjs';
 import { reviewReasoning } from './lib/review-reasoning.mjs';

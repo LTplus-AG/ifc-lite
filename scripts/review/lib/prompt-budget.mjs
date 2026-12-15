@@ -9,7 +9,8 @@
  * pack budget; prompt-fit.mjs decides which files fit under the ceiling.
  */
 
-import { keptRowCharge, unreviewableRowCharge, applicabilityReserve, excludedSectionCharge } from '../run-reviewer.mjs';
+import { keptRowCharge, unreviewableRowCharge, applicabilityReserve } from '../review-prompt.mjs';
+import { excludedSectionCharge } from '../prompt-paths.mjs';
 import { DEFECT_CLASSES } from './defect-classes.mjs';
 
 /** Total pack budget. Truncation is recorded, never silent. */
@@ -88,7 +89,7 @@ export function promptEnvelopeBytes(input) {
   // and then assemble 8,476 bytes over the ceiling. Only the fixed-part margin
   // was hiding it here.
   //
-  // The per-row charges themselves live in run-reviewer.mjs next to the
+  // The per-row charges themselves live in review-prompt.mjs next to the
   // renderers, which is where the join-byte arithmetic is documented.
   //
   // The row loops below charge exactly. What is left is the handful of bytes

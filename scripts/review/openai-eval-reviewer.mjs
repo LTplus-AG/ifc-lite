@@ -4,7 +4,7 @@
 // Mirrors openrouter-eval-reviewer.mjs with the same conservative reservation
 // ledger, telemetry sidecar, and prompt-caching split (developer + user input).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { buildUserPrompt } from './run-reviewer.mjs';
+import { buildUserPrompt } from './review-prompt.mjs';
 import { requestOpenAiReviewWithUsage } from './openai-reviewer.mjs';
 import { reserveCost } from './openrouter-eval-reviewer.mjs';
 import { reviewReasoning } from './lib/review-reasoning.mjs';

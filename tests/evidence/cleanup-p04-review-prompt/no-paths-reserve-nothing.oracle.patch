@@ -1,0 +1,10 @@
+--- a/scripts/review/review-prompt.mjs
++++ b/scripts/review/review-prompt.mjs
+@@ -60,6 +60,7 @@
+ export const applicabilityReserve = (paths, classCount) => {
+   let longest = '';
+   for (const p of paths) if (String(p).length > longest.length) longest = String(p);
++  if (longest === '') return 0;
+   return classCount * (rowBytes(applicabilityRow('behaviour-break-on-surviving-export', longest, 999999)) + 1);
+ };
+ 

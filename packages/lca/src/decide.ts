@@ -27,6 +27,13 @@ const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,
  * 715ad158c7). Two other letters before a number may be a material (`PU 20`, `GK 12.5`, `CW 50`); glued ones (`K01`) are no lone letters.
  */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:[A-Z]-\d{1,4}|(?:IW|AW|TW)[- ]?\d{1,4})(?![\p{L}\d])/gu;
+/** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95). */
+const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu;
+/**
+ * `St` after a number is Stück (`10 St`, `10 St. 2800 × 2070 mm`, `10 St 12 mm`) unless a steel grade follows (`19 St 37-2`); alone it is
+ * steel (`St 37`) (Astra on 03964789a0, bf6aa23f95).
+ */
+const STUECK = new RegExp(String.raw`(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|(?:${UNITS})(?!\p{L}))))`, 'giu');
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
 const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**
@@ -156,10 +163,7 @@ export function undecided(
   const isForm = (w: string) => forms.some((f) => f.has(w));
   if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w) || isForm(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  // `St` is Stück after a number (`10 St`, `10 St. 2800 × 2070 mm`) unless a steel grade follows (`19 St 37-2`); alone it is steel (`St 37`).
-  // An EGGER texture after a décor (`W1000 ST9`) is part of the décor (Astra on 03964789a0, bf6aa23f95).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(/(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu, '$1')
-    .replace(/(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|[mcd]?m(?!\p{L}))))/giu, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

@@ -195,6 +195,11 @@ const KNOWN_RE = new Map<string, RegExp>();
 const knownFor = (now: string) => KNOWN_RE.get(now) ?? KNOWN_RE.set(now, new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu')).get(now)!;
 /** A type mark (`T-01`) or wall type (`IW 175`), not a code before a number (`PU 20`, `GK 12.5`), typed here apart from the matcher. */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:\p{Lu}-\d+|(?:IW|AW|TW)[- ]?\d+)(?![\p{L}\d])/gu;
+/** An EGGER texture after its décor (`W1000 ST9`). */
+const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu;
+/** `St` after a number is Stück, unless a steel grade follows (`19 St 37-2`); a dimension is no grade (`10 St 12 mm`). */
+const STUECK = /(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|[mcd]?m(?!\p{L}))))/giu;
+const OAK_VENEER = /(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu;
 const wrapper = (part: string, known: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) || known.test(w) : known.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
@@ -233,8 +238,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (BINDER.test(affirmed)) return false;
   // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
   // `St` is Stück only after a number; oak veneer is a veneer.
-  const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu, '$1')
-    .replace(/(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|[mcd]?m(?!\p{L}))))/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
+  const parts = affirmed.replace(TYPE_MARK, ' ').replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(OAK_VENEER, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
   const known = knownFor(now);
   if (parts.some((p) => !KEYED.test(p) && !wrapper(p, known))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.

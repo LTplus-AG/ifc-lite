@@ -86,6 +86,7 @@ const REALISTIC = [
   'MDF Platte 19 mm:10 St. 2800 × 2070 mm', 'MDF Platte ST9', 'Schicht 2 St-37 2 mm:MDF Platte', 'MDF Platte 2 St 37.4',
   'MDF Platte 19 St 37, lackiert', 'MDF Platte U100 ST37', 'MDF Platte 19 St 37 m2', 'MDF Platte 2 St 37 x 50', 'MDF Platte 10 St, lackiert', 'MDF Platte 10 St lackiert', 'MDF Platte 10 St. lackiert', 'MDF Platte 19 St S 235',
   'MDF Platte 19 St W 23', 'MDF Platte 19 St S235', 'MDF Platte 2 St x 50', 'MDF Platte 19 St E 355',
+  'Natursteinplatte Quarzit', 'Naturstein druckfest', 'Granitplatte Quarzit', 'Quarz Arbeitsplatte Granit', 'Granitplatte bedruckt',
   'Dalle granit plaquée', 'Panneau MDF plaqué', 'Doors:M_Single-Flush:MDF board 19 mm',
     'EG:Türen:T-01 MDF 40 mm:lackiert', 'Granite slab:lackiert', 'MDF Platte:Eiche', 'Panneau MDF sans formol', 'Granite slab MR', 'Sand lime brick MR',
   ...['laccato', 'verniciato', 'impiallacciato', 'peint', 'plaqué', 'mélaminé', 'skirting', 'Wandverkleidung', 'Wandbekleidung', 'Türblatt', 'Fronten', 'MR',
@@ -110,7 +111,8 @@ const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu
 const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
 const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans?[\s-]+de[\s-]+travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
-const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone|druck|print|folie|foliert/iu;
+// Quartzite is a stone and `druckfest` a property, not a quartz or print look.
+const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quart?z(?!it)|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone|druck(?!fest)|print|folie|foliert/iu;
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;

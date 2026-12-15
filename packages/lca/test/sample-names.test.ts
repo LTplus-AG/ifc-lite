@@ -60,6 +60,9 @@ describe('sample material names (#13669, #13691)', () => {
       // `poliert` names KBOB's polished slab (11.017), which the fixture lacks (Opus on 71ce31fac4).
       'Natursteinplatte (granite)': '11.015', 'Natursteinplatte Granit poliert': null, 'Naturstein Granit': null,
     });
+    // Quartzite and `druckfest` are no stone look (hosted Claude on 951ac2560b).
+    const stone = ['Natursteinplatte Quarzit', 'Naturstein druckfest', 'Natursteinplatte druckfest'];
+    expect(await assigned(stone)).toEqual(all(stone, '11.015'));
     // A negation does not empty a key that names no entry: the gloss keeps its slab.
     expect(await assigned(['Natursteinplatte granite ohne Beton'])).toEqual({ 'Natursteinplatte granite ohne Beton': '11.015' });
     // KBOB has no stone masonry and no granite product: the other words do not pick one.

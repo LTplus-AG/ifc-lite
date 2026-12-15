@@ -183,9 +183,11 @@ const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\
  * without the stone it imitates; any other name as it is. A negated look is
  * none: `Natursteinplatte ohne Dekor` is the stone.
  */
+const NOT_A_LOOK = /quart?zit|druckfest/;
 export function withoutImitatedStone(cleaned: string): string {
   // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
-  const flat = folded(cleaned).replace(NEGATED_WORD, ' ').replace(/[^\p{L}]+/gu, ' ');
+  // Nor is a natural stone or a property that starts like a look word: quartzite, not quartz; `druckfest`, not print (hosted Claude on 951ac2560b).
+  const flat = folded(cleaned).replace(NEGATED_WORD, ' ').replace(/[^\p{L}]+/gu, ' ').split(' ').filter((w) => !NOT_A_LOOK.test(w)).join(' ');
   const look = IMITATIONS.some((i) => flat.includes(i)) || LOOK_WORD.test(flat);
   return look ? cleaned.replace(STONE_WORDS, ' ').replace(/\s+/g, ' ').trim() : cleaned;
 }

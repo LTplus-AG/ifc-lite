@@ -86,7 +86,7 @@ export const CLASS_VERDICTS = ['clear', 'not-applicable'];
 export const MIN_WHY_CHARS = 12;
 
 /** A reason that waves the class off, in the words models actually use. */
-const DISMISSAL_RE = /not[\s-]+applicable|\bn\/a\b|\bdo(?:es)?(?:\s+not|n't)\s+apply\b/i;
+const DISMISSAL_RE = /\b(?:not[\s-]+|in)applicable\b|\bn\/a\b|\bdo(?:es)?(?:\s+not|n['’]?t)\s+apply\b/i;
 
 /**
  * A `class_pass` row with no `verdict` key gets one from its reason (#13758):
@@ -321,6 +321,6 @@ export function notApplicableClasses(response) {
   if (response?.verdict !== 'clean') return [];
   if (!Array.isArray(response?.class_pass)) return [];
   return response.class_pass
-    .filter((r) => r && typeof r === 'object' && r.verdict === 'not-applicable' && DEFECT_CLASSES.includes(r.class))
+    .filter((r) => r && typeof r === 'object' && withDefaultVerdict(r).verdict === 'not-applicable' && DEFECT_CLASSES.includes(r.class))
     .map((r) => r.class);
 }

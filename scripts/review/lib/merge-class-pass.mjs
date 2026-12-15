@@ -16,7 +16,10 @@
  *
  * The merged verdict for a class prefers `clear` over `not-applicable`: a
  * model claiming `clear` is claiming it looked at real code for that class
- * and it held up, which is stronger evidence.
+ * and it held up, which is stronger evidence. Only explicit verdicts are
+ * weighed when any model gave one, so an explicit `not-applicable` beats an
+ * inferred `clear` (#13758). A class every model left unlabelled is emitted
+ * without `verdict`, so the validator infers it again and warns.
  *
  * THE MERGED ROW MUST SURVIVE `checkClassPass`, because that is what decides
  * whether the merge's own consumer -- the real validator, run for real on the

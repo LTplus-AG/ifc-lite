@@ -55,7 +55,7 @@ import { buildPrompt } from './run-reviewer.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
 import { DEFECT_CLASSES, CLASS_VERDICTS } from './lib/defect-classes.mjs'; // #3831
 import { APPLIES, applicableClasses } from './lib/class-applicability.mjs'; // #3831 round 2
-import { checkClassPass } from './lib/defect-classes.mjs';
+import { checkClassPass, notApplicableClasses } from './lib/defect-classes.mjs';
 import { mergeClassPass } from './lib/merge-class-pass.mjs'; // #13758
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1933,10 +1933,13 @@ const withoutVerdicts = (rows) => rows.map(({ verdict: _drop, ...row }) => row);
 const READ_AS = /no `verdict`/;
 const SITED = FIXTURE_APPLICABLE[0];
 const UNSITED = DEFECT_CLASSES.find((c) => !FIXTURE_APPLICABLE.includes(c));
-const DISMISSALS = ['not applicable here', 'Not-applicable: no bound', 'n/a, nothing numeric', 'this class does not apply'];
-/** classPass() with `cls`'s row replaced by a verdict-less row carrying `why`. */
+const DISMISSALS = [
+  'not applicable here', 'Not-applicable: no bound', 'inapplicable to this diff', 'n/a, nothing numeric',
+  'this class does not apply', 'it doesn’t apply',
+];
 /** The first class twice: once with no verdict, then with an explicit one. */
 const MISSING_THEN_EXPLICIT = [...withoutVerdicts(classPass()).slice(0, 1), ...classPass()];
+/** classPass() with `cls`'s row replaced by a verdict-less row carrying `why`. */
 const withUnlabelled = (cls, why) => classPass().map((row) => (row.class === cls ? { class: cls, why } : row));
 
 test('#13758 PASS: class_pass rows with no verdict key read as clear, with a warning', () => {
@@ -1960,6 +1963,11 @@ test('#13758 PASS: a verdict-less dismissal on an unsited class reads as not-app
   const r = run(response({ class_pass: withUnlabelled(UNSITED, 'this class does not apply to a constant') }));
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, new RegExp(`no \`verdict\`.*${UNSITED}=not-applicable`));
+});
+
+test('#13758 the eval counts an inferred not-applicable as a declared skip', () => {
+  const rows = withUnlabelled(UNSITED, 'this class does not apply to a constant');
+  assert.ok(notApplicableClasses({ verdict: 'clean', class_pass: rows }).includes(UNSITED));
 });
 
 test('#13758 FAIL: a missing verdict does not excuse the rest of the pass', () => {

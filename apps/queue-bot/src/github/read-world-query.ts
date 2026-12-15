@@ -37,8 +37,7 @@ const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 /** Optional `Grok-Bot-Finding: <what it fixes>` trailer. */
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
 /** `/queue approve-workflows` on a line of its own. */
-const APPROVE_WORKFLOWS = /^\s*\/queue\s+approve-workflows\s*$/im;
-export const isApproval = (c: RawComment): boolean => !isBotComment(c) && APPROVE_WORKFLOWS.test(c.body);
+const isApproval = (c: RawComment): boolean => !isBotComment(c) && /^\s*\/queue\s+approve-workflows\s*$/im.test(c.body);
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 
@@ -313,6 +312,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     // A null context may be a failing duplicate of a green check, so it counts as unread.
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     ...(readIncomplete(pr) ? { readIncomplete: true } : {}),
+    ...(approvalUnread(pr.comments.nodes, isApproval) ? { approvalUnread: true } : {}),
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',

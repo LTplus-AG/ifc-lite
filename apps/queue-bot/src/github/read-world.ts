@@ -29,6 +29,7 @@
  */
 
 import { stagingPrefix } from '../core/plan.js';
+import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
 import type { DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
@@ -43,11 +44,10 @@ import {
   type RawContextsBatchPage,
   type RawContextsPage,
   type RawPr,
-  isApproval,
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
-import { addPrNode, approvalUnread } from './null-nodes.js';
+import { addPrNode } from './null-nodes.js';
 import { collectCommands, commentFloor, READ_SKEW_MS, readComments, type CommandCursor, type CommentWindow } from './comment-read.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
@@ -129,7 +129,6 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
-    if (approvalUnread(raw.comments.nodes, isApproval)) state.approvalUnread = true;
     if (read.capped.has(raw.number)) state.readIncomplete = true; // too many comments to read: its commands wait (#13724 review)
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
@@ -139,7 +138,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-  const waits = (n: number) => { const p = prs.find((x) => x.number === n); return p ? p.readIncomplete === true : raws.incomplete && !raws.closed.includes(n); }; // PlanContext.readInPart
+  const waits = (n: number) => readInPart(prs.find((x) => x.number === n), n, { prsIncomplete: raws.incomplete, closedPrs: raws.closed });
   const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];

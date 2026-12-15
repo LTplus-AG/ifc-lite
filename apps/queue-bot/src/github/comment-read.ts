@@ -166,15 +166,17 @@ export async function collectCommands(
 ): Promise<Command[]> {
   const permission = new Map<string, Promise<boolean>>();
   const ask = (login: string) => {
-    if (!permission.has(login)) permission.set(login, canWrite(client, api, login));
-    return permission.get(login) as Promise<boolean>;
+    let p = permission.get(login);
+    if (!p) permission.set(login, (p = canWrite(client, api, login)));
+    return p;
   };
   const stored = cursor.pending ?? [];
   const seen = new Set([...cursor.seen, ...stored.map((c) => c.commentId)]);
   const out: Command[] = [];
   for (const c of stored) {
-    const pr = typeof c.target === 'number' ? prs.get(c.target) : undefined;
-    const next = typeof c.target === 'number' && waits(c.target) ? c : await refreshPending(client, api, c, read, ask);
+    const n = typeof c.target === 'number' ? c.target : null;
+    const pr = n === null ? undefined : prs.get(n);
+    const next = n !== null && waits(n) ? c : await refreshPending(client, api, c, read, ask);
     if (next) out.push(pr ? { ...next, prHeadSha: headAtComment(pr, next.createdAt, seenAt(pr)) } : next);
   }
   for (const [target, list] of read.comments) for (const comment of list) {

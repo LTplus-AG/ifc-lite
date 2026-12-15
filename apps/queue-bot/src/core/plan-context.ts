@@ -7,6 +7,11 @@
 import type { QueuePolicy } from './policy.js';
 import type { Action, BatchMemory, DoMemory, GrokEvent, MutatingAction, PrState, World } from './world.js';
 
+/** `PlanContext.readInPart`, for the reader too: a pending command waits exactly while the plan would defer it (#13724). */
+export function readInPart(p: PrState | undefined, n: number, world: Pick<World, 'prsIncomplete' | 'closedPrs'>): boolean {
+  return p ? p.readIncomplete === true : world.prsIncomplete === true && !world.closedPrs?.includes(n);
+}
+
 export class PlanContext {
   readonly actions: Action[] = [];
   readonly prs: Map<number, PrState>;
@@ -70,8 +75,7 @@ export class PlanContext {
 
   /** A PR read in part, or missing from a partial PR list: nothing acts on it this tick (#13700). */
   readInPart(n: number): boolean {
-    const p = this.prs.get(n);
-    return p ? p.readIncomplete === true : this.world.prsIncomplete === true && !this.world.closedPrs?.includes(n);
+    return readInPart(this.prs.get(n), n, this.world);
   }
 
   /** A batch with an unmerged member read in part: nothing in it is judged, ejected or merged until a full read (#13704 review). */

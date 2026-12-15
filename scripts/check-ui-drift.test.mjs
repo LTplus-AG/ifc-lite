@@ -17,7 +17,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { classifySource, loadPreserved, NO_PRESERVED, preservedCaps, scanTree, sum } from './lib/ui-drift.mjs';
+// A namespace import, not named ones: with the production change reverted the
+// new exports are missing, and the tests must fail on their assertions rather
+// than the file failing to link.
+import * as drift from './lib/ui-drift.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK = join(REPO_ROOT, 'scripts/check-ui-drift.mjs');
@@ -31,7 +34,7 @@ const SNAPSHOT = {
 };
 
 function classify(path, text) {
-  return classifySource(text, { path, preserved: SNAPSHOT });
+  return drift.classifySource(text, { path, preserved: SNAPSHOT });
 }
 
 describe('ui-drift preserved bucket', () => {
@@ -82,7 +85,7 @@ describe('ui-drift preserved bucket', () => {
       const { counted, preserved } = classify(path, '<div className="bg-red-500 text-white" />');
       assert.equal(counted['palette-class'], 1, path);
       assert.equal(counted['bw-class'], 1, path);
-      assert.equal(sum(preserved), 0, path);
+      assert.equal(drift.sum(preserved), 0, path);
     }
   });
 
@@ -92,11 +95,11 @@ describe('ui-drift preserved bucket', () => {
   });
 
   it('classifies every committed snapshot site as preserved on this tree', () => {
-    const snapshot = loadPreserved(REPO_ROOT);
-    const { totals, preserved } = scanTree(REPO_ROOT, { preserved: snapshot });
-    assert.deepEqual(preserved.files, preservedCaps(snapshot));
+    const snapshot = drift.loadPreserved(REPO_ROOT);
+    const { totals, preserved } = drift.scanTree(REPO_ROOT, { preserved: snapshot });
+    assert.deepEqual(preserved.files, drift.preservedCaps(snapshot));
     // raw = preserved + counted, against a scan with no exceptions.
-    const raw = scanTree(REPO_ROOT, { preserved: NO_PRESERVED }).totals;
+    const raw = drift.scanTree(REPO_ROOT, { preserved: drift.NO_PRESERVED }).totals;
     for (const category of Object.keys(raw)) {
       assert.equal(raw[category], totals[category] + preserved.totals[category], category);
     }

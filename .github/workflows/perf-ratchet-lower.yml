@@ -161,26 +161,30 @@ jobs:
       # `browser-frames` family (#6975): the rig needs chrome-headless-shell
       # and runs in browser-frames.yml, so this job consumes that lane's
       # artifact instead of re-running it. Only the LATEST completed
-      # SCHEDULED run on main, and only if it succeeded (admission and its
+      # measurement run on main, and only if it succeeded (admission and its
       # ceiling check passed); the measurer re-admits the raw artifact and
       # stamps the sha that run measured. A failed, cancelled or absent latest
       # run lowers nothing in this family, so no stale measurement moves a
-      # ceiling. Scheduled only (#13694): a dispatched run may be a
-      # qualification or diagnostic run with no `browser-frames` artifact.
+      # ceiling. A measurement run is a scheduled run or a dispatched one that
+      # uploaded `browser-frames`; qualification, diagnostic and instance
+      # dispatches upload none and are skipped (#13694).
       - name: Measure perf-ratchet browser-frames family (latest admitted main run)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          latest=$(gh run list --repo "$REPO" --workflow browser-frames.yml --branch main --event schedule --status completed --limit 1 \
-            --json databaseId,conclusion,headSha --jq '.[0] // empty | select(.conclusion == "success") | "\(.databaseId) \(.headSha)"')
-          if [ -z "$latest" ]; then
-            echo "::notice::The latest completed scheduled browser-frames run on main did not succeed (or none exists); the browser-frames family is not lowered today."
-            exit 0
-          fi
-          read -r run sha <<< "$latest"
-          if [ "$(gh api "repos/$REPO/actions/runs/$run/artifacts?name=browser-frames" --jq '[.artifacts[] | select(.expired | not)] | length')" = 0 ]; then
-            echo "::notice::Scheduled browser-frames run $run has no unexpired browser-frames artifact; the browser-frames family is not lowered today."
+          picked=""
+          while read -r run conclusion sha event; do
+            [ -n "$run" ] || continue
+            count=$(gh api "repos/$REPO/actions/runs/$run/artifacts?name=browser-frames" \
+              --jq '[.artifacts[] | select(.expired | not)] | length' || true)
+            case "$count" in ''|*[!0-9]*) count=0 ;; esac
+            if [ "$event" = schedule ] || [ "$count" -gt 0 ]; then picked="$run $conclusion $sha $count"; break; fi
+          done <<< "$(gh run list --repo "$REPO" --workflow browser-frames.yml --branch main --status completed --limit 20 \
+            --json databaseId,conclusion,headSha,event --jq '.[] | "\(.databaseId) \(.conclusion) \(.headSha) \(.event)"')"
+          read -r run conclusion sha count <<< "$picked"
+          if [ -z "$run" ] || [ "$conclusion" != success ] || [ "$count" -eq 0 ]; then
+            echo "::notice::The latest browser-frames measurement run on main (${run:-none}, ${conclusion:-none}) did not succeed or left no browser-frames artifact; the browser-frames family is not lowered today."
             exit 0
           fi
           gh run download "$run" --repo "$REPO" -n browser-frames -D "$RUNNER_TEMP/browser-frames-$run"

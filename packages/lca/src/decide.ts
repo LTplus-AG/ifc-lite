@@ -116,8 +116,8 @@ export function undecided(
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
   const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);
-  // A binder and the `free` after it in the same part say the units come without it (`mortar-free`, not `mortar: free`).
-  const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) && partOf[i + 1] === partOf[i] ? [i, i + 1] : [])));
+  // A binder and the `free` after it say the units come without it (`mortar-free`); `mortar: free` fails as a wrapper below.
+  const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) ? [i, i + 1] : [])));
   const entryNames = [e.material.name.de, e.material.name.fr];
   // A binder before every key word is the product itself (`Colle UF pour MDF brut`), however the entry qualifies it.
   const keyWords = new Set([...units, ...stems].flatMap((c) => c.words));
@@ -137,7 +137,7 @@ export function undecided(
   // `EG:MDF Platte`); anything else may be another material (`Granite slab:Marble`) (Opus on 5442a61500).
   const decidingWords = deciding.flatMap((c) => c.words);
   const keyedParts = new Set(words.flatMap((w, i) => (decidingWords.includes(w) ? [partOf[i]] : [])));
-  const keyed = (k: number) => keyedParts.size === 0 || keyedParts.has(k);
+  const keyed = (k: number) => keyedParts.has(k);
   const level = parts.map((p, k) => !keyed(k) && ID_OR_LEVEL.test(folded(p)));
   if (byPart.some((ws, k) => !keyed(k) && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).

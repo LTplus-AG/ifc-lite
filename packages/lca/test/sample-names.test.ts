@@ -326,6 +326,8 @@ describe('sample material names (#13669, #13691)', () => {
       'EG:MDF Platte:123456': '07.012', 'Étage B:MDF board:123456': '07.012', 'Level 2:Sand lime brick 175': '02.002', '1.OG:Granitplatte': '11.015',
       'Curtain Panel:Granite cladding': '11.015', 'Generic Models:MDF board': '07.012', 'MDF board 18mmx1220mmx2440mm': '07.012',
       'MDF board 20°C': '07.012', 'MDF board 2kg/m': '07.012', 'MDF board d≤20 mm': '07.012',
+      // Mutations on 95a7fde020: a rough finish beside MDF or sand-lime, a plural category wrapper.
+      'Sand lime brick rau': '02.002', 'MDF Platte strukturiert': '07.012', 'Floors:Granite slab': '11.015', 'Roofs:Sand lime brick': '02.002',
       // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
       'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).

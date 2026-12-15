@@ -30,6 +30,8 @@ const wasm = vi.hoisted(() => {
     setInstantiatedTypeIds(ids: Uint32Array) { this.log('setInstantiatedTypeIds', [...ids]); }
     setMappedInstancePlan(plan: Uint32Array) { this.log('setMappedInstancePlan', [...plan]); }
     setMaterialLayerIndex(elementIds: Uint32Array) { this.log('setMaterialLayerIndex', [...elementIds]); }
+    setGlobalInstancePlan(sourceIds: Uint32Array, counts: Uint32Array) { this.log('setGlobalInstancePlan', [[...sourceIds], [...counts]]); }
+    addGlobalKeyPlan(jobIds: Uint32Array, planIndex: Uint32Array) { this.log('addGlobalKeyPlan', [[...jobIds], [...planIndex]]); }
     processGeometryBatch() {
       this.log('processGeometryBatch');
       throw new WebAssembly.RuntimeError('unreachable');
@@ -95,14 +97,38 @@ const CONTENT: Array<[string, unknown]> = [
   ['setMaterialLayerIndex', [9]],
 ];
 
+/** COLUMNS that arm the global instance plan, and what arming installs after them. */
+const ARMED_COLUMNS = { type: 'set-prepass-columns', ...COLUMNS, globalInstancing: true, mappedInstanceCounts: Uint32Array.of(12) };
+const ARMED_PLAN: [string, unknown] = ['setGlobalInstancePlan', [[...COLUMNS.mappedInstancePlan], [12]]];
+
 let originalSelf: unknown;
 let originalPostMessage: unknown;
 let importCounter = 0;
+/** Every `error` the worker posted back: a failed message handler lands here, and no test expects one. */
+const errors: unknown[] = [];
 
 async function send(data: unknown): Promise<void> {
   (self as unknown as Worker).onmessage!({ data } as MessageEvent);
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
+
+/** Send `messages` with console.warn muted: the mock has no heap accounting, and a trapped batch warns. */
+async function quietly(...messages: unknown[]): Promise<void> {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    for (const message of messages) await send(message);
+  } finally {
+    warn.mockRestore();
+  }
+}
+
+const streamStart = () => ({
+  type: 'stream-start', sourceSessionId: 'replay', sharedBuffer: new SharedArrayBuffer(16), unitScale: 1,
+  rtcX: 0, rtcY: 0, rtcZ: 0, needsShift: false,
+  voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array(),
+  styleIds: new Uint32Array(), styleColors: new Float32Array(), planeAngleToRadians: 1,
+  materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Float32Array(),
+});
 
 async function configure(s: Switches): Promise<void> {
   await send({ type: 'set-gpu-parametric', enabled: s.gpuParametric });
@@ -118,16 +144,19 @@ beforeEach(async () => {
   originalSelf = g.self;
   originalPostMessage = g.postMessage;
   g.self = globalThis;
-  g.postMessage = () => undefined;
+  errors.length = 0;
+  g.postMessage = (message: { type?: string }) => { if (message.type === 'error') errors.push(message); };
   await import('./geometry.worker.js?replay=' + ++importCounter);
   // The GPU-parametric flag lives in a shared module the re-import keeps: reset it to the worker default (no handle yet, so nothing is logged).
   await send({ type: 'set-gpu-parametric', enabled: false });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let the worker's message queue drain before checking it
   const g = globalThis as Record<string, unknown>;
   if (originalSelf === undefined) delete g.self; else g.self = originalSelf;
   if (originalPostMessage === undefined) delete g.postMessage; else g.postMessage = originalPostMessage;
+  expect(errors).toEqual([]);
 });
 
 const wasmModule = {} as WebAssembly.Module;
@@ -167,19 +196,7 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     const full = [...replayed(s), ...CONTENT];
     expect(callsOn(first)).toEqual(full);
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      await send({
-        type: 'stream-start', sourceSessionId: 'replay', sharedBuffer: new SharedArrayBuffer(16), unitScale: 1,
-        rtcX: 0, rtcY: 0, rtcZ: 0, needsShift: false,
-        voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array(),
-        styleIds: new Uint32Array(), styleColors: new Float32Array(), planeAngleToRadians: 1,
-        materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Float32Array(),
-      });
-      await send({ type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 5, 2, 5, 5), seq: 0 });
-    } finally {
-      warn.mockRestore();
-    }
+    await quietly(streamStart(), { type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 5, 2, 5, 5), seq: 0 });
     // The two-entity batch trapped, so the worker freed the handle and split the batch onto a fresh one.
     expect(wasm.state.handles).toBeGreaterThan(first);
     expect(callsOn(first + 1, notBatch)).toEqual(full);
@@ -217,6 +234,40 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     });
     await send({ type: 'init', wasmModule });
     expect(callsOn(wasm.state.handles, isContent)).toEqual([]);
+  });
+
+  it('keeps the armed global plan (#11390) and every key-plan chunk of a load across a rebuild, then disarms it at stream-end so the next load replays only its own', async () => {
+    await send({ type: 'init', wasmModule });
+    await send(INDEX);
+    await send(ARMED_COLUMNS);
+    await send({ type: 'add-key-plan', jobIds: Uint32Array.of(1), planIndex: Uint32Array.of(3) });
+    const planned: Array<[string, unknown]> = [...CONTENT, ARMED_PLAN, ['addGlobalKeyPlan', [[1], [3]]]];
+    const first = wasm.state.handles;
+    expect(callsOn(first, isContent)).toEqual(planned);
+
+    await send(streamStart());
+    // Streaming does not reset the load: the plan is still armed, so a key-plan chunk goes straight to the engine.
+    await send({ type: 'add-key-plan', jobIds: Uint32Array.of(5), planIndex: Uint32Array.of(6) });
+    const streamed: Array<[string, unknown]> = [...planned, ['addGlobalKeyPlan', [[5], [6]]]];
+    expect(callsOn(first, isContent)).toEqual(streamed);
+    // A mid-load rebuild re-arms the plan with every chunk so far, including the one that arrived while streaming.
+    await send({ type: 'init', wasmModule });
+    const midLoad = wasm.state.handles;
+    expect(midLoad).toBe(first + 1);
+    expect(callsOn(midLoad, isContent)).toEqual(streamed);
+    await quietly({ type: 'stream-end' });
+    await send({ type: 'init', wasmModule });
+    const nextLoad = wasm.state.handles;
+    expect(nextLoad).toBe(midLoad + 1);
+    expect(callsOn(nextLoad, isContent)).toEqual([]);
+    // The plan is disarmed too: a key-plan chunk arriving before the next load's columns is held, not forwarded.
+    await send({ type: 'add-key-plan', jobIds: Uint32Array.of(2), planIndex: Uint32Array.of(4) });
+    expect(callsOn(nextLoad, isContent)).toEqual([]);
+    // The next load's columns arm a plan of their own and replay only this load's chunk, not the last load's.
+    await send(ARMED_COLUMNS);
+    expect(callsOn(nextLoad, isContent)).toEqual([
+      ...CONTENT.filter(([name]) => name !== 'setEntityIndex'), ARMED_PLAN, ['addGlobalKeyPlan', [[2], [4]]],
+    ]);
   });
 
   it('a new entity index clears the old columns, so a re-built handle gets only the index', async () => {

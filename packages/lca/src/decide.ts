@@ -16,6 +16,8 @@ import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMIL
 import { tokens } from './words.js';
 
 const ENDING = '(?:e|en|er|es|em)?$';
+const WITHOUT_ENDING = new RegExp(`(?:frei|los)${ENDING}`);
+const PARTICIPLES = BINDER_STEMS.map((b) => new RegExp(`${b}t${ENDING}`));
 /**
  * A binder word (plural too), a compound a German binder heads (`klebemoertel`),
  * or one holding a German binder stem (`moertelbett`). Not `mortarboard`,
@@ -23,8 +25,8 @@ const ENDING = '(?:e|en|er|es|em)?$';
  */
 export const isBinder = (t: string) =>
   BINDER_WORDS.includes(t) || BINDERS.some((b) => t === b || t === `${b}s`) || BINDER_HEADS.some((b) => headedBy(t, b)) ||
-  BINDER_STEMS.some((b) => within(t, b) && !new RegExp(`(?:frei|los)${ENDING}`).test(t) && !new RegExp(`${b}t${ENDING}`).test(t));
-/** `free` or `frei` after a binder makes it privative across a dash (`mortar-free`). */
+  BINDER_STEMS.some((b, i) => within(t, b) && !WITHOUT_ENDING.test(t) && !PARTICIPLES[i].test(t));
+/** `free`, `frei`, `less` or `los` after a binder makes it privative across a dash (`mortar-free`). */
 const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 
 /** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
@@ -47,6 +49,7 @@ export function undecided(
   if (withoutImitatedStone(name) !== name) return true;
   const words = tokens(name);
   const units = expandSynonyms(name).concepts.filter((c) => DECISIVE_KEYS.has(c.key));
+  // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
   // A binder and the `free` after it say the units come without it (`mortar-free`).

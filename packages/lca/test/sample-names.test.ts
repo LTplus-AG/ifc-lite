@@ -138,7 +138,7 @@ describe('sample material names (#13669, #13691)', () => {
     const lookWords = [
       'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'effet', 'aspect', 'façon', 'laminate', 'Schichtstoff', 'HPL', 'résine', 'vinyl', 'ceramic', 'céramique', 'cérame', 'keramik', 'steinzeug',
       'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamine', 'komposit', 'composite', 'quarz', 'quartz', 'engineered',
-      'mineralwerkstoff', 'acryl', 'simulated', 'Nachbildung', 'solid surface', 'sintered', 'agglomerated', 'Corian', 'Dekton', 'Silestone', 'solid-surface', 'HPLplatte',
+      'mineralwerkstoff', 'acryl', 'simulated', 'Nachbildung', 'solid surface', 'sintered', 'agglomerated', 'Corian', 'Dekton', 'Silestone', 'solid-surface', 'HPLplatte', 'Druck', 'printed', 'foliert',
     ];
     const treatments = [
       'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
@@ -157,7 +157,7 @@ describe('sample material names (#13669, #13691)', () => {
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
       'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofugeant', 'impermeabilisant', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif',
-      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'fuge', 'fugen', 'feinspachtel', 'grundierfarbe', 'impraegnat', 'impraegnieroel', 'fugenband', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
+      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'fuge', 'fugen', 'feinspachtel', 'grundierfarbe', 'impraegnat', 'impraegnieroel', 'fugenband', 'fugendicht', 'fugensand', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
     expect(binders.filter((w) => !isBinder!(w))).toEqual([]);
     const notBinders = ['mortarboard', 'rendering', 'moertelfrei', 'fugenlose', 'beschichtet', 'melaminbeschichtet', 'grundiert', 'impraegniert', 'gespachtelt', 'hydrofuge', 'dehnfuge', 'kreuzfuge', 'fugenbild', 'refuge'];

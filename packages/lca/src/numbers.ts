@@ -22,9 +22,9 @@ const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})(?![a-z
 const NOT_LENGTH = new RegExp(String.raw`(?<![a-z])(?:(?:${UNITS})[23]|co2)(?![0-9])`, 'g');
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
-/** Number matches in a name, with the text they were read from (negations and area units gone). */
-function scan(text: string): { read: string; found: RegExpExecArray[] } {
-  const read = affirmed(text).replace(NOT_LENGTH, ' ');
+/** Number matches and their source text, with the area and volume units removed. */
+function scanAffirmed(text: string): { read: string; found: RegExpExecArray[] } {
+  const read = text.replace(NOT_LENGTH, ' ');
   return { read, found: [...read.matchAll(NUMBER)] };
 }
 
@@ -40,7 +40,7 @@ function nameNumber([, raw, unit, percent]: RegExpExecArray): NameNumber {
  * volume unit (`cm²`, `m³`) is no length.
  */
 export function numbers(text: string): NameNumber[] {
-  return scan(text).found.map(nameNumber);
+  return scanAffirmed(affirmed(text)).found.map(nameNumber);
 }
 
 const THICKNESS_LABEL = /(?:^|[^a-z])(?:(?:thickness|dicke|staerke|epaisseur|ep\.?)\s*[:=]?|d\s*=)\s*$/u;
@@ -48,8 +48,9 @@ const TRAILING_THICKNESS_LABEL = /^\s+(?:thick|dick|epais|epaisse)(?![a-z0-9])/u
 const OTHER_DIMENSION_LABEL = /(?:^|[^a-z])(?:width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur)\s*[:=]?\s*$/u;
 
 /** An explicit thickness, or a lone measurement that could be the thickness. An unlabelled dimension chain provides no such evidence. */
-export function slabThicknesses(text: string): string[] {
-  const { read, found } = scan(text);
+export function slabThicknesses(parts: readonly string[]): string[] {
+  // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
+  const { read, found } = scanAffirmed(parts.map(affirmed).join(':'));
   const thicknesses = found.filter((m, i) => {
     if (!m[2]) return false;
     const previous = found[i - 1];
@@ -86,7 +87,7 @@ const GRADE_JOIN = /^(?:\s*\/\s*(?:e\s*)?|[-–—])$/;
  * with `lengths` (for entries, so `900 mm` answers a bare `900`).
  */
 export function valueGroups(text: string, lengths = false): string[] {
-  const { read, found } = scan(text);
+  const { read, found } = scanAffirmed(affirmed(text));
   const keys = new Set<string>();
   let current: string[] = [];
   let single = false; // whether `current` opened on a class that stands with one number

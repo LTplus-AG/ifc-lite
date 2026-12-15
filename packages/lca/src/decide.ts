@@ -131,7 +131,7 @@ export function undecided(
   // The area factor describes the stated thickness of the slab. Keep it as a suggestion when the authored measurement disagrees.
   if (e.material.unit === 'm2' && e.lengths.size > 0 &&
     (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w))) &&
-    slabThicknesses(parts.filter((_, k) => !metadata[k]).join(' ; ')).some((mm) => !e.lengths.has(mm))) return true;
+    slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part)).some((mm) => !e.lengths.has(mm))) return true;
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));

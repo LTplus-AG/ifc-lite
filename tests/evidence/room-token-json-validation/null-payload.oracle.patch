@@ -1,0 +1,6 @@
+--- a/packages/collab-server/src/room-token-fields.ts
++++ b/packages/collab-server/src/room-token-fields.ts
+@@ -15,2 +15,2 @@
+-    const claims: unknown = JSON.parse(payloadJson) ?? {};
++    const claims: unknown = JSON.parse(payloadJson);
+     if (!isJsonObject(claims)) return null;

@@ -10,6 +10,7 @@
 
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Role } from './auth.js';
+import { parseRoomTokenFields } from './room-token-fields.js';
 
 export const VALID_ROLES: ReadonlySet<string> = new Set([
   'viewer',
@@ -107,6 +108,17 @@ export interface VerifyRoomTokenOptions {
   clockToleranceSec?: number;
 }
 
+function hasRequiredClaims(
+  claims: Record<string, unknown>,
+): claims is Record<string, unknown> & RoomTokenClaims {
+  return typeof claims.room === 'string' &&
+    typeof claims.exp === 'number' &&
+    typeof claims.iat === 'number' &&
+    typeof claims.jti === 'string' &&
+    typeof claims.role === 'string' &&
+    VALID_ROLES.has(claims.role);
+}
+
 /**
  * Verify a room token. Returns the decoded claims, or `null` for any failure
  * (bad shape, wrong/unknown key, tampered signature, expired, room mismatch).
@@ -118,17 +130,12 @@ export function verifyRoomToken(token: string, opts: VerifyRoomTokenOptions): Ro
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
 
-  let header: { alg?: unknown; kid?: unknown };
-  let claims: RoomTokenClaims;
-  try {
-    header = JSON.parse(b64urlToBuffer(headerB64).toString('utf8'));
-    claims = JSON.parse(b64urlToBuffer(payloadB64).toString('utf8')) as RoomTokenClaims;
-  } catch {
-    return null;
-  }
-
-  if (header.alg !== 'HS256') return null;
-  const kid = typeof header.kid === 'string' ? header.kid : undefined;
+  const fields = parseRoomTokenFields(
+    b64urlToBuffer(headerB64).toString('utf8'),
+    b64urlToBuffer(payloadB64).toString('utf8'),
+  );
+  if (!fields) return null;
+  const { kid, claims } = fields;
   const secret = resolveSecret(opts.secret, kid);
   if (!secret) return null;
 
@@ -140,15 +147,7 @@ export function verifyRoomToken(token: string, opts: VerifyRoomTokenOptions): Ro
   }
 
   // Structural + role validation.
-  if (
-    typeof claims.room !== 'string' ||
-    typeof claims.exp !== 'number' ||
-    typeof claims.iat !== 'number' ||
-    typeof claims.jti !== 'string' ||
-    !VALID_ROLES.has(claims.role)
-  ) {
-    return null;
-  }
+  if (!hasRequiredClaims(claims)) return null;
 
   const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
   const tolerance = opts.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;

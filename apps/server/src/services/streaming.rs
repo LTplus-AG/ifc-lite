@@ -65,10 +65,10 @@ pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 /// worker limited to `limit` bytes, killed if it sends nothing for `silence`
 /// (once the `200` is out, the request timeout no longer covers it).
 ///
-/// The admission is held until BOTH sides are done: the worker (it keeps its
-/// memory until it has exited) AND the response stream (the channel can still
-/// hold emitted events after the worker exits). An Arc'd guard held by both
-/// releases on whichever finishes last.
+/// The admission is held until every holder is done: the worker (it keeps its
+/// memory until it has exited), the response stream (the channel can still
+/// hold emitted events after the worker exits), and the data-model cache
+/// write. An Arc'd guard held by each releases on whichever finishes last.
 ///
 /// A client that goes away ends the worker's stdin: the worker stops meshing
 /// between chunks and skips `Complete`, but still finishes the data model for

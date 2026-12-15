@@ -103,8 +103,8 @@ fn json(
 }
 
 /// The 2D symbol stream in the frame the parse selected (#4706), stopped by
-/// `cancel` like the parse (#13611). In a worker process the request's end
-/// kills the worker; this is what stops a job run inline.
+/// `cancel` like the parse (#13611): what stops a job run inline, and a
+/// stream's worker still finishing its data model after its client left.
 pub(crate) fn symbolic_in_frame(
     content: &[u8],
     frame: ifc_lite_processing::MeshFrame,

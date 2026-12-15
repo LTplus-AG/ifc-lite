@@ -59,9 +59,9 @@ const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu
 const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
 const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans? de travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
-const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl(?!\p{L})|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone/iu;
+const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone/iu;
 const MDF = /\bmdf\b/i;
-const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l))\p{L}*)(?:\s|$)/iu;
+const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
 /** A negation keyword and the word after it, as the matcher reads a look or a binder. */
 const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
@@ -79,7 +79,7 @@ export function allowedChange(name: string, main: string | null, now: string | n
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   const affirmed = name.replace(NEGATED_WORD, ' ');
-  if (BINDER.test(affirmed) && !/colle\s+uf/i.test(name)) return false;
+  if (BINDER.test(affirmed.replace(/colle\s+uf/gi, ' '))) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);

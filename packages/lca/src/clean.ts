@@ -157,7 +157,7 @@ export function cleaning(name: string): Cleaned {
   return { text: q || name, parts, kept };
 }
 
-const LOOK_WORD = new RegExp(String.raw`(?<!\p{L})(?:${IMITATION_WORDS.join('|')})(?!\p{L})`, 'u');
+const LOOK_WORD = new RegExp(String.raw`(?<!\p{L})(?:${IMITATION_WORDS.join('|')})`, 'u');
 /** A negation keyword and the one word after it, spaces only between: `ohne, Dekor` ends the negation at the comma. */
 const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\p{L}+`, 'gu');
 

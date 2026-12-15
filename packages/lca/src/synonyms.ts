@@ -63,7 +63,7 @@ export const DECISIVE_KEYS = new Set(
 export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[^\p{L}\p{N}]+stone|pierre[^\p{L}\p{N}]+naturelle)(?!\p{L})/giu;
 /** Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`). */
 export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone'];
-/** Look words too short to find inside a compound (`Dachplatte`), so only whole. */
+/** Look words too short to find inside a compound (`Dachplatte`), so only at a word's start (`HPLplatte`). */
 export const IMITATION_WORDS = ['hpl'];
 /** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
 export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'spachtel', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
@@ -72,7 +72,7 @@ export const BINDER_STEMS = [
   'moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'dichtmittel', 'silikon', 'fugenmasse', 'fugenfuell', 'anstrich',
   // Nouns only: a treated unit (`beschichtet`, `grundiert`, `gespachtelt`) is still the unit.
   'impraegnierung', 'impraegniermittel', 'impraegnat', 'impraegnieroel', 'grundierung', 'grundiermittel', 'grundierfarbe', 'beschichtung', 'abdichtung',
-  'spachtelmasse', 'spachtelung', 'fugendicht',
+  'spachtelmasse', 'spachtelung', 'fugendicht', 'fugensand', 'fugenband', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband',
 ];
 /** Binders only as a whole word: `Fuge` is the filler, `Dehnfuge` or `Fugenbild` the layout. */
 export const BINDER_WORDS = ['fuge', 'fugen'];
@@ -83,6 +83,7 @@ export const BINDER_WORDS = ['fuge', 'fugen'];
 export const OTHER_MATERIALS = [
   'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen',
   'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyr', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork', 'terracotta', 'tuile',
+  'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'glass', 'verre',
 ];
 
 /**

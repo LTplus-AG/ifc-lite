@@ -78,7 +78,7 @@ export const BINDER_STEMS = [
 export const BINDER_WORDS = ['fuge', 'fugen'];
 /** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
 export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
-/** Floor, roof and ceiling places; beside a worktop, a second form ({@link otherForm}). */
+/** Floor, roof and ceiling places; beside a worktop, a second form ({@link contradicts}). */
 const NOT_WORKTOP = new Set(['floor', 'boden', 'sol', 'plancher', 'roof', 'dach', 'toiture', 'ceiling', 'decke', 'plafond']);
 
 /**
@@ -87,11 +87,14 @@ const NOT_WORKTOP = new Set(['floor', 'boden', 'sol', 'plancher', 'roof', 'dach'
  * the pick to the user, so a material, binder or look the lists never named
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
+/** Rough or textured stone finishes: a qualifier beside MDF or sand-lime (`MDF brut`), another slab beside stone ({@link contradicts}). */
+const STONE_FINISHES = new Set(['raw', 'roh', 'brut', 'rough', 'split', 'gespalten', 'flamed', 'geflammt', 'flamme', 'gestockt', 'boucharde',
+  'bush', 'hammered', 'tumbled', 'leathered']);
 export const QUALIFIERS = new Set([
   'facade', 'fassade', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', ...NOT_WORKTOP,
   // Finish; not one that names a KBOB variant (polished 11.017, cut 11.016), which only the entry's own name allows (Opus on 71ce31fac4)
-  'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
-  'sandblasted', 'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
+  'honed', 'geschliffen', 'adouci', 'brushed', 'gebuerstet', 'brosse', ...STONE_FINISHES,
+  'sandblasted', 'gestrahlt', 'natur', 'natural', 'naturel',
   'naturelle', 'rau', 'matt', 'matte', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert',
   // Laid
   'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
@@ -107,7 +110,7 @@ export const QUALIFIERS = new Set([
   'exterieure', 'standard', 'format', 'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low',
   'heavy', 'schwer', 'leicht', 'lightweight',
   // Stone finishes; qualifiers, never the form a stem must name (Opus on 8f0b696101)
-  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'feingeschliffen',
+  'antik', 'satiniert', 'feingeschliffen',
   'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'rectifie', 'rectifiee',
   // Status, type, dimension nouns and places (Opus on 8f0b696101)
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
@@ -144,16 +147,13 @@ export function formsOf(key: string): ReadonlySet<string> {
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return BOARD_FORMS;
 }
-/** A floor, roof or ceiling beside a worktop is a second form, not a place (`Granite worktop floor`, `… Decke`) (Opus on 71ce31fac4, 88a8b55094). */
-export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => NOT_WORKTOP.has(word) && forms.includes(WORKTOP_FORMS);
 /**
- * A rough or textured stone finish, a slab other than KBOB's honed one (Opus on a28d8566f1): beside a stone form it contradicts
- * the entry, as cut or polished do; beside MDF or masonry it is a qualifier (`MDF brut`).
+ * Whether `word` contradicts the forms: a floor, roof or ceiling beside a worktop is a second form, not a place (`Granite worktop
+ * floor`, `… Decke`) (Opus on 71ce31fac4, 88a8b55094); a rough stone finish beside a slab or worktop is another slab than KBOB's
+ * honed one (Opus on a28d8566f1).
  */
-const STONE_FINISHES = new Set(['raw', 'roh', 'brut', 'rough', 'split', 'gespalten', 'flamed', 'geflammt', 'flamme', 'gestockt', 'boucharde',
-  'bush', 'hammered', 'tumbled', 'leathered']);
-export const otherFinish = (forms: readonly ReadonlySet<string>[], word: string) =>
-  STONE_FINISHES.has(word) && forms.some((f) => f === SLAB_FORMS || f === WORKTOP_FORMS);
+export const contradicts = (forms: readonly ReadonlySet<string>[], word: string) =>
+  NOT_WORKTOP.has(word) && forms.includes(WORKTOP_FORMS) || STONE_FINISHES.has(word) && (forms.includes(SLAB_FORMS) || forms.includes(WORKTOP_FORMS));
 /** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
 export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
   if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];

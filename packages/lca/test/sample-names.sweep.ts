@@ -110,6 +110,7 @@ const VARIANT: Record<string, RegExp> = {
 /** Rough or textured stone finishes: no honed slab (11.015) or worktop, but a plain qualifier beside sand-lime or MDF (Opus on a28d8566f1). */
 const STONE_FINISH = ['flamed', 'geflammt', 'flammé', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'gestockt', 'bouchardée?', 'bush', 'hammered',
   'leathered', 'tumbled'];
+const STONE_FINISHED = new RegExp(`(?<!\\p{L})(?:${STONE_FINISH.join('|')})(?!\\p{L})`, 'iu');
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
     'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', ...STONE_FINISH],
@@ -188,7 +189,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
-  if (stone && (now === '11.015' || now === '21.007') && new RegExp(`(?<!\\p{L})(?:${STONE_FINISH.join('|')})(?!\\p{L})`, 'iu').test(affirmed)) return false;
+  if (stone && (now === '11.015' || now === '21.007') && STONE_FINISHED.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
   if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
   // A floor, roof or ceiling beside a worktop names a second form.

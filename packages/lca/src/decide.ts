@@ -12,7 +12,7 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, entryForms, formsOf, otherFinish, otherForm } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, contradicts, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
@@ -57,8 +57,8 @@ const lonelyLetter = (flat: string) => {
  */
 function clauses(read: string): string[] {
   const { text, parts } = cleaning(read);
-  const kept = parts.map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  return kept.length > 1 ? kept : [text];
+  const nonEmpty = parts.map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return nonEmpty.length > 1 ? nonEmpty : [text];
 }
 
 const ENDING = '(?:e|en|er|es|em)?$';
@@ -99,8 +99,8 @@ export function undecided(
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
-  const words: string[] = [], partOf: number[] = [];
-  parts.forEach((p, k) => tokens(p.replace(WORKTOP_PHRASE, WORKTOP_WORD)).forEach((w) => words.push(w) && partOf.push(k)));
+  const byPart = parts.map((p) => tokens(p.replace(WORKTOP_PHRASE, WORKTOP_WORD)));
+  const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
   // A key with no entry (`granit`) reached the entry through its family; the same allowlist applies (`Mastic pour plan de travail en granit`).
@@ -135,7 +135,8 @@ export function undecided(
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
   if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
-  const unitWords = deciding.flatMap((c) => c.words);
+  const decidingWords = deciding.flatMap((c) => c.words);
+  const unitWords = [...decidingWords];
   const rest = words.flatMap((w, i) => {
     if (without.has(i)) return [];
     const at = unitWords.indexOf(w);
@@ -156,9 +157,8 @@ export function undecided(
   const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
   // A `:` part without a deciding key is a wrapper (`Casework:MDF board:123456`): only a word of an entry's name there may be another product.
-  const keyed = new Set(deciding.flatMap((c) => c.words));
-  const main = new Set(words.flatMap((w, i) => (keyed.has(w) ? [partOf[i]] : [])));
+  const keyedParts = new Set(words.flatMap((w, i) => (decidingWords.includes(w) ? [partOf[i]] : [])));
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
-  return rest.some(([w, i]) => otherForm(forms, w) || otherFinish(forms, w) ||
-    !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w) && (main.has(partOf[i]) || vocabulary.has(w)));
+  return rest.some(([w, i]) => contradicts(forms, w) ||
+    !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w) && (keyedParts.has(partOf[i]) || vocabulary.has(w)));
 }

@@ -123,9 +123,9 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
  * An authored name as every matching step reads it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
  * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`, `−`), a modifier apostrophe an apostrophe (`dʼ`).
  */
+const nfkcDashed = (name: string) => name.normalize('NFKC').replace(/\p{Dash}/gu, '-');
 export const normalized = (name: string) =>
-  dashed(name.normalize('NFKC')).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
-const dashed = (name: string) => name.replace(/\p{Dash}/gu, '-');
+  nfkcDashed(name).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
 /**
  * Characters a name may hold for a decisive pick, after NFKC with every dash a hyphen: printable ASCII, the letters of German,
  * French, Italian, Spanish, Danish, Norwegian and Swedish, `λ` and `µ`, and common quotes and apostrophes, `°` and `×`. Anything else, an
@@ -133,7 +133,7 @@ const dashed = (name: string) => name.replace(/\p{Dash}/gu, '-');
  */
 const OUTSIDE = /[^\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×]/u;
 /** Whether an authored name holds a character outside {@link OUTSIDE}'s closed set (`бетон`, `M̶D̶F̶`, `🅟🅤`, `Bew\ufff9ehrung`). */
-export const outsideCharset = (name: string) => OUTSIDE.test(dashed(name.normalize('NFKC')));
+export const outsideCharset = (name: string) => OUTSIDE.test(nfkcDashed(name));
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

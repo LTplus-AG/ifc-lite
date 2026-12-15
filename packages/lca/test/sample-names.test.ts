@@ -307,6 +307,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
       // Mutation on 8552e5b9a6: `λ` is in the closed set.
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
+      // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.
+      'MDF Platte brut': '07.012', 'Sand lime brick roh': '02.002',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
       'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
       'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };

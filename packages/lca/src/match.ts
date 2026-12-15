@@ -343,8 +343,9 @@ export async function matchMaterials(
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
   // Exclusions and unclear negations hold for every matcher, not only the lexical one.
-  const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
-  const vocabulary = new Set(indexed(dataset).flatMap((e) => e.nameTokens));
+  const entries = indexed(dataset);
+  const byCode = new Map(entries.map((e) => [e.material.code, e]));
+  const vocabulary = new Set(entries.flatMap((e) => e.nameTokens));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     // Every check reads the name as ranking did (`Stahl\u00adbeton`, `EPS ２００`).

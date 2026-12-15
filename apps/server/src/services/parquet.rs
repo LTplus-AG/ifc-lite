@@ -9,6 +9,7 @@
 //! - JSON: ~30KB per mesh with ~500 vertices
 //! - Parquet: ~2KB per mesh (15x smaller)
 
+use crate::services::parquet_chunked::ChunkedBuf;
 use crate::services::parquet_layout::{ParquetLayout, StreamShapes};
 use crate::services::parquet_mesh_tables::build_mesh_tables;
 use crate::services::parquet_schema::{index_schema, mesh_schema, vertex_schema};
@@ -201,15 +202,15 @@ pub struct StreamingParquetCacheWriter {
     /// cross-batch stream plans with its own planner and hands the result to
     /// [`Self::append_planned`], so this one is then never advanced.
     planner: StreamShapePlanner,
-    mesh_w: ArrowWriter<Vec<u8>>,
-    vert_w: ArrowWriter<Vec<u8>>,
-    idx_w: ArrowWriter<Vec<u8>>,
+    mesh_w: ArrowWriter<ChunkedBuf>,
+    vert_w: ArrowWriter<ChunkedBuf>,
+    idx_w: ArrowWriter<ChunkedBuf>,
     mesh_count: usize,
 }
 
 impl StreamingParquetCacheWriter {
     pub fn new(layout: ParquetLayout) -> Result<Self, ParquetError> {
-        fn writer(schema: Arc<Schema>) -> Result<ArrowWriter<Vec<u8>>, ParquetError> {
+        fn writer(schema: Arc<Schema>) -> Result<ArrowWriter<ChunkedBuf>, ParquetError> {
             // One `append` must produce exactly ONE row group per table, or
             // the cached blob loses the batch boundaries
             // `parquet_replay_batches` recovers on a cache hit (#3895):
@@ -219,7 +220,7 @@ impl StreamingParquetCacheWriter {
                 .into_builder()
                 .set_max_row_group_row_count(None)
                 .build();
-            Ok(ArrowWriter::try_new(Vec::new(), schema, Some(props))?)
+            Ok(ArrowWriter::try_new(ChunkedBuf::default(), schema, Some(props))?)
         }
         Ok(Self {
             planner: StreamShapePlanner::new(layout, StreamShapes::BatchLocal),
@@ -266,6 +267,8 @@ impl StreamingParquetCacheWriter {
 
     /// The bytes the three tables hold allocated so far: the fill lives in
     /// the server outside the worker, so it is held to a share of the limit.
+    /// Their buffers grow without copying ([`ChunkedBuf`]), so this is also
+    /// the most they have held.
     pub fn buffered_bytes(&self) -> usize {
         [&self.mesh_w, &self.vert_w, &self.idx_w]
             .iter()
@@ -284,9 +287,9 @@ impl StreamingParquetCacheWriter {
     /// incremental writer's decode-equivalence independent of the outer frame.
     #[cfg(test)]
     pub fn finish(self) -> Result<Bytes, ParquetError> {
-        let mesh = self.mesh_w.into_inner()?;
-        let vertex = self.vert_w.into_inner()?;
-        let index = self.idx_w.into_inner()?;
+        let mesh = self.mesh_w.into_inner()?.into_vec();
+        let vertex = self.vert_w.into_inner()?.into_vec();
+        let index = self.idx_w.into_inner()?.into_vec();
         frame_sections(&mesh, &vertex, &index)
     }
 
@@ -296,9 +299,9 @@ impl StreamingParquetCacheWriter {
     /// with the route's `[geo_len]...[dm_len=0]` framing, but without
     /// copying the inner geometry blob a second time to do it.
     pub fn finish_combined(self) -> Result<Bytes, ParquetError> {
-        let mesh = self.mesh_w.into_inner()?;
-        let vertex = self.vert_w.into_inner()?;
-        let index = self.idx_w.into_inner()?;
+        let mesh = self.mesh_w.into_inner()?.into_vec();
+        let vertex = self.vert_w.into_inner()?.into_vec();
+        let index = self.idx_w.into_inner()?.into_vec();
         frame_combined_sections(&mesh, &vertex, &index)
     }
 }

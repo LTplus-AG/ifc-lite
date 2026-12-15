@@ -49,7 +49,7 @@ function summarize(worker: number, msg: Posted): string {
     case 'scan-shard': return `${at} #${msg.shardIndex}`;
     case 'set-entity-index': return `${at} ${ids(msg.ids)}`;
     case 'resolve-styles-shard': return `${at} #${msg.sliceIndex} [${spanIds(msg.spans)}]`;
-    case 'finalize-styles': return `${at} geom=[${ids(msg.geomIds)}] orphan=[${ids(msg.orphanIds)}] angle=${msg.planeAngleToRadians}`
+    case 'finalize-styles': return `${at} geom=[${ids(msg.geomIds)}] rgba=[${ids(msg.geomColors)}] orphan=[${ids(msg.orphanIds)}] angle=${msg.planeAngleToRadians}`
       + ` colourMaps=[${spanIds(msg.colourMapSpans)}] voids=[${spanIds(msg.voidSpans)}] fills=[${spanIds(msg.fillsSpans)}]`;
     case 'prepass-streaming-sharded': return `${at} index=[${ids(msg.indexIds)}] classes=[${ids(msg.indexClasses)}]`;
     case 'set-styles': return `${at} [${ids(msg.styleIds)}]`;
@@ -121,10 +121,13 @@ function installWorkers(script: Script): void {
           const i = msg.sliceIndex as number;
           if (i === script.silentSlice) return;
           const geom = spanIds(msg.spans);
+          // Slice 1 claims #2 in red. Slice 2 also claims #2, in blue.
+          if (i === 2) geom.push(2);
+          const rgba = i === 1 ? [1, 0, 0, 1] : [0, 0, 1, 1];
           later({
             type: 'styles-shard-result', sliceIndex: i,
             orphanIds: Uint32Array.of(100 + i), orphanColors: new Float32Array(4).fill(0.25),
-            geomIds: Uint32Array.from(geom), geomColors: new Float32Array(geom.length * 4).fill(0.5),
+            geomIds: Uint32Array.from(geom), geomColors: Float32Array.from(geom.flatMap(() => rgba)),
             geomFinishes: new Float32Array(geom.length * 2).fill(Number.NaN),
           });
           return;
@@ -237,7 +240,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
       ...created(0), ...created(1),
       ...SHARDED_PREPASS,
       // Slice order, first claim wins; every slice's orphans; the meta event's angle; the support spans by class.
-      'w0:finalize-styles geom=[2,3,5] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
       'w0:stream-start', 'w1:stream-start',
       'w2:terminate',
       'w0:set-styles [2,3,5]', 'w1:set-styles [2,3,5]',
@@ -284,7 +287,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
       'w2:terminate',
       // Slice 2 went to worker 0: it is replaced before the finalize, which goes to the new worker 0.
       ...replaced(0, 3), 'w3:stream-start',
-      'w3:finalize-styles geom=[2,5] orphan=[100,101,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w3:finalize-styles geom=[2,5] rgba=[1,0,0,1,0,0,1,1] orphan=[100,101,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
       'w3:set-styles [2,5]', 'w1:set-styles [2,5]',
       'w3:stream-chunk [1]', 'w1:stream-chunk [2]',
       ...teardown(3, 1).slice(1),
@@ -298,7 +301,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
     expect(transcript).toEqual([
       ...created(0), ...created(1),
       ...SHARDED_PREPASS,
-      'w0:finalize-styles geom=[2,3,5] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
       'w0:stream-start', 'w1:stream-start',
       'w2:terminate',
       ...replaced(0, 3), 'w3:stream-start',

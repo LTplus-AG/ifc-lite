@@ -2314,5 +2314,9 @@
   "lcaPanel.col.impact": {
     "value": "Impact",
     "reason": "\"Impact\" is the same word in this language."
+  },
+  "shellChrome.layout.appTitle": {
+    "value": "IFClite Viewer",
+    "reason": "IFClite Viewer is the product name (the page <title>) in all locales; it is not translated."
   }
 }

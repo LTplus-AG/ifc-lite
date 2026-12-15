@@ -271,12 +271,13 @@ export function ViewerLayout() {
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
         <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
-        {isMobile
+        <header>{isMobile
           ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
           : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
-        <WorkspaceMigrationNotice />
+        <WorkspaceMigrationNotice /></header>
 
-        {/* Main Content Area - Desktop Layout */}
+        {/* Main Content Area - Desktop Layout; the one <main> landmark and <h1> for both form factors. */}
+        <main className="flex-1 min-h-0 flex flex-col"><h1 className="sr-only">{t('shellChrome.layout.appTitle')}</h1>
         {!isMobile && (
           <div ref={containerRef} className="flex-1 min-h-0 flex flex-col relative">
             {/* Top: hierarchy | viewport split, with the unified sidebar (#1208)
@@ -373,7 +374,7 @@ export function ViewerLayout() {
         )}
 
         {/* Main Content Area - Mobile Layout: the viewport with the commands and panels placed by the form factor (#9718). */}
-        {isMobile && <Suspense fallback={null}><MobileShell analysisExtension={activeAnalysisExtension ?? null} /></Suspense>}
+        {isMobile && <Suspense fallback={null}><MobileShell analysisExtension={activeAnalysisExtension ?? null} /></Suspense>}</main>
 
         {/* Extension dock.bottom slot — collapses to nothing when no
             extension contributes here. */}
@@ -384,7 +385,7 @@ export function ViewerLayout() {
         )}
 
         {/* Status Bar — hidden on mobile to maximize viewport space */}
-        {!isMobile && <StatusBar />}
+        {!isMobile && <footer><StatusBar /></footer>}
 
         {/* Panels popped out into OS / PiP windows (#1208) — portalled into the
             child documents; live-synced via the shared store. */}

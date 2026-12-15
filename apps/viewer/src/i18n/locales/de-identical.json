@@ -2026,5 +2026,9 @@
   "siteContext.category.vegetation": {
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
+  },
+  "shellChrome.layout.appTitle": {
+    "value": "IFClite Viewer",
+    "reason": "IFClite Viewer is the product name (the page <title>) in all locales; it is not translated."
   }
 }

@@ -1802,5 +1802,9 @@
   "lcaPanel.indicator.ubp21": {
     "value": "UBP",
     "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "shellChrome.layout.appTitle": {
+    "value": "IFClite Viewer",
+    "reason": "IFClite Viewer is the product name (the page <title>) in all locales; it is not translated."
   }
 }

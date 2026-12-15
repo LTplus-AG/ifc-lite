@@ -91,6 +91,7 @@ export const pack42Ru = {
   "shellChrome.panelWindowHost.closeWindowTitle": "Закрыть окно",
   "shellChrome.panelWindowHost.liveSyncedNotice": "В реальном времени · синхронизировано с главным окном",
   "shellChrome.layout.safeModeNotice": "Безопасный режим: расширения и активный профиль не загружены в этой сессии. Добавьте {flag} или перезагрузите без флага для продолжения.",
+  "shellChrome.layout.appTitle": "IFClite Viewer",
   "shellChrome.layout.hierarchyLabel": "Иерархия",
   "shellChrome.layout.closePanelsAriaLabel": "Закрыть панели",
   "shellChrome.layout.panelsLabel": "Панели",

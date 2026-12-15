@@ -151,20 +151,25 @@ function refuseExisting(leaf) {
  * flag 'wx': refuse any existing entry, including a dangling link. The body
  * streams into a temp that is then linked into place, so a helper killed
  * mid-stream leaves a temp for the reaper, never a partial file at the
- * final name that would refuse the next exclusive write.
+ * final name that would refuse the next exclusive write. Beside a file-only
+ * root nothing is reaped, so the file is written in place instead.
  */
 async function createExclusive(config, payload) {
   refuseExisting(config.leaf);
+  const mode = config.mode == null ? 0o666 : config.mode;
+  if (config.fileRoot) return writeNew(config.leaf, payload, mode);
   const temp = tempName('.tmp');
-  await writeNew(temp, payload, config.mode == null ? 0o666 : config.mode);
+  await writeNew(temp, payload, mode);
   try {
     fs.linkSync(temp, config.leaf);
   } catch (error) {
-    if (error && error.code === 'EEXIST') refuseExisting(config.leaf);
-    // A filesystem without hard links (FAT, some shares): an exclusive copy
-    // still never replaces an entry or follows a link, though a kill during
-    // the copy can leave a partial file there.
-    if (!error || !['EPERM', 'ENOTSUP', 'ENOSYS', 'EOPNOTSUPP'].includes(error.code)) throw error;
+    if (error && error.code === 'EEXIST') {
+      refuseExisting(config.leaf);
+      throw error;
+    }
+    // No hard links here (FAT reports EPERM on POSIX, EISDIR on Windows; some
+    // shares ENOTSUP): an exclusive copy still never replaces an entry or
+    // follows a link, though a kill during the copy can leave a partial file.
     fs.copyFileSync(temp, config.leaf, fs.constants.COPYFILE_EXCL);
   } finally {
     // swallow-ok: the output is in place or the link error propagates; a stale temp is reaped later.

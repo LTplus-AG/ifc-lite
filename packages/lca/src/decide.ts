@@ -9,15 +9,22 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleanMaterialName, folded, qualifiedAlike, withoutImitatedStone } from './clean.js';
+import { cleaning, folded, normalized, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
-/** Capitals spelled apart (`H.P.L.`, `P‑U`, `P/U`) joined into one word, after NFKC (`ＰＵ`); not `z.B.` or `o.ä.`. */
-const SPELLED = /(?<!\p{L})\p{Lu}(?:[^\p{L}\p{N}\s]\p{Lu}(?!\p{L}))+\.?/gu;
-const spelled = (name: string) => name.normalize('NFKC').replace(SPELLED, (m) => m.replace(/\P{L}/gu, ''));
+/** Single letters in a row that abbreviate no material. */
+const SPELLED_WORDS = new Set(['zb', 'ua', 'dh', 'ia']);
+/** Letters spelled apart (`P. U.`, `p.v.c.`, `H-P-L`) may be any material code; not `z.B.`, nor `3 x 4`. */
+const spelledOut = (name: string) => folded(name).split(/[^a-z0-9]+/).some((t, i, all) =>
+  /^[a-z]$/.test(t) && /^[a-z]$/.test(all[i + 1] ?? '') && !SPELLED_WORDS.has(t + all[i + 1]));
+/** The name the decision reads: every `:` part from the kept one on (`MDF Holz: mit PVC`), not just the kept one. */
+function decidedName(materialName: string): string {
+  const { text, parts, kept } = cleaning(normalized(materialName));
+  return kept < 0 ? text : parts.slice(kept).join(' ').replace(/\s+/g, ' ').trim();
+}
 
 const ENDING = '(?:e|en|er|es|em)?$';
 const WITHOUT_ENDING = new RegExp(`(?:frei|los)${ENDING}`);
@@ -50,10 +57,11 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
-  const name = cleanMaterialName(spelled(materialName));
+  const name = decidedName(materialName);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
-  const words = tokens(name);
+  // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
+  const words = tokens(name.replace(/plans?\s+de\s+travail/giu, 'plandetravail'));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
   // A key with no entry (`granit`) reached the entry through its family; the same allowlist applies (`Mastic pour plan de travail en granit`).
@@ -78,6 +86,7 @@ export function undecided(
   if (deciding.length === 0) return true;
   // A letter outside Latin script is a word no list can know (`бетон`); the micro sign is a unit.
   if (/[^\P{L}\p{Script=Latin}]/u.test(name.replace(/[µμ]/gu, ''))) return true;
+  if (spelledOut(name)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
   if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;

@@ -105,8 +105,8 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
 const SHORT = /^(?:mm|cm|dm|kg|ae|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
-/** Two lone capitals joined by a mark: a spelled abbreviation (`H.P.L.`, `P-U`), not a known word nor `z.B.`. */
-const SPELLED_OUT = /(?<!\p{L})\p{Lu}[^\p{L}\p{N}\s]\p{Lu}(?!\p{L})/u;
+/** Two lone letters in a row, whatever between them but a digit: a spelled code (`P. U.`, `p.v.c.`), unless `z.B.`, `u.a.`, `d.h.`, `i.a.`. */
+const SPELLED_OUT = /(?<!\p{L})(?!z\P{L}+b|u\P{L}+a|d\P{L}+h|i\P{L}+a)\p{L}[^\p{L}\p{N}]+\p{L}(?!\p{L})/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
   if (SPELLED_OUT.test(affirmed)) return false;
@@ -126,7 +126,7 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const name = authored.normalize('NFKC');
+  const name = authored.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/gu, '');
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;

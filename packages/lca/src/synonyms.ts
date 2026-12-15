@@ -124,7 +124,7 @@ const SLAB_FORMS = new Set([
   'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
 ]);
 const WORKTOP_FORMS = new Set([
-  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail',
+  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plandetravail',
   'kitchen', 'kueche', 'cuisine',
 ]);
 const BOARD_FORMS = new Set([
@@ -190,7 +190,7 @@ export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
   ['bewehrt', 'armiert', 'stahlbewehrt', 'stahlarmiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
 );
 
-const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'cladding', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'fibreglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
+const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'fibreglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
 
 /**
  * A word before an {@link IMPLIED_BY_WORD} word that cancels it: a denial

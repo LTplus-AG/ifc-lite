@@ -119,6 +119,9 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
   return text.slice(0, end);
 }
 
+/** An authored name as both ranking and the decision read it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM). */
+export const normalized = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+

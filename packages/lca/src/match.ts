@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, lexicalName } from './clean.js';
+import { cleanMaterialName, lexicalName, normalized } from './clean.js';
 import { isFamilyKey, undecided } from './decide.js';
 import { hintedGroups } from './hints.js';
 import { expandSynonyms, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
@@ -163,8 +163,9 @@ export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
 
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
-  const cleaned = lexicalName(query.name);
-  const { excluded, swallowed } = nameNegations(query.name);
+  const authoredName = normalized(query.name);
+  const cleaned = lexicalName(authoredName);
+  const { excluded, swallowed } = nameNegations(authoredName);
   const expanded = expandSynonyms(cleaned);
   // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
   // and its own words name none, so the other words cannot pick a product (`Granite façade`, `Pierre naturelle steel`).

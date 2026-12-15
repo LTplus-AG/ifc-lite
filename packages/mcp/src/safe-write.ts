@@ -63,7 +63,7 @@ export async function prepareOutputDirectory(
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
   beforeDispatch?.();
-  await runChild<null>({ ...plan, operation: 'prepare' }, { signal: ctx.signal, timeoutMs: SHORT_OPERATION_TIMEOUT_MS });
+  await runChild<null>({ ...plan, operation: 'prepare' }, { signal: ctx.signal });
 }
 
 /** Remove an approved output without following a replacement leaf link. */
@@ -74,7 +74,7 @@ export async function removeOutputFile(
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
   beforeDispatch?.();
-  await runChild<null>({ ...plan, operation: 'remove' }, { signal: ctx.signal, timeoutMs: SHORT_OPERATION_TIMEOUT_MS });
+  await runChild<null>({ ...plan, operation: 'remove' }, { signal: ctx.signal });
 }
 
 /** MCP checkpoint storage whose lock, temporary, and destination paths share the anchored parent. */
@@ -110,7 +110,7 @@ export class SafeCheckpointStore implements CheckpointStore {
       checkpointMethod: method,
       checkpointArgs: args,
       checkpointModule: checkpointModule(),
-    }, { timeoutMs: SHORT_OPERATION_TIMEOUT_MS });
+    });
   }
 }
 
@@ -149,7 +149,6 @@ export const SHORT_OPERATION_TIMEOUT_MS = 60_000;
 interface RunOptions {
   readonly payload?: Uint8Array;
   readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
 }
 
 function helperStartFailure(error: unknown): ToolExecutionError {
@@ -166,8 +165,9 @@ function helperStartFailure(error: unknown): ToolExecutionError {
 
 async function runChild<T>(
   config: SafeWritePlan & Record<string, unknown>,
-  { payload = new Uint8Array(0), signal, timeoutMs }: RunOptions = {},
+  { payload = new Uint8Array(0), signal }: RunOptions = {},
 ): Promise<T> {
+  const timeoutMs = config.operation === 'write' ? undefined : SHORT_OPERATION_TIMEOUT_MS;
   if (signal?.aborted) {
     throw new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'The write was cancelled before it started.' });
   }

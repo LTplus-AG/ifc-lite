@@ -52,7 +52,7 @@ export interface PathContext {
  * The live registry still guards against overwriting a loaded model.
  */
 export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
-  return { config: { allowedPaths: await buildAllowedRoots(ctx) }, registry: ctx.registry, signal: ctx.signal };
+  return { config: { allowedPaths: await buildAllowedRoots(ctx) }, registry: ctx.registry };
 }
 
 /**

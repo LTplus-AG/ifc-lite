@@ -303,8 +303,10 @@ async function main() {
   const { config, payload } = await readRequest();
   if (config.operation !== 'write' && payload.length !== 0) failure('EINVAL', 'Only a write carries a payload.');
   const createMissing = config.operation === 'prepare' || config.operation === 'write';
+  const entered = enterParent(config, createMissing);
+  if (entered && (config.operation === 'write' || config.checkpointMethod === 'write')) reapStaleTemps(config.leaf);
   let result = null;
-  if (!enterParent(config, createMissing)) result = missingParent(config);
+  if (!entered) result = missingParent(config);
   // prepare runs before a transform removes its old sidecar; refusing an
   // unwritable parent or destination here keeps that map when the swap could
   // never happen.
@@ -312,15 +314,9 @@ async function main() {
     fs.accessSync('.', fs.constants.W_OK);
     replaceableDestination(config);
   }
-  else if (config.operation === 'write') {
-    reapStaleTemps(config.leaf);
-    await replaceFile(config, payload);
-  }
+  else if (config.operation === 'write') await replaceFile(config, payload);
   else if (config.operation === 'remove') removeFile(config);
-  else if (config.operation === 'checkpoint') {
-    if (config.checkpointMethod === 'write') reapStaleTemps(config.leaf);
-    result = await checkpoint(config);
-  }
+  else if (config.operation === 'checkpoint') result = await checkpoint(config);
   else failure('EINVAL', 'Unknown safe-write operation.');
   process.stdout.write(JSON.stringify({ ok: true, result }));
 }

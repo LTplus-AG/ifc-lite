@@ -74,6 +74,7 @@ fn emit_extrusion(
         return false;
     }
     if let Some(spec) = extract_parametric_spec(&profile, decoder, quality) {
+        // Classes follow the profile type; the arbitrary fall-through below also needs its own class.
         if !writer.allows(IFGP_KIND_PARAMETRIC_EXTRUSION) {
             return false;
         }

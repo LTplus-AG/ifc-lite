@@ -657,8 +657,18 @@ fn asymmetric_i_dimensions_follow_the_file_schema_13176() {
 
 /// #12952: exercise the IFC product's actual descriptor admission and CPU mesh.
 fn extrusion_admission(
-    profile: &str, [x, y]: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
+    profile: &str, xy: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
 ) -> (bool, crate::Mesh) {
+    let (accepted, _, mesh) = extrusion_admission_with(
+        GpuParametricWriter::ALL_CLASSES, profile, xy, item_z, dz, depth, rtc_z,
+    );
+    (accepted, mesh)
+}
+
+/// As [`extrusion_admission`], with a class mask; also returns the emitted record kinds.
+fn extrusion_admission_with(
+    class_mask: u32, profile: &str, [x, y]: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
+) -> (bool, Vec<u32>, crate::Mesh) {
     let dx = if dz.abs() == 1.0 { 0.0 } else { 0.6 };
     let ifc = format!("ISO-10303-21;
 HEADER;
@@ -695,12 +705,17 @@ END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
     let mut decoder = EntityDecoder::new(&ifc);
     let product = decoder.decode_by_id(14).unwrap();
-    let mut writer = GpuParametricWriter::new();
+    let mut writer = GpuParametricWriter::with_class_mask(class_mask);
     let accepted = router.try_extract_gpu_parametric_element(
         &product, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
     );
     assert_eq!(writer.item_count(), usize::from(accepted));
-    (accepted, router.process_element(&product, &mut decoder).unwrap())
+    let kinds = if accepted {
+        parse_header_and_records(&writer.into_bytes()).iter().map(|r| r.0).collect()
+    } else {
+        Vec::new()
+    };
+    (accepted, kinds, router.process_element(&product, &mut decoder).unwrap())
 }
 
 #[test]
@@ -786,4 +801,24 @@ fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
             .fold(f64::INFINITY, f64::min);
         assert!(near_zero > 1e-6, "fixture must reproduce the CPU's uniform shift");
     }
+}
+
+/// A rectangle that fails the analytic precision bound falls through to an
+/// arbitrary-extrusion record; the class mask must gate the record it would
+/// write, and a refused element leaves no records behind.
+#[test]
+fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier() {
+    use GpuParametricWriter as W;
+    let rect = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)";
+    let analytic = 1 << IFGP_KIND_PARAMETRIC_EXTRUSION;
+    let arbitrary = 1 << IFGP_KIND_ARBITRARY_EXTRUSION;
+    let near = |mask| extrusion_admission_with(mask, rect, [0.; 2], 0., 1., 7., 0.);
+    let far = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 16_000., 1., 7., 16.);
+    assert_eq!(near(W::ALL_CLASSES).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
+    assert_eq!(far(W::ALL_CLASSES).1, [IFGP_KIND_ARBITRARY_EXTRUSION]);
+    assert_eq!(near(analytic).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
+    assert!(!far(analytic).0, "analytic-only must not emit the arbitrary fall-through");
+    // Classification follows the profile type: an analytic profile needs the
+    // analytic class even when only its arbitrary fall-through would be written.
+    assert!(!near(arbitrary).0 && !far(arbitrary).0);
 }

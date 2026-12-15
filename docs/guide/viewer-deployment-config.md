@@ -194,7 +194,7 @@ mountViewer(document.getElementById('root')!, {
 
 The feature set is fixed for the lifetime of the page.
 
-GPU tessellation is experimental and off by default. For a local trial, set `?perf.gpuTessellation=1` or pass a comma-separated list from `analytic-extrusion`, `arbitrary-extrusion`, `swept-disk`, `revolved` and `surface-sweep`. A model product whose representation includes a class outside the list is meshed on the CPU. Set `?perf.gpuTessellation=0` to disable the trial, or supply `gpuTessellation: false` in the deployment configuration to override local settings.
+GPU tessellation is experimental and off by default. For a local trial, set `?perf.gpuTessellation=1` or pass a comma-separated list from `analytic-extrusion`, `arbitrary-extrusion`, `swept-disk`, `revolved` and `surface-sweep`. A model product whose representation includes a class outside the list is meshed on the CPU. Classes follow the profile type: extrusions of parametric profiles such as rectangles or circles need `analytic-extrusion`, and those that fail its precision check are written as arbitrary extrusions, so they also need `arbitrary-extrusion`. Set `?perf.gpuTessellation=0` to disable the trial, or supply `gpuTessellation: false` in the deployment configuration to override local settings.
 
 When you compare models, the viewer computes canonical CPU geometry fingerprints on demand for products rendered on the GPU. This lets Compare match a GPU-rendered revision against a CPU-rendered revision using the same geometry evidence.
 

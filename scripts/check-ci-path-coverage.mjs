@@ -90,6 +90,15 @@ const WORKFLOW_DIR = '.github/workflows';
 const FILTER_WORKFLOW = '.github/workflows/test.yml';
 const ALLOWLIST = 'scripts/ci-path-coverage-allowlist.txt';
 const SELF = 'scripts/check-ci-path-coverage.mjs';
+const SELF_COVERAGE_PATHS = [
+  SELF,
+  ALLOWLIST,
+  'scripts/lib/changes-filters.mjs',
+  'scripts/lib/ci-path-coverage.mjs',
+  'scripts/lib/ci-path-coverage-workflows.mjs',
+  'scripts/lib/workflow-job-condition.mjs',
+  'scripts/lib/workflow-pr-paths.mjs',
+];
 
 /**
  * The facts this check exists to hold, asserted by NAME.
@@ -331,19 +340,11 @@ for (const [gate, file] of REQUIRED_COVERAGE) {
 function assertSelfCoverage() {
   const info = gateInputs.get(SELF);
   if (!info) {
-    fail(`${SELF} is not run by any workflow job -- this check cannot check itself.`);
+    fail(`${SELF} is not run by any workflow job. Add a reachable invocation of this check to a PR workflow.`);
     return;
   }
   if (!info.blocker) return;
-  for (const own of [
-    SELF,
-    ALLOWLIST,
-    'scripts/lib/changes-filters.mjs',
-    'scripts/lib/ci-path-coverage.mjs',
-    'scripts/lib/ci-path-coverage-workflows.mjs',
-    'scripts/lib/workflow-job-condition.mjs',
-    'scripts/lib/workflow-pr-paths.mjs',
-  ]) {
+  for (const own of SELF_COVERAGE_PATHS) {
     const blocked = info.blocker(own);
     if (blocked) fail(`${own} is this check’s own config — ${blockedMessage(own, SELF, info.sites, blocked)}`);
   }
@@ -357,6 +358,8 @@ assertSelfCoverage();
 if (violations.length > 0) {
   const byGate = new Map();
   for (const v of violations) {
+    // The self-coverage diagnostic already gives the specific trigger remedy.
+    if (v.gate === SELF && SELF_COVERAGE_PATHS.includes(v.file)) continue;
     if (!byGate.has(v.gate)) byGate.set(v.gate, { sites: v.sites, files: [] });
     byGate.get(v.gate).files.push(v.file);
   }
@@ -365,7 +368,8 @@ if (violations.length > 0) {
     fail(
       `${gate} (runs in ${sites.join(', ')}) reads ${files.length} file(s) that cannot trigger it:\n` +
         shown.map((f) => `      - ${f}`).join('\n') +
-        (files.length > shown.length ? `\n      ... and ${files.length - shown.length} more` : ''),
+        (files.length > shown.length ? `\n      ... and ${files.length - shown.length} more` : '') +
+        `\n      Widen a filter that reaches the job or record a reasoned exemption in ${ALLOWLIST}.`,
     );
   }
 }
@@ -375,13 +379,6 @@ if (failures.length > 0) {
     `\n❌ check-ci-path-coverage: ${failures.length} gate input(s) outside their own trigger.\n`,
   );
   for (const f of failures) console.error(`  • ${f}`);
-  console.error(
-    '\nA gate that cannot run on the files it guards is not a weak gate, it is an absent one:\n' +
-      'the PR introducing the mistake is exactly the PR the job skips, and a skipped job\n' +
-      "counts as success in the aggregate `test` gate. Fix by adding the path to the CHEAPEST\n" +
-      `filter in ${FILTER_WORKFLOW} that reaches the job, or record a reasoned exemption in\n` +
-      `${ALLOWLIST}.\n`,
-  );
   process.exit(1);
 }
 

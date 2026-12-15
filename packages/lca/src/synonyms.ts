@@ -72,7 +72,7 @@ export const BINDER_STEMS = [
   'moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'dichtmittel', 'silikon', 'fugenmasse', 'fugenfuell', 'anstrich',
   // Nouns only: a treated unit (`beschichtet`, `grundiert`, `gespachtelt`) is still the unit.
   'impraegnierung', 'impraegniermittel', 'impraegnat', 'impraegnieroel', 'grundierung', 'grundiermittel', 'grundierfarbe', 'beschichtung', 'abdichtung',
-  'spachtelmasse', 'spachtelung', 'fugendicht', 'fugensand', 'fugenband', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband',
+  'spachtelmasse', 'spachtelung', 'fugendicht', 'fugensand', 'fugenband', 'kitt', 'lasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband',
 ];
 /** Binders only as a whole word: `Fuge` is the filler, `Dehnfuge` or `Fugenbild` the layout. */
 export const BINDER_WORDS = ['fuge', 'fugen'];
@@ -81,9 +81,9 @@ export const BINDER_WORDS = ['fuge', 'fugen'];
  * another entry on their own, but are one beside a unit (`Sand lime brick Porenbeton`).
  */
 export const OTHER_MATERIALS = [
-  'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen',
+  'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen',
   'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyr', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork', 'terracotta', 'tuile',
-  'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'glass', 'verre',
+  'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'verre',
 ];
 
 /**

@@ -155,7 +155,7 @@ describe('sample material names (#13669, #13691)', () => {
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
       'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofugeant', 'impermeabilisant', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif',
-      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'fuge', 'fugen', 'feinspachtel', 'grundierfarbe', 'impraegnat', 'impraegnieroel', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
+      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'fuge', 'fugen', 'feinspachtel', 'grundierfarbe', 'impraegnat', 'impraegnieroel', 'fugenband', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
     expect(binders.filter((w) => !isBinder!(w))).toEqual([]);
     const notBinders = ['mortarboard', 'rendering', 'moertelfrei', 'fugenlose', 'beschichtet', 'melaminbeschichtet', 'grundiert', 'impraegniert', 'gespachtelt', 'hydrofuge', 'dehnfuge', 'kreuzfuge', 'fugenbild', 'refuge'];
@@ -169,6 +169,14 @@ describe('sample material names (#13669, #13691)', () => {
       'Sand lime brick wool', 'MDF Gummi', 'MDF cork', 'Sand lime brick Hanf', 'MDF Blech',
     ];
     expect(await assigned(competing)).toEqual(all(competing, null));
+    // Every listed material on its own, whatever else in KBOB it names (code-review on 6e9658fdde).
+    const materials = [
+      'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink',
+      'bitumen', 'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyrene', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork',
+      'terracotta', 'tuile', 'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'glass', 'verre',
+    ];
+    const { OTHER_MATERIALS } = (await import('../src/synonyms.js')) as { OTHER_MATERIALS?: readonly string[] };
+    expect(materials.filter((w) => !OTHER_MATERIALS?.some((m) => w.includes(m)))).toEqual([]);
     // Also for a caller stricter than the default score (Astra on f3d4c3b564).
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, [...competing, 'Sand lime brick']));
     expect(strict).toEqual({ ...all(competing, null), 'Sand lime brick': '02.002' });

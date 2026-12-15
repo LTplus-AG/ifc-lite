@@ -2532,7 +2532,7 @@ dependencies = [
  "oxiri",
  "oxsdatatypes",
  "rand",
- "sha2 0.11.3",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
@@ -3283,7 +3283,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "sha1",
- "sha2 0.11.3",
+ "sha2 0.10.9",
  "sparesults",
  "spargebra",
  "sparopt",

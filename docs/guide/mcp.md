@@ -1086,7 +1086,9 @@ intent, state and any receipt. Recovery requires mutate permission:
 
 1. Call `bcf_publication_check` with `entry_id`, current `capabilities` such as
    `network.fetch:bcf.example.com`, and optional `token_env`. Reading that token
-   requires its exact `secret.read:<NAME>` capability. The check reads the
+   requires its exact `secret.read:<NAME>` capability in `capabilities`, which
+   is only a request: the server reads the variable only if it was started with
+   `--bcf-grant secret.read:<NAME>`. The check reads the
    original server target and durably records manual candidate GUIDs, including
    trim-equivalent free text. Rewritten or omitted payload fields make unmatched
    objects unavailable rather than proving absence. Revoked
@@ -1128,7 +1130,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

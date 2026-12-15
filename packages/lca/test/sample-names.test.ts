@@ -45,7 +45,7 @@ describe('sample material names (#13669, #13691)', () => {
   it('lets a unit key decide only beside known qualifiers', async () => {
     // Any word that is not a known qualifier: a second material, a binder, a look.
     // A word the entry only contains counts too (`sand` and `Kalk` in Kalksandstein).
-    const undecided = ['Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
+    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
     expect(await assigned(undecided)).toEqual(all(undecided, null));
     // A word that names the entry itself (`Stein`) leaves it decided.
     const decided = ['Sandlime blocks Stein', 'Sand lime brick wall'];
@@ -104,7 +104,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Beside the stem, a word counts as another material only as strongly as a synonym (`Wand`, `weiss`, `fine`).
       'Sand lime weiss masonry', 'Sand lime Wand masonry', 'Sand lime fine masonry', 'Sand lime Dach masonry',
       // After the key too, whatever compound the qualifier appears in (Opus on f3d4c3b564).
-      'Sand lime brick weiss', 'Sand lime brick white', 'Sandlime blocks Platte', 'Sand lime masonry Wand', 'Sand lime masonry weiss', 'Sand lime masonry massiv', 'Sand lime masonry intérieur',
+      'Sand lime brick weiss', 'Sand lime brick white', 'Sand lime masonry Wand', 'Sand lime masonry weiss', 'Sand lime masonry massiv', 'Sand lime masonry intérieur',
       // A treated unit is the unit: a participle is no binder.
       'Kalksandstein beschichtet', 'Kalksandstein gespachtelt', 'Kalksandstein hydrofugé'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
@@ -214,6 +214,9 @@ describe('sample material names (#13669, #13691)', () => {
       'Sandlime blocks Bims', 'Granite slab Hartfaser', 'Granite worktop Stroh', 'Granite slab chipboard', 'Sand lime brick Sandstein', 'MDF Eisen',
       'Granite slab cement', 'Granit Arbeitsplatte Druck', 'Granit Arbeitsplatte foliert', 'Granite worktop printed', 'Sand lime brick Acrylfuge',
       'Granitplatte Hydrophobierung', 'Granitplatte Tiefgrund', 'Granitplatte Haftbrücke', 'Granitplatte Mastix', 'Granitplatte Dichtband',
+      // /code-review on 15b402f2c4: a second key, another family's form, a French entry word, a two-letter material code, a binder compound.
+      'MDF Granitplatte', 'Granitplatte MDFplatte', 'MDF Stein', 'MDF stone', 'Granitplatte PU', 'MDF PE', 'Sand lime brick PS',
+      'Backstein Thinbedmortar',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -230,10 +233,12 @@ describe('sample material names (#13669, #13691)', () => {
       ['Granite tiles without resin, ceramic', '11.015'], ['Granite tiles sealant', '11.015'], ['Granite tiles', '21.007'],
       ['Granite worktop', '11.015'], ['Granitplatte Fuge', '11.015'], ['Granite tiles mastic', '11.015'], ['Granite tiles Fugenversiegelung', '11.015'],
       ['Granitplatte Dichtmasse', '11.015'], ['Bonding agent for granite tiles', '11.015'], ['Artificial granite worktop', '21.007'],
-      ['Cement backer board for granite tiles', '11.015'], ['Sand lime brick stoneware', '02.002'], ['Granite tiles sealant, grey', '11.015'], ['MDF colle UF Silikon', '07.012'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
+      ['Cement backer board for granite tiles', '11.015'], ['Sand lime brick stoneware', '02.002'],
+      ['MDF Sand', '07.012'], ['Granitplatte MDF', '11.015'], ['Granite tiles Holz', '11.015'], ['Granite tiles colle UF', '11.015'], ['Sand lime brick Stahlfrei', '02.002'],
+      ['Granitplatte PU', '11.015'], ['Granite tiles sealant, grey', '11.015'], ['MDF colle UF Silikon', '07.012'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
-    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002']];
+    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });
 });

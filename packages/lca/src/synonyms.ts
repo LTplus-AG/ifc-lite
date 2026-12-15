@@ -79,20 +79,13 @@ export const BINDER_WORDS = ['fuge', 'fugen'];
 /** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
 export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
 /**
- * Folded words that may stand beside a decisive key: the unit's own form,
- * a finish, colour, size or position, and connectives. Any other word leaves
+ * Folded words that may stand beside any decisive key, with its family's
+ * {@link formsOf}: a finish, laying, colour, size or position, and connectives. Any other word leaves
  * the pick to the user, so a material, binder or look the lists never named
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
 export const QUALIFIERS = new Set([
-  // Form
-  'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry', 'wall', 'walls', 'mauerwerk', 'mauer', 'wand',
-  'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie', 'mur', 'murs', 'slab', 'slabs', 'tile', 'tiles', 'paving',
-  'paver', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten', 'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles',
-  'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte',
-  'arbeitsplatten', 'plan', 'plans', 'travail', 'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates',
-  'facade', 'fassade', 'boden', 'sol', 'kitchen', 'kueche', 'cuisine', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
-  'mdfplatte', 'mdfboard', 'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard',
+  'facade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
   // Finish
   'polished', 'poliert', 'poli', 'polie', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
   'sandblasted', 'gestrahlt', 'sawn', 'gesaegt', 'scie', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
@@ -112,6 +105,29 @@ export const QUALIFIERS = new Set([
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
+
+/** The form words a decisive key's own family may stand beside: a sand-lime unit, a stone slab or worktop, an MDF board. */
+const MASONRY_FORMS = new Set([
+  'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry', 'wall', 'walls',
+  'mauerwerk', 'mauer', 'wand', 'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie', 'mur', 'murs',
+]);
+const STONE_FORMS = new Set([
+  'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten',
+  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'worktop',
+  'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail', 'kitchen', 'kueche', 'cuisine',
+]);
+const BOARD_FORMS = new Set([
+  'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',
+  'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard', 'mitteldichte', 'medium', 'density', 'densite', 'moyenne',
+]);
+/** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
+export function formsOf(key: string): ReadonlySet<string> {
+  if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
+  if (key in STONE_SLABS || key in STONE_WORKTOPS) return STONE_FORMS;
+  return BOARD_FORMS;
+}
+/** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'nf', 'df', 'ks', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'of', 'in', 'on', 'im', 'am', 'zu', 'to']);
 
 /**
  * The German word a foreign key's material family shares, excluded with the

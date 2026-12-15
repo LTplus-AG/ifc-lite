@@ -63,22 +63,12 @@ const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imita
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
-/**
- * The words a decisive pick may stand beside, typed out here rather than read
- * from the matcher: the stone, sand-lime and MDF names themselves, forms,
- * finishes, laying, colours, sizes and connectives. Words under three letters
- * and numbers say nothing.
- */
-const KNOWN_WORD = new RegExp(`^(?:${[
-  'sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', '(?:kalksand|granit|naturstein)\\p{L}*', 'granite', 'natural', 'stone', 'pierre',
-  'naturelle', 'mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'fibre', 'fiber', 'fibreboard', 'faserplatte', 'fibres',
-  'bricks?', 'blocks?', 'blockwork', 'brickwork', 'masonrywork', 'stones?', 'units?', 'masonry', 'walls?', 'mauerwerk', 'mauer', 'wand', 'steine?', 'planstein', 'blocs?', 'briques?',
-  'maçonnerie', 'murs?', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?', 'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?',
-  'plaques?', 'carrelage', 'revêtement', 'pavés?', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail', 'boards?', 'panels?',
-  'panneaux?', 'sheets?', 'plates?', 'fa[cç]ade', 'fassade', 'boden', 'sol', 'kitchen', 'küche', 'cuisine', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'mdf(?:platte|board)', 'fib(?:re|er)s?', 'faser(?:platte)?', 'fib(?:re|er)board',
+const KNOWN = [
+  'fa[cç]ade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
   'polished', 'poliert', 'polie?', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
-  'gestrahlt', 'sawn', 'gesägt', 'scié', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'naturel', 'matte?', 'glossy', 'satin', 'smooth',
-  'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt', 'laid', 'glued', 'bedded',
+  'gestrahlt', 'sawn', 'gesägt', 'scié', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
+  'glossy', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt',
+  'laid', 'glued', 'bedded',
   'white', 'wei(?:ss|ß)', 'blanc(?:he)?', 'gr[ae]y', 'grau', 'grise?', 'black', 'schwarz', 'noire?', 'red', 'rot', 'rouge', 'beige', 'brown', 'braun',
   'brun', 'green', 'grün', 'verte?', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell', 'claire?', 'dark', 'dunkel', 'foncée?',
   'anthra(?:cite|zit)', 'cr[eè]me?', 'thick', 'dick', 'épais(?:se)?', 'thin', 'dünn', 'mince', 'large', 'gro(?:ss|ß)', 'grande?', 'small', 'klein',
@@ -86,11 +76,31 @@ const KNOWN_WORD = new RegExp(`^(?:${[
   'porteu(?:r|se)', 'interior', 'exterior', 'internal', 'external', 'innen', 'au(?:ss|ß)en', 'intérieure?', 'extérieure?', 'standard', 'format',
   'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low', 'heavy', 'schwer', 'leicht', 'lightweight',
   'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
-].join('|')})$`, 'iu');
-/** Whether every word but a negated one, a privative binder pair or `colle UF` is {@link KNOWN_WORD}. */
-const allKnown = (affirmed: string) =>
-  affirmed.replace(/colle\s+uf/gi, ' ').replace(/(?<!\p{L})\p{L}+[^\p{L}\s]*(?:free|frei)(?!\p{L})/giu, ' ').split(/[^\p{L}]+/u)
-    .filter((w) => w.length >= 3).every((w) => KNOWN_WORD.test(w));
+];
+/**
+ * The words a decisive pick may stand beside, typed out here rather than read
+ * from the matcher, per target: its own names and forms, then {@link KNOWN}
+ * finishes, laying, colours, sizes and connectives. Numbers say nothing, and
+ * neither do the two-letter units, formats and connectives.
+ */
+const KNOWN_FOR: Record<string, readonly string[]> = {
+  '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
+    'masonry(?:work)?', 'stones?', 'units?', 'walls?', 'mauerwerk', 'mauer', 'wand', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', 'murs?'],
+  '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
+    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?'],
+  '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail',
+    'kitchen', 'küche', 'cuisine'],
+  '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
+    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)'],
+};
+const SHORT = /^(?:mm|cm|dm|nf|df|ks|de|en|la|le|et|du|au|of|in|on|im|am|zu|to)$/i;
+/** A binder and the `free` after it: the units come without it. */
+const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
+/** Whether every word of `affirmed` is known beside `now`. */
+const allKnown = (affirmed: string, now: string) => {
+  const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
+  return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) : w.length < 2 || known.test(w)));
+};
 /** A negation keyword and the word after it, as the matcher reads a look or a binder. */
 const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
 
@@ -101,16 +111,17 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * names may also drop to unassigned, and so may a masonry unit beside a
  * binder. A stone-look name or one with a binder (each unless negated, and
  * KBOB's own `colle UF` aside) may only drop to unassigned, and so may a
- * name with any word outside {@link KNOWN_WORD}. Nothing else moves.
+ * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
-  const affirmed = name.replace(NEGATED_WORD, ' ');
-  if (BINDER.test(affirmed.replace(/colle\s+uf/gi, ' '))) return false;
+  // KBOB's own MDF names `colle UF`; beside any other code it is a binder.
+  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /colle[^\p{L}]+uf/giu : /$^/, ' ');
+  if (BINDER.test(affirmed)) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
-  if (!allKnown(affirmed)) return false;
+  if (!allKnown(affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);

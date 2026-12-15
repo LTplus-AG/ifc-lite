@@ -161,6 +161,47 @@ describe('lcadataSource', () => {
     expect(refused?.message).not.toMatch(/secret/);
   });
 
+  it('keeps a base query out of a fetch error that quotes the path and query alone (#13785)', async () => {
+    const quotes: typeof fetch = (url) => {
+      const { pathname, search } = new URL(String(url), 'https://local.invalid');
+      return Promise.reject(new TypeError(`fetch failed for ${pathname}${search}`, { cause: new Error(`bad request ${pathname}${search}`) }));
+    };
+    const error = await lcadataSource({ baseUrl: '/proxy?key=probe-secret#f', fetch: quotes }).load().catch((err: Error) => err);
+    expect(error).toBeInstanceOf(DatasetError);
+    expect((error as Error).message).toContain('could not reach /proxy/api/kbob/datasets/current');
+    expect((error as Error).message).not.toMatch(/secret/);
+    // Characters a URL scrub stops at, an encoded form, and text that is not a URL, which stays as is.
+    for (const baseUrl of ['/proxy?key=ab(cd)secret', "/proxy?key=a'b<secret>", '/proxy?key=a%20secret', '/proxy#k=f-secret']) {
+      const err = await lcadataSource({ baseUrl, fetch: quotes }).load().catch((e: Error) => e);
+      expect((err as Error).message, baseUrl).not.toMatch(/secret/);
+    }
+    // Another path's query, such as a redirect target, which no tail of this request matches.
+    const other: typeof fetch = () => Promise.reject(new TypeError('redirected to /login?next=/x&sid=sid-secret'));
+    const redirected = await lcadataSource({ baseUrl: '/proxy?key=x', fetch: other }).load().catch((e: Error) => e);
+    expect((redirected as Error).message).toContain('redirected to /login');
+    expect((redirected as Error).message).not.toMatch(/secret/);
+    const plain: typeof fetch = () => Promise.reject(new TypeError('socket error #104 ECONNRESET'));
+    const kept = await lcadataSource({ baseUrl: '/proxy?key=x', fetch: plain }).load().catch((e: Error) => e);
+    expect((kept as Error).message).toContain('socket error #104 ECONNRESET');
+    // An absolute base, quoted as fetch normalizes it, so no exact match finds it.
+    const href: typeof fetch = (url) => Promise.reject(new TypeError(`fetch failed for ${new URL(String(url)).href}`));
+    for (const baseUrl of ["https://h.example/p?key=a'b(c)secret", 'https://h.example/p?token=KEY&sig=sig-secret']) {
+      const err = await lcadataSource({ baseUrl, apiKey: 'KEY', fetch: href }).load().catch((e: Error) => e);
+      expect((err as Error).message, baseUrl).toContain('https://h.example/p/api/kbob/datasets/current');
+      expect((err as Error).message, baseUrl).not.toMatch(/secret|KEY/);
+    }
+  });
+
+  it('keeps an apiKey with # or ? whole out of fetch errors (#13785)', async () => {
+    // After a slash, so the path-query scrub would cut it short if it ran first.
+    const apiKey = 'k/abc#def?ghi-secret';
+    const echoes: typeof fetch = (_url, init) =>
+      Promise.reject(new TypeError(`invalid header ${new Headers(init?.headers).get('Authorization') ?? ''}`));
+    const error = await lcadataSource({ apiKey, fetch: echoes }).load().catch((err: Error) => err);
+    expect((error as Error).message).toContain('<apiKey>');
+    expect((error as Error).message).not.toMatch(/abc|secret/);
+  });
+
   it('keeps the apiKey out of fetch errors and server diagnostics (#13621)', async () => {
     const apiKey = 'key-secret';
     const echoes: typeof fetch = (_url, init) =>

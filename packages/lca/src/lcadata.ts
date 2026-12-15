@@ -105,6 +105,11 @@ async function readCapped(response: Response, url: string): Promise<string> {
 const SCHEME = '[a-z][a-z\\d+.-]*:';
 const ABSOLUTE = new RegExp(`^${SCHEME}`, 'i');
 const URL_IN_TEXT = new RegExp(`${SCHEME}//[^\\s'"()<>]+`, 'gi');
+/**
+ * A query or fragment right after a URL or path, to the next space: a fetch error may quote pathname + search
+ * with no scheme, or a normalized href that no exact match finds, and a query may hold `(` or `'`.
+ */
+const QUERY_IN_TEXT = /([^\s'"()<>?#])[?#]\S*/g;
 
 /** A URL or path fit for an error message: no user, password, query or fragment, which may hold a key. */
 export function withoutSecrets(href: string): string {
@@ -172,8 +177,10 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   }
   /** Text from fetch or the server, fit for an error: the URL only as `shown`, no other URL's secrets, no key. */
   const redact = (text: string): string => {
-    const scrubbed = text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets);
-    return apiKey ? scrubbed.split(apiKey).join('<apiKey>') : scrubbed;
+    // The exact URL, then the key before any pattern could cut it short (a `#` in it, say), then queries, then user info.
+    let scrubbed = text.split(url).join(shown);
+    if (apiKey) scrubbed = scrubbed.split(apiKey).join('<apiKey>');
+    return scrubbed.replace(QUERY_IN_TEXT, '$1').replace(URL_IN_TEXT, withoutSecrets);
   };
 
   async function fetchDataset(signal?: AbortSignal): Promise<LcaDataset> {

@@ -97,7 +97,6 @@
    526 scripts/check-ci-path-coverage.mjs
    512 scripts/check-module-size.mjs
    425 scripts/check-source-text-assertions.mjs
-   578 scripts/check-test-revert-oracle.mjs
    499 scripts/docs/check-doc-samples.mjs
    506 scripts/generate-coverage-ledger.mjs
    531 scripts/review/run-reviewer.mjs

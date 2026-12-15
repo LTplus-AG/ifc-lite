@@ -37,7 +37,7 @@ const KIND_TAG: Record<Exclude<NodeKind, 'geometry-mesh'>, number> = {
  * have no defined order, so a keyed set containing them has no canonical form,
  * and such payloads are rejected before anything is encoded.
  */
-export function compareUtf8(a: string, b: string): number {
+function compareUtf8(a: string, b: string): number {
   const ea = textEncoder.encode(a.normalize('NFC'));
   const eb = textEncoder.encode(b.normalize('NFC'));
   const len = Math.min(ea.length, eb.length);

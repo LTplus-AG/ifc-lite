@@ -122,7 +122,8 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {
         return `\`${c.verdict}\` is not a valid answer to \`${d.hook}\`; use one of ${HOOK_VERDICTS[d.hook].join(', ')}.`;
       }
-      if (d.answer !== null || (d.deadline !== null && world.now >= d.deadline)) {
+      // Judged by when it was written, so a stopped tick does not make it late; a default the plan took is recorded (#13724).
+      if (d.answer !== null || (d.deadline !== null && (cmd.updatedAt ?? world.now) >= d.deadline)) {
         return `Decision \`${d.id}\` is already settled; this late answer was logged and ignored.`;
       }
       d.answer = c.verdict;
@@ -140,10 +141,12 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
     case 'approve-workflows': {
       if (!pr) return `\`${label}\`: this PR is not in the queue.`;
       if (!cmd.prHeadSha) return 'Not approved: could not tell which head this comment was made on. Comment again.';
+      if (pr.approvalUnread) return 'Not approved: a later comment on this PR could not be read and may be a newer approval. Comment again.';
       if (cmd.prHeadSha !== pr.headSha) {
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }
-      ctx.patchPr(pr.number, (p) => ({ ...p, workflowApproval: { by: cmd.author, atHeadSha: cmd.prHeadSha ?? '', grokRun: null } }));
+      // The PR's approval is its latest approval comment, read with this check (read-world.ts): an older one never replaces it (#13768 review).
+      if (pr.workflowApproval?.commentId !== cmd.commentId) return 'Not approved: a newer `/queue approve-workflows` comment on this PR decides, or this one is no longer among the comments the queue reads. Comment again.';
       return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. This approval carries forward when the queue can verify that the workflow files are unchanged.`;
     }
     case 'train':

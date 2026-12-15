@@ -167,6 +167,21 @@ describe('readiness: one fixture per rule', () => {
 });
 
 describe('readiness: workflow-change hold', () => {
+  it('holds a partly read PR pending over the rules it may hide: the unread part may be a hold comment (#13700)', () => {
+    const blocked = pr(1, { changesFiles: ['.github/workflows/x.yml'], checks: { CLA: 'failure' } });
+    expect(readiness(blocked, POLICY)).toMatchObject({ rule: 'workflow-change', pending: false });
+    expect(readiness({ ...blocked, readIncomplete: true }, POLICY)).toEqual({
+      ready: false, rule: 'read-incomplete', reason: 'GitHub returned part of this PR unread; waiting for a full read', pending: true,
+    });
+    expect(readiness(pr(1, { readIncomplete: true }), POLICY)).toMatchObject({ ready: false, rule: 'read-incomplete', pending: true });
+  });
+
+  it('still shows a hold label or requested changes it did read on a partly read PR (#13704 review)', () => {
+    const wf = { changesFiles: ['.github/workflows/x.yml'], readIncomplete: true };
+    expect(readiness(pr(1, { ...wf, labels: ['queue', POLICY.labels.hold] }), POLICY)).toMatchObject({ rule: 'hold', pending: false });
+    expect(readiness(pr(1, { ...wf, changesRequested: true }), POLICY)).toMatchObject({ rule: 'changes-requested', pending: false });
+  });
+
   const files = ['.github/workflows/test.yml', 'packages/x/src/index.ts'];
   const head = 'h1'.padEnd(40, '0');
   const ok = { by: 'louistrue', atHeadSha: head, grokRun: null };

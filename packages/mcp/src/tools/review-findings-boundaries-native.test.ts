@@ -6,6 +6,10 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { parseFlowDocument } from '@ifc-lite/flow';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
+import { createStandardRegistry } from '@ifc-lite/flow-nodes';
+import { aiNodes } from '@ifc-lite/flow-nodes/ai';
 import { Rule, type RuleSetFile } from '@ifc-lite/rules';
 import { MCPServer, InProcessTransport, InMemoryModelRegistry, buildDefaultToolRegistry,
   ResourceRegistry, PromptRegistry, PROTOCOL_VERSION, fullScope, loadIfcModel,
@@ -23,8 +27,9 @@ async function realHost() {
   const hash = createHash('sha256').update(model.store.source.materialize()).digest('hex');
   const xml = await readFile(resolve(root, 'apps/viewer/public/samples/building-architecture.ids'), 'utf8');
   expect(xml).toContain('<title>Building Architecture IDS</title>');
+  const flowGrants: Record<string, readonly string[]> = {};
   const server = new MCPServer({ version: '7372-native-boundaries', registry, scope: fullScope(),
-    config: { readOnly: false, samplingEnabled: false }, tools: buildDefaultToolRegistry(),
+    config: { readOnly: false, samplingEnabled: false, flowGrants }, tools: buildDefaultToolRegistry(),
     resources: new ResourceRegistry(), prompts: new PromptRegistry() });
   const transport = new InProcessTransport(); await transport.connect(server);
   let sequence = 1;
@@ -34,14 +39,18 @@ async function realHost() {
     jsonrpc: '2.0', id: ++sequence, method: 'tools/call', params: { name, arguments: args } }));
   const title = (value: string) => xml.replace('<title>Building Architecture IDS</title>', `<title>${value}</title>`);
   const read = () => call('review_findings', { sources: ['validation'], max_findings: 512 });
-  const flow = (key: string, validate: boolean) => call('run_flow', { model_id: model.id, flow: {
-    flowVersion: 1, id: '7372-real-secret-enrollment', name: 'Authorized native secret boundary',
-    capabilities: ['model.read', `secret.read:${key}`], inputs: [],
-    outputs: [{ nodeId: validate ? 'validate' : 'load', port: validate ? 'report' : 'title', label: 'Actual native output' }],
-    nodes: [{ id: 'load', type: 'ids.load', params: { xml: title(`{{secret:${key}}}`) } },
-      ...(validate ? [{ id: 'validate', type: 'ids.validate' }] : [])],
-    edges: validate ? [{ from: ['load', 'ids'], to: ['validate', 'ids'] }] : [],
-  } });
+  const flow = (key: string, validate: boolean) => {
+    const document = parseFlowDocument(JSON.stringify({
+      flowVersion: 1, id: '7372-real-secret-enrollment', name: 'Authorized native secret boundary',
+      capabilities: ['model.read', `secret.read:${key}`], inputs: [],
+      outputs: [{ nodeId: validate ? 'validate' : 'load', port: validate ? 'report' : 'title', label: 'Actual native output' }],
+      nodes: [{ id: 'load', type: 'ids.load', params: { xml: title(`{{secret:${key}}}`) } },
+        ...(validate ? [{ id: 'validate', type: 'ids.validate' }] : [])],
+      edges: validate ? [{ from: ['load', 'ids'], to: ['validate', 'ids'] }] : [],
+    }));
+    flowGrants[graphDigest(document, {}, createStandardRegistry().registerAll(aiNodes))] = document.capabilities;
+    return call('run_flow', { model_id: model.id, flow: document });
+  };
   const unchanged = () => {
     expect(registry.list()).toEqual([model]); expect(model.backend.getMutationView()).toBeNull();
     expect(createHash('sha256').update(model.store.source.materialize()).digest('hex')).toBe(hash);

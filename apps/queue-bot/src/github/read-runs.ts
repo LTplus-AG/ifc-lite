@@ -8,6 +8,7 @@ import { jobNameMatches } from '../core/glob.js';
 import { latestJobs } from '../core/plan-batches.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
+import { GitHubApiError, GitHubTransportError } from './errors.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
@@ -58,6 +59,15 @@ const canReadPage = (client: GitHubClient): boolean =>
 const FAILED = new Set(['failure', 'timed_out']);
 
 /**
+ * Rethrows unless GitHub is unavailable: a 5xx or no answer from the GET after its retries, or from the
+ * unretried token mint. That read degrades instead of aborting the tick (#13701); any 4xx still aborts.
+ */
+function degradeOrThrow(error: unknown, what: string): void {
+  if (!(error instanceof GitHubTransportError || (error instanceof GitHubApiError && error.status >= 500))) throw error;
+  console.warn(`queue-bot: ${what} unreadable this tick: ${error.message}`);
+}
+
+/**
  * Runs and jobs for each batch tip under test, with a log excerpt for the
  * first few failed jobs. Bottom-batch failed required jobs get excerpts first,
  * followed by the bottom batch's unchecked failed fail-fast jobs (`failFast`,
@@ -74,15 +84,30 @@ export async function readRuns(
   failFast: readonly string[] = [],
 ): Promise<RunState[]> {
   const out: Array<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }> = [];
+  let budgetLow = false;
   for (let bi = 0; bi < memory.batches.length; bi++) {
     const b = memory.batches[bi];
     if (b.status !== 'testing' || b.refSha === null) continue;
-    if (!canReadPage(client)) {
+    // A tip whose runs are not listed reads as unreadable. Batches can share a SHA (an upper batch whose
+    // merges were all no-ops), so another tip's listing must not stand in for its runs (#13708 review).
+    const unlisted = { run: { runId: 0, headSha: b.refSha, ref: b.ref, attempt: 1, status: 'in_progress' as const, jobs: [], unreadable: true as const }, raws: [], bottom: bi === 0 };
+    if (!budgetLow && !canReadPage(client)) {
       console.warn(`queue-bot: request budget low (${client.remainingBudget} left); runs from ${b.ref} on are not read this tick`);
-      break;
+      budgetLow = true;
     }
-    const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
-    for (const run of res.data.workflow_runs) {
+    if (budgetLow) {
+      out.push(unlisted);
+      continue;
+    }
+    let runs: RawRun[];
+    try {
+      runs = (await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } })).data.workflow_runs;
+    } catch (error) {
+      degradeOrThrow(error, `runs of ${b.ref}`);
+      out.push(unlisted);
+      continue;
+    }
+    for (const run of runs) {
       if (run.head_branch !== null && run.head_branch !== b.ref) continue;
       const attempt = run.run_attempt ?? 1;
       const raws = await readJobs(client, api, run.id, attempt);
@@ -145,8 +170,8 @@ export async function readRuns(
     }
     return 4;
   };
-  // A backstop: pages already hold back room for these reads.
-  await addExcerpts(out, rank, (id) => readJobLog(client, api, id), () => client.remainingBudget > QUEUE_ACTION_REQUEST_RESERVE);
+  // No budget check: every page read held back MAX_EXCERPTS requests, and a log read costs one (#13701).
+  await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
   return out.map((o) => o.run);
 }
 
@@ -173,9 +198,13 @@ export const MAX_JOB_PAGES = 17;
  */
 async function readJobs(client: GitHubClient, api: string, runId: number, attempt: number): Promise<RawJob[] | null> {
   // A list that moved mid-read (a running attempt still creating jobs) is read once more before giving up.
-  for (let pass = 0; pass < 2; pass++) {
-    const jobs = await readJobPages(client, api, runId, attempt);
-    if (jobs !== 'moved') return jobs;
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      const jobs = await readJobPages(client, api, runId, attempt);
+      if (jobs !== 'moved') return jobs;
+    }
+  } catch (error) {
+    degradeOrThrow(error, `run ${runId} jobs`);
   }
   return null;
 }
@@ -233,7 +262,6 @@ async function addExcerpts(
   runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }>,
   rank: (run: RunState, bottom: boolean, name: string) => number,
   read: (jobId: number) => Promise<JobLogResult>,
-  budgetLeft: () => boolean,
 ): Promise<void> {
   const failed = runs.flatMap(({ run, raws, bottom }, r) =>
     raws
@@ -243,7 +271,7 @@ async function addExcerpts(
   failed.sort((a, b) => rank(a.run, a.bottom, a.raw.name) - rank(b.run, b.bottom, b.raw.name) || a.order - b.order);
   let excerpts = 0;
   for (const { raw, job } of failed) {
-    if (excerpts >= MAX_EXCERPTS || raw.id === undefined || !budgetLeft()) {
+    if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {
       job.logError = { stage: 'not-read', status: null };
       continue;
     }

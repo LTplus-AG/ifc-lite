@@ -9,6 +9,8 @@
 //! enforces the 128-bit packing rule and gates what we WRITE or trust
 //! (appearance). Strictness must never decide whether a collision is seen.
 
+use crate::parser::argument_list_start;
+
 /// buildingSMART base64 alphabet (64 chars) used by IfcGloballyUniqueId.
 pub const ALPHABET: &[u8; 64] =
     b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
@@ -29,12 +31,26 @@ pub fn is_valid_global_id(s: &str) -> bool {
     is_global_id_shaped(s) && (b'0'..=b'3').contains(&s.as_bytes()[0])
 }
 
+/// Where the argument list of `line` opens: the first `(` outside a comment
+/// ([`argument_list_start`], #13707). Any line works, with or without a
+/// leading `#`, a complex instance included. Only a comment can hide a `(`,
+/// so with no `/` before the first `(` that `(` is the answer (the hot path).
+fn argument_list_open(line: &[u8]) -> Option<usize> {
+    let at = memchr::memchr2(b'(', b'/', line)?;
+    if line[at] == b'(' {
+        return Some(at);
+    }
+    argument_list_start(line).map(|past| past - 1)
+}
+
 /// The first `'...'` string of a STEP entity line, when it is GlobalId-shaped.
-/// Only the first 128 bytes are inspected. Rootedness (whether the entity type
-/// has a GlobalId at all) is the caller's decision.
+/// The argument list opens at the first `(` outside a comment. Only the first 128
+/// bytes are inspected, so a head whose comments run past them reads `None`.
+/// Rootedness (whether the entity type has a GlobalId at all) is the caller's
+/// decision.
 pub fn leading_global_id(line: &[u8]) -> Option<&str> {
     let window = &line[..line.len().min(LEADING_WINDOW)];
-    let open = window.iter().position(|&b| b == b'(')?;
+    let open = argument_list_open(window)?;
     let mut i = open + 1;
     while i < window.len() && window[i].is_ascii_whitespace() {
         i += 1;
@@ -49,8 +65,8 @@ pub fn leading_global_id(line: &[u8]) -> Option<&str> {
 }
 
 /// Rendered-line reader used by the merge's collision bookkeeping: the first
-/// `'...'` after the first `(`, anywhere in the text (no window), when it is
-/// GlobalId-SHAPED. Deliberately the lenient [`is_global_id_shaped`] test, not
+/// `'...'` after the argument list's `(`, anywhere in the text (no window),
+/// when it is GlobalId-SHAPED. Deliberately the lenient [`is_global_id_shaped`] test, not
 /// [`is_valid_global_id`]: whether a collision is SEEN must never depend on
 /// validity, or two entities sharing a non-conforming id are silently kept.
 pub fn read_leading_global_id(text: &str) -> Option<&str> {
@@ -74,7 +90,7 @@ pub fn replace_rendered_global_id(text: &str, new_guid: &str) -> String {
 
 fn rendered_first_string(text: &str) -> Option<std::ops::Range<usize>> {
     let b = text.as_bytes();
-    let open = b.iter().position(|&c| c == b'(')?;
+    let open = argument_list_open(b)?;
     let q1 = b[open..].iter().position(|&c| c == b'\'')? + open;
     let q2 = b[q1 + 1..].iter().position(|&c| c == b'\'')? + q1 + 1;
     Some(q1 + 1..q2)

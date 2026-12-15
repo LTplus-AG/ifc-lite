@@ -26,7 +26,8 @@ it.skipIf(process.platform !== 'linux')('#7374 actual CLI fails closed before HT
         projectId: LOCAL_BCF_PROJECT, title: 'Clean topic', token } }] }));
     const child = spawn(process.execPath, ['--import', resolve(here, '../test/bcf-generated-owner-preload.mjs'),
       '--import', resolve(here, '../test/bcf-publication-preload.mjs'), resolve(here, '../../dist/index.js'),
-      'flow', 'run', graph, resolve(here, '../../../../apps/viewer/public/samples/hello-wall.ifc'), '--no-tracking', '--json'],
+      'flow', 'run', graph, resolve(here, '../../../../apps/viewer/public/samples/hello-wall.ifc'),
+      '--grant', 'network.fetch:bcf-peer.test', '--no-tracking', '--json'],
     { env: { ...process.env, IFCLITE_TEST_BCF_PEER: peer.baseUrl, IFCLITE_BCF_OUTBOX_DIR: outbox }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += String(chunk); });

@@ -32,6 +32,9 @@ import { RenderStillExportDialog } from './RenderStillExportDialog';
 import {
   capturePhotorealPng, photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isIfcRenderEnabled } from '@/lib/ifcrender/availability';
+import { RenderWorkspace, type RenderTab } from './ifcrender/RenderWorkspace';
 import { useRenderAutoStart } from './useRenderAutoStart';
 import { readLiveStatus, photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import {
@@ -69,18 +72,41 @@ function useRenderState() {
   return { settings, hdriName, active, requested, stats, available };
 }
 
-// Other Render tabs can keep the local controls mounted, retaining the active
-// capture source and the panel's lifetime hold while their content is visible.
-export function RenderPanel({ onClose, tabs, content }: {
+export function RenderPanel({ onClose }: { onClose?: () => void }) {
+  const { t } = useTranslation();
+  const [tab, setTab] = useState<RenderTab>('local');
+  const hostHasHeader = useContext(PanelHostHeaderContext);
+  if (!isIfcRenderEnabled()) return <LocalRenderPanel onClose={onClose} />;
+
+  return <Tabs value={tab} onValueChange={value => {
+    if (value === 'local' || value === 'generate' || value === 'results') setTab(value);
+  }} className="h-full">
+    <RenderPanelLayout onClose={onClose} tab={tab}
+      tabs={<div className="flex shrink-0 items-center border-b px-1">
+        <TabsList scrollable className="min-w-0 flex-1 justify-start" aria-label={t('ribbon.view.render')}>
+          <TabsTrigger className="flex-1 px-2" value="local">{t('ifcrender.local')}</TabsTrigger>
+          <TabsTrigger className="flex-1 px-2" value="generate">{t('ifcrender.aiGenerate')}</TabsTrigger>
+          <TabsTrigger className="flex-1 px-2" value="results">{t('ifcrender.results')}</TabsTrigger>
+        </TabsList>
+        {onClose && !hostHasHeader && tab !== 'local' &&
+          <IconButton label={t('renderPanel.close')} onClick={onClose}><X className="size-4" /></IconButton>}
+      </div>}
+      content={<RenderWorkspace tab={tab} select={setTab} />} />
+  </Tabs>;
+}
+
+// Local owns the renderer lifetime hold and the capture source on every tab.
+function RenderPanelLayout({ onClose, tab, tabs, content }: {
   onClose?: () => void;
-  tabs?: ReactNode;
-  content?: ReactNode;
+  tab: RenderTab;
+  tabs: ReactNode;
+  content: ReactNode;
 }) {
   return <div className="flex h-full flex-col">
     {tabs}
-    <div className="min-h-0 flex-1" hidden={content != null}>
+    <TabsContent value="local" forceMount hidden={tab !== 'local'} className="mt-0 min-h-0 flex-1">
       <LocalRenderPanel onClose={onClose} />
-    </div>
+    </TabsContent>
     {content}
   </div>;
 }

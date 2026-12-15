@@ -16,6 +16,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { parseFlowDocument } from '@ifc-lite/flow';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
+import { createStandardRegistry } from '@ifc-lite/flow-nodes';
+import { aiNodes } from '@ifc-lite/flow-nodes/ai';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
@@ -56,6 +60,13 @@ async function contextWithModel(): Promise<ToolContext> {
 
 function structured(result: CallToolResult): Record<string, unknown> {
   return result.structuredContent as Record<string, unknown>;
+}
+
+function authorizeFlow(ctx: ToolContext, value: unknown, inputs: Readonly<Record<string, unknown>> = {}): string {
+  const doc = parseFlowDocument(JSON.stringify(value));
+  const digest = graphDigest(doc, inputs, createStandardRegistry().registerAll(aiNodes));
+  ctx.config = { ...ctx.config, flowGrants: { ...ctx.config.flowGrants, [digest]: doc.capabilities } };
+  return digest;
 }
 
 describe('#5167 describe_flow / run_flow', () => {
@@ -298,24 +309,148 @@ describe('run_flow — table.joinByKey over MCP (#5167)', () => {
 
 
 describe('run_flow — secrets (#5167 phase 3.5)', () => {
+  it('runs a graph that binds no grant as authored, key order included, like the CLI', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'plain', name: 'plain', capabilities: [], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [{ b: 2, a: 1 }] } }], edges: [] };
+    const summary = structured(await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)) as { outputs: Array<{ key: string; data: unknown }> };
+    expect(Object.keys((summary.outputs[0].data as Array<Record<string, unknown>>)[0])).toEqual(['b', 'a']);
+  });
+
+  it('describe_flow ignores configured grants for a graph that requests nothing external', async () => {
+    if (!describeFlow) throw new Error('describe_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'r', name: 'r', capabilities: ['model.read'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    const digest = authorizeFlow(ctx, doc);
+    ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
+    expect(structured(await describeFlow.handler({ flow: doc }, ctx)).ok).toBe(true);
+  });
+
+  it('refuses a programmatic --flow-grant entry that is not exact, and points the operator at flow digest', async () => {
+    if (!runFlow || !describeFlow) throw new Error('flow tools not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'w', name: 'w', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    const digest = authorizeFlow(ctx, doc);
+    ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    // describe_flow never throws: it reports the bad grant instead (#13732).
+    expect(structured(await describeFlow.handler({ flow: doc }, ctx)))
+      .toMatchObject({ ok: false, grantError: expect.stringMatching(/non-exact Flow grants/) });
+    ctx.config = { ...ctx.config, flowGrants: {} };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)))
+      .rejects.toMatchObject({ code: 'PERMISSION_DENIED', hint: expect.stringContaining('ifc-lite flow digest') });
+  });
+
+  it('a grant for one graph does not authorize the same graph with a smuggled "__proto__" param', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    const graph = (value: string) => JSON.parse(`{"flowVersion":1,"id":"p","name":"p","capabilities":["network.fetch:api.example.com"],
+      "inputs":[],"outputs":[],"edges":[],"nodes":[{"id":"list","type":"core.list","params":{"items":[${value}]}}]}`) as unknown;
+    authorizeFlow(ctx, graph('{"title":"hi"}'));
+    const smuggled = graph('{"title":"hi","__proto__":{"message":"x"}}');
+    await expect(Promise.resolve(runFlow.handler({ flow: smuggled, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  });
+
+  /** The key order of the first `list.items` row a successful run returns. */
+  async function firstItemKeys(ctx: ToolContext, request: Record<string, unknown>): Promise<string[]> {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const summary = structured(await runFlow.handler({ model_id: 'sample', ...request }, ctx)) as
+      { ok: boolean; outputs: Array<{ key: string; data: unknown }> };
+    expect(summary.ok).toBe(true);
+    const data = summary.outputs.find((output) => output.key === 'list.items')?.data as Array<Record<string, unknown>>;
+    return Object.keys(data[0]);
+  }
+
+  it('runs the canonical Player inputs it authorized, whatever key order the caller sent', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    // An unused external request makes the run depend on a digest-bound grant.
+    const doc = {
+      flowVersion: 1, id: 'order', name: 'order', capabilities: ['network.fetch:api.example.com'],
+      inputs: [{ nodeId: 'list', param: 'items', label: 'Items', kind: 'scalar' }],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [],
+    };
+    authorizeFlow(ctx, doc, { 'list.items': [{ a: 1, b: 2 }] });
+    const keys = (items: unknown[]) => firstItemKeys(ctx, { flow: doc, inputs: { 'list.items': items } });
+    expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
+    // Same digest, so the same grant: the run must also be the same.
+    expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
+  });
+
+  it('runs the canonical document it authorized, whatever key order the graph was written in (#13732)', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    // An unused external request makes the run depend on a digest-bound grant.
+    const graph = (items: unknown[]) => ({
+      flowVersion: 1, id: 'doc-order', name: 'doc-order', capabilities: ['network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items } }], edges: [],
+    });
+    authorizeFlow(ctx, graph([{ a: 1, b: 2 }]));
+    const keys = (items: unknown[]) => firstItemKeys(ctx, { flow: graph(items) });
+    expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
+    // Same digest, so the same grant: the run must also be the same.
+    expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
+  });
+
+  it('describe_flow reports a secret available only when the host granted it for this exact graph', async () => {
+    if (!describeFlow) throw new Error('describe_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = {
+      flowVersion: 1, id: 's', name: 's', capabilities: ['secret.read:IFC_LITE_TEST_DESCRIBE_GRANT'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_DESCRIBE_GRANT}}' } } }],
+      edges: [],
+    };
+    process.env.IFC_LITE_TEST_DESCRIBE_GRANT = 'describe-grant-value-123';
+    try {
+      const status = async () => (structured(await describeFlow.handler({ flow: doc }, ctx)).availability as Array<{ nodeId: string; status: string }>)
+        .find((node) => node.nodeId === 'req')?.status;
+      expect(await status()).toBe('unavailable');
+      authorizeFlow(ctx, doc);
+      expect(await status()).toBe('ok');
+    } finally {
+      delete process.env.IFC_LITE_TEST_DESCRIBE_GRANT;
+    }
+  });
+
   it('redacts a secret a granted server echoes back, in the complete result (#5446 review)', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();
     process.env.IFC_LITE_TEST_ECHO_5446 = 'echoed-secret-value-5446';
-      const echo = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+    const doc = {
+      flowVersion: 1, id: 's', name: 's',
+      capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'req', port: 'body', label: 'body' }],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/echo', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_ECHO_5446}}' } } }],
+      edges: [],
+    };
+    const echo = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
         new Response(JSON.stringify({ receivedAuthorization: new Headers(init?.headers).get('authorization') }), { status: 200 }));
     try {
-      const result = await runFlow.handler({ flow: {
-        flowVersion: 1, id: 's', name: 's',
-        capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'], inputs: [],
-        outputs: [{ nodeId: 'req', port: 'body', label: 'body' }],
-        nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/echo', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_ECHO_5446}}' } } }],
-        edges: [],
-      }, model_id: 'sample' }, ctx);
+      const denied = await Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)).catch((error: unknown) => error);
+      expect(denied).toMatchObject({ code: 'PERMISSION_DENIED', details: {
+        missing_capabilities: ['secret.read:IFC_LITE_TEST_ECHO_5446', 'network.fetch:api.example.com'],
+      } });
+      expect(echo).not.toHaveBeenCalled();
+      const digest = authorizeFlow(ctx, doc);
+      expect((denied as { details: { authorization_digest: string } }).details.authorization_digest).toBe(digest);
+
+      const result = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx);
       expect(echo).toHaveBeenCalledOnce();
       const everything = JSON.stringify(result);
       expect(everything).toContain('<secret:IFC_LITE_TEST_ECHO_5446>');
       expect(everything).not.toContain('echoed-secret-value-5446');
+
+      const altered = { ...doc, nodes: [{ ...doc.nodes[0], params: { ...doc.nodes[0].params, url: 'https://api.example.com/changed' } }] };
+      await expect(runFlow.handler({ flow: altered, model_id: 'sample' }, ctx)).rejects.toMatchObject({
+        code: 'PERMISSION_DENIED',
+      });
+      expect(echo).toHaveBeenCalledOnce();
     } finally {
       echo.mockRestore();
       delete process.env.IFC_LITE_TEST_ECHO_5446;
@@ -341,6 +476,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/{{secret:DEFINITELY_NOT_SET_5167_MCP}}' } }],
       edges: [],
     };
+    authorizeFlow(ctx, doc);
     expect(process.env.DEFINITELY_NOT_SET_5167_MCP).toBeUndefined();
     await expect(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)).rejects.toThrow(/declared but not set/);
   });
@@ -354,6 +490,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.invalid/', headers: { Authorization: 'Bearer {{secret:IFC_LITE_TEST_TOKEN_5167_MCP}}' } } }],
       edges: [],
     };
+    authorizeFlow(ctx, doc);
     process.env.IFC_LITE_TEST_TOKEN_5167_MCP = 'super-secret-mcp-token-value-xyz789';
     try {
       const result = await runFlow.handler({ flow: doc, model_id: 'sample' }, ctx);

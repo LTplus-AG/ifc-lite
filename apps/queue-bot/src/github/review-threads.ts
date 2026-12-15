@@ -107,6 +107,11 @@ export async function completeReviewThreads(
       const page = current.reviewThreads;
       // Alias errors and count drift prevent clearance but cannot erase same-head open threads.
       const pages = snapshot ? [...cursors.map((_, i) => current[`prior${i}`]), page] : [page];
+      // A null thread on a later page is a partial read like one on the first: the PR is held (#13700).
+      if (pages.some((part) => part?.nodes?.includes(null))) {
+        state.readIncomplete = true;
+        break;
+      }
       const open = new Set<string>();
       for (const part of pages) {
         for (const thread of part?.nodes ?? []) if (thread?.isResolved === false) open.add(thread.id);

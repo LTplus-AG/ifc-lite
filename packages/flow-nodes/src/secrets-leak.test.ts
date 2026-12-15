@@ -56,9 +56,10 @@ describe('secret redaction — a reflected secret never leaks into run output', 
       nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/v1', headers: { Authorization: 'Bearer {{secret:API_TOKEN}}' } } }],
     });
     const env = { API_TOKEN: SECRET_VALUE };
-    expect(validateSecretReferences(graph, env)).toEqual([]);
+    const hostGrants = grantsFor(graph.capabilities);
+    expect(validateSecretReferences(graph, env, hostGrants)).toEqual([]);
 
-    const values = resolveSecretValues(graph, env);
+    const values = resolveSecretValues(graph, env, hostGrants);
     const runDoc = interpolateSecrets(graph, values);
     const params = runDoc.nodes[0].params as { url: string; headers: Record<string, string> };
 
@@ -101,7 +102,7 @@ describe('secret redaction — a reflected secret never leaks into run output', 
     });
     let message = '';
     try {
-      resolveSecretValues(graph, { PIN: '4711' });
+      resolveSecretValues(graph, { PIN: '4711' }, grantsFor(graph.capabilities));
     } catch (error) {
       message = (error as Error).message;
     }

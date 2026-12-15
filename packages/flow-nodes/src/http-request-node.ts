@@ -9,13 +9,11 @@
  * exact-host-grant / no-redirect / body-cap / header-denylist policy lives
  * in exactly one implementation.
  *
- * The host allow-list check runs against `ctx.host.networkGrants` — which
- * every caller (CLI, MCP, viewer) populates from the graph's own declared
- * `network.fetch:<host>` capabilities REGARDLESS of whether that caller
- * treats the graph as a "trusted, no capability gate" run (see the doc
- * comment on `FlowHost.networkGrants` in `host.ts`): a local CLI run is
- * trusted to mutate the model it was pointed at, but it is not trusted to
- * reach an arbitrary host the graph never wrote down.
+ * The host allow-list check runs against `ctx.host.networkGrants`. Headless
+ * callers (CLI, MCP) populate it with graph requests only after independent
+ * host or invocation authorization, so there a document cannot make its own
+ * destination effective merely by declaring `network.fetch:<host>`. The
+ * viewer uses the declared capabilities (see `FlowHost.networkGrants`).
  *
  * `headers`/`body`/`url` are ordinary string/json params, so the graph
  * author can put a `{{secret:NAME}}` reference in a header value; secret

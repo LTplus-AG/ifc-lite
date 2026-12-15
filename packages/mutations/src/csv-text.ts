@@ -64,10 +64,11 @@ export function parseCsv(content: string, options: CsvParseOptions = {}): CsvRow
 
   // An empty header cell is named like an overflow cell; every literal name is
   // reserved first, so a repeat's suffix never takes a real header's name.
-  const names = lines[first].map((name, i) => (hasHeader && name ? name : `col${i + 1}`));
-  const seen = new Set(names);
+  const names = lines[first].map((name) => (hasHeader ? name : ''));
+  const seen = new Set(names.filter(Boolean));
   const used = new Set<string>();
-  const headers = names.map((name) => {
+  const headers = names.map((name, i) => {
+    if (!name) return claimUnique(seen, `col${i + 1}`);
     const unique = used.has(name) ? claimUnique(seen, name) : name;
     used.add(unique);
     return unique;

@@ -906,6 +906,7 @@ describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
     expect(connector.parse(',GlobalId,Note,Note,Note_2\n0,abc,a,b,c')).toEqual([
       { col1: '0', GlobalId: 'abc', Note: 'a', Note_3: 'b', Note_2: 'c' },
     ]);
+    expect(connector.parse(',col1\n0,lit')).toEqual([{ col1_2: '0', col1: 'lit' }]);
   });
 
   it('6: never auto-maps to an empty or shared property name', () => {

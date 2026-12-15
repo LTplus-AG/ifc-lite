@@ -9,7 +9,7 @@
  * does not import them itself.
  */
 
-import { MAX_PROMPT_BYTES, PROMPT_BASE_OVERHEAD_BYTES } from '../build-context-pack.mjs';
+import { MAX_PROMPT_BYTES, PROMPT_BASE_OVERHEAD_BYTES } from './prompt-budget.mjs';
 // The renderers, not a byte model OF the renderers. fitFilesToPrompt charges
 // each row by measuring the exact strings buildPrompt will emit, because two
 // copies held together by prose drifted once already: a constant that charged

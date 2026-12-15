@@ -40,7 +40,7 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--read-only-token <t>` | Bearer token with the `--read-only` preset (repeatable). |
 | `--insecure` | Allow a non-loopback bind without a token. Never use it in production. |
 | `--allow <path>` | Restrict file access to this directory or file (repeatable, stdio and HTTP). |
-| `--allow-origin <origin>` | Let a browser origin read HTTP responses (repeatable). Default: none. |
+| `--allow-origin <origin>` | Let a browser origin make HTTP requests and read responses (repeatable). Default: none. |
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 

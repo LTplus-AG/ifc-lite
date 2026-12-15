@@ -1,5 +1,15 @@
 # @ifc-lite/validate
 
+## 0.1.3
+
+### Patch Changes
+
+- [#13475](https://github.com/LTplus-AG/ifc-lite/pull/13475) [`0cdbb9f`](https://github.com/LTplus-AG/ifc-lite/commit/0cdbb9ff2d01d10511543741301b1f2d6bd4395d) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#13385](https://github.com/LTplus-AG/ifc-lite/pull/13385) [`4415ced`](https://github.com/LTplus-AG/ifc-lite/commit/4415ced1bed8ee0fd73cbe34d22e787f5e9a13cd) Thanks [@louistrue](https://github.com/louistrue)! - Stop emitting EXPRESS FUNCTIONs that no rule calls into the generated validator rules (`IfcVectorSum` was declared and never used). The IFC2X3, IFC4 and IFC4X3 `rules.ts` modules shrink by 52 lines each and no longer trip `noUnusedLocals`; validation results are unchanged.
+- Updated dependencies [[`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1)]:
+  - @ifc-lite/encoding@2.5.1
+
 ## 0.1.2
 
 ### Patch Changes

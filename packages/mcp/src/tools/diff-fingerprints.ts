@@ -111,7 +111,7 @@ import {
 import { attributeAcrossSchemas, authoredKeyResolver, override, type FingerprintAdapterOptions } from './diff-authored-keys.js';
 import { classificationLabel } from './diff-classification-label.js';
 import { classifyType, comparableEntities } from './diff-entity-scope.js';
-export { AUTHORED_KEY_PREFIX, type FingerprintAdapterOptions } from './diff-authored-keys.js';
+export { type FingerprintAdapterOptions } from './diff-authored-keys.js';
 import { stepText, type CreatedEntity, type PendingOverlay } from '@ifc-lite/sdk/headless';
 
 /** Adapter handle threaded through the diff: the entity's express id. */

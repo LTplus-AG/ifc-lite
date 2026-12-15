@@ -35,7 +35,6 @@ import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { createSvgUnderlayLayer, type SVGUnderlayOptions } from './svg-underlay-layer.js';
-export type { SVGUnderlayOptions } from './svg-underlay-layer.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES

@@ -27,6 +27,30 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Sand limestone'])).not.toEqual({ 'Sand limestone': '02.002' });
   });
 
+  it('leaves a slab with a conflicting thickness unassigned (#13751)', async () => {
+    const unresolved = [
+      'Granite slab 150 mm', 'Granite slab 20 mm', 'Granitplatte 2 m',
+      'Granitplatte 2 m x 3 m, d=30 mm', 'Granitplatte ep 3 cm',
+    ];
+    expect(await assigned(unresolved)).toEqual(all(unresolved, null));
+    const compatible = [
+      'Granite slab 15 mm', 'Granite slab 1,5 cm', 'Granitplatte 60 cm x 60 cm', 'Granitplatte Breite 60 cm',
+    ];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('leaves a worktop paired with a roof or ceiling unassigned regardless of the candidate (#13751)', async () => {
+    const conflicts = ['Naturstein Arbeitsplatte Dach', 'Natursteinarbeitsplatte Decke'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Ground Floor:Granite worktop'])).toEqual({ 'Ground Floor:Granite worktop': '21.007' });
+  });
+
+  it('leaves masonry unassigned when a second material follows a completed negation (#13751)', async () => {
+    const conflicts = ['Kalksandstein ohne Mörtel, Steinwolle', 'Kalksandstein ohne Mörtel, mit Steinwolle'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Kalksandstein ohne Mörtel, grau'])).toEqual({ 'Kalksandstein ohne Mörtel, grau': '02.002' });
+  });
+
   it('leaves a masonry unit beside a binder unassigned, wherever the binder stands', async () => {
     const binders = [
       'Sandlime blocks thin bed mortar', 'Sandlime blocks cement mortar', 'Sandlime blocks joint mortar', 'Sandlime blocks bedding mortar',
@@ -308,22 +332,22 @@ describe('sample material names (#13669, #13691)', () => {
     expect(strict).toEqual(all(unknown, null));
     const kept = ['Granitplatte geschliffen', 'Granite slab honed', 'Sand lime masonry standard', 'Granitplatte gebürstet'];
     expect(await assigned(kept)).toEqual({ ...all(kept, '11.015'), 'Sand lime masonry standard': '02.002' });
-    expect(await assigned(['Granitplatte geschliffen grau 30 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
-      'Granitplatte geschliffen grau 30 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
+    expect(await assigned(['Granitplatte geschliffen grau 15 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
+      'Granitplatte geschliffen grau 15 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
     });
     // /code-review on c985c42afa: a wall is a place for every family, and abbreviations and articles are no material codes.
-    const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 3 cm': '11.015',
-      'Dalle de granit, ép. 3 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
+    const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 1,5 cm': '11.015',
+      'Dalle de granit, ép. 1,5 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
     expect(await assigned(Object.keys(placed))).toEqual(placed);
     // Astra on 8f0b696101: a qualifier between a no-entry stem and its form, and a stem pick of known words.
     const stemmed = { 'Sand lime white masonry': '02.002', 'Sand lime blanc masonry': '02.002', 'Plan de travail en granit': '21.007', 'Dalle de sol en granit': '11.015' };
     expect(await assigned(Object.keys(stemmed))).toEqual(stemmed);
-    // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
+    // Opus on 8f0b696101: status, type, matching thickness, stone finishes, colours and places keep the material.
     const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012',
-      'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
-      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=30 mm': '11.015',
+      'Granitplatte Dicke 15 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
+      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=15 mm': '11.015',
       // /code-review on bc967a0a58: units, dimensions, sand-lime types, fire classes, `u.`, a dashed `plan-de-travail`.
-      'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'Granitplatte 2 m': '11.015', 'MDF Platte B-s1, d0': '07.012',
+      'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'MDF Platte B-s1, d0': '07.012',
       'Sand lime brick KS-L 2DF': '02.002', 'Plan-de-travail en granit': '21.007', 'Plan\u2011de\u2011travail en granit': '21.007',
       // /code-review on df4caf2707: plain letters beside one another, units after a number, a modifier apostrophe.
       "Dalle en granit à l'extérieur": '11.015', 'Granitplatte 2 m x 3 m': '11.015', 'Kalksandstein λ 0.99 W/mK': '02.002', 'MDF Platte 0.1 W/mK': '07.012',
@@ -334,8 +358,8 @@ describe('sample material names (#13669, #13691)', () => {
       "Dalle d' extérieur en granit": '11.015',
       // Opus and Astra on a28d8566f1: Revit `Category:Type:id` wrappers, a dimension before a symbol or fire class, `ep` before a number.
       'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
-      'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=30 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
-      'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=15 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
+      'Granitplatte ep 1,5 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
       // Opus and Astra on 715ad158c7: trademark signs, spelled-out levels, Revit categories and families, IFC layers, type marks, MDF
       // treatments and uses, Italian boards, engineering units.
       'MDF™ Platte 19 mm': '07.012', 'Erdgeschoss:MDF Platte': '07.012', '1. Obergeschoss:MDF Platte': '07.012', 'Rez-de-chaussée:Panneau MDF': '07.012',
@@ -396,12 +420,12 @@ describe('sample material names (#13669, #13691)', () => {
       ['Granitplatte cut', '11.015'], ['Granite slab polished', '11.015'], ['Granite tiles KS', '11.015'], ['h.p.l. granite worktop', '21.007'], ['Granite worktop floor', '21.007'],
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
-    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=30 mm', '11.015'],
-      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'], ['Granitplatte 2 m', '11.015'],
+    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=15 mm', '11.015'],
+      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'],
       ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Plan-de-travail en granit', '21.007'], ["Dalle en granit à l'extérieur", '11.015'], ['Granitplatte 2 m x 3 m', '11.015'], ['Granite slab poliert', '11.017'], ['Granitplatte geschnitten', '11.016'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012'],
       // Opus and Astra on a28d8566f1: wrappers, a dimension before a symbol or fire class, `ep` before a number, a rough MDF.
-      ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=30 mm', '11.015'],
-      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012'],
+      ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=15 mm', '11.015'],
+      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 1,5 cm', '11.015'], ['MDF Platte brut', '07.012'],
       ['Sand lime brick λ 0.99 W/(m·K)', '02.002'], ['Granitplatte geschliffen o.ä', '11.015']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });

@@ -43,6 +43,27 @@ export function numbers(text: string): NameNumber[] {
   return scan(text).found.map(nameNumber);
 }
 
+const THICKNESS_LABEL = /(?:^|[^a-z])(?:(?:thickness|dicke|staerke|epaisseur|ep\.?)\s*[:=]?|d\s*=)\s*$/u;
+const OTHER_DIMENSION_LABEL = /(?:^|[^a-z])(?:width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur)\s*[:=]?\s*$/u;
+
+/** An explicit thickness, or a lone measurement that could be the thickness. An unlabelled dimension chain provides no such evidence. */
+export function slabThicknesses(text: string): string[] {
+  const { read, found } = scan(text);
+  const thicknesses = found.filter((m, i) => {
+    const previous = found[i - 1];
+    const start = previous ? previous.index + previous[0].length : 0;
+    return m[2] && THICKNESS_LABEL.test(read.slice(start, m.index));
+  });
+  if (thicknesses.length === 0 && found.length === 1 && found[0][2] &&
+    !OTHER_DIMENSION_LABEL.test(read.slice(0, found[0].index))) {
+    thicknesses.push(found[0]);
+  }
+  return thicknesses.flatMap((m) => {
+    const { mm } = nameNumber(m);
+    return mm === undefined ? [] : [mm];
+  });
+}
+
 /** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
 /** A class glued or dashed to one number (`C30`, `C-30`, `LC25`); SIA `B` always takes two, and `°C 50`, `20° C50` or `Typ C 200` are no class. */

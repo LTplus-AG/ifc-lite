@@ -11,9 +11,10 @@
 import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
+import { slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
-import { tokens } from './words.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf } from './synonyms.js';
+import { NEGATION, tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
  * lone letter (`Typ P.U.A.`) (Astra on a28d8566f1, 5442a61500). */
@@ -110,7 +111,7 @@ export const isFamilyKey = (key: string, families: readonly string[]) => familie
  */
 export function undecided(
   materialName: string,
-  e: { material: LcaMaterial; nameTokens: readonly string[] },
+  e: { material: LcaMaterial; nameTokens: readonly string[]; lengths: ReadonlySet<string> },
 ): boolean {
   // A Revit metric family prefix in any part (`Doors:M_Single-Flush`); oak veneer is a veneer (`Eiche furniert`) (Astra and Opus on 03964789a0).
   const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ').replace(/(?<=^|:)(\s*)M_(?=\p{L})/gu, '$1')
@@ -123,6 +124,13 @@ export function undecided(
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
   const byPart = parts.map((p) => tokens(p.replace(WORKTOP_PHRASE, WORKTOP_WORD)));
+  const authoredWords = byPart.flatMap((ws, k) => ID_OR_LEVEL.test(folded(parts[k])) ? [] : ws);
+  const authored = authoredWords.join(' ');
+  if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
+  // The area factor describes the stated thickness of the slab. Keep it as a suggestion when the authored measurement disagrees.
+  if (e.material.unit === 'm2' && e.lengths.size > 0 &&
+    (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w))) &&
+    slabThicknesses(name).some((mm) => !e.lengths.has(mm))) return true;
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
@@ -135,6 +143,16 @@ export function undecided(
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
+  // A completed negation excludes its binder, not a second material after it.
+  if (masonry) {
+    const [masonryForms] = entryForms(e.material.code, e.nameTokens);
+    const unknown = (w: string) => !QUALIFIERS.has(w) && !e.nameTokens.includes(w) && !masonryForms.has(w);
+    if (parts.some((p) => {
+      const flat = folded(p);
+      const [first] = flat.matchAll(NEGATION);
+      return first !== undefined && tokens(flat.slice(first.index + first[0].length)).some(unknown);
+    })) return true;
+  }
   const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);
   // A binder and the `free` after it, in one `:` part, say the units come without it (`mortar-free`, not `Mörtel: frei`).
   const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) && partOf[i] === partOf[i + 1] ? [i, i + 1] : [])));

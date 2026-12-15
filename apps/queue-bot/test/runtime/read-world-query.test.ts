@@ -18,6 +18,7 @@ import {
   workflowApproval,
   type RawPr,
 } from '../../src/github/read-world-query.js';
+import { byCreation } from '../../src/github/null-nodes.js';
 import { headCommit, rawPr } from './github-fixture.js';
 
 describe('PR mapping', () => {
@@ -186,6 +187,15 @@ describe('workflow approval and comment heads', () => {
     const noId = { ...comment(9, '/queue approve-workflows\n<!-- grok-bot-run: run-1 -->', at), databaseId: null };
     const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
     expect([workflowApproval(pr, 0), toPrState(pr, 0).approvalUnread]).toEqual([null, true]);
+  });
+
+  it('lets a comment without an id that is no approval leave the approval alone, and sorts it first in a tie', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const noId = { ...comment(9, 'chatter', at), databaseId: null };
+    const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
+    expect(workflowApproval(pr, 0)?.commentId).toBe(4);
+    const tied = [comment(5, 'b', at), noId, comment(3, 'c', at)].sort(byCreation);
+    expect(tied.map((c) => c.databaseId)).toEqual([null, 3, 5]);
   });
 
   it('ignores bot comments and the queue bot\'s own replies', () => {

@@ -9,13 +9,13 @@ import type { RawComment, RawPr } from './read-world-query.js';
 const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
 
 /**
- * Creation order: GitHub dates comments to the second, and their ids only grow (#13768 review). A tie with a missing id
- * stays a tie (0), never a guess; `approvalUnread` then binds no approval.
+ * Creation order: GitHub dates comments to the second, and their ids only grow (#13768 review). In a tie, a comment
+ * without an id sorts first, so the order stays total; an approval without one binds nothing (`approvalUnread`).
  */
 export function byCreation(a: RawComment, b: RawComment): number {
   const at = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  if (at || a.databaseId === null || b.databaseId === null) return at;
-  return a.databaseId - b.databaseId;
+  if (at || a.databaseId === b.databaseId) return at;
+  return a.databaseId === null ? -1 : b.databaseId === null ? 1 : a.databaseId - b.databaseId;
 }
 
 /** Where the latest approval is, by `byCreation` rather than the order GitHub listed them in; -1 when none. */
@@ -33,11 +33,11 @@ export function inOrder(nodes: readonly (RawComment | null)[]): boolean {
 
 /**
  * A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot
- * (#13724). In a list out of creation order a null's place dates nothing, so any null counts. A comment without an id
+ * (#13724). In a list out of creation order a null's place dates nothing, so any null counts. An approval without an id
  * leaves which approval is latest unknown, so it counts too (#13768 review).
  */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
-  if (nodes.some((c) => c?.databaseId === null)) return true;
+  if (nodes.some((c) => c?.databaseId === null && isApproval(c))) return true;
   return nodes.includes(null) && (!inOrder(nodes) || nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null));
 }
 

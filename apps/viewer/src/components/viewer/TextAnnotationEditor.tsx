@@ -100,7 +100,7 @@ export function TextAnnotationEditor({
         onBlur={handleBlur}
         placeholder={t('textAnnotationEditor.placeholder')}
         aria-label={t('textAnnotationEditor.inputLabel')}
-        className="min-w-30 max-w-75 min-h-8 px-2 py-1 text-sm border-2 border-ring rounded resize shadow-lg outline-none"
+        className="min-w-30 max-w-75 min-h-8 px-2 py-1 text-sm border-2 border-overlay-accent rounded resize shadow-lg outline-none"
         rows={2}
         style={{
           fontSize: annotation.fontSize,

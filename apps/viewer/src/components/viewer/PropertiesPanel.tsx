@@ -1719,7 +1719,7 @@ function EntityDataSection({
                 <div key={attr.name} className="group/copyrow grid grid-cols-[minmax(60px,1fr)_minmax(0,2fr)] gap-2 px-3 py-1.5 text-xs">
                   <span className="text-muted-foreground truncate" title={attr.name}>{attr.name}</span>
                   <div className="flex items-center gap-1 min-w-0">
-                    <div className="flex-1 overflow-x-auto scrollbar-thin scrollbar-thumb-border min-w-0">
+                    <div className="flex-1 overflow-x-auto scrollbar-thin min-w-0">
                       <span className="font-medium whitespace-nowrap">{attr.value}</span>
                     </div>
                     <CopyValueButton name={attr.name} value={String(attr.value)} />

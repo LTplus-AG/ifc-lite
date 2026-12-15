@@ -262,6 +262,11 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     ].join('\n');
     assert.match(css, /var\(--color-foreground\)/, 'editor text and caret follow the foreground token');
     assert.match(css, /var\(--color-popover\)/, 'tooltips sit on the popover token');
-    assert.match(css, /var\(--color-line-strong\)/, 'tooltips take the floating-surface edge');
+    assert.match(css, /var\(--ifl-line-strong\)/, 'tooltips take the floating-surface edge');
+    // Only `@theme` tokens the app's utilities use reach :root; `@theme inline` aliases such as
+    // `--color-line-strong` / `--color-ink-3` never do, so the editor may only read these.
+    const EMITTED = new Set(['--color-foreground', '--color-muted-foreground', '--color-popover']);
+    const semanticVars = [...new Set([...css.matchAll(/var\((--color-[\w-]+)\)/g)].map((m) => m[1]))];
+    assert.deepEqual(semanticVars.filter((name) => !EMITTED.has(name)), [], 'editor theme reads only emitted --color-* tokens');
   });
 });

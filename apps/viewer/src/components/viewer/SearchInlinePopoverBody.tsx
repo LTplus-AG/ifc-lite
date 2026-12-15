@@ -154,7 +154,7 @@ export function SearchPopoverBody({
             i === highlightIndex ? 'bg-active-surface' : 'hover:bg-muted',
           )}
         >
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
+          <span className="shrink-0 rounded bg-border px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
             {r.typeName}
           </span>
           <span className="min-w-0 flex-1 truncate font-medium">

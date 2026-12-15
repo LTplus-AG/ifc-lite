@@ -25,8 +25,9 @@ import { posthog } from '@/lib/analytics';
 
 /**
  * Shared styles. Colours come from the semantic `--color-*` tokens (and
- * `--ifl-ink-3`, whose `@theme inline` alias is not emitted), which flip with
- * the theme, so only the translucent fills differ between the two themes below.
+ * `--ifl-ink-3` / `--ifl-line-strong`, whose `@theme inline` aliases are not
+ * emitted), which flip with the theme, so only the translucent fills differ
+ * between the two themes below.
  */
 const baseTheme = EditorView.theme({
   '&': {
@@ -57,7 +58,7 @@ const baseTheme = EditorView.theme({
   '.cm-tooltip': {
     backgroundColor: 'var(--color-popover)',
     color: 'var(--color-foreground)',
-    border: '1px solid var(--color-line-strong)',
+    border: '1px solid var(--ifl-line-strong)',
     borderRadius: '6px',
   },
   '.cm-completionIcon': {

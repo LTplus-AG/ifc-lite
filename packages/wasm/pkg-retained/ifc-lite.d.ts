@@ -1621,6 +1621,11 @@ export class IfcAPI {
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
+     * Select GPU tessellation classes by IFGP v1 kind bit. An element with any
+     * excluded solid stays on the normal CPU load path in its entirety.
+     */
+    setGpuParametricClassMask(mask: number): void;
+    /**
      * Enable or disable opt-in `IFGP` binary GPU parametric descriptor emission
      * for standalone extrusions and sweeps (`IfcExtrudedAreaSolid`,
      * `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, `IfcSurfaceCurveSweptAreaSolid`).
@@ -3319,6 +3324,7 @@ export interface InitOutput {
     readonly ifcapi_setEntityIndex: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_setGlobalInstancePlan: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_setGlobalKeyPlanning: (a: number, b: number) => void;
+    readonly ifcapi_setGpuParametricClassMask: (a: number, b: number) => void;
     readonly ifcapi_setGpuParametricEnabled: (a: number, b: number) => void;
     readonly ifcapi_setInstantiatedTypeIds: (a: number, b: number, c: number) => void;
     readonly ifcapi_setMappedInstancePlan: (a: number, b: number, c: number) => void;

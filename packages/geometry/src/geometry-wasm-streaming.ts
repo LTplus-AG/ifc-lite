@@ -20,7 +20,7 @@ import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
-import { extractCollectionGpuParametric } from './worker-gpu-parametric.js';
+import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 
 /**
@@ -105,7 +105,7 @@ export function collectMeshesViaPrePass(
 export async function* processStreamingBytes(
   bridge: IfcLiteBridge | null,
   coordinateHandler: CoordinateHandler,
-  gpuParametric: boolean | undefined,
+  gpuParametric: boolean | number | undefined,
   buffer: Uint8Array,
   batchConfig: number | DynamicBatchConfig,
   sharedRtcOffset?: { x: number; y: number; z: number },
@@ -144,14 +144,13 @@ export async function* processStreamingBytes(
     const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
     let totalMeshes = 0;
 
-    const gpApi = api as { setGpuParametricEnabled?: (enabled: boolean) => void };
     for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
       const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
       let collection: ReturnType<typeof api.processGeometryBatch>;
       // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
-      if (gpuParametric === true) gpApi.setGpuParametricEnabled?.(true);
+      if (gpuParametric) configureGpuParametric(api, gpuParametric);
       try {
         collection = api.processGeometryBatch(
           buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
@@ -159,7 +158,7 @@ export async function* processStreamingBytes(
           prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
         );
       } finally {
-        if (gpuParametric === true) gpApi.setGpuParametricEnabled?.(false);
+        if (gpuParametric) configureGpuParametric(api, false);
       }
       const gp = extractCollectionGpuParametric(collection);
       const batch = convertMeshCollectionToBatch(collection);

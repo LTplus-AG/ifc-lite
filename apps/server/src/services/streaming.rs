@@ -45,10 +45,8 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// How many events may wait for the response stream: an inline job's. A
-/// worker process's frames are read one at a time ([`FrameCredit`]), so a
-/// client that stops reading parks the worker in its pipe write instead of
-/// the server queuing the model; one that reads nothing for
-/// `IFC_STREAM_IDLE_TIMEOUT_SECS` is closed (`write_timeout.rs`).
+/// worker process's frames are read one at a time ([`FrameCredit`]); a
+/// client that reads nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` is closed.
 pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a
@@ -104,8 +102,7 @@ pub fn process_streaming(
         // its `Complete` and only the data model is still coming.
         let mut client = Some(tx);
         loop {
-            // A client that leaves while the worker is silent is noticed now,
-            // not at the next event.
+            // A client that leaves while the worker is silent is noticed now.
             let next = match &client {
                 Some(tx) => tokio::select! {
                     next = worker.next_frame() => Some(next),
@@ -121,8 +118,7 @@ pub fn process_streaming(
                 }
                 continue;
             };
-            // The credit goes out with the frame's event, so the worker's
-            // next frame is read only once this one has reached the client.
+            // The credit goes with the event: the next frame waits for the client.
             let (frame, credit) = match next {
                 Ok(Some(next)) => next,
                 Ok(None) => break,
@@ -356,9 +352,13 @@ impl ProcessingSink for FrameSink<'_> {
             self.last_type = mesh.ifc_type.clone();
         }
         let finishes = std::mem::take(&mut self.finishes);
+        let n = finishes.len();
         for run in frame_runs(meshes) {
+            if self.broken {
+                break;
+            }
             self.batch_number += 1;
-            let finishes = finishes.get(run.start..run.end.min(finishes.len())).unwrap_or(&[]);
+            let finishes = &finishes[run.start.min(n)..run.end.min(n)];
             let batch = encode_batch(self.batch_number, self.baked_basis.as_ref(), &meshes[run], finishes);
             self.broken |= self.emit.frame(Tag::Batch, &batch).is_err();
         }

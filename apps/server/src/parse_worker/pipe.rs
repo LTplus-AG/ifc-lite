@@ -21,7 +21,7 @@ pub(super) type Frames = mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>;
 /// the next is read only once the last one's [`FrameCredit`] has dropped,
 /// i.e. once its event has gone out to the client. A slow reader so holds
 /// the worker at its pipe instead of piling frames up in the server: what
-/// the server holds of its output is one frame plus the 1 MiB read buffer.
+/// the server holds of its output is one frame plus the 64 KiB read buffer.
 /// The output ends only on a frame boundary: a header cut short is a worker
 /// that died mid-write. A worker that sends nothing for `silence` while the
 /// server waits for it is taken as stalled; time the client spends reading
@@ -36,7 +36,7 @@ pub(super) fn read_frames(
     let credit = Arc::new(Semaphore::new(1));
     let fed = FrameCredit(Arc::clone(&credit).try_acquire_owned().ok());
     tokio::spawn(async move {
-        let mut out = BufReader::with_capacity(1 << 20, out);
+        let mut out = BufReader::with_capacity(64 << 10, out);
         loop {
             let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
                 return;

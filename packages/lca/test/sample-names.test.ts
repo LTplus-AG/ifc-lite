@@ -9,11 +9,12 @@
  * KBOB codes and names only, with invented factors.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
 import { admissible, lexicalMatch } from '../src/match.js';
 import { readJson } from './helpers.js';
-import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
+import { allowedChange, assignedAll, CLOSED_SET, SWEEP_NAMES } from './sample-names.sweep.js';
 
 const dataset = parseDataset(readJson('./fixtures/synthetic-matcher.json'));
 const assigned = async (names: readonly string[]) => Object.fromEntries(await assignedAll(matchMaterials, dataset, names));
@@ -349,5 +350,9 @@ describe('sample material names (#13669, #13691)', () => {
       ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=30 mm', '11.015'],
       ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
+  });
+
+  it("pins the oracle's closed character set to the matcher's (Central on a28d8566f1)", () => {
+    expect(readFileSync(new URL('../src/clean.ts', import.meta.url), 'utf8')).toContain(`const OUTSIDE = /[^${CLOSED_SET}]/u;`);
   });
 });

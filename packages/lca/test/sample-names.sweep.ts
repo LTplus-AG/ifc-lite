@@ -12,8 +12,6 @@
  */
 
 import type { LcaDataset, matchMaterials } from '../src/index.js';
-// The one rule shared with the matcher, so the closed character set cannot drift (Central on a28d8566f1).
-import { outsideCharset } from '../src/clean.js';
 
 const SAND_LIME_STEMS = ['Sand lime', 'Sandlime', 'Calcium silicate'];
 const STEMS = ['Granite', 'Natural stone', ...SAND_LIME_STEMS, 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
@@ -50,6 +48,13 @@ function astraNames(): string[] {
   for (const w of ['wood', 'Holz', 'bois']) for (const phrase of [`${w} MDF`, `MDF ${w}`]) for (const m of mods) out.push(`${phrase} ${m}`, `${m} ${phrase}`);
   return out;
 }
+
+/**
+ * The characters a decisive pick may hold, after NFKC with every dash a hyphen: the matcher's closed set, copied so the oracle runs
+ * against any matcher; a test pins the copy to clean.ts (Central on a28d8566f1).
+ */
+export const CLOSED_SET = String.raw`\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×·±®≤≥⁄`;
+const OUTSIDE = new RegExp(`[^${CLOSED_SET}]`, 'u');
 
 /** Revit `Category:Type:id` names, with a material in a wrapper part or none (Opus on a28d8566f1). */
 const WRAPPED_TYPES = ['MDF board', 'MDF', 'MDF Platte', 'Sand lime brick 175', 'Kalksandstein', 'Granite slab', 'Granitplatte', 'Granite worktop', 'Plan de travail en granit', 'MDF Platte Beton', 'Sand lime brick mortar'];
@@ -178,7 +183,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   // A character outside the closed set, or `plan de travail` split by marks, decides nothing.
-  if (outsideCharset(authored)) return false;
+  if (OUTSIDE.test(authored.normalize('NFKC').replace(/\p{Dash}/gu, '-'))) return false;
   if (/(?<!\p{L})plans?[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*de(?!\p{L})|(?<!\p{L})de[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*travail(?!\p{L})/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');

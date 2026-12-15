@@ -216,18 +216,50 @@ fn prepass_keys_fall_back_to_the_decoded_key() {
     }
 }
 
-/// A slot the key does not read is not the decoder's to refuse here: a
-/// representation whose ContextOfItems is above `u32::MAX` (the decoder
-/// refuses it, so the decoded key skips it) keys on its items, like the same
-/// representation with a readable context.
+// #13295: seven valid products must not gain an eighth match from a record
+// rejected by the decoder, even when the offending field is outside Items.
 #[test]
-fn prepass_keys_ignore_slots_the_key_does_not_read() {
-    let records = |context: &str| {
-        format!("#10=IFCSHAPEREPRESENTATION({context},'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n")
+fn prepass_keys_reject_malformed_gate_members() {
+    let records = |context: &str, items: &str, reps: &str, guid: &str| {
+        format!("#10=IFCSHAPEREPRESENTATION({context},'Body','Curve',{items});\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,{reps});\n#12=IFCPROXY({guid},$,$,$,$,$,#11,.PRODUCT.,$);\n")
     };
-    let (readable, readable_decoded, _) = key_one(&records("#6"));
-    let (oversized, oversized_decoded, undecoded) = key_one(&records("#4294967296"));
-    assert!(readable.is_some() && readable == readable_decoded, "a readable context keys as decoded");
-    assert_eq!(oversized_decoded, None, "the decoder refuses the representation");
-    assert!(undecoded && oversized == readable, "the raw key reads only the items");
+    let valid = key_one(&records("#6", "(#3)", "(#10)", "'g'")).0.unwrap();
+    let ids: Vec<_> = (1..=GLOBAL_INSTANCE_GATE).collect();
+    let mut keys = vec![Some(valid); ids.len()];
+    let plan = |keys: &[Option<u128>]| build_key_plan(&ids, keys, &FxHashSet::default(), GLOBAL_INSTANCE_GATE, usize::MAX);
+    assert_eq!(plan(&keys).keys, 1);
+    for bad in [
+        records("#4294967296", "(#3)", "(#10)", "'g'"),
+        records("#6", "(#3)(#5)", "(#10)", "'g'"),
+        records("#6", "(#3)", "(#10)(#10)", "'g'"),
+        records("#6", "(#3)", "(#10)", "#4294967296"),
+    ] {
+        let (actual, decoded, _) = key_one(&bad);
+        assert_eq!(decoded, None);
+        *keys.last_mut().unwrap() = actual;
+        assert_eq!(plan(&keys).keys, 0, "malformed record tipped the gate: {bad}");
+        assert_eq!(actual, decoded, "{bad}");
+    }
+}
+
+// #13295: aggregate the bytes of ALL wrappers before parsing them. Both
+// records fit separately, but a shared path over budget must use the cache.
+#[test]
+fn prepass_keys_bound_shared_wrapper_scans() {
+    let padding = " ".repeat(700);
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#3=IFCCARTESIANPOINT((0.,0.));\n\
+         #10=IFCSHAPEREPRESENTATION($,'Body','Curve',({padding}#3));\n\
+         #11=IFCPRODUCTDEFINITIONSHAPE($,$,({padding}#10));\n\
+         #12=IFCPROXY('a',$,$,$,$,$,#11,.PRODUCT.,$);\n#13=IFCPROXY('b',$,$,$,$,$,#11,.PRODUCT.,$);\nENDSEC;\nEND-ISO-10303-21;"
+    );
+    let mut keys = prepass_keys(content.as_bytes());
+    for id in [12, 13] {
+        let start = content.find(&format!("#{id}=")).unwrap();
+        let end = start + content[start..].find(';').unwrap() + 1;
+        let actual = keys.item_key(&(id, start, end, IfcType::IfcProxy));
+        assert!(actual.is_some());
+        assert_eq!(actual, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(content.as_bytes()), id));
+        assert!(keys.decoder.get_cached(10).is_some() && keys.decoder.get_cached(11).is_some(), "shared wrappers must be cached");
+    }
 }

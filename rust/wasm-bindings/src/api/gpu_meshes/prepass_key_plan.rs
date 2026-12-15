@@ -156,17 +156,13 @@ struct PrepassKeys<'a> {
 }
 
 impl JobKeys for PrepassKeys<'_> {
-    fn item_key(&mut self, &(id, start, end, ref ifc_type): &Job) -> Option<u128> {
+    fn item_key(&mut self, &(id, _, _, ref ifc_type): &Job) -> Option<u128> {
         // A class the viewer toggles as a class never instances, so it neither
         // counts toward a key's gate nor gets planned (`CLASS_TOGGLED_TYPES`).
         if super::batch_partition::is_class_toggled(ifc_type.name()) {
             return None;
         }
-        // Read from the raw records, not decoded: the decode was most of the
-        // serial hashing cost that gates each stage's dispatch. A span outside
-        // the content reads as empty, which takes the decoded path.
-        let raw = self.content.get(start..end).unwrap_or_default();
-        self.router.geometry_item_key_from_bytes(id, raw, &mut self.decoder)
+        self.router.geometry_item_key_from_bytes(id, &mut self.decoder)
     }
 
     fn routing_key(&mut self, &(id, start, end, _): &Job) -> u32 {

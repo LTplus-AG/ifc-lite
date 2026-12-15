@@ -294,20 +294,11 @@ impl GeometryRouter {
         fold_item_signatures(signatures)
     }
 
-    /// [`Self::geometry_item_key`] for the product `id` whose raw STEP record
-    /// is `raw`, read without decoding the product, its shape or its
-    /// representations: their references come from the raw records, and only
-    /// the items are hashed. Decoding those three records was most of the
-    /// key's cost (native, 1M mapped items: 4.7–5.0 µs per product decoded,
-    /// 0.5–0.7 µs raw). A record the strict raw readers do not settle (a
-    /// non-reference member, a dangling reference, a short record) falls back
-    /// to the decoded path, so the key is the decoded key on every record the
-    /// decoder reads. A record the decoder refuses but the raw readers settle
-    /// (an unrepresentable REAL, or a reference above `u32::MAX`, in a slot the
-    /// key does not read) still keys here where the decoded path skips it; the
-    /// worker refuses that element or representation when it meshes, and the
-    /// renderer compares a keyed template's geometry before it shares a slot.
-    pub fn geometry_item_key_from_bytes(&self, id: u32, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
+    /// Project references from the same indexed records as the decoder.
+    /// This avoids constructing owned attributes for the common case.
+    /// Fall back to the cached path for complex or oversized records.
+    pub fn geometry_item_key_from_bytes(&self, id: u32, decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
+        let raw = decoder.get_raw_bytes(id)?;
         if let Some(key) = self.geometry_item_key_raw(raw, decoder) {
             return key;
         }
@@ -315,17 +306,25 @@ impl GeometryRouter {
         self.geometry_item_key(&element, decoder)
     }
 
-    /// The raw half of [`Self::geometry_item_key_from_bytes`]: `None` when a
-    /// record needs the decoded path, else the key (`Some(None)` without items).
+    /// Bound total tokenization per job, including repeated references.
+    /// Without this limit N occurrences can rescan an O(N) shared wrapper
+    /// N times. A larger path uses the decoder's cached records (#13295).
     fn geometry_item_key_raw(&self, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<Option<u128>> {
         use crate::representation::structural::{pds_representation_ids_raw, product_shape_id_raw, rep_item_ids_raw_into};
+        const MAX_PROJECTED_BYTES: usize = 1024;
+        let mut remaining = MAX_PROJECTED_BYTES.checked_sub(raw.len())?;
         let Some(shape_id) = product_shape_id_raw(raw)? else {
-            return Some(None); // no shape: no key, as decoded
+            return Some(None);
+        };
+        let mut wrapper = |id| {
+            let bytes = decoder.get_raw_bytes(id)?;
+            remaining = remaining.checked_sub(bytes.len())?;
+            Some(bytes)
         };
         let (mut rep_ids, mut items) = (Vec::new(), Vec::new());
-        pds_representation_ids_raw(decoder.get_raw_bytes(shape_id)?, &mut rep_ids)?;
-        for &rep_id in &rep_ids {
-            rep_item_ids_raw_into(decoder.get_raw_bytes(rep_id)?, &mut items)?; // refused part-way: never hashed
+        pds_representation_ids_raw(wrapper(shape_id)?, &mut rep_ids)?;
+        for rep_id in rep_ids {
+            rep_item_ids_raw_into(wrapper(rep_id)?, &mut items)?;
         }
         let mut memo = self.content_sig_memo.borrow_mut();
         let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();

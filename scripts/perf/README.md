@@ -181,14 +181,14 @@ hashing speed, which is slower than the workers mesh, so the stream finished
 far behind off. The plan therefore stops at a job cap and such models load
 exactly as off.
 
-
 Native profiling traced most of the cost to decoding the product, shape and
-representation records before hashing their items. The pre-pass now reads
-those references directly from STEP and decodes the product when a strict
-reader cannot resolve them. A malformed field outside those references can
-still leave a usable key. Meshing validates the element, and the renderer
-compares geometry before sharing a template. Keep the 200k occurrence cap
-until paired worker-pool runs establish the effect on larger loads.
+representation records before hashing their items. Project references from
+complete STEP tokens to avoid allocating owned attributes. Reading just a
+prefix can count malformed records toward the instancing gate. Limit the
+total projected bytes per job and use the decoder cache on larger paths so
+a large shared wrapper is not scanned afresh for every occurrence. Keep the
+200k occurrence cap until paired worker-pool runs establish the effect on
+larger loads.
 Hashing on the geometry workers stays a lever if a larger model needs it.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)

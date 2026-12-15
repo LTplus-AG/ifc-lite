@@ -4,7 +4,7 @@
 
 //! Shallow structural entries for callers that must not eagerly decode a shape.
 
-use ifc_lite_core::parser::{parse_ref, StepRecord};
+use ifc_lite_core::parser::{parse_entity, Token};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Identity only: no type admission, shape decoding or representation selection.
@@ -35,36 +35,49 @@ pub fn pds_representation_ids(pds: &DecodedEntity) -> impl Iterator<Item = u32> 
         .into_iter()
 }
 
-/// [`product_shape_id`] read from the product's raw STEP record, undecoded:
-/// `Some(None)` for `$`, `None` when the record or the slot is not one the
-/// strict reader settles (the caller then decodes).
-#[inline]
-pub fn product_shape_id_raw(raw: &[u8]) -> Option<Option<u32>> {
-    let representation = StepRecord::parse(raw)?.attr(slot::IfcProduct::REPRESENTATION.index())?;
-    if representation == b"$" {
-        return Some(None);
+/// Project a single slot only after tokenizing the complete STEP record
+/// with the decoder's grammar. This rejects malformed neighbouring fields
+/// and trailing tokens inside attributes. Route complex attributes and
+/// unrepresentable reals through normal decoder admission (#7678).
+fn projected_slot(raw: &[u8], index: usize) -> Option<Token<'_>> {
+    let (_, _, mut attrs) = parse_entity(raw).ok()?;
+    if index >= attrs.len() {
+        return None;
     }
-    parse_ref(representation).map(Some)
+    let value = attrs.swap_remove(index);
+    if attrs.iter().any(|t| matches!(t, Token::List(_) | Token::TypedValue(..) | Token::UnrepresentableReal(_))) {
+        return None;
+    }
+    Some(value)
 }
 
-/// [`pds_representation_ids`] read from the shape's raw record into `out`.
-/// `None` (and `out` empty) unless Representations is a closed list of
-/// nothing but references (`()` gives `Some` with `out` empty).
-#[inline]
-pub fn pds_representation_ids_raw(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
-    out.clear(); // also when the record itself does not parse
-    StepRecord::parse(raw)?.ref_list_at(slot::IfcProductDefinitionShape::REPRESENTATIONS.index(), out)
+/// A missing representation (`$`) is conclusive. Other non-references
+/// need the decoder, which also understands typed attributes.
+pub(crate) fn product_shape_id_raw(raw: &[u8]) -> Option<Option<u32>> {
+    match projected_slot(raw, slot::IfcProduct::REPRESENTATION.index())? {
+        Token::EntityRef(id) => Some(Some(id)),
+        Token::Null => Some(None),
+        _ => None,
+    }
 }
 
-/// [`rep_item_ids`] read from the representation's raw record, APPENDED to
-/// `out`. `None` unless Items is a closed list of nothing but references;
-/// `out` may then hold some of its items.
-#[inline]
-pub fn rep_item_ids_raw_into(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
-    StepRecord::parse(raw)?.try_each_ref_at(slot::IfcRepresentation::ITEMS.index(), |item| {
-        out.push(item);
-        true
-    })
+/// Append a complete list of bare references. The caller discards the
+/// entire projection if any list contains a non-reference.
+fn append_refs(raw: &[u8], index: usize, out: &mut Vec<u32>) -> Option<()> {
+    let Token::List(values) = projected_slot(raw, index)? else { return None };
+    for value in values {
+        let Token::EntityRef(id) = value else { return None };
+        out.push(id);
+    }
+    Some(())
+}
+
+pub(crate) fn pds_representation_ids_raw(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    append_refs(raw, slot::IfcProductDefinitionShape::REPRESENTATIONS.index(), out)
+}
+
+pub(crate) fn rep_item_ids_raw_into(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    append_refs(raw, slot::IfcRepresentation::ITEMS.index(), out)
 }
 
 /// Read MappingSource -> MappedRepresentation, decoding only the source.

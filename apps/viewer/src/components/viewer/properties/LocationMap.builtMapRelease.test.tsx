@@ -49,11 +49,11 @@ afterEach(() => {
 /**
  * A map that builds fully, with a painter-like object holding a stand-in
  * WebGL2 context, and then fails when we add its first control. Counts the
- * contexts released and the painters destroyed; `painterDestroyThrows` makes
+ * maps built, the contexts released and the painters destroyed; `painterDestroyThrows` makes
  * `remove()` stop at the painter.
  */
 function buildThenFailOnControls(error: Error, { painterDestroyThrows = false } = {}) {
-  const counts = { released: 0, paintersDestroyed: 0 };
+  const counts = { constructed: 0, released: 0, paintersDestroyed: 0 };
   const probeContext = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => {} } : null) };
   mock.method(HTMLCanvasElement.prototype, 'getContext', function (this: HTMLCanvasElement, kind: string) {
     if (kind !== 'webgl2') return null;
@@ -63,6 +63,7 @@ function buildThenFailOnControls(error: Error, { painterDestroyThrows = false } 
     return { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? loseContext : null), isContextLost: () => lost };
   });
   mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
+    counts.constructed += 1;
     Reflect.set(this, 'painter', { destroy: () => {
       counts.paintersDestroyed += 1;
       if (painterDestroyThrows) throw new TypeError('painter teardown failed');
@@ -127,4 +128,21 @@ it('a built map whose teardown stops partway still hands back its context (#1371
   assert.equal(counts.released, 1, 'its WebGL context is still handed back');
   assert.equal(ui.querySelector('.maplibregl-canvas'), null, 'its canvas is gone from the container');
   assert.deepEqual(uncaught, [], 'nothing throws from a DOM handler');
+});
+
+/** `MAP_CONSTRUCTION_ATTEMPTS` (#13699), spelled out so this file still loads, and fails, without the cap. */
+const SESSION_CONSTRUCTION_CAP = 3;
+
+it('built maps that fail count against the session cap, so remounts stop building them (#13713)', async () => {
+  const counts = buildThenFailOnControls(new TypeError('control failed'));
+  mock.method(posthog, 'captureException', () => undefined);
+
+  for (let mount = 0; mount < SESSION_CONSTRUCTION_CAP + 2; mount += 1) {
+    await mountUntilFallback();
+    cleanup();
+  }
+
+  assert.equal(counts.constructed, SESSION_CONSTRUCTION_CAP, 'no map is built after the cap');
+  assert.equal(counts.released, SESSION_CONSTRUCTION_CAP, 'and each one built is released');
+  assert.deepEqual(uncaught, []);
 });

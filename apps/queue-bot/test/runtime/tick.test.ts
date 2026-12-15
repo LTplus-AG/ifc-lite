@@ -403,6 +403,16 @@ describe('runTick', () => {
     expect(report.commands).toEqual([]);
   });
 
+  it('stores the held floors of PRs whose comments REST did not reach, and drops them once read', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const read = stubRead(() => ({ prs: [pr(42)] }));
+    await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), floors: { '42': T0 - 600_000 } })));
+    expect(storage.data.get('cursor')).toMatchObject({ floors: { '42': T0 - 600_000 } });
+    await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), floors: {} })));
+    expect((storage.data.get('cursor') as { floors?: unknown }).floors).toBeUndefined();
+  });
+
   it('a failed read fails the tick with its message, moving no cursor and applying nothing', async () => {
     const storage = new MemoryStorage();
     seed(storage, memory());

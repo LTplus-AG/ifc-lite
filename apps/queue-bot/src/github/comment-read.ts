@@ -29,9 +29,9 @@ export const READ_SKEW_MS = 5 * 60_000;
 /** How far back a REST read reaches, however long ticks failed: older commands past the window are lost (#13724 review). */
 export const READ_HORIZON_MS = 3_600_000;
 
-/** Every comment created at or after this must be read: the last read's `readAt`, at most `READ_HORIZON_MS` back. */
-export function commentFloor(cursor: CommandCursor, now: Millis): Millis {
-  return Math.max(cursor.readAt ?? cursor.since, now - READ_HORIZON_MS);
+/** Every comment on `target` created at or after this must be read: the last read's `readAt` (or the target's own held floor), at most `READ_HORIZON_MS` back. */
+export function commentFloor(cursor: CommandCursor, now: Millis, target?: number | 'control'): Millis {
+  return Math.max(cursor.floors?.[String(target)] ?? cursor.readAt ?? cursor.since, now - READ_HORIZON_MS);
 }
 
 /** Which `/queue` comments were already handed to a tick. */
@@ -42,6 +42,8 @@ export interface CommandCursor {
   seen: number[];
   /** Every comment created before this was read in full by an earlier tick (#13724). Missing: `since`. */
   readAt?: Millis;
+  /** A PR whose comments REST did not reach keeps its own older floor until it does (#13768 review). */
+  floors?: Record<string, Millis>;
   /** Commands read but not applied yet (their PR was read in part), kept so they need no re-read (#13724). */
   pending?: Command[];
   /**
@@ -77,11 +79,12 @@ interface RestComment {
 }
 
 /** A target's comments since `floor` by REST; `capped` when more than `REST_PAGES` pages remain. */
-async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis): Promise<{ rows: RawComment[]; capped: boolean }> {
+async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis, now: Millis): Promise<{ rows: RawComment[]; capped: boolean }> {
   const since = new Date(floor - (floor % HOUR_MS)).toISOString(); // a whole hour: the URL repeats, so a repeat read can be a free 304
   const { pages, truncated } = await client.paginateChecked<RestComment[]>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
-  // `since` filters on the last edit: an older comment edited since is no new command (#13724 review).
-  return { rows: pages.flat().filter((r) => Date.parse(r.created_at) >= floor).map(fromRest), capped: truncated };
+  // `since` filters on the last edit: an older comment edited since is no new command (#13724 review). One made after the
+  // tick began may postdate the GraphQL head it would bind to; the next tick reads it (#13768 review).
+  return { rows: pages.flat().filter((r) => Date.parse(r.created_at) >= floor && Date.parse(r.created_at) < now).map(fromRest), capped: truncated };
 }
 
 function fromRest(r: RestComment): RawComment {
@@ -104,7 +107,7 @@ export interface CommentRead {
  * Null nodes are dropped: once covered, a null is older than the last read, or REST read it. A control issue with
  * more comments than REST reads stops the tick; a PR is read in part.
  */
-export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floor: Millis, controlIssue: number): Promise<CommentRead> {
+export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floorOf: (target: number | 'control') => Millis, controlIssue: number, now: Millis): Promise<CommentRead> {
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
   const comments = new Map<number | 'control', RawComment[]>();
@@ -112,9 +115,10 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   const capped = new Set<number>();
   for (const [target, ws] of byTarget) {
     const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null);
+    const floor = floorOf(target);
     if (!ws.every((w) => covers(w, floor))) {
       const issue = target === 'control' ? controlIssue : target;
-      const rest = await restComments(client, api, issue, floor);
+      const rest = await restComments(client, api, issue, floor, now);
       if (rest.capped && target === 'control') throw new Error(`#${issue} has more than ${REST_PAGES} pages of comments since the last read; the tick stops rather than skip one (#13724)`);
       if (rest.capped) capped.add(issue);
       else viaRest.add(target);
@@ -123,10 +127,11 @@ export async function readComments(client: GitHubClient, api: string, windows: r
     const byId = new Map(read.map((c) => [c.databaseId, c]));
     comments.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
   }
-  const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floor) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
+  const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
   // A null after a readable comment made since `floor` is itself that recent, so the REST read listed it (or GitHub hides it).
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
     const first = nodes.find((c): c is RawComment => c !== null);
+    const floor = floorOf(target);
     const accounted = viaRest.has(target) && nodes.every((c, i) => c !== null || (i > 0 && nodes[i - 1] !== null && Date.parse((nodes[i - 1] as RawComment).createdAt) >= floor));
     if (!first || !nodes.includes(null) || !accounted) return nodes;
     return (comments.get(target) ?? []).filter((c) => Date.parse(c.createdAt) >= Date.parse(first.createdAt));

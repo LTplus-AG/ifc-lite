@@ -87,6 +87,8 @@ export interface ReadWorldResult {
   heads?: CommandCursor['heads'];
   /** `CommandCursor.readAt` once this read's commands are handed over (test doubles may omit it). */
   readAt?: Millis;
+  /** `CommandCursor.floors` for the next read. */
+  floors?: Record<string, Millis>;
   /** Pending commands whose comment could not be read: not applied, kept pending (#13768 review). */
   held?: Command[];
 }
@@ -113,7 +115,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const read = await readComments(client, api, raws.windows, commentFloor(opts.cursor, now), policy.controlIssue);
+  const floorOf = (t: number | 'control') => commentFloor(opts.cursor, now, t);
+  const read = await readComments(client, api, raws.windows, floorOf, policy.controlIssue, now);
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -160,9 +163,10 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
-  // A PR or the control issue read as null, or a PR with comments REST did not reach, holds `readAt` (#13724 review).
-  const unreadTarget = raws.incomplete || read.capped.size > 0 || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
+  // A PR or the control issue read as null holds `readAt`; a PR with comments REST did not reach holds its own floor (#13724 review).
+  const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
+  const floors = Object.fromEntries([...read.capped].map((n) => [String(n), floorOf(n)])); // only the capped PR waits, not the repo
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, floors, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {

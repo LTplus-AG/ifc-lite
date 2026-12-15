@@ -98,7 +98,7 @@ describe('comment windows (#13724)', () => {
     await expect(read(client)).rejects.toThrow('#77 has more than 10 pages of comments since the last read');
   });
 
-  it('reads a PR with more pages than REST reads in part, holding `readAt` so the skipped comments are read again', async () => {
+  it('reads a PR with more pages than REST reads in part, holding its own floor so the skipped comments are read again', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [gql(5, '/queue approve-workflows'), null] } })] });
     gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
@@ -106,7 +106,27 @@ describe('comment windows (#13724)', () => {
     const { world } = await read(client);
     expect(world.prs[0]).toMatchObject({ readIncomplete: true, approvalUnread: true }); // REST did not reach the null
     expect(step(world).deferred).toEqual([1001]); // the approval is refused (not a listed maintainer), not deferred
-    expect((await read(client)).readAt).toBe(READ_AT);
+    expect(await read(client)).toMatchObject({ readAt: NOW - 300_000, floors: { '1': READ_AT } }); // the rest of the repo moves on
+    // A null before a comment from 11:50: past the repo's floor (11:55), but not past #1's own (11:40), so #1 goes to REST.
+    const nodes = [null, gql(6, 'chatter', NOW - 600_000)];
+    for (const [floors, calls] of [[{}, 0], [{ '1': NOW - 1_200_000 }, 1]] as const) {
+      const held = setup({ prs: [rawPr(1, { comments: { nodes } })] }, { 1: [] });
+      await read(held.client, { ...CURSOR, readAt: NOW - 300_000, floors });
+      expect(held.restCalls(1)).toHaveLength(calls);
+    }
+  });
+
+  it('leaves out a REST comment made after the tick began: its head may postdate the GraphQL read', async () => {
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [rest(12, '/queue hold', NOW), rest(13, '/queue hold', NOW - 1)] });
+    expect((await read(client)).world.commands.map((c) => c.commentId)).toEqual([13]);
+  });
+
+  it('binds the approval the REST read finds behind a null node', async () => {
+    const older = gql(4, '/queue approve-workflows', NOW - 120_000);
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [older, null] } })] }, { 1: [rest(5, '/queue approve-workflows', NOW - 60_000)] });
+    const pr = (await read(client)).world.prs[0];
+    expect(pr.approvalUnread).toBeUndefined();
+    expect(pr.workflowApproval?.commentId).toBe(5);
   });
 
   describe('a pending command', () => {

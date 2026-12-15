@@ -78,6 +78,9 @@ export const BINDER_STEMS = [
 export const BINDER_WORDS = ['fuge', 'fugen'];
 /** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
 export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
+/** Floor places; beside a worktop, a second form ({@link otherForm}). */
+const FLOOR_WORDS = new Set(['floor', 'boden', 'sol', 'plancher']);
+
 /**
  * Folded words that may stand beside any decisive key, with its family's
  * {@link formsOf}: a finish, laying, colour, size or position, and connectives. Any other word leaves
@@ -85,7 +88,7 @@ export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
 export const QUALIFIERS = new Set([
-  'facade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', 'floor', 'boden', 'sol', 'plancher',
+  'facade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', ...FLOOR_WORDS,
   // Finish; not one that names a KBOB variant (polished 11.017, cut 11.016), which only the entry's own name allows (Opus on 71ce31fac4)
   'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
   'sandblasted', 'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
@@ -123,8 +126,11 @@ const SLAB_FORMS = new Set([
   'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',
   'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
 ]);
+/** `plan de travail`, a worktop only whole (`Plan de sol` is none), read as one word. */
+export const WORKTOP_PHRASE = /plans?\s+de\s+travail/giu;
+export const WORKTOP_WORD = 'plandetravail';
 const WORKTOP_FORMS = new Set([
-  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plandetravail',
+  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD,
   'kitchen', 'kueche', 'cuisine',
 ]);
 const BOARD_FORMS = new Set([
@@ -139,7 +145,6 @@ export function formsOf(key: string): ReadonlySet<string> {
   return BOARD_FORMS;
 }
 /** A floor beside a worktop is a second form, not a place (`Granite worktop floor`) (Opus on 71ce31fac4). */
-const FLOOR_WORDS = new Set(['floor', 'boden', 'sol', 'plancher']);
 export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => FLOOR_WORDS.has(word) && forms.includes(WORKTOP_FORMS);
 /** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
 export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
@@ -147,7 +152,7 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'ae', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'ae', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);

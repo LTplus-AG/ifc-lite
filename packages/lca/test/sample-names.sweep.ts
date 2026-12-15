@@ -101,7 +101,7 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|kg|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Sand-lime formats, known beside Kalksandstein only. */

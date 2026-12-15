@@ -12,7 +12,7 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf, otherForm } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, entryForms, formsOf, otherForm } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** Abbreviations that name no material (`z.B.`, `o.ä.`). */
@@ -22,8 +22,8 @@ const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
  * a dimension `x` (`3 x 4`), a type (`Typ A`), a symbol before `=` (`d=30`) or French `à`.
  */
 const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
-const lonelyLetter = (name: string) => {
-  const text = folded(name.replace(/[µμ]/gu, 'u')).replace(ABBREVIATED, ' ');
+const lonelyLetter = (flat: string) => {
+  const text = flat.replace(ABBREVIATED, ' ');
   return [...text.matchAll(LONE)].some(({ 0: l, index: at }) => {
     const before = text.slice(0, at), after = text.slice(at + 1);
     return l !== 'a' && !/^['’]/.test(after) && !/^\s*=/.test(after) && !(l === 'x' && /\d\s*$/.test(before) && /^\s*\d/.test(after)) &&
@@ -71,7 +71,7 @@ export function undecided(
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
-  const words = tokens(name.replace(/plans?\s+de\s+travail/giu, 'plandetravail'));
+  const words = tokens(name.replace(WORKTOP_PHRASE, WORKTOP_WORD));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
   // A key with no entry (`granit`) reached the entry through its family; the same allowlist applies (`Mastic pour plan de travail en granit`).
@@ -96,11 +96,13 @@ export function undecided(
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
   if (deciding.length === 0) return true;
   // A letter outside Latin script is a word no list can know (`бетон`); the micro sign is a unit.
-  if (/[^\P{L}\p{Script=Latin}]/u.test(name.replace(/[µμ]/gu, ''))) return true;
-  if (lonelyLetter(name)) return true;
+  const micro = name.replace(/[µμ]/gu, 'u');
+  if (/[^\P{L}\p{Script=Latin}]/u.test(micro)) return true;
+  const flat = folded(micro);
+  if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
-  if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
+  if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = deciding.flatMap((c) => c.words);
   const rest = words.flatMap((w, i) => {

@@ -24,6 +24,13 @@ const REST_PAGES = 10;
 const HOUR_MS = 3_600_000;
 /** A comment made this long before a read may still have been missing from it (clock skew, replication). */
 export const READ_SKEW_MS = 5 * 60_000;
+/** How far back a REST read reaches, however long ticks failed: older commands past the window are lost (#13724 review). */
+export const READ_HORIZON_MS = 3_600_000;
+
+/** Every comment created at or after this must be read: the last read's `readAt`, at most `READ_HORIZON_MS` back. */
+export function commentFloor(cursor: CommandCursor, now: Millis): Millis {
+  return Math.max(cursor.readAt ?? cursor.since, now - READ_HORIZON_MS);
+}
 
 /** Which `/queue` comments were already handed to a tick. */
 export interface CommandCursor {
@@ -71,7 +78,8 @@ async function restComments(client: GitHubClient, api: string, issue: number, fl
   const since = new Date(floor - (floor % HOUR_MS)).toISOString(); // a whole hour: the URL repeats, so a repeat read can be a free 304
   const rows = await client.paginate<RestComment>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
   if (rows.length >= REST_PAGES * 100) throw new Error(`#${issue} has ${REST_PAGES * 100} or more comments since ${since}; the tick stops rather than skip one (#13724)`);
-  return rows.map((r) => ({
+  // `since` filters on the last edit: an older comment edited since is no new command (#13724 review).
+  return rows.filter((r) => Date.parse(r.created_at) >= floor).map((r) => ({
     databaseId: r.id,
     body: r.body ?? '',
     createdAt: r.created_at,
@@ -84,8 +92,7 @@ async function restComments(client: GitHubClient, api: string, issue: number, fl
  * Every target's readable comments: its windows' when they all cover, else those and a REST read since `readAt`,
  * merged by id, oldest first. Null nodes are dropped: once covered, a null is older than the last read, or REST read it.
  */
-export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], cursor: CommandCursor, controlIssue: number): Promise<Map<number | 'control', RawComment[]>> {
-  const floor = cursor.readAt ?? cursor.since;
+export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floor: Millis, controlIssue: number): Promise<Map<number | 'control', RawComment[]>> {
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
   const out = new Map<number | 'control', RawComment[]>();
@@ -104,10 +111,13 @@ export async function collectCommands(
   api: string,
   comments: ReadonlyMap<number | 'control', readonly RawComment[]>,
   cursor: CommandCursor,
+  floor: Millis,
   prs: ReadonlyMap<number, RawPr>,
   seenAt: (pr: RawPr) => Millis,
 ): Promise<Command[]> {
-  const pending = cursor.pending ?? [];
+  const listed = new Set([...comments.values()].flat().map((c) => c.databaseId));
+  // A target read now lists every comment since `floor`: a pending command missing from it was deleted (#13724 review).
+  const pending = (cursor.pending ?? []).filter((c) => listed.has(c.commentId) || !comments.has(c.target) || c.createdAt < floor);
   const seen = new Set([...cursor.seen, ...pending.map((c) => c.commentId)]);
   const permission = new Map<string, boolean>();
   const out: Command[] = [...pending];

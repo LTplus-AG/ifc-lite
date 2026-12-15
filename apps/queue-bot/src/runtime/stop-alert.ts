@@ -13,6 +13,8 @@ import { executeAction, type ExecuteContext } from '../github/apply.js';
 import type { StatusSnapshot } from './state.js';
 
 export const STOP_PAGE_MS = 30 * 60_000;
+/** The page has its own requests: a tick that failed on its budget has none left (#13724 review). */
+const STOP_PAGE_BUDGET = 3;
 
 export type StopFields = Pick<StatusSnapshot, 'failingSince' | 'stopPaged'>;
 
@@ -26,7 +28,7 @@ export async function trackStop(ctx: ExecuteContext, prev: StatusSnapshot | null
     `Every tick since ${new Date(since).toISOString()} failed, the last with: ${tick.error}. Nothing new is planned until a tick reads GitHub in full.` +
     (overdue > 0 ? ` ${overdue} decision(s) passed the deadline meanwhile: an answer written before it still counts; otherwise the default applies once ticks resume.` : '');
   try {
-    await executeAction({ key: null, action: { kind: 'alert', severity: 'page', text } }, ctx);
+    await ctx.client.withBudget(STOP_PAGE_BUDGET, () => executeAction({ key: null, action: { kind: 'alert', severity: 'page', text } }, ctx));
     return { failingSince: since, stopPaged: true };
   } catch {
     /* swallow-ok: the tick already failed; the page is tried again next tick */

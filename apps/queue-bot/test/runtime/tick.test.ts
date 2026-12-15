@@ -445,6 +445,16 @@ describe('runTick', () => {
       expect(status.stopPaged).toBe(true);
     });
 
+    it('pages even when the failing ticks spent their whole request budget', async () => {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      storage.data.set('status', { ...snapshotOk(), controlIssue: 77 });
+      const h = harness();
+      h.gh.on('POST', COMMENTS, { status: 201, body: {} });
+      for (const m of [0, 30]) await runTick({ ...deps(storage, h, async () => { throw new Error('budget spent'); }), budget: 0, now: () => T0 + m * 60_000 });
+      expect(h.gh.calls('POST', COMMENTS)).toHaveLength(1);
+    });
+
     it('starts a new stretch after an ok tick', async () => {
       const { storage, h } = await failingTicks([0, 30]);
       await runTick({ ...deps(storage, h, stubRead(() => ({ policy: { ...world().policy, controlIssue: 78 } }))), now: () => T0 + 40 * 60_000 });

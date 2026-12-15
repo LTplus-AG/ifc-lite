@@ -72,7 +72,7 @@ export interface RepoScript {
   prs?: Array<RawPr | null>;
   /** Aliased batch PRs returned on the first page (`pr<N>`). */
   extras?: Record<number, RawPr | null>;
-  control?: Array<RawComment | null>;
+  control?: Array<RawComment | null> | null; // null: the issue reads as null
   queueRefs?: Array<{ name: string; sha: string }>;
   stagingRefs?: Array<{ name: string; sha: string }>;
   queueEnabled?: FakeResponse;
@@ -111,7 +111,7 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
       pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: s.prs ?? [] },
     };
     for (const [n, pr] of Object.entries(s.extras ?? {})) if (query.includes(`pr${n}:`)) repository[`pr${n}`] = pr;
-    if (query.includes('control:')) repository.control = { comments: { nodes: s.control ?? [] } };
+    if (query.includes('control:')) repository.control = s.control === null ? null : { comments: { nodes: s.control ?? [] } };
     return { status: 200, body: { data: { rateLimit: { cost: 1, remaining: 4999 }, repository } } };
   });
   gh.on('GET', `${API}/git/matching-refs/heads/queue/main/`, {

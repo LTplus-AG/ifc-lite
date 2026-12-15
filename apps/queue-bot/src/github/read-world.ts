@@ -47,7 +47,7 @@ import {
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
 import { addPrNode } from './null-nodes.js';
-import { collectCommands, READ_SKEW_MS, readComments, type CommandCursor, type CommentWindow } from './comment-read.js';
+import { collectCommands, commentFloor, READ_SKEW_MS, readComments, type CommandCursor, type CommentWindow } from './comment-read.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
@@ -107,7 +107,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const comments = await readComments(client, api, raws.windows, opts.cursor, policy.controlIssue);
+  const floor = commentFloor(opts.cursor, now);
+  const comments = await readComments(client, api, raws.windows, floor, policy.controlIssue);
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -133,7 +134,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-  const commands = await collectCommands(client, api, comments, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt);
+  const commands = await collectCommands(client, api, comments, opts.cursor, floor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -148,7 +149,9 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, readAt: Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
+  // A PR or the control issue read as null had no window read: `readAt` waits for it (#13724 review).
+  const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {

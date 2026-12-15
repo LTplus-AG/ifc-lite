@@ -103,6 +103,36 @@ describe('comment windows (#13724)', () => {
     expect(gh.calls('GET', `${API}/collaborators/maintainer/permission`)).toHaveLength(0);
   });
 
+  it('reaches back at most an hour by REST, however old the cursor', async () => {
+    const { client, restCalls } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [] });
+    await read(client, { since: NOW - 3 * 86_400_000, seen: [] });
+    expect(new URL(restCalls(1)[0].url).searchParams.get('since')).toBe('2026-12-01T11:00:00.000Z');
+  });
+
+  it('takes no command from an older comment that REST returns because it was edited since', async () => {
+    const edited = { ...rest(12, '/queue pause', READ_AT - 60_000), updated_at: iso(NOW - 1_000) };
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [edited, rest(13, '/queue hold')] });
+    expect((await read(client)).world.commands.map((c) => c.commentId)).toEqual([13]);
+  });
+
+  it('drops a pending command whose comment was deleted, and keeps one older than the read', async () => {
+    const base = { target: 1, author: 'maintainer', authorCanWrite: true, body: '/queue hold', grokRun: null };
+    const deleted = { ...base, commentId: 12, createdAt: NOW - 60_000 };
+    const old = { ...base, commentId: 11, createdAt: READ_AT - 60_000 };
+    const elsewhere = { ...base, commentId: 10, target: 2, createdAt: NOW - 60_000 }; // #2 was not read: kept
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [gql(13, 'chatter')] } })] });
+    expect((await read(client, { ...CURSOR, pending: [deleted, old, elsewhere] })).world.commands.map((c) => c.commentId)).toEqual([11, 10]);
+  });
+
+  it.each([
+    ['a PR node came back null', { prs: [null, rawPr(1)] }],
+    ['the control issue came back null', { policy: CONTROL, control: null }],
+  ] as const)('keeps `readAt` when %s: its comments were not read', async (_, s) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, s as Parameters<typeof scriptRepo>[1]);
+    expect((await read(client)).readAt).toBe(READ_AT);
+  });
+
   it('trusts a control window of 40 comments: its window is 50, not 30', async () => {
     const forty = Array.from({ length: 40 }, (_, i) => gql(100 + i, `chatter ${i}`));
     const { client, restCalls } = setup({ policy: CONTROL, control: forty });

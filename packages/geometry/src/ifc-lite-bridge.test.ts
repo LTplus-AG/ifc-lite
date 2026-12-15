@@ -368,8 +368,8 @@ describe('IfcLiteBridge', () => {
 
   // ── init() failing AFTER `new IfcAPI()` must free the handle it built ──
   //
-  // `init()` constructs `this.ifcApi = new IfcAPI()` and THEN replays four
-  // cached settings onto it (`applyMergeLayers` and friends) before marking
+  // `init()` constructs a `new IfcAPI()` and THEN replays five cached
+  // switches onto it (the engine-config-replay helpers) before marking
   // itself initialized. If one of those throws, the handle already exists
   // but is about to be abandoned — the regression is `reset()` nulling the
   // reference without ever calling `free()` on it, which leaks the

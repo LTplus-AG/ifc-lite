@@ -11,9 +11,6 @@
 9 rust/geometry/src/material_layer_index.rs
 2 rust/geometry/src/placement/grid.rs
 2 rust/geometry/src/placement/validate.rs
-2 rust/geometry/src/processors/boolean/operand.rs
-1 rust/geometry/src/processors/boolean/polygonal_boundary.rs
-1 rust/geometry/src/processors/csg_primitive.rs
 2 rust/geometry/src/processors/extrusion_params.rs
 14 rust/geometry/src/processors/sectioned_positions.rs
 3 rust/geometry/src/processors/surface.rs
@@ -27,8 +24,6 @@
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs
 2 rust/geometry/src/profiles/regions.rs
-3 rust/geometry/src/representation/mod.rs
-1 rust/geometry/src/representation/select.rs
 4 rust/geometry/src/router/annotation.rs
 2 rust/geometry/src/router/instancing.rs
 3 rust/geometry/src/router/mapped_item.rs
@@ -44,13 +39,5 @@
 2 rust/processing/src/appearance/evaluated.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
-5 rust/processing/src/element/element_color.rs
-2 rust/processing/src/prepass_styled.rs
-2 rust/processing/src/prepass_type_material.rs
-3 rust/processing/src/processor/color_layer.rs
-1 rust/processing/src/processor/jobs.rs
-3 rust/processing/src/processor/job.rs
-3 rust/processing/src/processor/opening_filter.rs
-16 rust/processing/src/processor/properties.rs
-1 rust/processing/src/processor/quick_metadata.rs
+4 rust/processing/src/processor/properties.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

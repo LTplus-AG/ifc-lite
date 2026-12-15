@@ -40,9 +40,9 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged, globalI
   return (
     <div className="border-b border-border bg-background">
       <div className="px-3 pt-2.5">
-        <h3 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
+        <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
           {title}
-        </h3>
+        </h2>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <span className="shrink-0 font-mono">{entityType}</span>
           {typeLine && (

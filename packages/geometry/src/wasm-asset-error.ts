@@ -26,6 +26,8 @@
  * This library never reloads the page on its own.
  */
 
+import { hostEventTarget } from './host-event-target.js';
+
 /**
  * Dispatched on `globalThis` when a WASM engine binary is unreachable because
  * the deployment rotated assets under a still-open tab. `detail.message`
@@ -145,17 +147,6 @@ export function isWorkerScriptSkewMessage(err: unknown): boolean {
   return messageOf(err).includes(WORKER_SCRIPT_SKEW_SIGNATURE);
 }
 
-interface DomDispatcher {
-  dispatchEvent: (event: Event) => boolean;
-}
-
-function domDispatcher(): DomDispatcher | null {
-  const g = globalThis as unknown as Partial<DomDispatcher> & { CustomEvent?: unknown };
-  return typeof g.dispatchEvent === 'function' && typeof g.CustomEvent === 'function'
-    ? (g as DomDispatcher)
-    : null;
-}
-
 /**
  * If `err` is the version-skew signature, broadcast
  * {@link WASM_ASSET_UNAVAILABLE_EVENT} on `globalThis` so an opted-in host can
@@ -170,14 +161,14 @@ export function notifyIfWasmAssetUnavailable(err: unknown): boolean {
 }
 
 function dispatchAssetUnavailable(message: string, kind: WasmAssetUnavailableKind): void {
-  const target = domDispatcher();
+  const target = hostEventTarget();
   if (!target) return;
   try {
     target.dispatchEvent(
       new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { message, kind } }),
     );
   } catch (err) {
-    // `domDispatcher()` already established that `CustomEvent` and
+    // `hostEventTarget()` already established that `CustomEvent` and
     // `dispatchEvent` exist, so this is a host we did not anticipate. Best
     // effort: the host will not hear about the missing asset, which is exactly
     // the kind of silence worth a line.

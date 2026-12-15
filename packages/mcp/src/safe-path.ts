@@ -41,6 +41,22 @@ import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
 export interface PathContext {
   config: Pick<ServerConfig, 'allowedPaths'>;
   registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
+  /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
+  signal?: AbortSignal;
+  /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
+  pinnedRoots?: readonly string[];
+}
+
+/**
+ * A context whose allowed roots are fixed to the ones in force now. Without
+ * `--allow`, roots include loaded models' directories; a long-lived writer
+ * (a flow's checkpoint store) must not lose its root when a model unloads.
+ * The live registry still guards against overwriting a loaded model. If no
+ * root survives (every one inaccessible), the pin stays empty and refuses
+ * everything; it never falls back to the default workspace roots.
+ */
+export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
+  return { config: {}, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -114,16 +130,20 @@ export async function prepareSafeWritePath(
     .sort((a, b) => b.length - a.length);
 
   for (const root of candidates) {
+    // The target is the allowed root itself, so its folder is not allowed:
+    // the swap may stage a temp there, but the helper must not reap it.
+    // A directory root that also holds the target keeps reaping on.
+    const fileRoot = canonical === root && candidates.every((other) => other === root);
     const rootStat = await lstatIfPresent(root);
     if (!rootStat) {
       // An absent configured root has no descriptor yet. Retain its closest
       // existing ancestor and let the child create only the exact downward
       // components that lead to the approved target.
-      return writePlan(canonical, await closestExistingDirectory(dirname(root)));
+      return writePlan(canonical, await closestExistingDirectory(dirname(root)), fileRoot);
     }
     if (rootStat.isSymbolicLink()) continue;
     if (rootStat.isDirectory()) return writePlan(canonical, root);
-    if (canonical === root && rootStat.isFile()) return writePlan(canonical, dirname(root));
+    if (fileRoot && rootStat.isFile()) return writePlan(canonical, dirname(root), true);
   }
 
   throw new ToolExecutionError({
@@ -214,9 +234,10 @@ async function resolveSafePathWithRoots(
   }
 }
 
-async function writePlan(path: string, anchor: string): Promise<SafeWritePlan> {
+async function writePlan(path: string, anchor: string, fileRoot = false): Promise<SafeWritePlan> {
   const anchorStat = await verifiedDirectoryStat(anchor);
-  return buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
+  const plan = buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
+  return fileRoot ? { ...plan, fileRoot } : plan;
 }
 
 /** Loaded sources are read-only even inside an explicitly allowed directory. */
@@ -258,10 +279,16 @@ const statIfPresent = (path: string) => entryIfPresent(path, true);
 const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
-  const raw = new Set<string>();
-  for (const p of ctx.config.allowedPaths ?? []) {
-    raw.add(resolve(p));
+  if (ctx.pinnedRoots) {
+    // Fixed as pinned: resolving them again would follow a link retargeted since.
+    if (ctx.pinnedRoots.length > 0) return [...ctx.pinnedRoots];
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
+      details: { reason: 'no-pinned-roots' },
+    });
   }
+  const raw = new Set((ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
   if (raw.size === 0) {
     for (const m of ctx.registry.list()) {
       if (m.filePath) raw.add(dirname(m.filePath));
@@ -314,7 +341,8 @@ function ensureWithinRoots(absolute: string, roots: string[]): void {
 }
 
 function isWithinRoot(absolute: string, root: string): boolean {
-  return absolute === root || absolute.startsWith(root + sep);
+  // A filesystem root ('/', 'C:\\') already ends in the separator (#13674).
+  return absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 function rejectIfSensitiveHome(absolute: string): void {

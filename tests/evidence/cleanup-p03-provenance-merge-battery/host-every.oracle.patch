@@ -1,0 +1,11 @@
+--- a/packages/provenance/src/merge-battery-workload.ts
++++ b/packages/provenance/src/merge-battery-workload.ts
+@@ -62,7 +62,7 @@
+ /** Every other grid element hosts one opening (B4.2): enough coupling for the
+  *  spatial rule to have something true to say, few enough that most of the
+  *  model is still plain node-disjoint editing. */
+-const HOST_EVERY = 3;
++const HOST_EVERY = 2;
+ /** Edge length of a hosted opening, metres. Small enough to leave real slack
+  *  inside a unit host, so an opening can be moved both legally and illegally. */
+ const OPENING_SIZE = 0.2;

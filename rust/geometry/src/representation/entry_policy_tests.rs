@@ -459,3 +459,42 @@ fn issue_7781_root_budget_error_names_expansion_without_claiming_a_mapped_item()
         ]
     );
 }
+
+#[test]
+fn opening_reference_keeps_its_identifier_and_ordered_items_13373() {
+    let data = "\
+        #1=IFCCARTESIANPOINT((0.,0.,0.));\
+        #2=IFCCARTESIANPOINT((1.,0.,0.));\
+        #3=IFCSHAPEREPRESENTATION($,' Reference ','SweptSolid',(#2,#1));\
+        #4=IFCSHAPEREPRESENTATION($,'Body-FallBack',' ',(#1));\
+        #5=IFCPRODUCTDEFINITIONSHAPE($,$,(#3,#4));\
+        #6=IFCOPENINGELEMENT('opening',$,$,$,$,$,#5,$,$);\
+        #7=IFCWALL('wall',$,$,$,$,$,#5,$,$);\
+        #8=IFCPRODUCTREPRESENTATION($,$,(#3));\
+        #9=IFCOPENINGELEMENT('legacy',$,$,$,$,$,#8,$,$);";
+    let mut decoder = EntityDecoder::new(data);
+    let opening = decoder.decode_by_id(6).unwrap();
+    let wall = decoder.decode_by_id(7).unwrap();
+    let shape = product_shape(&opening, &mut decoder).unwrap().unwrap();
+    let [reference, body] = shape.representations() else {
+        panic!("expected a reference followed by a fallback body");
+    };
+    assert_eq!(effective_element_rep_type(&opening, reference), Some("Reference"));
+    assert_eq!(effective_element_rep_type(&wall, reference), Some("SweptSolid"));
+    assert_eq!(effective_rep_type(body), Some("Body"));
+    let items = rep_items(reference, &mut decoder).unwrap();
+    assert_eq!(items.iter().map(|item| item.id).collect::<Vec<_>>(), [2, 1]);
+
+    let legacy = decoder.decode_by_id(9).unwrap();
+    assert!(matches!(
+        product_shape(&legacy, &mut decoder),
+        Err(ShapeError::NotAProductDefinitionShape(IfcType::IfcProductRepresentation))
+    ));
+    let probe = product_shape_unchecked(&legacy, &mut decoder).unwrap().unwrap();
+    assert_eq!(probe.representations()[0].id, 3);
+    assert!(matches!(
+        product_shape(&items[0], &mut decoder),
+        Err(ShapeError::NoRepresentationAttribute { element: 2 })
+    ));
+    assert!(matches!(rep_items(&items[0], &mut decoder), Err(ShapeError::MissingItems)));
+}

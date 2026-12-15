@@ -6,7 +6,7 @@
 //! The loop here is byte-identical to the historic inline loop in
 //! `resolve_prepass`; the sharded pre-pass fans slices of it across workers.
 
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use rustc_hash::FxHashMap;
 
 use crate::prepass::{collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, Span};
@@ -39,7 +39,10 @@ pub fn resolve_styled_items_into(
             }
             continue;
         };
-        if styled_item.get_ref(0).is_none() {
+        if styled_item
+            .get_ref(slot::IfcStyledItem::ITEM.index())
+            .is_none()
+        {
             // Orphan styled item (null Item) = a material appearance (#407).
             // Always resolved up front — even in defer mode — or
             // material-only-styled elements render default-gray (#913 §2c).
@@ -186,7 +189,7 @@ fn resolve_geometry_style_values<T: Default>(
             break;
         }
         let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else { continue };
-        let Some(geometry_id) = styled_item.get_ref(0) else { continue };
+        let Some(geometry_id) = styled_item.get_ref(slot::IfcStyledItem::ITEM.index()) else { continue };
         if values.contains_key(&geometry_id) || claimed_without_surface.contains(&geometry_id) {
             continue;
         }

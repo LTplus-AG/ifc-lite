@@ -129,8 +129,10 @@ export interface StartCollabServerOptions {
   authorizeBlob?: BlobAuthorizeFn | null;
   /**
    * Registry authorizer override. The default adapts `authenticate` with a
-   * pseudo-room, which room-BOUND token schemes can never satisfy — those
-   * deployments supply their own (see `createRoomTokenRegistryAuthorizer`).
+   * pseudo-room. Room-scoped credential schemes must not relax their resource
+   * binding to satisfy it; supply an independently trusted project-membership
+   * authorizer instead. `createAccessControl` denies registry access by
+   * default because its room-link tokens carry no such membership.
    * `null` disables auth (anonymous registry).
    */
   authorizeRegistry?: RegistryAuthorizeFn | null;

@@ -37,7 +37,7 @@ import { useVisibleListRows } from './useVisibleListRows';
 import { ListResultsHeaderRow } from './ListResultsHeaderRow';
 import { formatCellValue, compareCells, detectNumericColumns, autoColumnWidth,
   buildGroupedView, flatTotals, buildScheduleRows, rebuildGrouping,
-  type DisplayItem, type Totals, type ScheduleRow } from './list-table-utils';
+  columnIndexOf, type ColumnRef, type DisplayItem, type Totals, type ScheduleRow } from './list-table-utils';
 interface ListResultsTableProps {
   result: ListResult;
   /** List name — used as the export title / filename. */
@@ -58,10 +58,9 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   const { t, locale } = useTranslation(); const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const parentRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortCol, setSortCol] = useState<number | null>(null);
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [sort, setSort] = useState<{ col: ColumnRef; dir: 'asc' | 'desc' } | null>(null);
   const [filterByVisibility, setFilterByVisibility] = useState(true);
-  const [colorByColIdx, setColorByColIdx] = useState<number | null>(null);
+  const [colorByCol, setColorByCol] = useState<ColumnRef | null>(null);
   const [widthOverrides, setWidthOverrides] = useState<Record<string, number>>({});
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
@@ -71,6 +70,11 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   const visibilityActions = useListVisibilityActions();
 
   const columns = result.columns;
+  // Remembered by position and column (#13689): a re-run that reorders columns keeps them on theirs; one that drops it clears them.
+  const sortCol = columnIndexOf(columns, sort?.col), sortDir = sort?.dir ?? 'asc';
+  const colorByColIdx = columnIndexOf(columns, colorByCol);
+  if (sort && sortCol === null) setSort(null);
+  if (colorByCol && colorByColIdx === null) setColorByCol(null);
   const numericCols = useMemo(() => detectNumericColumns(columns, result.rows), [columns, result.rows]);
 
   // Single per-column unit resolution (issue #1573 follow-up), shared with
@@ -190,16 +194,15 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   });
 
   // ── Handlers ──
-  const handleHeaderClick = useCallback((colIndex: number) => {
-    setSortCol((prev) => {
-      if (prev === colIndex) { setSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); return prev; }
-      setSortDir('asc'); return colIndex;
-    });
-  }, []);
+  // A header click (no `dir`) toggles; the menu sets. One pure updater: StrictMode runs updaters twice (#13689).
+  const handleSort = useCallback((index: number, dir?: 'asc' | 'desc') => {
+    const column = columns[index];
+    if (column) setSort((prev) => ({ col: { index, column }, dir: dir ?? (columnIndexOf(columns, prev?.col) === index && prev?.dir === 'asc' ? 'desc' : 'asc') }));
+  }, [columns]);
 
-  const handleColorByColumn = useCallback((col: ColumnDefinition, colIdx: number) => {
+  const handleColorByColumn = useCallback((col: ColumnDefinition, index: number) => {
     activateAutoColorFromColumn(columnToAutoColor(col), col.label ?? col.propertyName);
-    setColorByColIdx(colIdx);
+    setColorByCol({ index, column: col });
   }, [activateAutoColorFromColumn]);
 
   // Toggling a column in/out of the grouping: a second (third, …) column adds
@@ -292,7 +295,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
           totals={totals}
           widthOverrides={widthOverrides}
           setWidthOverrides={setWidthOverrides}
-          onHeaderClick={handleHeaderClick}
+          onHeaderClick={handleSort}
           virtualizer={virtualizer}
           isRowSelected={selection.isSelected}
           onRowActivate={selection.activate}
@@ -313,8 +316,8 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
             coloredColIdx={activeLensId === AUTO_COLOR_FROM_LIST_ID ? colorByColIdx : null}
             materialLayers={!!listRunDefinition(result)?.materialLayers}
             unitSymbol={unitResolver.unitSymbol}
-            onHeaderClick={handleHeaderClick}
-            onSort={(colIdx, dir) => { setSortCol(colIdx); setSortDir(dir); }}
+            onHeaderClick={handleSort}
+            onSort={handleSort}
             onToggleGroup={onGroupingChange ? toggleGroupBy : undefined}
             onToggleSum={toggleSum}
             onColorBy={handleColorByColumn}

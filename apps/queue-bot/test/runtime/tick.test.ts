@@ -16,7 +16,7 @@ import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/sta
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
 import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
 import { failFastPolicy } from '../fixtures/fail-fast-jobs.js';
-import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
+import { MAIN, POLICY_TEXT, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
 import { MemoryStorage } from './doubles.js';
 import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -39,6 +39,10 @@ function greenBatchMemory(): DoMemory {
     admitted(m, P);
     m.batches.push(batch('b-0001', P));
   });
+}
+
+function snapshotOk(): StatusSnapshot {
+  return { at: T0 - 60_000, ok: true, error: null, requests: 0, switches: null, baseSha: null, pause: { manual: null, safety: null }, batches: [], checks: {}, actions: 0, shadowed: 0, holdLabel: 'queue:hold' };
 }
 
 function seed(storage: MemoryStorage, m: DoMemory) {
@@ -374,23 +378,120 @@ describe('runTick', () => {
     await runTick(deps(storage, h, stubRead(() => ({ commands: [command] }))));
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [99] });
   });
-  it('leaves a command on a PR read in part out of the cursor, so the next read hands it over again (#13704 review)', async () => {
+  it('keeps a command on a PR read in part as pending, with only its command line, so no re-read is needed (#13724)', async () => {
     const storage = new MemoryStorage();
     seed(storage, memory());
-    const release = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: T0 };
-    const { report } = await runTick(deps(storage, harness(), stubRead(() => ({ prs: [pr(42, { readIncomplete: true })], commands: [release] }))));
-    expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [] });
-    expect(report.commands).toEqual([]); // reported once, when it applies
+    const body = `Context first.\n\n/queue release\n<!-- grok-bot-run: r-7 -->\n${'x'.repeat(5000)}`;
+    const release = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body, grokRun: null, createdAt: T0 };
+    const hold = { ...release, commentId: 98, target: 'control' as const, body: '/queue pause' };
+    const read = stubRead(() => ({ prs: [pr(42, { readIncomplete: true })], commands: [hold, release] }));
+    const { report } = await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), readAt: T0 - 300_000 })));
+    expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [98], readAt: T0 - 300_000, pending: [{ ...release, body: '/queue release', grokRun: 'r-7' }] });
+    expect(report.commands.map((c) => c.commentId)).toEqual([98]); // the pending one is reported once, when it applies
+    const long = { ...release, body: `/queue hold ${'y'.repeat(600)}` }; // a hold takes a reason
+    await runTick(deps(storage, harness(), stubRead(() => ({ prs: [pr(42, { readIncomplete: true })], commands: [long] }))));
+    expect((storage.data.get('cursor') as { pending: { body: string }[] }).pending[0].body).toHaveLength(500);
   });
 
-  it('a read stopped by a null comment fails the tick with its message, moving no cursor and applying nothing', async () => {
+  it('keeps a pending command whose comment could not be read as pending, unapplied and unreported (#13768 review)', async () => {
     const storage = new MemoryStorage();
     seed(storage, memory());
-    const message = 'GitHub returned comment 2 of the last 2 on PR #42 unread (null); the tick stops until it reads in full (#13700)';
+    const hold = { commentId: 97, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue hold', grokRun: null, createdAt: T0 };
+    const read = stubRead(() => ({ prs: [pr(42)] }));
+    const { report } = await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), held: [hold] })));
+    expect(storage.data.get('cursor')).toMatchObject({ seen: [], pending: [hold] });
+    expect(report.commands).toEqual([]);
+  });
+
+  it('stores the held floors of PRs whose comments REST did not reach, and drops them once read', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const read = stubRead(() => ({ prs: [pr(42)] }));
+    await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), floors: { '42': T0 - 600_000 } })));
+    expect(storage.data.get('cursor')).toMatchObject({ floors: { '42': T0 - 600_000 } });
+    await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), floors: {} })));
+    expect((storage.data.get('cursor') as { floors?: unknown }).floors).toBeUndefined();
+  });
+
+  it('a failed read fails the tick with its message, moving no cursor and applying nothing', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const message = '#42 has 1000 or more comments since 2026-12-01T11:00:00.000Z; the tick stops rather than skip one (#13724)';
     const { report } = await runTick(deps(storage, harness(), async () => { throw new Error(message); }));
     expect(report).toMatchObject({ ok: false, error: message, actions: [] });
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [] });
     expect(storage.data.get('status')).toMatchObject({ ok: false, error: message });
+  });
+
+  // #13724: a long stop pages once, naming when it began and the decisions whose deadline passed meanwhile.
+  describe('a stretch of failing ticks', () => {
+    const COMMENTS = `${API}/issues/77/comments`;
+    async function failingTicks(minutes: number[], opts: { post?: { status: number; body?: unknown }[]; decision?: boolean } = {}) {
+      const storage = new MemoryStorage();
+      seed(storage, memory((m) => {
+        if (opts.decision) m.decisions.push({ id: 'd-0001', hook: 'admit', subject: 42, headSha: P.headSha, requestedAt: T0, deadline: T0 + 60_000, default: 'admit', answer: null });
+      }));
+      storage.data.set('status', { ...snapshotOk(), controlIssue: 77 });
+      const h = harness();
+      const posts = [...(opts.post ?? [])];
+      h.gh.on('POST', COMMENTS, () => posts.shift() ?? { status: 201, body: {} });
+      for (const m of minutes) {
+        const d = { ...deps(storage, h, async () => { throw new Error('GitHub is down'); }), now: () => T0 + m * 60_000 };
+        await runTick(d);
+      }
+      const bodies = h.gh.calls('POST', COMMENTS).map((r) => (r.body as { body: string }).body);
+      return { storage, h, bodies, status: storage.data.get('status') as StatusSnapshot };
+    }
+
+    it('pages the control issue once, after 30 minutes, and records when the stretch began', async () => {
+      const early = await failingTicks([0, 29]);
+      expect(early.bodies).toEqual([]);
+      expect(early.status).toMatchObject({ ok: false, failingSince: T0, stopPaged: false });
+      const { bodies, status } = await failingTicks([0, 15, 30, 31, 60]);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toContain(`**page**: Every tick since ${new Date(T0).toISOString()} failed, the last with: GitHub is down.`);
+      expect(bodies[0]).not.toContain('decision');
+      expect(status).toMatchObject({ failingSince: T0, stopPaged: true });
+    });
+
+    it('counts the decisions whose deadline passed while ticks failed', async () => {
+      const { bodies } = await failingTicks([0, 30], { decision: true });
+      expect(bodies[0]).toContain('1 decision(s) passed the deadline meanwhile: an answer written before it still counts');
+    });
+
+    it('tries a refused page again on the next failing tick', async () => {
+      const { bodies, status } = await failingTicks([0, 30, 31], { post: [{ status: 500, body: { message: 'down' } }] });
+      expect(bodies.length).toBeGreaterThanOrEqual(2);
+      expect(status.stopPaged).toBe(true);
+    });
+
+    it('pages even when the failing ticks spent their whole request budget', async () => {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      storage.data.set('status', { ...snapshotOk(), controlIssue: 77 });
+      const h = harness();
+      h.gh.on('POST', COMMENTS, { status: 201, body: {} });
+      for (const m of [0, 30]) await runTick({ ...deps(storage, h, async () => { throw new Error('budget spent'); }), budget: 0, now: () => T0 + m * 60_000 });
+      expect(h.gh.calls('POST', COMMENTS)).toHaveLength(1);
+    });
+
+    it('pages a stretch that began before any read finished, taking the control issue from the policy read', async () => {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      const h = harness();
+      scriptRepo(h.gh, { policy: { status: 200, body: POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77') }, queueEnabled: { status: 500, body: { message: 'down' } } });
+      h.gh.on('POST', COMMENTS, { status: 201, body: {} });
+      for (const m of [0, 30]) await runTick({ ...deps(storage, h, readWorld), now: () => T0 + m * 60_000 });
+      expect(h.gh.calls('POST', COMMENTS)).toHaveLength(1);
+    });
+
+    it('starts a new stretch after an ok tick', async () => {
+      const { storage, h } = await failingTicks([0, 30]);
+      await runTick({ ...deps(storage, h, stubRead(() => ({ policy: { ...world().policy, controlIssue: 78 } }))), now: () => T0 + 40 * 60_000 });
+      expect(storage.data.get('status')).toMatchObject({ ok: true, failingSince: null, stopPaged: false, controlIssue: 78 }); // the next stop pages #78
+      await runTick({ ...deps(storage, h, async () => { throw new Error('again'); }), now: () => T0 + 50 * 60_000 });
+      expect(storage.data.get('status')).toMatchObject({ ok: false, failingSince: T0 + 50 * 60_000, stopPaged: false });
+    });
   });
 
   describe('/queue release replies only after the hold label is gone (#13224)', () => {

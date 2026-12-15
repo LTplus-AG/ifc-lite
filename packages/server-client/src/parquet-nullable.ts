@@ -38,3 +38,22 @@ export function nullableFloat64Column(
   if (col.nullCount === 0) return Array.from(raw);
   return Array.from(raw, (value, i) => (col.get(i) === null ? null : value));
 }
+
+/**
+ * A required flag column as 0/1 bytes. The server writes flags as Arrow
+ * `Boolean`, whose `toArray()` yields JS booleans, so casting it to
+ * `Uint8Array` and testing `!== 0` read every row as set (#13755). Iterating
+ * walks the chunks once; a null slot reads as 0, and a `Uint8` 0/1 column
+ * decodes the same way.
+ */
+export function flagColumn(
+  table: { getChild(name: string): unknown },
+  name: string
+): Uint8Array {
+  const col = table.getChild(name) as (Iterable<unknown> & { length: number }) | null | undefined;
+  if (!col) throw new Error(`Malformed data model: missing ${name} column`);
+  const out = new Uint8Array(col.length);
+  let row = 0;
+  for (const v of col) out[row++] = v ? 1 : 0;
+  return out;
+}

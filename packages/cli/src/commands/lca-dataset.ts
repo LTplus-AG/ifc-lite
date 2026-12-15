@@ -59,7 +59,11 @@ export async function loadLcaDataset(options: LcaDatasetOptions): Promise<LcaDat
   if (!options.refresh) {
     try {
       const dataset = await readDatasetFile(cached);
-      if (!matchesEdition(requested, dataset.version)) throw new Error(`it holds ${dataset.version}, not ${requested}`);
+      if (!matchesEdition(requested, dataset.version)) {
+        // Named only when it is a KBOB key: a damaged or edited file may hold anything (#13728).
+        const held = matchesEdition('current', dataset.version) ? dataset.version : 'an unrecognised version';
+        throw new Error(`it holds ${held}, not ${requested}`);
+      }
       if (edition === 'current') {
         // `current` moves when KBOB publishes; say which edition the cached copy is.
         const fetched = (await stat(cached)).mtime.toISOString().slice(0, 10);

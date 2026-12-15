@@ -102,7 +102,7 @@ export function TerrainImageryCard({ model }: { model: FederatedModel }) {
     <div className="border-b border-border">
       <div className="p-3 bg-muted flex items-center gap-2">
         <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-        <h4 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{t('terrainImagery.heading')}</h4>
+        <h3 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{t('terrainImagery.heading')}</h3>
       </div>
       {!crs.ok && <p className="px-3 py-2 text-xs text-warn">{crs.reason}</p>}
       {drape ? (

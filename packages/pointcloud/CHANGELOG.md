@@ -1,5 +1,27 @@
 # @ifc-lite/pointcloud
 
+## 0.16.1
+
+### Patch Changes
+
+- [#13266](https://github.com/LTplus-AG/ifc-lite/pull/13266) [`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b) Thanks [@louistrue](https://github.com/louistrue)! - Release the redundant compressed LAZ buffer after opening and report decoder cleanup failures. Preserve error details in collaboration and extension recovery, reject malformed MCP bridge frames, and clarify the types and cleanup paths used by queries and server polling.
+
+- [#13557](https://github.com/LTplus-AG/ifc-lite/pull/13557) [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#13045](https://github.com/LTplus-AG/ifc-lite/pull/13045) [`6471664`](https://github.com/LTplus-AG/ifc-lite/commit/6471664175db76e0f006123be8a2f660d28cd2aa) Thanks [@louistrue](https://github.com/louistrue)! - Distinguish genuine E57 file truncation (`src.size < requiredPhysicalEnd`) from an unexpected I/O short read on a full-size source in `readE57LogicalRange`, and reject negative logical offsets or lengths.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13405](https://github.com/LTplus-AG/ifc-lite/pull/13405) [`50c84cd`](https://github.com/LTplus-AG/ifc-lite/commit/50c84cda008ea4620cd6008e26ec85107bd9cfb5) Thanks [@louistrue](https://github.com/louistrue)! - Decompose E57 channel decoding and streaming chunk assembly into focused internal modules and remove `as unknown as` casts with no public API change.
+- Updated dependencies [[`0cdbb9f`](https://github.com/LTplus-AG/ifc-lite/commit/0cdbb9ff2d01d10511543741301b1f2d6bd4395d), [`71d7953`](https://github.com/LTplus-AG/ifc-lite/commit/71d7953d17f21b9178d7ac4e2cb0a871ae27a382)]:
+  - @ifc-lite/geo@0.2.1
+  - @ifc-lite/wasm-lifecycle@0.3.1
+
 ## 0.16.0
 
 ### Minor Changes

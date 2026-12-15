@@ -149,8 +149,8 @@
  * reported success and exited 0, and the next plain run measured the real file
  * and failed. `lib/module-size-self-pin.mjs` existed to settle that loop to a
  * fixed point. Removing the pin (#3745, above) removes the loop instead: the
- * only file `--update` writes is the allowlist, a `.txt` that `SOURCE_RE` never
- * matches, so the measurement the run starts from IS the tree it leaves behind
+ * only file `--update` writes is the allowlist, a `.txt` that `SOURCE_RE` (in
+ * `lib/module-size-measure.mjs`) never matches, so the measurement the run starts from IS the tree it leaves behind
  * and the settle step had nothing left to settle. The self-pin module went with
  * it. If anything here ever becomes self-rewriting again, that fixed point has
  * to come back with it -- `git log scripts/lib/module-size-self-pin.mjs` is
@@ -179,22 +179,14 @@
  *                      (then main); for odd clones and the test harness
  */
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  LIMIT,
-  countLines,
-  isExempt,
-  parseAllowlist,
-  evaluate,
-  staleRows,
-  planUpdate,
-  renderAllowlist,
-} from './lib/module-size-ratchet.mjs';
-import { changedFilesWarned, describeBase } from './lib/module-size-git.mjs';
+import { LIMIT, parseAllowlist, evaluate, staleRows } from './lib/module-size-ratchet.mjs';
 import { compactAudit } from './lib/module-size-base-audit.mjs';
 import { runMergeBaseAudits } from './lib/module-size-audit-run.mjs';
+import { measureTree } from './lib/module-size-measure.mjs';
+import { runUpdate } from './lib/module-size-update.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
@@ -202,24 +194,10 @@ const REPO_ROOT = join(SCRIPTS_DIR, '..');
 /**
  * Trees walked. `apps/server` is a Rust crate and contributes no TS files.
  * `scripts` is almost entirely .mjs and is where the CI gates themselves live,
- * which is why it joined the walk in #3672.
+ * which is why it joined the walk in #3672. Kept here, not in the measuring
+ * module, so check-ci-path-coverage still sees what this gate reads.
  */
 const SEARCH_DIRS = ['packages', 'apps', 'scripts'];
-
-/** Build output, vendored code and caches — never hand-written modules. */
-const SKIP_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'pkg',
-  'build',
-  'coverage',
-  '.turbo',
-  '.next',
-  'target',
-  '.git',
-]);
-
-const SOURCE_RE = /\.(ts|tsx|mts|cts|mjs|cjs)$/;
 
 function parseArgs(argv) {
   const out = {
@@ -269,38 +247,6 @@ function fail(message) {
   process.exit(1);
 }
 
-/**
- * Fail closed on an unreadable directory. Swallowing one would let the gate
- * report success without having looked at the file that broke the rule — the
- * "passes having verified nothing" shape this whole family of scripts exists
- * to avoid.
- */
-function walk(dir, found) {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    fail(`cannot read directory ${dir}: ${err.message}`);
-  }
-  for (const entry of entries) {
-    if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
-    const full = join(dir, entry.name);
-    // Dirent.isDirectory() is false for a symlinked directory; stat follows it.
-    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && safeIsDir(full));
-    if (isDir) walk(full, found);
-    else if (SOURCE_RE.test(entry.name)) found.push(full);
-  }
-  return found;
-}
-
-function safeIsDir(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 const args = parseArgs(process.argv.slice(2));
 
 let allowlistText;
@@ -317,126 +263,22 @@ try {
   fail(err.message);
 }
 
-// Every search root must exist and must be a directory. A glob that resolved
-// to nothing is the classic vacuous pass, so it is an error, never a skip.
-const paths = [];
-for (const dir of SEARCH_DIRS) {
-  const full = join(args.root, dir);
-  if (!safeIsDir(full)) fail(`search root ${full} does not exist or is not a directory`);
-  walk(full, paths);
-}
-
-const files = paths
-  .map((p) => ({ rel: relative(args.root, p).split('\\').join('/'), path: p }))
-  .filter(({ rel }) => !isExempt(rel))
-  .map(({ rel, path }) => ({ rel, lines: countLines(readFileSync(path, 'utf8')) }));
-
-if (files.length === 0) {
-  fail(
-    `no TypeScript or Node-script files matched under ${SEARCH_DIRS.join(', ')} in ${args.root}. ` +
-      'Exiting 0 here would certify a tree nobody looked at.',
-  );
-}
+const files = measureTree(args.root, SEARCH_DIRS, fail);
 
 if (args.update) {
-  // Scoped by default; `--all` is the deliberate act, so the annexation can
-  // only happen when someone asked for it and said so in a PR.
-  let changed = null;
-  let scopeNote =
-    'check-module-size: --all: re-recording EVERY row in the tree, ' +
-    'including rows this change never touched.';
-  if (!args.all) {
-    const derived = changedFilesWarned(args.root, args.base);
-    if (derived.error !== undefined) {
-      fail(
-        `--update re-records only the files your change touched, and deriving those needs git.\n\n` +
-          `  ${derived.error}\n\n` +
-          `Run it at the top of a worktree with an \`origin/main\` or \`main\` base, or pass\n` +
-          `--all for a deliberate repo-wide regenerate — which also re-records every stale\n` +
-          `row in the tree, so it belongs in its own PR rather than bundled into yours.\n\n` +
-          `Nothing was written.`,
-      );
-    }
-    changed = derived.changed;
-    // Report the population scoping can ACT on, not every changed path. A PR
-    // touching a lockfile, some docs and one module was printing "scoped to 200
-    // changed file(s)" next to "0 lowered, 0 removed", which reads as the
-    // scoping having silently done nothing.
-    const actionable = [...changed].filter(
-      (rel) => SOURCE_RE.test(rel) && !isExempt(rel) && SEARCH_DIRS.some((d) => rel.startsWith(`${d}/`)),
-    ).length;
-    scopeNote =
-      `check-module-size: scoped to ${actionable} changed module(s) ` +
-      `(of ${changed.size} changed path(s)) vs ${describeBase(derived.base)}; ` +
-      `pass --all to re-record every row.`;
-  }
-  console.log(scopeNote);
-
-  const { next, raised, added, lowered, removed } = planUpdate(files, allowlist, changed);
-
-  const loosening = [...raised, ...added];
-  if (loosening.length > 0 && !args.allowRaise) {
-    fail(
-      `refusing to loosen the ratchet.\n\n` +
-        (raised.length > 0
-          ? `Allowlisted file(s) now PAST their budget — recording the new count is a raise:\n\n${raised.join('\n')}\n\n`
-          : '') +
-        (added.length > 0
-          ? `File(s) over ${LIMIT} lines with no row — recording them is a new exemption:\n\n${added.join('\n')}\n\n`
-          : '') +
-        `Shrink or split them (AGENTS.md house rule). If the growth is genuinely\n` +
-        `justified, say why in the PR and re-run with --allow-raise; the row itself\n` +
-        `is the reviewable line.\n\n` +
-        `Nothing was written.`,
-    );
-  }
-
-  if (next.size === 0) {
-    fail(
-      `refusing to write an allowlist with 0 rows: ${files.length} files measured and none ` +
-        `over ${LIMIT} lines. That is either a genuinely clean tree — in which case delete ` +
-        `the allowlist deliberately — or a --root that scanned the wrong place.`,
-    );
-  }
-
-  writeFileSync(args.allowlist, renderAllowlist(allowlistText, next));
-
-  for (const row of lowered) console.log(`lowered:${row}`);
-  for (const row of removed) console.log(`removed:${row}`);
-  for (const row of raised) console.log(`RAISED:${row}`);
-  for (const row of added) console.log(`ADDED:${row}`);
-  console.log(
-    `check-module-size: wrote ${next.size} rows to ${args.allowlist} ` +
-      `(${lowered.length} lowered, ${removed.length} removed, ${raised.length} raised, ${added.length} added).`,
-  );
-
-  // Re-evaluate against what was actually WRITTEN, and exit on the answer.
-  // A scoped regenerate leaves inherited growth untouched by design, so it used
-  // to print "Commit both." and exit 0 while the gate stayed red -- reporting
-  // success for a run that fixed nothing the contributor was failing on. The
-  // docstring admitted this in prose and the code did not act on it, which is
-  // the same shape as the header claim this whole issue is about.
-  //
-  // `files` is still the right measurement to check against: the one write above
-  // is the allowlist, whose `.txt` path `SOURCE_RE` never matches, so nothing in
-  // the measured population moved and a second walk would re-derive the same
-  // answer. That was NOT true while this file carried the digest pin, which is
-  // how the check could confirm a baseline the same run had broken (#3727).
-  const after = evaluate(files, next);
-  if (after.newOffenders.length > 0 || after.grew.length > 0) {
-    console.error(`
-check-module-size: the allowlist was rewritten, but the gate is STILL RED for
-files outside this change's scope:\n
-${[...after.newOffenders, ...after.grew].join('\n')}
-
-That growth came from main, not from your change, so a scoped regenerate cannot
-reach it. Clear it with a maintainer sweep in its OWN commit and its own PR:
-
-  pnpm lint:module-size-baseline --all --allow-raise
-`);
-    process.exit(1);
-  }
-  process.exit(0);
+  const stillRed = runUpdate({
+    root: args.root,
+    searchDirs: SEARCH_DIRS,
+    allowlistPath: args.allowlist,
+    baseRef: args.base,
+    all: args.all,
+    allowRaise: args.allowRaise,
+    files,
+    allowlist,
+    allowlistText,
+    fail,
+  });
+  process.exit(stillRed ? 1 : 0);
 }
 
 let failed = false;

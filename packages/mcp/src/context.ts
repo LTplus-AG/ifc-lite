@@ -185,6 +185,12 @@ export interface ServerConfig {
    * are requests and never populate this host-controlled map.
    */
   flowGrants?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Exact `secret.read:<NAME>` grants for `bcf_publication_check`'s
+   * `token_env`. The caller's capability list only requests a secret; the
+   * environment is read only when this host-controlled list grants it.
+   */
+  bcfPublicationGrants?: readonly string[];
   /** When true, the MCP CLI auto-opens the viewer at startup. */
   autoOpenViewer?: boolean;
   /** Preferred viewer port (0 = auto). */

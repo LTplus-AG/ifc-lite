@@ -137,6 +137,12 @@ function assertUniqueSetKeys<T>(
   }
 }
 
+/** Reject element component keys that `encodeElement` would reject, without
+ *  the hashes: lets the convergence oracle refuse the same states (#13756). */
+export function assertUniqueComponentKeys(keys: readonly string[]): void {
+  assertUniqueSetKeys([...keys].sort(compareUtf8), (k) => k, 'element.components');
+}
+
 /** Growable little-endian byte writer implementing the common framing rules
  *  from spec §3.2 (magic header, length-prefixed strings, LE integers/floats). */
 class ByteWriter {

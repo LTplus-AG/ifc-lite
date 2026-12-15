@@ -79,8 +79,11 @@ export function mergeClassPass(parsed) {
   const merged = [];
   for (const cls of DEFECT_CLASSES) {
     const candidates = withClassPass
-      .map(({ model, obj }) => ({ model, ...rowFor(obj, cls) }))
-      .filter((c) => c.row !== undefined);
+      .map(({ model, obj }) => {
+        const found = rowFor(obj, cls);
+        return found && { model, ...found };
+      })
+      .filter(Boolean);
     if (candidates.length !== withClassPass.length) continue; // not every contributing model passed this class
 
     // An explicit verdict outranks an inferred one, whichever way it points.

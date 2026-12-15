@@ -1935,6 +1935,8 @@ const SITED = FIXTURE_APPLICABLE[0];
 const UNSITED = DEFECT_CLASSES.find((c) => !FIXTURE_APPLICABLE.includes(c));
 const DISMISSALS = ['not applicable here', 'Not-applicable: no bound', 'n/a, nothing numeric', 'this class does not apply'];
 /** classPass() with `cls`'s row replaced by a verdict-less row carrying `why`. */
+/** The first class twice: once with no verdict, then with an explicit one. */
+const MISSING_THEN_EXPLICIT = [...withoutVerdicts(classPass()).slice(0, 1), ...classPass()];
 const withUnlabelled = (cls, why) => classPass().map((row) => (row.class === cls ? { class: cls, why } : row));
 
 test('#13758 PASS: class_pass rows with no verdict key read as clear, with a warning', () => {
@@ -1974,8 +1976,7 @@ test('#13758 FAIL: a missing verdict does not excuse the rest of the pass', () =
   assert.match(r2.out, /CLASS_PASS_INCOMPLETE/);
 
   // Missing first, explicit second: still a duplicate, refused before any verdict is chosen.
-  const dup = [...withoutVerdicts(classPass()).slice(0, 1), ...classPass()];
-  const r3 = run(response({ class_pass: dup }));
+  const r3 = run(response({ class_pass: MISSING_THEN_EXPLICIT }));
   assert.equal(r3.code, 1, r3.out);
   assert.match(r3.out, /appears twice/);
   assert.doesNotMatch(r3.out, READ_AS);
@@ -2010,8 +2011,7 @@ test('#13758 ensemble: a verdict-less dismissal on a sited class is still refuse
 });
 
 test('#13758 ensemble: a model naming one class twice contributes no row for it', () => {
-  const dup = [...withoutVerdicts(classPass()).slice(0, 1), ...classPass()];
-  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: dup } }]);
+  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: MISSING_THEN_EXPLICIT } }]);
   assert.ok(!merged.some((r) => r.class === DEFECT_CLASSES[0]), JSON.stringify(merged[0]));
 });
 

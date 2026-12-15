@@ -1,0 +1,10 @@
+diff --git a/packages/provenance/src/merge-battery-sensitivity.ts b/packages/provenance/src/merge-battery-sensitivity.ts
+--- a/packages/provenance/src/merge-battery-sensitivity.ts
++++ b/packages/provenance/src/merge-battery-sensitivity.ts
+@@ -192,5 +192,5 @@
+   for (const cell of SENSITIVITY_CELLS) {
+     const semantics: MergeSemantics = { cuts: cell.cuts, containment: cell.containment };
+-    matched[cell.key] = await runSensitivityCell(cell.label, semantics, semantics, shared);
++    matched[cell.key] = await runSensitivityCell(cell.label, semantics, DEFAULT_MERGE_SEMANTICS, shared);
+     if (cell.key === 'lazyEnforced') continue;
+     regenerated[cell.key] = await runSensitivityCell(cell.label, semantics, semantics, shared);

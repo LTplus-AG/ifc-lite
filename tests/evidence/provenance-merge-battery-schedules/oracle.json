@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Offset the seeded schedule stream so it no longer reproduces the pinned containment rejection (#13375).",
+  "key": "packages/provenance/src/merge-battery-schedules.ts",
+  "mutation": "tests/evidence/provenance-merge-battery-schedules/seed.oracle.patch",
+  "test": "packages/provenance/test/merge-battery-experiments.test.ts"
+}

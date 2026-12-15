@@ -17,6 +17,11 @@
  *   --dist-branch apps/viewer/dist --iters 5 --headed
  *   --branch-revision <built-source-sha> --browser-executable /path/to/chrome
  * Use --fault-inject-ms 2000 --fault-inject-side branch to exercise delay detection.
+ * --cdp-url (or IFC_GPU_CDP_URL) attaches to caller-owned Chromium with a new
+ * context per sample. --viewer-origin specifies the origin reachable from
+ * Chromium when the local listener is exposed through a tunnel or proxy.
+ * --listen-host optionally selects the server bind address. Fixtures must be
+ * visible at the same paths on the browser host (WSL paths map for Windows Chrome).
  * Real GPU: Chrome launches with the host's IFC_GPU_CHROME_ARGS when set (what
  * ifc-gpu-check exports; inside a benchmark admission export it yourself), else
  * the default WebGPU flags, which headless Chrome may serve from SwiftShader.
@@ -34,7 +39,7 @@ import { browserFixtureKey, validateBrowserFixtures } from './browser-cold-fixtu
 import { requireSpanSource } from './browser-span-source.mjs';
 import { prepareBrowserOutputs } from './browser-cold-outputs.js';
 import { closeBrowserWithTimeout, closeContextWithTimeout, raceWithTimeout } from './browser-cold-teardown.js';
-import { coldAbBrowserArgs } from './browser-cold-launch.mjs';
+import { coldAbBrowserArgs, coldAbViewerOrigin, isHardwareColdAbAdapter, openColdAbBrowser, openColdAbContext, readColdAbGpuFlags, setColdAbCdpFile } from './browser-cold-launch.mjs';
 import { existsSync, readFileSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -59,7 +64,7 @@ function flag(name: string): string | null {
   return i !== -1 ? argv[i + 1] : null;
 }
 const FLAGS_WITH_VALUE = new Set([
-  '--browser-executable', '--corpus', '--iters', '--dist-base', '--dist-branch', '--port',
+  '--cdp-url', '--viewer-origin', '--listen-host', '--browser-executable', '--corpus', '--iters', '--dist-base', '--dist-branch', '--port',
   '--base-revision', '--branch-revision', '--base-label', '--branch-label', '--jsonl', '--report-json', '--results-dir',
   '--fault-inject-ms', '--fault-inject-side', '--fault-inject-pattern', '--timeout-ms', '--close-timeout-ms',
 ]);
@@ -74,8 +79,14 @@ if (!Number.isInteger(ITERS) || ITERS < 1) {
   console.error(`browser-cold-ab: --iters must be a positive integer (got ${flag('--iters')})`);
   process.exit(2);
 }
+for (const name of ['--cdp-url', '--viewer-origin', '--listen-host']) {
+  const value = flag(name);
+  if (argv.includes(name) && (!value || value.startsWith('--'))) throw new Error(`${name} requires a value`);
+}
+const cdpUrl = flag('--cdp-url') ?? (process.env.IFC_GPU_CDP_URL || null);
 const browserExecutable = flag('--browser-executable');
 const headed = argv.includes('--headed');
+if (cdpUrl && (browserExecutable || headed)) throw new Error('CDP attachment cannot be combined with local browser launch options');
 const browserLaunchOptions = {
   headless: !headed,
   ...(browserExecutable ? { executablePath: resolve(browserExecutable) } : {}),
@@ -90,6 +101,7 @@ const PORT = Number(flag('--port') ?? '3000');
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   throw new Error('--port must be an integer between 1 and 65535');
 }
+const viewerOrigin = coldAbViewerOrigin(PORT, flag('--viewer-origin'));
 const BASE_LABEL = flag('--base-label') ?? (DIST_BASE ? 'base' : 'run-A');
 const BRANCH_LABEL = flag('--branch-label') ?? (DIST_BASE ? 'branch' : 'run-B');
 const RESULTS_DIR = resolve(ROOT, flag('--results-dir') ?? `scripts/perf/.browser-cold-ab-results/run-${Date.now()}-${process.pid}`);
@@ -161,11 +173,17 @@ writeFileSync(join(RESULTS_DIR, 'source-revisions.json'), JSON.stringify(sourceR
 // ---------------------------------------------------------------------------
 // Minimal static server, root swappable between rounds without a restart —
 // avoids running two `vite preview` processes just to alternate which build
-// ViewerBenchmarkPage's hardcoded `http://localhost:PORT` navigates to.
+// ViewerBenchmarkPage navigates to the configured origin.
 // ---------------------------------------------------------------------------
 let currentRoot = DIST_BRANCH;
-const server = await startStaticServer({ port: PORT, root: () => currentRoot });
-console.log(`browser-cold-ab: serving on http://localhost:${PORT} (root swaps per side)`);
+let indexServed = 0;
+const server = await startStaticServer({
+  port: PORT,
+  host: flag('--listen-host') ?? undefined,
+  root: () => currentRoot,
+  onServe: (pathname) => { if (pathname === '/') indexServed++; },
+});
+console.log(`browser-cold-ab: viewer origin ${viewerOrigin} (root swaps per side)`);
 
 // ---------------------------------------------------------------------------
 // Interleaved sampling
@@ -179,7 +197,7 @@ let warnedSoftwareAdapter = false;
 let failures = 0;
 let ok = 0;
 
-for (let iter = 1; iter <= ITERS; iter++) {
+samples: for (let iter = 1; iter <= ITERS; iter++) {
   for (let slot = 0; slot < sides.length; slot++) {
     const side = sides[slot];
     const label = labelOf(side, slot);
@@ -190,27 +208,30 @@ for (let iter = 1; iter <= ITERS; iter++) {
       const tag = `${label}/${fixture.name}/round${iter}`;
       console.log(`browser-cold-ab: ${tag}${injectHere ? `  [fault-inject +${FAULT_MS}ms on ${FAULT_PATTERN}]` : ''}`);
 
-      // Brand-new process per sample: no persistent context, no shared cache,
-      // WASM instantiation and worker startup both start from zero.
+      // Each sample owns a fresh context. Local launch also owns the process.
       let browser: Browser | undefined;
       let context: BrowserContext | undefined;
       let page: Page | undefined;
       let bp: ViewerBenchmarkPage | undefined;
       let record: Record<string, unknown> = { side: label, fixture: fixture.name, round: iter, ok: false,
-        browserExecutable: browserExecutable ? resolve(browserExecutable) : chromium.executablePath(),
-        browserLaunchOptions,
+        browserMode: cdpUrl ? 'cdp' : 'launch',
+        viewerOrigin,
+        ...(cdpUrl ? {} : {
+          browserExecutable: browserExecutable ? resolve(browserExecutable) : chromium.executablePath(),
+          browserLaunchOptions,
+        }),
       };
       try {
-        browser = await chromium.launch(browserLaunchOptions);
+        browser = await openColdAbBrowser(chromium, browserLaunchOptions, cdpUrl, CLOSE_TIMEOUT_MS);
         record.browserVersion = browser.version();
         // #4116-class risk: newContext()/newPage() ride the same CDP connection
         // as close(), but Playwright exposes no `timeout` option for either
         // (unlike chromium.launch(), which defaults to 30s on its own). Bound
         // them with the same helper and deadline so a stuck setup is reported
         // like any other sample failure instead of hanging the harness.
-        context = await raceWithTimeout(browser.newContext(), CLOSE_TIMEOUT_MS, 'browser.newContext()');
+        context = await openColdAbContext(browser, CLOSE_TIMEOUT_MS, raceWithTimeout, closeContextWithTimeout);
         page = await raceWithTimeout(context.newPage(), CLOSE_TIMEOUT_MS, 'context.newPage()');
-        bp = new ViewerBenchmarkPage(page, `http://localhost:${PORT}`);
+        bp = new ViewerBenchmarkPage(page, viewerOrigin);
         if (injectHere) {
           const pattern = new RegExp(FAULT_PATTERN);
           await context.route('**/*', async (route) => {
@@ -223,8 +244,29 @@ for (let iter = 1; iter <= ITERS; iter++) {
 
         const sizeMB = statSync(fixture.path).size / (1024 * 1024);
         const timeoutMs = Math.max(TIMEOUT_MS, sizeMB > 200 ? 600000 : sizeMB > 50 ? 300000 : TIMEOUT_MS);
-        const metrics = await runColdSample(bp, { fixturePath: fixture.path, timeoutMs, afterSetup: async () => {
+        const indexBeforeSetup = indexServed;
+        const fileSession = cdpUrl
+          ? await raceWithTimeout(context.newCDPSession(page), CLOSE_TIMEOUT_MS, 'file input CDP session') : null;
+        if (fileSession) {
+          record.browserGpuFlags = await raceWithTimeout(readColdAbGpuFlags(fileSession), CLOSE_TIMEOUT_MS, 'CDP browser flags')
+            .catch(() => /* swallow-ok: command-line metadata unavailable */ null);
+        }
+        const attachFile = fileSession ? async (path: string) => {
+          let browserPath = path;
+          if (process.platform === 'linux' && /Windows/i.test(String(record.userAgent))) {
+            const mapped = spawnSync('wslpath', ['-w', path], { encoding: 'utf8', timeout: CLOSE_TIMEOUT_MS });
+            if (mapped.status !== 0 || !mapped.stdout.trim()) throw new Error('Could not map the fixture path for Windows Chromium');
+            browserPath = mapped.stdout.trimEnd();
+          }
+          await raceWithTimeout(setColdAbCdpFile(fileSession, browserPath), timeoutMs, 'CDP file selection');
+          // The sample-owned context closes the page and session in finally.
+        } : undefined;
+        const metrics = await runColdSample(bp, { fixturePath: fixture.path, timeoutMs, attachFile, afterSetup: async () => {
+          if (cdpUrl && (new URL(page!.url()).origin !== viewerOrigin || indexServed === indexBeforeSetup)) {
+            throw new Error('Attached Chromium did not load the viewer from the harness distribution server');
+          }
           const isolation = await page!.evaluate(() => ({
+            userAgent: navigator.userAgent,
             crossOriginIsolated: globalThis.crossOriginIsolated,
             sharedArrayBufferAvailable: typeof SharedArrayBuffer !== 'undefined',
           }));
@@ -249,16 +291,28 @@ for (let iter = 1; iter <= ITERS; iter++) {
         // WSL/CI) initialises the renderer slowly enough to measure a different
         // load than a real GPU does. Say so once, and archive it with the sample.
         const adapter = await raceWithTimeout(page.evaluate(async () => {
+          const host = globalThis as typeof globalThis & {
+            __ifc_lite_render_stats__?: () => { adapter?: { vendor?: string; architecture?: string } | null };
+          };
+          const renderer = host.__ifc_lite_render_stats__?.()?.adapter ?? null;
           const a = await navigator.gpu?.requestAdapter();
           if (!a) return null;
           const fallback = 'isFallbackAdapter' in a && typeof a.isFallbackAdapter === 'boolean'
             ? a.isFallbackAdapter : a.info?.isFallbackAdapter;
-          return { architecture: a.info?.architecture ?? '', fallback: typeof fallback === 'boolean' ? fallback : null };
+          return {
+            renderer,
+            architecture: a.info?.architecture ?? '', vendor: a.info?.vendor ?? '',
+            device: a.info?.device ?? '', description: a.info?.description ?? '',
+            fallback: typeof fallback === 'boolean' ? fallback : null,
+          };
         }), CLOSE_TIMEOUT_MS, 'gpu adapter diagnostics').catch((error) => {
           console.warn('browser-cold-ab: adapter diagnostics failed', error);
           return null;
         });
         record.gpuAdapter = adapter;
+        if (cdpUrl && !isHardwareColdAbAdapter(adapter)) {
+          throw new Error('CDP sample requires an identifiable hardware WebGPU adapter');
+        }
         if (!warnedSoftwareAdapter && (!adapter || adapter.fallback !== false || adapter.architecture === 'swiftshader')) {
           warnedSoftwareAdapter = true;
           const diagnostic = !adapter ? 'no WebGPU adapter' : adapter.fallback === true || adapter.architecture === 'swiftshader'
@@ -266,7 +320,7 @@ for (let iter = 1; iter <= ITERS; iter++) {
           console.warn(`browser-cold-ab: WARNING ${diagnostic}; timings are not qualified as real-GPU numbers. For a real GPU from WSL use a Windows Chrome launcher (see scripts/perf/frame-gpu-chrome.ts).`);
         }
         // Separate visual artifact, captured after the observed timing boundary.
-        await page.screenshot({ path: join(RESULTS_DIR,
+        await page.screenshot({ timeout: CLOSE_TIMEOUT_MS, path: join(RESULTS_DIR,
           `${label}-${browserFixtureKey(fixture.name)}-r${iter}.png`) });
         writeFileSync(join(RESULTS_DIR, `${label}-${browserFixtureKey(fixture.name)}-r${iter}.console.log`), bp.getConsoleLogs().join('\n'));
       } catch (err) {
@@ -282,7 +336,7 @@ for (let iter = 1; iter <= ITERS; iter++) {
         }
         const failBase = join(RESULTS_DIR, `FAILED-${label}-${browserFixtureKey(fixture.name)}-r${iter}-${Date.now()}`);
         try {
-          await page?.screenshot({ path: `${failBase}.png`, fullPage: false });
+          await page?.screenshot({ path: `${failBase}.png`, fullPage: false, timeout: CLOSE_TIMEOUT_MS });
         } catch (archiveError) {
           record.screenshotArchiveError = String(archiveError);
         }
@@ -306,6 +360,7 @@ for (let iter = 1; iter <= ITERS; iter++) {
           record.contextCloseError = contextCloseError;
           console.error(`browser-cold-ab: context cleanup failed: ${contextCloseError}`);
         }
+        // Playwright closes local launches and disconnects CDP attachments.
         const browserCloseError = await closeBrowserWithTimeout(browser, CLOSE_TIMEOUT_MS);
         if (browserCloseError) {
           record.browserCloseError = browserCloseError;
@@ -315,12 +370,14 @@ for (let iter = 1; iter <= ITERS; iter++) {
 
       if (record.ok && (record.contextCloseError || record.browserCloseError)) {
         record.ok = false;
-        record.error = 'Owned browser cleanup failed; fresh-process qualification invalid';
+        record.error = 'Browser cleanup failed; sample isolation invalid';
       }
       writeFileSync(join(RESULTS_DIR, `${label}-${browserFixtureKey(fixture.name)}-r${iter}.json`), JSON.stringify(record, null, 2));
       if (record.ok) ok++;
       else failures++;
       appendFileSync(JSONL_OUT, JSON.stringify(record) + '\n');
+      // A failed cleanup on the shared process can affect the next sample.
+      if (cdpUrl && (record.contextCloseError || record.browserCloseError)) break samples;
     }
   }
 }

@@ -12,10 +12,11 @@ import type { ViewerBenchmarkMetrics, ViewerBenchmarkPage } from '../../tests/be
  */
 export async function runColdSample(
   bp: ViewerBenchmarkPage,
-  options: { fixturePath: string; timeoutMs: number; afterSetup?: () => Promise<void> },
+  options: { fixturePath: string; timeoutMs: number; afterSetup?: () => Promise<void>; attachFile?: (path: string) => Promise<void> },
 ): Promise<ViewerBenchmarkMetrics> {
   await bp.setup();
   await options.afterSetup?.();
-  await bp.loadUntilReady(options.fixturePath, options.timeoutMs);
+  if (options.attachFile) await bp.loadUntilReady(options.fixturePath, options.timeoutMs, options.attachFile);
+  else await bp.loadUntilReady(options.fixturePath, options.timeoutMs);
   return bp.getMetrics();
 }

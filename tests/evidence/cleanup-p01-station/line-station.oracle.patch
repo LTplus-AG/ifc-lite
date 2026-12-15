@@ -2,7 +2,7 @@
 diff --git a/rust/geometry/src/processors/sectioned_positions/station.rs b/rust/geometry/src/processors/sectioned_positions/station.rs
 --- a/rust/geometry/src/processors/sectioned_positions/station.rs
 +++ b/rust/geometry/src/processors/sectioned_positions/station.rs
-@@ -30,5 +30,5 @@
+@@ -31,5 +31,5 @@
              distance_along
                  * vector
 -                    .real_at(slot::IfcVector::ORIENTATION.index())

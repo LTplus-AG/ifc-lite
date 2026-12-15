@@ -132,8 +132,10 @@ impl PositionAlongDirectrix {
     }
 
     fn parse_distance_expression(entity: &DecodedEntity) -> Result<Self> {
-        // The non-linear fallback historically accepts a record of another
-        // type if its fields have this shape. Keep that policy for bad references.
+        // `parse` sends every record that is not an `IfcAxis2PlacementLinear`
+        // here without checking for `IfcDistanceExpression`. A record of
+        // another type with this field shape is still read (tolerated), so
+        // these reads use `.index()` to skip the debug owner assertion.
         let distance_along = entity
             .real_at(IfcDistanceExpression::DISTANCE_ALONG.index())
             .ok_or_else(|| {

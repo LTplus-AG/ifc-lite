@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Convert an IFC4X3 parameter to a station in profile length units.
+//! Convert an IFC4X3 parameter to a station in the file's length unit.
 //! A length measure already denotes a station and bypasses this conversion.
 
 use crate::{Error, Result};
@@ -27,6 +27,7 @@ pub(super) fn parameter_distance(
                     .ref_at(slot::IfcLine::DIR)
                     .ok_or_else(|| Error::geometry("IfcLine missing Dir".to_string()))?,
             )?;
+            // `Dir`'s target type is not checked, so `.index()` keeps it tolerated.
             distance_along
                 * vector
                     .real_at(slot::IfcVector::MAGNITUDE.index())

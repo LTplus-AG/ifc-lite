@@ -126,8 +126,8 @@ export function loadPreserved(repoRoot) {
 
 /**
  * Rows `after` gained over `before` (the merge base's snapshot): a file or
- * drafting value with no row there, or a cap above its old one. A file git
- * pairs as a rename keeps its old row (`renamedFrom` maps new path to old).
+ * drafting value with no row there, or a cap above its old one. An exactly
+ * renamed file keeps its old row (`renamedFrom` maps new path to old).
  * {@link DRAFTING_CEILING} bounds drafting rows absolutely; this stops them
  * growing back once main has lowered them.
  */

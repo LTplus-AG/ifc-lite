@@ -17,8 +17,8 @@
  * baseline, that snapshot is per file on purpose (a cap is what stops a new
  * `<select>` from being preserved), and it only shrinks. Enforced here:
  *   - a cap above what its file still has fails, so the slack cannot be reused;
- *   - against the merge base with main, a new `selects` row or a raised cap
- *     fails (a renamed file keeps its row);
+ *   - against the merge base with main, a new row or a raised cap fails, for
+ *     selects and drafting alike (only an exact rename keeps its row);
  *   - drafting rows may not exceed DRAFTING_CEILING in lib/ui-drift.mjs.
  */
 import { spawnSync } from 'node:child_process';
@@ -26,12 +26,34 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readBlobAt, resolveBase, underCi } from './lib/module-size-git.mjs';
+import { canonicalMainRefIn } from './lib/canonical-remote.mjs';
+import { underCi } from './lib/module-size-git.mjs';
 import { loadPreserved, PRESERVED_PATH, scanTree, snapshotGrowth, sum } from './lib/ui-drift.mjs';
+
+const git = (root, ...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+
+/**
+ * The merge base the snapshot is compared with. The default is the canonical
+ * remote's main, fully qualified (`refs/remotes/origin/main`): an abbreviated
+ * `origin/main` loses to a tag or branch of that name. Under CI there is no
+ * fallback, so a missing remote base fails; locally a stale `refs/heads/main`
+ * is tried with a warning. `--base` is taken as given.
+ */
+function snapshotBase(root, ref) {
+  const remote = `refs/remotes/${canonicalMainRefIn(root)}`;
+  const candidates = ref !== null ? [ref] : underCi() ? [remote] : [remote, 'refs/heads/main'];
+  for (const candidate of candidates) {
+    const merged = git(root, 'merge-base', candidate, 'HEAD');
+    if (merged.status === 0 && merged.stdout.trim()) {
+      return { ref: candidate, sha: merged.stdout.trim(), fellBack: candidate !== candidates[0], wanted: candidates[0] };
+    }
+  }
+  return { error: `no merge base with ${candidates.join(' or ')}` };
+}
 
 /** `snapshotGrowth` against the merge base's snapshot, or [] when there is none to compare with. */
 function growthSinceBase(root, snapshot, ref) {
-  const base = resolveBase(root, { ref });
+  const base = snapshotBase(root, ref);
   if (base.error !== undefined) {
     if (underCi()) throw new Error(`${base.error}, so the ${PRESERVED_PATH} growth check cannot run; fetch main or pass --base`);
     console.warn(`UI drift: ${base.error}; the ${PRESERVED_PATH} growth check is SKIPPED (pass --base <ref>)`);
@@ -40,20 +62,25 @@ function growthSinceBase(root, snapshot, ref) {
   if (base.fellBack) {
     console.warn(`UI drift: no merge base with ${base.wanted}; the ${PRESERVED_PATH} growth check uses local '${base.ref}', which may be stale`);
   }
-  const text = readBlobAt(root, base.sha, PRESERVED_PATH);
-  if (text === null) return []; // the snapshot is new on this branch
-  const diff = spawnSync('git', ['diff', '--name-status', '-z', '-M', base.sha, '--', 'apps/viewer/src/'], { cwd: root, encoding: 'utf8' });
+  // Only "not in the base tree" means the snapshot is new on this branch; any other git failure fails closed.
+  const listed = git(root, 'ls-tree', '--name-only', base.sha, '--', PRESERVED_PATH);
+  if (listed.status !== 0) throw new Error(`git ls-tree at ${base.sha} failed: ${listed.stderr.trim()}`);
+  if (listed.stdout.trim() === '') return [];
+  const shown = git(root, 'show', `${base.sha}:${PRESERVED_PATH}`);
+  if (shown.status !== 0) throw new Error(`cannot read ${PRESERVED_PATH} at ${base.sha}: ${shown.stderr.trim()}`);
+  const diff = git(root, 'diff', '--name-status', '-z', '-M', base.sha, '--', 'apps/viewer/src/');
   if (diff.status !== 0) throw new Error(`git diff against ${base.sha} failed: ${diff.stderr.trim()}`);
   // -z: a status, then one path (two for a rename or copy), NUL-separated and unquoted.
+  // Only an exact rename (R100) carries a row; a rename with edits is a new file.
   const renamedFrom = new Map();
   for (let fields = diff.stdout.split('\0'), i = 0; i < fields.length - 1;) {
     const status = fields[i];
     if (/^[RC]/.test(status)) {
-      if (status.startsWith('R')) renamedFrom.set(fields[i + 2], fields[i + 1]);
+      if (status === 'R100') renamedFrom.set(fields[i + 2], fields[i + 1]);
       i += 3;
     } else i += 2;
   }
-  return snapshotGrowth(JSON.parse(text), snapshot, renamedFrom)
+  return snapshotGrowth(JSON.parse(shown.stdout), snapshot, renamedFrom)
     .map((row) => `${row} (vs ${base.ref} ${base.sha.slice(0, 9)})`);
 }
 
@@ -143,8 +170,9 @@ function run() {
   if (grown.length) {
     console.error(`${PRESERVED_PATH} grew; it only shrinks:\n  ${grown.join('\n  ')}`);
     console.error('A new or extra native <select> or drafting literal is drift: use the Select primitive '
-      + '(components/ui/select.tsx) or a token, or let it count against the drift baseline. A file git pairs as a '
-      + 'rename (git diff -M, 50% similarity) keeps its row under the new path; rename it in its own commit if not.');
+      + '(components/ui/select.tsx) or a token, or let it count against the drift baseline. Only an exact, staged rename '
+      + '(git mv; R100 against the merge base) keeps its row. A file moved and edited on the same branch is new: drop its '
+      + 'row so its sites count as drift, or land the exact rename on main first.');
   }
   if (mismatched || increased || stale.length || grown.length) return 1;
   if (values.update) {

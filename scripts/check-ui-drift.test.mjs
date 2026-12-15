@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -141,15 +141,21 @@ describe('check-ui-drift gate', () => {
     writeFileSync(join(root, 'scripts/ui-drift-baseline.json'), JSON.stringify({ version: 1, totals: {
       'arbitrary-value': 0, 'bw-class': 0, 'hex-literal': 0, 'native-control': 0, 'palette-class': 0,
     } }));
-    // Committed on `main`, so the gate's merge base is this snapshot.
+    // Committed and published as refs/remotes/origin/main, so the gate's merge base is this snapshot.
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
     git(root, 'add', '-A');
     commit(root, 'base');
+    publish(root);
     return root;
   }
 
+  /** Point the fixture's remote main at HEAD, as a fetch after a merge would. */
+  function publish(root) {
+    git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+
   function git(root, ...args) {
-    execFileSync('git', args, { cwd: root });
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8' });
   }
 
   function commit(root, message) {
@@ -162,7 +168,11 @@ describe('check-ui-drift gate', () => {
   }
 
   function run(root, ...args) {
-    return spawnSync(process.execPath, [CHECK, '--root', root, ...args], { encoding: 'utf8' });
+    return runIn({}, root, ...args);
+  }
+
+  function runIn(env, root, ...args) {
+    return spawnSync(process.execPath, [CHECK, '--root', root, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   }
 
   it('passes a zero baseline when the only native control is the snapshotted <select>', () => {
@@ -227,6 +237,7 @@ describe('check-ui-drift gate', () => {
     writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: { [RULES]: { '#000000': 1 } } });
     git(root, 'add', '-A');
     commit(root, 'lowered');
+    publish(root);
     writeFileSync(join(root, RULES), "const a = '#000000', b = '#000000';\n");
     writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: { [RULES]: { '#000000': 2 } } });
     const result = run(root);
@@ -234,7 +245,68 @@ describe('check-ui-drift gate', () => {
     assert.match(result.stderr, /DrawingRuleItems\.tsx #000000: cap raised 1 -> 2/, 'still under DRAFTING_CEILING, but above main');
   });
 
-  it('lets a renamed file keep its select row', () => {
+  it('fails a drafting row re-added after main deleted it', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    mkdirSync(join(root, dirname(RULES)), { recursive: true });
+    writeFileSync(join(root, RULES), "const a = '#000000';\n");
+    git(root, 'add', '-A');
+    commit(root, 'drafting row dropped');
+    publish(root);
+    writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: { [RULES]: { '#000000': 1 } } });
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DrawingRuleItems\.tsx #000000: new row \(cap 1\)/);
+  });
+
+  it('compares with refs/remotes/origin/main, never a tag or branch that abbreviates to origin/main', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    writeFileSync(join(root, PANEL), 'export const P = () => <><select /><select /></>;\n');
+    writeSnapshot(root, { selects: { [PANEL]: 2 } });
+    git(root, 'add', '-A');
+    commit(root, 'raise');
+    // An abbreviated `origin/main` would resolve to this tag, whose snapshot already has the raise.
+    git(root, 'tag', 'origin/main');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Panel\.tsx: cap raised 1 -> 2 \(vs refs\/remotes\/origin\/main /);
+  });
+
+  it('fails under CI when main has no merge base, and only warns locally', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    git(root, 'update-ref', '-d', 'refs/remotes/origin/main');
+    const ci = runIn({ CI: 'true' }, root);
+    assert.equal(ci.status, 1, 'no fallback to a local ref under CI');
+    assert.match(ci.stderr, /no merge base with refs\/remotes\/origin\/main, so the .* growth check cannot run/);
+    const local = runIn({ CI: '' }, root);
+    assert.equal(local.status, 0, local.stderr);
+    assert.match(local.stderr, /uses local 'refs\/heads\/main', which may be stale/);
+  });
+
+  it('fails closed when the base snapshot exists but cannot be read', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    const blob = git(root, 'rev-parse', 'HEAD:scripts/ui-drift-preserved.json').trim();
+    const object = join(root, '.git/objects', blob.slice(0, 2), blob.slice(2));
+    assert.ok(existsSync(object), 'setup: the base snapshot is a loose object');
+    rmSync(object);
+    const result = run(root);
+    assert.equal(result.status, 1, 'an unreadable base snapshot is not "new on this branch"');
+    assert.match(result.stderr, /cannot read scripts\/ui-drift-preserved\.json at /);
+  });
+
+  it('does not carry a row across a rename with edits', () => {
+    const boilerplate = Array.from({ length: 20 }, (_, i) => `export const shared${i} = ${i};\n`).join('');
+    const root = fixture(`${boilerplate}export const P = () => <select />;\n`);
+    git(root, 'mv', PANEL, OTHER);
+    writeFileSync(join(root, OTHER), `${boilerplate}export const Q = () => <select disabled />;\n`);
+    git(root, 'add', '-A');
+    assert.match(git(root, 'diff', '--cached', '--name-status', '-M', 'HEAD'), /^R0*[5-9]\d\t/m, 'git pairs it as a partial rename');
+    writeSnapshot(root, { selects: { [OTHER]: 1 } });
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Other\.tsx: new row \(cap 1\)/);
+  });
+
+  it('lets an exactly renamed file keep its select row', () => {
     const root = fixture('export const P = () => <select />;\n');
     git(root, 'mv', PANEL, OTHER);
     writeSnapshot(root, { selects: { [OTHER]: 1 } });
@@ -262,6 +334,7 @@ describe('check-ui-drift gate', () => {
       { selects: { 'apps/viewer/src/components/viewer/Panel.test.tsx': 1 }, draftingHex: {} },
       // Drafting is bounded in code (DRAFTING_CEILING), not by the snapshot.
       { selects: {}, draftingHex: { [PANEL]: { '#ff0000': 1 } } },
+      { selects: {}, draftingHex: { [PANEL]: { '#000000': 1 } } },
       { selects: {}, draftingHex: { [CANVAS]: { '#ff0000': 1 } } },
       { selects: {}, draftingHex: { [CANVAS]: { '#000000': 2 } } },
     ];

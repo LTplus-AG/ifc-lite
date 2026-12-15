@@ -39,9 +39,9 @@ function resolveAllowedOrigin(
 ): string | null {
   if (cors === false) return null;
   const origin = cors?.origin;
-  // Permissive default: reflect the caller's Origin so credentialed and
-  // credentialless (COEP) browser requests both work. Falls back to '*' for
-  // non-browser callers that send no Origin header.
+  // The default reflects the caller's Origin and uses '*' when no Origin is
+  // sent. Cross-origin requests must omit credentials because the response
+  // does not send Access-Control-Allow-Credentials.
   if (origin === undefined || origin === '*') return requestOrigin ?? '*';
   const allow = Array.isArray(origin) ? origin : [origin];
   if (requestOrigin && allow.includes(requestOrigin)) return requestOrigin;

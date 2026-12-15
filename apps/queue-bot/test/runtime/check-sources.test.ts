@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { readiness } from '../../src/core/readiness.js';
 import { combineSources, toPrState, type RawContext, type RawPr } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
-import { rawPr } from './github-fixture.js';
+import { headCommit, rawPr } from './github-fixture.js';
 
 type Node = RawContext;
 
@@ -26,9 +26,9 @@ const status = (state: string): Node => ({ __typename: 'StatusContext', context:
 /** rawPr with every `CLA` context replaced by `cla`. */
 function withCla(...cla: Node[]): RawPr {
   const pr = rawPr(1);
-  const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+  const contexts = headCommit(pr).statusCheckRollup?.contexts;
   if (!contexts) throw new Error('fixture has no rollup');
-  contexts.nodes = [...contexts.nodes.filter((n) => !('name' in n && n.name === 'CLA') && !('context' in n && n.context === 'CLA')), ...cla];
+  contexts.nodes = [...contexts.nodes.filter((n) => n !== null && !('name' in n && n.name === 'CLA') && !('context' in n && n.context === 'CLA')), ...cla];
   return pr;
 }
 

@@ -15,6 +15,8 @@
  */
 
 import { resolve } from 'node:path';
+import { parseCapability } from '@ifc-lite/extensions';
+import { isExactExternalCapability } from '@ifc-lite/flow-nodes';
 
 /** Flags that consume the following argv token as their value. */
 export const MCP_VALUE_FLAGS: readonly string[] = [
@@ -26,6 +28,7 @@ export const MCP_VALUE_FLAGS: readonly string[] = [
   '--bsdd',
   '--allow',
   '--allow-origin',
+  '--flow-grant',
   '--viewer-port',
   '--bridge-port',
   '--bridge-viewer-url',
@@ -64,7 +67,9 @@ export interface CliOptions {
   readOnlyTokens: string[];
   bsdd?: string;
   allowedPaths?: string[];
-  /** Browser Origins allowed to read HTTP responses cross-origin. Empty = none. */
+  /** Exact graph digest → independently approved external capabilities. */
+  flowGrants: Record<string, string[]>;
+  /** Browser Origins allowed to make HTTP requests and read responses cross-origin. Empty = none. */
   allowedOrigins?: string[];
   autoViewer: boolean;
   viewerPort: number;
@@ -135,6 +140,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
     openBrowser: false,
     insecure: false,
     bridge: false,
+    flowGrants: {},
     channel: false,
     help: false,
     version: false,
@@ -203,6 +209,19 @@ export function parseArgs(rawArgv: string[]): CliOptions {
     else if (arg === '--allow') {
       const path = value(arg);
       if (path !== undefined) (opts.allowedPaths ??= []).push(resolve(path));
+    } else if (arg === '--flow-grant') {
+      const raw = value(arg);
+      if (raw === undefined) continue;
+      const separator = raw.indexOf('=');
+      const digest = raw.slice(0, separator);
+      const capability = raw.slice(separator + 1);
+      const parsed = parseCapability(capability);
+      const external = parsed.ok && isExactExternalCapability(parsed.value);
+      if (separator < 0 || !/^[0-9a-f]{64}$/.test(digest) || !external) {
+        opts.errors.push('--flow-grant must be DIGEST=CAPABILITY: DIGEST is 64 lowercase hex characters (from `ifc-lite flow digest`), CAPABILITY an exact secret.read:NAME or network.fetch:HOST with no wildcards.');
+      } else {
+        (opts.flowGrants[digest] ??= []).push(capability);
+      }
     } else if (arg === '--allow-origin') {
       const origin = value(arg);
       if (origin !== undefined) (opts.allowedOrigins ??= []).push(origin);

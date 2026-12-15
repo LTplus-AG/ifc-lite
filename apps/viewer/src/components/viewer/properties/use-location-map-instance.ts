@@ -15,9 +15,12 @@ import { posthog } from '@/lib/analytics';
 import {
   describeMapInitFailure,
   getMapWebglVerdict,
+  mapConstructionAttemptsLeft,
   markMapWebglUnsupported,
   probeMapWebglSupport,
   reconstructMapInitFailure,
+  recordMapConstructionFailure,
+  takeMapLoadFailureReportSlot,
   takeMapWebglReportSlot,
   watchContextCreationStatus,
   type MapWebglFailureReason,
@@ -25,7 +28,7 @@ import {
 import { computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
-import { disposeMap, loadMaplibre, purgeMapContainer, updateOriginMarker } from './location-map-lifecycle';
+import { constructMap, disposeMap, loadMaplibre, nonDeviceErrorKind, purgeMapContainer, releaseFailedMap, updateOriginMarker } from './location-map-lifecycle';
 import { useLocationMapReady } from './use-location-map-ready.js';
 
 /**
@@ -35,8 +38,9 @@ import { useLocationMapReady } from './use-location-map-ready.js';
  * failure and re-trigger the very construction that failed.
  *
  * `map_load_failed` is the one non-device reason — the maplibre chunk itself
- * failed to download — and it deliberately does NOT latch, because a chunk
- * fetch is transient in a way a missing GPU capability is not.
+ * failed to download, or the constructor threw anything but MapLibre's own
+ * context refusal (#13645) — and it deliberately does NOT latch, because
+ * neither is a property of the device the way a missing GPU capability is.
  */
 type MapUnavailableReason = MapWebglFailureReason | 'map_load_failed';
 
@@ -75,14 +79,19 @@ export function useLocationMapInstance({
   // Seeded from the session latch, so a remount on a device already known to
   // refuse WebGL paints the fallback immediately — no probe, no construction,
   // no half-built canvas. This is what turns the accordion's collapse/expand
-  // cycle from "throw again" into "already answered".
+  // cycle from "throw again" into "already answered". Constructor bugs stay
+  // retryable, but only so often per session: each can keep a half-built map
+  // alive (see `MAP_CONSTRUCTION_ATTEMPTS`), so past the cap a remount starts
+  // on the fallback too, already reported.
   const [mapUnavailable, setMapUnavailable] = useState<MapUnavailableReason | null>(() => {
     const verdict = getMapWebglVerdict();
-    return verdict && !verdict.supported ? verdict.reason ?? 'probe_no_context' : null;
+    if (verdict && !verdict.supported) return verdict.reason ?? 'probe_no_context';
+    return mapConstructionAttemptsLeft() ? null : 'map_load_failed';
   });
 
   /**
-   * Degrade to the no-map fallback and report once per session.
+   * Degrade to the no-map fallback and report it, at most once per session for
+   * device failures and once for `map_load_failed`.
    *
    * `posthog.captureException` (rather than letting the throw escape) is the
    * point: an explicit capture is recorded as HANDLED, so an unsupported GPU
@@ -97,14 +106,18 @@ export function useLocationMapInstance({
    * this minted a new issue per deploy — #2354) and `error` rewritten to
    * `warning`. Nothing here needs to opt in; do not add a second reporting path
    * for it. `map_load_failed` is deliberately outside that family — a chunk
-   * that would not download is ours to fix and stays loud.
+   * that would not download, or a constructor bug, is ours to fix and stays
+   * loud.
    */
   const degradeMap = useCallback((reason: MapUnavailableReason, err: unknown) => {
     // A missing GPU capability is a property of the device, so latch it for the
-    // session. A failed chunk download is not — leave that one retryable.
-    if (reason !== 'map_load_failed') markMapWebglUnsupported(reason);
+    // session. A failed chunk download or a constructor bug is not — leave those
+    // retryable, and report them on their own slot so they cannot use up the one
+    // a later device failure needs (#13645).
+    const device = reason !== 'map_load_failed';
+    if (device) markMapWebglUnsupported(reason);
     setMapUnavailable(reason);
-    if (!takeMapWebglReportSlot()) return;
+    if (!(device ? takeMapWebglReportSlot() : takeMapLoadFailureReportSlot())) return;
     const detail = describeMapInitFailure(err);
     posthog.captureException(err, {
       context: 'location_map_webgl',
@@ -115,6 +128,9 @@ export function useLocationMapInstance({
       // carries nothing about the model — so it is worth keeping intact.
       ...(detail.status ? { webgl_status: detail.status } : {}),
       ...(detail.eventType ? { webgl_event_type: detail.eventType } : {}),
+      // Only the gate's verdict may be filed as benign `webgl_unavailable`; an
+      // explicit kind stops the scrub re-tagging a lookalike from its message.
+      ...(device ? {} : { error_kind: nonDeviceErrorKind(err) }),
     });
   }, []);
 
@@ -175,6 +191,12 @@ export function useLocationMapInstance({
         degradeMap('probe_no_context', new Error('Failed to initialize WebGL (pre-flight probe)'));
         return;
       }
+      // Rechecked after the device verdict, as in the initial state: maps mounted
+      // together all pass that before any fails. Construction is synchronous.
+      if (!mapConstructionAttemptsLeft()) {
+        setMapUnavailable('map_load_failed');
+        return;
+      }
 
       // The probe is an optimisation, not a guarantee: it can pass and the
       // context still be refused a moment later when the GPU process is
@@ -187,29 +209,46 @@ export function useLocationMapInstance({
       // context is created inside that call, and the driver's explanation
       // arrives as a DOM event on it. See `watchContextCreationStatus`.
       const contextStatus = watchContextCreationStatus(container);
-      let map: InstanceType<typeof maplibregl.Map>;
       appliedDarkRef.current = darkBasemapRef.current;
-      try {
-        map = new maplibregl.Map({
-          container,
-          style: basemapStyleUrl(appliedDarkRef.current),
-          center: [latLon.lon, latLon.lat],
-          zoom: 15,
-          attributionControl: false,
-          interactive: true,
-        });
-      } catch (err) {
-        // `_setupContainer` already added its class, canvas and control
-        // containers to our div. `mapRef` was never assigned, so the unmount
-        // cleanup cannot reach them — purge them here, before the fallback
-        // renders, so no frame shows a dead canvas.
+      const built = constructMap(maplibregl, {
+        container,
+        style: basemapStyleUrl(appliedDarkRef.current),
+        center: [latLon.lon, latLon.lat],
+        zoom: 15,
+        attributionControl: false,
+        interactive: true,
+      });
+      if ('error' in built) {
+        // Unless `_setupPainter` threw (MapLibre cleans up after that itself),
+        // `_setupContainer` has left its class, canvas and control containers
+        // in our div. `mapRef` was never assigned, so the unmount cleanup cannot
+        // reach them — purge here, before the fallback renders, so no frame
+        // shows a dead canvas.
         contextStatus.stop();
+        const err = built.error;
+        // Only MapLibre's own context refusal is a device verdict, and only its
+        // own class says so: a message or name that merely looks like it is a
+        // bug (#13645). Refused, the map took no context to hand back; only
+        // its inert worker-pool listener stays (see `releaseFailedMap`).
+        if (err instanceof maplibregl.GPUInitializationError) {
+          purgeMapContainer(container);
+          degradeMap('map_construction_failed', err);
+          return;
+        }
+        // Anything else, even from inside its GPU setup, degrades this mount
+        // without latching and keeps its own identity in error tracking. The
+        // next mount retries, so release what the half-built map holds first.
+        // Counted first, so nothing in the teardown can let it escape the cap.
+        recordMapConstructionFailure();
+        releaseFailedMap(built.partial, container);
         purgeMapContainer(container);
-        degradeMap('map_construction_failed', err);
+        console.warn('[location-map] map initialisation failed:', err);
+        degradeMap('map_load_failed', err);
         return;
       }
+      const map = built.map;
 
-      // v6 stopped THROWING this failure, so the try/catch above no longer
+      // v6 stopped THROWING this failure, so the error path above no longer
       // sees it. `_setupPainter` now asks for `webgl2`, and on refusal fires an
       // `error` event carrying a `GPUInitializationError` and returns, leaving
       // `painter` undefined. The event goes out from inside the constructor,
@@ -291,8 +330,8 @@ export function useLocationMapInstance({
       // The backstop. Nothing above may escape this chain: with no handler the
       // derived promise rejects unhandled and PostHog records it as an
       // uncaught, error-level exception (issue #1914). Reaching here means the
-      // maplibre chunk itself failed to load, or a shape the try/catch above
-      // did not cover — either way the panel degrades instead of throwing.
+      // maplibre chunk itself failed to load, or a throw after `constructMap`
+      // returned — either way the panel degrades instead of throwing.
       if (cancelled) return;
       console.warn('[location-map] map initialisation failed:', err);
       degradeMap('map_load_failed', err);

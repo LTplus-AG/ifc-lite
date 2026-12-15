@@ -73,7 +73,7 @@ function grantsOf(d: FlowDocument) {
   return r.value;
 }
 
-/** Runs `d` the way the CLI/MCP do: networkGrants are the graph's own declared capabilities. */
+/** Runs an already-authorized document with its independently accepted network grants. */
 function run(d: FlowDocument, transport: FetchTransport, cache?: MemoCache) {
   const host: FlowHost = { bim: createFakeBim().bim, networkGrants: grantsOf(d), networkTransport: transport };
   return runFlow(d, { host, registry, features: headlessFeatures(), cache });
@@ -127,7 +127,7 @@ describe('bcf.listTopics', () => {
       [],
       [`network.fetch:${HOST}`, 'secret.read:BCF_TOKEN'],
     );
-    const resolved = interpolateSecrets(d, resolveSecretValues(d, { BCF_TOKEN: TOKEN }));
+    const resolved = interpolateSecrets(d, resolveSecretValues(d, { BCF_TOKEN: TOKEN }, grantsOf(d)));
     const r = await run(resolved, server.transport);
     expect(r.ok).toBe(true);
     expect(server.requests.map((q) => q.authorization)).toEqual([`Bearer ${TOKEN}`]);

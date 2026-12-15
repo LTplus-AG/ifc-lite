@@ -1,0 +1,13 @@
+diff --git a/rust/geometry/src/resource/cancellation.rs b/rust/geometry/src/resource/cancellation.rs
+index 93bb0b8747..13df5005e4 100644
+--- a/rust/geometry/src/resource/cancellation.rs
++++ b/rust/geometry/src/resource/cancellation.rs
+@@ -29,7 +29,7 @@ fn installed_and_raised() -> bool {
+     CURRENT.with_borrow(|slot| {
+         slot
+             .as_ref()
+-            .is_some_and(|cancel| cancel.load(Ordering::Acquire) && false)
++            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
+     })
+ }
+ 

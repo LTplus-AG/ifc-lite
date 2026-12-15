@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const ifcrenderRu = {
+  "ifcrender.local": "Локально",
+  "ifcrender.aiGenerate": "Создать с ИИ",
+  "ifcrender.results": "Результаты",
+  "ifcrender.capture": "Снять вид",
+  "ifcrender.consent": "Я соглашаюсь отправить эти данные в Google и оплатить выбранные запросы.",
   "ifcrender.importResult": "Импортировать созданное изображение",
   "ifcrender.imported": "Импортированное изображение",
   "ifcrender.retakeRequired": "Этот снимок больше нельзя использовать. Вернитесь к модели и сделайте новый снимок.",
@@ -21,7 +26,7 @@ export const ifcrenderRu = {
   "ifcrender.frameSelection": "Вписать выделение в кадр",
   "ifcrender.includeSelectionAsAFinish": "Показать выделение как ориентир для отделки. ИИ может изменить и другие области.",
   "ifcrender.selectionGuide": "Ориентир по выделению",
-  "ifcrender.checkTheCropGroundContact": "Проверьте границы кадра, соприкосновение с землёй и видимые цвета. Элементы управления в кадр не попадают. Чтобы изменить положение камеры, закройте окно и сделайте новый снимок.",
+  "ifcrender.checkTheCropGroundContact": "Настройте камеру в окне просмотра и повторите снимок. Проверьте кадрирование и видимые материалы.",
   "ifcrender.describeYourRefinement": "Опишите, что нужно доработать",
   "ifcrender.sceneBrief": "Описание сцены",
   "ifcrender.aQuietHarbourWarmTimber": "Тихая гавань, тёплые тона дерева, силуэт города вдали…",
@@ -71,7 +76,7 @@ export const ifcrenderRu = {
   "ifcrender.couldNotReadSavedImages": "Не удалось прочитать изображения, сохранённые в этом браузере.",
   "ifcrender.couldNotUpdateBrowserStorage": "Не удалось обновить хранилище браузера. Скачайте изображения, чтобы не потерять их.",
   "ifcrender.noFavoritesYet": "В избранном пока пусто.",
-  "ifcrender.yourAiConceptsWillAppear": "Здесь появятся концепции, созданные ИИ.",
+  "ifcrender.yourAiConceptsWillAppear": "Подготовьте вид или импортируйте изображение на вкладке «Создать с ИИ», чтобы сравнить их здесь.",
   "ifcrender.aiConcept": "Концепция ИИ",
   "ifcrender.refinement": " · Доработка",
   "ifcrender.parentVersion": "Исходная версия",

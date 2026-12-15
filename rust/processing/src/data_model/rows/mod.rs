@@ -11,7 +11,6 @@
 //! rather than the TS `columnar-parser`. Covers `IfcProduct` occurrences and their
 //! directly-attached `IfcRelDefinesByProperties` property/quantity sets.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use ifc_lite_core::{
@@ -28,11 +27,13 @@ pub use options::{ModelOptions, Placement};
 
 pub use ifc_lite_core::fmt_num::fmt_num;
 use super::inherit::{inherit_from_type, TypeSetCache};
-use super::type_assignments::TypeAssignments;
-use super::render::flat::{new_property_decoder, opt_string, ref_list, render_attributes, resolve_pset_defs_with_kinds};
-use super::property::PropertyKind;
+use super::render::flat::{
+    new_property_decoder, opt_string, render_attributes, resolve_pset_defs_with_kinds,
+};
+use super::property::{PropertyDecoder, PropertyKind};
 
 mod classified;
+mod scan;
 pub use classified::{
     stream_export_model_with_inherited, stream_export_model_with_options, stream_export_model_with_property_kinds,
 };
@@ -46,7 +47,6 @@ use type_rows::TypeRowPass;
 /// products; clearing only forces a re-decode of a shared set, never affects
 /// correctness.
 const PSET_CACHE_CAP: usize = 1 << 18; // 262_144 entries
-use support::TypeProductCandidate;
 pub use support::attribute_schema;
 pub use types::{EntityRow, ExportModel, Inherited, PropValue, PropertySet, QuantitySet, QuantityValue, ValueKind};
 
@@ -118,125 +118,13 @@ fn stream_rows(
     let source_schema = attribute_schema(content);
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
     let mut props = new_property_decoder(content.len());
-    // Pass 1 — one scan that collects, uncached (each entity visited once here):
-    //   • object → attached property/quantity definitions (IfcRelDefinesByProperties),
-    //   • the #957/#1518 type-product orphan-geometry bookkeeping, mirroring the
-    //     geometry pass exactly so both agree on which IfcTypeProducts are meshed.
-    // IfcRelDefinesByProperties: [GlobalId, OwnerHistory, Name, Description,
-    //                             RelatedObjects(4, list), RelatingPropertyDefinition(5, ref or set)]
-    let mut defs_by_object: HashMap<u32, Vec<u32>> = HashMap::new();
-    // The file's single IFCPROJECT, for the unit resolution below. First wins:
-    // the schema allows exactly one, and a malformed file with two would
-    // otherwise make which units apply depend on scan order.
-    let mut project_id: Option<u32> = None;
-    // #957 "Route B": an IfcTypeProduct that carries its own RepresentationMaps
-    // renders directly under the type's expressId when NO occurrence draws it. The
-    // geometry pass (processor::process_geometry) decides this with three sets —
-    // reproduce them here so a type-product row is emitted for exactly the meshed
-    // set (#1518), reusing the CANONICAL `plan_type_geometry` gate for the decision.
-    let mut referenced_representation_maps: FxHashSet<u32> = FxHashSet::default();
-    let mut instantiated_type_ids: FxHashSet<u32> = FxHashSet::default();
-    let mut type_product_candidates: Vec<TypeProductCandidate> = Vec::new();
-    // Occurrence → its `IfcTypeObject`, from `IfcRelDefinesByType.RelatedObjects`.
-    // Populated only when `opts.inherit_type_properties` asks for it.
-    let mut type_by_object = TypeAssignments::new();
+    let facts = scan::ScanFacts::collect(content, &mut decoder, opts);
     // Type id → its resolved sets, so one IfcWallType typing 5000 walls is
     // decoded once. Bounded by the file's distinct types, which is orders of
     // magnitude below its occurrences.
     let mut type_pset_cache = TypeSetCache::new();
-    {
-        let mut scanner = EntityScanner::new(content);
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            if keyword_eq(type_name, "IFCRELDEFINESBYPROPERTIES") {
-                let rel = match decoder.decode_at_uncached(start, end) {
-                    Ok(e) => e,
-                    Err(_) => continue,
-                };
-                // A single definition or an IfcPropertySetDefinitionSet, bare
-                // or typed (#7681): `get_refs` reads every spelling.
-                let Some(def_ids) = rel.ref_list_at(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION) else { continue };
-                if let Some(objs) = rel.attr(slot::IfcRelDefinesByProperties::RELATED_OBJECTS).and_then(|a| a.as_list()) {
-                    for o in objs {
-                        if let Some(oid) = o.as_entity_ref() {
-                            defs_by_object.entry(oid).or_default().extend_from_slice(&def_ids);
-                        }
-                    }
-                }
-            } else if keyword_eq(type_name, "IFCMAPPEDITEM") {
-                // IfcMappedItem.MappingSource (attr 0) → the RepresentationMap an
-                // occurrence instances; such maps draw through the occurrence, so
-                // they are NOT orphan type geometry.
-                if let Ok(mi) = decoder.decode_at_uncached(start, end) {
-                    if let Some(src) = mi.ref_at(slot::IfcMappedItem::MAPPING_SOURCE) {
-                        referenced_representation_maps.insert(src);
-                    }
-                }
-            } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
-                // IfcRelDefinesByType.RelatingType (attr 5) → a type WITH occurrences;
-                // its geometry is drawn by those occurrences, never as orphan type
-                // geometry (the AC20/ArchiCAD duplicate-boxes guard).
-                //
-                // RelatedObjects (attr 4) is read only when property inheritance
-                // is on: it is the occurrence → type edge that makes a type's
-                // HasPropertySets reachable from the occurrence, and building the
-                // map costs an allocation per typed occurrence that the geometry
-                // bookkeeping above has no use for.
-                if let Ok(rel) = decoder.decode_at_uncached(start, end) {
-                    if let Some(tid) = rel.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE) {
-                        instantiated_type_ids.insert(tid);
-                        if opts.inherit_type_properties {
-                            if let Some(objs) = rel.attr(slot::IfcRelDefinesByType::RELATED_OBJECTS).and_then(|a| a.as_list()) {
-                                for o in objs {
-                                    if let Some(oid) = o.as_entity_ref() {
-                                        // FIRST relationship wins, conflicts recorded (D42).
-                                        type_by_object.record(oid, tid);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if keyword_eq(type_name, "IFCPROJECT") {
-                project_id = project_id.or(Some(id));
-            } else {
-                // An IfcTypeProduct subtype carrying RepresentationMaps (attr 6).
-                // `type_product_ifc_type` keeps its own cheap suffix pre-filter, so
-                // the non-type majority still pays only that.
-                //
-                // Asked once, in the branch body rather than in its condition: a
-                // condition cannot bind, so testing `.is_some()` there forced a
-                // second identical call to get the value. Shares `type_product_ifc_type` with the
-                // processor's type-geometry gate, so this pass cannot admit a
-                // different set than the one that gets meshed (#1518, #3187).
-                let Some(type_ty) = ifc_lite_core::type_product_ifc_type(type_name) else {
-                    continue;
-                };
-                let t = match decoder.decode_at_uncached(start, end) {
-                    Ok(e) => e,
-                    Err(_) => continue,
-                };
-                let rep_map_ids = crate::discovery::record_refs_at(
-                    &content[start..end],
-                    slot::IfcTypeProduct::REPRESENTATION_MAPS.index(),
-                );
-                if rep_map_ids.is_empty() {
-                    continue;
-                }
-                type_product_candidates.push(TypeProductCandidate {
-                    express_id: id,
-                    ifc_type: type_ty,
-                    type_name: type_name.to_string(),
-                    global_id: opt_string(t.attr(slot::IfcTypeProduct::GLOBAL_ID)),
-                    name: opt_string(t.attr(slot::IfcTypeProduct::NAME)),
-                    description: opt_string(t.attr(slot::IfcTypeProduct::DESCRIPTION)),
-                    rep_map_ids,
-                    pset_def_ids: ref_list(t.attr(slot::IfcTypeProduct::HAS_PROPERTY_SETS)),
-                });
-            }
-        }
-    }
 
-    // Units, resolved from the `IFCPROJECT` pass 1 just walked past. The
+    // Units, resolved from the `IFCPROJECT` `ScanFacts::collect` just walked past. The
     // resolver falls back to a SIMD substring search for that entity when it is
     // not told which one it is; handing it the id makes this an O(1) decode
     // against the index this function already holds, and pass 1 visits every
@@ -246,7 +134,7 @@ fn stream_rows(
     // rows needs it to interpret them — attribute values are in the file's own
     // units, unlike the geometry exporters' output — and returning it means
     // they cannot forget to ask.
-    let units = resolve_unit_scales(content, project_id, &mut decoder);
+    let units = resolve_unit_scales(content, facts.project_id, &mut decoder);
 
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     // Built with the file's scale, NOT `GeometryRouter::new()`: `new` defaults
@@ -297,32 +185,15 @@ fn stream_rows(
                 .map(|matrix| Placement { matrix })
         });
 
-        // One pass over the object's definitions: `(#20,#20)`, or two
-        // relationships naming one set, must not export that set twice.
-        let mut def_ids = defs_by_object.get(&id).cloned().unwrap_or_default();
-        if def_ids.len() > 1 {
-            let mut seen = FxHashSet::default();
-            def_ids.retain(|d| seen.insert(*d));
-        }
-        let mut kinds = Vec::new();
-        let (mut property_sets, mut quantity_sets) = resolve_pset_defs_with_kinds(
-            &mut props, &mut decoder, &def_ids, capture_kinds.then_some(&mut kinds),
+        let (property_sets, quantity_sets, inherited, kinds) = resolve_sets(
+            &mut props,
+            &mut decoder,
+            &mut type_pset_cache,
+            &facts,
+            id,
+            opts,
+            capture_kinds,
         );
-
-        let mut inherited = Inherited::default();
-        if opts.inherit_type_properties {
-            if let Some(type_id) = type_by_object.type_of(id) {
-                (property_sets, quantity_sets, inherited) = inherit_from_type(
-                    &mut type_pset_cache,
-                    type_id,
-                    &mut props,
-                    &mut decoder,
-                    &defs_by_object,
-                    property_sets,
-                    quantity_sets,
-                );
-            }
-        }
 
         f(
             EntityRow {
@@ -353,9 +224,9 @@ fn stream_rows(
 
     // Pass 3: the IfcTypeProducts whose orphan RepresentationMaps get meshed.
     TypeRowPass {
-        candidates: &type_product_candidates,
-        referenced_maps: &referenced_representation_maps,
-        instantiated_types: &instantiated_type_ids,
+        candidates: &facts.type_product_candidates,
+        referenced_maps: &facts.referenced_representation_maps,
+        instantiated_types: &facts.instantiated_type_ids,
         opts,
         capture_kinds,
         source_schema: source_schema.as_deref(),
@@ -363,4 +234,53 @@ fn stream_rows(
     .emit(&mut decoder, &mut props, &mut f);
 
     units
+}
+
+/// The property and quantity sets row `id` exports: its own definitions, once
+/// each, then (when asked) the ones it inherits from its type.
+fn resolve_sets(
+    props: &mut PropertyDecoder,
+    decoder: &mut EntityDecoder,
+    type_pset_cache: &mut TypeSetCache,
+    facts: &scan::ScanFacts,
+    id: u32,
+    opts: &ModelOptions,
+    capture_kinds: bool,
+) -> (
+    Vec<PropertySet>,
+    Vec<QuantitySet>,
+    Inherited,
+    Vec<Vec<PropertyKind>>,
+) {
+    let (defs_by_object, type_by_object) = (&facts.defs_by_object, &facts.type_by_object);
+    // One pass over the object's definitions: `(#20,#20)`, or two
+    // relationships naming one set, must not export that set twice.
+    let mut def_ids = defs_by_object.get(&id).cloned().unwrap_or_default();
+    if def_ids.len() > 1 {
+        let mut seen = FxHashSet::default();
+        def_ids.retain(|d| seen.insert(*d));
+    }
+    let mut kinds = Vec::new();
+    let (mut property_sets, mut quantity_sets) = resolve_pset_defs_with_kinds(
+        props,
+        decoder,
+        &def_ids,
+        capture_kinds.then_some(&mut kinds),
+    );
+
+    let mut inherited = Inherited::default();
+    if opts.inherit_type_properties {
+        if let Some(type_id) = type_by_object.type_of(id) {
+            (property_sets, quantity_sets, inherited) = inherit_from_type(
+                type_pset_cache,
+                type_id,
+                props,
+                decoder,
+                defs_by_object,
+                property_sets,
+                quantity_sets,
+            );
+        }
+    }
+    (property_sets, quantity_sets, inherited, kinds)
 }

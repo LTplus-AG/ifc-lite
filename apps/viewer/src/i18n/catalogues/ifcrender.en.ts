@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const ifcrenderEn = {
+  "ifcrender.local": "Local",
+  "ifcrender.aiGenerate": "AI Generate",
+  "ifcrender.results": "Results",
+  "ifcrender.capture": "Capture view",
+  "ifcrender.consent": "I agree to send these inputs to Google and pay for the selected requests.",
   "ifcrender.importResult": "Import generated image",
   "ifcrender.imported": "Imported image",
   "ifcrender.retakeRequired": "This capture can no longer be used. Return to the model and retake it.",
@@ -21,7 +26,7 @@ export const ifcrenderEn = {
   "ifcrender.frameSelection": "Frame selection",
   "ifcrender.includeSelectionAsAFinish": "Include selection as a finish guide. AI can change other areas.",
   "ifcrender.selectionGuide": "Selection guide",
-  "ifcrender.checkTheCropGroundContact": "Check the crop, ground contact and visible colours. The shot excludes viewer controls. Close to adjust the camera, then retake.",
+  "ifcrender.checkTheCropGroundContact": "Adjust the camera in the viewport and retake to update the image. Check framing and visible materials.",
   "ifcrender.describeYourRefinement": "Describe your refinement",
   "ifcrender.sceneBrief": "Scene brief",
   "ifcrender.aQuietHarbourWarmTimber": "A quiet harbour, warm timber, distant skyline…",
@@ -71,7 +76,7 @@ export const ifcrenderEn = {
   "ifcrender.couldNotReadSavedImages": "Could not read saved images in this browser.",
   "ifcrender.couldNotUpdateBrowserStorage": "Could not update browser storage. Download your images to keep them.",
   "ifcrender.noFavoritesYet": "No favorites yet.",
-  "ifcrender.yourAiConceptsWillAppear": "Your AI concepts will appear here.",
+  "ifcrender.yourAiConceptsWillAppear": "Prepare a view in AI Generate or import a result there to compare it here.",
   "ifcrender.aiConcept": "AI concept",
   "ifcrender.refinement": " · Refinement",
   "ifcrender.parentVersion": "Parent version",

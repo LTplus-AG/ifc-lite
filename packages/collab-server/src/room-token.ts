@@ -187,6 +187,27 @@ export interface RoomTokenAuthenticatorOptions {
 }
 
 /**
+ * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
+ * content-addressed and not room-scoped, but reusing the WS `authenticate`
+ * hook keeps the credential scheme identical. Custom authenticators that
+ * key off roomId see this sentinel and can grant/deny blob access
+ * explicitly.
+ */
+export const BLOB_AUTH_ROOM = '__blobs__';
+
+/** Room key the default registry authorizer authenticates against. */
+export const REGISTRY_AUTH_ROOM = '__layer_registry__';
+
+/**
+ * Whether `roomId` is one of the pseudo-rooms above. A room token for one of
+ * these names would double as a blob or registry credential under the default
+ * authorizers, so room tokens are never minted or accepted for them.
+ */
+export function isReservedAuthRoom(roomId: string): boolean {
+  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
+}
+
+/**
  * Build an `AuthenticateFn` that authorizes a websocket connection from a
  * room token. Pass to `startCollabServer({ authenticate })`.
  */
@@ -194,6 +215,7 @@ export function createRoomTokenAuthenticator(
   opts: RoomTokenAuthenticatorOptions,
 ): AuthenticateFn {
   return async (token, roomId) => {
+    if (isReservedAuthRoom(roomId)) return null;
     const claims = verifyRoomToken(token ?? '', {
       secret: opts.secret,
       room: roomId,
@@ -206,40 +228,6 @@ export function createRoomTokenAuthenticator(
     if (opts.principalFor) return opts.principalFor(claims);
     return {
       userId: `anon-${randomUUID()}`,
-      role: claims.role,
-      expiresAt: claims.exp * 1000,
-      meta: { jti: claims.jti, room: claims.room },
-    };
-  };
-}
-
-/**
- * Registry authorizer for room-token deployments. Room tokens bind to ONE
- * room, but the registry is project-scoped — the default authorizer asks
- * `authenticate(token, '__layer_registry__')`, a pseudo-room no real token
- * can ever match, locking the registry out entirely (same problem the blob
- * route solves with `authorizeBlob`). Verify signature/expiry/revocation
- * WITHOUT the room binding instead; writes additionally need editor/admin.
- * The principal is the token itself (`token:<jti>`): stable per link, so
- * provenance author-binding stays enforceable and revocation still bites.
- */
-export function createRoomTokenRegistryAuthorizer(opts: {
-  secret: SecretResolver | string;
-  isRevoked?: (jti: string) => boolean | Promise<boolean>;
-}): (token: string | undefined, method: string) => Promise<Principal | null> {
-  return async (token, method) => {
-    const claims = verifyRoomToken(token ?? '', { secret: opts.secret });
-    if (!claims) return null;
-    if (opts.isRevoked && (await opts.isRevoked(claims.jti))) return null;
-    if (
-      (method === 'POST' || method === 'PUT' || method === 'DELETE') &&
-      claims.role !== 'editor' &&
-      claims.role !== 'admin'
-    ) {
-      return null;
-    }
-    return {
-      userId: `token:${claims.jti}`,
       role: claims.role,
       expiresAt: claims.exp * 1000,
       meta: { jti: claims.jti, room: claims.room },
@@ -432,6 +420,7 @@ export async function handleTokenMintRequest(
     typeof reqBody?.roomId !== 'string' ||
     !reqBody.roomId ||
     isIllFormedRoomId(reqBody.roomId) ||
+    isReservedAuthRoom(reqBody.roomId) ||
     typeof reqBody.role !== 'string' ||
     !VALID_ROLES.has(reqBody.role)
   ) {

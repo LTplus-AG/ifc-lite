@@ -40,7 +40,7 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--read-only-token <t>` | Bearer token with the `--read-only` preset (repeatable). |
 | `--insecure` | Allow a non-loopback bind without a token. Never use it in production. |
 | `--allow <path>` | Restrict file access to this directory or file (repeatable, stdio and HTTP). |
-| `--allow-origin <origin>` | Let a browser origin read HTTP responses (repeatable). Default: none. |
+| `--allow-origin <origin>` | Let a browser origin make HTTP requests and read responses (repeatable). Default: none. |
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 
@@ -634,6 +634,14 @@ a new allowed `checkpoint_path` and return a pending artifact. A separate
 `resume_flow` with the exact `approved_digest` rechecks native source state and
 current scope, restores the original budget and consumes one durable disk claim.
 See the [MCP guide](../../docs/guide/mcp.md) for further pauses and refusals.
+
+Flow `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+not authority. After reviewing the exact graph and Player input set, compute
+its digest with `ifc-lite flow digest <graph.flow.json> [--input k=v]...` and
+restart with repeatable `--flow-grant <digest>=<capability>` options. Do not
+take the digest from a client's `run_flow` refusal: the client chooses what it
+sends. No Flow
+environment value is read before the digest-bound grant succeeds.
 
 `propose_flow` lets a read-only MCP caller run a native read/AI-only graph to
 a pending artifact. It rejects declared or node-defined effects and permits

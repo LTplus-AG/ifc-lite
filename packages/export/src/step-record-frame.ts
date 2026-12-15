@@ -108,6 +108,46 @@ export function stepRecordHead(text: string): StepRecordHead | null {
   return { eq, typeStart, typeEnd, open };
 }
 
+/**
+ * The `(` that opens a record's argument list: the first `(` outside a
+ * comment, or -1 (#13707). A head holds no string literal, so only a comment
+ * can hide a `(` before the real one. That is how core's `StepRecord::parse`
+ * finds it; unlike that reader, this one does not refuse a complex instance.
+ * Native `indexOf` scans measured faster than a character loop; the `/`
+ * search stays inside the head, so a long record is not read to its end.
+ */
+export function stepArgumentListOpen(text: string): number {
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf('(', from);
+    if (open === -1 || text.lastIndexOf('/', open) < from) return open;
+    const slash = text.indexOf('/', from);
+    const next = skipStepTrivia(text, slash);
+    if (next === -1) return -1;
+    from = next === slash ? slash + 1 : next;
+  }
+}
+
+/**
+ * {@link stepArgumentListOpen} over one record's bytes, without decoding them
+ * (a record view may sit on a SharedArrayBuffer, which a browser's
+ * `TextDecoder` refuses). A comment ends at its first closing star-slash, as in
+ * `skipStepTrivia`.
+ */
+export function stepArgumentListOpenInBytes(record: Uint8Array): number {
+  const n = record.length;
+  for (let i = 0; i < n; i++) {
+    if (record[i] === 0x28 /* ( */) return i;
+    if (record[i] === 0x2f /* / */ && record[i + 1] === 0x2a /* * */) {
+      i += 2;
+      while (i + 1 < n && !(record[i] === 0x2a && record[i + 1] === 0x2f)) i++;
+      if (i + 1 >= n) return -1; // unterminated: no argument list to find
+      i++; // the closing `/`; the loop steps past it
+    }
+  }
+  return -1;
+}
+
 /** The entity id of a record head (`#digits TRIVIA = KEYWORD (`), or null when `text` does not open as one. */
 export function stepRecordId(text: string): number | null {
   const head = stepRecordHead(text);

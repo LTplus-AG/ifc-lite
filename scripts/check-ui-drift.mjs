@@ -15,20 +15,53 @@
  * sites are reported as `preserved` beside the drift but never counted toward
  * it or the ratchet: raw = preserved + counted, per category. Unlike the
  * baseline, that snapshot is per file on purpose (a cap is what stops a new
- * `<select>` from being preserved), and it only shrinks: a cap above what its
- * file still has fails the gate, so the slack cannot be reused.
+ * `<select>` from being preserved), and it only shrinks. Enforced here:
+ *   - a cap above what its file still has fails, so the slack cannot be reused;
+ *   - against the merge base with main, a new `selects` row or a raised cap
+ *     fails (a renamed file keeps its row);
+ *   - drafting rows may not exceed DRAFTING_CEILING in lib/ui-drift.mjs.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadPreserved, PRESERVED_PATH, preservedCaps, scanTree, sum } from './lib/ui-drift.mjs';
+import { readBlobAt, resolveBase, underCi } from './lib/module-size-git.mjs';
+import { loadPreserved, PRESERVED_PATH, scanTree, snapshotGrowth, sum } from './lib/ui-drift.mjs';
+
+/** `snapshotGrowth` against the merge base's snapshot, or [] when there is none to compare with. */
+function growthSinceBase(root, snapshot, ref) {
+  const base = resolveBase(root, { ref });
+  if (base.error !== undefined) {
+    if (underCi()) throw new Error(`${base.error}, so the ${PRESERVED_PATH} growth check cannot run; fetch main or pass --base`);
+    console.warn(`UI drift: ${base.error}; the ${PRESERVED_PATH} growth check is SKIPPED (pass --base <ref>)`);
+    return [];
+  }
+  if (base.fellBack) {
+    console.warn(`UI drift: no merge base with ${base.wanted}; the ${PRESERVED_PATH} growth check uses local '${base.ref}', which may be stale`);
+  }
+  const text = readBlobAt(root, base.sha, PRESERVED_PATH);
+  if (text === null) return []; // the snapshot is new on this branch
+  const diff = spawnSync('git', ['diff', '--name-status', '-z', '-M', base.sha, '--', 'apps/viewer/src/'], { cwd: root, encoding: 'utf8' });
+  if (diff.status !== 0) throw new Error(`git diff against ${base.sha} failed: ${diff.stderr.trim()}`);
+  // -z: a status, then one path (two for a rename or copy), NUL-separated and unquoted.
+  const renamedFrom = new Map();
+  for (let fields = diff.stdout.split('\0'), i = 0; i < fields.length - 1;) {
+    const status = fields[i];
+    if (/^[RC]/.test(status)) {
+      if (status.startsWith('R')) renamedFrom.set(fields[i + 2], fields[i + 1]);
+      i += 3;
+    } else i += 2;
+  }
+  return snapshotGrowth(JSON.parse(text), snapshot, renamedFrom)
+    .map((row) => `${row} (vs ${base.ref} ${base.sha.slice(0, 9)})`);
+}
 
 function run() {
   const { values } = parseArgs({ options: {
     root: { type: 'string', default: resolve(dirname(fileURLToPath(import.meta.url)), '..') },
     report: { type: 'boolean' }, json: { type: 'boolean' },
-    update: { type: 'boolean' }, 'allow-increase': { type: 'boolean' },
+    update: { type: 'boolean' }, 'allow-increase': { type: 'boolean' }, base: { type: 'string' },
   } });
   if (values.update && (values.report || values.json)) throw new Error('--update cannot be combined with --report or --json');
   const root = resolve(values.root);
@@ -91,16 +124,29 @@ function run() {
     console.error('Use design tokens/primitives (apps/viewer/src/index.css @theme tokens, components/ui/*), or for a justified increase run node scripts/check-ui-drift.mjs --update --allow-increase and explain in the PR.');
   }
   // A snapshot cap above what its file still has is slack a new site could use.
-  const stale = Object.entries(preservedCaps(preservedSnapshot)).flatMap(([path, caps]) => Object.entries(caps)
-    .filter(([category, cap]) => (preserved.files[path]?.[category] ?? 0) < cap)
-    .map(([category, cap]) => `${path} ${category}: cap ${cap}, preserved ${preserved.files[path]?.[category] ?? 0}`));
+  const selects = (path) => preserved.files[path]?.['native-control'] ?? 0;
+  const hex = (path, value) => preserved.draftingHex[path]?.[value] ?? 0;
+  const stale = [
+    ...Object.entries(preservedSnapshot.selects).filter(([path, cap]) => selects(path) < cap)
+      .map(([path, cap]) => `${path} native-control: cap ${cap}, preserved ${selects(path)}`),
+    ...Object.entries(preservedSnapshot.draftingHex).flatMap(([path, caps]) => Object.entries(caps)
+      .filter(([value, cap]) => hex(path, value) < cap)
+      .map(([value, cap]) => `${path} hex-literal ${value}: cap ${cap}, preserved ${hex(path, value)}`)),
+  ];
   if (stale.length) {
     console.error(`${PRESERVED_PATH} has caps its files no longer reach:\n  ${stale.join('\n  ')}`);
     console.error('Lower each cap to what the file has (drop a row at 0). If the site moved to another file, move its row too.\n'
       + 'If you did not touch the file, main changed under you (another PR already lowered it): rebase and re-measure with --report.\n'
       + 'If the sites are still there, the scanner stopped seeing them (an unclosed /* in JSX text masks the rest of the file).');
   }
-  if (mismatched || increased || stale.length) return 1;
+  const grown = growthSinceBase(root, preservedSnapshot, values.base ?? null);
+  if (grown.length) {
+    console.error(`${PRESERVED_PATH} grew; it only shrinks:\n  ${grown.join('\n  ')}`);
+    console.error('A new or extra native <select> or drafting literal is drift: use the Select primitive '
+      + '(components/ui/select.tsx) or a token, or let it count against the drift baseline. A file git pairs as a '
+      + 'rename (git diff -M, 50% similarity) keeps its row under the new path; rename it in its own commit if not.');
+  }
+  if (mismatched || increased || stale.length || grown.length) return 1;
   if (values.update) {
     writeFileSync(baselinePath, `${JSON.stringify({ version: 1, totals }, null, 2)}\n`);
     console.log('Updated UI drift baseline.');

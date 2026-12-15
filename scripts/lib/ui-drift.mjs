@@ -73,6 +73,16 @@ export const NO_PRESERVED = Object.freeze({ selects: {}, draftingHex: {} });
 
 const SELECT_TAG = '<select';
 
+/**
+ * #13381's approved drafting paper/ink, fixed in code so a snapshot edit
+ * cannot widen it: only these files, only these values, at most these counts.
+ * `draftingHex` in the snapshot may only lower them.
+ */
+export const DRAFTING_CEILING = Object.freeze({
+  'apps/viewer/src/components/viewer/Drawing2DCanvas.tsx': Object.freeze({ '#000000': 1 }),
+  'apps/viewer/src/components/viewer/DrawingRuleItems.tsx': Object.freeze({ '#000000': 2, '#808080': 2 }),
+});
+
 /** Sum of an object's values. */
 export const sum = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
 
@@ -105,29 +115,46 @@ export function loadPreserved(repoRoot) {
     for (const [hex, n] of Object.entries(caps)) {
       const key = hex.toLowerCase();
       if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(key)) throw invalid(`draftingHex.${file}: ${hex} is not a hex colour`);
-      if (key in draftingHex[file]) throw invalid(`draftingHex.${file}: ${hex} is listed twice (case-insensitively)`);
+      if (!(n <= DRAFTING_CEILING[file]?.[key])) {
+        throw invalid(`draftingHex.${file}: ${hex} x${n} is outside #13381's approved drafting values (DRAFTING_CEILING)`);
+      }
       draftingHex[file][key] = n;
     }
   }
   return { selects: data.selects, draftingHex };
 }
 
-/** Each snapshotted file's caps, as the per-category preserved counts a full file reaches. */
-export function preservedCaps(preserved) {
-  const caps = {};
-  for (const [path, n] of Object.entries(preserved.selects)) (caps[path] ??= emptyCounts())['native-control'] = n;
-  for (const [path, hex] of Object.entries(preserved.draftingHex)) (caps[path] ??= emptyCounts())['hex-literal'] = sum(hex);
-  return caps;
+/**
+ * Rows `after` gained over `before` (the merge base's snapshot): a file or
+ * drafting value with no row there, or a cap above its old one. A file git
+ * pairs as a rename keeps its old row (`renamedFrom` maps new path to old).
+ * {@link DRAFTING_CEILING} bounds drafting rows absolutely; this stops them
+ * growing back once main has lowered them.
+ */
+export function snapshotGrowth(before, after, renamedFrom = new Map()) {
+  const row = (rows, path) => (Object.hasOwn(rows ?? {}, path) ? rows[path] : undefined);
+  const old = (rows, path) => row(rows, path) ?? (renamedFrom.has(path) ? row(rows, renamedFrom.get(path)) : undefined);
+  const grew = (label, was, cap) => (was === undefined ? [`${label}: new row (cap ${cap})`]
+    : cap > was ? [`${label}: cap raised ${was} -> ${cap}`] : []);
+  const beforeHex = (path) => Object.fromEntries(Object.entries(old(before.draftingHex, path) ?? {})
+    .map(([hex, n]) => [hex.toLowerCase(), n]));
+  return [
+    ...Object.entries(after.selects).flatMap(([path, cap]) => grew(path, old(before.selects, path), cap)),
+    ...Object.entries(after.draftingHex).flatMap(([path, caps]) => Object.entries(caps)
+      .flatMap(([hex, cap]) => grew(`${path} ${hex}`, beforeHex(path)[hex], cap))),
+  ];
 }
 
 /**
  * Occurrences in one source file, split into `counted` (drift) and
- * `preserved` (inside a snapshot cap). `raw = counted + preserved` per category.
+ * `preserved` (inside a snapshot cap). `raw = counted + preserved` per category;
+ * `draftingHex` breaks the preserved hex down per value.
  */
 export function classifySource(text, { path, preserved = NO_PRESERVED }) {
   const source = stripComments(text);
   const counted = emptyCounts();
   const kept = emptyCounts();
+  const keptHex = {};
   for (const [category, pattern] of Object.entries(patterns)) {
     if (!path.endsWith('.tsx') && ['hex-literal', 'native-control'].includes(category)) continue;
     const matches = [...source.matchAll(pattern)].map((match) => match[0]);
@@ -137,13 +164,13 @@ export function classifySource(text, { path, preserved = NO_PRESERVED }) {
     } else if (category === 'hex-literal') {
       const left = { ...preserved.draftingHex[path] };
       for (const hex of matches.map((value) => value.toLowerCase())) {
-        if (left[hex] > 0) { keep++; left[hex]--; }
+        if (left[hex] > 0) { keep++; left[hex]--; keptHex[hex] = (keptHex[hex] ?? 0) + 1; }
       }
     }
     counted[category] = matches.length - keep;
     kept[category] = keep;
   }
-  return { counted, preserved: kept };
+  return { counted, preserved: kept, draftingHex: keptHex };
 }
 
 /** Whether `scanTree` measures this repo-relative path: primitives and tests deliberately own raw values. */
@@ -154,8 +181,9 @@ export function isScannedPath(path) {
 
 /**
  * Scan tracked working-tree contents only; primitives deliberately own raw values.
- * `totals`/`files` are drift; `preserved` holds the snapshot's sites, reported
- * beside them but never counted toward the drift total or the ratchet.
+ * `totals`/`files` are drift; `preserved` holds the snapshot's sites (with
+ * `draftingHex` per value), reported beside them but never counted toward the
+ * drift total or the ratchet.
  */
 export function scanTree(repoRoot, { preserved = loadPreserved(repoRoot) } = {}) {
   const paths = execFileSync('git', ['ls-files', '-z', '--', 'apps/viewer/src/'], {
@@ -163,7 +191,7 @@ export function scanTree(repoRoot, { preserved = loadPreserved(repoRoot) } = {})
   }).split('\0').filter(Boolean).sort();
   const totals = emptyCounts();
   const files = {};
-  const kept = { totals: emptyCounts(), files: {} };
+  const kept = { totals: emptyCounts(), files: {}, draftingHex: {} };
   for (const path of paths) {
     if (!isScannedPath(path)) continue;
     const result = classifySource(readFileSync(join(repoRoot, path), 'utf8'), { path, preserved });
@@ -173,6 +201,7 @@ export function scanTree(repoRoot, { preserved = loadPreserved(repoRoot) } = {})
       kept.totals[category] += result.preserved[category];
     }
     if (Object.values(result.preserved).some(Boolean)) kept.files[path] = result.preserved;
+    if (Object.keys(result.draftingHex).length) kept.draftingHex[path] = result.draftingHex;
   }
   return { totals, files, preserved: kept };
 }

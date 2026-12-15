@@ -27,6 +27,10 @@ const CHECK = join(REPO_ROOT, 'scripts/check-ui-drift.mjs');
 const PANEL = 'apps/viewer/src/components/viewer/Panel.tsx';
 const OTHER = 'apps/viewer/src/components/viewer/Other.tsx';
 const CANVAS = 'apps/viewer/src/components/viewer/Drawing2DCanvas.tsx';
+const RULES = 'apps/viewer/src/components/viewer/DrawingRuleItems.tsx';
+const BLACK_GREY = { [RULES]: { '#000000': 2, '#808080': 2 } };
+// Caps of two black and two grey against three black and one grey.
+const RULES_SOURCE = "const a = '#000000', b = '#000000', c = '#000000', d = '#808080';\n";
 
 const SNAPSHOT = {
   selects: { [PANEL]: 1 },
@@ -78,6 +82,14 @@ describe('ui-drift preserved bucket', () => {
     assert.equal(counted['hex-literal'], 1);
   });
 
+  it('caps drafting values per colour, never pooled within a file', () => {
+    const { counted, preserved, draftingHex } = drift.classifySource(RULES_SOURCE,
+      { path: RULES, preserved: { selects: {}, draftingHex: BLACK_GREY } });
+    assert.equal(preserved['hex-literal'], 3, 'two black and the one grey');
+    assert.equal(counted['hex-literal'], 1, 'the third black is past its own cap; spare grey capacity does not cover it');
+    assert.deepEqual(draftingHex, { '#000000': 2, '#808080': 1 });
+  });
+
   it('counts a drafting value in any other file', () => {
     const { counted, preserved } = classify(OTHER, "const ink = '#000000';");
     assert.equal(preserved['hex-literal'], 0);
@@ -101,8 +113,11 @@ describe('ui-drift preserved bucket', () => {
   it('classifies every committed snapshot site as preserved on this tree', () => {
     const snapshot = drift.loadPreserved(REPO_ROOT);
     const { totals, preserved } = drift.scanTree(REPO_ROOT, { preserved: snapshot });
-    assert.deepEqual(preserved.files, drift.preservedCaps(snapshot),
-      'scripts/ui-drift-preserved.json no longer matches the tree; see node scripts/check-ui-drift.mjs and --report');
+    const mismatch = 'scripts/ui-drift-preserved.json no longer matches the tree; see node scripts/check-ui-drift.mjs and --report';
+    const selects = Object.entries(preserved.files).filter(([, counts]) => counts['native-control'] > 0)
+      .map(([path, counts]) => [path, counts['native-control']]);
+    assert.deepEqual(Object.fromEntries(selects), snapshot.selects, mismatch);
+    assert.deepEqual(preserved.draftingHex, snapshot.draftingHex, mismatch);
     // raw = preserved + counted, against a scan with no exceptions.
     const raw = drift.scanTree(REPO_ROOT, { preserved: drift.NO_PRESERVED }).totals;
     for (const category of Object.keys(raw)) {
@@ -126,9 +141,24 @@ describe('check-ui-drift gate', () => {
     writeFileSync(join(root, 'scripts/ui-drift-baseline.json'), JSON.stringify({ version: 1, totals: {
       'arbitrary-value': 0, 'bw-class': 0, 'hex-literal': 0, 'native-control': 0, 'palette-class': 0,
     } }));
-    execFileSync('git', ['init', '-q'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
+    // Committed on `main`, so the gate's merge base is this snapshot.
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    git(root, 'add', '-A');
+    commit(root, 'base');
     return root;
+  }
+
+  function git(root, ...args) {
+    execFileSync('git', args, { cwd: root });
+  }
+
+  function commit(root, message) {
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null',
+      '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+  }
+
+  function writeSnapshot(root, snapshot) {
+    writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, draftingHex: {}, ...snapshot }));
   }
 
   function run(root, ...args) {
@@ -159,6 +189,59 @@ describe('check-ui-drift gate', () => {
     assert.match(result.stderr, /Panel\.tsx native-control: cap 1, preserved 0/);
   });
 
+  it('names the drafting colour whose cap is stale', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    mkdirSync(join(root, dirname(RULES)), { recursive: true });
+    writeFileSync(join(root, RULES), RULES_SOURCE);
+    writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: BLACK_GREY });
+    git(root, 'add', '-A');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DrawingRuleItems\.tsx hex-literal #808080: cap 2, preserved 1/);
+    assert.doesNotMatch(result.stderr, /hex-literal #000000: cap/, 'black reaches its cap');
+  });
+
+  it('fails a select cap raised since the merge base', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    writeFileSync(join(root, PANEL), 'export const P = () => <><select /><select /></>;\n');
+    writeSnapshot(root, { selects: { [PANEL]: 2 } });
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Panel\.tsx: cap raised 1 -> 2/);
+  });
+
+  it('fails a select row added since the merge base', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    writeFileSync(join(root, OTHER), 'export const O = () => <select />;\n');
+    writeSnapshot(root, { selects: { ...SNAPSHOT.selects, [OTHER]: 1 } });
+    git(root, 'add', '-A');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Other\.tsx: new row \(cap 1\)/);
+  });
+
+  it('fails a drafting cap raised back after main lowered it', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    mkdirSync(join(root, dirname(RULES)), { recursive: true });
+    writeFileSync(join(root, RULES), "const a = '#000000';\n");
+    writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: { [RULES]: { '#000000': 1 } } });
+    git(root, 'add', '-A');
+    commit(root, 'lowered');
+    writeFileSync(join(root, RULES), "const a = '#000000', b = '#000000';\n");
+    writeSnapshot(root, { selects: SNAPSHOT.selects, draftingHex: { [RULES]: { '#000000': 2 } } });
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DrawingRuleItems\.tsx #000000: cap raised 1 -> 2/, 'still under DRAFTING_CEILING, but above main');
+  });
+
+  it('lets a renamed file keep its select row', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    git(root, 'mv', PANEL, OTHER);
+    writeSnapshot(root, { selects: { [OTHER]: 1 } });
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   it('fails when the snapshot file is missing instead of counting raw', () => {
     const root = fixture('export const P = () => <select />;\n');
     rmSync(join(root, 'scripts/ui-drift-preserved.json'));
@@ -177,6 +260,10 @@ describe('check-ui-drift gate', () => {
       { selects: {}, draftingHex: { [CANVAS]: { '#FFFFFF': 1, '#ffffff': 2 } } },
       { selects: { 'apps/viewer/src/components/ui/select.tsx': 1 }, draftingHex: {} },
       { selects: { 'apps/viewer/src/components/viewer/Panel.test.tsx': 1 }, draftingHex: {} },
+      // Drafting is bounded in code (DRAFTING_CEILING), not by the snapshot.
+      { selects: {}, draftingHex: { [PANEL]: { '#ff0000': 1 } } },
+      { selects: {}, draftingHex: { [CANVAS]: { '#ff0000': 1 } } },
+      { selects: {}, draftingHex: { [CANVAS]: { '#000000': 2 } } },
     ];
     writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), 'null');
     assert.match(run(root).stderr, /Invalid scripts\/ui-drift-preserved\.json: expected an object/);

@@ -34,9 +34,7 @@ pub(crate) struct Worker<H: Send + 'static> {
     /// Read by a task of its own (a pipe) or the inline job, so a wait for
     /// the next frame can be dropped without losing one half read. `None`
     /// for full jobs in a process: they write to a spool file.
-    frames: Option<mpsc::Receiver<Result<Frame, ApiError>>>,
-    /// Pipe frames only: one is read at a time (see [`read_frames`]).
-    credit: Option<Arc<tokio::sync::Semaphore>>,
+    frames: Option<mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>>,
     input: Option<Input>,
     run: Option<Run>,
     limit: u64,
@@ -75,10 +73,8 @@ impl<H: Send + 'static> Worker<H> {
             Mode::Process(path) => {
                 let mut child = spawn(path, limit, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
-                let credit = Arc::new(tokio::sync::Semaphore::new(1));
                 let mut worker = Self {
-                    frames: Some(read_frames(stdout, limit, Arc::clone(&credit))),
-                    credit: Some(credit),
+                    frames: Some(read_frames(stdout, limit)),
                     input: None,
                     run: Some(Run::Process(child)),
                     limit,
@@ -103,7 +99,6 @@ impl<H: Send + 'static> Worker<H> {
         });
         Self {
             frames: Some(rx),
-            credit: None,
             input: Some(Input::Flag(cancel)),
             run: Some(Run::Inline(handle)),
             limit,
@@ -144,8 +139,7 @@ impl<H: Send + 'static> Worker<H> {
         let Some(rx) = self.frames.as_mut() else {
             return Ok(None);
         };
-        let frame = within(self.silence, rx.recv()).await?.transpose()?;
-        Ok(frame.map(|frame| (frame, FrameCredit(self.credit.clone()))))
+        within(self.silence, rx.recv()).await?.transpose()
     }
 
     /// Ask a streaming job to stop: its stdin ends.
@@ -274,7 +268,6 @@ pub(crate) async fn run_full(
             spool.unlink_while_open();
             let mut worker = Worker {
                 frames: None,
-                credit: None,
                 input: None,
                 run: Some(Run::Process(child)),
                 limit,
@@ -361,15 +354,18 @@ pub(super) fn io_error(e: io::Error) -> ApiError {
     ApiError::Internal(format!("parse worker I/O: {e}"))
 }
 
-struct ChannelEmit(mpsc::Sender<Result<Frame, ApiError>>);
+struct ChannelEmit(mpsc::Sender<Result<(Frame, FrameCredit), ApiError>>);
 
 impl Emit for ChannelEmit {
     fn frame(&self, tag: Tag, payload: &[u8]) -> io::Result<()> {
         self.0
-            .blocking_send(Ok(Frame {
-                tag,
-                payload: Bytes::copy_from_slice(payload),
-            }))
+            .blocking_send(Ok((
+                Frame {
+                    tag,
+                    payload: Bytes::copy_from_slice(payload),
+                },
+                FrameCredit::default(),
+            )))
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "parse worker reader went away"))
     }
 }

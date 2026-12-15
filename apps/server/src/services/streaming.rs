@@ -9,8 +9,8 @@
 //! (the same code path as `POST /api/v1/parse` and the wasm
 //! `processGeometryBatch` boundary) and writes the sink's `on_batch` events,
 //! with the frame it announces before the first batch (#5407), as frames. The
-//! server reads them back as [`StreamEvent`]s through a bounded channel (see
-//! [`EVENT_BUFFER_EVENTS`]).
+//! server reads them back as [`StreamEvent`]s one frame at a time (see
+//! `parse_worker::FrameCredit`).
 //!
 //! This file used to host a third, bespoke geometry pipeline with its own
 //! scan, style index (SurfaceColour-only, no material chain, no indexed
@@ -44,11 +44,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// How many events may wait for the response stream. A worker process's
-/// frames are also read one at a time ([`FrameCredit`]): a client that stops
-/// reading parks the worker in its pipe write instead of the server queuing
-/// the model. A client that reads nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS`
-/// is closed (`write_timeout.rs`). Nothing is dropped: the worker waits.
+/// How many events may wait for the response stream: an inline job's. A
+/// worker process's frames are read one at a time ([`FrameCredit`]), so a
+/// client that stops reading parks the worker in its pipe write instead of
+/// the server queuing the model; one that reads nothing for
+/// `IFC_STREAM_IDLE_TIMEOUT_SECS` is closed (`write_timeout.rs`).
 pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a

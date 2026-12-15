@@ -8,10 +8,10 @@ use super::protocol::parse_header;
 use super::spawn::io_error;
 use super::Frame;
 use crate::error::ApiError;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::ChildStdout;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 /// Read the worker's frames off `out` on a task of its own, one at a time:
 /// the next is read only once the last one's [`FrameCredit`] has dropped,
@@ -22,17 +22,19 @@ use tokio::sync::{mpsc, Semaphore};
 pub(super) fn read_frames(
     out: ChildStdout,
     limit: u64,
-    credit: Arc<Semaphore>,
-) -> mpsc::Receiver<Result<Frame, ApiError>> {
+) -> mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>> {
     let (tx, rx) = mpsc::channel(1);
+    let credit = Arc::new(Semaphore::new(1));
     tokio::spawn(async move {
         let mut out = BufReader::with_capacity(1 << 20, out);
         loop {
-            match credit.acquire().await {
-                Ok(permit) => permit.forget(),
-                Err(_) => return,
-            }
-            let frame = read_frame(&mut out, limit).await.transpose();
+            let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
+                return;
+            };
+            let frame = read_frame(&mut out, limit)
+                .await
+                .transpose()
+                .map(|frame| frame.map(|frame| (frame, FrameCredit(Some(permit)))));
             let Some(frame) = frame else { return };
             let failed = frame.is_err();
             if tx.send(frame).await.is_err() || failed {
@@ -64,15 +66,13 @@ pub(super) async fn read_frame(
 /// Lets the worker's next frame be read once dropped: hold it until the
 /// frame's event has been handed to the client. Inert for an inline job.
 #[derive(Default)]
-pub(crate) struct FrameCredit(pub(super) Option<Arc<Semaphore>>);
-
-impl Drop for FrameCredit {
-    fn drop(&mut self) {
-        if let Some(credit) = &self.0 {
-            credit.add_permits(1);
-        }
-    }
-}
+pub(crate) struct FrameCredit(
+    #[expect(
+        dead_code,
+        reason = "held, never read: dropping it lets the next frame be read"
+    )]
+    Option<OwnedSemaphorePermit>,
+);
 
 /// A frame's declared length, refused past what the worker could have held:
 /// a frame is written from the worker's heap, so it is at most its limit.

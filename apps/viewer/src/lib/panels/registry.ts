@@ -20,7 +20,7 @@
 // lucide only, never `@/icons`: the store imports this module, so it sits in
 // the viewer-embed bundle too, which has no unplugin-icons resolver for the
 // `~icons/viewer/*` virtual modules (#6315 broke that build).
-import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
+import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Leaf, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import { RenderPanelIcon } from '@/components/viewer/render-panel-icon';
 
@@ -65,7 +65,8 @@ export type WorkspacePanelId =
   | 'review'
   | 'assistant'
   | 'idsStudio'
-  | 'influx';
+  | 'influx'
+  | 'lca';
 
 /** Shared task grouping for the rail, ribbon panel browser, and palette commands (#5873). */
 export type PanelGroup = 'coordinate' | 'check' | 'quantify' | 'publish' | 'site' | 'author' | 'automate';
@@ -229,6 +230,8 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   { id: 'influx', titleKey: 'influx.title', Icon: ChartLine, group: 'site', region: 'side' },
   { id: 'idsStudio', titleKey: 'idsStudio.title', Icon: ClipboardPen, group: 'check', region: 'side', prefersWide: true },
   { id: 'render', titleKey: 'ribbon.view.render', Icon: RenderPanelIcon, group: 'publish', region: 'side' },
+  // Life cycle assessment of the loaded models' materials (#13356). APPENDED (no Alt shortcut).
+  { id: 'lca', titleKey: 'lcaPanel.title', Icon: Leaf, group: 'quantify', region: 'side', prefersWide: true },
 ];
 
 /** How a panel opened on an empty viewer offers a way to a model
@@ -261,6 +264,7 @@ const PANEL_MODEL_GATE: Partial<Record<WorkspacePanelId, PanelModelGateMode>> = 
   changes: 'takeover',
   changeSets: 'takeover',
   cost: 'takeover',
+  lca: 'takeover',
   placement: 'takeover',
   loadReport: 'takeover',
   lists: 'banner',

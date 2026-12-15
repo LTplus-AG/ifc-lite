@@ -10,6 +10,7 @@ import { assertToolActive } from '../cancellation';
 import { createHostState } from './host-handles';
 import { internal, invalidInput, stale, unavailable } from './refusals';
 import type { ClashErrorKind } from '@/lib/clash/clash-error-kind';
+import { CLASH_FOCUS_MODES, type ClashFocusMode } from '@/store/slices/clashSlice.types';
 const meta = (id: string, description: string, effect: 'read' | 'configuration' | 'view' | 'artifact' = 'read') =>
   nativeJsonMeta('clash', id, description, [effect], effect === 'artifact' ? { policy: { artifact: 'native-export' } } : undefined);
 const hostRefs = createHostState(
@@ -240,7 +241,7 @@ export const nativeClashOperations = [
   viewerOperation<{
     clash_ids: string[];
     run_seq: number;
-    mode: 'highlight' | 'isolate' | 'ghost';
+    mode: ClashFocusMode;
     element: 'pair' | 'a' | 'b';
   }>(
     {
@@ -262,7 +263,7 @@ export const nativeClashOperations = [
           items: { type: 'string', minLength: 1, maxLength: 200 },
         },
         run_seq: { type: 'integer', minimum: 0 },
-        mode: { type: 'string', enum: ['highlight', 'isolate', 'ghost'] },
+        mode: { type: 'string', enum: [...CLASH_FOCUS_MODES] },
         element: { type: 'string', enum: ['pair', 'a', 'b'] },
       },
       required: ['clash_ids', 'run_seq', 'mode', 'element'],

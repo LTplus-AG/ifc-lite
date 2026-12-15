@@ -70,9 +70,13 @@ export interface LcaDataSource {
 }
 
 export class DatasetError extends Error {
-  constructor(message: string) {
+  /** The HTTP status when a remote source answered with an error (404: no such edition). */
+  readonly status?: number;
+
+  constructor(message: string, options: { status?: number } = {}) {
     super(message);
     this.name = 'DatasetError';
+    if (options.status !== undefined) this.status = options.status;
   }
 }
 
@@ -145,7 +149,7 @@ function material(value: unknown, where: string): LcaMaterial {
 
 /**
  * Validate a `lcadata/dataset@1` document. Unknown fields are ignored; any
- * other schema string, a duplicate code, an unsupported unit or a missing
+ * other schema string, no materials, a duplicate code, an unsupported unit or a missing
  * or non-finite factor throws {@link DatasetError}.
  */
 export function parseDataset(json: unknown): LcaDataset {
@@ -153,6 +157,8 @@ export function parseDataset(json: unknown): LcaDataset {
   if (json.schema !== DATASET_SCHEMA) throw new DatasetError(`unsupported schema '${String(json.schema)}', expected '${DATASET_SCHEMA}'`);
   const rawMaterials = json.materials;
   if (!Array.isArray(rawMaterials)) throw new DatasetError('dataset.materials must be an array');
+  // An empty edition would calculate every share as unassigned and report the totals as zero.
+  if (rawMaterials.length === 0) throw new DatasetError('dataset.materials is empty');
   const seen = new Set<string>();
   const materials = rawMaterials.map((m, i) => {
     const parsed = material(m, `materials[${i}]`);

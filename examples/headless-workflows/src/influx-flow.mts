@@ -74,9 +74,13 @@ function spikeNodes(selection: InfluxSelection, token: string): FlowNodeDef[] {
 
 export async function runInfluxSpike(selection: InfluxSelection, host: FlowHost, env: Readonly<Record<string, string | undefined>>) {
   const graph = influxGraph(selection);
-  const errors = validateSecretReferences(graph, env);
+  // This program authors the graph, so it is the host that grants the one
+  // secret it hands over; the graph's own `secret.read` is only a request.
+  const hostGrants = parseCapabilities(['secret.read:INFLUX_TOKEN']);
+  if (!hostGrants.ok) throw new Error('Invalid host secret grant');
+  const errors = validateSecretReferences(graph, env, hostGrants.value);
   if (errors.length) throw new Error(errors.map(error => error.message).join('; '));
-  const values = resolveSecretValues(graph, env);
+  const values = resolveSecretValues(graph, env, hostGrants.value);
   if ([...values.values()].some(value => value.length < 6)) throw new Error('Token is too short for reliable output redaction');
   const [token = ''] = values.values();
   if (selectionContainsToken(selection, token)) throw new Error('INFLUX_TOKEN must not appear in selection fields or tags; supply it only through the environment');

@@ -13,8 +13,9 @@
  * Legacy empty lock files have no owner identity and require manual removal.
  */
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { lockOwnerName, parseLockOwner, readLockIdentity, retiredLockOwner } from './checkpoint-lock-owner.js';
 import { parseCheckpoint, type CheckpointStore, type FlowCheckpoint, type StoredCheckpoint } from './checkpoint.js';
@@ -25,7 +26,7 @@ export class FileCheckpointStore implements CheckpointStore {
   async read(id: string): Promise<StoredCheckpoint | null> {
     let text: string;
     try {
-      text = await readFile(this.path, 'utf-8');
+      text = await readTextNoFollow(this.path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
@@ -38,7 +39,7 @@ export class FileCheckpointStore implements CheckpointStore {
 
   /** The checkpoint in the file, whatever its id. */
   async load(): Promise<StoredCheckpoint> {
-    const value = JSON.parse(await readFile(this.path, 'utf-8')) as { checkpoint?: unknown };
+    const value = JSON.parse(await readTextNoFollow(this.path)) as { checkpoint?: unknown };
     const checkpoint = parseCheckpoint(value.checkpoint);
     const stored = await this.read(checkpoint.id);
     if (!stored) throw new Error(`${this.path} is not a review checkpoint file`);
@@ -49,6 +50,7 @@ export class FileCheckpointStore implements CheckpointStore {
     const lock = `${this.path}.lock`;
     const owner = await this.acquire(lock);
     if (!owner) return false;
+    let committed = false;
     try {
       const current = await this.load().catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -56,22 +58,48 @@ export class FileCheckpointStore implements CheckpointStore {
       });
       if (current && current.checkpoint.id !== checkpoint.id) return false;
       if ((current?.revision ?? null) !== expected) return false;
-      const temp = `${this.path}.${process.pid}.tmp`;
-      await writeFile(temp, `${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`);
-      await rename(temp, this.path);
-      return true;
+      const temp = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
+      // Clean up only an entry this writer created: an EEXIST from the
+      // exclusive open must leave the existing entry alone.
+      let created = false;
+      try {
+        const file = await open(temp, 'wx');
+        created = true;
+        try {
+          await file.writeFile(`${JSON.stringify({ revision: (current?.revision ?? 0) + 1, checkpoint }, null, 2)}\n`);
+        } finally {
+          await file.close();
+        }
+        await rename(temp, this.path);
+        // Committed: a cleanup failure must not report this write as failed.
+        created = false;
+        committed = true;
+        return true;
+      } finally {
+        if (created) {
+          // swallow-ok: this runs only while the write's own error propagates; keep that cause.
+          await unlink(temp).catch(() => undefined);
+        }
+      }
     } finally {
-      await this.release(lock, owner);
+      await this.release(lock, owner, committed);
     }
   }
 
-  private async release(lock: string, owner: string): Promise<void> {
+  /**
+   * committed: the write is already on disk. A failed rmdir then leaves only an
+   * empty lock, which reclaim() removes, so it must not fail the write. A failed
+   * owner unlink still throws: that lock stays held and the caller must know.
+   */
+  private async release(lock: string, owner: string, committed = false): Promise<void> {
     // Remove only OUR owner entry. A late competing reaper cannot unlink a
     // replacement's distinct owner entry, and rmdir cannot remove a nonempty dir.
     await unlink(`${lock}/${owner}`).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     });
     await rmdir(lock).catch((error: unknown) => {
+      // swallow-ok: after a commit an empty lock is reclaimed by the next writer.
+      if (committed) return;
       if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     });
   }
@@ -82,7 +110,7 @@ export class FileCheckpointStore implements CheckpointStore {
     const candidate = `${lock}.${owner}`;
     await mkdir(candidate);
     try {
-      await writeFile(`${candidate}/${owner}`, '');
+      await writeFile(`${candidate}/${owner}`, '', { flag: 'wx' });
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           // Publish a fully populated directory atomically. rename cannot
@@ -102,7 +130,11 @@ export class FileCheckpointStore implements CheckpointStore {
 
   private async reclaim(lock: string): Promise<boolean> {
     let owners: string[];
-    try { owners = await readdir(lock); }
+    try {
+      // Never reclaim through a link: release() would unlink inside its target.
+      if ((await lstat(lock)).isSymbolicLink()) throw new Error(`Refusing symbolic-link checkpoint lock ${lock}`);
+      owners = await readdir(lock);
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
       if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') {
@@ -124,7 +156,7 @@ export class FileCheckpointStore implements CheckpointStore {
     return true;
   }
   private async oldEnough(path: string): Promise<boolean> {
-    try { return Date.now() - (await stat(path)).mtimeMs >= 60_000; }
+    try { return Date.now() - (await lstat(path)).mtimeMs >= 60_000; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
@@ -163,6 +195,20 @@ export class FileCheckpointStore implements CheckpointStore {
     }
   }
 
+}
+
+/** Never follow a leaf link while reading a checkpoint chosen by a host. */
+async function readTextNoFollow(path: string): Promise<string> {
+  // Windows has no O_NOFOLLOW; refuse a link there before opening.
+  if (!constants.O_NOFOLLOW && (await lstat(path)).isSymbolicLink()) {
+    throw Object.assign(new Error(`Refusing symbolic-link checkpoint ${path}`), { code: 'ELOOP' });
+  }
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    return await file.readFile({ encoding: 'utf-8' });
+  } finally {
+    await file.close();
+  }
 }
 
 /** What a resume must start from: the model bytes and effective tracking state the paused run left behind. */

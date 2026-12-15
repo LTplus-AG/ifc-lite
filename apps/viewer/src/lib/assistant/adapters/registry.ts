@@ -74,4 +74,5 @@ export const UNSUPPORTED_PANELS: Partial<Record<WorkspacePanelId, TranslationKey
   render: 'assistantSources.boundaryRender',
   idsStudio: 'assistantSources.boundaryIdsStudio',
   influx: 'assistantSources.boundaryInflux',
+  lca: 'assistantSources.boundaryLca',
 };

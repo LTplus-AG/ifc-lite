@@ -5,7 +5,7 @@
 use ifc_lite_geometry::representation::product_shape_id;
 
 use super::source::{refs, Source};
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{slot, IfcType};
 
 /// A direct tessellation can already include its cuts. Reference-only opening
 /// geometry is semantic documentation and must not make that surface ineligible
@@ -22,8 +22,8 @@ pub(super) fn reference_only(source: &mut Source<'_>, product: u32) -> Result<bo
     for id in incoming {
         if source.types.get(&id) != Some(&IfcType::IfcRelVoidsElement) { continue; }
         let relation = source.entity(id)?;
-        if relation.get_ref(4) == Some(product) {
-            openings.push(relation.get_ref(5).ok_or("Opening relationship has no related opening")?);
+        if relation.get_ref(slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index()) == Some(product) {
+            openings.push(relation.get_ref(slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT.index()).ok_or("Opening relationship has no related opening")?);
             if openings.len() > 64 { return Err("Appearance opening scope exceeds 64 openings".into()); }
         }
     }
@@ -57,20 +57,20 @@ pub(super) fn prepare(
         if !source.single_parent(pds_id, id) { return Err("Opening ProductDefinitionShape is shared".into()); }
         let pds = source.entity(pds_id)?;
         if pds.ifc_type != IfcType::IfcProductDefinitionShape { return Err("Unsupported opening representation".into()); }
-        let representations = refs(pds.get(2))?;
+        let representations = refs(pds.attr(slot::IfcProductDefinitionShape::REPRESENTATIONS))?;
         if representations.is_empty() || representations.len() > 8 { return Err("Opening representation scope is empty or exceeds its budget".into()); }
         let mut found = false;
         for rep_id in representations {
             let rep = source.entity(rep_id)?;
             if rep.ifc_type != IfcType::IfcShapeRepresentation { return Err("Unsupported opening shape".into()); }
-            match rep.get_string(1) {
+            match rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER) {
                 Some(name) if name.eq_ignore_ascii_case("Reference") => found = true,
                 Some(name) if name.eq_ignore_ascii_case("Body") => {
                     if !source.single_parent(rep_id, pds_id) { return Err("Opening Body has shared or unsupported associations".into()); }
                     found = true;
                     result.push(rep);
                 }
-                _ if rep.get_string(2) == Some("BoundingBox") => {},
+                _ if rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE) == Some("BoundingBox") => {},
                 _ => return Err("Opening has ambiguous non-Body geometry".into()),
             }
         }
@@ -91,7 +91,7 @@ pub(super) fn removed_meshes(
     for &owner in opening_ids {
         let opening = source.entity(owner)?;
         let pds = source.entity(product_shape_id(&opening).ok_or("Missing opening representation")?)?;
-        if !refs(pds.get(2))?.iter().any(|id| edited.contains(id)) { continue; }
+        if !refs(pds.get(slot::IfcProductDefinitionShape::REPRESENTATIONS.index()))?.iter().any(|id| edited.contains(id)) { continue; }
         for mesh in super::canonical::produce(source, owner, textures, Some(styles))? {
             if mesh.express_id != owner || mesh.geometry_item_id.is_none()
                 || mesh.positions.is_empty() || mesh.positions.len() % 3 != 0

@@ -112,5 +112,10 @@ describe('memory reducers', () => {
     expect(answerDecision(m, 'd-1', 'hold', T0 + 50)).toMatchObject({ accepted: true });
     expect(answerDecision(m, 'd-1', 'hold', T0 + 100)).toMatchObject({ accepted: false });
     expect(answerDecision(m, 'nope', 'hold', T0)).toMatchObject({ accepted: false });
+    // No deadline is not a deadline at time 0: an answer is in time whenever it comes.
+    const open = memory((x) => {
+      x.decisions = [{ id: 'd-2', hook: 'admit_high_risk', subject: 1, headSha: null, requestedAt: T0, deadline: null, default: 'hold', answer: null }];
+    });
+    expect(answerDecision(open, 'd-2', 'admit', T0 + 86_400_000)).toMatchObject({ accepted: true });
   });
 });

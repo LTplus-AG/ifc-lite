@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the message passed to super() in IDSParseError so error-message assertions in xml-parser.test.ts fail (#13375).",
+  "key": "packages/ids/src/parser/parse-error.ts",
+  "mutation": "tests/evidence/ids-parse-error/drop-parse-error-message.oracle.patch",
+  "test": "packages/ids/src/parser/xml-parser.test.ts"
+}

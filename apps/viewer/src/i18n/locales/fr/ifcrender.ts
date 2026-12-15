@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const ifcrenderFr = {
+  "ifcrender.local": "Rendu local",
+  "ifcrender.aiGenerate": "Générer par IA",
+  "ifcrender.results": "Résultats",
+  "ifcrender.capture": "Capturer la vue",
+  "ifcrender.consent": "J’accepte d’envoyer ces données à Google et de payer les requêtes sélectionnées.",
   "ifcrender.importResult": "Importer l’image générée",
   "ifcrender.imported": "Image importée",
   "ifcrender.retakeRequired": "Cette capture ne peut plus être utilisée. Revenez au modèle et refaites la capture.",
@@ -21,7 +26,7 @@ export const ifcrenderFr = {
   "ifcrender.frameSelection": "Cadrer la sélection",
   "ifcrender.includeSelectionAsAFinish": "Utiliser la sélection pour guider les finitions. L’IA peut aussi modifier d’autres zones.",
   "ifcrender.selectionGuide": "Guide de sélection",
-  "ifcrender.checkTheCropGroundContact": "Vérifiez le cadrage, le contact avec le sol et les couleurs visibles. Les commandes de la visionneuse sont exclues de la capture. Fermez cette fenêtre pour ajuster la caméra, puis refaites la capture.",
+  "ifcrender.checkTheCropGroundContact": "Ajustez la caméra dans la vue et refaites la capture. Vérifiez le cadrage et les matériaux visibles.",
   "ifcrender.describeYourRefinement": "Décrivez les modifications souhaitées",
   "ifcrender.sceneBrief": "Description de la scène",
   "ifcrender.aQuietHarbourWarmTimber": "Un port paisible, du bois aux tons chauds, la silhouette de la ville au loin…",
@@ -71,7 +76,7 @@ export const ifcrenderFr = {
   "ifcrender.couldNotReadSavedImages": "Impossible de lire les images enregistrées dans ce navigateur.",
   "ifcrender.couldNotUpdateBrowserStorage": "Impossible de mettre à jour le stockage du navigateur. Téléchargez vos images pour les conserver.",
   "ifcrender.noFavoritesYet": "Aucun favori pour le moment.",
-  "ifcrender.yourAiConceptsWillAppear": "Vos esquisses générées par IA apparaîtront ici.",
+  "ifcrender.yourAiConceptsWillAppear": "Préparez une vue ou importez une image dans « Générer par IA » pour la comparer ici.",
   "ifcrender.aiConcept": "Esquisse IA",
   "ifcrender.refinement": " · Version affinée",
   "ifcrender.parentVersion": "Version parente",

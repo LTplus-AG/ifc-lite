@@ -149,10 +149,35 @@ export function sharedMeshedIds(result: Parameters<typeof collectMeshedIds>[0] &
   return ids;
 }
 
+type MeshedResult = Parameters<typeof collectMeshedIds>[0];
+
+/** The geometry the viewer draws: each model's result, or the single legacy one with no models. */
+export function drawnGeometry<R extends MeshedResult>(
+  models: ReadonlyMap<string, { geometryResult?: R }>,
+  legacyGeometry: R,
+): (R | undefined)[] {
+  return models.size > 0 ? [...models.values()].map((m) => m.geometryResult) : [legacyGeometry];
+}
+
+/** Meshed ids across `results`: one result's shared set as is (read-only), else their union. */
+export function meshedIdsOf(results: readonly MeshedResult[]): ReadonlySet<number> {
+  if (results.length === 1) return results[0] ? sharedMeshedIds(results[0]) : new Set<number>();
+  const ids = new Set<number>();
+  for (const result of results) if (result) for (const id of sharedMeshedIds(result)) ids.add(id);
+  return ids;
+}
+
+const seededSnapshots = new WeakSet<object>();
+
 /** Pre-seed the meshed-id set for a GPU-resident snapshot whose `meshes` array is empty. */
 export function seedSharedMeshedIds(result: object, ids: ReadonlySet<number>): void {
   meshedIdsByResult.set(result, ids);
+  seededSnapshots.add(result);
 }
+
+/** Whether `result` is a reopened snapshot drawn from seeded ids, with no meshes of its own to read. */
+export const isSeededSnapshot = (result: { meshes?: readonly unknown[] } & object): boolean =>
+  seededSnapshots.has(result) && !result.meshes?.length;
 
 /** Geometry-bearing express ids, including entities rendered only through GPU instancing. */
 export function collectMeshedIds(
@@ -164,10 +189,9 @@ export function collectMeshedIds(
   } | null | undefined,
   toLocalId: (id: number) => number = (id) => id,
 ): Set<number> {
-  const seeded = geometryResult ? meshedIdsByResult.get(geometryResult) : undefined;
-  if (seeded && (!geometryResult?.meshes || geometryResult.meshes.length === 0)) {
+  if (geometryResult && isSeededSnapshot(geometryResult)) {
     const ids = new Set<number>();
-    for (const id of seeded) ids.add(toLocalId(id));
+    for (const id of meshedIdsByResult.get(geometryResult) ?? []) ids.add(toLocalId(id));
     return ids;
   }
   const ids = new Set<number>();

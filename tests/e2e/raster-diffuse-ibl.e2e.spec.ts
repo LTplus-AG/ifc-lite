@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expect, test } from '@playwright/test';
+import { loadRasterRuntime } from '../../packages/renderer/src/raster-runtime.js';
 import { mainShaderSource } from '../../packages/renderer/src/shaders/main.wgsl.js';
 import { rasterSceneShader } from '../../packages/renderer/src/shaders/color-transfer.wgsl.js';
 import { packEnvironmentUniforms, resolveEnvironment } from '../../packages/renderer/src/environment.js';
 import { projectRasterDiffuseIrradiance } from '../../packages/renderer/src/core.js';
 
 test('HDR diffuse lighting follows the probe and SDR ignores it (#13207)', async ({ page }) => {
+  await loadRasterRuntime();
   const rgb = Float32Array.from({ length: 4 * 3 * 3 }, (_, i) => i < 12 && i % 3 === 0 ? 1 : 0);
   const diffuseIrradiance = projectRasterDiffuseIrradiance(4, 3, rgb);
   const env = { skyColor: [0.25, 0.25, 0.25] as [number, number, number], groundColor: [0.25, 0.25, 0.25] as [number, number, number] };

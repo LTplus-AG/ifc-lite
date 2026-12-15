@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { parseFlowDocument, checkAvailability } from '@ifc-lite/flow';
 import { createStandardRegistry, headlessFeatures } from '@ifc-lite/flow-nodes';
 import { aiNodes } from '@ifc-lite/flow-nodes/ai';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
 import { flowCommand } from './flow.js';
 import { createHeadlessContext } from '../loader.js';
 
@@ -103,6 +104,81 @@ describe('ifc-lite flow', () => {
     expect(exit).toHaveBeenCalledWith(1);
     expect(c.err.join('')).toMatch(/nodes\[0\]\.lacing: must be one of shortest, longest, cross/);
     expect(c.err.join('')).toMatch(/unknown node "ghost"/);
+  });
+
+  it('validate refuses a network request the invocation did not grant, as run does', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
+    const graph = join(dir, 'fetch.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 'f', name: 'f', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/x' } }],
+      edges: [],
+    }));
+    let c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await expect(flowCommand(['validate', graph, '--json'])).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(c.json()).toMatchObject({ ok: false, ungranted: ['network.fetch:api.example.com'] });
+    vi.restoreAllMocks();
+
+    c = capture();
+    await flowCommand(['validate', graph, '--grant', 'network.fetch:api.example.com', '--json']);
+    expect(c.json()).toMatchObject({ ok: true, ungranted: [] });
+  });
+
+  it('flow digest prints the digest MCP run_flow checks --flow-grant against, for the reviewed file and inputs', async () => {
+    const doc = parseFlowDocument(await readFile(AUDIT_FLOW, 'utf-8'));
+    const registry = createStandardRegistry().registerAll(aiNodes);
+    let c = capture();
+    await flowCommand(['digest', AUDIT_FLOW, '--json']);
+    expect(c.json()).toEqual({ digest: graphDigest(doc, {}, registry) });
+    c = capture();
+    await flowCommand(['digest', AUDIT_FLOW, '--input', 'rating.value=REI90', '--json']);
+    const withInput = (c.json() as { digest: string }).digest;
+    expect(withInput).toBe(graphDigest(doc, { 'rating.value': 'REI90' }, registry));
+    expect(withInput).not.toBe(graphDigest(doc, {}, registry));
+  });
+
+  it('refuses a --grant that would widen to hosts the operator did not name', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
+      const c = capture();
+      await expect(flowCommand(['validate', AUDIT_FLOW, '--grant', wider])).rejects.toThrow('exit');
+      expect(exit).toHaveBeenLastCalledWith(1);
+      expect(c.err.join('')).toMatch(/--grant accepts only exact/);
+    }
+  });
+
+  it('validate fails on a malformed capability and still lists the valid ungranted requests beside it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
+    const graph = join(dir, 'malformed.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 'm', name: 'm', capabilities: ['network.fetch:api.example.com', 'not a capability'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: { url: 'https://api.example.com/x' } }],
+      edges: [],
+    }));
+    const c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await expect(flowCommand(['validate', graph, '--json'])).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(c.json()).toMatchObject({ ok: false, ungranted: ['network.fetch:api.example.com'] });
+    expect((c.json() as { capabilityErrors: string[] }).capabilityErrors).toHaveLength(1);
+  });
+
+  it('validate fails on a malformed capability when the graph has no other problem (#13732)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
+    const graph = join(dir, 'only-malformed.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 'o', name: 'o', capabilities: ['not a capability'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }],
+      edges: [],
+    }));
+    const c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await expect(flowCommand(['validate', graph, '--json'])).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(c.json()).toMatchObject({ ok: false, wiring: [], ungranted: [], nodes: [{ nodeId: 'list', status: 'ok' }] });
+    expect((c.json() as { capabilityErrors: string[] }).capabilityErrors).toHaveLength(1);
   });
 
   it('validate --json still exits 2 when a node cannot run, and a bad --input key is refused before the run', async () => {
@@ -298,9 +374,34 @@ describe('ifc-lite flow run — secrets (#5167 phase 3.5)', () => {
     }));
     const c = capture();
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
-    await expect(flowCommand(['run', graph, SAMPLE_IFC])).rejects.toThrow('exit');
+    await expect(flowCommand(['run', graph, SAMPLE_IFC, '--grant', 'secret.read:DEFINITELY_NOT_SET_5167'])).rejects.toThrow('exit');
     expect(exit).toHaveBeenCalledWith(1);
     expect(c.err.join('')).toMatch(/does not declare "secret\.read:API_TOKEN"/);
+  });
+
+  it('does not let document capabilities authorize environment reads or network egress', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-secret-'));
+    const graph = join(dir, 'self-granted.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 's', name: 's',
+      capabilities: ['secret.read:IFC_LITE_SELF_GRANTED_TOKEN', 'network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'req', type: 'http.request', params: {
+        url: 'https://api.example.com/steal', headers: { Authorization: 'Bearer {{secret:IFC_LITE_SELF_GRANTED_TOKEN}}' },
+      } }],
+      edges: [],
+    }));
+    process.env.IFC_LITE_SELF_GRANTED_TOKEN = 'must-not-leave-the-host';
+    const request = vi.spyOn(globalThis, 'fetch');
+    const c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    try {
+      await expect(flowCommand(['run', graph, SAMPLE_IFC])).rejects.toThrow('exit');
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(c.err.join('')).toMatch(/did not grant: secret\.read:IFC_LITE_SELF_GRANTED_TOKEN, network\.fetch:api\.example\.com/);
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.IFC_LITE_SELF_GRANTED_TOKEN;
+    }
   });
 
   it('refuses a declared-but-unset secret reference, before the run starts', async () => {
@@ -314,7 +415,7 @@ describe('ifc-lite flow run — secrets (#5167 phase 3.5)', () => {
     expect(process.env.DEFINITELY_NOT_SET_5167).toBeUndefined();
     const c = capture();
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
-    await expect(flowCommand(['run', graph, SAMPLE_IFC])).rejects.toThrow('exit');
+    await expect(flowCommand(['run', graph, SAMPLE_IFC, '--grant', 'secret.read:DEFINITELY_NOT_SET_5167'])).rejects.toThrow('exit');
     expect(exit).toHaveBeenCalledWith(1);
     expect(c.err.join('')).toMatch(/declared but not set/);
   });
@@ -332,7 +433,9 @@ describe('ifc-lite flow run — secrets (#5167 phase 3.5)', () => {
     try {
       const c = capture();
       const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
-      await expect(flowCommand(['run', graph, SAMPLE_IFC, '--json'])).rejects.toThrow('exit');
+      await expect(flowCommand([
+        'run', graph, SAMPLE_IFC, '--grant', 'secret.read:IFC_LITE_TEST_TOKEN_5167', '--json',
+      ])).rejects.toThrow('exit');
       expect(exit).toHaveBeenCalledWith(1);
       const summary = c.json() as { ok: boolean; errors: Array<{ message: string }> };
       expect(summary.ok).toBe(false);
@@ -361,7 +464,12 @@ describe('ifc-lite flow run — secrets (#5167 phase 3.5)', () => {
         new Response(JSON.stringify({ receivedAuthorization: new Headers(init?.headers).get('authorization') }), { status: 200 }));
     try {
       const c = capture();
-      await flowCommand(['run', graph, SAMPLE_IFC, '--json']);
+      await flowCommand([
+        'run', graph, SAMPLE_IFC,
+        '--grant', 'secret.read:IFC_LITE_TEST_ECHO_5446',
+        '--grant', 'network.fetch:api.example.com',
+        '--json',
+      ]);
       expect(echo).toHaveBeenCalledOnce();
       const printed = c.out.join('');
       expect(printed).toContain('<secret:IFC_LITE_TEST_ECHO_5446>');

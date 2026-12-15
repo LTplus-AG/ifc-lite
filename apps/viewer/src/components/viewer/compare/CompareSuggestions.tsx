@@ -74,7 +74,7 @@ function SuggestionActions({
         <>
           <select
             aria-label={t('comparePanel.suggestions.candidateAAriaLabel')}
-            className="h-6 max-w-[45%] truncate rounded border border-border bg-background text-2xs"
+            className="h-6 max-w-9/20 truncate rounded border border-border bg-background text-2xs"
             value={base}
             onChange={(e) => setBase(e.target.value)}
           >
@@ -83,7 +83,7 @@ function SuggestionActions({
           <span className="text-2xs text-muted-foreground">{t('comparePanel.suggestions.isConnector')}</span>
           <select
             aria-label={t('comparePanel.suggestions.candidateBAriaLabel')}
-            className="h-6 max-w-[45%] truncate rounded border border-border bg-background text-2xs"
+            className="h-6 max-w-9/20 truncate rounded border border-border bg-background text-2xs"
             value={here}
             onChange={(e) => setHere(e.target.value)}
           >
@@ -133,24 +133,27 @@ export function CompareSuggestions({
   const truncated = rows.length - shown.length;
   return (
     <div>
-      <button
+      <Button
+        variant="ghost"
         type="button"
         onClick={() => onFocusGroup(rows)}
         title={t('comparePanel.suggestions.selectAllTitle')}
-        className="group w-full flex items-center gap-1.5 px-1 py-1 text-xs font-medium rounded hover:bg-muted transition-colors"
+        className="group flex h-auto w-full justify-start gap-1.5 rounded px-1 py-1 text-left text-xs font-medium whitespace-normal hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
       >
-        <TriangleAlert className="h-3.5 w-3.5" style={{ color: rgbaCss(SUGGESTION_COLOR) }} />
+        <TriangleAlert style={{ color: rgbaCss(SUGGESTION_COLOR) }} />
         <span>{t('comparePanel.suggestions.sectionLabel')}</span>
         <span className="text-muted-foreground">({rows.length})</span>
-        <MousePointerClick className="h-3 w-3 ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
-      </button>
+        <MousePointerClick className="size-3! ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
+      </Button>
       <div className="space-y-0.5">
         {shown.map((row) => (
           <div key={row.key} className={cn('rounded', selectedKey === row.key && 'bg-muted')}>
-            <button
+            <Button
+              variant="ghost"
+              type="button"
               onClick={() => onFocus(row)}
               title={row.evidence}
-              className="w-full text-left rounded px-2 py-1 flex items-center gap-2 hover:bg-muted transition-colors min-w-0"
+              className="flex h-auto w-full min-w-0 justify-start gap-2 rounded px-2 py-1 text-left text-xs font-normal hover:bg-muted hover:text-foreground"
             >
               <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: rgbaCss(SUGGESTION_COLOR) }} />
               <span className="min-w-0 flex-1 truncate text-xs">{row.name || row.ifcType}</span>
@@ -160,7 +163,7 @@ export function CompareSuggestions({
                 </span>
               )}
               <span className="shrink-0 text-2xs text-muted-foreground">{row.evidence}</span>
-            </button>
+            </Button>
             <SuggestionActions
               row={row}
               decisions={decisions}

@@ -27,6 +27,9 @@ interface ModelSpec {
 const TELEMETRY_ONLY = process.env.CAMERA_E2E_TELEMETRY_ONLY === '1';
 const OUT_DIR = process.env.CAMERA_E2E_OUT_DIR ?? '';
 const EXTRA_MODEL_PATH = process.env.CAMERA_E2E_EXTRA_MODEL ?? '';
+/** CDP slowdown (e.g. 4-6) of the page's main thread, not its workers, for every test in this file (#13673). */
+const CPU_THROTTLE = Number(process.env.CAMERA_E2E_CPU_THROTTLE || '1');
+if (!Number.isFinite(CPU_THROTTLE) || CPU_THROTTLE < 1) throw new Error(`CAMERA_E2E_CPU_THROTTLE must be a number >= 1, got ${process.env.CAMERA_E2E_CPU_THROTTLE}`);
 
 /** Small 2 m × 2 m × 1.5 m hollow-room cabin with interior column (IFC4, metres, Z-up). */
 function smallCabinIfc(): { name: string; content: string } {
@@ -95,10 +98,14 @@ async function saveShot(page: Page, modelId: string, name: string): Promise<void
   catch { await page.screenshot({ path: join(dir, `${name}.png`) }); }
 }
 
-async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' | 'no-preference' = 'reduce') {
+async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' | 'no-preference' = 'reduce', deadline?: number) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion });
   await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
+  if (CPU_THROTTLE > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
+  }
   await page.goto(server.url);
   if (model.filePath) await page.locator('#file-input-open').setInputFiles(model.filePath);
   else if (model.syntheticIfc) {
@@ -115,8 +122,19 @@ async function loadModel(page: Page, model: ModelSpec, reducedMotion: 'reduce' |
     const hasViewProj = typeof (globalThis as { __ifc_lite_view_projection__?: unknown }).__ifc_lite_view_projection__ === 'function';
     return !!s && !s.loading && s.models.size === 1 && !!s.cameraCallbacks.getViewpoint?.()
       && hasViewProj && !s.cameraCallbacks.isCameraTweening?.() && (settled ? settled() : true);
-  }, undefined, { timeout: 180_000 });
-  await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r)); });
+  }, undefined, { timeout: deadline === undefined ? 180_000 : Math.max(1, deadline - Date.now()) });
+  await page.evaluate(async (deadline) => {
+    // True on the next animation frame, false after 100 ms without one, so the wait still
+    // wakes, and can meet its deadline, while frames stall (#13673).
+    const nextFrame = () => new Promise<boolean>((r) => {
+      const timer = setTimeout(() => r(false), 100);
+      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
+    });
+    for (let frames = 0; frames < 4; ) {
+      if (await nextFrame()) frames++;
+      if (deadline !== undefined && Date.now() > deadline) throw new Error(`Saw ${frames} of 4 animation frames after load by the test deadline`);
+    }
+  }, deadline);
   return page.evaluate(() => {
     const store = (globalThis as { __ifc_lite_viewer_store__: { getState(): {
       geometryResult?: { coordinateInfo?: { shiftedBounds?: { min: Vec3; max: Vec3 } } };
@@ -410,30 +428,50 @@ for (const model of MODELS) {
 }
 
 test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <= 25 delivered notches', async ({ page }) => {
-  test.setTimeout(90_000);
-  const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference');
+  const BUDGET_MS = 90_000;
+  test.setTimeout(BUDGET_MS);
+  // The load settle, the post-load frame wait and every notch share one deadline (epoch ms)
+  // 10 s inside the budget (#13673). The frame and notch waits check it in the page against
+  // Date.now() and fail with their own message; the settle wait uses it as its timeout.
+  // loadModel's goto and setInputFiles keep Playwright's own timeouts.
+  const deadline = Date.now() + BUDGET_MS - 10_000;
+  const { sceneRadius } = await loadModel(page, { id: 'small-cabin-smooth', label: 'Small 2m Cabin (Smoothed)', syntheticIfc: smallCabinIfc }, 'no-preference', deadline);
   const { rect } = await readCameraState(page);
   const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.52;
-  const dispatchAndDrain = async (deltaY: number) => page.evaluate(async ({ deltaY, x, y }) => {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
-        reject(new Error('Timed out waiting for zoom camera-interaction event after wheel notch'));
-      }, 3000);
-      const onInteracted = (event: Event) => {
-        if ((event as CustomEvent<{ kind?: string }>).detail?.kind !== 'zoom') return;
-        clearTimeout(timer);
-        window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
-        resolve();
-      };
-      window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+  // A notch drains over ~7 animation frames, then the zoom event fires 150 ms later; frames
+  // can stall for seconds after load (spare-worker prewarm).
+  const dispatchAndDrain = async (deltaY: number, notch: string) => page.evaluate(async ({ deltaY, x, y, deadline, notch }) => {
+    // True on the next animation frame, false after 100 ms without one, so the wait still
+    // wakes, and can meet its deadline, while frames stall (#13673).
+    const nextFrame = () => new Promise<boolean>((r) => {
+      const timer = setTimeout(() => r(false), 100);
+      requestAnimationFrame(() => { clearTimeout(timer); r(true); });
+    });
+    let zoomed = false;
+    const onInteracted = (event: Event) => {
+      if ((event as CustomEvent<{ kind?: string }>).detail?.kind === 'zoom') zoomed = true;
+    };
+    window.addEventListener('ifc-lite:camera-interacted', onInteracted);
+    try {
       document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]')!.dispatchEvent(
         new WheelEvent('wheel', { deltaY, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }),
       );
-    });
-  }, { deltaY, x: cx, y: cy });
+      // The deadline is checked after every wake, the one that sees the event included, so a late event fails too.
+      let frames = 0;
+      for (;;) {
+        const drew = await nextFrame();
+        if (Date.now() > deadline) {
+          throw new Error(`No zoom camera-interaction event for ${notch} before the test deadline (${frames} animation frames seen since the notch)`);
+        }
+        if (zoomed) return;
+        if (drew) frames++;
+      }
+    } finally {
+      window.removeEventListener('ifc-lite:camera-interacted', onInteracted);
+    }
+  }, { deltaY, x: cx, y: cy, deadline, notch });
 
-  for (let i = 0; i < 35; i++) await dispatchAndDrain(-120);
+  for (let i = 1; i <= 35; i++) await dispatchAndDrain(-120, `zoom-in notch ${i}`);
   const closeDist = distOf((await readCameraState(page)).vp);
   expect(closeDist).toBeGreaterThanOrEqual(0.01);
   if (!TELEMETRY_ONLY) {
@@ -441,7 +479,7 @@ test('wheel zoom smoother (prefers-reduced-motion: no-preference) recovers in <=
   }
   let recoveredAt = -1;
   for (let i = 1; i <= 25; i++) {
-    await dispatchAndDrain(120);
+    await dispatchAndDrain(120, `zoom-out notch ${i}`);
     if (distOf((await readCameraState(page)).vp) >= 0.5 * sceneRadius) { recoveredAt = i; break; }
   }
   console.log(`[CAMERA_E2E_TELEMETRY:small-cabin-smooth] ${JSON.stringify({ sceneRadius, closeDist, recoveredAt })}`);

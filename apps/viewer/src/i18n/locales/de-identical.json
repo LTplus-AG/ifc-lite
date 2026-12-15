@@ -2011,6 +2011,18 @@
     "value": "Transparent",
     "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
   },
+  "lcaPanel.indicator.ubp21": {
+    "value": "UBP",
+    "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "lcaPanel.total": {
+    "value": "Total",
+    "reason": "\"Total\" is the standard word for a sum in this language too."
+  },
+  "lcaPanel.col.material": {
+    "value": "Material",
+    "reason": "\"Material\" is the same word in this language."
+  },
   "siteContext.category.vegetation": {
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."

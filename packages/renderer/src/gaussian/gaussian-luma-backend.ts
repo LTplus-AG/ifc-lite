@@ -77,15 +77,14 @@ class LumaGaussianScene implements GaussianBackendScene {
   async replaceRows(layout: GaussianPackedLayout, fill: (writer: GaussianRowWriter) => Promise<GaussianSortColumns>): Promise<void> {
     const columns = new Map<GpuColumn, Buffer>();
     const scopes: Promise<GPUError | null>[] = [];
-    const scoped = (work: () => void) => {
+    const scoped = <T>(work: () => T): T => {
       this.raw.pushErrorScope('out-of-memory');
       this.raw.pushErrorScope('validation');
-      let thrown: unknown = null;
-      try { work(); } catch (error) { thrown = error; }
-      scopes.push(this.raw.popErrorScope(), this.raw.popErrorScope());
-      if (thrown) throw thrown;
+      try { return work(); } finally { scopes.push(this.raw.popErrorScope(), this.raw.popErrorScope()); }
     };
     let data: GPUSplatData | null = null;
+    // Set inside its error scope, so a failure while popping that scope still destroys it below.
+    const made: { data?: GPUSplatData } = {};
     try {
       // GPU-only columns: only the sort columns returned by `fill` stay on the CPU (#9018).
       scoped(() => {
@@ -111,9 +110,9 @@ class LumaGaussianScene implements GaussianBackendScene {
       };
       const sort = await fill(writer);
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');
-      scoped(() => {
+      data = scoped(() => {
         const sh = columns.get('sphericalHarmonics');
-        data = makeGPUSplatData(this.device, {
+        return made.data = makeGPUSplatData(this.device, {
           positions: sort.positions, opacities: sort.opacities, semanticIds: sort.semanticIds,
           colorFormat: 'float32x4', gpuColumns: Object.fromEntries(columns),
           ...(sh ? { sphericalHarmonicsDegree: layout.shDegree, sphericalHarmonicsEncoding: layout.shEncoding } : {}),
@@ -124,25 +123,24 @@ class LumaGaussianScene implements GaussianBackendScene {
       if (errors.length > 0) throw new GaussianSplatError('resource-limit', `Gaussian upload failed: ${errors[0].message}`);
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');
     } catch (error) {
-      (data as GPUSplatData | null)?.destroy();
+      made.data?.destroy();
       for (const buffer of columns.values()) buffer.destroy();
       await Promise.allSettled(scopes); // every pushed scope is popped and settled before failing
       if (this.destroyed) throw new GaussianSplatError('lost', 'The Gaussian scene was released during upload.');
       if (error instanceof GaussianSplatError) throw error;
       throw new GaussianSplatError('resource-limit', `Gaussian upload failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const next = data as unknown as GPUSplatData;
-    this.interval?.setProps({ data: next });
+    this.interval?.setProps({ data });
     if (this.renderer) {
-      this.renderer.setProps({ data: next });
+      this.renderer.setProps({ data });
     } else {
       this.renderer = new SplatRenderer(this.device, {
-        data: next, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
+        data, depthConvention: 'reverse', depthCompare: 'greater', depthWriteEnabled: false,
         toneMapping: 'none', sortMode: 'global', sortMetric: SORT_METRIC, semanticFilter: this.filter,
       });
     }
     this.data?.destroy();
-    this.data = next;
+    this.data = data;
   }
 
   setFilter(include: ReadonlySet<number>, predicate: GaussianRowFilter | null): void {

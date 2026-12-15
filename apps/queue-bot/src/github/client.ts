@@ -99,6 +99,11 @@ export class GitHubClient {
     return this.apiBase;
   }
 
+  /** Most requests one GET can send: the first try, `maxRetries` retries and one token-refresh resend (App auth only, so an upper bound for token auth). */
+  get maxSendsPerGet(): number {
+    return this.maxRetries + 2;
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }

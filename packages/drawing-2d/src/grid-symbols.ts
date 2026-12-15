@@ -26,7 +26,7 @@ export interface GridAxisWorld {
   end: Vec3;
 }
 
-export interface GridBubble {
+interface GridBubble {
   center: Point2D;
   radius: number;
 }
@@ -42,14 +42,14 @@ export interface GridSymbol {
 }
 
 /** Bubble radius in metres: 4 mm of paper at 1:100. */
-export const GRID_BUBBLE_RADIUS_M = 0.4;
+const GRID_BUBBLE_RADIUS_M = 0.4;
 /** Chain-dotted pattern as multiples of the line width, long dash, gap, dot, gap. */
 export const GRID_DASH_PATTERN: readonly number[] = [12, 3, 1, 3];
 /** Font size of a bubble tag over its cap height, for the canvas and the SVG. */
 export const GRID_TAG_FONT_SCALE = 1.4;
 /** DXF layer and SVG layer id/label the grid is written on. */
 export const GRID_DXF_LAYER = 'IFC-GRID';
-export const GRID_SVG_LAYER_ID = 'grid';
+const GRID_SVG_LAYER_ID = 'grid';
 
 const EPS = 1e-9;
 

@@ -29,6 +29,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { parseAuthoredKeySpec } from '@ifc-lite/parser';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { DuplicateAuthoredKeyInfo } from '@/lib/compare/authoredKeys';
 
@@ -94,7 +95,7 @@ export function CompareKeyProperty({ keyProperty, onKeyProperty, duplicateInfo, 
     <div className="space-y-1">
       <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-text select-none">
         <span className="shrink-0">{t('compareKeyProperty.label')}</span>
-        <input
+        <Input
           type="text"
           disabled={disabled}
           value={text}
@@ -104,16 +105,16 @@ export function CompareKeyProperty({ keyProperty, onKeyProperty, duplicateInfo, 
             if (e.key === 'Enter') commit(e.currentTarget.value);
           }}
           placeholder={t('compareKeyProperty.placeholder')}
-          className="flex-1 rounded border border-border bg-transparent px-2 py-1 text-foreground min-w-0"
+          className="h-auto w-auto min-w-0 flex-1 rounded border-border bg-transparent px-2 py-1 text-xs text-foreground shadow-none"
         />
       </label>
       {invalid && (
-        <p className="text-2xs text-[#e0af68]">
+        <p className="text-2xs text-warn">
           {t('compareKeyProperty.invalidNote', { scheme: keyProperty ?? t('compareKeyProperty.globalId') })}
         </p>
       )}
       {!invalid && duplicateInfo && (
-        <p className="text-2xs text-[#e0af68]">
+        <p className="text-2xs text-warn">
           {t('compareKeyProperty.duplicateNote', {
             count: duplicateInfo.count,
             values: duplicateInfo.shown.join(', ') + (duplicateInfo.truncated ? ', …' : ''),

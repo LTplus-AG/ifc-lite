@@ -5,7 +5,7 @@
 // posthog-js _runBeforeSend requires token; distinct_id is ingestion identity.
 // No page, referrer, device metadata or arbitrary SDK property is needed here.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function captureSdkProperty(key: string, value: unknown): boolean {
+export function captureSdkProperty(key: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
   if (key === '$lib') return value === 'web';
   if (key === 'token') return /^phc_[A-Za-z0-9]{16,128}$/.test(value);

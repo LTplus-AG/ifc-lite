@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `batchExtractGlobalIdAndName`'s fast path (`findQuotedAttrRange`) has no
- * `/* … *​/` comment-trivia skip — a comment sitting before an entity's
+ * `batchExtractGlobalIdAndName`'s fast path (`findQuotedAttrRange`) skips a
+ * comment in the record head (#13685) but not between attributes — a
+ * `/* … *​/` comment sitting before an entity's
  * GlobalId or Name makes the byte scan miss the quoted string entirely.
  * Before #4930 that silently read back as `''` (the same answer a genuinely
  * empty string gives); after #4930's absent/empty distinction, a byte-scan

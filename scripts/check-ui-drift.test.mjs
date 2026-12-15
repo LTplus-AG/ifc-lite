@@ -97,7 +97,8 @@ describe('ui-drift preserved bucket', () => {
   it('classifies every committed snapshot site as preserved on this tree', () => {
     const snapshot = drift.loadPreserved(REPO_ROOT);
     const { totals, preserved } = drift.scanTree(REPO_ROOT, { preserved: snapshot });
-    assert.deepEqual(preserved.files, drift.preservedCaps(snapshot));
+    assert.deepEqual(preserved.files, drift.preservedCaps(snapshot),
+      'scripts/ui-drift-preserved.json no longer matches the tree; see node scripts/check-ui-drift.mjs and --report');
     // raw = preserved + counted, against a scan with no exceptions.
     const raw = drift.scanTree(REPO_ROOT, { preserved: drift.NO_PRESERVED }).totals;
     for (const category of Object.keys(raw)) {
@@ -170,7 +171,11 @@ describe('check-ui-drift gate', () => {
       { selects: {}, draftingHex: [] },
       { selects: {}, draftingHex: { [CANVAS]: { '000000': 1 } } },
       { selects: {}, draftingHex: { [CANVAS]: { '#FFFFFF': 1, '#ffffff': 2 } } },
+      { selects: { 'apps/viewer/src/components/ui/select.tsx': 1 }, draftingHex: {} },
+      { selects: { 'apps/viewer/src/components/viewer/Panel.test.tsx': 1 }, draftingHex: {} },
     ];
+    writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), 'null');
+    assert.match(run(root).stderr, /Invalid scripts\/ui-drift-preserved\.json: expected an object/);
     for (const snapshot of bad) {
       writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, ...snapshot }));
       const result = run(root);

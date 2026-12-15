@@ -91,10 +91,11 @@ export function loadPreserved(repoRoot) {
   const invalid = (why) => new Error(`Invalid ${PRESERVED_PATH}: ${why}`);
   const plain = (value) => value && typeof value === 'object' && !Array.isArray(value);
   const counts = (value) => plain(value) && Object.values(value).every((n) => Number.isSafeInteger(n) && n > 0);
-  const scanned = (file) => /^apps\/viewer\/src\/.+\.tsx$/.test(file);
-  if (data.version !== 1) throw invalid('expected version 1');
+  // Only .tsx: hex-literal and native-control are never counted in .ts files.
+  const scanned = (file) => file.endsWith('.tsx') && isScannedPath(file);
+  if (!plain(data) || data.version !== 1) throw invalid('expected an object with version 1');
   if (!counts(data.selects) || !Object.keys(data.selects).every(scanned)) {
-    throw invalid('selects must map apps/viewer/src/**/*.tsx paths to positive counts');
+    throw invalid('selects must map scanned apps/viewer/src/**/*.tsx paths to positive counts');
   }
   if (!plain(data.draftingHex)) throw invalid('draftingHex must be an object');
   const draftingHex = {};
@@ -145,6 +146,12 @@ export function classifySource(text, { path, preserved = NO_PRESERVED }) {
   return { counted, preserved: kept };
 }
 
+/** Whether `scanTree` measures this repo-relative path: primitives and tests deliberately own raw values. */
+export function isScannedPath(path) {
+  return /^apps\/viewer\/src\/.+\.tsx?$/.test(path) && !/\.(?:test|spec)\.tsx?$|\.d\.ts$/.test(path)
+    && !/^apps\/viewer\/src\/(?:test|components\/ui)\//.test(path);
+}
+
 /**
  * Scan tracked working-tree contents only; primitives deliberately own raw values.
  * `totals`/`files` are drift; `preserved` holds the snapshot's sites, reported
@@ -158,8 +165,7 @@ export function scanTree(repoRoot, { preserved = loadPreserved(repoRoot) } = {})
   const files = {};
   const kept = { totals: emptyCounts(), files: {} };
   for (const path of paths) {
-    if (!/\.tsx?$/.test(path) || /\.(?:test|spec)\.tsx?$|\.d\.ts$/.test(path)
-      || /^apps\/viewer\/src\/(?:test|components\/ui)\//.test(path)) continue;
+    if (!isScannedPath(path)) continue;
     const result = classifySource(readFileSync(join(repoRoot, path), 'utf8'), { path, preserved });
     files[path] = result.counted;
     for (const category of Object.keys(totals)) {

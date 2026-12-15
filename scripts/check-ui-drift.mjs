@@ -96,7 +96,9 @@ function run() {
     .map(([category, cap]) => `${path} ${category}: cap ${cap}, preserved ${preserved.files[path]?.[category] ?? 0}`));
   if (stale.length) {
     console.error(`${PRESERVED_PATH} has caps its files no longer reach:\n  ${stale.join('\n  ')}`);
-    console.error('Lower each cap to what the file has (drop a row at 0). If the site moved to another file, move its row too.');
+    console.error('Lower each cap to what the file has (drop a row at 0). If the site moved to another file, move its row too.\n'
+      + 'If you did not touch the file, main changed under you (another PR already lowered it): rebase and re-measure with --report.\n'
+      + 'If the sites are still there, the scanner stopped seeing them (an unclosed /* in JSX text masks the rest of the file).');
   }
   if (mismatched || increased || stale.length) return 1;
   if (values.update) {

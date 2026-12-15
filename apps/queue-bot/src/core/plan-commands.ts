@@ -141,6 +141,7 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
     case 'approve-workflows': {
       if (!pr) return `\`${label}\`: this PR is not in the queue.`;
       if (!cmd.prHeadSha) return 'Not approved: could not tell which head this comment was made on. Comment again.';
+      if (pr.approvalUnread) return 'Not approved: a later comment on this PR could not be read and may be a newer approval. Comment again.';
       if (cmd.prHeadSha !== pr.headSha) {
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }

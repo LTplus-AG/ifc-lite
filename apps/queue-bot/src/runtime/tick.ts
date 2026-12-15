@@ -165,6 +165,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
     memory: state.memory,
     now: deps.now(),
     cursor: state.cursor,
+    onPolicy: (policy) => void (report.controlIssue = policy.controlIssue),
   });
   const world = read.world;
   if (!deps.grokManagerEnabled) world.switches = { ...world.switches, grokKill: 'on' };

@@ -10,11 +10,13 @@
  * no null node (#13700) in that span. Otherwise the target's comments since then are read by REST, so neither a null
  * node nor a window that newer comments overran stops the tick or loses a command. REST leaves out comments GitHub
  * hides (a suspended author), which nobody can see either, so a null that only GraphQL returns cannot hold the queue.
- * A REST read that fails, or that may have skipped a comment, stops the tick.
+ * A REST read that fails stops the tick, as does one that may have skipped a control-issue comment; a PR it may have
+ * skipped comments on is read in part instead.
  */
 
 import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
+import { GitHubApiError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
@@ -74,75 +76,123 @@ interface RestComment {
   user: { login: string; type: string } | null;
 }
 
-async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis): Promise<RawComment[]> {
+/** A target's comments since `floor` by REST; `capped` when more than `REST_PAGES` pages remain. */
+async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis): Promise<{ rows: RawComment[]; capped: boolean }> {
   const since = new Date(floor - (floor % HOUR_MS)).toISOString(); // a whole hour: the URL repeats, so a repeat read can be a free 304
-  const rows = await client.paginate<RestComment>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
-  if (rows.length >= REST_PAGES * 100) throw new Error(`#${issue} has ${REST_PAGES * 100} or more comments since ${since}; the tick stops rather than skip one (#13724)`);
+  const { pages, truncated } = await client.paginateChecked<RestComment[]>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
   // `since` filters on the last edit: an older comment edited since is no new command (#13724 review).
-  return rows.filter((r) => Date.parse(r.created_at) >= floor).map((r) => ({
-    databaseId: r.id,
-    body: r.body ?? '',
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    author: r.user ? { login: r.user.login, __typename: r.user.type === 'Bot' ? 'Bot' : 'User' } : null,
-  }));
+  return { rows: pages.flat().filter((r) => Date.parse(r.created_at) >= floor).map(fromRest), capped: truncated };
+}
+
+function fromRest(r: RestComment): RawComment {
+  return { databaseId: r.id, body: r.body ?? '', createdAt: r.created_at, updatedAt: r.updated_at, author: r.user ? { login: r.user.login, __typename: r.user.type === 'Bot' ? 'Bot' : 'User' } : null };
+}
+
+export interface CommentRead {
+  /** Every target's readable comments, merged by id, oldest first. */
+  comments: Map<number | 'control', RawComment[]>;
+  /** True when every comment on the target created at or after `at` is in `comments`. */
+  covered(target: number | 'control', at: Millis): boolean;
+  /** PRs with more comments since `floor` than REST reads: read in part, so their commands wait (#13724 review). */
+  capped: Set<number>;
 }
 
 /**
- * Every target's readable comments: its windows' when they all cover, else those and a REST read since `readAt`,
- * merged by id, oldest first. Null nodes are dropped: once covered, a null is older than the last read, or REST read it.
+ * Every target's readable comments: its windows' when they all cover, else those and a REST read since `floor`.
+ * Null nodes are dropped: once covered, a null is older than the last read, or REST read it. A control issue with
+ * more comments than REST reads stops the tick; a PR is read in part.
  */
-export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floor: Millis, controlIssue: number): Promise<Map<number | 'control', RawComment[]>> {
+export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floor: Millis, controlIssue: number): Promise<CommentRead> {
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
-  const out = new Map<number | 'control', RawComment[]>();
+  const comments = new Map<number | 'control', RawComment[]>();
+  const viaRest = new Set<number | 'control'>();
+  const capped = new Set<number>();
   for (const [target, ws] of byTarget) {
     const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null);
-    if (!ws.every((w) => covers(w, floor))) read.push(...(await restComments(client, api, target === 'control' ? controlIssue : target, floor)));
+    if (!ws.every((w) => covers(w, floor))) {
+      const issue = target === 'control' ? controlIssue : target;
+      const rest = await restComments(client, api, issue, floor);
+      if (rest.capped && target === 'control') throw new Error(`#${issue} has more than ${REST_PAGES} pages of comments since the last read; the tick stops rather than skip one (#13724)`);
+      if (rest.capped) capped.add(issue);
+      else viaRest.add(target);
+      read.push(...rest.rows);
+    }
     const byId = new Map(read.map((c) => [c.databaseId, c]));
-    out.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
+    comments.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
   }
-  return out;
+  const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floor) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
+  return { comments, covered, capped };
 }
 
-/** The commands among `comments` not handed over yet, with the pending ones, oldest first. */
+/**
+ * A pending command about to apply, as its comment reads now: edited, deleted or no longer a command, it changes or
+ * goes (#13724 review). Its author's write permission and the head it was made on are read again.
+ */
+async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: (login: string) => Promise<boolean>): Promise<Command | null> {
+  let now: RawComment | null | undefined = read.comments.get(c.target)?.find((x) => x.databaseId === c.commentId);
+  if (!now && !read.covered(c.target, c.createdAt)) now = await commentById(client, api, c.commentId);
+  if (!now || isBotComment(now) || !isQueueCommand(now.body)) return null;
+  return { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now), authorCanWrite: await ask(c.author) };
+}
+
+async function commentById(client: GitHubClient, api: string, id: number): Promise<RawComment | null> {
+  try {
+    return fromRest((await client.get<RestComment>(`${api}/issues/comments/${id}`)).data);
+  } catch (error) {
+    if (error instanceof GitHubApiError && error.status === 404) return null; // deleted
+    throw error;
+  }
+}
+
+/** When the comment was last written; unknown (a `decide` then counts as late) when GitHub gives no time. */
+function editedAt(c: RawComment): Millis | undefined {
+  const at = Date.parse(c.updatedAt ?? '');
+  return Number.isFinite(at) ? Math.max(at, Date.parse(c.createdAt)) : undefined;
+}
+
+/**
+ * The commands among the comments read not handed over yet, with the pending ones, oldest first. A pending command
+ * whose PR reads in full now applies, so it is read again first; one still waiting is kept as stored.
+ */
 export async function collectCommands(
   client: GitHubClient,
   api: string,
-  comments: ReadonlyMap<number | 'control', readonly RawComment[]>,
+  read: CommentRead,
   cursor: CommandCursor,
-  floor: Millis,
   prs: ReadonlyMap<number, RawPr>,
   seenAt: (pr: RawPr) => Millis,
+  waits: (target: number) => boolean,
 ): Promise<Command[]> {
-  const listed = new Set([...comments.values()].flat().map((c) => c.databaseId));
-  // A target read now lists every comment since `floor`: a pending command missing from it was deleted (#13724 review).
-  const pending = (cursor.pending ?? []).filter((c) => listed.has(c.commentId) || !comments.has(c.target) || c.createdAt < floor);
-  const seen = new Set([...cursor.seen, ...pending.map((c) => c.commentId)]);
-  const permission = new Map<string, boolean>();
-  // A pending command was read on a PR read in part: its head is taken again from this read (#13724 review).
-  const out: Command[] = pending.map((c) => {
+  const permission = new Map<string, Promise<boolean>>();
+  const ask = (login: string) => {
+    if (!permission.has(login)) permission.set(login, canWrite(client, api, login));
+    return permission.get(login) as Promise<boolean>;
+  };
+  const stored = cursor.pending ?? [];
+  const seen = new Set([...cursor.seen, ...stored.map((c) => c.commentId)]);
+  const out: Command[] = [];
+  for (const c of stored) {
     const pr = typeof c.target === 'number' ? prs.get(c.target) : undefined;
-    return pr ? { ...c, prHeadSha: headAtComment(pr, c.createdAt, seenAt(pr)) } : c;
-  });
-  for (const [target, list] of comments) for (const comment of list) {
+    const next = typeof c.target === 'number' && waits(c.target) ? c : await refreshPending(client, api, c, read, ask);
+    if (next) out.push(pr ? { ...next, prHeadSha: headAtComment(pr, next.createdAt, seenAt(pr)) } : next);
+  }
+  for (const [target, list] of read.comments) for (const comment of list) {
     if (comment.databaseId === null || seen.has(comment.databaseId) || isBotComment(comment)) continue;
     const createdAt = Date.parse(comment.createdAt);
     if (!Number.isFinite(createdAt) || createdAt < cursor.since || !isQueueCommand(comment.body)) continue;
     seen.add(comment.databaseId);
     const author = comment.author?.login ?? '';
-    if (author && !permission.has(author)) permission.set(author, await canWrite(client, api, author));
-    const updatedAt = Date.parse(comment.updatedAt ?? '');
     const pr = typeof target === 'number' ? prs.get(target) : undefined;
     out.push({
       commentId: comment.databaseId,
       target,
       author,
-      authorCanWrite: permission.get(author) ?? false,
+      authorCanWrite: author ? await ask(author) : false,
       body: comment.body,
       grokRun: grokMarker(comment.body),
       createdAt,
-      updatedAt: Number.isFinite(updatedAt) ? Math.max(updatedAt, createdAt) : createdAt,
+      updatedAt: editedAt(comment),
       prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
     });
   }

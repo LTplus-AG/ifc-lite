@@ -21,7 +21,7 @@
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
-import { labelNames, readIncomplete } from './null-nodes.js';
+import { approvalUnread, labelNames, readIncomplete } from './null-nodes.js';
 
 // Check-run folding lives in check-run-fold.ts; re-exported for existing callers.
 export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js';
@@ -38,6 +38,7 @@ const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
 /** `/queue approve-workflows` on a line of its own. */
 const APPROVE_WORKFLOWS = /^\s*\/queue\s+approve-workflows\s*$/im;
+export const isApproval = (c: RawComment): boolean => !isBotComment(c) && APPROVE_WORKFLOWS.test(c.body);
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 
@@ -388,13 +389,12 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  let latest: { c: RawComment; at: Millis } | null = null, unread = false;
+  let latest: { c: RawComment; at: Millis } | null = null;
   for (const c of pr.comments.nodes) {
-    if (!c) { unread = true; continue; } // after the latest approval it may be a newer one that blocks (#13700); before it, it cannot (#13724)
-    if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
+    if (!c || !isApproval(c)) continue;
     const at = Date.parse(c.createdAt);
-    if (Number.isFinite(at) && (latest === null || at >= latest.at)) [latest, unread] = [{ c, at }, false];
+    if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
   }
-  if (!latest || unread) return null;
+  if (!latest || approvalUnread(pr.comments.nodes, isApproval)) return null;
   return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
 }

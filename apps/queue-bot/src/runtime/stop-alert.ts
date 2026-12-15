@@ -28,8 +28,8 @@ export async function trackStop(ctx: ExecuteContext, prev: StatusSnapshot | null
     `Every tick since ${new Date(since).toISOString()} failed, the last with: ${tick.error}. Nothing new is planned until a tick reads GitHub in full.` +
     (overdue > 0 ? ` ${overdue} decision(s) passed the deadline meanwhile: an answer written before it still counts; otherwise the default applies once ticks resume.` : '');
   try {
-    await ctx.client.withBudget(STOP_PAGE_BUDGET, () => executeAction({ key: null, action: { kind: 'alert', severity: 'page', text } }, ctx));
-    return { failingSince: since, stopPaged: true };
+    const outcome = await ctx.client.withBudget(STOP_PAGE_BUDGET, () => executeAction({ key: null, action: { kind: 'alert', severity: 'page', text } }, ctx));
+    return { failingSince: since, stopPaged: outcome.status === 'done' };
   } catch {
     /* swallow-ok: the tick already failed; the page is tried again next tick */
     return { failingSince: since, stopPaged: false };

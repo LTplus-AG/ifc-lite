@@ -4,9 +4,16 @@
 
 /** GitHub can return a null node in a connection without an error entry (#13681, #13700). */
 
-import type { RawPr } from './read-world-query.js';
+import type { RawComment, RawPr } from './read-world-query.js';
 
 const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
+
+/** A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot (#13724). */
+export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
+  let last = -1;
+  nodes.forEach((c, i) => { if (c && isApproval(c)) last = i; });
+  return nodes.slice(last + 1).includes(null);
+}
 
 /** Readable label names. */
 export function labelNames(pr: RawPr): string[] {

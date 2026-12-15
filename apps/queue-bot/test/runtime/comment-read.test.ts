@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
+import { step } from '../../src/core/plan.js';
 import { readWorld } from '../../src/github/read-world.js';
 import { advanceCursor, PENDING_MAX } from '../../src/runtime/state.js';
 import type { RawComment } from '../../src/github/read-world-query.js';
@@ -86,21 +87,94 @@ describe('comment windows (#13724)', () => {
     expect((await read(client)).world.commands).toEqual([]);
   });
 
-  it('stops the tick when REST has more comments since the last read than it reads, rather than skip one', async () => {
-    const page = Array.from({ length: 100 }, (_, i) => rest(1000 + i, 'chatter'));
+  // A next link left after 10 pages means comments were skipped, however many rows came back (hidden ones are left out).
+  const flood = (gh: ReturnType<typeof harness>['gh'], n: number) =>
+    gh.on('GET', `${API}/issues/${n}/comments`, { status: 200, body: [rest(1000 + n, '/queue hold')], headers: { link: `<https://api.github.com${API}/issues/${n}/comments?page=2>; rel="next"` } });
+
+  it('stops the tick when the control issue has more pages since the last read than REST reads', async () => {
     const { gh, client } = harness();
-    scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [null] } })] });
-    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: page, headers: { link: `<https://api.github.com${API}/issues/1/comments?page=2>; rel="next"` } });
-    await expect(read(client)).rejects.toThrow('#1 has 1000 or more comments since');
+    scriptRepo(gh, { policy: CONTROL, control: [null] });
+    flood(gh, 77);
+    await expect(read(client)).rejects.toThrow('#77 has more than 10 pages of comments since the last read');
   });
 
-  it('hands a pending command over again without re-reading it or asking for its author\'s permission (#13724)', async () => {
-    const release = { commentId: 12, target: 1, author: 'maintainer', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: NOW - 3_000_000 };
+  it('reads a PR with more pages than REST reads in part: its commands wait, the tick goes on', async () => {
     const { gh, client } = harness();
-    scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [gql(12, '/queue release', NOW - 3_000_000)] } })] });
-    const { world } = await read(client, { ...CURSOR, pending: [{ ...release, prHeadSha: 'from the partial read' }] });
-    expect(world.commands).toEqual([{ ...release, prHeadSha: null }]); // its head is taken again: #1 is first seen now, after the comment
-    expect(gh.calls('GET', `${API}/collaborators/maintainer/permission`)).toHaveLength(0);
+    scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [null] } })] });
+    gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
+    flood(gh, 1);
+    const { world } = await read(client);
+    expect(world.prs[0].readIncomplete).toBe(true);
+    expect(step(world).deferred).toEqual([1001]);
+  });
+
+  describe('a pending command', () => {
+    const base = { target: 1, author: 'maintainer', authorCanWrite: true, body: '/queue hold', grokRun: null };
+    const pendingRead = async (pending: object[], s: Parameters<typeof scriptRepo>[1], routes: Record<string, { status: number; body?: unknown }> = {}) => {
+      const { gh, client } = harness();
+      scriptRepo(gh, s);
+      gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
+      for (const [path, r] of Object.entries(routes)) gh.on('GET', `${API}${path}`, r);
+      const { world } = await read(client, { ...CURSOR, pending: pending as never });
+      return { commands: world.commands, permissionCalls: gh.calls('GET', `${API}/collaborators/maintainer/permission`).length };
+    };
+
+    it('is kept as stored, with no request, while its PR is read in part', async () => {
+      const held = { ...base, commentId: 12, createdAt: NOW - 3_000_000, body: '/queue release' };
+      const r = await pendingRead([held], { prs: [rawPr(1, { labels: { nodes: [null, { name: 'queue' }] } })] });
+      expect(r.commands).toEqual([{ ...held, prHeadSha: null }]);
+      expect(r.permissionCalls).toBe(0);
+    });
+
+    it('is read again once it applies: its current body, edit time and author permission, asked once per author', async () => {
+      const a = { ...base, commentId: 12, createdAt: NOW - 120_000, authorCanWrite: false };
+      const b = { ...base, commentId: 13, createdAt: NOW - 110_000 };
+      const edited = { ...gql(12, '/queue status', NOW - 120_000), updatedAt: iso(NOW - 5_000) };
+      const r = await pendingRead([a, b], { prs: [rawPr(1, { comments: { nodes: [edited, gql(13, '/queue hold', NOW - 110_000)] } })] });
+      expect(r.commands).toMatchObject([{ commentId: 12, body: '/queue status', updatedAt: NOW - 5_000, authorCanWrite: true }, { commentId: 13, body: '/queue hold' }]);
+      expect(r.permissionCalls).toBe(1);
+    });
+
+    it('is dropped once its comment is no longer a command', async () => {
+      const r = await pendingRead([{ ...base, commentId: 12, createdAt: NOW - 120_000 }], { prs: [rawPr(1, { comments: { nodes: [gql(12, 'never mind', NOW - 120_000)] } })] });
+      expect(r.commands).toEqual([]);
+    });
+
+    it('is dropped when a window that reaches back past it no longer lists it, however old', async () => {
+      const deleted = { ...base, commentId: 12, createdAt: NOW - 60_000 };
+      const old = { ...base, commentId: 11, createdAt: READ_AT - 3_600_000 }; // before the floor, but the window is not full
+      const r = await pendingRead([deleted, old], { prs: [rawPr(1, { comments: { nodes: [gql(13, 'chatter')] } })] });
+      expect(r.commands).toEqual([]);
+    });
+
+    it('is dropped without a fetch when the REST read since the floor no longer lists it', async () => {
+      const r = await pendingRead([{ ...base, commentId: 12, createdAt: NOW - 60_000 }], { prs: [rawPr(1, { comments: { nodes: [null] } })] }, { '/issues/1/comments': { status: 200, body: [] } });
+      expect(r.commands).toEqual([]);
+    });
+
+    it('is fetched by id when no read reaches back to it: dropped on a 404, read again otherwise', async () => {
+      const gone = { ...base, commentId: 10, target: 2, createdAt: NOW - 60_000 };
+      const kept = { ...base, commentId: 11, target: 2, createdAt: NOW - 50_000 };
+      const r = await pendingRead([gone, kept], { prs: [rawPr(1)] }, {
+        '/issues/comments/10': { status: 404, body: { message: 'Not Found' } },
+        '/issues/comments/11': { status: 200, body: rest(11, '/queue hold', NOW - 50_000) },
+      });
+      expect(r.commands.map((c) => c.commentId)).toEqual([11]);
+    });
+  });
+
+  it.each([
+    ['after', [gql(5, '/queue approve-workflows'), null], true],
+    ['before', [null, gql(5, '/queue approve-workflows')], false],
+  ] as const)('flags the approval unread when a null comment comes %s the latest one', async (_, nodes, unread) => {
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [...nodes] } })] }, { 1: [] });
+    expect((await read(client)).world.prs[0].approvalUnread === true).toBe(unread);
+  });
+
+  it('leaves the edit time unknown when GitHub gives none, so a decide counts as late', async () => {
+    const c = { ...rest(12, '/queue hold'), updated_at: 'not a time' };
+    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [c] });
+    expect((await read(client)).world.commands[0].updatedAt).toBeUndefined();
   });
 
   it('reaches back at most an hour by REST, however old the cursor', async () => {
@@ -113,15 +187,6 @@ describe('comment windows (#13724)', () => {
     const edited = { ...rest(12, '/queue pause', READ_AT - 60_000), updated_at: iso(NOW - 1_000) };
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [edited, rest(13, '/queue hold')] });
     expect((await read(client)).world.commands.map((c) => c.commentId)).toEqual([13]);
-  });
-
-  it('drops a pending command whose comment was deleted, and keeps one older than the read', async () => {
-    const base = { target: 1, author: 'maintainer', authorCanWrite: true, body: '/queue hold', grokRun: null };
-    const deleted = { ...base, commentId: 12, createdAt: NOW - 60_000 };
-    const old = { ...base, commentId: 11, createdAt: READ_AT - 60_000 };
-    const elsewhere = { ...base, commentId: 10, target: 2, createdAt: NOW - 60_000 }; // #2 was not read: kept
-    const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [gql(13, 'chatter')] } })] });
-    expect((await read(client, { ...CURSOR, pending: [deleted, old, elsewhere] })).world.commands.map((c) => c.commentId)).toEqual([11, 10]);
   });
 
   it.each([

@@ -16,7 +16,7 @@ import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/sta
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
 import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
 import { failFastPolicy } from '../fixtures/fail-fast-jobs.js';
-import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
+import { MAIN, POLICY_TEXT, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
 import { MemoryStorage } from './doubles.js';
 import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -452,6 +452,16 @@ describe('runTick', () => {
       const h = harness();
       h.gh.on('POST', COMMENTS, { status: 201, body: {} });
       for (const m of [0, 30]) await runTick({ ...deps(storage, h, async () => { throw new Error('budget spent'); }), budget: 0, now: () => T0 + m * 60_000 });
+      expect(h.gh.calls('POST', COMMENTS)).toHaveLength(1);
+    });
+
+    it('pages a stretch that began before any read finished, taking the control issue from the policy read', async () => {
+      const storage = new MemoryStorage();
+      seed(storage, memory());
+      const h = harness();
+      scriptRepo(h.gh, { policy: { status: 200, body: POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77') }, queueEnabled: { status: 500, body: { message: 'down' } } });
+      h.gh.on('POST', COMMENTS, { status: 201, body: {} });
+      for (const m of [0, 30]) await runTick({ ...deps(storage, h, readWorld), now: () => T0 + m * 60_000 });
       expect(h.gh.calls('POST', COMMENTS)).toHaveLength(1);
     });
 

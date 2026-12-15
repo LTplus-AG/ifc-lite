@@ -43,10 +43,11 @@ import {
   type RawContextsBatchPage,
   type RawContextsPage,
   type RawPr,
+  isApproval,
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
-import { addPrNode } from './null-nodes.js';
+import { addPrNode, approvalUnread } from './null-nodes.js';
 import { collectCommands, commentFloor, READ_SKEW_MS, readComments, type CommandCursor, type CommentWindow } from './comment-read.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
@@ -68,6 +69,8 @@ export interface ReadWorldOptions {
   memory: DoMemory;
   now: Millis;
   cursor: CommandCursor;
+  /** Told the policy as soon as it is read, so a read that fails later still names the control issue (#13724 review). */
+  onPolicy?: (policy: QueuePolicy) => void;
   pageSize?: number;
   maxPages?: number;
 }
@@ -102,13 +105,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
 
   const base = await readBase(client, api);
   const policy = await readPolicy(client, api, base.sha);
+  opts.onPolicy?.(policy);
 
   const batchPrs = new Set<number>();
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const floor = commentFloor(opts.cursor, now);
-  const comments = await readComments(client, api, raws.windows, floor, policy.controlIssue);
+  const read = await readComments(client, api, raws.windows, commentFloor(opts.cursor, now), policy.controlIssue);
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -126,6 +129,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
+    if (approvalUnread(raw.comments.nodes, isApproval)) state.approvalUnread = true;
+    if (read.capped.has(raw.number)) state.readIncomplete = true; // too many comments to read: its commands wait (#13724 review)
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
@@ -134,7 +139,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-  const commands = await collectCommands(client, api, comments, opts.cursor, floor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt);
+  const waits = (n: number) => { const p = prs.find((x) => x.number === n); return p ? p.readIncomplete === true : raws.incomplete && !raws.closed.includes(n); }; // PlanContext.readInPart
+  const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -142,12 +148,11 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
   const compare = workflowComparisonBudget(client, api);
-  const unread = new Set(raws.prs.filter((r) => r.comments.nodes.includes(null)).map((r) => r.number));
   for (const pr of prs) {
     const key = String(pr.number);
     const prior = opts.cursor.heads?.[key]?.workflowApproval;
     // A null comment may hide the approval: keep its anchor for the next read, approve nothing now (#13724 review).
-    const approval = pr.workflowApproval === null && unread.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
+    const approval = pr.approvalUnread ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });

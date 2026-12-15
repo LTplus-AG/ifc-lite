@@ -45,8 +45,8 @@ export interface PrState {
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
-  /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
-  checksIncomplete?: boolean;
+  checksIncomplete?: boolean; // The GitHub layer could not read every check context on the head: an unread one may be red.
+  approvalUnread?: boolean; // A comment after the latest approve-workflows read as null: it may be a newer one that blocks (#13724).
   unresolvedThreads: number;
   reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */

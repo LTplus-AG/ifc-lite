@@ -119,8 +119,8 @@ export function pruneLedger(ledger: Record<string, LedgerEntry>, now: Millis): R
 }
 
 /**
- * Marks the read commands as handed over, except the deferred ones, which are kept with only their command line, so
- * they apply later without a re-read that newer comments could push out of the window (#13724). Keeps the newest ids.
+ * Marks the read commands as handed over, except the deferred ones, kept with their command lines until their PR reads
+ * in full, when `collectCommands` reads each again before it applies (#13724). Keeps the newest ids.
  */
 export function advanceCursor(cursor: CommandCursor, commands: readonly Command[], deferred: readonly number[]): CommandCursor {
   const seen = [...cursor.seen];

@@ -297,6 +297,14 @@ describe('approve-workflows feeds workflowApproval', () => {
     expect(replies(actions)[0]).toMatch(/approved at h100000/);
   });
 
+  // #13768 review: a null comment after the approval may be a newer one that blocks; the command must not approve.
+  it('is refused while a later comment on the PR is unread', () => {
+    const p = WF_PR({ approvalUnread: true });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [approve()] }));
+    expect(of(actions, 'buildBatch')).toEqual([]);
+    expect(replies(actions)[0]).toMatch(/Not approved: a later comment on this PR could not be read/);
+  });
+
   it('an approval made at an older head is refused', () => {
     const p = WF_PR();
     const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [approve({ prHeadSha: sha('old') })] }));

@@ -465,8 +465,8 @@ describe('ifc-lite lca command (#13585)', () => {
     writeFileSync(
       modelPath,
       buildIfc([
-        "#10=IFCWALL('0Wall00000000000000001',$,'SandLimeWall',$,$,$,$,$,$);",
-        "#20=IFCMATERIAL('stone_sand-lime',$,$);",
+        "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
+        "#20=IFCMATERIAL('sand_bed_layer',$,$);",
         "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
         "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
         "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
@@ -474,7 +474,7 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    // The matcher picks 03.013 Sand for sand-lime brick: a wrong match the report must flag.
+    // A weak 0.6 match (03.013 Sand) the report must flag: an unreviewed guess, not a known product.
     const auto = runLca([modelPath, '--format=json'], dir);
     expect(auto.status, auto.stderr).toBe(0);
     const autoReport = JSON.parse(auto.stdout);
@@ -490,7 +490,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(autoText.stdout).toContain('totals use 1 automatic KBOB match(es) nobody has reviewed');
 
     // --assign replaces it: 1 m3 * 1400 kg/m3 Kalksandstein = 1400 kg -> GWP 1400 * 0.162 = 226.8
-    const assigned = runLca([modelPath, '--json', '--assign=stone_sand-lime=02.002'], dir);
+    const assigned = runLca([modelPath, '--json', '--assign=sand_bed_layer=02.002'], dir);
     expect(assigned.status, assigned.stderr).toBe(0);
     const assignedReport = JSON.parse(assigned.stdout);
     expect(assignedReport.materials[0]).toMatchObject({
@@ -503,7 +503,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(assignedReport.totals.gwp.total).toBeCloseTo(226.8, 6);
     expect(assignedReport.summary.autoMatchedMaterials).toBe(0);
     // A spreadsheet shows 02.002 as 2.002; pasted back, it resolves to the same code.
-    const deZeroed = runLca([modelPath, '--json', '--assign', 'stone_sand-lime=2.002'], dir);
+    const deZeroed = runLca([modelPath, '--json', '--assign', 'sand_bed_layer=2.002'], dir);
     expect(deZeroed.status, deZeroed.stderr).toBe(0);
     expect(JSON.parse(deZeroed.stdout).materials[0]).toMatchObject({ code: '02.002', matchSource: 'assigned' });
     expect(deZeroed.stderr).toContain('read as 02.002 (Kalksandstein)');
@@ -517,11 +517,11 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // --assign refuses a code the edition lacks, a material the model lacks, and two codes for one material.
     for (const [assign, message] of [
-      [['stone_sand-lime=99.999'], 'is not in the loaded KBOB'],
+      [['sand_bed_layer=99.999'], 'is not in the loaded KBOB'],
       // Only the text a spreadsheet shows for 02.002 resolves, not every spelling of its value.
-      [['stone_sand-lime=02.0020'], 'is not in the loaded KBOB'],
+      [['sand_bed_layer=02.0020'], 'is not in the loaded KBOB'],
       [['granite=02.002'], 'no material named "granite"'],
-      [['stone_sand-lime=02.002', 'stone_sand-lime=03.013'], 'given twice'],
+      [['sand_bed_layer=02.002', 'sand_bed_layer=03.013'], 'given twice'],
     ] as const) {
       const bad = runLca([modelPath, '--json', ...assign.flatMap((a) => ['--assign', a])], dir);
       expect(bad.status, message).toBe(1);

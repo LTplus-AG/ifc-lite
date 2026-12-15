@@ -315,7 +315,7 @@ ifc-lite lca model.ifc --json
 ifc-lite lca model.ifc --csv --out lca.csv
 ifc-lite lca model.ifc --format csv --separator ';'
 ifc-lite lca model.ifc --mass-range mean --json
-ifc-lite lca model.ifc --assign "stone_sand-lime=02.002" --min-score 0.7
+ifc-lite lca model.ifc --assign "Mauerwerk=02.002" --min-score 0.7
 ifc-lite lca model.ifc --edition current --refresh
 ifc-lite lca model.ifc --dataset kbob-9.0.json
 ```

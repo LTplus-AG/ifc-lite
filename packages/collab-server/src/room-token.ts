@@ -19,158 +19,28 @@
  * `isRevoked` deny-list.
  */
 
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type * as http from 'node:http';
 import type { AuthenticateFn, Principal, Role } from './auth.js';
+import {
+  DEFAULT_TTL_SECONDS,
+  signRoomToken,
+  VALID_ROLES,
+  verifyRoomToken,
+  type RoomTokenClaims,
+  type SecretResolver,
+} from './room-token-codec.js';
 
-const VALID_ROLES: ReadonlySet<string> = new Set([
-  'viewer',
-  'commenter',
-  'editor',
-  'admin',
-]);
-
-const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
-export const DEFAULT_CLOCK_TOLERANCE_SEC = 30; // sec; reused by principal-expiry.ts
-
-export interface RoomTokenClaims {
-  /** Room id this token grants access to. */
-  room: string;
-  /** Granted access role. */
-  role: Role;
-  /** Issued-at (seconds since epoch). */
-  iat: number;
-  /** Expiry (seconds since epoch). */
-  exp: number;
-  /** Unique token id — enables single-link revocation. */
-  jti: string;
-  /** Key id (for rotation). Mirrors the JWS header `kid`. */
-  kid?: string;
-}
-
-/** Resolve a secret, optionally by `kid`, for verification (key rotation). */
-export type SecretResolver = string | ((kid: string | undefined) => string | undefined);
-
-function b64urlEncode(input: Buffer | string): string {
-  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function b64urlToBuffer(input: string): Buffer {
-  const b64 = input.replace(/-/g, '+').replace(/_/g, '/');
-  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
-  return Buffer.from(b64 + pad, 'base64');
-}
-
-function hmac(signingInput: string, secret: string): Buffer {
-  return createHmac('sha256', secret).update(signingInput).digest();
-}
-
-function resolveSecret(secret: SecretResolver, kid: string | undefined): string | undefined {
-  return typeof secret === 'function' ? secret(kid) : secret;
-}
-
-export interface SignRoomTokenOptions {
-  roomId: string;
-  role: Role;
-  /** Signing secret (must match the verifier's secret for this `kid`). */
-  secret: string;
-  /** Token lifetime in seconds (default 7 days). */
-  ttlSeconds?: number;
-  /** Key id written to the JWS header for rotation. */
-  kid?: string;
-  /** Override the unique token id (default: random UUID). */
-  jti?: string;
-  /** Injectable clock (ms) for deterministic tests. */
-  now?: () => number;
-}
-
-/** Mint a signed room token. */
-export function signRoomToken(opts: SignRoomTokenOptions): string {
-  if (!VALID_ROLES.has(opts.role)) {
-    throw new Error(`signRoomToken: invalid role "${opts.role}"`);
-  }
-  if (!opts.roomId) throw new Error('signRoomToken: roomId is required');
-  if (!opts.secret) throw new Error('signRoomToken: secret is required');
-
-  const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
-  const claims: RoomTokenClaims = {
-    room: opts.roomId,
-    role: opts.role,
-    iat: nowSec,
-    exp: nowSec + (opts.ttlSeconds ?? DEFAULT_TTL_SECONDS),
-    jti: opts.jti ?? randomUUID(),
-    ...(opts.kid ? { kid: opts.kid } : {}),
-  };
-
-  const header = { alg: 'HS256', typ: 'JWT', ...(opts.kid ? { kid: opts.kid } : {}) };
-  const signingInput = `${b64urlEncode(JSON.stringify(header))}.${b64urlEncode(JSON.stringify(claims))}`;
-  const sig = b64urlEncode(hmac(signingInput, opts.secret));
-  return `${signingInput}.${sig}`;
-}
-
-export interface VerifyRoomTokenOptions {
-  secret: SecretResolver;
-  /** When set, require the token's `room` claim to equal this value. */
-  room?: string;
-  /** Injectable clock (ms) for deterministic tests. */
-  now?: () => number;
-  /** Allowed clock skew in seconds (default 30). */
-  clockToleranceSec?: number;
-}
-
-/**
- * Verify a room token. Returns the decoded claims, or `null` for any failure
- * (bad shape, wrong/unknown key, tampered signature, expired, room mismatch).
- * Never throws on malformed input.
- */
-export function verifyRoomToken(token: string, opts: VerifyRoomTokenOptions): RoomTokenClaims | null {
-  if (typeof token !== 'string' || token.length === 0) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [headerB64, payloadB64, sigB64] = parts;
-
-  let header: { alg?: unknown; kid?: unknown };
-  let claims: RoomTokenClaims;
-  try {
-    header = JSON.parse(b64urlToBuffer(headerB64).toString('utf8'));
-    claims = JSON.parse(b64urlToBuffer(payloadB64).toString('utf8')) as RoomTokenClaims;
-  } catch {
-    return null;
-  }
-
-  if (header.alg !== 'HS256') return null;
-  const kid = typeof header.kid === 'string' ? header.kid : undefined;
-  const secret = resolveSecret(opts.secret, kid);
-  if (!secret) return null;
-
-  // Constant-time signature comparison.
-  const expected = hmac(`${headerB64}.${payloadB64}`, secret);
-  const provided = b64urlToBuffer(sigB64);
-  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-    return null;
-  }
-
-  // Structural + role validation.
-  if (
-    typeof claims.room !== 'string' ||
-    typeof claims.exp !== 'number' ||
-    typeof claims.iat !== 'number' ||
-    typeof claims.jti !== 'string' ||
-    !VALID_ROLES.has(claims.role)
-  ) {
-    return null;
-  }
-
-  const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
-  const tolerance = opts.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;
-  if (claims.exp + tolerance < nowSec) return null; // expired
-  if (claims.iat - tolerance > nowSec) return null; // issued in the future
-
-  if (opts.room !== undefined && claims.room !== opts.room) return null;
-
-  return claims;
-}
+// The HS256 codec lives in room-token-codec.ts; re-exported so this stays the one import path.
+export {
+  DEFAULT_CLOCK_TOLERANCE_SEC,
+  signRoomToken,
+  verifyRoomToken,
+  type RoomTokenClaims,
+  type SecretResolver,
+  type SignRoomTokenOptions,
+  type VerifyRoomTokenOptions,
+} from './room-token-codec.js';
 
 export interface RoomTokenAuthenticatorOptions {
   secret: SecretResolver;

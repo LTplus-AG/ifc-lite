@@ -90,7 +90,8 @@ export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) =>
 /** What `match` (this branch's `matchMaterials`, or a ref's in the baseline script) assigns each name. */
 export async function assignedAll(match: typeof matchMaterials, dataset: LcaDataset, names: readonly string[]): Promise<Map<string, string | null>> {
   const { assignments } = await match(names.map((materialName, elementId) => ({ elementId, materialName, quantities: { kg: 1 } })), dataset);
-  return new Map(names.map((n) => [n, assignments.get(n)?.code ?? null]));
+  // Assignments are keyed by the trimmed name (`materialKey`), and trim drops a leading BOM too.
+  return new Map(names.map((n) => [n, assignments.get(n.trim())?.code ?? null]));
 }
 
 const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;

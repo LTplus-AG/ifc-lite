@@ -26,7 +26,8 @@ const copy = (meshes: MeshData[]) => structuredClone(meshes);
 function postAndReceive(meshes: MeshData[], transfers: ArrayBuffer[]): MeshData[] {
   const out = packFlatBatch(meshes, transfers);
   const received = structuredClone(out, { transfer: transfers });
-  return unpackFlatBatch(received.meshes, received.flatVertices);
+  // The receive boundary, as in worker-batch-meshes.ts: packed meshes are MeshData again once unpacked.
+  return unpackFlatBatch(received.meshes as MeshData[], received.flatVertices);
 }
 
 function ownTransfers(meshes: MeshData[]): ArrayBuffer[] {
@@ -68,7 +69,7 @@ describe('packFlatBatch / unpackFlatBatch', () => {
     expect(transfers).not.toContain(plainBuffer); // copied into the stream, so it no longer moves
     expect(Array.from(out.flatVertices!.packed)).toEqual([1, 0, 0]);
     const received = structuredClone(out, { transfer: transfers });
-    expect(unpackFlatBatch(received.meshes, received.flatVertices)).toEqual(expected);
+    expect(unpackFlatBatch(received.meshes as MeshData[], received.flatVertices)).toEqual(expected);
   });
 
   it('leaves other transferables (textures, side channels) on the list', () => {

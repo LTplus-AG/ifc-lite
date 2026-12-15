@@ -13,11 +13,11 @@ function meta(tileId: number, x: number): UnboundedTileMeta {
   return { tileId, min: [x, 0, 0], max: [x + 2, 2, 2], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
 }
 
-function encoded(tileId: number) {
+function encoded(tileId: number, flatTriangles = 0) {
   return encodeTilePayload({
     tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
     productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
-    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
   });
 }
 
@@ -42,7 +42,7 @@ function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBu
       async mesh({ tileId, productIds }) {
         assert.equal(productIds[0], tileId + 200);
         meshed.push(tileId);
-        return { buffer: encoded(tileId), missingDependencies: missing,
+        return { buffer: encoded(tileId, 1), missingDependencies: missing,
           missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
       },
     },
@@ -127,6 +127,27 @@ describe('streaming demand (#13165)', () => {
       await setImmediate();
       assert.ok(!s.visible.has(4), 'an abandoned probe result may not upload');
       assert.deepEqual(started, [1, 2, 4, 3]);
+    } finally {
+      s.controller.abort();
+      for (const unblock of resume) unblock();
+      await setImmediate();
+    }
+  });
+
+  it('queues a product bounds mesh in a normal slot and never uploads it (#13165)', async () => {
+    const resume: Array<() => void> = [];
+    const s = setup([meta(1, 1), meta(2, 2), meta(3, 3)], id =>
+      new Promise(resolve => resume.push(() => resolve(encoded(id)))));
+    try {
+      s.demand.update([0, 0, 0], 800, 0);
+      const pending = s.demand.probeProductBounds(meta(9, 9), 209, s.controller.signal);
+      assert.equal(resume.length, 2);
+      assert.deepEqual(s.meshed, []);
+      resume[0]!();
+      assert.deepEqual(await pending, { min: [0, 0, 0], max: [1, 1, 1] });
+      assert.deepEqual(s.meshed, [9]);
+      assert.ok(!s.uploaded.includes(9));
+      assert.ok(!s.saved.includes(9));
     } finally {
       s.controller.abort();
       for (const unblock of resume) unblock();

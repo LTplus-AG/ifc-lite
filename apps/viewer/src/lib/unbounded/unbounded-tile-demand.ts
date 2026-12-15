@@ -11,6 +11,12 @@ import {
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 
 type Point = readonly [number, number, number];
+interface ProductBounds { min: Point; max: Point }
+interface ProbeJob {
+  signal: AbortSignal;
+  run(): Promise<void>;
+  cancel(): void;
+}
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
 type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'>;
 
@@ -40,6 +46,8 @@ export class TileDemand {
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
+  private queuedProbe?: ProbeJob;
+  private probing = false;
   private last?: { eye: Point; height: number; forward?: Point };
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
@@ -84,6 +92,41 @@ export class TileDemand {
     this.refreshTargets();
   }
 
+  /** Mesh only the requested product to recover its bounds. It shares the
+   * tile worker limit and never uploads or caches this diagnostic mesh. */
+  probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
+    const { meshers, signal: session } = this.options;
+    const abort = AbortSignal.any([signal, session]);
+    if (abort.aborted) return Promise.reject(abort.reason);
+    if (this.queuedProbe || this.probing) return Promise.reject(new Error('A streaming bounds probe is active'));
+    return new Promise((resolve, reject) => {
+      const job: ProbeJob = {
+        signal: abort,
+        cancel: () => {
+          if (this.queuedProbe === job) this.queuedProbe = undefined;
+          reject(abort.reason);
+        },
+        run: async () => {
+          try {
+            const result = await meshers.mesh({
+              tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id),
+            }, abort);
+            const payload = decodeTilePayload(result.buffer);
+            if (!payload?.productIds.includes(id) || (!payload.flatTriangles && !payload.instanceCount)) {
+              throw new Error('Streaming product ' + id + ' has no mesh bounds');
+            }
+            resolve({ min: payload.boundsMin, max: payload.boundsMax });
+          } catch (error) {
+            reject(error);
+          }
+        },
+      };
+      this.queuedProbe = job;
+      abort.addEventListener('abort', job.cancel, { once: true });
+      this.pump();
+    });
+  }
+
   private refreshTargets(): void {
     const probe = this.probeTile;
     this.targets = probe
@@ -96,8 +139,18 @@ export class TileDemand {
   private pump(): void {
     const { layer, signal, onWarning } = this.options;
     if (signal.aborted) return;
+    const probe = this.queuedProbe;
+    if (probe && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
+      this.queuedProbe = undefined;
+      probe.signal.removeEventListener('abort', probe.cancel);
+      this.probing = true;
+      void probe.run().finally(() => {
+        this.probing = false;
+        this.pump();
+      });
+    }
     for (const tile of this.targets) {
-      if (this.running.size >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
+      if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (this.running.has(id) || this.attempted.has(id) || layer.hasTile(id)) continue;
       this.running.add(id);

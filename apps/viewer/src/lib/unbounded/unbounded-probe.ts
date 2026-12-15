@@ -5,6 +5,7 @@
 import type { Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
+import type { TileDemand } from './unbounded-tile-demand.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
 
@@ -12,18 +13,49 @@ type Point = readonly [number, number, number];
 const xyz = ([x, y, z]: Point) => ({ x, y, z });
 const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 
+/** Find a real pick pixel for hollow or off-center geometry without changing selection. */
+async function findProductPixel(
+  renderer: Pick<Renderer, 'pick' | 'pickRect'>, id: number, width: number, height: number, signal: AbortSignal,
+) {
+  if (width < 1 || height < 1) return null;
+  const screenX = width / 2, screenY = height / 2;
+  if ((await renderer.pick(screenX, screenY))?.expressId === id) return { screenX, screenY };
+  let x = 0, y = 0, right = Math.floor(width), bottom = Math.floor(height);
+  if (!(await renderer.pickRect(x, y, right, bottom)).has(id)) return null;
+  while (right - x > 1 || bottom - y > 1) {
+    signal.throwIfAborted();
+    if (right - x >= bottom - y) {
+      const mid = Math.floor((x + right) / 2);
+      if ((await renderer.pickRect(x, y, mid, bottom)).has(id)) right = mid;
+      else x = mid;
+    } else {
+      const mid = Math.floor((y + bottom) / 2);
+      if ((await renderer.pickRect(x, y, right, mid)).has(id)) bottom = mid;
+      else y = mid;
+    }
+  }
+  const point = { screenX: (x + right) / 2, screenY: (y + bottom) / 2 };
+  signal.throwIfAborted();
+  return (await renderer.pick(point.screenX, point.screenY))?.expressId === id ? point : null;
+}
+
 /** Bridge the gigabyte probe's init script to this session only. Camera changes
  * go through normal demand scheduling. The harness performs the actual pick. */
+type ProbeDemand = Pick<TileDemand, 'setProbeTile' | 'probeProductBounds'>;
+
 export function attachStreamingProbe(
   signal: AbortSignal, warmHit: boolean,
   store: Pick<UnboundedDataStore, 'isIndexReady' | 'whenIndexReady' | 'entityCount'>,
-  renderer: { getCamera(): Pick<ReturnType<Renderer['getCamera']>, 'fitToBounds'>; requestRender(): void },
+  renderer: Pick<Renderer, 'pick' | 'pickRect' | 'requestRender'> & {
+    getCamera(): Pick<ReturnType<Renderer['getCamera']>, 'fitToBounds'>;
+  },
   layer: Pick<UnboundedTileLayer, 'getTileBounds'> & { getStats(): object },
   opfs: Pick<OpfsStorageClient, 'findTileForProduct' | 'flushManifest'>,
 ) {
   if (signal.aborted || !('__hgProbe' in globalThis)) return;
   let tiles: readonly UnboundedTileMeta[] = [];
-  let setProbeTile: ((tile?: UnboundedTileMeta) => void) | undefined;
+  let demand: ProbeDemand | undefined;
+  let focusing = false;
   const host: typeof globalThis & { __ifc_lite_unbounded__?: object } = globalThis;
   const handle = {
     isIndexReady: () => store.isIndexReady(),
@@ -44,41 +76,48 @@ export function attachStreamingProbe(
           ? 'Streaming product ' + id + ' has no indexed tile'
           : 'Streaming tile ' + tileId + ' has no metadata for product ' + id);
       }
-      const prioritize = setProbeTile;
-      prioritize?.(tile);
+      const activeDemand = demand;
+      if (!activeDemand || focusing) throw new Error('Streaming focus is unavailable');
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+      focusing = true;
+      activeDemand.setProbeTile(tile);
+      let ready = false;
       try {
         const camera = renderer.getCamera();
         camera.fitToBounds(xyz(tile.min), xyz(tile.max));
         renderer.requestRender();
-        const deadline = performance.now() + 15_000;
-        while (!signal.aborted && performance.now() < deadline) {
-          const bounds = layer.getTileBounds(tile.tileId);
-          if (bounds) {
-            camera.fitToBounds(xyz(bounds.min), xyz(bounds.max));
-            renderer.requestRender();
-            await frame();
-            await frame();
-            const rect = document.querySelector('canvas')?.getBoundingClientRect();
-            if (signal.aborted) return null;
-            if (!rect) throw new Error('Streaming tile ' + tile.tileId + ' has no canvas for picking');
-            if (!layer.getTileBounds(tile.tileId)) continue;
-            return { tileId: tile.tileId, screenX: rect.width / 2, screenY: rect.height / 2 };
-          }
-          await frame();
-        }
-        if (signal.aborted) return null;
-        throw new Error('Streaming tile ' + tile.tileId + ' did not become resident for product ' + id + ' within 15 seconds');
+        while (!layer.getTileBounds(tile.tileId) && !deadline.aborted) await frame();
+        if (deadline.aborted) throw new Error('Streaming tile ' + tile.tileId + ' did not become resident for product ' + id);
+        const bounds = await activeDemand.probeProductBounds(tile, id, deadline);
+        camera.fitToBounds(xyz(bounds.min), xyz(bounds.max));
+        renderer.requestRender();
+        await frame();
+        await frame();
+        deadline.throwIfAborted();
+        const rect = document.querySelector('canvas')?.getBoundingClientRect();
+        if (!rect) throw new Error('Streaming tile ' + tile.tileId + ' has no canvas for picking');
+        const point = await findProductPixel(renderer, id, rect.width, rect.height, deadline);
+        if (!point) throw new Error('No visible pixel for streaming product ' + id + ' in tile ' + tile.tileId);
+        ready = true;
+        return { tileId: tile.tileId, ...point };
       } finally {
-        prioritize?.();
+        if (!ready) {
+          focusing = false;
+          activeDemand.setProbeTile();
+        }
       }
+    },
+    releasePickFocus() {
+      focusing = false;
+      demand?.setProbeTile();
     },
   };
   host.__ifc_lite_unbounded__ = handle;
   signal.addEventListener('abort', () => {
     if (host.__ifc_lite_unbounded__ === handle) delete host.__ifc_lite_unbounded__;
   }, { once: true });
-  return (index: readonly UnboundedTileMeta[], prioritize?: (tile?: UnboundedTileMeta) => void) => {
+  return (index: readonly UnboundedTileMeta[], activeDemand: ProbeDemand) => {
     tiles = index;
-    setProbeTile = prioritize;
+    demand = activeDemand;
   };
 }

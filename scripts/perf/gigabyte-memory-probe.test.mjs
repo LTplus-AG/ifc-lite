@@ -682,9 +682,10 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, true, 'exact targetId match passes without manifest byte offset');
       const mockNoHookPage = { evaluate: async () => false };
       assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'late-offset pick check must fail when focusEntityForPick hook is absent and samples were requested');
-      const failedFocus = { evaluate: async (_fn, id) => {
-        if (id === undefined) return true;
-        throw new Error('Streaming tile 1289 did not become resident for product ' + id);
+      let focusCalls = 0;
+      const failedFocus = { evaluate: async () => {
+        if (++focusCalls === 3) throw new Error('Streaming tile 1289 did not become resident for product 34021133');
+        return focusCalls === 1 ? true : null;
       } };
       assert.deepEqual(await runLateOffsetPickCheck(failedFocus, [34021133], { requireSamples: true }), {
         ok: false, targetId: 34021133, targetByteOffset: null,
@@ -700,9 +701,13 @@ describe('gigabyte-memory-probe helpers', () => {
         getQuantitiesAsync: async () => [],
       };
       let selectedId = null;
+      let isolatedEntities = new Set([7]);
+      let released = false;
       globalThis.__ifc_lite_viewer_store__ = {
         getState: () => ({
           selectedEntityId: selectedId,
+          isolatedEntities,
+          setIsolatedEntities: (ids) => { isolatedEntities = ids; },
           ifcDataStore: staleStore,
           models: new Map([['m0', { ifcDataStore: modelStore }]]),
           setSelectedEntityId: (v) => { selectedId = v; },
@@ -710,13 +715,17 @@ describe('gigabyte-memory-probe helpers', () => {
         }),
       };
       globalThis.__ifc_lite_unbounded__ = {
+        releasePickFocus: () => { released = true; },
         focusEntityForPick: (id) => ({ tileId: 320, screenX: 100, screenY: 100, minExpressId: id, maxExpressId: id + 10 }),
       };
       try {
         const mockPickPage = {
           evaluate: async (fn, arg) => fn(arg),
           locator: () => ({ first: () => ({ boundingBox: async () => ({ x: 0, y: 0, width: 800, height: 600 }) }) }),
-          mouse: { click: async () => { selectedId = 320000010; } },
+          mouse: { click: async () => {
+            assert.deepEqual(isolatedEntities, new Set([320000010]));
+            selectedId = 320000010;
+          } },
           waitForTimeout: async () => {},
         };
         const pickedRes = await runLateOffsetPickCheck(mockPickPage, [320000010], {
@@ -725,6 +734,16 @@ describe('gigabyte-memory-probe helpers', () => {
         });
         assert.equal(pickedRes?.ok, true, 'late-offset pick must read metadata/props from first model store before state.ifcDataStore');
         assert.equal(pickedRes?.pickedGuid, 'LATE_GUID');
+        assert.deepEqual(isolatedEntities, new Set([7]));
+        assert.equal(released, true);
+        mockPickPage.mouse.click = async () => { selectedId = 320000011; };
+        const wrongPick = await runLateOffsetPickCheck(mockPickPage, [320000010], {
+          targetSample: { expressId: 320000010, byteOffset: targetByteOffset },
+          requireSamples: true,
+        });
+        assert.equal(wrongPick.ok, false);
+        assert.equal(wrongPick.lastMismatch.id, 320000011);
+        assert.deepEqual(isolatedEntities, new Set([7]));
 
         // VERIFY_PROPERTIES_ASYNC must reject Unknown sentinel for missing IDs under allowNoPsets=true,
         // and enforce property presence per-sample via propExpectedIds without rejecting unhydrated late samples.

@@ -205,7 +205,7 @@ export class UnboundedSessionCoordinator {
       layer, meshers, cache: opfs, signal: this.demand.signal, onWarning: cb.onWarning,
       onUpload: () => this.renderer.requestRender(),
     });
-    this.indexProbe?.(tiles, tile => demand.setProbeTile(tile));
+    this.indexProbe?.(tiles, demand);
     store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     layer.setOnCameraFrame((eye, _fov, height) => {
       const camera = this.renderer.getCamera();

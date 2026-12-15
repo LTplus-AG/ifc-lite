@@ -278,7 +278,7 @@ describe('sample material names (#13669, #13691)', () => {
       // CodeRabbit on 5442a61500: a privative across a `:` part.
       'Sand lime brick mortar: free',
       // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
-      'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
+      'Kalksandstein Mörtel: frei', 'Sand lime brick mortar: free',       'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
       'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
       'Granite slab:Oak', 'MDF board: PU', 'Floors:Granite worktop', 'Granitplatte rau', 'Granite slab sandblasted', 'Granite slab textured',
       'Granite worktop sandblasted', 'Granite worktop textured', 'Granite slab + EP 20 m²', 'Granite slab + EP 20 m³',

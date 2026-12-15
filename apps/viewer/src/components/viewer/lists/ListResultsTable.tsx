@@ -70,7 +70,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   const visibilityActions = useListVisibilityActions();
 
   const columns = result.columns;
-  // Kept by column position and id: a re-run that reorders columns can't move them; one that drops theirs clears them (#13689).
+  // Remembered by position and column (#13689): a re-run that reorders columns keeps them on theirs; one that drops it clears them.
   const sortCol = columnIndexOf(columns, sort?.col), sortDir = sort?.dir ?? 'asc';
   const colorByColIdx = columnIndexOf(columns, colorByCol);
   if (sort && sortCol === null) setSort(null);

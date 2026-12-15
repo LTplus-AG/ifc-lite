@@ -133,7 +133,7 @@ describe('ListResultsTable — column header row', () => {
     assert.equal(isColoured('Type'), false, 'nor highlighted');
   });
 
-  it('sorts and colours the clicked column when two columns share an id, and lets go when they swap (#13689)', () => {
+  it('sorts and colours the clicked column when two columns share an id, and follows it when they swap (#13689)', () => {
     // Imported list definitions accept a repeated column id; Storey and Type share one here.
     const shared: ListResult = { ...result, columns: result.columns.map((col) => (col.id === 'type' ? { ...col, id: 'storey' } : col)) };
     let rerun: (next: ListResult) => void = () => {};
@@ -151,11 +151,12 @@ describe('ListResultsTable — column header row', () => {
     assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'the arrow is on Type, not on the other column with its id');
     assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so is the colour-by highlight');
 
-    const [storey, type, area] = shared.columns;
+    // A re-run hands back fresh column objects, with the measure type the engine derives each run.
+    const [storey, type, area] = shared.columns.map((col) => ({ ...col, dataType: 'IFCLABEL' }));
     act(() => rerun({ ...shared, columns: [type!, storey!, area!],
       rows: shared.rows.map((row) => ({ ...row, values: [row.values[1], row.values[0], row.values[2]] })) }));
-    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, null], 'swapped, the shared id is ambiguous, so the sort lets go rather than jump to Storey');
-    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, false], 'and so does the colour-by highlight');
+    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'swapped, the sort follows Type rather than stay on its old position');
+    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so does the colour-by highlight');
   });
 
   it('marks each grouped column with its level, and summed columns with the sum marker', () => {

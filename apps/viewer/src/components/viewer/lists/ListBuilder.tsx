@@ -208,7 +208,8 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
   };
 
   // Edit a column's definition IN PLACE — same array position, same id, so the
-  // column order and the results table's per-id width, sort and colour-by survive
+  // column order and the results table's per-id width, sort and colour-by
+  // survive; the last two only while no other column shares the id
   // (issue #1591 follow-up). The list is re-run from the existing Run action.
   const updateColumn = useCallback((id: string, next: ColumnDefinition) => {
     setColumns(prev => updateColumnInPlace(prev, id, next));

@@ -38,20 +38,25 @@ export function rebuildGrouping(
 /** A column as the table remembers it: its position and definition, since an imported list may repeat an id. */
 export interface ColumnRef { index: number; column: ColumnDefinition }
 
-const sameColumn = (a: ColumnDefinition, b: ColumnDefinition) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** Same authored column; `quantityType` / `dataType` are re-derived on every run, so they don't count. */
+const sameColumn = (a: ColumnDefinition, b: ColumnDefinition) => a.id === b.id && a.source === b.source
+  && a.psetName === b.psetName && a.propertyName === b.propertyName && a.label === b.label;
 
 /**
  * Where `ref`'s column is in `columns` now: its position while the same column
- * is still there, else the one column with its id (a reorder, or an in-place
- * edit). Null when it is unset, gone, or its id now names more than one column
+ * is still there, else the one column like it (a reorder), else the one column
+ * with its id (an in-place edit). Null when it is unset, gone, or ambiguous
  * (#13689).
  */
 export function columnIndexOf(columns: readonly ColumnDefinition[], ref: ColumnRef | null | undefined): number | null {
   if (!ref) return null;
   const at = columns[ref.index];
   if (at && sameColumn(at, ref.column)) return ref.index;
-  const matches = columns.flatMap((col, index) => (col.id === ref.column.id ? [index] : []));
-  return matches.length === 1 ? (matches[0] ?? null) : null;
+  const only = (match: (col: ColumnDefinition) => boolean) => {
+    const found = columns.flatMap((col, index) => (match(col) ? [index] : []));
+    return found.length === 1 ? (found[0] ?? null) : null;
+  };
+  return only((col) => sameColumn(col, ref.column)) ?? only((col) => col.id === ref.column.id);
 }
 
 export function formatCellValue(value: CellValue): string {

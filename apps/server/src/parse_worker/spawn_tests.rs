@@ -404,7 +404,7 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     let state = crate::parity_tests::test_state("complete-then-model").await;
     let dir = std::env::temp_dir().join(format!("ifc-lite-complete-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (frames, progress) = (dir.join("frames"), dir.join("progress"));
+    let frames = dir.join("frames");
     let complete = StreamEvent::Complete {
         stats: Default::default(),
         metadata: Default::default(),
@@ -419,14 +419,12 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     // Larger than a pipe: it is read only if the server reads on.
     write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
     std::fs::write(&frames, &bytes).unwrap();
-    let _ = std::fs::remove_file(&progress);
     let worker = stand_in(
         "complete",
         &format!(
-            "head -c {complete_len} '{f}'; tail -c +{} '{f}'; echo done > '{p}'; exec sleep 30",
+            "head -c {complete_len} '{f}'; tail -c +{} '{f}'; exec sleep 30",
             complete_len + 1,
-            f = frames.display(),
-            p = progress.display()
+            f = frames.display()
         ),
     );
     let fill = crate::routes::parse::DataModelFill::begin(&state, "complete", Default::default());
@@ -442,9 +440,15 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     let first = stream.next().await.expect("Complete");
     assert!(matches!(first, StreamEvent::Complete { .. }), "{first:?}");
     // The client holds `Complete` and reads no further.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let key = crate::routes::parse::cache_keys::data_model_cache_key("complete", Default::default());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut cached = false;
+    while !cached && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cached = state.cache.lookup(&key).await.unwrap().is_some();
+    }
     assert!(
-        progress.exists(),
+        cached,
         "the data model is stuck behind a client paused at Complete"
     );
     drop(stream);

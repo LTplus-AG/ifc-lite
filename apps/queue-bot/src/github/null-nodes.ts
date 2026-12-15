@@ -14,7 +14,8 @@ const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
  */
 export function byCreation(a: RawComment, b: RawComment): number {
   const at = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  return at || a.databaseId === null || b.databaseId === null ? at : a.databaseId - b.databaseId;
+  if (at || a.databaseId === null || b.databaseId === null) return at;
+  return a.databaseId - b.databaseId;
 }
 
 /** Where the latest approval is, by `byCreation` rather than the order GitHub listed them in; -1 when none. */
@@ -36,7 +37,7 @@ export function inOrder(nodes: readonly (RawComment | null)[]): boolean {
  * leaves which approval is latest unknown, so it counts too (#13768 review).
  */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
-  if (nodes.some((c) => c !== null && c.databaseId === null)) return true;
+  if (nodes.some((c) => c?.databaseId === null)) return true;
   return nodes.includes(null) && (!inOrder(nodes) || nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null));
 }
 

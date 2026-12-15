@@ -119,8 +119,16 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
   return text.slice(0, end);
 }
 
-/** An authored name as both ranking and the decision read it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM). */
-export const normalized = (name: string) => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+/**
+ * An authored name as every matching step reads it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
+ * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`).
+ */
+export const normalized = (name: string) =>
+  name.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/\p{Pd}/gu, '-');
+/** Letters matching can read: ASCII, the accents of German, French and Italian, and unit symbols (`λ`, `µ`, `Ω`). */
+const READABLE = /^[a-zA-Z0-9äöüßÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλµμΩρδ]$/u;
+/** Whether a normalized name holds a letter no step can read (`бетон`, `МDF`, `ᴘ.ᴠ.ᴄ.`, `Ł`). */
+export const unreadable = (name: string) => [...name].some((c) => /\p{L}/u.test(c) && !READABLE.test(c));
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

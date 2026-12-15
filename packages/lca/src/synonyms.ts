@@ -78,8 +78,8 @@ export const BINDER_STEMS = [
 export const BINDER_WORDS = ['fuge', 'fugen'];
 /** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
 export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
-/** Floor places; beside a worktop, a second form ({@link otherForm}). */
-const FLOOR_WORDS = new Set(['floor', 'boden', 'sol', 'plancher']);
+/** Floor, roof and ceiling places; beside a worktop, a second form ({@link otherForm}). */
+const NOT_WORKTOP = new Set(['floor', 'boden', 'sol', 'plancher', 'roof', 'dach', 'toiture', 'ceiling', 'decke', 'plafond']);
 
 /**
  * Folded words that may stand beside any decisive key, with its family's
@@ -88,7 +88,7 @@ const FLOOR_WORDS = new Set(['floor', 'boden', 'sol', 'plancher']);
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
 export const QUALIFIERS = new Set([
-  'facade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', ...FLOOR_WORDS,
+  'facade', 'fassade', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', ...NOT_WORKTOP,
   // Finish; not one that names a KBOB variant (polished 11.017, cut 11.016), which only the entry's own name allows (Opus on 71ce31fac4)
   'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
   'sandblasted', 'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
@@ -144,8 +144,8 @@ export function formsOf(key: string): ReadonlySet<string> {
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return BOARD_FORMS;
 }
-/** A floor beside a worktop is a second form, not a place (`Granite worktop floor`) (Opus on 71ce31fac4). */
-export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => FLOOR_WORDS.has(word) && forms.includes(WORKTOP_FORMS);
+/** A floor, roof or ceiling beside a worktop is a second form, not a place (`Granite worktop floor`, `… Decke`) (Opus on 71ce31fac4, 88a8b55094). */
+export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => NOT_WORKTOP.has(word) && forms.includes(WORKTOP_FORMS);
 /** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
 export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
   if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];

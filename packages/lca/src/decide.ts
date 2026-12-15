@@ -9,7 +9,7 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleaning, folded, normalized, qualifiedAlike, withoutImitatedStone } from './clean.js';
+import { cleaning, folded, normalized, qualifiedAlike, unreadable, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, entryForms, formsOf, otherForm } from './synonyms.js';
@@ -18,25 +18,31 @@ import { tokens } from './words.js';
 /** Abbreviations that name no material (`z.B.`, `o.ä.`). */
 const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
 /**
- * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). It is known only as French `à`, German `u.`, an elision
- * (`d'outre-mer`), a unit after a number (`2 m`), a dimension `x` (`60 cm x 60`), a type (`Typ A`, `KS-L`), a symbol before `=`
- * (`d=30`) or a fire class (`B-s1, d0`).
+ * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`); two in a row always are (`Typ P U`, `p=u`, `60 P.U.`).
+ * One alone is known only as French `à`, German `u.`, an elision (`d'outre-mer`), a unit after a number (`2 m`), a dimension `x`
+ * (`60 cm x 60`), a type (`Typ A`, `KS-L`), a symbol before `=` (`d=30`) or a fire class (`B-s1, d0`).
  */
 const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
-const KNOWN_BEFORE = /(?:\d|(?:typ|type|variante|klasse|class|ks)\W*)$/;
 const KNOWN_AFTER = /^(?:['’]|\s*=|\W*s\d)/;
 const lonelyLetter = (flat: string) => {
   const text = flat.replace(ABBREVIATED, ' ');
-  return [...text.matchAll(LONE)].some(({ 0: l, index: at }) => {
+  const lone = [...text.matchAll(LONE)];
+  const paired = (at: number) => lone.some((o) => o.index !== at && !/[a-z0-9]/.test(text.slice(Math.min(at, o.index) + 1, Math.max(at, o.index))));
+  return lone.some(({ 0: l, index: at }) => {
+    if (paired(at)) return true;
     const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
     const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
-    return l !== 'a' && l !== 'u' && !dimension && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
+    const unit = /[mltg]/.test(l) && /\d$/.test(before);
+    return l !== 'a' && l !== 'u' && !dimension && !unit && !/(?:typ|type|variante|klasse|class|ks)\W*$/.test(before) && !KNOWN_AFTER.test(after);
   });
 };
-/** The name the decision reads: every `:` part (`MDF Holz: mit PVC`, `PU-Kleber: MDF Holz`), not just the one ranking kept. */
+/**
+ * The name the decision reads: every `:` part (`MDF Holz: mit PVC`, `PU-Kleber: MDF Holz`), not just the one ranking kept,
+ * each its own clause so a negation ends with its part (`MDF Holz ohne Lack: mit PVC`).
+ */
 function decidedName(materialName: string): string {
   const { text, parts, kept } = cleaning(normalized(materialName));
-  return kept < 0 ? text : parts.join(' ').replace(/\s+/g, ' ').trim();
+  return kept < 0 ? text : parts.join(' ; ').replace(/\s+/g, ' ').trim();
 }
 
 const ENDING = '(?:e|en|er|es|em)?$';
@@ -70,6 +76,10 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
+  // A letter no step can read may hide a key or another material (`МDF Holz PVC`, `Granite tiles + ᴘ.ᴠ.ᴄ.`).
+  if (unreadable(normalized(materialName))) return true;
+  // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`), though the synonyms read it as one.
+  if (/plans?\s*[^\p{L}\p{N}\s-]\s*de|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail/iu.test(normalized(materialName))) return true;
   const name = decidedName(materialName);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
@@ -98,10 +108,8 @@ export function undecided(
   // Only the keys that name this entry decide it; another key's words are then unknown (`MDF Granitplatte`, `Granite worktop` without the worktop entry).
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
   if (deciding.length === 0) return true;
-  // A letter outside Latin script is a word no list can know (`бетон`); the micro sign is a unit.
-  const micro = name.replace(/[µμ]/gu, 'u');
-  if (/[^\P{L}\p{Script=Latin}]/u.test(micro)) return true;
-  const flat = folded(micro);
+  // The micro sign is a unit (`80 µm`).
+  const flat = folded(name.replace(/[µμ]/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

@@ -346,7 +346,9 @@ export async function matchMaterials(
   const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
-    const { excluded, unclear } = nameNegations(m.materialName);
+    // Every check reads the name as ranking did (`Stahl\u00adbeton`, `EPS ２００`).
+    const read = normalized(m.materialName);
+    const { excluded, unclear } = nameNegations(read);
     const excludedWords = termWords(excluded);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
@@ -356,9 +358,9 @@ export async function matchMaterials(
     const top = best && byCode.get(best.code);
     if (
       top && !unclear && best.score >= minScore &&
-      !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
-      !lacksAffirmed(top, nameAffirms(m.materialName)) &&
-      (matcher !== lexicalMatcher || !undecided(m.materialName, top))
+      !conflicts(top, valueGroups(cleanMaterialName(read))) &&
+      !lacksAffirmed(top, nameAffirms(read)) &&
+      (matcher !== lexicalMatcher || !undecided(read, top))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

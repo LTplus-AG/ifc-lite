@@ -91,13 +91,22 @@ const KNOWN = [
  * finishes, laying, colours, sizes and connectives. Numbers say nothing, and
  * neither do the two-letter units, formats and connectives.
  */
+/** KBOB's cut (11.016) and polished (11.017) slabs, named by their finish. */
+const VARIANT: Record<string, RegExp> = {
+  '11.016': /(?<!\p{L})(?:cut|sawn|gesägt|scié|geschnitten|coupée?)(?!\p{L})/iu,
+  '11.017': /(?<!\p{L})(?:polished|poliert|polie?|gloss|glossy|hochglanz)(?!\p{L})/iu,
+};
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
     'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie'],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
     'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?'],
-  '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail',
+  '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?',
     'kitchen', 'küche', 'cuisine'],
+  '11.016': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'platten?', 'fliesen?', 'dalles?', 'plaques?',
+    'cut', 'sawn', 'gesägt', 'scié', 'geschnitten', 'coupée?'],
+  '11.017': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'platten?', 'fliesen?', 'dalles?', 'plaques?',
+    'polished', 'poliert', 'polie?', 'gloss', 'glossy', 'hochglanz'],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
@@ -113,12 +122,15 @@ const FORMAT = /^(?:nf|df|ks|xl)$/i;
 const LONE_LETTER = /(?<!\p{L}|\p{N})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|['’]|\s*=)/iu;
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
-const UNIT_LETTER = /(\d)\s*\p{L}(?!\p{L})/gu;
+const UNIT_LETTER = /(\d)\s*[mltg](?!\p{L})/giu;
 const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})/giu;
 const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
+/** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
+const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
 const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
+  if (LETTER_PAIR.test(affirmed.replace(ABBREVIATION, ' '))) return false;
   if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1').replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
@@ -136,19 +148,23 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const name = authored.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  const name = authored.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/\p{Pd}/gu, '-');
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
+  // A letter outside the scripts KBOB's languages use, or `plan de travail` split by marks, decides nothing.
+  if (/[^\P{L}a-zA-ZäöüßÄÖÜàâçéèêëîïôûùÀÂÇÉÈÊËÎÏÔÛÙ]/u.test(name.replace(/[µμ]/gu, ''))) return false;
+  if (/plans?\s*[;:,/.]\s*de|de\s*[;:,/.]\s*travail/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
-  const affirmed = name.replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
+  const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
   if (!allKnown(affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
-  // A floor beside a worktop names a second form.
-  if (now === '21.007') return stone && WORKTOP_FORM.test(name) && !/(?<!\p{L})(?:floor|boden|sol|plancher)(?!\p{L})/iu.test(affirmed);
+  if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
+  // A floor, roof or ceiling beside a worktop names a second form.
+  if (now === '21.007') return stone && WORKTOP_FORM.test(name) && !/(?<!\p{L})(?:floor|boden|sol|plancher|roof|dach|toiture|ceiling|decke|plafond)(?!\p{L})/iu.test(affirmed);
   return now === '07.012' && mdf;
 }

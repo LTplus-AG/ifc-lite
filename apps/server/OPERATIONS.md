@@ -67,7 +67,7 @@ floor covers small models with a large fixed cost. A model denser still
 fails with a typed `413`, not an OOM.
 
 The cost is concurrency. On a 4 GiB budget: a model up to 8 MB is charged
-the 1 GiB floor, so 3 run at once (at 48x and a 256 MB floor, 11 to 15);
+the 1 GiB floor, so 3 run at once (at 48x and a 256 MB floor, 10 to 15);
 a 20 MB model is charged 2.5 GiB, so 1 runs (at 48x, 4); from about 32 MB
 a model is held to what the budget leaves beside it and runs alone. Lower
 the factor or the floor on a box whose models are known to be simple, to

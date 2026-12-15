@@ -137,6 +137,8 @@ pub fn process_streaming(
             };
             if let (Some(event), Some(tx)) = (read_frame(frame, &mut data_model), &client) {
                 let complete = matches!(event, StreamEvent::Complete { .. });
+                // The data model may still follow `Complete`: no client wait.
+                let credit = if complete { FrameCredit::default() } else { credit };
                 if tx.send((event, credit)).await.is_err() {
                     client = None;
                     worker.close_input();

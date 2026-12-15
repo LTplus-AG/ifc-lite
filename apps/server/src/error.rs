@@ -58,7 +58,8 @@ pub enum ApiError {
     /// budget it was charged. The worker died; the server did not.
     #[error(
         "Parsing this model needs more than the {limit_mb} MB this server allows one parse \
-         (IFC_PARSE_MEM_FACTOR times the model size, at most the memory budget)"
+         (IFC_PARSE_MEM_FACTOR times the model size, at least IFC_PARSE_MEM_MIN_MB, \
+         at most what the memory budget leaves)"
     )]
     ParseMemoryLimit { limit_mb: u64 },
 

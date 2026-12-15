@@ -74,7 +74,7 @@ impl<H: Send + 'static> Worker<H> {
                 let mut child = spawn(path, limit, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
                 let mut worker = Self {
-                    frames: Some(read_frames(stdout, limit)),
+                    frames: Some(read_frames(stdout, limit, silence)),
                     input: None,
                     run: Some(Run::Process(child)),
                     limit,
@@ -139,7 +139,13 @@ impl<H: Send + 'static> Worker<H> {
         let Some(rx) = self.frames.as_mut() else {
             return Ok(None);
         };
-        within(self.silence, rx.recv()).await?.transpose()
+        // A worker's silence is timed where its pipe is read, so a client
+        // slow to take a frame never counts against it.
+        let silence = match self.run {
+            Some(Run::Process(_)) => None,
+            _ => self.silence,
+        };
+        within(silence, rx.recv()).await?.transpose()
     }
 
     /// Ask a streaming job to stop: its stdin ends.
@@ -303,7 +309,7 @@ async fn kill_and_reap(child: &mut WorkerChild) {
 }
 
 /// `wait`, given at most `silence`; past it the worker is taken as stalled.
-async fn within<T>(silence: Option<Duration>, wait: impl Future<Output = T>) -> Result<T, ApiError> {
+pub(super) async fn within<T>(silence: Option<Duration>, wait: impl Future<Output = T>) -> Result<T, ApiError> {
     let Some(silence) = silence else {
         return Ok(wait.await);
     };

@@ -5,10 +5,11 @@
 //! A streaming worker's frames, read off its stdout pipe.
 
 use super::protocol::parse_header;
-use super::spawn::io_error;
+use super::spawn::{io_error, within};
 use super::Frame;
 use crate::error::ApiError;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::ChildStdout;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -18,10 +19,13 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 /// i.e. once its event has gone out to the client. A slow reader so holds
 /// the worker at its pipe instead of piling frames up in the server.
 /// The output ends only on a frame boundary: a header cut short is a worker
-/// that died mid-write.
+/// that died mid-write. A worker that sends nothing for `silence` while the
+/// server waits for it is taken as stalled; time the client spends reading
+/// does not count.
 pub(super) fn read_frames(
     out: ChildStdout,
     limit: u64,
+    silence: Option<Duration>,
 ) -> mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>> {
     let (tx, rx) = mpsc::channel(1);
     let credit = Arc::new(Semaphore::new(1));
@@ -31,8 +35,9 @@ pub(super) fn read_frames(
             let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
                 return;
             };
-            let frame = read_frame(&mut out, limit)
+            let frame = within(silence, read_frame(&mut out, limit))
                 .await
+                .and_then(|read| read)
                 .transpose()
                 .map(|frame| frame.map(|frame| (frame, FrameCredit(Some(permit)))));
             let Some(frame) = frame else { return };

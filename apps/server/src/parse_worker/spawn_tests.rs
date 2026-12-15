@@ -391,3 +391,108 @@ async fn a_paused_client_holds_the_worker_at_its_pipe() {
     let batches = rest.iter().filter(|e| matches!(e, StreamEvent::Batch { .. })).count();
     assert_eq!(batches + 1, 20, "every frame still arrives once the client reads");
 }
+
+/// #13710 review: `Complete` ends the response, but the data model may come
+/// after it; a client that stops reading at `Complete` must not hold it up.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
+    use crate::parse_worker::protocol::to_cbor;
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+    let state = crate::parity_tests::test_state("complete-then-model").await;
+    let dir = std::env::temp_dir().join(format!("ifc-lite-complete-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (frames, progress) = (dir.join("frames"), dir.join("progress"));
+    let complete = StreamEvent::Complete {
+        stats: Default::default(),
+        metadata: Default::default(),
+        mesh_coordinate_space: None,
+        site_transform: None,
+        building_transform: None,
+        symbolic_data: Default::default(),
+    };
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Event, &to_cbor(&complete).unwrap()).unwrap();
+    let complete_len = bytes.len();
+    // Larger than a pipe: it is read only if the server reads on.
+    write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
+    std::fs::write(&frames, &bytes).unwrap();
+    let _ = std::fs::remove_file(&progress);
+    let worker = stand_in(
+        "complete",
+        &format!(
+            "head -c {complete_len} '{f}'; tail -c +{} '{f}'; echo done > '{p}'; exec sleep 30",
+            complete_len + 1,
+            f = frames.display(),
+            p = progress.display()
+        ),
+    );
+    let fill = crate::routes::parse::DataModelFill::begin(&state, "complete", Default::default());
+    let mut stream = process_streaming(
+        &Mode::Process(worker),
+        stream_job(JobKind::StreamWithDataModel),
+        Bytes::from_static(b"x"),
+        0,
+        None,
+        None,
+        Some(fill),
+    );
+    let first = stream.next().await.expect("Complete");
+    assert!(matches!(first, StreamEvent::Complete { .. }), "{first:?}");
+    // The client holds `Complete` and reads no further.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        progress.exists(),
+        "the data model is stuck behind a client paused at Complete"
+    );
+    drop(stream);
+}
+
+/// #13710 review: the silence bound times the worker, not the client. A
+/// client that pauses longer than it, while the worker waits at its pipe,
+/// still gets every frame.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_pausing_past_the_silence_bound_is_not_a_stalled_worker() {
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+    let dir = std::env::temp_dir().join(format!("ifc-lite-pause-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let frame = dir.join("frame");
+    let mesh = ifc_lite_processing::MeshData::new(
+        1,
+        "IfcWall".into(),
+        vec![0.5; 3 * 40_000],
+        vec![0.0; 3 * 40_000],
+        (0..40_000).collect(),
+        [0.5, 0.5, 0.5, 1.0],
+    );
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Batch, &encode_batch(1, None, &[mesh], &[None])).unwrap();
+    std::fs::write(&frame, bytes).unwrap();
+    let f = frame.display();
+    let worker = stand_in("pause", &format!("cat '{f}'; cat '{f}'; cat '{f}'"));
+    let mut stream = process_streaming(
+        &Mode::Process(worker),
+        stream_job(JobKind::Stream),
+        Bytes::from_static(b"x"),
+        0,
+        Some(Duration::from_millis(300)),
+        None,
+        None,
+    );
+    let first = stream.next().await.expect("a first event");
+    assert!(matches!(first, StreamEvent::Batch { .. }), "{first:?}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let rest = stream.collect::<Vec<_>>().await;
+    assert!(
+        rest.iter().all(|e| !matches!(e, StreamEvent::Error { .. })),
+        "a paused client was taken as a stalled worker: {:?}",
+        rest.iter().find(|e| matches!(e, StreamEvent::Error { .. }))
+    );
+    let batches = rest.iter().filter(|e| matches!(e, StreamEvent::Batch { .. })).count();
+    assert_eq!(batches, 2);
+}

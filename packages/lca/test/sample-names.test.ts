@@ -275,6 +275,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite tiles + EP.', 'Granite tiles EP 25 kg',
       // Second /code-review on 74d0c0a9d7: only `o.ä` may drop its last dot; a unit inside a code.
       'Granitplatte U. A', 'MDF Platte I.A', 'MDF Platte 0,1 W/m KU',
+      // CodeRabbit on 5442a61500: a privative across a `:` part.
+      'Sand lime brick mortar: free',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));

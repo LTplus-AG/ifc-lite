@@ -113,8 +113,8 @@ export function undecided(
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
   const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);
-  // A binder and the `free` after it say the units come without it (`mortar-free`).
-  const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) ? [i, i + 1] : [])));
+  // A binder and the `free` after it in the same part say the units come without it (`mortar-free`, not `mortar: free`).
+  const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) && partOf[i + 1] === partOf[i] ? [i, i + 1] : [])));
   const entryNames = [e.material.name.de, e.material.name.fr];
   // A binder before every key word is the product itself (`Colle UF pour MDF brut`), however the entry qualifies it.
   const keyWords = new Set([...units, ...stems].flatMap((c) => c.words));

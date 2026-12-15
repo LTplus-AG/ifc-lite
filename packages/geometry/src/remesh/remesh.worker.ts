@@ -20,13 +20,15 @@ import { applyRemeshConfig, remeshOnApi, styleWireOnApi, type RemeshConfig } fro
 import {
   meshTransferables, serialQueue, styleWireTransferables, type RemeshWorkerInbound, type RemeshWorkerOutbound,
 } from './remesh-protocol.js';
-import { postWorkerMessage } from '../worker-post.js';
+import { postMessageFrom } from '../worker-post.js';
 
+// Captured once: this module answers on the realm it was loaded into.
+const scope = self;
 let config: RemeshConfig | null = null;
 let api: IfcAPI | null = null;
 
 function post(message: RemeshWorkerOutbound, transfer: Transferable[] = []): void {
-  postWorkerMessage(message, transfer);
+  postMessageFrom(scope, message, transfer);
 }
 
 function errorMessage(error: unknown): string {
@@ -34,13 +36,13 @@ function errorMessage(error: unknown): string {
 }
 
 function errorDetails(error: unknown) {
-  const panic = takeWasmPanicStash(self);
+  const panic = takeWasmPanicStash(scope);
   return { message: errorMessage(error), wasmPanicLocation: panic?.location, wasmPanicAt: panic?.at };
 }
 
 function freeFailedApi(instance: IfcAPI | null): void {
   freeWasmInstanceQuietly(instance);
-  takeWasmPanicStash(self); // A cleanup panic must not label the next operation.
+  takeWasmPanicStash(scope); // A cleanup panic must not label the next operation.
 }
 
 function currentApi(): IfcAPI {
@@ -50,9 +52,9 @@ function currentApi(): IfcAPI {
   try {
     applyRemeshConfig(fresh, config);
   } catch (error) {
-    const panic = takeWasmPanicStash(self);
+    const panic = takeWasmPanicStash(scope);
     freeFailedApi(fresh);
-    if (panic) restashWasmPanicLocation(self, panic.location, panic.at, errorMessage(error));
+    if (panic) restashWasmPanicLocation(scope, panic.location, panic.at, errorMessage(error));
     throw error;
   }
   api = fresh;
@@ -82,7 +84,7 @@ async function handle(message: RemeshWorkerInbound): Promise<void> {
         // next request rebuilds it and reports this same failure to its caller.
         console.error('[remesh.worker] config rejected:', errorMessage(error));
         // This failure has no request to capture; don't label a later trap.
-        takeWasmPanicStash(self);
+        takeWasmPanicStash(scope);
         freeFailedApi(api);
         api = null;
       }
@@ -114,4 +116,4 @@ async function handle(message: RemeshWorkerInbound): Promise<void> {
 // `handle` answers every request itself; this only guards the queue against
 // an escape it did not anticipate, which would otherwise stall it for good.
 const enqueue = serialQueue(handle, (error) => console.error('[remesh.worker] unhandled:', errorMessage(error)));
-self.onmessage = (event: MessageEvent<RemeshWorkerInbound>) => enqueue(event.data);
+scope.onmessage = (event: MessageEvent<RemeshWorkerInbound>) => enqueue(event.data);

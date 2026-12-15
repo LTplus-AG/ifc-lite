@@ -26,12 +26,17 @@ export function workerEndpoint(): MessageEndpoint {
 }
 
 /**
- * Post a message from this worker realm, with `self` as the receiver.
- * `self.postMessage` is read once per post and that same function is called.
+ * Post a message from `target`, a worker scope captured by the caller, with
+ * `target` as the receiver. Its `postMessage` is read once and that same
+ * function is called.
  */
-export function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
-  const target = workerScope();
+export function postMessageFrom(target: object, message: unknown, transfer?: Transferable[]): void {
   const post: unknown = Reflect.get(target, 'postMessage');
   if (typeof post !== 'function') throw new Error(NO_ENDPOINT);
   Reflect.apply(post, target, transfer ? [message, transfer] : [message]);
+}
+
+/** Post a message from this worker realm's current `self`, with `self` as the receiver. */
+export function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
+  postMessageFrom(workerScope(), message, transfer);
 }

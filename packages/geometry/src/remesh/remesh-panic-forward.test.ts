@@ -287,4 +287,27 @@ describe('remesh worker posts', () => {
       client.dispose();
     }
   });
+
+  it('answers on the realm it was loaded into, after a second worker realm takes over self', async () => {
+    const realm = () => {
+      const posted: unknown[] = [];
+      return {
+        posted,
+        onmessage: null as ((event: MessageEvent<RemeshWorkerInbound>) => void) | null,
+        postMessage(message: unknown) { posted.push(message); },
+      };
+    };
+    const first = realm();
+    vi.stubGlobal('self', first);
+    await import('./remesh.worker.js');
+    const second = realm();
+    vi.stubGlobal('self', second);
+    vi.resetModules();
+    await import('./remesh.worker.js');
+
+    first.onmessage?.({ data: { type: 'init', config: CONFIG } } as MessageEvent<RemeshWorkerInbound>);
+    await vi.waitFor(() => expect(first.posted.length + second.posted.length).toBe(1));
+    expect(first.posted).toEqual([{ type: 'ready' }]);
+    expect(second.posted).toEqual([]);
+  });
 });

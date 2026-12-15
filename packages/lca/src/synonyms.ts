@@ -63,9 +63,10 @@ export const DECISIVE_KEYS = new Set(
 export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[^\p{L}\p{N}]+stone|pierre[^\p{L}\p{N}]+naturelle)(?!\p{L})/giu;
 /**
  * Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`), as regex
- * sources: quartzite is a stone and `druckfest` a property, no quartz or print look (hosted Claude on 951ac2560b).
+ * sources, each a self-contained alternative: quartzite is a stone and `druckfest` a property, no quartz or print look (hosted Claude on
+ * 951ac2560b).
  */
-export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quart?z(?!it)', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone', 'druck(?!fest)', 'print', 'folie'];
+export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quart?z(?!it|haltig)', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone', 'druck(?!fest|bestaendig|stabil)', 'print', 'folie'];
 /** Look words too short to find inside a compound (`Dachplatte`), so only at a word's start (`HPLplatte`). */
 export const IMITATION_WORDS = ['hpl'];
 /** Folded binder words (en, fr), whole or plural: not `rendering`, `schallabsorbierender` or `collee`. */

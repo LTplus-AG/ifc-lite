@@ -61,10 +61,12 @@ describe('sample material names (#13669, #13691)', () => {
       'Natursteinplatte (granite)': '11.015', 'Natursteinplatte Granit poliert': null, 'Naturstein Granit': null,
     });
     // Quartzite and `druckfest` are no stone look (hosted Claude on 951ac2560b).
-    const stone = ['Natursteinplatte Quarzit', 'Naturstein druckfest', 'Natursteinplatte druckfest'];
+    const stone = ['Natursteinplatte Quarzit', 'Naturstein druckfest', 'Natursteinplatte druckfest', 'Natursteinplatte druckbeständig'];
     expect(await assigned(stone)).toEqual(all(stone, '11.015'));
     // A look word inside a quartzite compound is still a look.
-    expect(await assigned(['Natursteinplatte Quarzitoptik'])).toEqual({ 'Natursteinplatte Quarzitoptik': null });
+    // Nor does a quartzite beside granite pick the granite (/code-review on 943912e6bd).
+    const other = ['Natursteinplatte Quarzitoptik', 'Granit Arbeitsplatte Quarzit', 'Granitplatte Quarzit poliert'];
+    expect(await assigned(other)).toEqual(all(other, null));
     // A negation does not empty a key that names no entry: the gloss keeps its slab.
     expect(await assigned(['Natursteinplatte granite ohne Beton'])).toEqual({ 'Natursteinplatte granite ohne Beton': '11.015' });
     // KBOB has no stone masonry and no granite product: the other words do not pick one.

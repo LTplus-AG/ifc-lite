@@ -560,6 +560,19 @@ ${secondLayer}`);
     expect(save()).toEqual(before);
   });
 
+  it('save() stays byte-identical when the clock ticks between exports (b-1045)', async () => {
+    const { save } = await fixture('IFC4');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-15T08:59:59.900Z'));
+      const before = save();
+      vi.setSystemTime(new Date('2026-12-15T09:00:00.100Z'));
+      expect(save()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('#13360 round 2 finding R2 exposes plain material text and quotes STEP tokens on export', async () => {
     const { editor, view, save } = await fixture('IFC4');
     const { materialId } = addMaterialToStore(editor,

@@ -11,6 +11,7 @@
  */
 
 import type { GeometryResult } from '@ifc-lite/geometry';
+import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
 import { isSeededSnapshot, meshedIdsOf } from '@/lib/object-count';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
@@ -42,16 +43,22 @@ export const NOT_ASSESSED_COLOUR: RGBA = [0.86, 0.86, 0.86, 1];
 
 const ownLookByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
 /**
- * Not a product (a space, zone, opening, annotation), so grey would read as an
- * unassessed building element. `IfcSite` often carries the terrain, which is one.
+ * A known class outside `isPhysicalObjectType` (a space, zone, opening,
+ * annotation), where grey would read as an unassessed building element.
+ * `IfcSite` often carries the terrain, and a class the schemas do not know
+ * stays paintable. Read from the mesh, as class visibility reads it.
  */
-const notProduct = (ifcType: string | undefined) => ifcType !== undefined && ifcType !== 'IfcSite' && !isPhysicalObjectType(ifcType);
+function notPhysicalElement(ifcType: string | undefined): boolean {
+  if (ifcType === undefined) return false;
+  const upper = ifcType.toUpperCase();
+  return upper !== 'IFCSITE' && getInheritanceChainAcrossSchemas(upper).length > 0 && !isPhysicalObjectType(ifcType);
+}
 
-/** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or {@link notProduct} at any alpha. */
+/** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or {@link notPhysicalElement} at any alpha. */
 function ownLookIds(result: GeometryResult): ReadonlySet<number> {
   let ids = ownLookByResult.get(result);
   if (!ids) {
-    const own = result.meshes.filter((m) => m.color[3] < 1 || notProduct(m.ifcType));
+    const own = result.meshes.filter((m) => m.color[3] < 1 || notPhysicalElement(m.ifcType));
     ownLookByResult.set(result, (ids = new Set(own.map((m) => m.expressId))));
   }
   return ids;
@@ -59,7 +66,7 @@ function ownLookIds(result: GeometryResult): ReadonlySet<number> {
 
 /**
  * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque
- * product. Instanced-only geometry is opaque. A snapshot reopened without its meshes
+ * physical element. Instanced-only geometry is opaque. A snapshot reopened without its meshes
  * (OPFS) says nothing else about see-through, so only its instanced elements
  * are painted.
  */

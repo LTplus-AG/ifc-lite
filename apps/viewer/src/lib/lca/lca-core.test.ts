@@ -130,10 +130,10 @@ describe('impact colours (#13356)', () => {
 
   it('leaves spaces, zones and openings as drawn, whatever their alpha (Astra on 914b015e34)', () => {
     const typed = (expressId: number, ifcType: string) => ({ expressId, ifcType, color: [1, 1, 1, 1] });
-    const types = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcWall', 'IfcSite', 'IfcGeographicElement'];
+    const types = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcWall', 'IfcSite', 'IFCSITE', 'IfcGeographicElement', 'IfcNotAClass'];
     const model = { meshes: types.map((t, i) => typed(i + 1, t)) } as unknown as GeometryResult;
-    // Walls and terrain (on the site or a geographic element) are products.
-    assert.deepEqual([...opaqueDrawnIds([model])], [5, 6, 7]);
+    // Walls, terrain (on the site or a geographic element) and a class the schemas do not know are painted.
+    assert.deepEqual([...opaqueDrawnIds([model])], [5, 6, 7, 8, 9]);
   });
 });
 

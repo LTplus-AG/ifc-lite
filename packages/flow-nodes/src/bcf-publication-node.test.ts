@@ -57,23 +57,23 @@ function run(gateway: FlowHost['bcfWrites'], transport: FetchTransport, title = 
     registry: createStandardRegistry(), features: headlessFeatures() });
 }
 /**
- * Hold every fetch until `parties` have arrived. An arrival counts even when
- * its fetch fails, so one host's network error cannot leave the other
- * waiting until the test times out.
+ * Hold every fetch until two have arrived. An arrival counts even when its
+ * fetch fails, so one host's network error cannot leave the other waiting
+ * until the test times out.
  */
-function barrierTransport(transport: FetchTransport, parties = 2) {
+function barrierTransport(transport: FetchTransport) {
   let arrivals = 0;
   let release!: () => void;
   const barrier = new Promise<void>(resolve => { release = resolve; });
-  const fetch: FetchTransport = async (url, init) => {
+  const held: FetchTransport = async (url, init) => {
     try {
       return await transport(url, init);
     } finally {
-      if (++arrivals === parties) release();
+      if (++arrivals === 2) release();
       await barrier;
     }
   };
-  return { fetch, arrivals: () => arrivals };
+  return { held, arrivals: () => arrivals };
 }
 
 async function namespaceDir(dir: string) { return join(dir, (await readdir(dir))[0], 'v2'); }
@@ -604,7 +604,7 @@ describe('native durable BCF publication (#7374)', () => {
     const competing = createNativeBcfWriteGateway({ directory: dir });
     const simultaneous = barrierTransport(transport);
     const results = await Promise.allSettled([restored, competing].map(host => host.check(entry.id, {
-      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous.fetch,
+      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous.held,
     })));
     expect(simultaneous.arrivals()).toBe(4); // Two resumers each complete the populated and empty next page.
     expect(results.filter(result => result.status === 'fulfilled').length).toBe(1);
@@ -624,9 +624,9 @@ describe('native durable BCF publication (#7374)', () => {
       if (++calls === 1) throw new TypeError('fetch failed');
       return new Response('ok');
     };
-    const { fetch } = barrierTransport(flaky);
+    const { held } = barrierTransport(flaky);
     const url = new URL('http://127.0.0.1/');
-    const settled = await Promise.allSettled([fetch(url, {}), fetch(url, {})]);
+    const settled = await Promise.allSettled([held(url, {}), held(url, {})]);
     expect(settled.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 

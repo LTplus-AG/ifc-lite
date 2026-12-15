@@ -1,5 +1,30 @@
 # @ifc-lite/bcf
 
+## 6.2.1
+
+### Patch Changes
+
+- [#13269](https://github.com/LTplus-AG/ifc-lite/pull/13269) [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f) Thanks [@louistrue](https://github.com/louistrue)! - Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document an intentional catch swallow in `sdk`, and remove unused imports/locals across the touched packages.
+
+- [#13557](https://github.com/LTplus-AG/ifc-lite/pull/13557) [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13413](https://github.com/LTplus-AG/ifc-lite/pull/13413) [`98e1e10`](https://github.com/LTplus-AG/ifc-lite/commit/98e1e10ca45a0322061d42e3981e0256ec117ccf) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `@ifc-lite/bcf` IDS-to-BCF topic grouping strategies and topic/viewpoint builders out of `ids-reporter.ts` with no public API change.
+
+- [#13407](https://github.com/LTplus-AG/ifc-lite/pull/13407) [`2c98575`](https://github.com/LTplus-AG/ifc-lite/commit/2c98575596a44ddeae61825518084a8fa7f35132) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `@ifc-lite/bcf` archive limit enforcement, markup XML parsing, and viewpoint loading out of `reader.ts` and remove `as unknown as` casts with no public API change.
+
+- [#13414](https://github.com/LTplus-AG/ifc-lite/pull/13414) [`d49bf4e`](https://github.com/LTplus-AG/ifc-lite/commit/d49bf4ec6d77503961e41e29af20f78edb0922d0) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `@ifc-lite/bcf` viewer coordinate and camera conversions out of `viewpoint.ts` and remove the internal import cycle with `section-plane-conversion.ts` with no public API change.
+
+- [#13410](https://github.com/LTplus-AG/ifc-lite/pull/13410) [`ccc298a`](https://github.com/LTplus-AG/ifc-lite/commit/ccc298a212be9308c34ed8cb0ee5b3ed701f394d) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `@ifc-lite/bcf` markup XML serialization and component serialization out of `writer.ts` with no public API change.
+- Updated dependencies [[`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1)]:
+  - @ifc-lite/encoding@2.5.1
+
 ## 6.2.0
 
 ### Minor Changes

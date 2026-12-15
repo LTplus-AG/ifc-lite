@@ -185,7 +185,7 @@ const isRoot = (mount, ids) => !ids.has(mount.parent) || mount.parent === mount.
  * some other way, e.g. virtiofs): which reads are local is then unknown, never all 9P. Malformed: a record whose six
  * fixed fields (numeric id and parent, major:minor, a root (a path, or nsfs's `net:[n]`), an absolute mount point,
  * rw/ro options) do not check, with an empty optional field before the lone `-`, or with no fstype, source field (it
- * may print empty) or super options (the rest of the line); a repeated id; or a mount the tree from the root (the
+ * may print empty) or super options (the rest of the line, rw/ro first); a repeated id; or a mount the tree from the root (the
  * one mount at `/` whose parent is unlisted or itself) does not reach, such as an orphan or a parent cycle.
  */
 export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/mountinfo', 'utf8')) {
@@ -200,7 +200,7 @@ export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/m
     let sep = 6;
     while (sep < fields.length && fields[sep] !== '-') if (!fields[sep++]) return null; // tags are open-ended
     const [type, source] = fields.slice(sep + 1, sep + 3), superOptions = fields.slice(sep + 3).join(' '); // may hold ' - '
-    if (!type || source === undefined || !superOptions) return null;
+    if (!type || source === undefined || !/^r[wo](,|$| )/.test(superOptions)) return null; // the kernel writes rw/ro first
     mounts.push({ id, parent, at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
       drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(superOptions)) });
   }

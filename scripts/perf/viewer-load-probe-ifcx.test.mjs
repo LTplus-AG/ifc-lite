@@ -798,7 +798,8 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     // Review #13688: an optional field never fills a missing fixed one, and the super options may not be empty.
     for (const [why, line] of [['optional field in the options slot', '3 2 0:3 / /mnt/c/x shared:1 - tmpfs src rw'],
       ['empty root', '3 2 0:3  /mnt/c/x rw - tmpfs src rw'], ['empty super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src '],
-      ['no super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src'], ['empty optional field', '3 2 0:3 / /mnt/c/x rw  shared:1 - tmpfs src rw']]) {
+      ['no super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src'], ['source missing: options shift into its slot', '3 2 0:3 / /mnt/c/x rw - 9p rw,aname=drvfs;path=C:\\a - b'],
+      ['blank super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src  '], ['empty optional field', '3 2 0:3 / /mnt/c/x rw  shared:1 - tmpfs src rw']]) {
       assert.equal(windowsDriveMounts(() => `${good}\n${line}`), null, why);
     }
     // Review #13688: real records still parse: an nsfs root (`ip netns add`, Docker), open-ended optional tags, a self-parented root.

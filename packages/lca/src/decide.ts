@@ -13,7 +13,7 @@ import { cleanMaterialName, folded, qualifiedAlike, withoutImitatedStone } from 
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf } from './synonyms.js';
-import { affirmed, tokens } from './words.js';
+import { tokens } from './words.js';
 
 /** Letters spelled apart (`H.P.L.`, `P‑U`) joined into one word, after NFKC (`ＰＵ`). */
 const SPELLED = /(?<!\p{L})\p{L}(?:[.\u002d\u2010-\u2013]\p{L}(?!\p{L}))+\.?/gu;
@@ -70,14 +70,13 @@ export function undecided(
   const bound = (w: string, i: number) => isBinder(w) && !without.has(i) && (leads(i) || !qualifiedAlike(name, w, entryNames));
   if (unit && words.some(bound)) return true;
   if (units.length === 0 && stems.length === 0) return false;
-  // Only the keys that name this entry decide it; another decisive key is another product (`MDF Granitplatte`).
+  // Only the keys that name this entry decide it; another key's words are then unknown (`MDF Granitplatte`, `Granite worktop` without the worktop entry).
   const deciding = units.length > 0 ? units.filter((c) => keysNamed([c], e.nameTokens) > 0) : stems;
-  if (deciding.length === 0) return true;
   // A letter outside Latin script is a word no list can know (`бетон`).
   if (/[^\P{L}\p{Script=Latin}]/u.test(name)) return true;
-  // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`.
+  // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
-  if (affirmed(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;
+  if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = deciding.flatMap((c) => c.words);
   const rest = words.flatMap((w, i) => {
@@ -93,6 +92,9 @@ export function undecided(
   // `Sandstein` inside Kalksandstein is another stone.
   const own = (w: string, i: number) => e.nameTokens.includes(w) && !(isBinder(w) && leads(i));
   const forms = units.length > 0 ? deciding.map((c) => formsOf(c.key)) : entryForms(e.material.code, e.nameTokens);
+  // A stem names no form, so the name must, alone or ending a compound (`Natursteinplatte`); `Granite Naturstein plancher` is no worktop.
+  const formed = (w: string) => forms.some((f) => [...f].some((x) => w === x || x.length > 5 && w.endsWith(x)));
+  if (units.length === 0 && !rest.some(([w]) => formed(w))) return true;
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
   return rest.some(([w, i]) => !ofFamily(w) && !own(w, i) && !QUALIFIERS.has(w) && !forms.some((f) => f.has(w)));
 }

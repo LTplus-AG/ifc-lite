@@ -55,8 +55,8 @@ describe('sample material names (#13669, #13691)', () => {
   it('reads granite and natural stone by their form, never by the other words', async () => {
     expect(await assigned(['Granite slab', 'Granite tiles', 'dalle Pierre naturelle', 'Granite worktop', 'Natursteinplatte (granite)', 'Natursteinplatte Granit poliert', 'Naturstein Granit'])).toEqual({
       'Granite slab': '11.015', 'Granite tiles': '11.015', 'dalle Pierre naturelle': '11.015', 'Granite worktop': '21.007',
-      // A gloss beside the family's own word ranks as main does.
-      'Natursteinplatte (granite)': '11.015', 'Natursteinplatte Granit poliert': '11.015', 'Naturstein Granit': '11.015',
+      // A gloss beside the family's own word ranks as main does, and decides only when the name gives the form (Opus on 8f0b696101).
+      'Natursteinplatte (granite)': '11.015', 'Natursteinplatte Granit poliert': '11.015', 'Naturstein Granit': null,
     });
     // A negation does not empty a key that names no entry: the gloss keeps its slab.
     expect(await assigned(['Natursteinplatte granite ohne Beton'])).toEqual({ 'Natursteinplatte granite ohne Beton': '11.015' });
@@ -223,6 +223,9 @@ describe('sample material names (#13669, #13691)', () => {
       'Mastic pour plan de travail en granit', 'Nettoyant pour plan de travail en granit', 'Hydrofuge pour dalle extérieure en granit',
       'Mastic pour dalle de sol en granit', 'Sand lime Kalksandstein + PU', 'H.P.L. granite worktop', 'P.V.C. granite tiles', 'Granite tiles + P‑U',
       'Granite tiles + ＰＵ', 'Granite tiles + бетон', 'Colle UF pour MDF brut', 'MDF + Timbercrete',
+      // Opus on 8f0b696101: a stem beside its family word and a third word, a code after a negation.
+      'Natursteinmörtel Granit', 'Granit Natursteinkleber', 'Sand lime Kalksandstein Beton', 'Calcium silicate Kalksandstein insulation',
+      'Kalksandstein sand lime Holz', 'Sand lime brick ohne Mörtel PU',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -239,6 +242,14 @@ describe('sample material names (#13669, #13691)', () => {
     // Astra on 8f0b696101: a qualifier between a no-entry stem and its form, and a stem pick of known words.
     const stemmed = { 'Sand lime white masonry': '02.002', 'Sand lime blanc masonry': '02.002', 'Plan de travail en granit': '21.007', 'Dalle de sol en granit': '11.015' };
     expect(await assigned(Object.keys(stemmed))).toEqual(stemmed);
+    // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
+    const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012', 'Granitplatte gestockt': '11.015',
+      'Granite worktop leathered': '21.007', 'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
+      'MDF Platte 25 kg': '07.012' };
+    expect(await assigned(Object.keys(said))).toEqual(said);
+    // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
+    const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });
+    expect(Object.fromEntries(await assignedAll(matchMaterials, lacking, ['Granite worktop', 'MDF Platte 19 mm']))).toEqual({ 'Granite worktop': null, 'MDF Platte 19 mm': null });
   });
 
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {

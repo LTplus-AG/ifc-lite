@@ -41,6 +41,10 @@ function astraNames(): string[] {
       for (const binder of ASTRA_BINDERS) for (const word of ASTRA_WORDS) out.push(`${s} ${unit} ${binder} ${word}`);
     }
   }
+  // Opus on 8f0b696101: a stem beside its family's own word, then a third word.
+  for (const [stems, family] of [[['Granite', 'Granit', 'Natural stone', 'Pierre naturelle'], 'Naturstein'], [[...SAND_LIME_STEMS, 'Silico-calcaire'], 'Kalksandstein']] as const) {
+    for (const s of stems) for (const m of mods) out.push(`${s} ${family} ${m}`, `${family} ${s} ${m}`);
+  }
   for (const w of ['wood', 'Holz', 'bois']) for (const phrase of [`${w} MDF`, `MDF ${w}`]) for (const m of mods) out.push(`${phrase} ${m}`, `${m} ${phrase}`);
   return out;
 }
@@ -54,7 +58,7 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
 }
 
 const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
-const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
+const UNIT_FORM = /\b(?:brick|block|stone|stein|kalksandstein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu;
 const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
 const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans? de travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
@@ -71,12 +75,18 @@ const KNOWN = [
   'laid', 'glued', 'bedded',
   'white', 'wei(?:ss|ß)', 'blanc(?:he)?', 'gr[ae]y', 'grau', 'grise?', 'black', 'schwarz', 'noire?', 'red', 'rot', 'rouge', 'beige', 'brown', 'braun',
   'brun', 'green', 'grün', 'verte?', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell', 'claire?', 'dark', 'dunkel', 'foncée?',
-  'anthra(?:cite|zit)', 'cr[eè]me?', 'thick', 'dick', 'épais(?:se)?', 'thin', 'dünn', 'mince', 'large', 'gro(?:ss|ß)', 'grande?', 'small', 'klein',
+  'anthra(?:cite|zit)', 'cr[eè]me?', 'cream', 'thick', 'dick', 'épais(?:se)?', 'thin', 'dünn', 'mince', 'large', 'gro(?:ss|ß)', 'grande?', 'small', 'klein',
   'petite?', 'fine?', 'fein', 'coarse', 'grob', 'massive', 'massiv', 'massif', 'solid', 'voll', 'hollow', 'hohl', 'load', 'bearing', 'tragende?',
   'porteu(?:r|se)', 'interior', 'exterior', 'internal', 'external', 'innen', 'au(?:ss|ß)en', 'intérieure?', 'extérieure?', 'standard', 'format',
   'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low', 'heavy', 'schwer', 'leicht', 'lightweight',
   'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
+  'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
+  'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
+  'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'silber', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben', 'graphit',
 ];
+/** Stone finishes, beside a slab or worktop only. */
+const FINISHES = ['gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen',
+  'cut', 'coupée?', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'geschnitten', 'rectifiée?'];
 /**
  * The words a decisive pick may stand beside, typed out here rather than read
  * from the matcher, per target: its own names and forms, then {@link KNOWN}
@@ -87,13 +97,13 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
     'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie'],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
-    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?'],
+    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?', ...FINISHES],
   '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail',
-    'kitchen', 'küche', 'cuisine'],
+    'kitchen', 'küche', 'cuisine', ...FINISHES],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|kg|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Two lone letters joined by a dot or dash: a spelled abbreviation (`H.P.L.`, `P-U`), not a known word. */

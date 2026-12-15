@@ -93,6 +93,7 @@ export const QUALIFIERS = new Set([
   // Laid
   'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
   // Colour
+  'hellgrau', 'dunkelgrau', 'mittelgrau', 'silber', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben', 'graphit',
   'white', 'weiss', 'blanc', 'blanche', 'grey', 'gray', 'grau', 'gris', 'grise', 'black', 'schwarz', 'noir', 'noire', 'red', 'rot', 'rouge',
   'beige', 'brown', 'braun', 'brun', 'green', 'gruen', 'vert', 'verte', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell',
   'clair', 'claire', 'dark', 'dunkel', 'fonce', 'foncee', 'anthracite', 'anthrazit', 'cream', 'creme',
@@ -102,6 +103,10 @@ export const QUALIFIERS = new Set([
   'porteur', 'porteuse', 'interior', 'exterior', 'internal', 'external', 'innen', 'aussen', 'interieur', 'interieure', 'exterieur',
   'exterieure', 'standard', 'format', 'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low',
   'heavy', 'schwer', 'leicht', 'lightweight',
+  // Status, type, dimension nouns and places (Opus on 8f0b696101)
+  'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
+  'staerke', 'epaisseur', 'thickness', 'breite', 'hoehe', 'laenge', 'grossformat', 'stk', 'stueck', 'innenwand', 'aussenwand', 'trennwand',
+  'cloison', 'bad', 'sockel',
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
@@ -109,15 +114,20 @@ export const QUALIFIERS = new Set([
 /** The form words a decisive key's own family may stand beside: a sand-lime unit, a stone slab or worktop, an MDF board. */
 const MASONRY_FORMS = new Set([
   'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry',
-  'mauerwerk', 'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
+  'mauerwerk', 'stein', 'steine', 'planstein', 'kalksandstein', 'kalksandsteine', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
 ]);
+/** Stone finishes (Opus on 8f0b696101). */
+const STONE_FINISHES = [
+  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen', 'cut', 'coupe',
+  'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'geschnitten', 'rectifie', 'rectifiee',
+];
 const SLAB_FORMS = new Set([
   'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',
-  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
+  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', ...STONE_FINISHES,
 ]);
 const WORKTOP_FORMS = new Set([
-  'stone', 'stones', 'stein', 'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail',
-  'kitchen', 'kueche', 'cuisine',
+  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail',
+  'kitchen', 'kueche', 'cuisine', ...STONE_FINISHES,
 ]);
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',
@@ -136,7 +146,7 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 
 /**

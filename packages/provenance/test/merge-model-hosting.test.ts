@@ -372,9 +372,9 @@ describe('a host with SEVERAL meshes: recutHost writes every one of them', () =>
    * EVERY mesh of a host, with markers derived from EVERY opening the host
    * carries -- but a `geometry-replace` footprint used to declare only the
    * named mesh and to derive its region from that mesh alone. On the
-   * single-mesh entities `merge-battery-workload.ts` generates they coincide, so the
-   * gap was invisible; on a host whose meshes are spatially separated it is a
-   * genuine unsound auto-merge, which is what this pins.
+   * single-mesh entities `merge-battery-workload.ts` generates they coincide,
+   * so the gap was invisible; on a host whose meshes are spatially separated
+   * it is a genuine unsound auto-merge, which is what this pins.
    *
    * A wall in two pieces 10 m apart, each with its own opening. Client A
    * nudges the NEAR piece; client B nudges the FAR piece's opening. Disjoint

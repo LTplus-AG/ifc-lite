@@ -7,10 +7,10 @@
  * schedules must produce zero unsound auto-merges, while still reporting the
  * conflict rate.
  *
- * Every schedule: build a randomized base model (seeded PRNG -- mulberry32,
- * the same generator dag-engine.test.ts and g2-footprint-tightness.mjs use;
- * no Date.now / bare Math.random anywhere), have two simulated clients each
- * derive an op set against their own replica of the base, then:
+ * Every schedule: build a randomized base model (merge-battery-workload.ts:
+ * seeded mulberry32, the PRNG dag-engine.test.ts and g2-footprint-tightness.mjs
+ * use; no Date.now / bare Math.random anywhere), have two simulated clients
+ * each derive an op set against their own replica of the base, then:
  *
  * - run {@link createCommutationCertificate}. If it certifies, the schedule
  *   was AUTO-MERGED: the certificate's own internal check already replayed

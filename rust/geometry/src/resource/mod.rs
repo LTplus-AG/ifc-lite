@@ -27,7 +27,7 @@ pub mod mesh;
 pub use account::{ExecutionAccount, Reservation, Usage};
 #[doc(hidden)]
 pub use cancellation::with_cancellation;
-pub(crate) use cancellation::requested as cancellation_requested;
+pub(crate) use cancellation::{check_stopped, requested as cancellation_requested};
 pub use pool::{ModelResourcePool, RequestAdmission};
 use std::cell::{Cell, RefCell};
 
@@ -169,6 +169,7 @@ fn current_terminal() -> Option<ProgramStop> {
 
 /// Poll live stop state without constructing an aggregate result for a live
 /// source-only authority. Presence and the source's atomic stop are read afresh.
+/// A raised request token counts; `check_stopped` then reports it as `Cancelled`.
 #[inline]
 pub fn is_stopped() -> bool {
     if cancellation_requested() {

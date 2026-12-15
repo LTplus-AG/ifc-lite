@@ -55,6 +55,28 @@ fn body_fallback_preserves_shape_errors_and_resource_stops() {
     ));
 }
 
+/// A job that is already meshing when its request is cancelled stops at the
+/// product's own checkpoints instead of finishing the body, and the request's
+/// token leaves later work untouched.
+#[test]
+fn a_cancelled_request_stops_a_product_it_is_already_meshing() {
+    use ifc_lite_geometry::resource::{with_cancellation, ProgramStop};
+    use ifc_lite_geometry::Error;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    let mut decoder = EntityDecoder::new(include_bytes!("fixtures/body_fallback.ifc"));
+    let router = GeometryRouter::new();
+    let csg_body = decoder.decode_by_id(27).unwrap();
+    let raised = Some(Arc::new(AtomicBool::new(true)));
+    for result in [
+        with_cancellation(raised.clone(), || router.process_element_with_submeshes(&csg_body, &mut decoder).map(drop)),
+        with_cancellation(raised, || router.process_element(&csg_body, &mut decoder).map(drop)),
+    ] {
+        assert!(matches!(result, Err(Error::ProgramStopped(ProgramStop::Cancelled))), "{result:?}");
+    }
+    assert_eq!(router.process_element(&csg_body, &mut decoder).unwrap().indices.len() / 3, 12);
+}
+
 /// Styled and merged triangle counts of one product.
 fn triangles(id: u32, decoder: &mut EntityDecoder, router: &GeometryRouter) -> (usize, usize) {
     let entity = decoder.decode_by_id(id).unwrap();

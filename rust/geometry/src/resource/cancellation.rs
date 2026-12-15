@@ -60,3 +60,16 @@ pub fn with_cancellation<T>(cancel: Option<Arc<AtomicBool>>, operation: impl FnO
         Restore(CURRENT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), cancel)), installs);
     operation()
 }
+
+/// [`super::check_current`] plus this thread's request token, for the cold side
+/// of a product-level `is_stopped()` checkpoint: a job already meshing stops
+/// there, while kernels that call `check_current` directly never pay for it.
+#[cold]
+#[inline(never)]
+pub(crate) fn check_stopped() -> Result<(), super::ProgramStop> {
+    super::check_current()?;
+    if requested() {
+        return Err(super::ProgramStop::Cancelled);
+    }
+    Ok(())
+}

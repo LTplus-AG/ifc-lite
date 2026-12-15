@@ -232,7 +232,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
       const parsed = parseCapability(capability);
       if (!parsed.ok || parsed.value.scope !== 'secret' || !isExactExternalCapability(parsed.value)) {
         opts.errors.push('--bcf-grant must be an exact secret.read:NAME capability with no wildcards.');
-      } else {
+      } else if (!opts.bcfPublicationGrants.includes(capability)) {
         opts.bcfPublicationGrants.push(capability);
       }
     } else if (arg === '--allow-origin') {

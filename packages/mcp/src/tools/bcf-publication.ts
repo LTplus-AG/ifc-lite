@@ -92,7 +92,9 @@ const check: Tool = {
       }
       // The caller's capability is only a request: the host grants which
       // environment secret this tool may read, before the environment is read.
-      if (!ctx.config.bcfPublicationGrants?.includes(capability)) {
+      // Array check: a string config from a JS embedder must not substring-match.
+      const grants = ctx.config.bcfPublicationGrants;
+      if (!Array.isArray(grants) || !grants.includes(capability)) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED,
           message: `the host did not grant ${capability} for BCF publication checks.`,
           hint: `The server operator can grant it with --bcf-grant ${capability}.` });

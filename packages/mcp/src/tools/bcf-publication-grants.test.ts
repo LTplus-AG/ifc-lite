@@ -41,6 +41,13 @@ it('refuses a caller-requested token_env secret the host did not grant', async (
   }
 });
 
+it('refuses a JS embedder grant passed as a string instead of an array', async () => {
+  // A string would make `.includes` a substring match, so the _PROD grant
+  // would wrongly cover BCF_GRANT_TEST_TOKEN.
+  const stringGrant = 'secret.read:BCF_GRANT_TEST_TOKEN_PROD' as unknown as readonly string[];
+  await expect(check(stringGrant)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
 it('reads token_env once the host granted that exact secret', async () => {
   const granted = ['secret.read:BCF_GRANT_TEST_TOKEN'];
   // Past authorization the environment is read: an unset variable is reported...

@@ -5,7 +5,7 @@
 /**
  * Which changed files fit the reviewer's prompt. build-review-input.mjs calls
  * `fitFilesToPrompt` and writes the omitted files as unreviewable rows; the
- * fit charges each row through run-reviewer's renderers, so the build script
+ * fit charges each row through review-prompt.mjs's renderers, so the build script
  * does not import them itself.
  */
 
@@ -15,7 +15,8 @@ import { MAX_PROMPT_BYTES, PROMPT_BASE_OVERHEAD_BYTES } from './prompt-budget.mj
 // copies held together by prose drifted once already: a constant that charged
 // a kept file's path once, where the prompt spends it twice, declared a
 // 600-file long-path diff "fits" 8,476 bytes over the ceiling.
-import { keptRowCharge, unreviewableRowCharge, applicabilityReserve, excludedSectionCharge } from '../run-reviewer.mjs';
+import { keptRowCharge, unreviewableRowCharge, applicabilityReserve } from '../review-prompt.mjs';
+import { excludedSectionCharge } from '../prompt-paths.mjs';
 import { DEFECT_CLASSES } from './defect-classes.mjs';
 import { compareForReview } from './review-priority.mjs';
 import { OMITTED_FOR_PROMPT_REASON } from './unreviewable-rows.mjs';
@@ -79,7 +80,7 @@ import { OMITTED_FOR_PROMPT_REASON } from './unreviewable-rows.mjs';
  * @returns {{ kept: typeof candidates, omitted: typeof candidates, budget: number }}
  */
 export function fitFilesToPrompt(candidates, unreviewable, excluded) {
-  // Charged by run-reviewer's own per-row charges, which sit next to the
+  // Charged by review-prompt.mjs's own per-row charges, which sit next to the
   // renderers they measure. Re-spelling the arithmetic here is how the two
   // copies would drift apart.
   const omittedCharge = (path) => unreviewableRowCharge({ path, reason: OMITTED_FOR_PROMPT_REASON });

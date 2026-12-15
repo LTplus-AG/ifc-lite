@@ -1,0 +1,13 @@
+diff --git a/rust/processing/src/analytic_export/walk/items.rs b/rust/processing/src/analytic_export/walk/items.rs
+index 0000000..1111111 100644
+--- a/rust/processing/src/analytic_export/walk/items.rs
++++ b/rust/processing/src/analytic_export/walk/items.rs
+@@ -226,7 +226,7 @@ impl<'a> WalkState<'a> {
+             Ok(mapped) => {
+                 let transform = mapped
+                     .transform
+-                    .map_or(node.transform, |m| Matrix4::from_column_slice(&m));
++                    .map_or(node.transform, |m| node.transform * Matrix4::from_column_slice(&m));
+                 let mut path = node.path;
+                 path.push(item_id);
+                 let mut map_path = node.map_path;

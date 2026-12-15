@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Keying midpoints by a directed edge duplicates the shared diagonal when adjacent faces traverse it in opposite directions (#13373).",
+  "key": "rust/geometry/src/mesh/subdivision.rs",
+  "mutation": "tests/evidence/cleanup-p01-mesh/oriented-edge.oracle.patch",
+  "test": "rust/geometry/src/mesh_tests.rs"
+}

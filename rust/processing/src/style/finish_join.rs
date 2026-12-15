@@ -46,7 +46,7 @@
 //! same key: its membership decides where each walk stops, exactly as the
 //! colour walks stop, and its colour is what the fallback compares against.
 
-use crate::prepass::{resolve_geometry_finishes, PrepassSpans, Span};
+use crate::prepass::{PrepassSpans, Span};
 use crate::style::{GeometryStyleInfo, SpecularMaterial};
 use crate::element::{BooleanOperandStyles, StyleSource};
 use crate::types::mesh::MeshData;
@@ -222,20 +222,32 @@ impl<'c> ModelFinishes<'c> {
     /// and a lossless decoder with the file's whole index installed. The
     /// native pass builds it this way for `Features::finishes`, so the server
     /// no longer scans the file a second time.
-    pub(crate) fn from_spans(styled_items: &[Span], mut decoder: EntityDecoder<'c>) -> Self {
-        let finishes = resolve_geometry_finishes(styled_items, &mut decoder);
+    pub(crate) fn from_spans(styled_items: &[Span], decoder: EntityDecoder<'c>) -> Self {
+        Self::from_spans_until(styled_items, decoder, || false).expect("never stopped")
+    }
+
+    /// [`Self::from_spans`] that gives up, with `None`, once `stop` returns
+    /// true. A cancelled pass would only drop the join, and on a large model
+    /// it is model-sized work.
+    pub(crate) fn from_spans_until(
+        styled_items: &[Span],
+        mut decoder: EntityDecoder<'c>,
+        stop: impl Fn() -> bool,
+    ) -> Option<Self> {
+        let finishes = crate::prepass_styled::resolve_geometry_finishes_until(styled_items, &mut decoder, &stop);
         let mut geometry_styles = FxHashMap::default();
+        // The resolver keeps no state between items beyond these maps, so
+        // slices in file order resolve what one call over all of them would.
         if !finishes.is_empty() {
-            crate::prepass::resolve_styled_items_into(
-                styled_items,
-                &mut decoder,
-                false,
-                &mut FxHashMap::default(),
-                &mut geometry_styles,
-                &mut Vec::new(),
-            );
+            let (mut orphans, mut deferred) = (FxHashMap::default(), Vec::new());
+            for slice in styled_items.chunks(1024) {
+                if stop() {
+                    return None;
+                }
+                crate::prepass::resolve_styled_items_into(slice, &mut decoder, false, &mut orphans, &mut geometry_styles, &mut deferred);
+            }
         }
-        Self { decoder, geometry_styles, finishes, sources: StyleSources::default() }
+        (!stop()).then_some(Self { decoder, geometry_styles, finishes, sources: StyleSources::default() })
     }
 
     /// Whether the file authors no finish at all (every join is then `None`).

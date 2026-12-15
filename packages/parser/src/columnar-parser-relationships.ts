@@ -13,6 +13,7 @@ import { skipCommas, readRefId, readRefList } from './columnar-parser-attributes
 import { readPropertyDefinitionValue } from './property-definition-refs.js';
 import { getRelationshipReadPlan } from './relationship-schema-slots.js';
 import { skipGap } from './step-lexing.js';
+import { findArgumentListOpen } from './step-record-boundary.js';
 import type { IfcDataStore } from './columnar-parser.js';
 
 /**
@@ -66,11 +67,9 @@ export function extractRelFast(
     if (!plan) return null;
 
     const end = byteOffset + byteLength;
-    let pos = byteOffset;
-
-    while (pos < end && buffer[pos] !== 0x28) pos++;
-    if (pos >= end) return null;
-    pos++;
+    const open = findArgumentListOpen(buffer, byteOffset, end);
+    if (open < 0) return null;
+    let pos = open + 1;
 
     // Skip to post-root attr[0] (all IfcRelationship subtypes share 4
     // IfcRoot+IfcRelationship attrs: GlobalId, OwnerHistory, Name, Description).
@@ -135,11 +134,9 @@ export function extractPropertyRelFast(
     singleRelating = false,
 ): { relatedObjects: number[]; relatingDefs: number[] } | null {
     const end = byteOffset + byteLength;
-    let pos = byteOffset;
-
-    while (pos < end && buffer[pos] !== 0x28) pos++;
-    if (pos >= end) return null;
-    pos++;
+    const open = findArgumentListOpen(buffer, byteOffset, end);
+    if (open < 0) return null;
+    let pos = open + 1;
 
     pos = skipCommas(buffer, pos, end, 4);
 

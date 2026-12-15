@@ -29,12 +29,9 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
-/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans content keys for. Hashing is serial on the
-/// pre-pass worker (about 28 µs per job on the PC, 2026-12-08) and each stage
-/// dispatches only once it is hashed, so a model of small cheap elements
-/// streams at hashing speed: 1M jobs took 37.8 s against 16.3 s off. Real
-/// models mesh slower than they hash (Holter, 61k jobs, hashes in 0.7 s under
-/// its meshing). Past the cap the load is instanced per batch, as off.
+/// Only plan content keys for this many occurrence jobs. Type geometry is
+/// counted separately. Each stage waits for serial hashing before dispatch,
+/// so larger loads keep per-batch instancing until measured end to end.
 pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 200_000;
 
 /// Whether the pre-pass plans content keys for this load.
@@ -165,8 +162,12 @@ impl JobKeys for PrepassKeys<'_> {
         if super::batch_partition::is_class_toggled(ifc_type.name()) {
             return None;
         }
-        let entity = self.decoder.decode_by_id(id).ok()?;
-        self.router.geometry_item_key(&entity, &mut self.decoder)
+        // Only planned keys count toward the instance gate. Match batch
+        // decoding on fallback without changing off/capped affinity (#13295).
+        if !self.decoder.strict_reals() {
+            self.decoder.enable_strict_reals();
+        }
+        self.router.geometry_item_key_from_bytes(id, &mut self.decoder)
     }
 
     fn routing_key(&mut self, &(id, start, end, _): &Job) -> u32 {

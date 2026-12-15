@@ -173,30 +173,22 @@ describe('MutablePropertyView', () => {
       expect(m.type).toBe('CREATE_PROPERTY');
     });
 
-    // The two halves of `maskedInSession` — the per-property DELETE marker and
-    // `deletedPsets` — overlap in the tests above, because `deletePropertySet`
-    // also writes a DELETE marker for every property it masks. So the
-    // `deletedPsets` half is load-bearing for exactly one route and nothing
-    // fails if it is deleted: verified by mutation, dropping it left the whole
-    // file green. The halves separate once that marker has been overwritten,
-    // which the first re-set does. The second re-set then has no DELETE marker
-    // and a null `oldValue`, so only `deletedPsets` still knows the base row is
-    // masked; without it the base row counts as present and the re-set comes
-    // back as UPDATE with `oldValue: null` — the resurrection the guard exists
-    // to prevent. Null values throughout because a non-null first re-set makes
-    // `oldValue !== null` carry the classification on its own.
-    it('a deleted base PSET keeps masking after its per-property DELETE marker is overwritten', () => {
+    // #13362: the set mask hides the original Status. Its replacement is
+    // a real row even when its value is null, so undo must keep that row.
+    it('updates a null replacement while keeping the deleted base PSET masked', () => {
       const view = withBaseProp();
       view.deletePropertySet(7, 'Pset_Base');
 
       const first = view.setProperty(7, 'Pset_Base', 'Status', null, PropertyValueType.Label);
       expect(first.type).toBe('CREATE_PROPERTY');
 
-      // The DELETE marker is gone now (overwritten by the SET above), so
-      // `deletedPsets` is the only remaining mask on the base row.
+      expect(view.getForEntity(7)).toMatchObject([{ properties: [{ name: 'Status', value: null }] }]);
       const second = view.setProperty(7, 'Pset_Base', 'Status', null, PropertyValueType.Label);
-      expect(second.type).toBe('CREATE_PROPERTY');
+      expect(second.type).toBe('UPDATE_PROPERTY');
       expect(second.oldValue).toBeNull();
+      view.deleteProperty(7, 'Pset_Base', 'Status');
+      expect(view.getForEntity(7)).toEqual([]);
+      expect(view.getPropertyValue(7, 'Pset_Base', 'Status')).toBeNull();
     });
 
     it('an undeleted base property is still an UPDATE (the guard is not blanket)', () => {

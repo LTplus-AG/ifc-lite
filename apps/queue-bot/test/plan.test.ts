@@ -947,6 +947,163 @@ describe('transient mergeable unknown', () => {
   });
 });
 
+describe('a PR node read as null (#13700)', () => {
+  it('keeps a queue entry missing from the read, and posts no "removed from the queue", until a full read', () => {
+    const p1 = pr(1);
+    const w = world({
+      prs: [],
+      memory: memory((m) => {
+        admitted(m, p1, T0 - 20_000);
+        m.lastCheck['1'] = { headSha: p1.headSha, status: 'queued', title: 'Queued: position 1 of 1' };
+      }),
+    });
+    const held = step({ ...w, prsIncomplete: true });
+    expect(held.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    expect(held.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+    // A PR that was read and lost its queue label still leaves, read in full or not.
+    const p2 = pr(2, { labels: [] });
+    const read = step({ ...w, prs: [p2], prsIncomplete: true, memory: memory((m) => {
+      admitted(m, p1, T0 - 20_000);
+      admitted(m, p2, T0 - 10_000);
+      m.lastCheck['2'] = { headSha: p2.headSha, status: 'queued', title: 'Queued: position 2 of 2' };
+    }) });
+    expect(Object.keys(read.memory.entries)).toEqual(['1']);
+    expect(read.actions).toContainEqual(expect.objectContaining({ pr: 2, title: 'Not queued: removed from the queue' }));
+    // A full read without the PR: it left the queue.
+    const full = step({ ...w, memory: held.memory });
+    expect(full.memory.entries['1']).toBeUndefined();
+    expect(full.actions).toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+  });
+});
+
+// #13704 review: one fail-closed rule for a partial read. A PR read in part is held pending, and an
+// unread control-issue comment starts no new batch.
+describe('a partial read holds instead of acting (#13700)', () => {
+  const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
+  const at = (b: ReturnType<typeof batch>) => ({ queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs: [greenRun(b.refSha ?? '')] });
+
+  it('never admits or batches a PR read in part: the unread comment may be "/queue hold"', () => {
+    const p1 = pr(1, { readIncomplete: true });
+    const out = step(world({ prs: [p1], memory: memory((m) => admitted(m, p1, T0 - 20_000)) }));
+    expect(ofKind(out.actions, 'buildBatch')).toEqual([]);
+    // It keeps its admission and place, and batches once read in full.
+    expect(out.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    const next = step(world({ prs: [pr(1)], memory: out.memory }));
+    expect(next.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+  });
+
+  it('neither merges nor ejects a batch member read in part, even one whose readable labels lost the queue label', () => {
+    for (const member of [pr(1, { readIncomplete: true }), pr(1, { readIncomplete: true, labels: [] })]) {
+      const b = batch('b-0001', member);
+      const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, member); m.batches = [b]; }), ...at(b) }));
+      expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+      expect(ofKind(out.actions, 'eject')).toEqual([]);
+      expect(ofKind(out.actions, 'deleteRef')).toEqual([]);
+      expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+      expect(out.memory.entries['1']).toBeDefined();
+      expect(out.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+    }
+  });
+
+  it('freezes a batch whose member is read in part: a known block ejects, discards and cancels nothing (#13704 review)', () => {
+    for (const extra of [{ changesRequested: true }, { labels: ['queue', 'queue:hold'] }]) {
+      const member = pr(1, { readIncomplete: true, ...extra });
+      const b = batch('b-0001', pr(1));
+      const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) }));
+      for (const kind of ['mergeEntry', 'eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+      expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    }
+  });
+
+  it('still drops a frozen batch at its timeout, ejecting nobody, whether its tip is red, pending or green', () => {
+    const p1 = pr(1, { readIncomplete: true });
+    const b = { ...batch('b-0001', pr(1)), createdAt: T0, testingSince: T0 };
+    const late = T0 + (POLICY.queueRef.batchTimeoutMin + 16) * 60_000;
+    for (const runs of [[], [greenRun(b.refSha ?? '')]]) {
+      const out = step(world({ now: late, prs: [p1], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), queueRefs: [{ name: b.ref, sha: b.refSha ?? '' }], runs }));
+      expect(out.memory.batches).toEqual([]);
+      expect(ofKind(out.actions, 'eject')).toEqual([]);
+      expect(out.memory.entries['1']).toMatchObject({ admitted: true });
+    }
+  });
+
+  it('never admits a member of a frozen batch again, even after its head moved (#13704 review)', () => {
+    const b = batch('b-0001', pr(1), { entries: [pr(1), pr(2)].map((p) => ({ pr: p.number, headSha: p.headSha, tree: null, merged: false })) });
+    const moved = pr(2, { headSha: sha('new') });
+    // #2's entry is admitted at its new head, as after the admission deadline: it must still not get a second batch.
+    const out = step(world({ prs: [pr(1, { readIncomplete: true }), moved], memory: memory((m) => { admitted(m, pr(1)); admitted(m, moved); m.batches = [b]; }), ...at(b) }));
+    expect(ofKind(out.actions, 'buildBatch')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    // Its check names the frozen batch, not testing: the new head was never built.
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: 'Waiting: queue/main/b-0001 waits for every member to read in full' }));
+  });
+
+  it('says on a frozen member\'s check why it waits, a known hold included (Opus on #13704)', () => {
+    const b = batch('b-0001', pr(1));
+    const out = step(world({ prs: [pr(1, { readIncomplete: true, labels: ['queue', 'queue:hold'] })], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) }));
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'held', title: expect.stringMatching(/b-0001 waits for every member to read in full \(on hold/) }));
+  });
+
+  it('drops a member the batch alias read as closed, even under a partial PR list (Opus on #13704)', () => {
+    const b = batch('b-0001', pr(1));
+    const base = { prs: [], prsIncomplete: true, memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), ...at(b) };
+    expect(step(world({ ...base, closedPrs: [1] })).memory.batches).toEqual([]);
+    expect(step(world(base)).memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+  });
+
+  it('composes with an unreadable run (#13708): frozen, then pending, then merged once both read in full', () => {
+    const b = batch('b-0001', pr(1));
+    const tip = b.refSha ?? '';
+    const unreadable = { ...greenRun(tip), runId: 0, jobs: [], unreadable: true as const };
+    const tick = (p: ReturnType<typeof pr>, runs: ReturnType<typeof greenRun>[]) =>
+      step(world({ prs: [p], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }), queueRefs: [{ name: b.ref, sha: tip }], runs }));
+    for (const out of [tick(pr(1, { readIncomplete: true }), [unreadable]), tick(pr(1), [unreadable])]) {
+      for (const kind of ['mergeEntry', 'eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+      expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    }
+    expect(ofKind(tick(pr(1), [greenRun(tip)]).actions, 'mergeEntry')).toHaveLength(1);
+  });
+
+  it('still discards a frozen batch stacked on a discarded one', () => {
+    const below = batch('b-0001', pr(1));
+    const above = batch('b-0002', pr(2), { baseSha: below.refSha ?? '' });
+    // #1 lost its queue label, so b-0001 is discarded and b-0002 above it is broken.
+    const out = step(world({ prs: [pr(1, { labels: [] }), pr(2, { readIncomplete: true })], memory: memory((m) => { admitted(m, pr(1)); admitted(m, pr(2)); m.batches = [below, above]; }) }));
+    expect(out.memory.batches).toEqual([]);
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+  });
+
+  it('holds a batch member read in part without a visible queue label, even with requested changes', () => {
+    const member = pr(1, { readIncomplete: true, labels: [], changesRequested: true });
+    const b = batch('b-0001', member);
+    const out = step(world({ prs: [member], memory: memory((m) => { admitted(m, member); m.batches = [b]; }), ...at(b) }));
+    expect(ofKind(out.actions, 'eject')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    expect(out.memory.entries['1']).toBeDefined();
+  });
+
+  it('keeps a waiting entry whose null label node may have been its queue label, with no closing check', () => {
+    const p1 = pr(1, { readIncomplete: true, labels: [] });
+    const out = step(world({ prs: [p1], memory: memory((m) => {
+      admitted(m, p1, T0 - 20_000);
+      m.lastCheck['1'] = { headSha: p1.headSha, status: 'queued', title: 'Queued: position 1 of 1' };
+    }) }));
+    expect(out.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true });
+    expect(out.actions).not.toContainEqual(expect.objectContaining({ title: 'Not queued: removed from the queue' }));
+  });
+
+  it('keeps an active batch whose member is missing from a partial PR read, without deleting its ref or cancelling runs', () => {
+    const p1 = pr(1);
+    const b = batch('b-0001', p1);
+    const out = step(world({ prs: [], prsIncomplete: true, memory: memory((m) => { admitted(m, p1); m.batches = [b]; }), ...at(b) }));
+    expect(ofKind(out.actions, 'deleteRef')).toEqual([]);
+    expect(ofKind(out.actions, 'cancelRuns')).toEqual([]);
+    expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    expect(out.memory.entries['1']).toBeDefined();
+  });
+});
+
 describe('unverified queue-label provenance (#13196)', () => {
   const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
 
@@ -1009,6 +1166,15 @@ describe('unverified queue-label provenance (#13196)', () => {
     );
     expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready' }));
     expect(ofKind(out.actions, 'mergeEntry')).toEqual([]);
+  });
+
+  it.each([[{}], [{ labels: [] }]])('neither ejects a conflict PR read in part nor discards its batch (#13704 review, %j)', (extra) => {
+    const p1 = pr(1, { readIncomplete: true, ...extra });
+    const b = batch('b-0001', pr(1), { status: 'building', refSha: null, testingSince: null, conflict: { pr: 1, detail: '409 merge conflict' } });
+    const out = step(world({ prs: [p1], memory: memory((m) => { admitted(m, pr(1)); m.batches = [b]; }) }));
+    for (const kind of ['eject', 'deleteRef', 'cancelRuns'] as const) expect(ofKind(out.actions, kind)).toEqual([]);
+    expect(out.memory.batches.map((x) => x.id)).toEqual(['b-0001']);
+    expect(out.memory.entries['1']).toMatchObject({ admitted: true, ejectedHead: null });
   });
 
   it('keeps deferring a speculative conflict while the label is unverified, without admitting it (#13196)', () => {

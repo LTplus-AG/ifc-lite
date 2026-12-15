@@ -48,6 +48,7 @@ import { pack37De } from './de/pack-37';
 import { pack38De } from './de/pack-38';
 import { pack39De } from './de/pack-39';
 import { storeyManagerDe } from './de/storey-manager';
+import { lcaPanelDe } from './de/lca-panel';
 import { pack40De } from './de/pack-40';
 import { pack41De } from './de/pack-41';
 import { pack42De } from './de/pack-42';
@@ -100,6 +101,7 @@ export default {
   ...pack38De,
   ...pack39De,
   ...storeyManagerDe,
+  ...lcaPanelDe,
   ...pack40De,
   ...pack41De,
   ...pack42De,

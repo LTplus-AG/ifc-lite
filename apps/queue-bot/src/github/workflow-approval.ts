@@ -16,7 +16,7 @@ export interface WorkflowApprovalAnchor {
 type CompareWorkflows = (approved: string, head: string) => Promise<boolean | undefined>;
 
 const MAX_WORKFLOW_COMPARES_PER_TICK = 8;
-/** Requests left untouched by optional reads (workflow compares, REST label provenance) for the tick's queue actions. */
+/** Requests left untouched by optional reads (workflow compares, REST label provenance) and run reads for the tick's queue actions. */
 export const QUEUE_ACTION_REQUEST_RESERVE = 10;
 
 /** Called after required reads so optional comparisons leave room for queue actions. */

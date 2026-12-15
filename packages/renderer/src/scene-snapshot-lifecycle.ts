@@ -28,14 +28,7 @@ import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
 import type { CompactSceneStats } from './scene-compact-host.js';
 import { collectLaneDraws, type LaneDrawScene } from './pick-lane-route.js';
-
-interface SnapshotBucket {
-  key: string;
-  meshData: MeshData[];
-  batchedMesh: BatchedMesh | null;
-  vertexBytes: number;
-  frameOrigin?: [number, number, number];
-}
+import type { PrecisionBucket } from './scene-bucket-routing.js';
 
 /** The Scene state this module reads and publishes. */
 export interface SceneSnapshotHost extends LaneDrawScene {
@@ -46,7 +39,7 @@ export interface SceneSnapshotHost extends LaneDrawScene {
   modelTranslations: ModelTranslations;
   dirtyBuckets: Set<string>;
   coldBuckets: Set<string>;
-  texturedMeshes: unknown[];
+  texturedMeshes: readonly unknown[];
   meshes: Mesh[];
   nextSplitId: number;
   nextBatchId: number;
@@ -55,9 +48,9 @@ export interface SceneSnapshotHost extends LaneDrawScene {
   cachedMaxBufferSize: number;
   sharedFrameOrigins: Map<number, [number, number, number]>;
   activeBucketKey: Map<string, string>;
-  buckets: Map<string, SnapshotBucket>;
+  buckets: Map<string, PrecisionBucket>;
   batchedMeshes: BatchedMesh[];
-  meshDataBucket: Map<MeshData, SnapshotBucket>;
+  meshDataBucket: Map<MeshData, PrecisionBucket>;
   getInstancedModelIndices(): readonly number[];
   getMaxBufferSize(device: GPUDevice): number;
   clearFlatGeometry(): void;

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-replay-host.ts",
+  "mutation": "tests/evidence/renderer-zero-escape-hatches/preserve-read-based-host-guard.oracle.patch",
+  "test": "packages/renderer/src/renderer-zero-escape-hatches.test.ts",
+  "why": "A read-through view of the scene's replay state (every access exactly one plain property read or write on the scene; values held opaque and narrowed only where an operation needs their shape; no registry, no `in` checks) and an opaque single-read replay epoch replace the final 4 production as-unknown-as casts in packages/renderer while keeping every replayReleasedGeometry outcome of origin/main, and its exact sequence of scene accesses: transparent proxies, forwarding facades over a real Scene, scenes from a separately loaded package copy, and custom SceneContents adapters carrying none or only some of the replay state. The mutation brings back an `in` check on each read (the 62b38b9 regression), so the forwarding-facade witnesses observe it as a rejected promise."
+}

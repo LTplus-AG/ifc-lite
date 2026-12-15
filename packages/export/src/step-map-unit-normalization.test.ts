@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
@@ -258,4 +259,26 @@ describe('opt-in emitted map-unit normalization (#6587)', () => {
     expect(attrs(store, 38)[7]).toBe(0.001);
     expectPhysicalMapEqual(attrs(input, 38), attrs(store, 38), 0.001);
   });
+});
+
+const wasmPath = new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
+it.skipIf(!existsSync(wasmPath))('refuses shared CRS conversion when WASM retains an unreadable operation (#13370)', async () => {
+  const { initSync, IfcAPI } = await import('@ifc-lite/wasm');
+  initSync({ module: readFileSync(wasmPath) });
+  const wasmApi = new IfcAPI();
+  try {
+    for (const head of ['#39=', '#39/**/=/**/']) {
+      const malformed = `${head}IFCMAPCONVERSION X(#10,#37,40000.,50000.,6000.,0.,1.,$);`;
+      const bytes = new TextEncoder().encode(file(body + malformed));
+      const input = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true, wasmApi });
+      expect(input.entityIndex.byId.has(39)).toBe(true);
+      const { result, store } = await exported(input);
+      expect(result.stats.warnings).toContainEqual(expect.stringContaining('a retained coordinate operation cannot be parsed safely'));
+      expect(attrs(store, 37)).toEqual(attrs(input, 37));
+      expect(attrs(store, 38)).toEqual(attrs(input, 38));
+      expect(new TextDecoder().decode(result.content)).toContain(malformed);
+    }
+  } finally {
+    wasmApi.free();
+  }
 });

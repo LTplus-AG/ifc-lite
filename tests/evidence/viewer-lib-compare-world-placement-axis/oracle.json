@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Reject IfcAxis2Placement2D in axisPlacementMatrix (worldPlacementAxis.ts) so 2D RelativePlacement attributes abstain instead of rotating about global +Z and fail worldPlacement.test.ts.",
+  "key": "apps/viewer/src/lib/compare/worldPlacementAxis.ts",
+  "mutation": "tests/evidence/viewer-lib-compare-world-placement-axis/reject-2d-axis-placement.oracle.patch",
+  "test": "apps/viewer/src/lib/compare/worldPlacement.test.ts"
+}

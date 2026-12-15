@@ -48,11 +48,15 @@ ${buildWgslHoleBridge(MAX_SWEEP_POLY_VERTS, MAX_SWEEP_HOLES, false)}
 ${buildWgslSweepEarClip(MAX_SWEEP_POLY_VERTS)}
 
 fn sinPrecise(t: f32) -> f32 {
-  if (abs(t) < 0.25) {
-    let t2 = t * t;
-    return t * (1.0 - t2 * (0.16666667 - t2 * 0.008333333));
-  }
-  return sin(t);
+  if (abs(t) > TAU) { return sin(t); }
+  // The WGSL sin accuracy allowance can move a revolved extremum past
+  // the mesh bounds tolerance (observed on SwiftShader, #12952).
+  // Fold a turn to [-pi/2, pi/2] before evaluating the degree-11 sine.
+  let a = t - TAU * round(t / TAU);
+  let x = select(a, sign(a) * (0.5 * TAU - abs(a)), abs(a) > 0.25 * TAU);
+  let x2 = x * x;
+  return x * (1.0 + x2 * (-0.1666666667 + x2 * (0.0083333333 + x2 *
+    (-0.0001984127 + x2 * (0.0000027557 - x2 * 0.0000000251)))));
 }
 
 fn revolvePt(p2: vec2<f32>, axisLoc: vec3<f32>, k: vec3<f32>, sinT: f32, oneMinusCosT: f32) -> vec3<f32> {

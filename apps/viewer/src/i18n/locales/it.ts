@@ -59,6 +59,7 @@ import { viewportLightingIt } from './it/viewport-lighting';
 import { pack48It } from './it/pack-48';
 import { pack49It } from './it/pack-49';
 import { storeyManagerIt } from './it/storey-manager';
+import { lcaPanelIt } from './it/lca-panel';
 
 export default {
   ...productEditorIt,
@@ -117,4 +118,5 @@ export default {
   ...pack48It,
   ...pack49It,
   ...storeyManagerIt,
+  ...lcaPanelIt,
 } satisfies Catalogue;

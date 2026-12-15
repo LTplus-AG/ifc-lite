@@ -140,10 +140,12 @@
  *   --allow-raise     with --update, permit a raise or an over-default new row
  */
 
-import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_BUDGET, MAX_LINE_CHARS, auditBudgets, longLines, planUpdate, trackedAgentsFiles,
+} from './lib/agents-md-ratchet.mjs';
 import { parseAllowlist, renderAllowlist } from './lib/module-size-ratchet.mjs';
 // The `<budget> <path>` format has ONE parser and ONE renderer, shared with
 // check-module-size.mjs and the Rust ratchet. A third copy would mean a
@@ -151,15 +153,6 @@ import { parseAllowlist, renderAllowlist } from './lib/module-size-ratchet.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
-
-/** Bytes a NEW AGENTS.md may have before it needs a row. See the docblock. */
-const DEFAULT_BUDGET = 6000;
-
-/** Characters, not bytes: a reader pays for glyphs, not for UTF-8 width. */
-const MAX_LINE_CHARS = 2000;
-
-/** Only these. `FOO-AGENTS.md` is not an instruction file. */
-const AGENTS_MD_RE = /(^|\/)AGENTS\.md$/;
 
 function fail(message) {
   console.error(`check-agents-md-size: ${message}`);
@@ -193,54 +186,6 @@ function parseArgs(argv) {
   if (out.allowRaise && !out.update) fail('--allow-raise only means something with --update');
   if (out.budgets === null) out.budgets = join(out.root, 'scripts', 'agents-md-budget.txt');
   return out;
-}
-
-function safeRealpath(path) {
-  try {
-    return realpathSync(path);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Every TRACKED AGENTS.md under `root`, relative to it, sorted.
- *
- * `root` must BE the top of its worktree. Without that check a synthetic tree
- * nested inside another repository would silently inherit that repository's
- * index — which is precisely the failure mode the 171 nested worktrees here
- * make likely rather than theoretical.
- *
- * Throws on any git failure. There is no filesystem fallback: see the docblock.
- */
-function trackedAgentsFiles(root) {
-  const git = (...argv) => spawnSync('git', ['-C', root, ...argv], { encoding: 'utf8' });
-  const top = git('rev-parse', '--show-toplevel');
-  if (top.status !== 0) throw new Error(`${root} is not inside a git worktree`);
-  const toplevel = top.stdout.trim();
-  // Both sides resolved, and a null on either side is a REFUSAL rather than a
-  // pass: comparing null to null with `!==` would let the guard through in the
-  // one case where it knows least about the two paths.
-  const resolvedTop = safeRealpath(toplevel);
-  const resolvedRoot = safeRealpath(root);
-  if (resolvedTop === null || resolvedRoot === null || resolvedTop !== resolvedRoot) {
-    throw new Error(`${root} is not the top of its git worktree (that is ${toplevel})`);
-  }
-  const listed = git('ls-files', '-z', '--', '*AGENTS.md', 'AGENTS.md');
-  if (listed.status !== 0) throw new Error(`git ls-files failed in ${root}: ${listed.stderr.trim()}`);
-  // The pathspec is fnmatch and would also match `FOO-AGENTS.md`; the regex is
-  // what makes the population exact.
-  return listed.stdout.split('\0').filter((p) => p !== '' && AGENTS_MD_RE.test(p)).sort();
-}
-
-/** Characters per line, 1-indexed, for every line over `limit`. */
-function longLines(text, limit = MAX_LINE_CHARS) {
-  const over = [];
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i].length > limit) over.push({ line: i + 1, chars: lines[i].length });
-  }
-  return over;
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -311,40 +256,7 @@ const LONG_LINE_REMEDY =
   `budget row and no flag for this one — the only fix is to break the line up.`;
 
 if (args.update) {
-  const next = new Map();
-  const raised = [];
-  const added = [];
-  const lowered = [];
-  for (const { rel, bytes } of measured) {
-    const budget = budgets.get(rel);
-    // CLAMPED TO 1. parseAllowlist refuses `budget <= 0`, so recording the true
-    // size of a tracked EMPTY AGENTS.md would write a row this gate's own parser
-    // then rejects: `--update` exits 0 having written it, and every later run
-    // dies with "bad budget in" and no way out but hand-editing. A gate must not
-    // be able to write a file it cannot read. A 1-byte budget is still a ratchet
-    // floor -- an empty file cannot grow without failing.
-    next.set(rel, Math.max(1, bytes));
-    if (budget === undefined) {
-      // Recording a file the DEFAULT already permitted is a tightening, not a
-      // new exemption; only an over-default row loosens anything.
-      if (bytes > DEFAULT_BUDGET) {
-        added.push(`  ${rel}: ${bytes} bytes (new row, over the ${DEFAULT_BUDGET}-byte default)`);
-      } else {
-        lowered.push(`  ${rel}: ${bytes} bytes (new row, was the ${DEFAULT_BUDGET}-byte default)`);
-      }
-    } else if (bytes > budget) {
-      raised.push(`  ${rel}: ${bytes} bytes, budget ${budget} (+${bytes - budget})`);
-    } else if (bytes < budget && Math.max(1, bytes) !== budget) {
-      // Compared against the CLAMPED value, which is what actually gets written.
-      // A tracked empty file measures 0 and is recorded as 1, so an unguarded
-      // `bytes < budget` reported it as "lowered" on every run while the file
-      // stayed byte-identical -- a message claiming a change that did not happen.
-      lowered.push(`  ${rel}: ${bytes} bytes, budget ${budget} (-${budget - bytes})`);
-    }
-  }
-  const removed = [...budgets.keys()]
-    .filter((rel) => !next.has(rel))
-    .map((rel) => `  ${rel} (budget ${budgets.get(rel)}) is no longer a tracked file`);
+  const { next, raised, added, lowered, removed } = planUpdate(measured, budgets);
 
   const loosening = [...raised, ...added];
   if (loosening.length > 0 && !args.allowRaise) {
@@ -393,34 +305,7 @@ if (args.update) {
 
 let failed = false;
 
-const grew = [];
-const newOverDefault = [];
-const unrecorded = [];
-const slack = [];
-for (const { rel, bytes } of measured) {
-  const budget = budgets.get(rel);
-  if (budget === undefined) {
-    if (bytes > DEFAULT_BUDGET) {
-      newOverDefault.push(`  ${rel}: ${bytes} bytes (default ${DEFAULT_BUDGET}, +${bytes - DEFAULT_BUDGET})`);
-    } else {
-      unrecorded.push(`  ${rel}: ${bytes} bytes, no row`);
-    }
-  } else if (bytes > budget) {
-    grew.push(`  ${rel}: ${bytes} bytes, budget ${budget} (+${bytes - budget})`);
-  } else if (bytes < budget) {
-    // Guarded by the clamp, as the --update branch is. A tracked EMPTY file
-    // measures 0 and is recorded as the clamped 1, so an unguarded check printed
-    // a permanent "1 bytes of headroom; re-record with --update" note whose
-    // stated remedy is a no-op. Same defect, other branch.
-    if (Math.max(1, bytes) !== budget) {
-      slack.push(`  ${rel}: ${bytes} bytes, budget ${budget} (${budget - bytes} bytes of headroom)`);
-    }
-  }
-}
-
-const missing = [...budgets.keys()]
-  .filter((rel) => !measured.some((m) => m.rel === rel))
-  .map((rel) => `  ${rel} (budget ${budgets.get(rel)})`);
+const { grew, newOverDefault, unrecorded, slack, missing } = auditBudgets(measured, budgets);
 
 if (grew.length > 0) {
   failed = true;

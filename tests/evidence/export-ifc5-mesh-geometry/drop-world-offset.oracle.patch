@@ -1,0 +1,11 @@
+--- a/packages/export/src/ifc5-mesh-geometry.ts
++++ b/packages/export/src/ifc5-mesh-geometry.ts
+@@ -37,7 +37,7 @@ export function convertIfc5MeshesToUsd(
+       const x = mesh.positions[i] + ox;
+       const y = mesh.positions[i + 1] + oy;   // Y-up Y = Z-up Z
+       const z = mesh.positions[i + 2] + oz;   // Y-up Z = -Z-up Y
+-      allPoints.push([x + world.x * 0, -z + world.y * 0, y + world.z * 0]);
++      allPoints.push([x + world.x, -z + world.y, y + world.z]);
+     }
+ 
+     // Offset indices for merged mesh

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Setting IfcWall hatch type to 'none' in HATCH_PATTERNS suppresses wall hatch generation and SVG pattern defs, failing hatch-spacing.test.ts (#13375).",
+  "key": "packages/drawing-2d/src/hatch-patterns.ts",
+  "mutation": "tests/evidence/drawing-2d-hatch-patterns/disable-wall-hatch.oracle.patch",
+  "test": "packages/drawing-2d/src/hatch-spacing.test.ts"
+}

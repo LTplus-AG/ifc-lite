@@ -7,6 +7,7 @@ import type { ModelSelector } from '@ifc-lite/flow-nodes';
 import { findModelTagByName } from '@/store/slices/modelTagsSlice';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { readComparisonRecipe, serializeComparisonRecipe } from '@/lib/compare/comparison-recipe-io';
@@ -69,7 +70,7 @@ export function CompareSetupControls() {
     <div className="flex gap-2">
       <Button variant="outline" size="sm" disabled={running} onClick={save}>{t('comparePanel.setup.save')}</Button>
       <Button variant="outline" size="sm" disabled={running} onClick={() => input.current?.click()}>{t('comparePanel.setup.open')}</Button>
-      <input ref={input} className="hidden" type="file" accept=".comparison.json,application/json"
+      <HiddenFileInput ref={input} accept=".comparison.json,application/json"
         aria-label={t('comparePanel.setup.open')} onChange={(event) => {
           const file = event.target.files?.[0]; event.target.value = ''; if (file) void open(file);
         }} />

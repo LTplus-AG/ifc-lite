@@ -5,7 +5,7 @@
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { sharedMeshedIds } from '@/lib/object-count';
+import { drawnGeometry, meshedIdsOf } from '@/lib/object-count';
 import { isAsyncHydratingDataStore } from '@/lib/unbounded/use-unbounded-hydration';
 
 /**
@@ -25,19 +25,7 @@ export function buildGeometricIdSet(
   models: Map<string, FederatedModel>,
   legacyGeometry: GeometryResult | null | undefined,
 ): ReadonlySet<number> {
-  if (models.size > 0) {
-    // One model: its shared meshed-id set as is (read-only), not a second scan (NEW-4).
-    if (models.size === 1) {
-      const only = models.values().next().value!.geometryResult;
-      return only ? sharedMeshedIds(only) : new Set<number>();
-    }
-    const ids = new Set<number>();
-    for (const model of models.values()) {
-      if (model.geometryResult) for (const id of sharedMeshedIds(model.geometryResult)) ids.add(id);
-    }
-    return ids;
-  }
-  return legacyGeometry ? sharedMeshedIds(legacyGeometry) : new Set<number>();
+  return meshedIdsOf(drawnGeometry(models, legacyGeometry));
 }
 
 /** Models whose geometry result exists, including completed zero-mesh models. */

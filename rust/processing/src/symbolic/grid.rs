@@ -4,7 +4,7 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::primitives::{SymbolicGridAxis, SymbolicPolyline, SymbolicText};
 use super::transform::Transform2D;
@@ -29,7 +29,11 @@ pub(super) fn extract_grid(
     rebase: RenderFrameRebase,
     out: &mut SymbolicAccumulator,
 ) {
-    for axis_attr_idx in [7usize, 8, 9] {
+    for axis_attr_idx in [
+        slot::IfcGrid::U_AXES.index(),
+        slot::IfcGrid::V_AXES.index(),
+        slot::IfcGrid::W_AXES.index(),
+    ] {
         let Some(axes_attr) = grid.get(axis_attr_idx) else { continue };
         let Ok(axes) = decoder.resolve_ref_list(axes_attr) else { continue };
         for axis in axes {
@@ -38,9 +42,13 @@ pub(super) fn extract_grid(
                 continue;
             }
             let axis_id = axis.id;
-            let tag = axis.get(0).and_then(|a| a.as_string()).unwrap_or("").to_string();
+            let tag = axis
+                .attr(slot::IfcGridAxis::AXIS_TAG)
+                .and_then(|a| a.as_string())
+                .unwrap_or("")
+                .to_string();
 
-            let Some(curve_ref) = axis.get_ref(1) else { continue };
+            let Some(curve_ref) = axis.ref_at(slot::IfcGridAxis::AXIS_CURVE) else { continue };
             let Ok(curve) = decoder.decode_by_id(curve_ref) else { continue };
             let Some((p0, p1)) = sample_grid_axis_endpoints(&curve, decoder, unit_scale, transform)
             else {
@@ -149,7 +157,7 @@ fn sample_grid_axis_endpoints(
     if curve.ifc_type != IfcType::IfcPolyline {
         return None;
     }
-    let pts_attr = curve.get(0)?;
+    let pts_attr = curve.attr(slot::IfcPolyline::POINTS)?;
     let point_entities = decoder.resolve_ref_list(pts_attr).ok()?;
     if point_entities.len() < 2 {
         return None;
@@ -158,9 +166,12 @@ fn sample_grid_axis_endpoints(
         if pe.ifc_type != IfcType::IfcCartesianPoint {
             return None;
         }
-        let coords = pe.get(0)?.as_list()?;
-        let x = coords.first()?.as_float()? * unit_scale;
-        let y = coords.get(1)?.as_float()? * unit_scale;
+        let coords = pe.attr(slot::IfcCartesianPoint::COORDINATES)?.as_list()?;
+        let [x, y, ..] = coords else {
+            return None;
+        };
+        let x = x.as_float()? * unit_scale;
+        let y = y.as_float()? * unit_scale;
         Some(transform.transform_point(x, y))
     };
     let first = extract(&point_entities[0])?;

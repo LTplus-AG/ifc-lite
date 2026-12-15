@@ -1,0 +1,300 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * HTML section renderers for the standalone IDS report built by
+ * `buildReportHTML` in `./idsExportService.ts`: escaping and per-field
+ * truncation, requirement-level grouping, the per-requirement failing-element
+ * tables, and the capped per-entity table rows. Pure string builders with no
+ * React or browser dependencies.
+ */
+
+import { boundedPassRate, type ValidationReport } from '@ifc-lite/ids';
+
+/** HTML escape helper to prevent XSS */
+export function escapeHtml(str: string | undefined | null): string {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ============================================================================
+// Requirement-level grouping
+//
+// An IDS report has three nested levels: specification -> requirement ->
+// check (one entity measured against one requirement). The validator's
+// `IDSEntityResult.requirementResults` array carries one entry per
+// requirement per entity, in the same order as `spec.requirements` for
+// every entity (see `validateEntityRequirements` in
+// packages/ids/src/validation/validator.ts, which loops
+// `for (const requirement of spec.requirements)` for every entity). Each
+// `IDSRequirementResult.requirement.id` is assigned once per specification
+// by the XML parser (`req-${reqIndex++}`, reset per spec — see
+// packages/ids/src/parser/xml-parser.ts) and is the SAME object reference
+// reused across every entity's result, so grouping by `requirement.id` is a
+// stable, order-preserving key even if a future producer of
+// `IDSEntityResult` reorders or omits entries.
+// ============================================================================
+
+interface FailingElement {
+  entityType: string;
+  entityName?: string;
+  globalId?: string;
+  expressId: number;
+  failureReason?: string;
+}
+
+export interface RequirementGroup {
+  id: string;
+  facetType: string;
+  checkedDescription: string;
+  /** Checks that passed for this requirement, across all entities. */
+  passed: number;
+  /** Checks that failed for this requirement, across all entities. */
+  failed: number;
+  /**
+   * Checks that were not_applicable for this requirement. Excluded from
+   * both the passed and failed counts, and from the pass-rate denominator
+   * — consistent with how the validator's own applicableCount/passedCount
+   * treat entities that don't match applicability at all.
+   */
+  notApplicable: number;
+  failingElements: FailingElement[];
+}
+
+/**
+ * Group a specification's per-entity requirement results by requirement,
+ * across ALL entities. This groups first and classifies status second —
+ * grouping after filtering out `not_applicable` would break the index/id
+ * alignment between an entity's `requirementResults` and the
+ * specification's `requirements`.
+ */
+export function buildRequirementGroups(
+  spec: ValidationReport['specificationResults'][0],
+): RequirementGroup[] {
+  const groups = new Map<string, RequirementGroup>();
+
+  for (const entity of spec.entityResults) {
+    for (const rr of entity.requirementResults) {
+      const key = rr.requirement.id;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          id: key,
+          facetType: rr.facetType,
+          checkedDescription: rr.checkedDescription,
+          passed: 0,
+          failed: 0,
+          notApplicable: 0,
+          failingElements: [],
+        };
+        groups.set(key, group);
+      }
+
+      if (rr.status === 'pass') {
+        group.passed++;
+      } else if (rr.status === 'fail') {
+        group.failed++;
+        group.failingElements.push({
+          entityType: entity.entityType,
+          entityName: entity.entityName,
+          globalId: entity.globalId,
+          expressId: entity.expressId,
+          failureReason: rr.failureReason,
+        });
+      } else {
+        group.notApplicable++;
+      }
+    }
+  }
+
+  return Array.from(groups.values());
+}
+
+/** Reference truncation caps for failing-element lists in the HTML report. */
+const FAILING_ELEMENTS_TOTAL_CAP = 100;
+const FAILING_ELEMENTS_PER_TYPE_CAP = 5;
+
+/**
+ * Row cap for the secondary per-entity table. Without it a specification
+ * applicable to thousands of entities emits thousands of `<tr>` into the
+ * single self-contained HTML string, which is the file-size problem the
+ * requirement grouping alone does not solve — the rows merely moved inside
+ * a `<details>`, they were still all emitted.
+ */
+export const ENTITY_ROWS_CAP = 100;
+
+/**
+ * Character budget for a single rendered text field.
+ *
+ * IFC-supplied strings have no length limit: a `Description`, a property
+ * value echoed into `failureReason`, or an element name generated by an
+ * authoring tool can run to thousands of characters and blow out the table
+ * layout. Budgeting in CHARACTERS rather than guessing at pixels keeps the
+ * cut deterministic and testable.
+ */
+export const FIELD_CHAR_BUDGET = 160;
+
+/**
+ * Render one text field for display, truncated to a character budget.
+ *
+ * Truncation must never destroy the value: when the field is cut, the full
+ * text is preserved verbatim in a `title` attribute (hover / assistive
+ * tooltip), and the cut itself is made visible with an ellipsis rather than
+ * ending mid-word with no signal. Both the visible text and the `title`
+ * attribute go through `escapeHtml`, which escapes `"` and `'` as well as
+ * `<`, `>` and `&` — an unescaped quote inside `title` would otherwise let
+ * an IFC-supplied string break out of the attribute.
+ *
+ * The slice is taken over code points (`Array.from`), not UTF-16 code
+ * units, so truncating never splits a surrogate pair into a lone half.
+ */
+function truncateField(
+  value: string | undefined | null,
+  esc: typeof escapeHtml,
+  budget: number = FIELD_CHAR_BUDGET,
+): string {
+  if (value == null) return '';
+  const text = String(value);
+  const chars = Array.from(text);
+  if (chars.length <= budget) return esc(text);
+  return `<span class="truncated" title="${esc(text)}">${esc(chars.slice(0, budget).join(''))}&hellip;</span>`;
+}
+
+/**
+ * Render a requirement's failing elements, truncated so a requirement that
+ * fails on thousands of entities doesn't produce an unopenable document.
+ * Elements are grouped by IFC type first (a systemic problem on one type is
+ * one problem, not N), capped at ~5 examples per type, and capped overall
+ * at ~100 elements. Every truncation is stated with an exact hidden count —
+ * nothing is dropped silently.
+ */
+function buildFailingElementsHTML(elements: FailingElement[], esc: typeof escapeHtml): string {
+  if (elements.length === 0) return '';
+
+  const byType = new Map<string, FailingElement[]>();
+  for (const el of elements) {
+    const list = byType.get(el.entityType);
+    if (list) {
+      list.push(el);
+    } else {
+      byType.set(el.entityType, [el]);
+    }
+  }
+
+  const rows: string[] = [];
+  const typeNotes: string[] = [];
+  let shown = 0;
+
+  for (const [type, elems] of byType) {
+    if (shown >= FAILING_ELEMENTS_TOTAL_CAP) break;
+    const budget = FAILING_ELEMENTS_TOTAL_CAP - shown;
+    const take = Math.min(FAILING_ELEMENTS_PER_TYPE_CAP, elems.length, budget);
+
+    for (let i = 0; i < take; i++) {
+      const el = elems[i];
+      rows.push(`<tr class="entity-row" data-status="fail" data-type="${esc(el.entityType)}" data-name="${esc(el.entityName ?? '')}">
+            <td class="col-type">${esc(el.entityType)}</td>
+            <td class="col-name">${truncateField(el.entityName, esc) || '<em>unnamed</em>'}</td>
+            <td class="col-globalid"><code class="globalid" title="Click to copy">${esc(el.globalId) || '—'}</code></td>
+            <td class="col-expressid">${el.expressId}</td>
+            <td class="col-failure">${truncateField(el.failureReason, esc) || '—'}</td>
+          </tr>`);
+    }
+    shown += take;
+
+    if (elems.length > take) {
+      typeNotes.push(`Showing ${take} of ${elems.length} ${esc(type)} failures`);
+    }
+  }
+
+  const hidden = elements.length - shown;
+
+  return `<table class="req-fail-table">
+        <thead>
+          <tr>
+            <th class="col-type">IFC Class</th>
+            <th class="col-name">Name</th>
+            <th class="col-globalid">GlobalId</th>
+            <th class="col-expressid">ID</th>
+            <th class="col-failure">Reason</th>
+          </tr>
+        </thead>
+        <tbody>${rows.join('')}</tbody>
+      </table>
+      ${typeNotes.length > 0 ? `<div class="truncation-note">${typeNotes.map(n => `<div>${n}</div>`).join('')}</div>` : ''}
+      ${hidden > 0 ? `<div class="truncation-note truncation-total">Showing ${shown} of ${elements.length} failing elements for this requirement (${hidden} hidden). See the JSON export for complete results.</div>` : ''}`;
+}
+
+/** Render one requirement block: facet, description, pass/fail counts, and failing elements. */
+export function buildRequirementGroupHTML(group: RequirementGroup, esc: typeof escapeHtml): string {
+  const totalChecked = group.passed + group.failed;
+  // Floor, not round, and deliberately: the validator floors every rate it
+  // publishes (validator.ts calculateSummary), and the in-app panel matches.
+  // Rounding here would also let 99.6% render as "100%" while elements are
+  // still failing, which is the one thing a compliance report must not do.
+  const passRate = totalChecked > 0 ? boundedPassRate(group.passed, totalChecked) : 100;
+  const status = group.failed > 0 ? 'fail' : 'pass';
+
+  return `<div class="req-group req-group-${status}">
+        <div class="req-group-header">
+          <span class="badge ${status === 'pass' ? 'badge-pass' : 'badge-fail'}">${status === 'pass' ? 'PASS' : 'FAIL'}</span>
+          <span class="req-facet">${esc(group.facetType)}</span>
+          <span class="req-desc">${truncateField(group.checkedDescription, esc)}</span>
+        </div>
+        <div class="req-group-stats">
+          <span class="pass-count">${group.passed}</span>/<span class="total-count">${totalChecked}</span> checks passed (${passRate}%)
+          ${group.notApplicable > 0 ? `<span class="req-na">&middot; ${group.notApplicable} not applicable</span>` : ''}
+        </div>
+        ${group.failed > 0 ? `<div class="req-group-failures">${buildFailingElementsHTML(group.failingElements, esc)}</div>` : ''}
+      </div>`;
+}
+
+/**
+ * Build entity rows HTML for a specification table, capped at
+ * `ENTITY_ROWS_CAP`.
+ *
+ * Failing entities are emitted first so that the cap can never hide every
+ * failure behind a wall of passes — the table is sortable in the browser
+ * anyway, so the emitted order is a truncation-safety choice, not a
+ * presentation preference. The caller renders the hidden count; nothing
+ * disappears without being stated.
+ */
+export function buildEntityRows(
+  spec: ValidationReport['specificationResults'][0],
+  esc: typeof escapeHtml,
+): string {
+  const ordered = [
+    ...spec.entityResults.filter(e => !e.passed),
+    ...spec.entityResults.filter(e => e.passed),
+  ];
+  return ordered.slice(0, ENTITY_ROWS_CAP).map(entity => {
+    const failedReqs = entity.requirementResults.filter(r => r.status === 'fail');
+    const passedReqs = entity.requirementResults.filter(r => r.status === 'pass');
+    const allReqs = entity.requirementResults.filter(r => r.status !== 'not_applicable');
+
+    const reqDetails = failedReqs.length > 0
+      ? failedReqs.map(req => `<div class="req-detail">
+            <span class="req-facet">${esc(req.facetType)}</span>
+            <span class="req-desc">${truncateField(req.checkedDescription, esc)}</span>
+            ${req.failureReason ? `<div class="req-failure">${truncateField(req.failureReason, esc)}</div>` : ''}
+            ${req.expectedValue || req.actualValue ? `<div class="req-values">${req.expectedValue ? `<span>Expected: <code>${truncateField(req.expectedValue, esc)}</code></span>` : ''}${req.actualValue ? `<span>Actual: <code>${truncateField(req.actualValue, esc)}</code></span>` : ''}</div>` : ''}
+          </div>`).join('')
+      : '<span class="all-pass">All requirements passed</span>';
+
+    return `<tr class="entity-row" data-status="${entity.passed ? 'pass' : 'fail'}" data-type="${esc(entity.entityType)}" data-name="${esc(entity.entityName ?? '')}">
+        <td class="col-status"><span class="badge ${entity.passed ? 'badge-pass' : 'badge-fail'}">${entity.passed ? 'PASS' : 'FAIL'}</span></td>
+        <td class="col-type">${esc(entity.entityType)}</td>
+        <td class="col-name">${truncateField(entity.entityName, esc) || '<em>unnamed</em>'}</td>
+        <td class="col-globalid"><code class="globalid" title="Click to copy">${esc(entity.globalId) || '\u2014'}</code></td>
+        <td class="col-expressid">${entity.expressId}</td>
+        <td class="col-reqs"><span class="pass-count">${passedReqs.length}</span>/<span class="total-count">${allReqs.length}</span></td>
+        <td class="col-details"><details><summary>${failedReqs.length > 0 ? `${failedReqs.length} failure${failedReqs.length > 1 ? 's' : ''}` : 'Details'}</summary><div class="req-list">${reqDetails}</div></details></td>
+      </tr>`;
+  }).join('');
+}

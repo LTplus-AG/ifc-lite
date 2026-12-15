@@ -11,6 +11,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useTranslation } from '@/i18n';
 import type { CompareResult } from '@/store/slices/compareSlice';
@@ -24,11 +25,11 @@ function Section({ title, badge, children }: { title: string; badge?: ReactNode;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
-        <button type="button" className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-medium hover:bg-muted/50 transition-colors">
-          <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+        <Button variant="ghost" type="button" className="flex h-auto w-full justify-start rounded-none px-3 py-1.5 text-left text-xs font-medium whitespace-normal hover:bg-muted/50 hover:text-foreground [&_svg]:size-3.5">
+          <Icon className="text-muted-foreground" aria-hidden />
           <span>{title}</span>
           {badge}
-        </button>
+        </Button>
       </CollapsibleTrigger>
       <CollapsibleContent className="px-3 pb-2">{children}</CollapsibleContent>
     </Collapsible>

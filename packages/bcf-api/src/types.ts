@@ -59,7 +59,7 @@ export interface BcfExtensionsDto {
   comment_actions?: string[] | null;
 }
 
-export interface BcfBimSnippetDto {
+interface BcfBimSnippetDto {
   snippet_type: string;
   is_external?: boolean | null;
   reference: string;

@@ -36,6 +36,10 @@ describe('parseDataset', () => {
     expect(d.materials[0].uuid).toBe('abcdefab-1234-4abc-8def-abcdefabcdef');
   });
 
+  it('rejects an edition with no materials, which would report zero impacts', () => {
+    expect(() => parseDataset({ ...doc(), materials: [] })).toThrow(/materials is empty/);
+  });
+
   it('rejects an unknown schema major instead of guessing', () => {
     expect(() => parseDataset({ ...doc(), schema: 'lcadata/dataset@2' })).toThrow(DatasetError);
   });

@@ -33,7 +33,7 @@ export interface SceneSubsetResidencyHost {
   residencyFrame: number;
   geometryReleased: boolean;
   ephemeralStreamingMode: boolean;
-  buckets: Map<string, SubsetBucket>;
+  buckets: ReadonlyMap<string, SubsetBucket>;
   batchedMeshes: BatchedMesh[];
   coldBuckets: Set<string>;
   lastDrawnFrame: BatchUseFrames;

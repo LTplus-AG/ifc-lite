@@ -115,6 +115,7 @@ apps/viewer/src/sdk/adapters/model-adapter.ts
 apps/viewer/src/sdk/local-backend.ts
 apps/viewer/src/utils/serverDataModel.ts
 apps/viewer/src/utils/spatialHierarchy.ts
+apps/viewer/src/utils/spatialOnDemandMaps.ts
 packages/create/src/in-store/extract-walls.ts
 packages/create/src/in-store/placement-frame.ts
 packages/create/src/in-store/resolve-source.ts

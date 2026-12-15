@@ -138,6 +138,12 @@ The customisation system itself does not make network calls. The default local-f
 
 5. **Third-party map and geodata services.** Some viewer features ask services outside the deployment directly from the browser: the hosted icon font, map tiles for georeferenced models, the 3D world context, projection and terrain lookups (epsg.io, cdn.proj.org, Open-Meteo), and the Swiss [Site context](site-context.md) and Surface runoff sections. bSDD lookups go through the deployment's `/api/bsdd` proxy. Site context and Surface runoff send map coordinates derived from the model (the site centre and chosen radius, or the bounding box of the area the flood check reads) to the federal geodata services (geo.admin.ch), and only when you click their load, drape or run controls; no model file, property value or GlobalId is sent. A deployment turns all of these off with the `privacy.third-party` feature.
 
+6. **IFCRender in the Render panel.** Preparing a shot, copying the brief and importing a result happen locally. **Open Gemini** opens a link without attaching anything. You choose what to share in the Gemini app.
+
+   If you choose **Gemini API**, confirm the inputs and click **Generate**, the browser sends the reviewed images and prompt directly to Google using your key. Images can include a selection guide, reference photo and previous result. The prompt can include material cues and lighting. Review visible text, dimensions and surroundings before sharing. The viewer does not attach the IFC file, camera metadata, model identifiers or coordinates. Use a restricted key on a trusted deployment. The viewer holds the key in memory until you clear it, close Render, change the model set or leave the page. Review [Google’s processing terms](https://ai.google.dev/gemini-api/terms) before sharing project information.
+
+   Unsaved results last until reload. Saved images, source views, camera data, selection guides, prompts and version history stay in this site's IndexedDB. Reference photos are excluded from storage. Delete saved versions in **Results**. Downloads remain on your device.
+
 ## What you can do
 
 | Goal | How |

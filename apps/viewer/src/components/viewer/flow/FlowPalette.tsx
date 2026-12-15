@@ -4,6 +4,8 @@
 
 import { useMemo, useState } from 'react';
 import type { NodeRegistry } from '@ifc-lite/flow';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
 import { KIND_COLOR, paletteGroups } from '@/lib/flow/view-model';
 
@@ -13,8 +15,8 @@ export function FlowPalette({ registry, onAdd }: { registry: NodeRegistry<unknow
   const groups = useMemo(() => paletteGroups(registry, query), [registry, query]);
   return (
     <div className="flex h-full w-44 shrink-0 flex-col border-r border-border text-xs" data-flow-palette>
-      <input
-        className="m-1.5 rounded border border-border bg-transparent px-1.5 py-0.5"
+      <Input
+        className="m-1.5 h-auto w-auto rounded border-border px-1.5 py-0.5 text-xs shadow-none"
         placeholder={t('flowPanel.palette.search')}
         aria-label={t('flowPanel.palette.search')}
         value={query}
@@ -25,17 +27,18 @@ export function FlowPalette({ registry, onAdd }: { registry: NodeRegistry<unknow
           <div key={category} className="mb-1.5">
             <div className="px-1 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{category}</div>
             {defs.map((def) => (
-              <button
+              <Button
                 key={def.type}
+                variant="ghost"
                 type="button"
-                className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted"
+                className="flex h-auto w-full justify-start gap-1.5 rounded px-1 py-0.5 text-left text-xs font-normal hover:bg-muted"
                 title={def.doc ?? def.type}
                 aria-label={t('flowPanel.palette.add', { title: def.title })}
                 onClick={() => onAdd(def.type)}
               >
                 <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: KIND_COLOR[def.outputs[0]?.type.kind ?? 'any'] }} />
                 <span className="truncate">{def.title}</span>
-              </button>
+              </Button>
             ))}
           </div>
         ))}

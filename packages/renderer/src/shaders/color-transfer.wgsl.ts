@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { rasterRuntime } from '../raster-runtime.js';
+
 /**
  * Colour transfer shared by every shader that lights or tone-maps: the
  * geometry fragment stage (`main.wgsl.ts`, and the textured variant derived
@@ -65,9 +67,9 @@ export const colorTransferWgsl = `
         }
 `;
 
-/** Specialize scene shading for the HDR attachment without changing SDR pipelines. */
 export function rasterSceneShader(source: string, format: GPUTextureFormat | undefined): string {
-  return format === 'rgba16float'
-    ? source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;')
-    : source;
+  if (format !== 'rgba16float') return source;
+  const linear = source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;');
+  if (!source.includes('fn surfaceSpecular(')) return linear;
+  return rasterRuntime().shadeHdrSurface(linear);
 }

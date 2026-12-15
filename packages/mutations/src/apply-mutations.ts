@@ -5,16 +5,14 @@
 /**
  * The mutation-replay engine behind `MutablePropertyView.applyMutations` —
  * pulled out into its own module since the switch over `Mutation['type']`
- * is a large, self-contained dispatcher that only calls the view's already
- * PUBLIC methods (`setProperty`, `deleteProperty`, ...). The two spots that
- * touch the view's private state (`newEntities`, `deletedQsets`) are passed
- * in as narrow callbacks so this file never needs those fields exposed.
+ * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
 import type { QuantityType } from '@ifc-lite/data';
+import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, Mutation } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -65,6 +63,8 @@ export interface MutationApplyTarget {
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): unknown;
   deleteEntity(expressId: number): unknown;
+  propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
+  renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
 
 /**
@@ -109,31 +109,51 @@ export function applyMutationsBatch(
     }
   }
 
+  // Dependent edits on a skipped CREATE_ENTITY are skipped unless the caller
+  // restored its payload via restoreNewEntity before replaying the batch.
+  const orphaned = (id: number) => skippedCreateIds.has(id) && !hasNewEntity(id);
+
+  if (!target.renameProperty) {
+    const renameMutation = mutations.find(
+      m =>
+        m.type !== 'CREATE_ENTITY' &&
+        !orphaned(m.entityId) &&
+        (Boolean(m.renameRemoval) || Boolean(m.renamedPath) || m.propertyRename === true),
+    );
+    if (renameMutation) {
+      throw new Error(
+        `Incomplete rename history for ${formatRenameMutationPath(renameMutation)}: target cannot replay rename history`,
+      );
+    }
+  }
+
+  const skipped = new SkippedRenames();
+
   // Pass 2: apply mutations against the now-complete skip set.
-  for (const mutation of mutations) {
-    // Any mutation recorded against an entity whose own CREATE_ENTITY was
-    // skipped above would otherwise replay into an orphan — a pset (or
-    // attribute/quantity/type edit) keyed to an expressId that exists in
-    // neither the source buffer nor `newEntities`. Refuse those too, so
-    // the round trip is lossy (entity + its edits both dropped) rather
-    // than corrupting (edits surviving without their entity). This keys
-    // off `skippedCreateIds`, not "id absent from newEntities", so a
-    // mutation against a normal, pre-existing source-buffer entity is
-    // never affected — only ids that had their own CREATE_ENTITY skipped
-    // in this same batch land here.
-    // The `newEntities` check makes the condition "the create was skipped
-    // AND nothing else supplied the entity". A caller following the
-    // documented recovery flow calls `restoreNewEntity()` first and
-    // *then* replays the history; the id is live by the time we get here,
-    // so there is no orphan to guard against and dropping its edits would
-    // silently lose data on the exact path the console.warn recommends.
-    if (
-      mutation.type !== 'CREATE_ENTITY' &&
-      skippedCreateIds.has(mutation.entityId) &&
-      !hasNewEntity(mutation.entityId)
-    ) {
+  for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {
+    if (!('type' in mutation)) {
+      const owners = mutation.owners.filter(id => !orphaned(id));
+      if (owners.length && target.renameProperty) {
+        const { from, to } = mutation.path;
+        if (owners.some(id => skipped.overlaps(id, from) || skipped.overlaps(id, to))) {
+          skipped.release(owners, from);
+          if (mutation.vacated.length) {
+            skipped.release(mutation.vacated.filter(id => !orphaned(id)), { psetName: from.psetName });
+          }
+          skipped.add(owners, to);
+          continue;
+        }
+        if (target.propertyPathStatus && owners.some(id => target.propertyPathStatus!(id, from) !== 'present')) {
+          skipped.add(owners, to);
+          console.warn('[applyMutations] Skipped rename with missing source', from);
+          continue;
+        }
+        target.renameProperty(owners, from, to);
+      }
       continue;
     }
+    if (mutation.type !== 'CREATE_ENTITY' && orphaned(mutation.entityId)) continue;
+    if (skipped.shouldSkip(mutation)) continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.
@@ -141,14 +161,14 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined) {
+          if (mutation.dataType !== undefined || mutation.unit !== undefined) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              undefined,
+              mutation.unit,
               false,
               mutation.dataType,
             );

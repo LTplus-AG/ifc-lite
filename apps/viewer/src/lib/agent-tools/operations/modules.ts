@@ -17,6 +17,7 @@ const modules = [
   ['analytics-charts', 'analyticsChartOperations'],
   ['analytics-cost-schedule', 'analyticsCostScheduleOperations'],
   ['analytics-lens', 'analyticsLensOperations'],
+  ['analytics-lca', 'analyticsLcaOperations'],
   ['analytics-measurements', 'analyticsMeasurementOperations'],
   ['analytics-presentation', 'analyticsPresentationOperations'],
   ['analytics-display', 'analyticsDisplayOperations'],

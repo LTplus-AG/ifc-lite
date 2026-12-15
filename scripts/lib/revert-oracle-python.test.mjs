@@ -212,8 +212,8 @@ test('parsePython: unrecognisable output is null, not a guessed pass', () => {
 // The unavailable-interpreter/toolchain path: this must be honest and
 // distinguishable, never a silent pass. `python3` itself missing is caught
 // generically via spawnSync's ENOENT (run.spawnError) in
-// scripts/lib/revert-oracle.mjs's parseRunnerOutput -- exercised there, not
-// here. `pytest` missing FOR a present python3 prints a real, distinct
+// scripts/lib/revert-oracle-runner-output.mjs's parseRunnerOutput -- exercised
+// there, not here. `pytest` missing FOR a present python3 prints a real, distinct
 // message that only PYTEST_MISSING_PATTERN can see; verified against a real
 // `/usr/bin/python3 -m pytest` run with no pytest installed (the Command Line
 // Tools' python3, distinct from the Homebrew one used by the other fixtures):

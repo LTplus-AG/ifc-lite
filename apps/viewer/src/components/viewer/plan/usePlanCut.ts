@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { createSectionConfig, type Drawing2D, type Drawing2DGenerator, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+import { singleMaterialCutKey } from '@/lib/drawing/single-material-cut-key';
 import { yieldForPaint } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
@@ -249,12 +250,21 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
             };
             try {
               drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, async (meshes) => {
+                const liveState = useViewerStore.getState();
                 const next = await gen.generateFromSource(
                   cooperativePlanCutSource(meshes, controller.signal, assertStable),
                   config,
                   // This caller supplies meshes, not extracted profiles. The existing
                   // silhouette path draws floors and their shafts below the cut (#9296).
-                  { includeProjection: true, includeEdges: true, includeHiddenLines: false, mergeLines: true, useGPU: false, signal: controller.signal },
+                  {
+                    includeProjection: true,
+                    includeEdges: true,
+                    includeHiddenLines: false,
+                    mergeLines: true,
+                    likeCuts: singleMaterialCutKey(liveState, liveState.ifcDataStore ?? null),
+                    useGPU: false,
+                    signal: controller.signal,
+                  },
                 );
                 assertStable();
                 return next;

@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/store/slices/drawing2DSlice.annotationActions.ts
++++ b/apps/viewer/src/store/slices/drawing2DSlice.annotationActions.ts
+@@ -65,6 +65,7 @@
+       measure2DSnapPoint: null,
+       polygonArea2DPoints: [],
+       cloudAnnotation2DPoints: [],
++      dimension2DPoints: [],
+       textAnnotation2DEditing: null,
+       selectedAnnotation2D: null,
+     };

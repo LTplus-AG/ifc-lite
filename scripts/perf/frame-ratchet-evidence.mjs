@@ -52,6 +52,11 @@ export const CRITERIA = {
   toleranceStep: 0.005,
   scripted: { scenarios: ['orbit', 'hover'], metrics: ['frames', 'missed_vsyncs', 'frames_without_raf'] },
   throttled: { scenarios: ['orbit', 'hover'], metrics: ['rendered_frames', 'idle_frames', 'gpu_submits', 'gpu_draws', 'gpu_write_kib'] },
+  diagnostic: {
+    scenarios: ['streaming-load', 'orbit', 'hover'],
+    metrics: ['gpu_write_vertex_kib', 'gpu_write_index_kib', 'gpu_write_uniform_kib', 'gpu_write_storage_kib',
+      'gpu_write_other_kib', 'gpu_texture_write_kib', 'gpu_write_calls', 'gpu_write_largest_kib'],
+  },
 };
 
 const round = (v, digits = 6) => Math.round(v * 10 ** digits) / 10 ** digits;
@@ -76,6 +81,7 @@ function excluded(scenario, metric) {
   for (const [rule, why] of [
     ['scripted', 'fixed by the scripted scenario, not by the app'],
     ['throttled', '#6975: follows the adaptive render throttle under SwiftShader'],
+    ['diagnostic', '#13694: splits gpu_write_kib to explain a move, never gated on its own'],
   ]) {
     const c = CRITERIA[rule];
     if (c.scenarios.includes(scenario) && c.metrics.includes(metric)) return { kind: 'informational', rule, reason: why };
@@ -94,6 +100,7 @@ export function rowVerdict({ fixture, scenario, metric }, builds, seed, measured
   const thin = stats.filter((s) => s.n < CRITERIA.minAdmittedRuns);
   if (thin.length) throw new Error(`${fixture}/${scenario}/${metric}: build ${thin[0].commit} has ${thin[0].n} admitted runs (< ${CRITERIA.minAdmittedRuns})`);
   const seeded = builds[seed];
+  if (!seeded) throw new Error(`${fixture}/${scenario}/${metric}: seed build ${seed} does not report this row`);
   const top = stats.find((s) => s.commit === seed);
   const at = measuredAt[seeded.runs[seeded.values.indexOf(top.max)]];
   if (stats.every((s) => s.exact)) {
@@ -122,6 +129,8 @@ export function computeRows(artifacts, seed) {
     const [fixture, scenario, metric] = key.split('/');
     const builds = {};
     for (const a of admitted) {
+      // A row the rig added later (#13694) is judged only on the builds that report it.
+      if (!(key in a.values)) continue;
       const b = (builds[a.commit] ??= { runs: [], values: [] });
       b.runs.push(a.run);
       b.values.push(a.values[key]);

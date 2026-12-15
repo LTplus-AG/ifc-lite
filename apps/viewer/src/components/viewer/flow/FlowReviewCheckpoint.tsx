@@ -20,6 +20,7 @@ import { registerEnglish, type TranslationKey } from '@/i18n';
 import { flowReviewEn } from '@/i18n/catalogues/flow-review.en';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
+import { Button } from '@/components/ui/button';
 import { approveReview, loadGraphReview, rejectReview, useFlowReview, viewerSourceDigest, type ReviewProblem } from '@/lib/flow/review-session';
 import { FlowValuePreview } from './FlowValuePreview';
 import { FLOW_BUTTON, FLOW_PRIMARY_BUTTON } from './flow-button';
@@ -77,7 +78,7 @@ export function FlowReviewCheckpoint({ doc, onResume }: {
   const proposal = shown ? [...checkpointProposal(shown)] : [];
 
   return (
-    <section aria-labelledby={headingId} className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border px-3 py-2 text-2xs" data-flow-review>
+    <section aria-labelledby={headingId} className="shrink-0 overflow-y-auto border-t border-border px-3 py-2 text-2xs" style={{ maxHeight: '45%' }} data-flow-review>
       <div className="flex flex-wrap items-center gap-2">
         <h3 id={headingId} className="text-xs font-medium">{t('flowReview.title')}</h3>
         {shown && <span className="font-mono text-muted-foreground">{t('flowReview.digest', { digest: shown.proposalDigest.slice(0, 12) })}</span>}
@@ -105,14 +106,14 @@ export function FlowReviewCheckpoint({ doc, onResume }: {
       {problem && <p role="alert" className="mt-1 text-danger">{problemText(t, problem)}</p>}
       {(shown?.state === 'prepared' || shown?.state === 'reviewed') && (
         <div className="mt-2 flex gap-2">
-          <button type="button" className={FLOW_PRIMARY_BUTTON} disabled={busy || running} onClick={() => void approve()}>
+          <Button variant="ghost" type="button" className={`${FLOW_PRIMARY_BUTTON} text-2xs`} disabled={busy || running} onClick={() => void approve()}>
             {t(shown.state === 'prepared' ? 'flowReview.approve' : 'flowReview.resume')}
-          </button>
-          {shown.state === 'prepared' && <button type="button" className={button} disabled={busy || running} onClick={() => void rejectReview()}>{t('flowReview.reject')}</button>}
+          </Button>
+          {shown.state === 'prepared' && <Button variant="ghost" type="button" className={`${button} text-2xs`} disabled={busy || running} onClick={() => void rejectReview()}>{t('flowReview.reject')}</Button>}
         </div>
       )}
       {shown && shown.state !== 'prepared' && shown.state !== 'applying' && shown.state !== 'reviewed' && (
-        <button type="button" className={`${button} mt-2`} onClick={() => useFlowReview.setState({ checkpoint: null, problem: null })}>{t('flowReview.dismiss')}</button>
+        <Button variant="ghost" type="button" className={`${button} mt-2 text-2xs`} onClick={() => useFlowReview.setState({ checkpoint: null, problem: null })}>{t('flowReview.dismiss')}</Button>
       )}
     </section>
   );

@@ -48,7 +48,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
 
   'view.lens': { label: 'Linsen', description: 'Der Bereich Linsen: Elemente nach Regeln einfärben und filtern.' },
   'view.environment': { label: 'Umgebung', description: 'Der Bereich Umgebung: Himmel, Lichtvorgaben und Sonnenstand.' },
-  'view.render': { label: 'Fotorealistisches Rendern', description: 'Der experimentelle Render-Modus mit Pfadverfolgung.' },
+  'view.render': { label: 'Fotorealistisches Rendern', description: 'Das Modell in Live erkunden oder ein Standbild mit Trace verfeinern.' },
   'view.appearance': { label: 'Erscheinungsbild', description: 'Der Bereich Erscheinungsbild: Bilder und Texturen auf Modelloberflächen.' },
   'view.drawings': { label: '2D-Pläne', description: 'Der Bereich Zeichnung: 2D-Grundrisse und -Schnitte, die aus dem Modell erzeugt werden.' },
   'view.presentation': { label: 'Gespeicherte Ansichten und Präsentation', description: 'Der Bereich Präsentation und die Befehle, die eine Ansicht darin speichern.' },
@@ -66,6 +66,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'data.charts': { label: 'Diagramme', description: 'Der Bereich Diagramme.' },
   'data.schedule': { label: 'Bauablauf', description: 'Der Bereich Terminplan (4D) und seine Befehle.' },
   'data.cost': { label: 'Kosten', description: 'Der Bereich Kosten (5D).' },
+  'data.lca': { label: 'Ökobilanz', description: 'Der Bereich Ökobilanz: Materialwirkungen aus einer KBOB-Ausgabe, mit Varianten.' },
   'data.zones': { label: 'Zonen', description: 'Der Bereich Zonen.' },
   'data.documents': { label: 'Dokumente', description: 'Der Bereich Dokument: Berichtsseiten aus Modelldaten.' },
   'data.linked-records': { label: 'Verknüpfte Datensätze', description: 'Der Bereich Verknüpfte Datensätze.' },
@@ -81,6 +82,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'automate.flows': { label: 'Flows', description: 'Der Bereich Flow: Automatisierung mit Knoten.' },
   'automate.extensions': { label: 'Erweiterungen', description: 'Erweiterungen und Profile installieren und ausführen. Ist es aus, starten installierte Erweiterungen nicht.' },
 
+  'ai.ifcrender': { label: 'IFCRender', description: 'Architekturbilder mit eigenem Gemini-API-Schlüssel erstellen oder eine Ansicht für die Gemini-App vorbereiten.' },
   'ai.assistant': { label: 'KI-Assistent',
     description: 'Jede KI-Funktion: der Bereich Assistent, der KI-Chat im Bereich Skript, „Mit KI besprechen“, die IDS- und Flow-Assistenten, Ideen für Erweiterungen, die lokale Agent-Brücke und die Einstellungen für KI-Schlüssel.' },
 

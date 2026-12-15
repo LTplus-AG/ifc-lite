@@ -9,6 +9,7 @@
 
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, Diamond, CircleDot, Flag, GripVertical, CalendarDays } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { FlattenedTask } from './schedule-utils';
@@ -195,7 +196,8 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                         />
                       )}
                       {hasChildren ? (
-                        <button
+                        <Button
+                          variant="ghost"
                           type="button"
                           aria-expanded={expanded}
                           aria-label={t(expanded
@@ -211,22 +213,22 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                             // row selection in the parent cell.
                             if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
                           }}
-                          className="w-4 h-4 flex items-center justify-center text-muted-foreground hover:text-foreground"
+                          className="h-4 w-4 rounded-none p-0 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3"
                         >
                           {expanded ? (
                             <ChevronDown className="w-3 h-3" />
                           ) : (
                             <ChevronRight className="w-3 h-3" />
                           )}
-                        </button>
+                        </Button>
                       ) : (
                         <span className="w-4 h-4 inline-block" />
                       )}
 
                       {task.isMilestone ? (
-                        <Diamond className="w-3 h-3 text-amber-500 fill-amber-500" />
+                        <Diamond className="w-3 h-3 text-status-warn fill-status-warn" />
                       ) : task.taskTime?.isCritical ? (
-                        <Flag className="w-3 h-3 text-red-500 fill-red-500" />
+                        <Flag className="w-3 h-3 text-status-danger fill-status-danger" />
                       ) : (
                         <CircleDot className="w-3 h-3 text-primary/70" />
                       )}
@@ -235,7 +237,7 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                         className={cn(
                           'truncate',
                           task.isMilestone && 'font-semibold',
-                          task.taskTime?.isCritical && 'text-red-600',
+                          task.taskTime?.isCritical && 'font-medium text-danger',
                         )}
                         title={task.name || task.globalId}
                       >
@@ -272,9 +274,10 @@ export const GanttTaskTree = memo(function GanttTaskTree({
           </tbody>
         </table>
       </div>
-      <button
+      <Button
+        variant="ghost"
         type="button"
-        className="w-full flex-1 cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        className="h-auto w-full flex-1 cursor-default rounded-none p-0 hover:bg-transparent focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         style={{ minHeight: GANTT_BOTTOM_GUTTER_HEIGHT }}
         aria-label={t('schedule.taskTree.clearSelectionAriaLabel')}
         onClick={onBackgroundClick}

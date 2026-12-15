@@ -32,7 +32,7 @@ export interface PointPickSizing {
   clickTolerancePx?: number;
 }
 
-export interface PickPassTargets {
+interface PickPassTargets {
   readonly color: GPUTexture;
   readonly depth: GPUTexture;
 }

@@ -62,6 +62,8 @@ export function statements(db: D1Like, r: TickReport): D1Statement[] {
   );
 
   for (const run of r.runs) {
+    // An unreadable run (or an unlisted tip's placeholder, run 0) says nothing: it must not overwrite a run's audited jobs (#13708).
+    if (run.unreadable) continue;
     const jobs = jobsJson(run.jobs);
     out.push(
       db

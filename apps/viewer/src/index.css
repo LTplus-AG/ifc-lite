@@ -57,7 +57,7 @@
    own tone, on the same paper/ink axis (the mix with the luminance the
    cool grey before it had, so every overlay contrast holds): it is the
    model's backdrop, mirrored by
-   `getThemeClearColor` in `utils/viewportUtils.ts` (`VIEWPORT_CANVAS_HEX`);
+   `getThemeClearColor` in `utils/viewportTheme.ts` (`VIEWPORT_CANVAS_HEX`);
    change both together.
    ═══════════════════════════════════════════════════════════════════════════ */
 :root {

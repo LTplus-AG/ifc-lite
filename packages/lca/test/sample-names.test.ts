@@ -277,11 +277,16 @@ describe('sample material names (#13669, #13691)', () => {
       'Granitplatte U. A', 'MDF Platte I.A', 'MDF Platte 0,1 W/m KU',
       // CodeRabbit on 5442a61500: a privative across a `:` part.
       'Sand lime brick mortar: free',
+      // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
+      'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
+      'Granite slab:Oak', 'MDF board: PU', 'Floors:Granite worktop', 'Granitplatte rau', 'Granite slab sandblasted', 'Granite slab textured',
+      'Granite worktop sandblasted', 'Granite worktop textured', 'Granite slab + EP 20 m²', 'Granite slab + EP 20 m³',
+      'Granite plan;2;de travail', 'Granite plan ½ de travail', 'Granitplatte Typ P.U.A.', 'Granitplatte 2U·A',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
     expect(strict).toEqual(all(unknown, null));
-    const kept = ['Granitplatte rau', 'Granitplatte geschliffen', 'Granite slab honed', 'Sand lime masonry standard', 'Granitplatte gebürstet'];
+    const kept = ['Granitplatte geschliffen', 'Granite slab honed', 'Sand lime masonry standard', 'Granitplatte gebürstet'];
     expect(await assigned(kept)).toEqual({ ...all(kept, '11.015'), 'Sand lime masonry standard': '02.002' });
     expect(await assigned(['Granitplatte geschliffen grau 30 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
       'Granitplatte geschliffen grau 30 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
@@ -317,6 +322,10 @@ describe('sample material names (#13669, #13691)', () => {
       'MDF Platte brut': '07.012', 'Sand lime brick roh': '02.002',
       // Mutation on f5af88d345: units after a number besides m, l, t, g.
       'MDF Platte 500 N': '07.012', 'Sand lime brick 230 V': '02.002',
+      // Astra on 5442a61500: level and category wrappers, units glued to a number, a symbol before `≤`.
+      'EG:MDF Platte:123456': '07.012', 'Étage B:MDF board:123456': '07.012', 'Level 2:Sand lime brick 175': '02.002', '1.OG:Granitplatte': '11.015',
+      'Curtain Panel:Granite cladding': '11.015', 'Generic Models:MDF board': '07.012', 'MDF board 18mmx1220mmx2440mm': '07.012',
+      'MDF board 20°C': '07.012', 'MDF board 2kg/m': '07.012', 'MDF board d≤20 mm': '07.012',
       // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
       'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).

@@ -79,7 +79,8 @@ export const BINDER_WORDS = ['fuge', 'fugen'];
 /** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
 export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
 /** Floor, roof and ceiling places; beside a worktop, a second form ({@link contradicts}). */
-const NOT_WORKTOP = new Set(['floor', 'boden', 'sol', 'plancher', 'roof', 'dach', 'toiture', 'ceiling', 'decke', 'plafond']);
+const NOT_WORKTOP = new Set(['floor', 'floors', 'boden', 'boeden', 'sol', 'plancher', 'roof', 'roofs', 'dach', 'toiture', 'ceiling', 'ceilings', 'decke',
+  'decken', 'plafond']);
 
 /**
  * Folded words that may stand beside any decisive key, with its family's
@@ -89,13 +90,13 @@ const NOT_WORKTOP = new Set(['floor', 'boden', 'sol', 'plancher', 'roof', 'dach'
  */
 /** Rough or textured stone finishes: a qualifier beside MDF or sand-lime (`MDF brut`), another slab beside stone ({@link contradicts}). */
 const STONE_FINISHES = new Set(['raw', 'roh', 'brut', 'rough', 'split', 'gespalten', 'flamed', 'geflammt', 'flamme', 'gestockt', 'boucharde',
-  'bush', 'hammered', 'tumbled', 'leathered']);
+  'bush', 'hammered', 'tumbled', 'leathered', 'rau', 'sandblasted', 'gestrahlt', 'textured', 'strukturiert']);
 export const QUALIFIERS = new Set([
   'facade', 'fassade', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', ...NOT_WORKTOP,
   // Finish; not one that names a KBOB variant (polished 11.017, cut 11.016), which only the entry's own name allows (Opus on 71ce31fac4)
   'honed', 'geschliffen', 'adouci', 'brushed', 'gebuerstet', 'brosse', ...STONE_FINISHES,
-  'sandblasted', 'gestrahlt', 'natur', 'natural', 'naturel',
-  'naturelle', 'rau', 'matt', 'matte', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert',
+  'natur', 'natural', 'naturel',
+  'naturelle', 'matt', 'matte', 'satin', 'smooth', 'glatt',
   // Laid
   'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
   // Colour
@@ -159,6 +160,14 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
   if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
+/**
+ * Words of a `:` wrapper part beside the key's part: Revit categories and joinery trades (`Casework:MDF board:123456`, `Möbel: MDF`)
+ * (Opus on 5442a61500). With an id, a level or {@link QUALIFIERS} they are the only words such a part may hold.
+ */
+export const WRAPPER_WORDS = new Set(['basic', 'casework', 'furniture', 'systems', 'curtain', 'panel', 'panels', 'compound', 'model', 'models', 'specialty', 'equipment', 'millwork', 'moebel', 'innenausbau', 'ausbau', 'schreiner',
+  'schreinerarbeiten', 'waende', 'mobilier', 'meuble', 'meubles', 'menuiserie', 'agencement']);
+/** A `:` part that is an id or a level (`123456`, `EG`, `1.OG`, `Level 2`, `Étage B`), folded. */
+export const ID_OR_LEVEL = /^[^a-z]*$|^\W*(?:\d+\W*)?(?:eg|og|ug|dg|kg|level|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\W*[a-z0-9]{1,3})?\W*$/;
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
 export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);

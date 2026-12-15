@@ -12,33 +12,37 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, contradicts, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
-/** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
-const ABBREVIATED = /(?<![a-z])(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ae(?:\.|$))/g;
+/** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
+ * lone letter (`Typ P.U.A.`) (Astra on a28d8566f1, 5442a61500). */
+const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ae(?:\.|$))/g;
 /** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
 const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
-const THICKNESS = /(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|m)(?!\p{L})))/giu;
+const THICKNESS = /(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|dm|m)(?![\p{L}\d])))/giu;
+/** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
+const GLUED_DIMENSION = /(\d)\s*(mm|cm|dm|m)?\s*[x×]\s*(?=\d)/giu;
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
- * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). A letter
+ * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `2kg/m`, `20°C`) and a dimension `x` (`60 cm x 60`). A letter
  * glued to a number is lone too (`2K`, `60P.U.`). Of the rest, two in a row
  * are a code (`Typ P U`, `p=u`, `60 P.U.`); one alone is known as `à`, German `u.`, a type (`Typ A`, `KS-L`), a symbol before `=`
- * (`d=30`) or a fire class (`B-s1, d0`).
+ * or `≤` (`d=30`, `d≤20`) or a fire class (`B-s1, d0`).
  */
 const LONE = /(?<![a-z])[a-z](?![a-z0-9])/g;
 const KNOWN_BEFORE = /(?:typ|type|variante|klasse|class|ks)\W*$/;
-const KNOWN_AFTER = /^(?:\s*=|\W*s\d)/;
-const LETTER_PAIR = /(?<![a-z0-9])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
+const KNOWN_AFTER = /^(?:\s*[=≤≥<>]|\W*s\d)/;
+const LETTER_PAIR = /(?<![a-z])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
 /** A lone letter next, `x` or a symbol or fire class aside: a unit is no unit beside a spelled code (`2 S U`, not `3 m, d=30`). */
 const NEXT_LONE = /^[^a-z0-9]+[a-wyz](?![a-z0-9])(?!\s*=|\W*s\d)/;
 const DIMENSION_BEFORE = new RegExp(`(?:\\d|${UNITS})$`);
 const plain = (l: string, before: string, after: string) =>
   /[cdjlmnst]/.test(l) && /^['’]\s*[a-z]{2}/.test(after) ||
   l === 'x' && DIMENSION_BEFORE.test(before) && /^\s*\d/.test(after) ||
-  /[mltgwnhsv]/.test(l) && /\d$/.test(before) && !NEXT_LONE.test(after);
+  /[mltgwnhsv]/.test(l) && /\d(?:\s*[a-z]{1,2}\s*\/)?$/.test(before) && !NEXT_LONE.test(after) ||
+  /[cf]/.test(l) && /\d\s*°$/.test(before);
 const known = (l: string, before: string, after: string) =>
   l === 'a' || l === 'u' || KNOWN_BEFORE.test(before) || KNOWN_AFTER.test(after);
 const lonelyLetter = (flat: string) => {
@@ -88,14 +92,13 @@ export const isFamilyKey = (key: string, families: readonly string[]) => familie
  * mean the mortar (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A
  * decisive key decides only when every other word is a known qualifier
  * ({@link QUALIFIERS}): not `Sand lime brick Steinwolle`, `MDF Sand`. A stone-look product
- * (`Granit Optik Platte`, `Ceramic tiles granite`) is never decided. `vocabulary` holds every word of the dataset's entry names.
+ * (`Granit Optik Platte`, `Ceramic tiles granite`) is never decided.
  */
 export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
-  vocabulary: ReadonlySet<string>,
 ): boolean {
-  const read = normalized(materialName);
+  const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ');
   const parts = clauses(read);
   const name = parts.join(' ; ');
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
@@ -128,16 +131,22 @@ export function undecided(
   if (deciding.length === 0) return true;
   // A character outside the closed set may hide another key or material (`M̶D̶F̶ Holz`, `🅟🅤 MDF Platte`, `MDF Holz: ρU`).
   if (outsideCharset(materialName)) return true;
-  // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`, `plan;;de`), though the synonyms read it as one.
-  if (/(?<!\p{L})plans?[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*de(?!\p{L})|(?<!\p{L})de[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*travail(?!\p{L})/iu.test(read)) return true;
-  // The micro sign is a unit (`80 µm`).
-  const flat = folded(name.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  // `plan de travail` split by marks or digits is no worktop phrase (`plan;de;travail`, `plan;;de`, `plan 2 de`), though the synonyms read it as one.
+  if (/(?<!\p{L})plans?\P{L}*[^\p{L}\s-]\P{L}*de(?!\p{L})|(?<!\p{L})de\P{L}*[^\p{L}\s-]\P{L}*travail(?!\p{L})/iu.test(read)) return true;
+  // A `:` part without a deciding key must be a wrapper: an id, a level, a Revit category or qualifiers only (`Casework:MDF board:123456`,
+  // `EG:MDF Platte`); anything else may be another material (`Granite slab:Marble`) (Opus on 5442a61500).
+  const decidingWords = deciding.flatMap((c) => c.words);
+  const keyedParts = new Set(words.flatMap((w, i) => (decidingWords.includes(w) ? [partOf[i]] : [])));
+  const keyed = (k: number) => keyedParts.size === 0 || keyedParts.has(k);
+  const level = parts.map((p, k) => !keyed(k) && ID_OR_LEVEL.test(folded(p)));
+  if (byPart.some((ws, k) => !keyed(k) && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
+  // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
+  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
   if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
-  const decidingWords = deciding.flatMap((c) => c.words);
   const unitWords = [...decidingWords];
   const rest = words.flatMap((w, i) => {
     if (without.has(i)) return [];
@@ -158,9 +167,6 @@ export function undecided(
   const formWords = forms.flatMap((f) => [...f]).filter((x) => x.length > 5);
   const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
-  // A `:` part without a deciding key is a wrapper (`Casework:MDF board:123456`): only a word of an entry's name there may be another product.
-  const keyedParts = new Set(words.flatMap((w, i) => (decidingWords.includes(w) ? [partOf[i]] : [])));
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
-  return rest.some(([w, i]) => contradicts(forms, w) ||
-    !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w) && (keyedParts.has(partOf[i]) || vocabulary.has(w)));
+  return rest.some(([w, i]) => contradicts(forms, w) || keyed(partOf[i]) && !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));
 }

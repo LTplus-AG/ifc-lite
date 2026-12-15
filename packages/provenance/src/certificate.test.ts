@@ -705,6 +705,14 @@ describe('verifyCertificate: property-numeric names compare under NFC (#13756)',
     if (!result.ok) expect(result.reason).toBe('claim-scalar-delta-after-mismatch');
   });
 
+  it('a non-string claim property from untrusted JSON fails the claim instead of throwing', async () => {
+    const tampered = JSON.parse(JSON.stringify(claim(NFD, 2)));
+    tampered.claims[0].property = 5;
+    const result = await verifyCertificate(tampered, snapshots(2));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('claim-scalar-delta-before-mismatch');
+  });
+
   it('a pset holding both spellings is ambiguous and never resolves a value', async () => {
     const ambiguous: PropertySetPayload = {
       name: 'Pset_WallCommon',

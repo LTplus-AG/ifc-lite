@@ -16,7 +16,10 @@
  *
  * The merged verdict for a class prefers `clear` over `not-applicable`: a
  * model claiming `clear` is claiming it looked at real code for that class
- * and it held up, which is stronger evidence.
+ * and it held up, which is stronger evidence. Only explicit verdicts are
+ * weighed when any model gave one, so an explicit `not-applicable` beats an
+ * inferred `clear` (#13758). A class every model left unlabelled is emitted
+ * without `verdict`, so the validator infers it again and warns.
  *
  * THE MERGED ROW MUST SURVIVE `checkClassPass`, because that is what decides
  * whether the merge's own consumer -- the real validator, run for real on the
@@ -40,7 +43,7 @@
  * model actually has a usable, non-colliding row.
  */
 
-import { DEFECT_CLASSES, CLASS_VERDICTS, MIN_WHY_CHARS, normaliseWhy } from './defect-classes.mjs';
+import { DEFECT_CLASSES, CLASS_VERDICTS, MIN_WHY_CHARS, normaliseWhy, withDefaultVerdict } from './defect-classes.mjs';
 
 /**
  * @param {{model: string, obj: object}[]} parsed schema-valid answers only
@@ -52,17 +55,21 @@ export function mergeClassPass(parsed) {
   const withClassPass = parsed.filter((p) => Array.isArray(p.obj?.class_pass));
   if (withClassPass.length === 0) return undefined;
 
+  // A model naming a class twice contributes nothing for it: neither row is
+  // its answer. A row with no verdict gets one from `withDefaultVerdict`, the
+  // same way `checkClassPass` reads it, and is marked as inferred.
   const rowFor = (obj, cls) => {
-    const row = obj.class_pass.find((r) => r && typeof r === 'object' && r.class === cls);
+    const found = obj.class_pass.filter((r) => r && typeof r === 'object' && r.class === cls);
+    if (found.length !== 1) return null;
+    const row = withDefaultVerdict(found[0]);
     if (
-      !row ||
       !CLASS_VERDICTS.includes(row.verdict) ||
       typeof row.why !== 'string' ||
       row.why.trim().length < MIN_WHY_CHARS
     ) {
       return null;
     }
-    return row;
+    return { row, inferred: row !== found[0] };
   };
 
   // Preference only -- see the module doc comment.
@@ -75,12 +82,18 @@ export function mergeClassPass(parsed) {
   const merged = [];
   for (const cls of DEFECT_CLASSES) {
     const candidates = withClassPass
-      .map(({ model, obj }) => ({ model, row: rowFor(obj, cls) }))
-      .filter((c) => c.row !== null);
+      .map(({ model, obj }) => {
+        const found = rowFor(obj, cls);
+        return found && { model, ...found };
+      })
+      .filter(Boolean);
     if (candidates.length !== withClassPass.length) continue; // not every contributing model passed this class
 
-    const verdict = candidates.some((c) => c.row.verdict === 'clear') ? 'clear' : 'not-applicable';
-    const verdictCandidates = candidates.filter((c) => c.row.verdict === verdict);
+    // An explicit verdict outranks an inferred one, whichever way it points.
+    const explicit = candidates.filter((c) => !c.inferred);
+    const pool = explicit.length > 0 ? explicit : candidates;
+    const verdict = pool.some((c) => c.row.verdict === 'clear') ? 'clear' : 'not-applicable';
+    const verdictCandidates = pool.filter((c) => c.row.verdict === verdict);
     const ordered = [
       ...verdictCandidates.filter((c) => c.model === anchorModel),
       ...verdictCandidates.filter((c) => c.model !== anchorModel),
@@ -97,7 +110,9 @@ export function mergeClassPass(parsed) {
       why = `${why} (per ${chosen.model})`;
     }
     usedWhys.add(normaliseWhy(why));
-    merged.push({ class: cls, verdict, why });
+    // An all-inferred class leaves `verdict` off, so the validator infers it
+    // again from the same reason and still warns that it did.
+    merged.push(explicit.length > 0 ? { class: cls, verdict, why } : { class: cls, why });
   }
   return merged;
 }

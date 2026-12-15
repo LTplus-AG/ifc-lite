@@ -116,9 +116,10 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   const comments = new Map<number | 'control', RawComment[]>();
   const viaRest = new Set<number | 'control'>();
   const capped = new Set<number>();
+  // One made after the tick began may postdate the head it would bind to, by GraphQL as by REST: the next tick reads it.
+  const beforeTick = (c: RawComment | null) => c === null || Date.parse(c.createdAt) < now;
   for (const [target, ws] of byTarget) {
-    // One made after the tick began may postdate the head it would bind to, by GraphQL as by REST: the next tick reads it.
-    const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null && Date.parse(c.createdAt) < now);
+    const read = ws.flatMap((w) => w.nodes.filter(beforeTick)).filter((c): c is RawComment => c !== null);
     const floor = floorOf(target);
     if (!ws.every((w) => covers(w, floor))) {
       const issue = target === 'control' ? controlIssue : target;
@@ -133,8 +134,9 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
-    const cut = nodes.filter((c) => c === null || Date.parse(c.createdAt) < now);
-    return viaRest.has(target) && nullsListed(cut, comments.get(target) ?? [], floorOf(target), now) ? (comments.get(target) ?? []) : cut;
+    const cut = nodes.filter(beforeTick);
+    const merged = comments.get(target) ?? [];
+    return viaRest.has(target) && nullsListed(cut, merged, floorOf(target), now) ? merged : cut;
   };
   return { comments, covered, capped, fill };
 }
@@ -151,9 +153,10 @@ function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly R
     if (nodes[i] !== null) continue;
     let j = i;
     while (j < nodes.length && nodes[j] === null) j++;
-    const lo = i > 0 ? Date.parse((nodes[i - 1] as RawComment).createdAt) : Number.NaN;
+    if (i === 0) return false; // nothing dates a leading null
+    const lo = Date.parse((nodes[i - 1] as RawComment).createdAt);
     const hi = j < nodes.length ? Date.parse((nodes[j] as RawComment).createdAt) : now;
-    if (!(lo >= floor) || extra.filter((t) => t >= lo && t <= hi).length < j - i) return false;
+    if (lo < floor || extra.filter((t) => t >= lo && t <= hi).length < j - i) return false;
     i = j;
   }
   return true;

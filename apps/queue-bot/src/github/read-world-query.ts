@@ -18,7 +18,7 @@
  *   verifies the remaining pages at the same head. A truncated file list is completed by REST in the reader.
  */
 
-import { parseCommand } from '../core/commands.js';
+import { commandVerb } from '../core/commands.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
@@ -37,7 +37,7 @@ const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 /** Optional `Grok-Bot-Finding: <what it fixes>` trailer. */
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
 /** A comment that runs as `/queue approve-workflows`: its first `/queue` line, as `parseCommand` reads it (#13768 review). */
-const isApproval = (c: RawComment): boolean => { const p = !isBotComment(c) && parseCommand(c.body); return !!p && p.kind === 'ok' && p.command.verb === 'approve-workflows'; };
+const isApproval = (c: RawComment): boolean => !isBotComment(c) && commandVerb(c.body) === 'approve-workflows';
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 

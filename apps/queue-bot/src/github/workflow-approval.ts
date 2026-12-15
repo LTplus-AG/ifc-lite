@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { matchesAny } from '../core/glob.js';
-import { WORKFLOW_PATHS } from '../core/readiness.js';
+import { approvalMatters, WORKFLOW_PATHS } from '../core/readiness.js';
 import type { PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 
@@ -57,11 +57,6 @@ export async function carryWorkflowApproval(
     pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha, verifiedHeadSha: pr.headSha };
   }
   return { ...prior, comparison: { headSha: pr.headSha, unchanged } };
-}
-
-/** True when the PR's workflow approval decides its admission: it changes workflow files the policy holds. */
-export function approvalMatters(pr: PrState, policy: QueuePolicy): boolean {
-  return policy.readiness.workflowChanges !== 'allow' && pr.changesFiles.some(isWorkflowPath);
 }
 
 function isWorkflowPath(path: string): boolean {

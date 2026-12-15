@@ -31,6 +31,7 @@
 import { stagingPrefix } from '../core/plan.js';
 import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
+import { approvalMatters } from '../core/readiness.js';
 import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
@@ -51,7 +52,7 @@ import { addPrNode } from './null-nodes.js';
 import { collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow } from './comment-read.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
-import { approvalMatters, carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
+import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -169,8 +170,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   // A PR or the control issue read as null holds `readAt`; a PR with comments REST did not reach holds its own floor, as
   // does one with a floor that was not read this tick (#13724 review). Only that PR waits, not the repo.
   const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
-  const unread = Object.keys(opts.cursor.floors ?? {}).filter((k) => !raws.windows.some((w) => String(w.target) === k)).map(Number);
-  const floors = Object.fromEntries([...unread, ...read.capped].map((n) => [String(n), floorOf(n)]));
+  const notRead = Object.keys(opts.cursor.floors ?? {}).map(Number).filter((n) => !read.comments.has(n));
+  const floors = Object.fromEntries([...notRead, ...read.capped].map((n) => [String(n), floorOf(n)]));
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, floors, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }
 

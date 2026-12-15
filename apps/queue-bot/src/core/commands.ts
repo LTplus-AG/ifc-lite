@@ -134,6 +134,12 @@ export function parseCommand(body: string): ParseResult {
   return result.kind === 'ok' ? { ...result, extraLines: lines.length - 1 } : result;
 }
 
+/** The verb a comment runs, as `parseCommand` reads its first `/queue` line; null when none runs. */
+export function commandVerb(body: string): Verb | null {
+  const p = parseCommand(body);
+  return p.kind === 'ok' ? p.command.verb : null;
+}
+
 function reasonOf(tokens: string[]): string {
   return tokens.join(' ').slice(0, MAX_REASON);
 }

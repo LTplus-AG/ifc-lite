@@ -263,7 +263,8 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     phase = 'boot';
     page = await openViewerPage(context, `${baseUrl}/${query}`);
     lanes[coldLane] = { lane: coldLane, ok: true, ...(await measuredOpen('cold')) };
-    meta.adapter = await page.evaluate(() => globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null);
+    meta.adapter = await cdpBound(page.evaluate(() => globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null), 'CDP adapter read')
+      .catch((e) => ({ error: String(e) })); // metadata only: a stalled read does not fail the sample
     meta.gpuHealthCold = await cdpBound(readGpuHealth(page, consoleLogs), 'CDP GPU health').catch((e) => ({ error: String(e) }));
     if (gpuUnhealthy(meta.gpuHealthCold) || meta.crashed) {
       throw new Error(meta.crashed ? 'renderer crashed' : gpuUnhealthy(meta.gpuHealthCold));
@@ -329,7 +330,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
       await cdpBound(page.screenshot({ path: join(outDir, `FAILED-${tag}.png`) }), 'CDP screenshot')
         .catch(() => { /* swallow-ok: the failure screenshot is a best-effort extra; the sample's error is recorded */ });
     }
-    // A cold read that already failed (over CDP: timed out) is the answer; reading again would wait a second bound.
+    // A cold read that already failed is the answer (over CDP it timed out: reading again would wait a second bound).
     if (!meta.gpuHealth && meta.gpuHealthCold?.error) meta.gpuHealth = meta.gpuHealthCold;
     if (!meta.gpuHealth && page) meta.gpuHealth = await cdpBound(readGpuHealth(page, consoleLogs), 'CDP GPU health').catch((e) => ({ error: String(e) }));
     // A failure taints every lane of this sample that had not already finished cleanly before it.

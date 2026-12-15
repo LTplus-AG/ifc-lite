@@ -29,7 +29,7 @@ import { openAndWaitInteractive, openViewerPage, startViewerServer } from './vie
 import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
 import { NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
-import { closeProbeContext, openProbeContext, privateDisplay, runLaunch, stageFile } from './load-scoreboard-launch.mjs';
+import { closeProbeContext, exitAfterDrain, openProbeContext, privateDisplay, runLaunch, stageFile } from './load-scoreboard-launch.mjs';
 
 /** The installed Chrome's flags for a local launch off Linux (no Vulkan flags, no private display). */
 const LOCAL_ARGS = ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
@@ -164,7 +164,9 @@ async function main() {
   // Over CDP from WSL, overlays and the cold-open fixtures live in Windows' own temp dir, so Windows Chrome reads them
   // natively instead of through \\wsl.localhost (9P); the fixtures are copied once, at the top of the try below,
   // outside every timer.
-  const launch = runLaunch(true), winTemp = launch.stageDir;
+  // Unstaged, the overlays are written under this machine's tmpdir(): Chrome reads them like the fixtures.
+  const readPaths = [...fixtures.map((f) => join(ROOT, f.path)), tmpdir()];
+  const launch = runLaunch(true, process.env, undefined, readPaths), winTemp = launch.stageDir;
   const sessions = Object.fromEntries(fixtures.map((f) => [f.name, []]));
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
   const provenance = {
@@ -208,4 +210,6 @@ async function main() {
   console.log(JSON.stringify({ ...report(), sessions: undefined }, null, 2));
 }
 
-main().catch((err) => { console.error(err.message); process.exit(1); });
+// On success an attached Chrome's socket that never closed must not keep the process alive.
+main().then(() => exitAfterDrain(),
+  (err) => { console.error(err.message); process.exit(1); });

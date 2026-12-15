@@ -35,7 +35,7 @@ import { nativeSample } from './load-scoreboard-native.mjs';
 import { BOOT_FIXTURE, BROWSER_LANES, DEFAULT_LANES, LANES, elementDiffVerdict, elementsFileFor, renderMarkdown, summarize } from './load-scoreboard-report.mjs';
 import { browserShares, diffElements, uiQuietValue } from './load-scoreboard-stats.mjs';
 import { identityRow, identityRowReopens, identityWanted } from './load-scoreboard-identity.mjs';
-import { checkReferenceLaunchMode, checkResumeLaunchMode, privateDisplay, referenceFloors, runLaunch } from './load-scoreboard-launch.mjs';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, exitAfterDrain, measuredFixturePaths, privateDisplay, referenceFloors, runLaunch } from './load-scoreboard-launch.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -198,7 +198,7 @@ async function run(opt) {
     done = doneLaneKeys(earlier = readFileSync(samplesPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
   }
   const order = existsSync(join(out, 'order.json')) ? JSON.parse(readFileSync(join(out, 'order.json'), 'utf8')) : buildOrder(plan);
-  const launch = runLaunch(Boolean(order.browser)), aaRef = opt['aa-reference'] ?? plan.aaReference; // once per run: every row stages alike
+  const launch = runLaunch(Boolean(order.browser), process.env, undefined, measuredFixturePaths(plan.fixtures, opt.fixtures?.split(','), process.cwd())), aaRef = opt['aa-reference'] ?? plan.aaReference; // once per run: every row stages alike
   if (aaRef && order.browser) checkReferenceLaunchMode(JSON.parse(readFileSync(aaRef, 'utf8')).host, launch.provenance, aaRef); // floors of another launch never apply
   const hostPath = join(out, 'host.json'), previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
   checkResumeLaunchMode([...(previous?.segments ?? []), ...earlier], launch.provenance); // rows too: host.json may be missing
@@ -370,8 +370,8 @@ function report(opt) {
     }
   }
   const aaPath = opt['aa-reference'] ?? plan.aaReference ?? null;
-  const floors = aaPath ? referenceFloors(aaPath, samples) : null; // refused when the rows ran another launch
   const host = existsSync(join(out, 'host.json')) ? JSON.parse(readFileSync(join(out, 'host.json'), 'utf8')) : null;
+  const floors = referenceFloors(aaPath, samples, host); // the rows are one launch, host.json's, and the reference's
   const summary = summarize(plan, samples, { floors });
   // Second and third measures never cost the wall report: their failure only makes them unavailable (review #10138).
   try {
@@ -395,6 +395,6 @@ if (isMainEntry(import.meta.url)) {
     console.error('usage: load-scoreboard.mjs run --plan plan.json --out DIR [--resume] [--aa-reference report.json]\n       load-scoreboard.mjs report --out DIR [--plan plan.json] [--aa-reference report.json]');
     process.exit(2);
   }
-  // On success an attached Chrome's socket that never closed must not keep the process alive (unref: no wait otherwise).
-  Promise.resolve(commands[opt.command](opt)).then(() => setTimeout(() => process.exit(0), 5000).unref(), (err) => { console.error(err?.stack ?? err); process.exit(1); });
+  // On success an attached Chrome's socket that never closed must not keep the process alive: armed once stdout drained.
+  Promise.resolve(commands[opt.command](opt)).then(() => exitAfterDrain(), (err) => { console.error(err?.stack ?? err); process.exit(1); });
 }

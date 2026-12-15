@@ -1255,17 +1255,22 @@ parametric-objects PRs that touch ingest get a before and after.
   which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
   and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
   Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
-  `chromeArgs`, `fixturesStaged` and `fixtureRead` (`staged`, `9p` from WSL with no Windows temp dir, or `direct` when
-  the harness runs on Chrome's own host), and the report names CDP rows and those that read their fixture through 9P.
-  `--resume` checks the earlier segments and rows and refuses to mix launches; an A/A `report.json` floors only browser
-  runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands, and by a standalone
-  `report` against the rows; native-only runs are not checked, a reference with no host record is refused). Over CDP a
-  staged, a 9P-read and a directly read fixture count as different launches. The CDP connect, context, protocol sends,
-  detach, closes, GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session
-  has no timeout of its own; other page-level calls keep the probe's usual waits. From WSL the run resolves Windows' temp dir once and copies each fixture there before its
-  open, untimed, so Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe
-  the WSL machine running the harness, not the Chrome host. Both IFCX probes use one launch
-  (`load-scoreboard-launch.mjs`) and record the same launch modes.
+  `chromeArgs`, `fixturesStaged` and `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
+  path resolves under `/mnt/<drive>/` (a custom WSL automount root reads as `9p`), `mixed` when some do; `direct` when
+  the harness runs on Chrome's own host), and
+  the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
+  refuses to mix launches. A report's browser rows must be one launch and match `host.json` (its top level and each
+  segment), and an A/A `report.json`
+  floors only browser runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands,
+  and by a standalone `report` against the rows; native-only runs are not checked, a reference with no host record is
+  refused). Over CDP each fixture-read kind counts as a different launch, and records from before `fixtureRead` match
+  nothing. The CDP connect, context, protocol sends, detach, closes, the open's own page reads, the adapter and
+  GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session has no timeout
+  of its own; other page-level calls (e.g. the warm-reopen preparation) have no timeout of their own, as in a local
+  launch. From WSL the run resolves Windows' temp dir once and copies each fixture there before its open, untimed, so
+  Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine
+  running the harness, not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`) and record
+  the same launch modes.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
@@ -1285,7 +1290,8 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
   with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
   when set, and the installed Chrome on other hosts. Over CDP from WSL the fixtures and overlays are read from Windows'
-  temp dir (copied once, untimed). Provenance records the launch mode, the flags, the isolation and whether the run
+  temp dir (copied once, untimed); when that dir is not found, the overlays sit in WSL's tmpdir and the run records
+  a `9p` or `mixed` read. Provenance records the launch mode, the flags, the isolation and whether the run
   was inside benchmark admission (`timedEvidence`).
 - **What it measures.** Each round is a fresh Chrome profile (a fresh browser context over `IFC_GPU_CDP_URL`) per
   fixture of `ifcx-load-plan.json`: one cold open, then commits in that page, 5 rounds of 5 by default. Both use the

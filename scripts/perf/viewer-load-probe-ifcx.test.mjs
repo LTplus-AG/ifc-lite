@@ -265,7 +265,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
     };
 
     const cdpRef = join(dir, 'aa-cdp.json');
-    writeRef(cdpRef, { launchMode: 'cdp', segments: [{ launchMode: 'cdp' }] });
+    writeRef(cdpRef, { launchMode: 'cdp', fixtureRead: 'direct', segments: [{ launchMode: 'cdp', fixtureRead: 'direct' }] });
     const local = compare(cdpRef, {});
     assert.equal(local.status, 1);
     assert.match(local.stderr, /measured with launch mode cdp, this run is local/);
@@ -292,6 +292,13 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
     assert.equal(viaWrapper.status, 2);
     assert.match(viaWrapper.stderr, /measured with launch mode cdp, this run is local/);
     assert.equal(existsSync(join(ifcxOut, 'ifcx-plan.json')), false, 'no plan landed');
+
+    // An IFC_SCOREBOARD_STAGE_DIR inherited from an earlier shell is not the wrapper's: it resolves its own launch.
+    const inherited = spawnSync(process.execPath, [wrapper, 'run', '--out', join(dir, 'ifcx-out-2'), '--base-dist', dist, '--branch-dist', dist,
+      '--aa-reference', stagedRef], { encoding: 'utf8', env: { ...env, IFC_GPU_CDP_URL: 'http://127.0.0.1:9', IFC_SCOREBOARD_STAGE_DIR: '/nonexistent/stale-stage' } });
+    assert.equal(inherited.status, 2);
+    assert.doesNotMatch(inherited.stderr, /names a missing dir/);
+    assert.match(inherited.stderr, /measured with launch mode cdp\+staged, this run is cdp \(/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -305,7 +312,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -326,7 +333,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, cd
   if (!cdp) delete process.env.IFC_GPU_CDP_URL;
   const never = () => new Promise(() => {});
 
-  const events = { cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], contextClosed: false, browserClosed: false, detached: false };
+  const events = { gpuReads: 0, cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], contextClosed: false, browserClosed: false, detached: false };
   const fakePage = {
     on: () => {},
     goto: async () => {},
@@ -358,8 +365,9 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, cd
       if (src.includes('__benchFrameTimes')) return { frames: [115], gl: { draws: 0, times: [] } };
       if (src.includes('__benchLongTasks')) return { now: 1000, tasks: [] };
       if (src.includes('geometryResult')) return [{ name: 'm', identity: 'elements=1 hashed=0 bytes-hashed=1 unhashed=0 conflicts=0 sig=0000000100000001', elements: { 1: 'd1' }, unhashedIds: [], hashed: 0, dataHashed: 1, unhashed: 0, conflicts: 0, flat: { meshes: 1, triangles: 1, instancedElements: 0, signature: '1' }, entities: 1 }];
-      if (src.includes('__ifc_lite_render_stats__')) return { vendor: 'nvidia', architecture: 'blackwell' };
-      if (arg === '__IFC_LITE_LOAD_TRACE__') return hang || hangGpu ? never() : { 'gpu.devices': 1, 'gpu.deviceLost': 0, 'gpu.deviceReplacements': 0, 'gpu.uncapturedErrors': 0 };
+      if (src.includes('__ifc_lite_render_stats__')) return hangAdapter ? never() : { vendor: 'nvidia', architecture: 'blackwell' };
+      if (arg === '__IFC_LITE_LOAD_TRACE__' && ++events.gpuReads && (hang || hangGpu)) return never();
+      if (arg === '__IFC_LITE_LOAD_TRACE__') return { 'gpu.devices': 1, 'gpu.deviceLost': 0, 'gpu.deviceReplacements': 0, 'gpu.uncapturedErrors': 0 };
       return null;
     },
   };
@@ -475,6 +483,24 @@ test('a resume checks the recorded rows, and a standalone report refuses floors 
     const reported = spawnSync(process.execPath, [scoreboard, 'report', '--plan', planPath, '--out', cdpOut, '--aa-reference', localAa], { encoding: 'utf8', env });
     assert.equal(reported.status, 1);
     assert.match(reported.stderr, /measured with launch mode local, this run is cdp\+staged/);
+
+    // With no reference at all, an A/A report's own floors still need one launch: mixed rows publish nothing.
+    const mixedOut = join(dir, 'mixed-out');
+    mkdirSync(mixedOut);
+    writeFileSync(join(mixedOut, 'samples.jsonl'), browserRow({}) + browserRow({ side: 'branch', launchMode: 'cdp', fixtureRead: 'direct' }));
+    const mixed = spawnSync(process.execPath, [scoreboard, 'report', '--plan', planPath, '--out', mixedOut], { encoding: 'utf8', env });
+    assert.equal(mixed.status, 1);
+    assert.match(mixed.stderr, /the rows mix launch modes \(local, cdp\)/);
+    assert.equal(existsSync(join(mixedOut, 'report.json')), false, 'no floors published');
+
+    // Rows of one launch that host.json says ran another: not one run.
+    const hostOut = join(dir, 'host-out');
+    mkdirSync(hostOut);
+    writeFileSync(join(hostOut, 'samples.jsonl'), browserRow({}));
+    writeFileSync(join(hostOut, 'host.json'), JSON.stringify({ launchMode: 'cdp', fixtureRead: 'direct', segments: [{ launchMode: 'cdp', fixtureRead: 'direct' }] }));
+    const hostMismatch = spawnSync(process.execPath, [scoreboard, 'report', '--plan', planPath, '--out', hostOut], { encoding: 'utf8', env });
+    assert.equal(hostMismatch.status, 1);
+    assert.match(hostMismatch.stderr, /the rows ran launch mode local, but host\.json records cdp/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -511,12 +537,28 @@ test('a CDP sample whose open reads never answer fails within its bound (#13035)
 });
 
 test('a CDP sample whose GPU-health read never answers after a clean open fails within its bound (#13035)', async () => {
-  const { sampleArgs, restore } = await cdpSampleRig({ hangGpu: true });
+  const { events, sampleArgs, restore } = await cdpSampleRig({ hangGpu: true });
   let timer;
   try {
     const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
     const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
     assert.match(String(sample.meta.gpuHealthCold?.error), /CDP GPU health did not answer within 100 ms/);
+    assert.equal(events.gpuReads, 1, 'the failed cold read is reused, not waited on a second time');
+    assert.equal(sample.meta.gpuHealth, sample.meta.gpuHealthCold);
+  } finally {
+    clearTimeout(timer);
+    restore();
+  }
+});
+
+test('a CDP sample whose adapter read never answers fails within its bound (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hangAdapter: true });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
+    assert.match(String(sample.meta.adapter?.error), /CDP adapter read did not answer within 100 ms/);
+    assert.equal(sample.lanes['browser-cold'].ok, true, 'adapter metadata does not fail a clean open');
   } finally {
     clearTimeout(timer);
     restore();
@@ -544,7 +586,7 @@ test('a CDP sample uploads a staged copy of the fixture and removes it afterward
 });
 
 test('a scoreboard run resolves its launch once: no browser row is local, a CDP run stages in one dir and says so (#13035)', async () => {
-  const { runLaunch } = await import('./load-scoreboard-launch.mjs');
+  const { measuredFixturePaths, runLaunch } = await import('./load-scoreboard-launch.mjs');
   const env = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' };
   let lookups = 0;
   const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
@@ -554,11 +596,37 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   assert.deepEqual([cdp.stageDir, cdp.provenance.launchMode, cdp.provenance.fixturesStaged, lookups], ['/mnt/c/Temp', 'cdp', true, 1]);
   const unstaged = runLaunch(true, env, () => null);
   assert.deepEqual([unstaged.stageDir, unstaged.provenance.fixturesStaged, unstaged.provenance.fixtureRead], [null, false, 'direct'], 'off WSL: read directly');
-  assert.equal(runLaunch(true, { ...env, WSL_DISTRO_NAME: 'Ubuntu' }, () => null).provenance.fixtureRead, '9p', 'from WSL with no stage dir: 9P');
+  // From WSL with no stage dir, the fixture paths decide: under /mnt/<drive>/ Windows reads its own disk, else 9P.
+  const { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const wsl = { ...env, WSL_DISTRO_NAME: 'Ubuntu' }, noStage = () => null;
+  const linux = mkdtempSync(join(tmpdir(), 'ifcx-read-'));
+  try {
+    writeFileSync(join(linux, 'a.ifcx'), '{}');
+    const readOf = (paths) => runLaunch(true, wsl, noStage, paths).provenance.fixtureRead;
+    assert.equal(readOf([join(linux, 'a.ifcx')]), '9p');
+    assert.equal(readOf(['/mnt/c/models/a.ifcx', '/mnt/d/b.ifcx']), 'direct');
+    assert.equal(readOf([join(linux, 'a.ifcx'), '/mnt/c/models/a.ifcx']), 'mixed');
+    assert.equal(readOf([]), 'unknown', 'no paths: nothing to classify');
+    // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.
+    const plan = [{ name: 'win', path: '/mnt/c/models/a.ifcx' }, { name: 'wsl', path: 'a.ifcx' }];
+    assert.deepEqual(measuredFixturePaths(plan, ['win'], linux), ['/mnt/c/models/a.ifcx']);
+    assert.equal(readOf(measuredFixturePaths(plan, ['win'], linux)), 'direct');
+    assert.equal(readOf(measuredFixturePaths(plan, undefined, linux)), 'mixed');
+    // A symlink is classified by where it resolves: a link in WSL to a file on the Windows disk is a direct read.
+    const onWindowsDisk = '/mnt/c/Windows/win.ini';
+    if (existsSync(onWindowsDisk)) {
+      symlinkSync(onWindowsDisk, join(linux, 'link.ifcx'));
+      assert.equal(readOf([join(linux, 'link.ifcx')]), 'direct');
+    }
+    assert.equal(runLaunch(true, env, noStage, [join(linux, 'a.ifcx')]).provenance.fixtureRead, 'direct', 'off WSL: Chrome reads its own disk');
+  } finally {
+    rmSync(linux, { recursive: true, force: true });
+  }
   assert.equal(cdp.provenance.fixtureRead, 'staged');
   assert.deepEqual([runLaunch(true, {}, tempDir).provenance.fixturesStaged, lookups], [false, 1], 'a local run looks up no Windows temp dir');
   // The IFCX wrapper resolved it already and hands its stage dir down (empty: none): the child does not look again.
-  const { tmpdir } = await import('node:os');
   assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir).stageDir, lookups], [tmpdir(), 1]);
   // A handed dir that is gone would make the child another launch than the one the wrapper checked: refused.
   assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: '/nonexistent/ifcx-stage' }, tempDir), /names a missing dir/);
@@ -566,7 +634,7 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
 });
 
 test('a resume or reference never mixes staged and 9P-read CDP rows, and the report names the 9P rows (#13035)', async () => {
-  const { checkReferenceLaunchMode, checkResumeLaunchMode, launchSection } = await import('./load-scoreboard-launch.mjs');
+  const { checkReferenceLaunchMode, checkResumeLaunchMode, launchSection, referenceFloors } = await import('./load-scoreboard-launch.mjs');
   const staged = { launchMode: 'cdp', fixturesStaged: true, fixtureRead: 'staged' };
   const viaNinep = { launchMode: 'cdp', fixturesStaged: false, fixtureRead: '9p' }, direct = { launchMode: 'cdp', fixturesStaged: false, fixtureRead: 'direct' };
   assert.doesNotThrow(() => checkResumeLaunchMode([staged], staged));
@@ -574,14 +642,63 @@ test('a resume or reference never mixes staged and 9P-read CDP rows, and the rep
   // A CDP harness on Chrome's own host reads no fixture through 9P: its own launch, neither staged nor 9P.
   assert.throws(() => checkResumeLaunchMode([viaNinep], direct), /an earlier segment or row ran cdp\+9p, this one is cdp \(/);
   assert.throws(() => checkResumeLaunchMode([viaNinep], staged), /an earlier segment or row ran cdp\+9p, this one is cdp\+staged/);
+  // An unstaged CDP record from before fixtureRead was recorded may have read through 9P or directly: matches nothing.
+  const unrecorded = { launchMode: 'cdp', fixturesStaged: false };
+  assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'mixed' }], viaNinep), /ran cdp\+mixed, this one is cdp\+9p/);
+  assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'unknown' }], { launchMode: 'cdp', fixtureRead: 'unknown' }), /ran cdp\+unrecorded, this one is cdp\+unrecorded/, 'two unknown reads are not one launch');
+  assert.throws(() => checkReferenceLaunchMode({ launchMode: 'cdp' }, { launchMode: 'cdp' }, 'ref.json'), /launch mode cdp\+unrecorded, this run is cdp\+unrecorded/);
+  assert.throws(() => checkResumeLaunchMode([unrecorded], direct), /ran cdp\+unrecorded, this one is cdp \(/);
+  assert.throws(() => checkReferenceLaunchMode({ ...unrecorded, segments: [unrecorded] }, viaNinep, 'aa/report.json'), /cdp\+unrecorded/);
   assert.doesNotThrow(() => checkReferenceLaunchMode({ ...staged, segments: [staged] }, staged, 'aa/report.json'));
   assert.throws(() => checkReferenceLaunchMode({ ...staged, segments: [staged, viaNinep] }, staged, 'aa/report.json'), /cdp\+staged\+cdp\+9p/);
   // A report with no host record says nothing about its launch: never assumed local.
   assert.throws(() => checkReferenceLaunchMode(undefined, { launchMode: 'local' }, 'aa/report.json'), /has no host record/);
   const cdpRow = (fixtureRead) => ({ lane: 'browser-cold', launchMode: 'cdp', fixturesStaged: fixtureRead === 'staged', fixtureRead });
   const sectionOf = (cdpRows) => launchSection(cdpRows).join('\n');
-  assert.match(sectionOf([cdpRow('staged'), cdpRow('9p'), cdpRow('direct')]), /1 of the CDP rows read the fixture through \\\\wsl\.localhost \(9P\)/);
+  // host.json's own launch counts as much as its segments'.
+  const directRow = cdpRow('direct');
+  assert.equal(referenceFloors(null, [directRow], { ...directRow, segments: [directRow] }), null);
+  assert.throws(() => referenceFloors(null, [directRow], { launchMode: 'local', segments: [directRow] }), /host\.json records cdp\+local|host\.json records local\+cdp/);
+  assert.match(sectionOf([cdpRow('staged'), cdpRow('9p'), cdpRow('direct')]), /1 of the CDP rows ran a plan whose fixtures \(all or some\) were read through \\\\wsl\.localhost \(9P\)/);
+  assert.match(sectionOf([cdpRow('mixed'), cdpRow('9p')]), /2 of the CDP rows ran a plan/, 'a plan that reads some fixtures over 9P is named too');
   assert.doesNotMatch(sectionOf([cdpRow('staged'), cdpRow('direct')]), /9P/, 'a direct read is not named a 9P read');
+});
+
+test('exitAfterDrain lets a slow stdout reader get every byte before the exit, and still exits (#13035)', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const launchModule = new URL('./load-scoreboard-launch.mjs', import.meta.url).href;
+  // The child stays alive on a listening socket, as on a Chrome socket that never closed; it writes 2 MB to a pipe.
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `import { exitAfterDrain } from ${JSON.stringify(launchModule)};
+    import { createServer } from 'node:net'; createServer().listen(0);
+    process.stdout.write('x'.repeat(2_000_000)); exitAfterDrain({ graceMs: 100, fallbackMs: 20000 });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  child.stdout.pause();
+  const childExit = new Promise((done) => child.on('close', done)); // after its stdout ended: every byte counted.
+  await new Promise((done) => setTimeout(done, 600)); // longer than graceMs: a timer armed before the drain would exit here.
+  let bytes = 0;
+  child.stdout.on('data', (chunk) => { bytes += chunk.length; });
+  child.stdout.resume();
+  const code = await childExit;
+  assert.equal(code, 0);
+  assert.equal(bytes, 2_000_000);
+
+  // A reader that never drains: the fallback still ends the process, with the exit code already set.
+  const stalled = spawn(process.execPath, ['--input-type=module', '-e', `import { exitAfterDrain } from ${JSON.stringify(launchModule)};
+    import { createServer } from 'node:net'; createServer().listen(0);
+    process.stdout.write('x'.repeat(2_000_000)); process.exitCode = 3; exitAfterDrain({ graceMs: 100, fallbackMs: 300 });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  stalled.stdout.pause();
+  let timer;
+  const exited = new Promise((done) => stalled.on('exit', done));
+  const deadline = new Promise((done) => { timer = setTimeout(() => done('still running after 5 s'), 5000); });
+  const outcome = await Promise.race([exited, deadline]);
+  clearTimeout(timer);
+  stalled.kill();
+  assert.equal(outcome, 3);
+});
+
+test('privateDisplay takes 2..65535 with any host form libxcb parses, and refuses the desktop and wrapped numbers (#13035)', async () => {
+  const { privateDisplay } = await import('./load-scoreboard-launch.mjs');
+  for (const display of [':97', 'unix:97.0', '[::1]:97.0', 'tcp/[::1]:97.0', 'inet6/[::1]:97.0', ':65535']) assert.equal(privateDisplay(display), true, display);
+  for (const display of [':0', ':1', ':0.0', 'unix:0', ':65536', ':4294967296', '[::1]:0', 'tcp/[::1]:0', '', undefined]) assert.equal(privateDisplay(display), false, String(display));
 });
 
 test('stageFile removes its dir when the copy fails, and its cleanup never throws (#13035)', async () => {
@@ -741,13 +858,13 @@ test('ifcx-commit-cost requires private Xvfb DISPLAY or IFC_GPU_CDP_URL on Linux
     assert.match(r1.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/);
 
     // :4294967296 and :65536 wrap in libxcb (display 0); the number is capped at 65535.
-    for (const display of [':0', ':1', ':0.0', 'unix:0', ':1.0', 'localhost:0', ':4294967296', ':65536', '[::1]:0']) {
+    for (const display of [':0', ':1', ':0.0', 'unix:0', ':1.0', 'localhost:0', ':4294967296', ':65536', '[::1]:0', 'tcp/[::1]:0']) {
       const r = spawnSync(process.execPath, [script, '--dist', dist, '--fixtures', 'not-a-fixture'], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
       assert.equal(r.status, 1);
       assert.match(r.stderr, /Linux run needs a private Xvfb DISPLAY.*IFC_GPU_CDP_URL/, `the desktop display ${display} is refused`);
     }
     // A private display parses past the guard; the unknown fixture then stops the run before any browser starts.
-    for (const display of [':97', 'unix:97.0', '[::1]:97.0', ':65535']) {
+    for (const display of [':97', 'unix:97.0', '[::1]:97.0', ':65535', 'tcp/[::1]:97.0', 'inet6/[::1]:97.0']) {
       const r = spawnSync(process.execPath, [script, '--dist', dist, '--fixtures', 'not-a-fixture'], { encoding: 'utf8', env: { ...envNoDisplay, DISPLAY: display } });
       assert.equal(r.status, 1);
       assert.match(r.stderr, /not-a-fixture is not in ifcx-load-plan\.json/, `the private display ${display} is accepted`);

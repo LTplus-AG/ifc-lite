@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync 
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkReferenceLaunchMode, runLaunch } from './load-scoreboard-launch.mjs';
+import { checkReferenceLaunchMode, measuredFixturePaths, runLaunch } from './load-scoreboard-launch.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 import { loadPlan } from './load-scoreboard.mjs';
@@ -91,14 +91,17 @@ function main(opt) {
   const out = resolve(opt.out);
   const planPath = join(out, 'ifcx-plan.json');
   // Once, ignoring any inherited hand-down: the child gets this stage dir, so the check and the rows see one launch.
-  const launch = runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: undefined });
+  const { stageDir } = runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: undefined });
+  const selected = opt.fixtures?.split(',');
+  const launchOf = (plan) => runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: stageDir ?? '' }, undefined,
+    measuredFixturePaths(plan.fixtures, selected, resolve(HERE, '../..'))); // the measured fixtures decide 9P or not
   if (opt.resume) {
     // The run reuses its order.json, sides and floor: resume exactly the plan it started with.
     if (!existsSync(planPath)) throw new Error(`--resume needs ${planPath}; start a new run without --resume`);
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
     const saved = JSON.parse(readFileSync(planPath, 'utf8'));
-    if (saved.aaReference) checkAaReference(saved, opt.fixtures?.split(','), launch);
+    if (saved.aaReference) checkAaReference(saved, selected, launchOf(saved));
   } else {
     for (const f of ['ifcx-plan.json', 'samples.jsonl', 'order.json']) if (existsSync(join(out, f))) throw new Error(`${join(out, f)} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
@@ -106,7 +109,7 @@ function main(opt) {
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
     for (const name of opt.fixtures?.split(',') ?? []) if (!plan.fixtures.some((f) => f.name === name)) throw new Error(`--fixtures: ${name} is not in the plan`);
-    if (plan.aaReference) checkAaReference(plan, opt.fixtures?.split(','), launch);
+    if (plan.aaReference) checkAaReference(plan, selected, launchOf(plan));
     // Run load-scoreboard's own plan checks (fixture files, unique names) from the repo root before the plan lands,
     // so a plan the child would refuse never strands the out dir.
     mkdirSync(out, { recursive: true });
@@ -121,7 +124,7 @@ function main(opt) {
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);
   // Fixture paths in the plan are relative to the repository root; the floor travels in the plan.
   const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..'),
-    env: { ...process.env, IFC_SCOREBOARD_STAGE_DIR: launch.stageDir ?? '' } });
+    env: { ...process.env, IFC_SCOREBOARD_STAGE_DIR: stageDir ?? '' } });
   if (child.error) throw child.error;
   if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);
   return child.status ?? 1;

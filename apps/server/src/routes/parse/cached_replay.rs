@@ -356,13 +356,10 @@ fn build_replay_events(
     for (batch_number, (data, mesh_count, bases)) in batches.into_iter().enumerate() {
         // A pipeline batch cut into several frames reported its progress once,
         // after its last frame: its frames share a checkpoint.
-        let mut reported = true;
-        processed = match &per_batch_processed {
-            Some(checkpoints) => {
-                reported = checkpoints.get(batch_number + 1) != Some(&checkpoints[batch_number]);
-                checkpoints[batch_number]
-            }
-            None => processed + mesh_count,
+        let reported;
+        (processed, reported) = match &per_batch_processed {
+            Some(c) => (c[batch_number], c.get(batch_number + 1) != Some(&c[batch_number])),
+            None => (processed + mesh_count, true),
         };
         events.push(sse(&ParquetStreamEvent::Batch {
             data,

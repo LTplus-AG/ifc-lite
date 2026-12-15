@@ -267,7 +267,10 @@ impl StreamingParquetCacheWriter {
     /// The bytes the three tables hold so far: the fill is skipped past the
     /// request's charge, since it lives in the server outside the worker.
     pub fn buffered_bytes(&self) -> usize {
-        self.mesh_w.inner().len() + self.vert_w.inner().len() + self.idx_w.inner().len()
+        [&self.mesh_w, &self.vert_w, &self.idx_w]
+            .iter()
+            .map(|w| w.inner().len() + w.in_progress_size())
+            .sum()
     }
 
     /// Close all three writers and assemble the `[len][mesh][len][vert][len][idx]`

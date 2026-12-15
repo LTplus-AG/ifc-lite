@@ -56,8 +56,8 @@ pub(super) fn read_frames(
     (rx, fed)
 }
 
-/// One frame, or `None` at the end; a batch frame is held to `batch_limit`
-/// (`0`: to `limit`). Each read gets `silence`, so a frame that keeps
+/// One frame, or `None` at the end, held to `limit`, a batch frame to
+/// `batch_limit` (`0`: none). Each read gets `silence`, so a frame that keeps
 /// arriving, however slowly, is not taken as stalled.
 pub(super) async fn read_frame(
     out: &mut (impl AsyncRead + Unpin),
@@ -71,10 +71,7 @@ pub(super) async fn read_frame(
     }
     fill(out, &mut header[1..], silence).await?;
     let (tag, len) = parse_header(&header).map_err(io_error)?;
-    let limit = match tag {
-        Tag::Batch if batch_limit > 0 => batch_limit,
-        _ => limit,
-    };
+    let limit = if tag == Tag::Batch { batch_limit } else { limit };
     let mut payload = vec![0u8; frame_len(len, limit)?];
     fill(out, &mut payload, silence).await?;
     Ok(Some(Frame {

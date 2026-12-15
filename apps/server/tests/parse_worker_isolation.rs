@@ -268,6 +268,7 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
             ("IFC_MAX_CONCURRENT_PARSES", "1"),
             ("IFC_ADMISSION_QUEUE_DEPTH", "0"),
             ("IFC_STREAM_IDLE_TIMEOUT_SECS", "120"),
+            ("IFC_METRICS_ENABLED", "true"),
         ],
     );
     // A stream whose client reads nothing: its worker parks at its pipe once
@@ -278,29 +279,30 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
     stream.write_all(head.as_bytes()).unwrap();
     // The server reads the body only once it has admitted the upload.
     stream.write_all(&upload).unwrap();
-    // With one slot and no queue, a parse is refused (503) while it is held.
-    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
-    assert_eq!(status, 503, "the upload never held the slot: {body}");
+    // Admitted, however slow the box. The gauge, not a refused probe: a 503
+    // sent before its upload is read can be lost to the connection reset.
+    let in_flight = |n: u32| get(&server, "/api/v1/metrics").1.contains(&format!("ifc_server_admission_in_flight {n}\n"));
+    let admitted = Instant::now();
+    while !in_flight(1) {
+        assert!(admitted.elapsed() < Duration::from_secs(30), "the stream was never admitted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     std::thread::sleep(Duration::from_millis(500));
-    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
-    assert_eq!(status, 503, "a parked stream gave its slot up: {body}");
+    assert!(in_flight(1), "a parked stream gave its slot up");
     drop(stream);
     let dropped = Instant::now();
 
     // Freed at once, not at the 120 s idle timeout.
-    loop {
-        let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
+    while !in_flight(0) {
         assert!(
             dropped.elapsed() < Duration::from_secs(10),
             "the dropped parse held its slot for {:?}",
             dropped.elapsed()
         );
-        if status == 200 {
-            break;
-        }
-        assert_eq!(status, 503, "{body}");
         std::thread::sleep(Duration::from_millis(20));
     }
+    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
+    assert_eq!(status, 200, "{body}");
     assert_still_serving(&mut server, "a dropped request");
 }
 

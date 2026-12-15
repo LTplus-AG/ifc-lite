@@ -52,14 +52,19 @@ pub const WORKER_FLAG: &str = "--parse-worker";
 /// Environment variable carrying the worker's live-heap limit in bytes.
 const LIMIT_ENV: &str = "IFC_PARSE_WORKER_LIMIT_BYTES";
 
-/// What a stream's charge keeps back for the server, out of the worker's
-/// `limit`: the server holds a few uncharged copies of the frame in flight
-/// (decoded meshes, JSON, the SSE line). The worker is held to the rest, and
-/// a batch frame larger than a quarter of the reserve, which only one mesh
-/// alone can make, is refused with `413`.
-pub(crate) fn stream_reserve(limit: u64) -> u64 {
-    let least = 4 * mesh_codec::BATCH_FRAME_BYTES as u64;
-    least.max(limit / 10).min(limit / 2)
+/// A stream's `limit` split into what its worker is held to and the largest
+/// batch frame the server reads (`0`, `0` with no budget). The rest is kept
+/// back for the server's uncharged copies of the frame in flight (decoded
+/// meshes, JSON, the SSE line): a tenth of the limit, at least 32 MiB, at most
+/// half. A batch frame past a quarter of that (at least the 8 MiB the worker
+/// cuts at), which only one mesh alone can make, is refused with `413`.
+pub(crate) fn stream_limits(limit: u64) -> (u64, u64) {
+    if limit == 0 {
+        return (0, 0);
+    }
+    let frame = mesh_codec::BATCH_FRAME_BYTES as u64;
+    let reserve = (4 * frame).max(limit / 10).min(limit / 2);
+    (limit - reserve, (reserve / 4).max(frame))
 }
 
 /// Where a job's frames go, on the worker side.

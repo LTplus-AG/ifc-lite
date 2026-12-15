@@ -85,11 +85,12 @@ async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
 /// frame is held to the worker's limit.
 #[tokio::test]
 async fn a_batch_frame_past_the_server_reserve_is_refused() {
-    use crate::parse_worker::stream_reserve;
-    assert_eq!(stream_reserve(0), 0, "no budget, no reserve");
-    assert_eq!(stream_reserve(1 << 30), (1 << 30) / 10);
-    assert_eq!(stream_reserve(100 * MIB), 32 * MIB);
-    assert_eq!(stream_reserve(40 * MIB), 20 * MIB, "at most half the limit");
+    use crate::parse_worker::stream_limits;
+    assert_eq!(stream_limits(0), (0, 0), "no budget, no limits");
+    let gib = 1u64 << 30;
+    assert_eq!(stream_limits(gib), (gib - gib / 10, gib / 40));
+    assert_eq!(stream_limits(100 * MIB), (68 * MIB, 8 * MIB));
+    assert_eq!(stream_limits(40 * MIB), (20 * MIB, 8 * MIB), "at most half the limit");
     let mut frames = Vec::new();
     write_frame(&mut frames, Tag::Batch, &[0; 64]).unwrap();
     write_frame(&mut frames, Tag::Event, &[0; 64]).unwrap();

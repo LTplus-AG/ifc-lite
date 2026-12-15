@@ -161,16 +161,6 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
             Ok(())
         }
     }
-    let surface = |id| {
-        ifc_lite_processing::MeshData::new(
-            id,
-            "IfcSlab".into(),
-            vec![0.5; 3 * 20_000],
-            vec![0.0; 3 * 20_000],
-            (0..20_000).collect(),
-            [0.5, 0.5, 0.5, 1.0],
-        )
-    };
     let meshes: Vec<_> = (0..400).map(surface).collect();
     let emit = Frames(Mutex::new(Vec::new()));
     let mut sink = FrameSink {
@@ -267,9 +257,6 @@ fn a_cut_batch_stops_at_the_first_frame_that_does_not_go_out() {
             Ok(())
         }
     }
-    let surface = |id| {
-        ifc_lite_processing::MeshData::new(id, "IfcSlab".into(), vec![0.5; 3 * 20_000], vec![0.0; 3 * 20_000], (0..20_000).collect(), [0.5; 4])
-    };
     let meshes: Vec<_> = (0..400).map(surface).collect();
     let emit = Gone(AtomicUsize::new(0));
     let mut sink = FrameSink {
@@ -284,4 +271,9 @@ fn a_cut_batch_stops_at_the_first_frame_that_does_not_go_out() {
     sink.on_batch(&meshes, 400, 400);
     assert!(sink.broken);
     assert_eq!(emit.0.load(Ordering::Relaxed), 1, "frames went on after the client left");
+}
+
+/// One 20,000-vertex surface, about 560 KiB encoded.
+fn surface(id: u32) -> ifc_lite_processing::MeshData {
+    ifc_lite_processing::MeshData::new(id, "IfcSlab".into(), vec![0.5; 3 * 20_000], vec![0.0; 3 * 20_000], (0..20_000).collect(), [0.5; 4])
 }

@@ -14,8 +14,8 @@
 //! [`cap_alloc::EXIT_MEMORY_LIMIT`] and the request fails with `413`; one the
 //! kernel kills, or that crashes, fails with `503`. The server keeps serving.
 //!
-//! The limit is what the request was charged against the admission budget
-//! (see `upload::charge_parse`). The allocator enforces it on the Rust heap;
+//! The limit is what the memory budget leaves beside the model; the request's
+//! charge only schedules (see `Admission::parse_limit`). The allocator enforces it on the Rust heap;
 //! on Linux a watch on the worker's anonymous resident set (`child.rs`)
 //! enforces it on everything else the worker maps, within 20 ms. Elsewhere
 //! memory outside the heap (stacks, allocator overhead) is not counted.

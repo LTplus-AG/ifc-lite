@@ -139,7 +139,7 @@ impl ParseQuery {
 }
 
 /// Charge `admission` for this request's parse and build its worker job,
-/// with the limit the charge paid for (see [`charge_parse`]). `raw_query` is
+/// with its worker's cap (see [`charge_parse`]). `raw_query` is
 /// the request's query string, which the worker parses as the route did.
 async fn charged_job(
     state: &AppState,

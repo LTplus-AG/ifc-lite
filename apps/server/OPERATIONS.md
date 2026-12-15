@@ -11,7 +11,7 @@ replica.
 | Variable | Default | Meaning |
 |---|---|---|
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` (= cores) | Parse jobs running at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted bytes at once (models plus their parse limits); `0` is an explicit opt-out that disables the byte gate and the worker's cap |
+| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted bytes at once (models plus their parse charges); `0` is an explicit opt-out that disables the byte gate and the worker's cap |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 * WORKER_THREADS` | Requests allowed to wait for a slot before immediate 503 |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits before 503 |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress for this long; `0` disables |
@@ -21,7 +21,7 @@ replica.
 An upload reserves `MAX_FILE_SIZE_MB` (at most the whole budget) while its
 body arrives (multipart rarely declares a length up front), and the body read
 refuses anything past `MAX_FILE_SIZE_MB`, as before. Once the model is in memory the charge is
-resized to the model plus its parse limit (below), and it is held until the
+resized to the model plus its parse charge (below), and it is held until the
 worker has exited, even if the client disconnects first. A request that needs
 more than the whole budget is refused with `413 MEMORY_BUDGET_EXCEEDED`
 rather than clamped down to it. A cache read is the exception: its charge is

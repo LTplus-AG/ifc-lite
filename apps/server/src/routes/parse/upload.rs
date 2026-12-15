@@ -44,7 +44,7 @@ pub(crate) async fn admit_upload(
     Ok((admission, file))
 }
 
-/// Parse limit factor for `POST /parse/metadata`.
+/// Parse charge factor for `POST /parse/metadata`.
 const METADATA_PARSE_MEM_FACTOR: u64 = 4;
 
 /// Charge `admission` for parsing a `model_bytes` model in a worker, and

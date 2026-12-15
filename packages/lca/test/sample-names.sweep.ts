@@ -82,7 +82,8 @@ const REALISTIC = [
     .flatMap((w) => [`MDF Platte ${w}`, `Panneau MDF ${w}`, `Sand lime brick ${w}`, `Granitplatte ${w}`]),
   // Astra and Opus on 03964789a0: steel grades, makers, a family prefix or treatment in its own part, more treatments and uses.
   'Stairs:St 37-2:Granitplatte 30 mm', 'MDF Platte 19 mm:Schicht St 37-2 2 mm', 'MDF Platte 10 St', 'Kalksandstein St 37', 'EGGER MDF™ Platte 19 mm',
-    'Kronospan MDF Platte 19 mm', 'SWISS KRONO MDF Platte 19 mm', 'Xella Kalksandstein 175', 'Silka Kalksandstein', 'Calsitherm calcium silicate 50 mm', 'Xella calcium silicate', 'MDF Platte 19 St 37-2', 'Plaqué granit',
+    'Kronospan MDF Platte 19 mm', 'SWISS KRONO MDF Platte 19 mm', 'Xella Kalksandstein 175', 'Silka Kalksandstein', 'Calsitherm calcium silicate 50 mm', 'Xella calcium silicate', 'MDF Platte 19 St 37-2', 'Plaqué granit', 'MDF Platte 19 mm W1000 ST9', 'MDF Platte 19 mm H1145 ST19',
+  'MDF Platte 19 mm:10 St. 2800 × 2070 mm', 'MDF Platte ST9', 'Schicht 2 St-37 2 mm:MDF Platte',
   'Dalle granit plaquée', 'Panneau MDF plaqué', 'Doors:M_Single-Flush:MDF board 19 mm',
     'EG:Türen:T-01 MDF 40 mm:lackiert', 'Granite slab:lackiert', 'MDF Platte:Eiche', 'Panneau MDF sans formol', 'Granite slab MR', 'Sand lime brick MR',
   ...['laccato', 'verniciato', 'impiallacciato', 'peint', 'plaqué', 'mélaminé', 'skirting', 'Wandverkleidung', 'Wandbekleidung', 'Türblatt', 'Fronten', 'MR',
@@ -232,7 +233,8 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (BINDER.test(affirmed)) return false;
   // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
   // `St` is Stück only after a number; oak veneer is a veneer.
-  const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\d\s*)st(?![\p{L}\d])(?!\.?\s*\d)/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
+  const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\b[WHUF]\d{3,4}\s*)ST\d{1,2}(?!\d)/gu, '$1')
+    .replace(/(\d\s*)st(?![\p{L}\d])(?![.\s-]*\d{2}(?:-\d)?(?![\d.,]|\s*(?:[x×]|[mcd]?m(?!\p{L}))))/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
   const known = knownFor(now);
   if (parts.some((p) => !KEYED.test(p) && !wrapper(p, known))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.

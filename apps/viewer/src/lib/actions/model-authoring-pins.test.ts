@@ -51,6 +51,19 @@ describe('parseSplitSnapshot (#13379)', () => {
     });
   }
 
+  it('rejects non-primitive split profile display fields before review (#13818)', () => {
+    for (const profile of [{ Type: { toString: null } }, { Type: 'I', XDim: [{ toString: null }] }]) {
+      const pin = { ...linear, chain: { ...linear.chain, profile } };
+      assert.throws(() => parseSplitSnapshot(pin, 'expected'), /full canonical native split shape/);
+    }
+  });
+
+  it('preserves primitive split profile display fields for review and comparison (#13818)', () => {
+    const profile = { Type: 'I', XDim: .2, Flag: false, Optional: null };
+    const pin = { ...linear, chain: { ...linear.chain, profile } };
+    assert.deepEqual(parseSplitSnapshot(structuredClone(pin), 'expected'), pin);
+  });
+
   it('refuses a linear profile that is not a record', () => {
     assert.throws(() => parseSplitSnapshot({ ...linear, chain: { ...linear.chain, profile: 'I' } }, 'expected'),
       /full canonical native split shape/);
@@ -63,6 +76,27 @@ describe('parseReplacementPin (#13379)', () => {
 
   it('returns the complete copied pin, not a reduced one', () => {
     assert.deepEqual(parseReplacementPin(structuredClone(pin), 'op'), pin);
+  });
+
+  const withTypeAttributes = (attributes: unknown[]) => ({
+    ...pin, types: [{ expressId: 9, record: { type: 'IFCWALLTYPE', attributes } }],
+  });
+
+  it('rejects non-primitive replacement type names before review (#13818)', () => {
+    for (const name of [{ toString: null }, [{ toString: null }]]) {
+      assert.throws(() => parseReplacementPin(withTypeAttributes(['t', null, name]), 'op'),
+        /complete nativeReplacementExpected evidence/);
+    }
+  });
+
+  it('preserves primitive and absent type names, and nested evidence outside the display slot (#13818)', () => {
+    for (const attributes of [
+      ['t', null], ['t', null, null], ['t', null, 0], ['t', null, false],
+      ['t', null, 'Type', null, ['#7']],
+    ]) {
+      const expected = withTypeAttributes(attributes);
+      assert.deepEqual(parseReplacementPin(structuredClone(expected), 'op'), expected);
+    }
   });
 
   it('refuses a type pin the review summary cannot read', () => {

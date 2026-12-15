@@ -175,15 +175,18 @@ export function measuredFixturePaths(fixtures, only, root) {
   return fixtures.filter((f) => !only || only.includes(f.name)).map((f) => resolve(root, f.path));
 }
 
+/** The namespace root's record: its parent is not listed, or is itself. */
+const isRoot = (mount, ids) => !ids.has(mount.parent) || mount.parent === mount.id;
+
 /**
  * The mount tree from a /proc/self/mountinfo text: each mount's id, parent id and mount point (escapes decoded), and
  * whether it is a Windows drive (drvfs: `drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it.
  * null when the table is unreadable or malformed, has no single namespace root, or has no drive mount (drives mounted
  * some other way, e.g. virtiofs): which reads are local is then unknown, never all 9P. Malformed: a record whose six
- * fixed fields (numeric id and parent, major:minor, absolute root and mount point, rw/ro options) do not check, whose
- * optional fields are not `tag[:n]` up to a lone `-`, or with no fstype, source field (it may print empty) or super
- * options (the rest of the line); a repeated id; or a mount the tree from the root (the one mount at `/` whose parent
- * is not listed) does not reach, such as an orphan or a parent cycle.
+ * fixed fields (numeric id and parent, major:minor, a root (a path, or nsfs's `net:[n]`), an absolute mount point,
+ * rw/ro options) do not check, with an empty optional field before the lone `-`, or with no fstype, source field (it
+ * may print empty) or super options (the rest of the line); a repeated id; or a mount the tree from the root (the
+ * one mount at `/` whose parent is unlisted or itself) does not reach, such as an orphan or a parent cycle.
  */
 export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/mountinfo', 'utf8')) {
   let text;
@@ -192,24 +195,22 @@ export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/m
   for (const entry of text.split('\n').filter(Boolean)) {
     const fields = entry.split(' ');
     const [id, parent, device, root, at, options] = fields;
-    if (fields.length < 6 || !/^\d+$/.test(id) || !/^\d+$/.test(parent) || !/^\d+:\d+$/.test(device) || !root.startsWith('/')
+    if (fields.length < 6 || !/^\d+$/.test(id) || !/^\d+$/.test(parent) || !/^\d+:\d+$/.test(device) || !root
       || !at.startsWith('/') || !/^r[wo](,|$)/.test(options)) return null;
     let sep = 6;
-    while (sep < fields.length && fields[sep] !== '-') if (!/^[a-z_]+(:\d+)?$/.test(fields[sep++])) return null;
+    while (sep < fields.length && fields[sep] !== '-') if (!fields[sep++]) return null; // tags are open-ended
     const [type, source] = fields.slice(sep + 1, sep + 3), superOptions = fields.slice(sep + 3).join(' '); // may hold ' - '
     if (!type || source === undefined || !superOptions) return null;
     mounts.push({ id, parent, at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
       drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(superOptions)) });
   }
   const ids = new Set(mounts.map((mount) => mount.id));
-  const roots = mounts.filter((mount) => !ids.has(mount.parent));
+  const roots = mounts.filter((mount) => isRoot(mount, ids));
   if (ids.size !== mounts.length || roots.length !== 1 || roots[0].at !== '/') return null;
-  const reached = new Set([roots[0].id]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const mount of mounts) if (!reached.has(mount.id) && reached.has(mount.parent)) { reached.add(mount.id); grew = true; }
-  }
-  return reached.size === mounts.length && mounts.some((mount) => mount.drive) ? mounts : null;
+  const children = Map.groupBy(mounts.filter((mount) => mount !== roots[0]), (mount) => mount.parent);
+  const reached = [roots[0]];
+  for (let i = 0; i < reached.length; i++) reached.push(...(children.get(reached[i].id) ?? []));
+  return reached.length === mounts.length && mounts.some((mount) => mount.drive) ? mounts : null;
 }
 
 /**
@@ -219,7 +220,7 @@ export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/m
  */
 export function visibleMount(real, mounts) {
   const ids = new Set(mounts.map((mount) => mount.id));
-  const roots = mounts.filter((mount) => mount.at === '/' && !ids.has(mount.parent));
+  const roots = mounts.filter((mount) => mount.at === '/' && isRoot(mount, ids));
   if (roots.length !== 1) return null;
   // The kernel's absolute lookup starts at the process root and never climbs into mounts stacked on `/`: neither does this.
   let current = roots[0];

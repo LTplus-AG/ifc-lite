@@ -798,8 +798,14 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     // An optional field never fills a missing fixed one, and the super options may not be empty.
     for (const [why, line] of [['optional field in the options slot', '3 2 0:3 / /mnt/c/x shared:1 - tmpfs src rw'],
       ['empty root', '3 2 0:3  /mnt/c/x rw - tmpfs src rw'], ['empty super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src '],
-      ['no super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src'], ['bad optional field', '3 2 0:3 / /mnt/c/x rw shared:x - tmpfs src rw']]) {
+      ['no super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src'], ['empty optional field', '3 2 0:3 / /mnt/c/x rw  shared:1 - tmpfs src rw']]) {
       assert.equal(windowsDriveMounts(() => `${good}\n${line}`), null, why);
+    }
+    // Real records still parse: an nsfs root (`ip netns add`, Docker), open-ended optional tags, a self-parented root.
+    for (const [why, table] of [['nsfs root', `${good}\n500 1 0:4 net:[4026532288] /run/netns/x rw shared:600 - nsfs nsfs rw`],
+      ['other tags', `${good}\n3 1 0:3 / /mnt/c/x rw master:2 propagate_from:5 unbindable newtag:a - tmpfs src rw`],
+      ['self-parented root', mountinfo(['1', '1', '/', 'rootfs'], driveC)]]) {
+      assert.equal(visibleMount('/mnt/c/a.ifcx', windowsDriveMounts(() => table))?.drive, true, why);
     }
     // A parent cycle off the root is never reached from it: unknown, though it has no orphan.
     assert.equal(windowsDriveMounts(() => `${good}\n3 4 0:3 / /mnt/c/x rw - tmpfs src rw\n4 3 0:4 / /mnt/c/x rw - tmpfs src rw`), null, 'cycle');

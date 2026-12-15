@@ -22,8 +22,7 @@ import { isSameFile } from '../same-file.js';
  * two arguments right before it are IFC paths. So this is checked first, and
  * the command exits without reading, comparing, or writing anything.
  *
- * `isSameFile` matches by resolved path or, through a symlink or hard link, by
- * device + inode.
+ * `isSameFile` decides; see its doc for how links and missing paths are judged.
  *
  * `--identity-in` and `--identity-out` naming the SAME sidecar is not checked
  * here, because that is the carry-forward workflow this feature is built around

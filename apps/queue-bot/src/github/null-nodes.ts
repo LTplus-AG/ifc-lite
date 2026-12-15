@@ -15,8 +15,8 @@ export function byCreation(a: RawComment, b: RawComment): number {
 
 /** Where the latest approval is, by `byCreation` rather than the order GitHub listed them in; -1 when none. */
 export function latestApproval(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): number {
-  let last = -1;
-  nodes.forEach((c, i) => { if (c && isApproval(c) && (last < 0 || byCreation(c, nodes[last] as RawComment) > 0)) last = i; });
+  let last = -1, best: RawComment | undefined;
+  nodes.forEach((c, i) => { if (c && isApproval(c) && (!best || byCreation(c, best) > 0)) [last, best] = [i, c]; });
   return last;
 }
 

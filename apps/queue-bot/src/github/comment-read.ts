@@ -86,7 +86,9 @@ async function restComments(client: GitHubClient, api: string, issue: number, fl
   const { pages, truncated } = await client.paginateChecked<RestComment[]>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
   // `since` filters on the last edit: an older comment edited since is no new command (#13724 review). One made after the
   // tick began may postdate the GraphQL head it would bind to; the next tick reads it (#13768 review).
-  return { rows: pages.flat().filter((r) => Date.parse(r.created_at) >= floor && Date.parse(r.created_at) < now).map(fromRest), capped: truncated };
+  // A page can repeat a row when a comment lands mid-read and shifts the pages: each id is kept once (#13768 review).
+  const rows = new Map(pages.flat().filter((r) => Date.parse(r.created_at) >= floor && Date.parse(r.created_at) < now).map((r) => [r.id, fromRest(r)]));
+  return { rows: [...rows.values()], capped: truncated };
 }
 
 function fromRest(r: RestComment): RawComment {
@@ -154,8 +156,7 @@ export async function readComments(client: GitHubClient, api: string, windows: r
  */
 function nullsListed(nodes: ReadonlyArray<RawComment | null>, rest: readonly RawComment[], floor: Millis): boolean {
   const inWindow = new Set(nodes.map((c) => c?.databaseId));
-  // A REST page can repeat a row when a comment lands mid-read and shifts the pages: each id counts once (#13768 review).
-  const extra = [...new Map(rest.filter((c) => !inWindow.has(c.databaseId)).map((c) => [c.databaseId, c])).values()].sort(byCreation);
+  const extra = rest.filter((c) => !inWindow.has(c.databaseId)).sort(byCreation);
   let k = 0;
   for (let i = 0; i < nodes.length; i++) {
     if (nodes[i] !== null) continue;

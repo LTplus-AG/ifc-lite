@@ -153,8 +153,6 @@ const describeFlow: Tool = {
     const io = describeFlowIO(doc, registry);
     // Grants are bound to the graph plus Player inputs; describe_flow has no
     // inputs, so it reports what a run_flow without inputs would see.
-    // A malformed or non-exact host grant is reported, not thrown, so the
-    // description's "never throws" holds for a hand-built ServerConfig too.
     const declared = parseCapabilities(doc.capabilities);
     let grants: readonly Capability[] = [];
     let grantError: string | undefined;
@@ -173,7 +171,7 @@ const describeFlow: Tool = {
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
         : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s)${grantError ? '; the host grant is invalid' : ''}.`,
-      { ok, ...io, diagnostics, availability, ...(grantError ? { grantError } : {}) },
+      { ok, ...io, diagnostics, availability, grantError },
     );
   },
 };

@@ -178,12 +178,13 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const name = authored.normalize('NFKC').replace(/\p{Dash}/gu, '-').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
+  const dashed = authored.normalize('NFKC').replace(/\p{Dash}/gu, '-');
+  const name = dashed.replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   // A character outside the closed set, or `plan de travail` split by marks, decides nothing.
-  if (OUTSIDE.test(authored.normalize('NFKC').replace(/\p{Dash}/gu, '-'))) return false;
+  if (OUTSIDE.test(dashed)) return false;
   if (/(?<!\p{L})plans?[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*de(?!\p{L})|(?<!\p{L})de[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*travail(?!\p{L})/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
@@ -195,7 +196,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
-  if (stone && now !== '02.002' && now !== '07.012' && STONE_FINISHED.test(affirmed)) return false;
+  if (stone && now !== '07.012' && STONE_FINISHED.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
   if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
   // A floor, roof or ceiling beside a worktop names a second form.

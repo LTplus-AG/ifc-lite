@@ -17,9 +17,9 @@ import { tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
 const ABBREVIATED = /(?<![a-z])(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ae)(?:\.|$)/g;
-/** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 /** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
 const CONDUCTIVITY = /w\s*\/\s*\(?\s*m\s*[·.*]?\s*k\s*\)?/giu;
+/** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 const THICKNESS = /(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|m)(?!\p{L})))/giu;
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French

@@ -56,6 +56,7 @@ import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
 import { DEFECT_CLASSES, CLASS_VERDICTS } from './lib/defect-classes.mjs'; // #3831
 import { APPLIES, applicableClasses } from './lib/class-applicability.mjs'; // #3831 round 2
 import { checkClassPass } from './lib/defect-classes.mjs';
+import { mergeClassPass } from './lib/merge-class-pass.mjs'; // #13758
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'validate-findings.mjs');
@@ -1933,6 +1934,12 @@ test('#13758 PASS: class_pass rows with no verdict key read as clear, with a war
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /VALIDATED: verdict=clean/);
   assert.match(r.out, /::warning::class-pass: .*no `verdict`/);
+});
+
+test('#13758 PASS: the ensemble merge reads a verdict-less row as clear too', () => {
+  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: withoutVerdicts(classPass()) } }]);
+  assert.deepEqual(merged.map((r) => r.class), DEFECT_CLASSES);
+  assert.ok(merged.every((r) => r.verdict === 'clear'));
 });
 
 test('#13758 FAIL: a missing verdict does not excuse the rest of the pass', () => {

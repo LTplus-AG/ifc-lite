@@ -40,7 +40,7 @@
  * model actually has a usable, non-colliding row.
  */
 
-import { DEFECT_CLASSES, CLASS_VERDICTS, MIN_WHY_CHARS, normaliseWhy } from './defect-classes.mjs';
+import { DEFECT_CLASSES, CLASS_VERDICTS, MIN_WHY_CHARS, normaliseWhy, withDefaultVerdict } from './defect-classes.mjs';
 
 /**
  * @param {{model: string, obj: object}[]} parsed schema-valid answers only
@@ -53,7 +53,8 @@ export function mergeClassPass(parsed) {
   if (withClassPass.length === 0) return undefined;
 
   const rowFor = (obj, cls) => {
-    const row = obj.class_pass.find((r) => r && typeof r === 'object' && r.class === cls);
+    const found = obj.class_pass.find((r) => r && typeof r === 'object' && r.class === cls);
+    const row = found && withDefaultVerdict(found);
     if (
       !row ||
       !CLASS_VERDICTS.includes(row.verdict) ||

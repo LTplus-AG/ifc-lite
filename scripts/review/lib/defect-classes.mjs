@@ -85,6 +85,15 @@ export const CLASS_VERDICTS = ['clear', 'not-applicable'];
 // downstream).
 export const MIN_WHY_CHARS = 12;
 
+/**
+ * A `class_pass` row with no `verdict` key reads as `clear` (#13758): the Claude
+ * CLI fallback wrote twelve real reasons and no labels. `clear` is accepted on
+ * every class, so this grants nothing the model could not have written. A
+ * verdict that is present but wrong (`null`, `"checked"`) is left as it is and
+ * refused. Shared with `merge-class-pass.mjs` so both read a row the same way.
+ */
+export const withDefaultVerdict = (row) => ('verdict' in row ? row : { ...row, verdict: 'clear' });
+
 /** @param {unknown} v */
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -143,14 +152,8 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
     if (given === null || typeof given !== 'object' || Array.isArray(given)) {
       fail(`\`class_pass[${i}]\` is not an object.`);
     }
-    // A ROW WITH NO `verdict` KEY READS AS `clear` (#13758). The Claude CLI
-    // fallback wrote twelve real reasons and no labels, on both attempts, and a
-    // clean review posted nothing. `clear` is the one label every class accepts,
-    // so this grants nothing the model could not have written; the reason, the
-    // distinctness and the full roster below are still checked. A verdict that
-    // is present but wrong (`null`, `"checked"`) is still refused.
-    const row = 'verdict' in given ? given : { ...given, verdict: 'clear' };
-    if (row !== given) unlabelled.push(row.class);
+    const row = withDefaultVerdict(given);
+    if (!('verdict' in given)) unlabelled.push(row.class);
     if (!DEFECT_CLASSES.includes(row.class)) {
       fail(`\`class_pass[${i}].class\` is ${JSON.stringify(row.class)}, which is not one of the rubric's classes.`);
     }

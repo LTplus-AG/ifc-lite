@@ -338,8 +338,7 @@ pub(super) fn run<'c>(
         let chunk_end = (chunk_start + current_chunk_size).min(total_jobs);
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
-        let (chunk_meshes, chunk_styles) = super::scheduling::run_chunk(jobs_chunk, &ctx);
-        if cancelled(req) { break } // cancelled mid-chunk: kernels degraded it, emit none
+        let Some((chunk_meshes, chunk_styles)) = super::scheduling::run_accepted_chunk(jobs_chunk, &ctx) else { break };
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();

@@ -46,6 +46,22 @@ pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<M
         .unzip()
 }
 
+/// [`run_chunk`], or `None` when the request was cancelled while it ran. The
+/// kernels degraded such a chunk, so it is dropped whole, including the
+/// instance occurrences it collected, which finalize would otherwise rebuild
+/// as orphan meshes. Chunks run one at a time, so everything past the mark is
+/// this chunk's.
+pub(super) fn run_accepted_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> Option<(Vec<MeshData>, Vec<crate::element::StyleSource>)> {
+    let collector = &ctx.raw_instance_collector;
+    let mark = collector.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+    let chunk = run_chunk(jobs, ctx);
+    if !ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
+        return Some(chunk);
+    }
+    collector.lock().unwrap_or_else(std::sync::PoisonError::into_inner).truncate(mark);
+    None
+}
+
 /// One element per rayon task: rayon otherwise runs each thread's range of elements
 /// in sequence, so a range holding a few void-heavy elements strands one core.
 pub(super) fn element_tasks<T: Sync>(jobs: &[T]) -> impl IndexedParallelIterator<Item = &T> {

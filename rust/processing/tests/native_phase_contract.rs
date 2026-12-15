@@ -114,3 +114,45 @@ fn cancelled_native_request_stops_without_poisoning_the_source() {
     assert!(!fresh.meshes.is_empty());
     assert!(fresh.metadata.entity_count > 0);
 }
+
+/// A chunk cancelled while it runs is dropped, so nothing it meshed may reach
+/// the result: its instanced occurrences must not come back as orphan meshes.
+#[test]
+fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
+    use ifc_lite_processing::{FrameEvent, MeshData, ProcessingSink, ProductGeometryAudit};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Sink { audit: ProductGeometryAudit, frames: usize, batches: usize }
+    impl ProcessingSink for Sink {
+        fn product_geometry_audit(&self) -> Option<ProductGeometryAudit> { Some(self.audit.clone()) }
+        fn on_frame(&mut self, _: &FrameEvent) { self.frames += 1; }
+        fn on_batch(&mut self, _: &[MeshData], _: usize, _: usize) { self.batches += 1; }
+    }
+
+    let content = load("../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
+    // One worker, so the chunk is still running when the cancel lands.
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let (sink, partial) = pool.install(|| {
+        let mut sink = Sink::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (audit, flag) = (sink.audit.clone(), cancel.clone());
+        // Raise the cancel once product #59, mid-chunk, has been meshed.
+        let canceller = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while audit.require_complete(59).is_err_and(|e| e.contains("no completed")) {
+                assert!(Instant::now() < deadline, "product #59 was never meshed");
+                std::thread::yield_now();
+            }
+            flag.store(true, Ordering::Release);
+        });
+        let request = ProcessingRequest::full_pass().instancing(true).cancel(cancel);
+        let partial = process(&content, &request, &mut sink);
+        canceller.join().unwrap();
+        (sink, partial)
+    });
+    assert_eq!((sink.frames, sink.batches), (1, 0));
+    assert!(partial.meshes.is_empty(), "{} orphan meshes", partial.meshes.len());
+    assert!(partial.instances.is_empty());
+}

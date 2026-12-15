@@ -132,8 +132,9 @@ const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u
 const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
-  if (LETTER_PAIR.test(affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1'))) return false;
-  if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1').replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
+  const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1');
+  if (LETTER_PAIR.test(plainLetters.replace(ELISION, ' '))) return false;
+  if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
 };

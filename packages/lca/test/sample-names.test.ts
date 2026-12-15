@@ -259,6 +259,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite plan;de;travail', 'Granite plan:de:travail', 'Granite worktop Decke', 'Granite worktop roof',
       // Mutations on 09d6ad68a9: either half of the split phrase.
       'Granite plan;de travail', 'Granite plan de;travail',
+      // /simplify on a9b3a36ae4: one unknown letter alone.
+      'Granite tiles P', 'MDF Platte E',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));

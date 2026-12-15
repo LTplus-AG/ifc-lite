@@ -10,7 +10,7 @@
 
 import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, qualifiedAlike, unreadable, withoutImitatedStone } from './clean.js';
-import { expandSynonyms, headedBy, within } from './normalize.js';
+import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, entryForms, formsOf, otherForm } from './synonyms.js';
 import { tokens } from './words.js';
@@ -27,24 +27,24 @@ const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
 const KNOWN_BEFORE = /(?:typ|type|variante|klasse|class|ks)\W*$/;
 const KNOWN_AFTER = /^(?:\s*=|\W*s\d)/;
 const LETTER_PAIR = /(?<![a-z0-9])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
-const plain = (text: string) => (l: string, at: number) => {
-  const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
-  const elision = /[cdjlmnst]/.test(l) && /^['’][a-z]/.test(after);
-  const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
-  const unit = /[mltgwnkhsv]/.test(l) && /\d$/.test(before);
-  return elision || dimension || unit;
-};
+const DIMENSION_BEFORE = new RegExp(`(?:\\d|${UNITS})$`);
+const plain = (l: string, before: string, after: string) =>
+  /[cdjlmnst]/.test(l) && /^['’][a-z]/.test(after) ||
+  l === 'x' && DIMENSION_BEFORE.test(before) && /^\s*\d/.test(after) ||
+  /[mltgwnkhsv]/.test(l) && /\d$/.test(before);
+const known = (l: string, before: string, after: string) =>
+  l === 'a' || l === 'u' || KNOWN_BEFORE.test(before) || KNOWN_AFTER.test(after);
 const lonelyLetter = (flat: string) => {
   const text = flat.replace(ABBREVIATED, ' ');
-  const isPlain = plain(text);
-  const rest = [...text.matchAll(LONE)].filter(({ 0: l, index: at }) => !isPlain(l, at));
+  let lonely = false;
   // The plain letters out of the way, a pair left is a spelled code (`à l'extérieur` and `2 m x 3 m` are none).
-  let others = text;
-  for (const { index: at } of [...text.matchAll(LONE)].filter(({ 0: l, index: at }) => isPlain(l, at))) others = `${others.slice(0, at)}0${others.slice(at + 1)}`;
-  return LETTER_PAIR.test(others) || rest.some(({ 0: l, index: at }) => {
+  const others = text.replace(LONE, (l: string, at: number) => {
     const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
-    return l !== 'a' && l !== 'u' && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
+    if (plain(l, before, after)) return '0';
+    lonely ||= !known(l, before, after);
+    return l;
   });
+  return lonely || LETTER_PAIR.test(others);
 };
 /**
  * The name the decision reads: every `:` part (`MDF Holz: mit PVC`, `PU-Kleber: MDF Holz`), not just the one ranking kept,

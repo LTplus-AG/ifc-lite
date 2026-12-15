@@ -51,7 +51,8 @@ const ownLookByResult = new WeakMap<GeometryResult, ReadonlySet<number>>();
 function notPhysicalElement(ifcType: string | undefined): boolean {
   if (ifcType === undefined) return false;
   const upper = ifcType.toUpperCase();
-  return upper !== 'IFCSITE' && getInheritanceChainAcrossSchemas(upper).length > 0 && !isPhysicalObjectType(ifcType);
+  // `IfcProduct` is the ingest's placeholder for an IFCX mesh without a class.
+  return upper !== 'IFCSITE' && upper !== 'IFCPRODUCT' && !isPhysicalObjectType(ifcType) && getInheritanceChainAcrossSchemas(upper).length > 0;
 }
 
 /** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or {@link notPhysicalElement} at any alpha. */
@@ -66,7 +67,7 @@ function ownLookIds(result: GeometryResult): ReadonlySet<number> {
 
 /**
  * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque
- * physical element. Instanced-only geometry is opaque. A snapshot reopened without its meshes
+ * one but a {@link notPhysicalElement}. Instanced-only geometry is opaque. A snapshot reopened without its meshes
  * (OPFS) says nothing else about see-through, so only its instanced elements
  * are painted.
  */

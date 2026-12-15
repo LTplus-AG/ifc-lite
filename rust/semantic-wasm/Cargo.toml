@@ -19,7 +19,7 @@ default = []
 meter-cli = ["dep:wasm-encoder", "dep:wasmparser"]
 
 [dependencies]
-oxigraph = { version = "=0.5.13", default-features = false }
+oxigraph = { version = "=0.5.14", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

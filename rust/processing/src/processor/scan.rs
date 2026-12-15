@@ -127,10 +127,17 @@ pub(super) fn scan_entities(
 ) -> (ScanOutput, Option<ProcessingIndex>) {
     #[cfg(not(target_arch = "wasm32"))]
     if parallel::eligible(content, req.features.quick_metadata_bootstrap) {
-        if let Some(batch) = parallel::scan_shards(content, inline_index.is_some()) {
+        if let Some(batch) = parallel::scan_shards(
+            content,
+            inline_index.is_some(),
+            req.cancel.as_deref(),
+        ) {
             let mut scan = Scan::new(content, req, decoder, None, Some(batch.has_texture_maps));
             scan.out.total_entities = batch.skipped_entities;
             for (id, type_name, start, end) in batch.events {
+                if req.is_cancelled() {
+                    break;
+                }
                 scan.out.total_entities += 1;
                 scan.visit_non_boring(id, type_name, start, end);
             }
@@ -140,7 +147,10 @@ pub(super) fn scan_entities(
 
     let mut scan = Scan::new(content, req, decoder, inline_index, None);
     let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+    while !req.is_cancelled() {
+        let Some((id, type_name, start, end)) = scanner.next_entity() else {
+            break;
+        };
         scan.visit(id, type_name, start, end);
     }
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
@@ -161,6 +171,14 @@ fn finish_scan(
         index.install(scan.decoder);
     }
     let discovery = scan.discovery;
+    if scan.req.is_cancelled() {
+        scan.out.prepass_spans = discovery.prepass_spans;
+        scan.out.project_id = discovery.project_id;
+        scan.out.site_entity_pos = discovery.site_entity_pos;
+        scan.out.building_entity_pos = discovery.building_entity_pos;
+        scan.out.mapped_item_plan = discovery.mapped_item_plan;
+        return (scan.out, index);
+    }
     let mut type_plan = crate::discovery::TypeGeometryPlan::from_scan(
         discovery.types, discovery.mapped_item_plan,
         crate::element::TypeGeometryMode::SuppressInstanced,

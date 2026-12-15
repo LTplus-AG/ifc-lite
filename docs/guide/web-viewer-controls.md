@@ -235,6 +235,17 @@ Cancellation between a placement rotation and a map-conversion rotation is
 only expected when the model's original map alignment is known; it is not a
 general validity requirement.
 
+## IFCRender
+
+1. Open **Render** and use **Local** to set up lighting, materials and the camera. Switching tabs keeps the local renderer mounted.
+2. In **AI Generate**, choose **Capture view** for the viewport. When tracing is active, choose **Use local Render** for a traced still or **Use viewport** for the model view. Remove external imagery and site layers first. For a selection guide, select visible objects and use the viewport.
+3. Check the framing. Move the camera and retake the shot if needed. Describe the scene, adjust lighting or finishes, and optionally add a reference photo. **Review inputs** shows the numbered images and full prompt.
+4. For manual handoff, download the images, copy the brief and open Gemini. Attach the images in order and paste the brief. Save the generated PNG or JPEG and choose **Import generated image** in Render.
+5. To generate directly, choose **Gemini API**, enter a restricted personal key, select a model, resolution and image count, and review the [pricing](https://ai.google.dev/gemini-api/docs/pricing). Confirm permission and costs, then click **Generate**. Each image makes one paid request, in sequence. Cancel or close the panel to stop remaining requests. Google may still bill accepted requests. Check **Results** before retrying.
+6. In **Results**, compare the concept with the source, download a comparison or save the image in this browser. **Refine** includes the previous image and the source. **New variation** starts from the source alone. Reusing or restoring the camera requires the original model session. AI may alter architecture and unselected surfaces, so verify details against the model.
+
+See [privacy](./privacy.md) for what gets shared and stored.
+
 ## Storeys
 
 In the Model workspace, the storey chip and the plan's storey picker list the

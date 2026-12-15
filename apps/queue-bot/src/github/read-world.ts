@@ -51,6 +51,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
+import { addPrNode, readableComments } from './null-nodes.js';
 import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
@@ -121,7 +122,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const heads: ReadWorldResult['heads'] = {};
+  // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
+  const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
     heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
@@ -131,18 +133,15 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
   // Readiness returns on non-base, draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
-  const eligiblePrs = raws.prs.filter(
-    (raw) =>
-      batchPrs.has(raw.number) ||
-      ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
-        !raw.isDraft && !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
-  );
+  const eligiblePrs = raws.prs.filter((raw) => batchPrs.has(raw.number) ||
+    ((raw.baseRefName === undefined || raw.baseRefName === policy.base) && !raw.isDraft && !raw.labels.nodes.some((l) => l?.name === policy.labels.hold)));
   await completeAllContexts(client, repo, eligiblePrs);
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
-    if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
+    // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
+    if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
@@ -150,10 +149,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
-  const queueRefs = [
-    ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
-    ...(staging ? await listQueueRefs(client, api, staging) : []),
-  ];
+  const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
@@ -165,7 +161,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
-  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
+  const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }
 
@@ -195,6 +191,8 @@ async function readPolicy(client: GitHubClient, api: string, sha: string): Promi
 
 interface QueriedPrs {
   prs: RawPr[];
+  incomplete: boolean; // a PR node came back null
+  closed: number[]; // batch PRs whose alias read as closed or merged
   /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
   comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
 }
@@ -207,28 +205,29 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   const byNumber = new Map<number, RawPr>();
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;
+  let incomplete = false;
+  const closed: number[] = [];
   for (let page = 0; page < maxPages; page++) {
     const query = buildWorldQuery({ labels: policy.labels.queue, extraPrs: page === 0 ? batchPrs : [], controlIssue: policy.controlIssue, firstPage: page === 0, pageSize });
     const data: RawWorldPage = await client.graphql<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
     const r = data.repository;
     if (!r) throw new Error(`repository ${repo.owner}/${repo.repo} not visible to the queue bot`);
-    const found: RawPr[] = [...r.pullRequests.nodes];
+    const found = r.pullRequests.nodes.filter((pr): pr is RawPr => pr !== null);
+    if (found.length < r.pullRequests.nodes.length) incomplete = true;
     if (page === 0) {
       for (const n of batchPrs) {
         const extra = r[`pr${n}`];
-        if (extra && extra.state === 'OPEN') found.push(extra);
+        if (extra?.state === 'OPEN') found.push(extra); else if (extra) closed.push(n); else if (extra === null) incomplete = true;
       }
-      for (const c of r.control?.comments.nodes ?? []) comments.push({ target: 'control', comment: c, pr: null });
+      for (const c of readableComments(r.control?.comments.nodes ?? [], `control issue #${policy.controlIssue}`)) comments.push({ target: 'control', comment: c, pr: null });
     }
     for (const pr of found) {
-      if (byNumber.has(pr.number)) continue;
-      byNumber.set(pr.number, pr);
-      for (const c of pr.comments.nodes) comments.push({ target: pr.number, comment: c, pr });
+      for (const c of addPrNode(byNumber, pr) ?? []) comments.push({ target: pr.number, comment: c, pr });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), comments };
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, comments };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */

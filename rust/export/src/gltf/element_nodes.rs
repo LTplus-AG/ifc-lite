@@ -71,7 +71,7 @@ impl SceneNodes {
 
     /// Append the top-level node(s) to `nodes` and return the scene's node list.
     /// `translation` / `rotation` are the scene root's transform
-    /// ([`scene_root`](super::scene_root)). No parts means an empty scene.
+    /// ([`scene_root`](super::nodes::scene_root)). No parts means an empty scene.
     pub(super) fn finish(
         self,
         nodes: &mut Vec<Node>,

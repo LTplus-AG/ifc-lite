@@ -4,8 +4,12 @@
 
 import { useEffect, useMemo } from 'react';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
+import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
-import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/impact-colours';
+import { drawnGeometry } from '@/lib/object-count';
+import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, opaqueDrawnIds } from '@/lib/lca/impact-colours';
+
+const STREAMING: never[] = [];
 
 /**
  * Colours elements by impact while colours are on. Closing the panel keeps
@@ -14,7 +18,13 @@ import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer } from '@/lib/lca/
  */
 export function useLcaImpactColours(result: LcaResult | null, indicator: IndicatorKey): number[] {
   const shown = useViewerStore((s) => s.lcaColoursShown);
-  const coloured = useMemo(() => (result && shown ? impactColours(result, indicator) : null), [result, indicator, shown]);
+  // The drawn results, not the models map: a model patch (visibility, load progress) keeps them and must not recolour.
+  // Nor does each streamed batch: the grey waits for the last one.
+  const geometry = useViewerStore(useShallow((s) => (s.geometryStreamingActive ? STREAMING : drawnGeometry(s.models, s.geometryResult))));
+  const coloured = useMemo(
+    () => (result && shown ? impactColours(result, indicator, opaqueDrawnIds(geometry)) : null),
+    [result, indicator, shown, geometry],
+  );
   useEffect(() => {
     // A new result replaces the layer. Without a result (loading, a failed
     // rematch) the last colours stay until colours are turned off, here or

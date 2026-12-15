@@ -39,6 +39,12 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
   return inverse;
 }
 
+/** Source-only reverse references, for readers with no edit session. */
+export function sourceReferencers(store: IfcDataStore): (id: number) => readonly number[] {
+  const inverse = sourceInverse(store);
+  return (id) => [...(inverse.get(id) ?? [])];
+}
+
 /**
  * The live reverse-reference lookup: which entities reference `id` once the
  * overlay is applied (created records, edited source records and tombstones).

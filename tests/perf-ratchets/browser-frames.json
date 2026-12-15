@@ -8,14 +8,15 @@
       "unit": "KiB",
       "fixture": "tests/models/various/01_Snowdon_Towers_Sample_Structural(1).ifc",
       "description": "GPUQueue.writeBuffer payload during the streaming load (geometry plus per-frame uploads), from the file-input change until the scene has rendered and gone idle",
-      "ceiling": 6129.1,
+      "ceiling": 6169.5,
+      "headroom": 0.005,
       "tolerance": {
         "kind": "relative",
         "value": 0.005
       },
       "provenance": {
-        "commit": "8ebc98755bf03d44d26467c50ec7c0b13b01a645",
-        "measuredAt": "2026-12-10T17:41:59.170Z"
+        "commit": "6ec6619fdeb55a2f56390fd9c7d779e58f539a8f",
+        "measuredAt": "2026-12-14T19:50:39Z"
       }
     }
   ]

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { NotSignedInError } from '@ifc-lite/oauth-pkce';
 import { validateConfig, type AutodeskServiceConfig } from './config.js';
-import { Sessions, type Session } from './sessions.js';
+import { RetryableSignIn, Sessions, type PendingAuthorization, type Session } from './sessions.js';
 import { ImportJobs } from './import-jobs.js';
 import { PrincipalSlots } from './principal-slots.js';
 import { apsResponse, boundedResponse, downloadSigned, ServiceError } from './upstream.js';
@@ -43,45 +43,61 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
   };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    let session: Session | undefined;
+    let session: Session | undefined; let pending: PendingAuthorization | undefined;
     try {
       if (request.method === 'GET' && url.pathname === '/healthz') return json({ ok: true, imports: installed.map((adapter) => adapter.kind) });
       if (url.origin !== config.origin || !url.pathname.startsWith('/api/autodesk/')) throw new ServiceError(404, 'not-found', 'Not found.');
       if (request.headers.get('sec-fetch-site') === 'cross-site' && url.pathname !== '/api/autodesk/callback') throw new ServiceError(403, 'cross-origin', 'Open Autodesk sources from this viewer.');
       session = sessions.get(request);
+      pending = session ? undefined : sessions.pendingAuthorization(request);
+      const bootstrap = session || pending ? undefined : sessions.bootstrap(request);
       if (request.method === 'GET' && url.pathname === '/api/autodesk/session') {
-        session ??= sessions.create();
         let identity = null;
-        if (session.identity) {
+        if (session?.identity) {
           try { identity = await sessions.identity(session); }
           catch (error) {
             if (error instanceof NotSignedInError || (error instanceof ServiceError && error.status === 401)) {
-              sessions.discard(session); session = sessions.create();
+              sessions.discard(session); session = undefined;
             } else throw error;
           }
         }
-        const response = json({ identity, csrf: session.csrf, imports: installed.map((adapter) => adapter.kind) });
-        response.headers.set('Set-Cookie', sessions.cookie(session));
+        if (pending) {
+          const response = json({ identity: null, csrf: pending.csrf, imports: installed.map((adapter) => adapter.kind) });
+          response.headers.set('Set-Cookie', sessions.pendingCookie(pending)); return response;
+        }
+        const csrf = session?.csrf ?? bootstrap ?? sessions.newBootstrap();
+        const response = json({ identity, csrf, imports: installed.map((adapter) => adapter.kind) });
+        response.headers.set('Set-Cookie', session ? sessions.cookie(session) : sessions.bootstrapCookie(csrf));
         return response;
       }
-      if (!session) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
       if (request.method === 'POST') {
-        if (request.headers.get('origin') !== config.origin || request.headers.get('x-ifclite-csrf') !== session.csrf) throw new ServiceError(403, 'csrf', 'Refresh the viewer before trying again.');
+        const csrf = request.headers.get('x-ifclite-csrf');
+        const expectedCsrf = session?.csrf ?? pending?.csrf ?? bootstrap;
+        if (request.headers.get('origin') !== config.origin || !expectedCsrf || csrf !== expectedCsrf) throw new ServiceError(403, 'csrf', 'Refresh the viewer before trying again.');
       }
-      if (request.method === 'POST' && url.pathname === '/api/autodesk/authorize') return json(await sessions.authorize(session));
+      if (request.method === 'POST' && url.pathname === '/api/autodesk/authorize') {
+        if (session) return json(await sessions.authorize(session));
+        const authorization = await sessions.authorizeBootstrap(bootstrap ?? pending!.csrf, pending);
+        const response = json({ url: authorization.url, state: authorization.state });
+        response.headers.set('Set-Cookie', sessions.pendingCookie(authorization.transaction)); return response;
+      }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/cancel-signin') {
-        sessions.cancelSignIn(session); return json({ cancelled: true });
+        if (session) sessions.cancelSignIn(session); else if (pending) sessions.cancelPending(pending);
+        // An anonymous viewer keeps its CSRF token, so it can start sign-in again without refetching /session.
+        const response = json({ cancelled: true }); if (!session) response.headers.set('Set-Cookie', sessions.bootstrapCookie(bootstrap ?? pending!.csrf)); return response;
       }
       if (request.method === 'POST' && url.pathname === '/api/autodesk/signout') {
-        sessions.discard(session);
+        if (session) sessions.discard(session); else if (pending) sessions.cancelPending(pending);
         const response = json({ signedOut: true }); response.headers.set('Set-Cookie', sessions.cookie()); return response;
       }
       if (request.method === 'GET' && url.pathname === '/api/autodesk/callback') {
-        const signedIn = await sessions.callback(request, session);
+        if (!session && !pending) throw new ServiceError(400, 'expired-transaction', 'Autodesk sign-in expired. Try again.');
+        const signedIn = session ? await sessions.callback(request, session) : await sessions.callbackPending(request, pending!);
         const target = new URL('/oauth/autodesk/callback', config.origin);
         target.searchParams.set('state', url.searchParams.get('state') ?? ''); target.searchParams.set('connected', '1');
         return new Response(null, { status: 303, headers: { Location: target.href, 'Set-Cookie': sessions.cookie(signedIn), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
       }
+      if (!session) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
       if (!session.identity) throw new ServiceError(401, 'sign-in-required', 'Sign in with Autodesk.');
       const jobRoute = /^\/api\/autodesk\/imports\/([A-Za-z0-9_-]{32})(?:\/(artifact|cancel))?$/.exec(url.pathname);
       if (jobRoute) {
@@ -153,7 +169,10 @@ export function createAutodeskHandler(config: AutodeskServiceConfig) {
         console.warn('Autodesk sign-in callback failed', known.code);
         const target = new URL('/oauth/autodesk/callback', config.origin);
         target.searchParams.set('state', url.searchParams.get('state') ?? ''); target.searchParams.set('error', known.code);
-        return new Response(null, { status: 303, headers: { Location: target.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+        // A refusal before the transaction was consumed keeps its cookie for a retry. Any other failure ends the
+        // sign-in but keeps its CSRF token, so a cancel racing this response does not leave the viewer unable to retry.
+        const anonymousCookie = !pending ? sessions.cookie() : known instanceof RetryableSignIn ? sessions.pendingCookie(pending) : sessions.bootstrapCookie(pending.csrf);
+        return new Response(null, { status: 303, headers: { Location: target.href, ...(!session ? { 'Set-Cookie': anonymousCookie } : {}), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
       }
       return json({ code: known.code, message: known.message }, known.status);
     }

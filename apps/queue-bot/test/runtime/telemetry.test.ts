@@ -87,6 +87,16 @@ describe('D1Telemetry', () => {
     expect((db.prepare(`SELECT COUNT(*) AS n FROM grok_events WHERE source = 'commit'`).get() as { n: number }).n).toBe(1);
   });
 
+  it('records no unreadable run: an unlisted tip\'s placeholder or a read that degraded leaves the stored run as it was (#13708)', async () => {
+    const { db, d1 } = database();
+    const t = new D1Telemetry(d1);
+    await t.write(report());
+    const before = db.prepare(`SELECT * FROM ci_runs`).all();
+    const unreadable = { headSha: 'tip', ref: 'queue/main/b-0001', attempt: 1, status: 'in_progress' as const, jobs: [], unreadable: true as const };
+    await t.write(report({ tickId: 't-2', startedAt: 2_000, runs: [{ ...unreadable, runId: 7 }, { ...unreadable, runId: 0 }] }));
+    expect(db.prepare(`SELECT * FROM ci_runs`).all()).toEqual(before);
+  });
+
   it('keeps each failed job\'s first log marker or the stage and status its excerpt download failed at', async () => {
     const { db, d1 } = database();
     const jobs: TickReport['runs'][number]['jobs'] = [

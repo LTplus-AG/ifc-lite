@@ -43,7 +43,7 @@ export interface PathContext {
   registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
   /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
   signal?: AbortSignal;
-  /** Roots fixed by `pinAllowedRoots`, replacing `config`: empty allows nothing. */
+  /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
   pinnedRoots?: readonly string[];
 }
 
@@ -279,9 +279,17 @@ const statIfPresent = (path: string) => entryIfPresent(path, true);
 const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
-  const raw = new Set(ctx.pinnedRoots ?? (ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
-  // Only an unpinned context without --allow falls back to the workspace defaults.
-  if (!ctx.pinnedRoots && raw.size === 0) {
+  if (ctx.pinnedRoots) {
+    // Fixed as pinned: resolving them again would follow a link retargeted since.
+    if (ctx.pinnedRoots.length > 0) return [...ctx.pinnedRoots];
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
+      details: { reason: 'no-pinned-roots' },
+    });
+  }
+  const raw = new Set((ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
+  if (raw.size === 0) {
     for (const m of ctx.registry.list()) {
       if (m.filePath) raw.add(dirname(m.filePath));
     }
@@ -310,13 +318,6 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
       // authorized by another verified root.
       console.warn(`[safe-path] Ignoring inaccessible allowed root '${root}':`, error);
     }
-  }
-  if (ctx.pinnedRoots && roots.size === 0) {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.PERMISSION_DENIED,
-      message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
-      details: { reason: 'no-pinned-roots' },
-    });
   }
   return [...roots];
 }

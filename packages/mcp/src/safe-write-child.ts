@@ -151,15 +151,12 @@ function refuseExisting(leaf) {
  * flag 'wx': refuse any existing entry, including a dangling link. The body
  * streams into a temp that is then linked into place, so a helper killed
  * mid-stream leaves a temp for the reaper, never a partial file at the
- * final name that would refuse the next exclusive write. Beside a file-only
- * root nothing is reaped, so the file is written in place instead.
+ * final name that would refuse the next exclusive write.
  */
 async function createExclusive(config, payload) {
   refuseExisting(config.leaf);
-  const mode = config.mode == null ? 0o666 : config.mode;
-  if (config.fileRoot) return writeNew(config.leaf, payload, mode);
   const temp = tempName('.tmp');
-  await writeNew(temp, payload, mode);
+  await writeNew(temp, payload, config.mode == null ? 0o666 : config.mode);
   try {
     fs.linkSync(temp, config.leaf);
   } catch (error) {

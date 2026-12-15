@@ -90,9 +90,9 @@ describe('safe write helper lifecycle (#13675)', () => {
   });
 
   /** Start the real helper on a write and send only the first half of its body. */
-  async function halfSentWrite(target: string, options: { exclusive?: boolean } = {}, roots = [scratch]) {
+  async function halfSentWrite(target: string, options: { exclusive?: boolean } = {}) {
     const half = Buffer.alloc(4 * 1024 * 1024, 0x61);
-    const plan = await prepareSafeWritePath(target, ctx(undefined, roots));
+    const plan = await prepareSafeWritePath(target, ctx());
     const header = Buffer.from(JSON.stringify({ ...plan, ...options, operation: 'write', payloadLength: half.length * 2 }));
     const length = Buffer.alloc(4);
     length.writeUInt32BE(header.length);
@@ -127,15 +127,6 @@ describe('safe write helper lifecycle (#13675)', () => {
     expect((await readdir(scratch)).filter((name) => extname(name) !== '.tmp')).toEqual([]);
     await writeOutputFile(target, 'whole', ctx(), { exclusive: true });
     expect(await readFile(target, 'utf-8')).toBe('whole');
-  }, 10_000);
-
-  it('leaves no temp beside a file-only root when an exclusive write is killed', async () => {
-    // Nothing reaps that folder, so the write must not stage a temp there.
-    const target = join(scratch, 'map.json');
-    const { helper, closed } = await halfSentWrite(target, { exclusive: true }, [target]);
-    helper.kill('SIGKILL');
-    await closed;
-    expect((await readdir(scratch)).filter((name) => extname(name) === '.tmp')).toEqual([]);
   }, 10_000);
 
   it.skipIf(process.platform === 'win32')('never reaps the destination even when its name looks like a temp', async () => {

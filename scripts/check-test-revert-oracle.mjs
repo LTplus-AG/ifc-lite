@@ -76,137 +76,37 @@
  */
 
 import { runMutationBatch } from './lib/revert-oracle-batch.mjs';
-import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { join, dirname, resolve, relative } from 'node:path';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { cargoLockPatchPaths, normalizeRestoredPaths, partialCargoManifestSelection } from './lib/revert-oracle-cargo-lock.mjs';
+import { cargoLockPatchPaths } from './lib/revert-oracle-cargo-lock.mjs';
 import { parseRevertOracleArgs } from './lib/revert-oracle-args.mjs';
-import { productionRevertPaths, unsupportedProductionRenames } from './lib/revert-oracle-paths.mjs';
-import {
-  parseNameStatus,
-  classifyDiff,
-  aggregate,
-  OBSERVED,
-  UNOBSERVED,
-} from './lib/revert-oracle.mjs';
-import { partitionBrowserSpecs } from './lib/revert-oracle-inert.mjs';
-import { planBrowserSpecs } from './lib/revert-oracle-browser-run.mjs';
+import { aggregate, OBSERVED, UNOBSERVED } from './lib/revert-oracle.mjs';
 import { measure } from './lib/revert-oracle-measure.mjs';
-import { isDependabotDependencyOnly } from './lib/revert-oracle-dependabot.mjs';
-import { unobservableDiffReason } from './lib/revert-oracle-unobservable.mjs';
 import { ciExitCode } from './lib/revert-oracle-ci.mjs';
 import {
-  createResultEmitter,
   ORACLE_CHANNEL,
   PULL_REQUEST_CHANNEL,
-  resultRecord,
+  EXIT_OBSERVED,
+  EXIT_UNOBSERVED,
+  EXIT_NOTHING_CHECKED,
+  EXIT_INCONCLUSIVE,
+  EXIT_RESTORE_FAILED,
 } from './lib/revert-oracle-result.mjs';
-import { planRuns } from './lib/revert-oracle-plan-runs.mjs';
-import { loadTypeScript, typeOnlyProduction, typecheckPlans, gitShow } from './lib/revert-oracle-type-only.mjs';
 import { realRoot } from './lib/revert-oracle-run-plan.mjs';
 import { printHumanReport } from './lib/revert-oracle-human-report.mjs';
-import { buildExecutionLedger, ledgerVerdict, partitionRunnablePlans } from './lib/revert-oracle-ledger.mjs';
+import { buildExecutionLedger, ledgerVerdict } from './lib/revert-oracle-ledger.mjs';
+import { createOracleSession } from './lib/revert-oracle-session.mjs';
+import { selectRevert } from './lib/revert-oracle-select.mjs';
 
 const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rootFlag = process.argv.indexOf('--root');
 const ROOT = realRoot(rootFlag === -1 ? SELF_ROOT : resolve(process.argv[rootFlag + 1] ?? SELF_ROOT));
 
-// Restoration state, declared before the first abort path can fire: `die()`
-// consults it, and a `let` in the temporal dead zone would throw instead.
-let restoration = 'not-required', patchPath = null, restorationPaths = [];
-let resultContext = { base: null, head: null, production: [], tests: [] };
-const resultEmitter = createResultEmitter(process.argv.includes('--json'));
-const invocationId = randomUUID();
-const startedAt = new Date().toISOString();
-let cleaningUp = false;
-
-// Exit codes. 0 is reserved for OBSERVED and nothing else.
-const EXIT_OBSERVED = 0;
-const EXIT_UNOBSERVED = 1;
-const EXIT_NOTHING_CHECKED = 2;
-const EXIT_INCONCLUSIVE = 3;
-const EXIT_REVERT_FAILED = 4;
-const EXIT_RESTORE_FAILED = 5;
-
-function emitResult(channel, verdict, code, reason, details = {}) {
-  resultEmitter.emit(resultRecord({
-    ...details,
-    ...resultContext,
-    channel,
-    verdict,
-    exitCode: code,
-    reason,
-    invocationId,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    restoration,
-  }));
-}
-
-function die(code, message, extra = [], details = {}) {
-  // `process.exit` skips the `finally` block, so every abort path restores the
-  // tree itself. `restore` is a no-op until the revert has actually landed.
-  const restored = typeof restore !== 'function' || restore('abort');
-  let channel = details.channel ?? ORACLE_CHANNEL;
-  let outcome = details.verdict ?? 'ERROR';
-  if (!restored) {
-    code = EXIT_RESTORE_FAILED;
-    message = `the oracle could not restore the working tree after: ${message}`;
-    channel = ORACLE_CHANNEL;
-    outcome = 'RESTORE-FAILED';
-  }
-  console.error(`\n[revert-oracle] ABORT: ${message}`);
-  for (const line of extra) console.error(`  ${line}`);
-  console.error('');
-  if (!resultEmitter.emitted) {
-    emitResult(channel, outcome, code, message, details);
-  }
-  process.exit(code);
-}
-
-function emergency(signal) {
-  if (cleaningUp) return;
-  cleaningUp = true;
-  console.error(`\n[revert-oracle] interrupted by ${signal} — restoring the tree before exiting`);
-  const ok = restore(signal);
-  emitResult(ORACLE_CHANNEL, ok ? 'INTERRUPTED' : 'RESTORE-FAILED', ok ? EXIT_INCONCLUSIVE : EXIT_RESTORE_FAILED, `the oracle was interrupted by ${signal}`);
-  process.exit(ok ? EXIT_INCONCLUSIVE : EXIT_RESTORE_FAILED);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => emergency(sig));
-
-process.on('uncaughtException', (error) => {
-  console.error(error?.stack ?? String(error));
-  die(EXIT_NOTHING_CHECKED, `the oracle crashed: ${error?.message ?? String(error)}`, [], {
-    error: { name: error?.name ?? 'Error' },
-  });
-});
-
-function notApplicable(message) {
-  console.log(`  NOT APPLICABLE: ${message}`);
-  emitResult(PULL_REQUEST_CHANNEL, 'NOT-APPLICABLE', 0, message);
-  process.exit(0);
-}
-
-function rawGit(args, opts = {}) {
-  return spawnSync(process.env.IFC_LITE_ORACLE_GIT_BIN ?? 'git', [...(process.env.IFC_LITE_ORACLE_GIT_PREFIX ? [process.env.IFC_LITE_ORACLE_GIT_PREFIX] : []), ...args], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
-}
-
-function git(args, opts = {}) {
-  const r = rawGit(args, opts);
-  if (r.error) die(EXIT_NOTHING_CHECKED, `git ${args.join(' ')} could not run: ${r.error.message}`);
-  return r;
-}
-
-function gitOrDie(args) {
-  const r = git(args);
-  if (r.status !== 0) {
-    die(EXIT_NOTHING_CHECKED, `git ${args.join(' ')} failed`, (r.stderr || '').trim().split('\n'));
-  }
-  return r.stdout;
-}
+const session = createOracleSession({ root: ROOT, json: process.argv.includes('--json') });
+session.installProcessHandlers();
+const { emitResult, die, gitOrDie, restore } = session;
 
 // Main
 
@@ -227,191 +127,29 @@ console.log(`  repo:  ${ROOT}`);
 console.log(`  base:  ${opts.base}`);
 console.log(`  head:  ${opts.head}`);
 
-// The tool mutates the working tree. It refuses to start on a dirty one, both
-// because a revert on top of local edits is meaningless and because a clean
-// tree is the invariant that makes restoration verifiable.
-const preStatus = gitOrDie(['status', '--porcelain']).trim();
-if (preStatus !== '') {
-  die(EXIT_NOTHING_CHECKED, 'the working tree is dirty; this check needs a clean tree to revert into and to verify restoration against.', preStatus.split('\n'));
-}
-
-const baseSha = gitOrDie(['rev-parse', '--verify', `${opts.base}^{commit}`]).trim();
-const headSha = gitOrDie(['rev-parse', '--verify', `${opts.head}^{commit}`]).trim();
-resultContext = { ...resultContext, base: baseSha, head: headSha };
-const checkedOut = gitOrDie(['rev-parse', 'HEAD']).trim();
-if (headSha !== checkedOut) {
-  die(EXIT_NOTHING_CHECKED, `--head ${opts.head} (${headSha.slice(0, 9)}) is not the checked-out commit (${checkedOut.slice(0, 9)}). Check it out first; this tool patches the working tree in place.`);
-}
-if (baseSha === headSha) die(EXIT_NOTHING_CHECKED, 'base and head are the same commit; there is no change to revert.');
-
-const mergeBase = gitOrDie(['merge-base', baseSha, headSha]).trim();
-const entries = parseNameStatus(gitOrDie(['diff', '--name-status', `${mergeBase}`, headSha]));
-if (entries.length === 0) die(EXIT_NOTHING_CHECKED, 'the diff is empty; nothing to check.');
-const unsupportedRenames = unsupportedProductionRenames(entries, opts.only);
-if (unsupportedRenames.length) die(EXIT_INCONCLUSIVE, 'unsupported cross-category production rename; non-production sources must stay pinned.', unsupportedRenames, { verdict: 'INCONCLUSIVE' });
-
-if (opts.ci && isDependabotDependencyOnly(process.env.PR_AUTHOR_LOGIN, entries)) {
-  notApplicable(
-    'Dependabot changed dependency manifests/lockfiles only; ' +
-      'the normal build and test lanes provide the compatibility verdict.',
-  );
-}
-const { production, test: testEntries, ignored, inert, warnings, cargoLockChanged } = classifyDiff(entries, (path) => ({ before: gitShow(ROOT, mergeBase, path), after: gitShow(ROOT, headSha, path) }));
-resultContext = {
-  ...resultContext,
-  production: production.map((entry) => entry.path),
-  tests: testEntries.map((entry) => entry.path),
-};
-for (const w of warnings) console.log(`  WARNING: ${w}`);
-
-// Version-only release bumps and comment-only edits: see revert-oracle-unobservable.mjs.
-if (opts.ci) {
-  const reason = unobservableDiffReason(
-    production,
-    (path) => gitOrDie(['diff', '-U0', mergeBase, headSha, '--', path]),
-    (path) => ({ beforeText: gitOrDie(['show', `${mergeBase}:${path}`]), afterText: gitOrDie(['show', `${headSha}:${path}`]) }),
-  );
-  if (reason) notApplicable(reason);
-}
-
-const prodPaths = productionRevertPaths(production, opts.only);
-if (opts.only.length > 0) {
-  const before = productionRevertPaths(production).length;
-  console.log(`  --only narrowed the revert set from ${before} to ${prodPaths.length} production file(s)`);
-  if (prodPaths.length === 0) die(EXIT_NOTHING_CHECKED, `--only matched none of the ${before} changed production files.`);
-}
-
-const partialCargoSelection = partialCargoManifestSelection(
-  cargoLockChanged, production.map((entry) => entry.path), prodPaths,
-);
-if (partialCargoSelection) {
-  die(
-    EXIT_NOTHING_CHECKED,
-    '--only selected some changed Cargo.toml files, but Cargo.lock can be reverted only with every changed Cargo.toml.',
-    partialCargoSelection,
-  );
-}
-
-// #6267: Playwright specs run in a browser, and only when no cheaper test observes the revert.
-let { runnable: testPaths, browser: browserSpecs } = partitionBrowserSpecs(testEntries.map((e) => e.path).filter((p) => existsSync(join(ROOT, p))), (p) => readFileSync(join(ROOT, p), 'utf8'));
-if (opts.tests.length > 0) {
-  if (opts.tests.some((p) => !existsSync(join(ROOT, p)))) die(EXIT_NOTHING_CHECKED, '--test names a missing witness file.');
-  ({ runnable: testPaths, browser: browserSpecs } = partitionBrowserSpecs(opts.tests, (p) => readFileSync(join(ROOT, p), 'utf8')));
-}
-resultContext = { ...resultContext, production: prodPaths, tests: [...testPaths, ...browserSpecs] };
-
-console.log(
-  `  files: ${production.length} production, ${testEntries.length} test, ${ignored.length} ignored, ${inert.length} inert`,
-);
-
-if (prodPaths.length === 0) {
-  const message = 'this branch changes no production files; there is nothing whose absence a test could notice.';
-  if (opts.ci) notApplicable(message);
-  die(EXIT_NOTHING_CHECKED, message);
-}
-if (testPaths.length + browserSpecs.length === 0) {
-  die(
-    opts.ci ? EXIT_UNOBSERVED : EXIT_NOTHING_CHECKED,
-    'this branch changes production code and adds/changes NO test file. That is itself the finding: nothing can observe the change.',
-    production.map((e) => `changed: ${e.path}`),
-    opts.ci ? { channel: PULL_REQUEST_CHANNEL, verdict: UNOBSERVED } : {},
-  );
-}
-
-// #4472: when every production file erases to the same JavaScript, no test
-// RUN can observe the change -- only the type-checker can. Decided on the
-// revert set (after --only), at base vs head, with the repo's own typescript.
-const typeOnly = typeOnlyProduction(loadTypeScript(ROOT), prodPaths, (side, p) => gitShow(ROOT, side === 'base' ? mergeBase : headSha, p));
-const observer = typeOnly.typeOnly ? 'typecheck' : 'tests';
-console.log(`  observer: ${observer} (${typeOnly.reason})`);
-let plans;
-let unassigned;
-let support = [];
-if (observer === 'typecheck') {
-  const t = typecheckPlans(testPaths, ROOT);
-  for (const s of t.skipped) console.log(`  skipped: ${s} is not TypeScript, so it cannot observe a type-only change`);
-  if (t.plans.length === 0 && t.unassigned.length === 0) {
-    die(
-      opts.ci ? EXIT_UNOBSERVED : EXIT_NOTHING_CHECKED,
-      'type-only production change, and none of the changed test files is TypeScript: nothing can observe it.',
-      prodPaths.map((p) => `changed: ${p}`),
-      opts.ci ? { channel: PULL_REQUEST_CHANNEL, verdict: UNOBSERVED } : {},
-    );
-  }
-  ({ plans, unassigned } = t);
-  support = t.skipped;
-  for (const s of browserSpecs) console.log(`  set aside: ${s} is a Playwright spec; a browser cannot observe a type-only change`);
-} else {
-  ({ plans, unassigned, support } = planRuns(testPaths, ROOT));
-  const browser = planBrowserSpecs(browserSpecs, ROOT, { prodPaths });
-  plans.push(...browser.plans);
-  unassigned.push(...browser.gaps);
-}
-const partitioned = partitionRunnablePlans(plans, unassigned);
-plans = partitioned.runnable;
-const { gaps } = partitioned;
-for (const gap of gaps) console.log(`  capability gap: ${gap.file}: ${gap.reason}`);
-for (const file of support) console.log(`  support: ${file} (not an independently executable test entrypoint)`);
-for (const p of plans) {
-  console.log(`  runner: ${relative(ROOT, p.dir) || '.'} -> ${p.runner.bin} ${p.runner.args.join(' ')}`);
-}
+const selected = selectRevert({ root: ROOT, opts, session });
+const { headSha, mergeBase, entries, cargoLockChanged, prodPaths, testPaths, browserSpecs, observer, gaps, support } = selected;
+let { plans } = selected;
 
 // --- build the revert patch -------------------------------------------------
 
 const tmp = mkdtempSync(join(tmpdir(), 'revert-oracle-'));
-patchPath = join(tmp, 'production.patch');
+const patchPath = join(tmp, 'production.patch');
 let patchText;
+let restorationPaths = [];
 if (opts.mutation) {
   patchText = readFileSync(resolve(opts.mutation), 'utf8');
   console.log(`  mutation: ${opts.mutation} (${patchText.split('\n').length} lines, reverse-applied)`);
 } else {
-  const patchPaths = cargoLockPatchPaths(cargoLockChanged, prodPaths, entries.map((entry) => entry.path));
-  restorationPaths = patchPaths;
-  patchText = gitOrDie(['diff', '--binary', mergeBase, headSha, '--', ...patchPaths]);
+  restorationPaths = cargoLockPatchPaths(cargoLockChanged, prodPaths, entries.map((entry) => entry.path));
+  patchText = gitOrDie(['diff', '--binary', mergeBase, headSha, '--', ...restorationPaths]);
 }
+session.armPatch(patchPath, { head: headSha, paths: restorationPaths });
 if (patchText.trim() === '') {
   rmSync(tmp, { recursive: true, force: true });
   die(EXIT_NOTHING_CHECKED, 'the production patch is empty; nothing would be reverted.');
 }
 writeFileSync(patchPath, patchText);
-
-function restore(context) {
-  if (restoration === 'not-required' || restoration === 'verified') return true;
-  if (restoration === 'failed' || !patchPath) return false;
-  const r = rawGit(['-c', 'core.autocrlf=false', 'apply', patchPath]);
-  if (r.error || r.status !== 0) {
-    restoration = 'failed';
-    console.error(`\n[revert-oracle] !!! RESTORE FAILED (${context}) !!!`);
-    console.error(r.error?.message ?? (r.stderr || '').trim());
-    console.error(`The reverse patch is still on disk: ${patchPath}`);
-    console.error(`Re-apply it by hand:  git apply ${patchPath}`);
-    return false;
-  }
-  const checkoutError = normalizeRestoredPaths(rawGit, headSha, restorationPaths);
-  if (checkoutError) {
-    restoration = 'failed';
-    console.error(`\n[revert-oracle] !!! RESTORE NORMALISATION FAILED (${context}) !!!\n${checkoutError}\nPreserve the post-test edit by committing or stashing it, then rerun from a clean working tree.`);
-    return false;
-  }
-  const statusRun = rawGit(['status', '--porcelain']);
-  if (statusRun.error || statusRun.status !== 0) {
-    restoration = 'failed';
-    console.error(`\n[revert-oracle] !!! RESTORE VERIFICATION FAILED (${context}) !!!`);
-    console.error(statusRun.error?.message ?? (statusRun.stderr || '').trim());
-    return false;
-  }
-  const status = statusRun.stdout.trim();
-  if (status !== '') {
-    restoration = 'failed';
-    console.error(`\n[revert-oracle] !!! TREE NOT BYTE-IDENTICAL AFTER RESTORE (${context}) !!!`);
-    console.error(status);
-    console.error(`Patch kept at: ${patchPath}`);
-    return false;
-  }
-  restoration = 'verified';
-  console.log(`  restored: forward re-applied the patch; \`git status --porcelain\` is empty`);
-  return true;
-}
 
 // --- run ---------------------------------------------------------------------
 
@@ -422,17 +160,7 @@ try {
   const measured = measure({
     plans, timeoutMs: opts.timeoutMs, verifyRestored: opts.verifyRestored,
     root: ROOT,
-    revert: () => {
-      const applyR = git(['-c', 'core.autocrlf=false', 'apply', '-R', '--verbose', patchPath]);
-      if (applyR.status !== 0) {
-        die(EXIT_REVERT_FAILED, 'the production patch would not reverse-apply — nothing was checked.', [
-          ...(applyR.stderr || '').trim().split('\n'),
-          'The tree is untouched (git apply is all-or-nothing).',
-        ]);
-      }
-      restoration = 'required';
-      for (const p of prodPaths) console.log(`  reverted: ${p}`);
-    },
+    revert: () => session.revert(prodPaths),
     restore: () => restore('before the browser baseline') || die(EXIT_RESTORE_FAILED, 'could not restore production before the browser baseline.'),
     assertClean: () => gitOrDie(['status', '--porcelain']).trim() === '' || die(EXIT_RESTORE_FAILED, 'the browser baseline build left the working tree dirty.', [], { verdict: 'RESTORE-FAILED' }),
   });
@@ -460,19 +188,10 @@ try {
     }
   }
 } finally {
-  if (!cleaningUp) {
-    const ok = restore('normal exit');
-    if (!ok) {
-      console.error('[revert-oracle] the working tree was NOT restored. Do not push. Fix the tree first.');
-      emitResult(ORACLE_CHANNEL, 'RESTORE-FAILED', EXIT_RESTORE_FAILED, 'the oracle could not restore the working tree after measurement');
-      process.exit(EXIT_RESTORE_FAILED);
-    }
-  }
+  session.finish();
 }
 
-if (restoration === 'required' || restoration === 'failed') {
-  die(EXIT_RESTORE_FAILED, 'restoration was never verified.');
-}
+session.assertRestored();
 
 // --- report -------------------------------------------------------------------
 

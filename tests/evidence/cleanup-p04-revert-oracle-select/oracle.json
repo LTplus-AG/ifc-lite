@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the revert oracle's selection phase into scripts/lib/revert-oracle-select.mjs must keep a change with no production file NOT-APPLICABLE under --ci; dropping that branch turns every docs-only or workflow-only PR into a blocking NOTHING-CHECKED.",
+  "key": "scripts/lib/revert-oracle-select.mjs",
+  "mutation": "tests/evidence/cleanup-p04-revert-oracle-select/no-production-not-applicable-in-ci.oracle.patch",
+  "test": "scripts/lib/revert-oracle-select.test.mjs"
+}

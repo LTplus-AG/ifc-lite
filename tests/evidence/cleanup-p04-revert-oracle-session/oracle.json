@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the revert oracle's tree lifecycle into scripts/lib/revert-oracle-session.mjs must keep revert() marking restoration as owed; without it every exit path treats a reverted tree as clean and leaves the production revert on disk.",
+  "key": "scripts/lib/revert-oracle-session.mjs",
+  "mutation": "tests/evidence/cleanup-p04-revert-oracle-session/revert-owes-restoration.oracle.patch",
+  "test": "scripts/lib/revert-oracle-session.test.mjs"
+}

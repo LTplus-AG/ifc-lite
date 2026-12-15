@@ -88,7 +88,8 @@
  *                    per-model and resolves schema through the actual
  *                    parser. Loosely related, not the same measurement.
  *
- * VACUITY GUARD: every extractor below throws if it returns an empty set —
+ * VACUITY GUARD: each extractor's result below goes through `assertNonEmpty`
+ * (except the IFC4_TO_IFC4X3 map, and the fixture corpus only as a whole) —
  * a parser broken by a refactor must fail loudly, not silently emit a ledger
  * that reports "0 processors" as if that were the true count. See
  * `assertNonEmpty`.
@@ -98,11 +99,13 @@
  *   node scripts/generate-coverage-ledger.mjs --check     # CI: fail if stale
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generatedNames, parseEntityTable } from './lib/entity-table.mjs';
 import { deriveCreatableTypes } from './coverage-ledger-creatable.mjs';
+import { reportFixtureResolution, scanFixtureCorpus } from './coverage-ledger-fixtures.mjs';
+import { extractGeometryTypes, extractRelationshipClasses, extractRenameMap } from './coverage-ledger-sources.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
 const ROOT =
@@ -158,19 +161,7 @@ function isRetained(schema, upperName) {
 
 // ─── Relationships (RelationshipType -> IfcRel* class) ──────────────────
 
-// #4205 moved this map from relationship-graph.ts's `RelationshipTypeToString` to relationship-type.ts's `NAMES`.
 const relTypeSrc = read('packages/data/src/relationship-type.ts');
-function extractRelationshipClasses(src) {
-  const start = src.indexOf('export function relationshipTypeName');
-  if (start === -1) throw new Error('coverage-ledger: relationshipTypeName not found in relationship-type.ts');
-  const namesStart = src.indexOf('const NAMES:');
-  const close = src.indexOf('};', namesStart);
-  if (namesStart === -1 || namesStart > start || close === -1) {
-    throw new Error('coverage-ledger: could not bound the `NAMES` map ahead of relationshipTypeName');
-  }
-  const body = src.slice(namesStart, close);
-  return new Set([...body.matchAll(/:\s*'(IfcRel[A-Za-z0-9]+)'/g)].map((m) => m[1]));
-}
 const relationshipClasses = extractRelationshipClasses(relTypeSrc);
 assertNonEmpty('relationships(NAMES)', relationshipClasses);
 const relationshipClassesUpper = new Set([...relationshipClasses].map((n) => n.toUpperCase()));
@@ -178,22 +169,7 @@ const relationshipClassesUpper = new Set([...relationshipClasses].map((n) => n.t
 // ─── Geometry (router processor_registry.rs TYPES table) ────────────────
 
 const processorRegistrySrc = read('rust/geometry/src/router/processor_registry.rs');
-// The slot table is declared once through `processor_families! { schema; ... }`
-// (#7955 C1): each `Family => [IfcA, IfcB] => constructor;` row is one TYPES
-// slot. The macro_rules definition itself only carries `$ifc_type`
-// placeholders, so only the invocation is read.
-function extractGeometryTypes(src) {
-  const start = src.indexOf('processor_families! {');
-  if (start === -1) throw new Error('coverage-ledger: `processor_families! {` invocation not found in processor_registry.rs');
-  const close = src.indexOf('\n}', start);
-  if (close === -1) throw new Error('coverage-ledger: could not bound the processor_families! invocation');
-  const body = src.slice(start, close).replace(/\/\/[^\n]*/g, '');
-  const types = new Set();
-  for (const row of body.matchAll(/=>\s*\[([^\]]*)\]\s*=>/g)) {
-    for (const name of row[1].matchAll(/\b(Ifc\w+)/g)) types.add(name[1].toUpperCase());
-  }
-  return types;
-}
+// The slot table is the `processor_families! { ... }` invocation (#7955 C1).
 const geometryTypes = extractGeometryTypes(processorRegistrySrc);
 assertNonEmpty('geometry(processor_registry TYPES)', geometryTypes);
 
@@ -215,19 +191,6 @@ const { creatorTypes, writableTypes, ifc2x3RefusedCostTypes } =
 // ─── Convertible (schema-converter.ts rename maps, direct hops only) ────
 
 const converterSrc = read('packages/export/src/schema-converter.ts');
-function extractRenameMap(src, constName) {
-  const start = src.indexOf(`const ${constName}`);
-  if (start === -1) throw new Error(`coverage-ledger: const ${constName} not found in schema-converter.ts`);
-  const open = src.indexOf('[', src.indexOf('=', start));
-  const close = src.indexOf(']);', open);
-  if (open === -1 || close === -1) throw new Error(`coverage-ledger: could not bound ${constName}`);
-  const body = src.slice(open, close);
-  const map = new Map();
-  for (const m of body.matchAll(/\['(IFC[A-Z0-9]+)',\s*'(IFC[A-Z0-9]+)'\]/g)) {
-    map.set(m[1], m[2]);
-  }
-  return map;
-}
 const RENAME = {
   'IFC2X3->IFC4': extractRenameMap(converterSrc, 'IFC2X3_TO_IFC4'),
   'IFC4->IFC2X3': extractRenameMap(converterSrc, 'IFC4_TO_IFC2X3'),
@@ -262,74 +225,9 @@ const FIXTURE_DIRS = [
   'rust/processing/tests/fixtures',
 ];
 
-function walkIfcFiles(absDir) {
-  const out = [];
-  if (!existsSync(absDir)) return out;
-  for (const entry of readdirSync(absDir, { withFileTypes: true })) {
-    const abs = join(absDir, entry.name);
-    if (entry.isDirectory()) out.push(...walkIfcFiles(abs));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.ifc')) out.push(abs);
-  }
-  return out;
-}
-
-// Fixture attribution MUST be scoped to the fixture file's own declared
-// schema (its HEADER's FILE_SCHEMA), never pooled across schemas — a fixture
-// is only evidence for the schema it actually declares (#4474 review
-// finding: a global map let an IFC4 sample get cited as IFC2X3 evidence).
-//
-// `IFC4X3_ADD2` / `IFC4X3_RC1..4` etc. all collapse onto the ledger's own
-// `IFC4X3` section key (the ledger doesn't track AddendumX/RC granularity
-// anywhere else either). Anything else — a header naming a schema this
-// ledger has no section for (e.g. `IFC4X2`), or a file with no parseable
-// FILE_SCHEMA header at all — is skipped outright: it is NEVER attributed to
-// any section, not bucketed into a default/"unknown" section that could
-// still leak into a row.
-const FILE_SCHEMA_RE = /FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/;
-
-function normalizeFixtureSchema(headerName) {
-  const upper = headerName.toUpperCase();
-  if (upper === 'IFC2X3') return 'IFC2X3';
-  if (upper === 'IFC4') return 'IFC4';
-  if (/^IFC4X3(_ADD\d+|_RC\d+)?$/.test(upper)) return 'IFC4X3';
-  return null; // not one of this ledger's SCHEMAS — never attributed
-}
-
-// schema -> Map<UPPER STEP keyword, path (relative to ROOT) of the first
-// fixture IN THAT SCHEMA, in sorted-path order, whose STEP records include
-// that class>. First-found only (the ledger names ONE example per schema,
-// not every fixture that qualifies).
-const fixtureTypeToPathBySchema = new Map(SCHEMAS.map((s) => [s, new Map()]));
-let fixtureFilesSkippedNoHeader = 0;
-let fixtureFilesSkippedUnknownSchema = 0;
-{
-  const files = [];
-  for (const dir of FIXTURE_DIRS) files.push(...walkIfcFiles(join(ROOT, dir)));
-  files.sort();
-  const recordRe = /^#\d+\s*=\s*([A-Z][A-Z0-9]*)\s*\(/gm;
-  for (const abs of files) {
-    // Repo-relative with forward slashes on every host: the ledger is a
-    // committed artifact, and a Windows checkout must regenerate it
-    // byte-identically to CI's Linux runner.
-    const rel = abs.slice(ROOT.length + 1).split('\\').join('/');
-    const text = readFileSync(abs, 'utf8');
-    const headerMatch = text.match(FILE_SCHEMA_RE);
-    if (!headerMatch) {
-      fixtureFilesSkippedNoHeader++;
-      continue; // no parseable FILE_SCHEMA header — never attributed to any section
-    }
-    const schema = normalizeFixtureSchema(headerMatch[1]);
-    if (!schema) {
-      fixtureFilesSkippedUnknownSchema++;
-      continue; // header names a schema this ledger has no section for — never attributed
-    }
-    const map = fixtureTypeToPathBySchema.get(schema);
-    for (const m of text.matchAll(recordRe)) {
-      const type = m[1];
-      if (!map.has(type)) map.set(type, rel);
-    }
-  }
-}
+// Each file is attributed only to the schema its own FILE_SCHEMA header
+// declares (#4474); see coverage-ledger-fixtures.mjs.
+const { bySchema: fixtureTypeToPathBySchema, ...fixtureSkips } = scanFixtureCorpus(ROOT, FIXTURE_DIRS, SCHEMAS);
 assertNonEmpty(
   'fixture(committed .ifc corpus, any schema)',
   new Set([...fixtureTypeToPathBySchema.values()].flatMap((m) => [...m.keys()])),
@@ -453,32 +351,7 @@ function render() {
 
 const content = render();
 
-// Per-schema fixture-resolve counts, printed on every run: after scoping
-// `fixture` to each file's own declared schema, far fewer rows resolve a
-// path than the old (buggy, cross-schema-pooled) count — that drop is
-// expected. A schema with ZERO resolved rows would mean this generator
-// found no committed fixture anywhere declaring that schema, which is a
-// real, useful finding about the corpus and must be surfaced loudly rather
-// than rendered silently as "every row is —".
-for (const schema of SCHEMAS) {
-  const rows = sections.get(schema);
-  const resolved = rows.filter((r) => r.fixture !== '—').length;
-  console.log(`  fixture(${schema}): ${resolved}/${rows.length} rows resolve a same-schema fixture`);
-  if (resolved === 0) {
-    console.warn(
-      `⚠️  fixture(${schema}): ZERO rows resolve a fixture — no committed .ifc under FIXTURE_DIRS declares FILE_SCHEMA('${schema}...'). ` +
-        'This is a true statement about the corpus, not a bug; every row in this schema will render "—" in the fixture column.',
-    );
-  }
-}
-if (fixtureFilesSkippedNoHeader > 0) {
-  console.log(`  fixture: skipped ${fixtureFilesSkippedNoHeader} file(s) with no parseable FILE_SCHEMA header`);
-}
-if (fixtureFilesSkippedUnknownSchema > 0) {
-  console.log(
-    `  fixture: skipped ${fixtureFilesSkippedUnknownSchema} file(s) whose FILE_SCHEMA names a schema outside ${JSON.stringify(SCHEMAS)}`,
-  );
-}
+reportFixtureResolution(sections, SCHEMAS, fixtureSkips);
 
 if (CHECK) {
   const existing = existsSync(join(ROOT, OUT_REL)) ? readFileSync(join(ROOT, OUT_REL), 'utf8') : null;

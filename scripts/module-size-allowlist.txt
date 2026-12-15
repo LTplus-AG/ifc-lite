@@ -93,5 +93,4 @@
    526 scripts/check-ci-path-coverage.mjs
    425 scripts/check-source-text-assertions.mjs
    499 scripts/docs/check-doc-samples.mjs
-   506 scripts/generate-coverage-ledger.mjs
    531 scripts/review/run-reviewer.mjs

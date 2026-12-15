@@ -133,6 +133,19 @@ describe('ListResultsTable — column header row', () => {
     assert.equal(isColoured('Type'), false, 'nor highlighted');
   });
 
+  it('sorts and colours the clicked column when two columns share an id (#13689)', () => {
+    // Imported list definitions accept a repeated column id; Storey and Type share one here.
+    const shared: ListResult = { ...result, columns: result.columns.map((col) => (col.id === 'type' ? { ...col, id: 'storey' } : col)) };
+    render(<ListResultsTable result={shared} modelUnits={new Map()} onGroupingChange={() => {}} />);
+    showAllRows();
+    click(sortButton('Type'));
+    colourByColumn('Type');
+
+    assert.deepEqual(typeColumn(), ['Door', 'Slab', 'Wall'], 'the rows sort by Type');
+    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'the arrow is on Type, not on the other column with its id');
+    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so is the colour-by highlight');
+  });
+
   it('marks each grouped column with its level, and summed columns with the sum marker', () => {
     const grouping: ListGrouping = { columnId: 'storey', columnIds: ['storey', 'type'], sumColumnIds: ['area'] };
     render(<ListResultsTable result={result} modelUnits={new Map()} grouping={grouping} onGroupingChange={() => {}} />);

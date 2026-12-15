@@ -35,10 +35,19 @@ export function rebuildGrouping(
   return { ...previous, columnId: columnIds[0] ?? '', columnIds, sumColumnIds };
 }
 
-/** The index of the column with `id` in `columns`, or null when it is unset or gone. */
-export function columnIndexOf(columns: readonly ColumnDefinition[], id: string | null | undefined): number | null {
-  const index = id == null ? -1 : columns.findIndex((col) => col.id === id);
-  return index >= 0 ? index : null;
+/** A column as the table remembers it: its position and id, since an imported list may repeat an id. */
+export interface ColumnRef { index: number; id: string }
+
+/**
+ * Where `ref`'s column is in `columns` now: its position while that still holds
+ * its id, else the one column with its id. Null when it is unset, gone, or its
+ * id is no longer unique to it (#13689).
+ */
+export function columnIndexOf(columns: readonly ColumnDefinition[], ref: ColumnRef | null | undefined): number | null {
+  if (!ref) return null;
+  if (columns[ref.index]?.id === ref.id) return ref.index;
+  const matches = columns.flatMap((col, index) => (col.id === ref.id ? [index] : []));
+  return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
 export function formatCellValue(value: CellValue): string {

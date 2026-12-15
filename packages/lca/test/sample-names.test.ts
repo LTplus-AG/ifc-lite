@@ -67,6 +67,29 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Granitplatte Breite:60 cm'])).toEqual({ 'Granitplatte Breite:60 cm': '11.015' });
   });
 
+  it('keeps a slab measurement when its name also contains fire-class digits (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm B-s1, d0', 'Granite slab 150 mm A2-s1,d0', 'Granite slab 150 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granite slab 15 mm B-s1, d0', 'Granite slab 600 x 600 x 150 mm B-s1, d0'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const unlabelled = parseDataset({
+      ...dataset,
+      materials: [{
+        ...slab,
+        name: { de: 'Natursteinplatte 15 mm x 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle 15 mm x 600 mm x 1200 mm' },
+      }],
+    });
+    const names = ['Granite slab 15 mm', 'Granite slab 600 mm', 'Granite slab'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, unlabelled, names))).toEqual({
+      'Granite slab 15 mm': null, 'Granite slab 600 mm': null, 'Granite slab': '11.015',
+    });
+  });
+
   it('reads a trailing thickness noun and a nominal thickness with tolerance (#13751)', async () => {
     const conflicts = [
       'Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm',

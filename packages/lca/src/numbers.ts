@@ -50,10 +50,12 @@ const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueu
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*$`, 'u');
 const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION})(?![a-z0-9])`, 'u');
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
+/** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
+const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
 
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
-  const text = parts.map(affirmed).join(':');
+  const text = parts.map(affirmed).join(':').replace(FIRE_CLASS, ' ');
   // Compare the nominal dimension whether the unit appears before or after the tolerance.
   const { read, found } = scanAffirmed(text.replace(TOLERANCE, (measurement, nominal: string, nominalUnit?: string, toleranceUnit?: string) => {
     const unit = nominalUnit ?? toleranceUnit;

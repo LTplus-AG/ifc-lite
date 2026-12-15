@@ -5,7 +5,7 @@
 //! The parent side: start a worker, feed it, read its frames, and turn the way
 //! it ended into the request's answer.
 
-use super::pipe::{read_frames, FrameCredit};
+use super::pipe::{read_frames, FrameCredit, Frames};
 use super::protocol::{input_head, Job, WireError};
 use super::{run_reporting, Emit, Frame, Mode, Tag, WriteEmit, LIMIT_ENV, WORKER_FLAG};
 use crate::admission::AdmissionGuard;
@@ -34,7 +34,7 @@ pub(crate) struct Worker<H: Send + 'static> {
     /// Read by a task of its own (a pipe) or the inline job, so a wait for
     /// the next frame can be dropped without losing one half read. `None`
     /// for full jobs in a process: they write to a spool file.
-    frames: Option<mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>>,
+    frames: Option<Frames>,
     input: Option<Input>,
     run: Option<Run>,
     limit: u64,
@@ -73,8 +73,9 @@ impl<H: Send + 'static> Worker<H> {
             Mode::Process(path) => {
                 let mut child = spawn(path, limit, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
+                let (frames, fed) = read_frames(stdout, limit, silence);
                 let mut worker = Self {
-                    frames: Some(read_frames(stdout, limit, silence)),
+                    frames: Some(frames),
                     input: None,
                     run: Some(Run::Process(child)),
                     limit,
@@ -85,6 +86,7 @@ impl<H: Send + 'static> Worker<H> {
                 // Dropped or failed here, the worker is killed and reaped
                 // before `held` is released (`Drop`).
                 worker.feed(&job, content).await?;
+                drop(fed);
                 Ok(worker)
             }
         }
@@ -314,7 +316,7 @@ pub(super) async fn within<T>(silence: Option<Duration>, wait: impl Future<Outpu
         return Ok(wait.await);
     };
     tokio::time::timeout(silence, wait).await.map_err(|_| {
-        ApiError::ParseWorkerDied(format!("stalled: nothing for {} s", silence.as_secs()))
+        ApiError::ParseWorkerDied(format!("stalled: nothing for {silence:?}"))
     })
 }
 

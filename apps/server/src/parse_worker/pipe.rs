@@ -14,6 +14,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::ChildStdout;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
+/// A worker's frames as [`read_frames`] hands them out.
+pub(super) type Frames = mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>;
+
 /// Read the worker's frames off `out` on a task of its own, one at a time:
 /// the next is read only once the last one's [`FrameCredit`] has dropped,
 /// i.e. once its event has gone out to the client. A slow reader so holds
@@ -21,14 +24,16 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 /// The output ends only on a frame boundary: a header cut short is a worker
 /// that died mid-write. A worker that sends nothing for `silence` while the
 /// server waits for it is taken as stalled; time the client spends reading
-/// does not count.
+/// does not count. Nothing is read, nor timed, until the returned credit
+/// drops: the caller holds it while it feeds the worker.
 pub(super) fn read_frames(
     out: ChildStdout,
     limit: u64,
     silence: Option<Duration>,
-) -> mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>> {
+) -> (Frames, FrameCredit) {
     let (tx, rx) = mpsc::channel(1);
     let credit = Arc::new(Semaphore::new(1));
+    let fed = FrameCredit(Arc::clone(&credit).try_acquire_owned().ok());
     tokio::spawn(async move {
         let mut out = BufReader::with_capacity(1 << 20, out);
         loop {
@@ -47,7 +52,7 @@ pub(super) fn read_frames(
             }
         }
     });
-    rx
+    (rx, fed)
 }
 
 pub(super) async fn read_frame(

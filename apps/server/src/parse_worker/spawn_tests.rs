@@ -475,13 +475,13 @@ async fn a_client_pausing_past_the_silence_bound_is_not_a_stalled_worker() {
         stream_job(JobKind::Stream),
         Bytes::from_static(b"x"),
         0,
-        Some(Duration::from_millis(300)),
+        Some(Duration::from_secs(1)),
         None,
         None,
     );
     let first = stream.next().await.expect("a first event");
     assert!(matches!(first, StreamEvent::Batch { .. }), "{first:?}");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     let rest = stream.collect::<Vec<_>>().await;
     assert!(
         rest.iter().all(|e| !matches!(e, StreamEvent::Error { .. })),
@@ -490,4 +490,35 @@ async fn a_client_pausing_past_the_silence_bound_is_not_a_stalled_worker() {
     );
     let batches = rest.iter().filter(|e| matches!(e, StreamEvent::Batch { .. })).count();
     assert_eq!(batches, 2);
+}
+
+/// #13710 review: the first frame's silence starts once the model is in,
+/// not at spawn. A worker slow to take a model larger than a pipe, then slow
+/// to answer, each within the bound but not both together, is not stalled.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_feed_does_not_count_against_the_first_frame() {
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+    let (frame, _) = big_batch_frame("slow-feed");
+    let worker = stand_in(
+        "slow-feed",
+        &format!("sleep 1.5; cat <&0 > /dev/null & sleep 1.5; cat '{}'", frame.display()),
+    );
+    let events = process_streaming(
+        &Mode::Process(worker),
+        stream_job(JobKind::Stream),
+        big_model(),
+        0,
+        Some(Duration::from_millis(2500)),
+        None,
+        None,
+    )
+    .collect::<Vec<_>>()
+    .await;
+    assert!(
+        matches!(events.as_slice(), [StreamEvent::Batch { .. }]),
+        "the time spent feeding counted against the first frame: {events:?}"
+    );
 }

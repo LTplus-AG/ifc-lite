@@ -155,7 +155,6 @@ const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 /** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
 const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ä(?:\.|$))/giu;
-/** Another material in a `:` wrapper part, typed here apart from the matcher's lists. */
 /** A `:` wrapper part: an id, a level, or Revit categories, trades and known words only, typed here apart from the matcher. */
 const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\P{L}*[\p{L}\d]{1,3})?\P{L}*$/iu;
 const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings)$/iu;
@@ -195,7 +194,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
-  // A `:` part without the key is a wrapper (`Casework:MDF board:123456`): only another material there counts.
+  // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
   const parts = affirmed.split(':'), keyed = parts.filter((p) => KEYED.test(p));
   if (parts.some((p) => !KEYED.test(p) && !wrapper(p))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.

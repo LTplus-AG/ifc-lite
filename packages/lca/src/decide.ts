@@ -21,9 +21,9 @@ const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\
 /** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
 const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
-const THICKNESS = /(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|dm|m)(?![\p{L}\d])))/giu;
+const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
-const GLUED_DIMENSION = /(\d)\s*(mm|cm|dm|m)?\s*[x×]\s*(?=\d)/giu;
+const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
  * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `2kg/m`, `20°C`) and a dimension `x` (`60 cm x 60`). A letter
@@ -136,10 +136,9 @@ export function undecided(
   // A `:` part without a deciding key must be a wrapper: an id, a level, a Revit category or qualifiers only (`Casework:MDF board:123456`,
   // `EG:MDF Platte`); anything else may be another material (`Granite slab:Marble`) (Opus on 5442a61500).
   const decidingWords = deciding.flatMap((c) => c.words);
-  const keyedParts = new Set(words.flatMap((w, i) => (decidingWords.includes(w) ? [partOf[i]] : [])));
-  const keyed = (k: number) => keyedParts.has(k);
-  const level = parts.map((p, k) => !keyed(k) && ID_OR_LEVEL.test(folded(p)));
-  if (byPart.some((ws, k) => !keyed(k) && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
+  const keyed = byPart.map((ws) => ws.some((w) => decidingWords.includes(w)));
+  const level = parts.map((p, k) => !keyed[k] && ID_OR_LEVEL.test(folded(p)));
+  if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
   const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
@@ -168,5 +167,5 @@ export function undecided(
   const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
-  return rest.some(([w, i]) => contradicts(forms, w) || keyed(partOf[i]) && !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));
+  return rest.some(([w, i]) => contradicts(forms, w) || keyed[partOf[i]] && !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));
 }

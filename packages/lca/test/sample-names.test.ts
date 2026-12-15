@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
-import { lexicalMatch } from '../src/match.js';
+import { admissible, lexicalMatch } from '../src/match.js';
 import { readJson } from './helpers.js';
 import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
@@ -72,6 +72,9 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(none)).toEqual(all(none, null));
     // Not even as a suggestion: the ranking offers no entry (mutation on 742d76a3af).
     expect(['Sandlime sand steel', 'Granit Stein', 'Natural stone Stein', 'Granit Küche'].flatMap((name) => lexicalMatch({ name }, dataset, 3))).toEqual([]);
+    // The model matcher's admissible list reads the name as ranking does: an invisible mark keeps the negation (/code-review on bc967a0a58).
+    const negated = admissible('Beton ohne Bewehrung', dataset).map((m) => m.code);
+    expect(['Beton ohne Bew\u200behrung', 'Beton ohne Bew\ufeffehrung'].map((n) => admissible(n, dataset).map((m) => m.code))).toEqual([negated, negated]);
     const reversed = ['brick sand lime', 'block Calcium silicate', 'Silico-calcaire brique', 'Calcium silicate Mauerwerk', 'maçonnerie Silico-calcaire'];
     expect(await assigned(reversed)).toEqual(all(reversed, '02.002'));
   });

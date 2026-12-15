@@ -88,10 +88,16 @@ pub fn process_streaming(
     let data_model = data_model.map(|fill| fill.holding(admission.clone()));
     tokio::spawn(async move {
         // A client that leaves while the model is still being handed over
-        // ends the start; dropped, it kills the worker before freeing the slot.
-        let started = tokio::select! {
-            started = Worker::start(&mode, job, content, limit, silence, held) => started,
-            () = tx.closed() => return,
+        // ends the start (dropped, it kills the worker before freeing the
+        // slot), unless the worker still owes the data model.
+        let start = Worker::start(&mode, job, content, limit, silence, held);
+        let started = if data_model.is_some() {
+            start.await
+        } else {
+            tokio::select! {
+                started = start => started,
+                () = tx.closed() => return,
+            }
         };
         let mut worker = match started {
             Ok(worker) => worker,

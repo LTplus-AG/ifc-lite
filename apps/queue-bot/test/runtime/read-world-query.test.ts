@@ -194,6 +194,9 @@ describe('workflow approval and comment heads', () => {
     const noId = { ...comment(9, 'chatter', at), databaseId: null };
     const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
     expect(workflowApproval(pr, 0)?.commentId).toBe(4);
+    // An approval without an id, older by time than the latest one, cannot be the latest: it blocks nothing.
+    const older = { ...comment(8, '/queue approve-workflows', '2026-12-01T10:00:00Z'), databaseId: null };
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [older, comment(4, '/queue approve-workflows', at)] } }), 0)?.commentId).toBe(4);
     const tied = [comment(5, 'b', at), noId, comment(3, 'c', at)].sort(byCreation);
     expect(tied.map((c) => c.databaseId)).toEqual([null, 3, 5]);
   });

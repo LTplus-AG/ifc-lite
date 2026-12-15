@@ -34,10 +34,11 @@ export function inOrder(nodes: readonly (RawComment | null)[]): boolean {
 /**
  * A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot
  * (#13724). In a list out of creation order a null's place dates nothing, so any null counts. An approval without an id
- * leaves which approval is latest unknown, so it counts too (#13768 review).
+ * not older than the latest approval by time leaves which one is latest unknown, so it counts too (#13768 review).
  */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
-  if (nodes.some((c) => c?.databaseId === null && isApproval(c))) return true;
+  const latest = nodes[latestApproval(nodes, isApproval)];
+  if (nodes.some((c) => c?.databaseId === null && isApproval(c) && (!latest || Date.parse(c.createdAt) >= Date.parse(latest.createdAt)))) return true;
   return nodes.includes(null) && (!inOrder(nodes) || nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null));
 }
 

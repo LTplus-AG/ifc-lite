@@ -367,6 +367,15 @@ describe('how a workflow approval binds (#13768 review)', () => {
     expect((await read(client, HEADS)).world.prs[0].approvalUnread).toBe(true);
   });
 
+  it('keeps each comment without an id when it merges a REST read, so a newer approval without one still blocks', async () => {
+    const noId = (c: RawComment) => ({ ...c, databaseId: null });
+    const chatter = Array.from({ length: 27 }, (_, i) => gql(100 + i, 'chatter', NOW - 300_000 + i * 1_000));
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([...chatter, louis(200), noId(louis(0, APPROVE, NOW - 50_000)), noId(gql(0, 'chatter', NOW - 40_000))])] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [] });
+    expect((await read(client, HEADS)).world.prs[0].workflowApproval).toBeNull();
+  });
+
   it.each([
     ['earlier', NOW - 120_000],
     ['in the same second as the window\'s first', NOW - 30_000],

@@ -133,8 +133,9 @@ export async function readComments(client: GitHubClient, api: string, windows: r
       else viaRest.set(target, rest.rows);
       read.push(...rest.rows);
     }
-    const byId = new Map(read.map((c) => [c.databaseId, c]));
-    comments.set(target, [...byId.values()].sort(byCreation));
+    // Merged by id; a comment without one is kept as it came, never folded into another (#13768 review).
+    const byId = new Map(read.filter((c) => c.databaseId !== null).map((c) => [c.databaseId, c]));
+    comments.set(target, [...byId.values(), ...read.filter((c) => c.databaseId === null)].sort(byCreation));
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {

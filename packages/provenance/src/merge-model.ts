@@ -108,15 +108,8 @@
  * change this module is allowed to make.
  */
 
-import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
-import type {
-  ElementPayload,
-  GeometryMeshPayload,
-  LayerPayload,
-  PropertySetPayload,
-  PropertyValue,
-  RelationshipPayload,
-} from './node-hash.js';
+import type { ProvenanceDag } from './dag-engine.js';
+import type { GeometryMeshPayload, PropertySetPayload, PropertyValue } from './node-hash.js';
 import {
   aabbFromMesh,
   computeFootprint,
@@ -125,6 +118,9 @@ import {
   type EditOp,
   type Footprint,
 } from './footprint.js';
+import { buildStateDag, canonicalStateBytes, hashModelState, MERGE_MODEL_ROOT_NODE_ID } from './merge-model-dag.js';
+
+export { buildStateDag, canonicalStateBytes, hashModelState, MERGE_MODEL_ROOT_NODE_ID };
 
 /* ------------------------------------------------------------------ */
 /* Semantics knobs (G4 item 7: the sensitivity of the B4.2 headline)     */
@@ -653,152 +649,6 @@ export function applyOps(
   let current = state;
   for (const op of ops) current = applyOp(current, op, semantics);
   return current;
-}
-
-/* ------------------------------------------------------------------ */
-/* Canonical bytes ("the deterministic kernel model")                    */
-/* ------------------------------------------------------------------ */
-
-function sortByName<T extends { name: string }>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
-
-function canonicalMesh(payload: GeometryMeshPayload): unknown {
-  return {
-    expressId: payload.expressId,
-    geometryClass: payload.geometryClass,
-    positions: Array.from(payload.positions as ArrayLike<number>),
-    normals: Array.from(payload.normals as ArrayLike<number>),
-    indices: Array.from(payload.indices as ArrayLike<number>),
-    origin: [...payload.origin],
-  };
-}
-
-/**
- * Canonical serialization of the whole state: entities sorted by node id,
- * psets/meshes sorted by node id, properties sorted by name. Insertion order
- * never leaks into the output, so two replicas that hold the same logical
- * state produce byte-identical output regardless of the order edits arrived
- * in -- this string (UTF-8) IS the "model bytes" the merge-soundness contract quantifies
- * over in this prototype. (JSON.stringify normalizes -0 to "0", matching
- * node-hash.ts's own -0 normalization.)
- */
-export function canonicalStateBytes(state: ModelState): string {
-  const entityIds = [...state.entities.keys()].sort();
-  const entities = entityIds.map((id) => {
-    const entity = state.entities.get(id) as EntityState;
-    const psetIds = [...entity.psets.keys()].sort();
-    const meshIds = [...entity.meshes.keys()].sort();
-    return {
-      id,
-      key: entity.key,
-      ifcType: entity.ifcType,
-      storeyId: entity.storeyId,
-      // Hosting is part of the logical state (an opening cut into a different
-      // wall is a different model), so the convergence oracle sees it.
-      hostId: entity.hostId ?? null,
-      psets: psetIds.map((pid) => {
-        const p = entity.psets.get(pid) as PropertySetPayload;
-        return { id: pid, name: p.name, properties: sortByName(p.properties) };
-      }),
-      meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
-    };
-  });
-  return JSON.stringify({ storeys: [...state.storeyIds], entities });
-}
-
-/* ------------------------------------------------------------------ */
-/* DAG construction and Merkle root                                      */
-/* ------------------------------------------------------------------ */
-
-function storeyNodeId(storeyId: string): string {
-  return `storey-rel:${storeyId}`;
-}
-
-export const MERGE_MODEL_ROOT_NODE_ID = 'root';
-
-/**
- * Build the (unhashed) node-hash-v0 DAG for a state: mesh/pset leaves ->
- * element nodes -> one `relationship` node per storey -> one root `layer`
- * node. Same shape and kinds as g1/g2 and the fixed test fixture, so
- * footprint.ts's container-kind crux rule applies unchanged. Call
- * `await dag.build()` to hash it; structure-only uses (footprints) don't
- * need to.
- */
-export function buildStateDag(state: ModelState): ProvenanceDag {
-  const dag = new ProvenanceDag();
-  const specs: AnyNodeSpec[] = [];
-  const elementsByStorey = new Map<string, string[]>();
-  for (const storeyId of state.storeyIds) elementsByStorey.set(storeyId, []);
-
-  const entityIds = [...state.entities.keys()].sort();
-  for (const entityId of entityIds) {
-    const entity = state.entities.get(entityId) as EntityState;
-    const byStorey = elementsByStorey.get(entity.storeyId);
-    if (!byStorey) {
-      throw new Error(`@ifc-lite/provenance: buildStateDag: entity "${entityId}" references unknown storey "${entity.storeyId}"`);
-    }
-    byStorey.push(entityId);
-
-    const psetIds = [...entity.psets.keys()].sort();
-    const meshIds = [...entity.meshes.keys()].sort();
-    for (const pid of psetIds) {
-      specs.push({ id: pid, kind: 'property-set', payload: entity.psets.get(pid) as PropertySetPayload });
-    }
-    for (const mid of meshIds) {
-      specs.push({ id: mid, kind: 'geometry-mesh', payload: entity.meshes.get(mid) as GeometryMeshPayload });
-    }
-    const children = [...meshIds, ...psetIds];
-    specs.push({
-      id: entityId,
-      kind: 'element',
-      children,
-      buildPayload: (h): ElementPayload => ({
-        key: entity.key,
-        ifcType: entity.ifcType,
-        components: [
-          ...meshIds.map((mid) => ({ componentKey: `geometry-mesh:${mid}`, hash: h.get(mid) as string })),
-          ...psetIds.map((pid) => ({ componentKey: `pset:${pid}`, hash: h.get(pid) as string })),
-        ],
-      }),
-    });
-  }
-
-  for (const storeyId of state.storeyIds) {
-    const elementIds = elementsByStorey.get(storeyId) as string[];
-    specs.push({
-      id: storeyNodeId(storeyId),
-      kind: 'relationship',
-      children: elementIds,
-      buildPayload: (h): RelationshipPayload => ({
-        relType: 'IfcRelContainedInSpatialStructure',
-        roles: [{ roleName: 'RelatedElements', refs: elementIds.map((id) => h.get(id) as string) }],
-      }),
-    });
-  }
-
-  const storeyNodeIds = state.storeyIds.map(storeyNodeId);
-  specs.push({
-    id: MERGE_MODEL_ROOT_NODE_ID,
-    kind: 'layer',
-    children: storeyNodeIds,
-    buildPayload: (h): LayerPayload => ({
-      layerId: 'blake3:merge-model-v0-root',
-      childHashes: storeyNodeIds.map((id) => h.get(id) as string),
-    }),
-  });
-
-  for (const spec of specs) dag.addNode(spec);
-  return dag;
-}
-
-/** node-hash-v0 Merkle root of the state -- the commitment commutation
- *  certificates carry. Deterministic: same logical state, same root hash
- *  (child sets are sorted both here and inside the composite encodings). */
-export async function hashModelState(state: ModelState): Promise<string> {
-  const dag = buildStateDag(state);
-  await dag.build();
-  return dag.getHash(MERGE_MODEL_ROOT_NODE_ID) as string;
 }
 
 /* ------------------------------------------------------------------ */

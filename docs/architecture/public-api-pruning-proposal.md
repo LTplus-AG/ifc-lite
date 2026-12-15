@@ -4,7 +4,7 @@ Charter: #13377 (Part 5/10). Baseline `scripts/api-surface.json` at `12131f40af`
 
 ## How to read this
 
-All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7905 hand-written pairs in the snapshot were checked three ways:
+All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7904 hand-written pairs in the snapshot were checked three ways:
 
 1. **Consumers by specifier.** Any scanned file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any scanned file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
@@ -44,7 +44,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/extensions` | 0.13.0 | minor | 330 | 16 | 3 | 26 | 1 | 88 | 19 | 5 |
 | `@ifc-lite/mcp` | 0.38.0 | minor | 173 | 2 | 6 | 29 | 4 | 59 | 14 | 6 |
 | `@ifc-lite/create` | 6.3.0 | major | 680 | 3 | 6 | 30 | 0 | 154 | 28 | 4 |
-| `@ifc-lite/collab-server` | 0.9.3 | minor | 134 | 5 | 0 | 29 | 2 | 67 | 15 | 0 |
+| `@ifc-lite/collab-server` | 0.9.3 | minor | 133 | 5 | 0 | 28 | 2 | 67 | 15 | 0 |
 | `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 22 | 3 | 139 | 59 | 9 |
 | `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 0 | 40 | 2 | 1 |
 | `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 3 | 17 | 79 | 12 | 54 |
@@ -99,9 +99,9 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
+| **All listed packages** | | | 7796 | 110 | 37 | 442 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7904 symbols = 147 A + 2104 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 
@@ -170,9 +170,9 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/collab-server`: `applyRetention` (function, own tests), `denyAll` (const), `encodeSignedFrame` (function, own tests), `planRetention` (function, own tests), `verifyWithReplayProtector` (function, own tests)
 
-**Tier B: de-export functions and constants (29)**
+**Tier B: de-export functions and constants (28)**
 
-- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createRoomTokenRegistryAuthorizer`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
+- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
 
 **Tier B: classes and enums, de-export only after a signature check (2)**
 

@@ -72,9 +72,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
                             with: npx @ifc-lite/cli flow digest <graph>
                             [--input k=v]... (values parse as JSON). Never
                             copy the digest a run_flow refusal reports.
-    --allow-origin <origin> Permit a browser Origin to read HTTP responses
-                            cross-origin (repeatable). Default: none — visited
-                            web pages cannot read responses or invoke tools.
+    --allow-origin <origin> Permit a browser Origin to make HTTP requests and
+                            read responses cross-origin (repeatable). Default:
+                            none — visited web pages cannot invoke tools.
                             With --bridge: an extra Origin that may connect.
     --viewer                Auto-open the in-process WebGL viewer at startup.
     --viewer-port <n>       Preferred viewer port (0 = auto).

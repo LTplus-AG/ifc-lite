@@ -69,7 +69,7 @@ export interface CliOptions {
   allowedPaths?: string[];
   /** Exact graph digest → independently approved external capabilities. */
   flowGrants: Record<string, string[]>;
-  /** Browser Origins allowed to read HTTP responses cross-origin. Empty = none. */
+  /** Browser Origins allowed to make HTTP requests and read responses cross-origin. Empty = none. */
   allowedOrigins?: string[];
   autoViewer: boolean;
   viewerPort: number;

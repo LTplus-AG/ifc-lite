@@ -23,25 +23,25 @@ const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
  * (`60 cm x 60`), a type (`Typ A`, `KS-L`), a symbol before `=` (`d=30`) or a fire class (`B-s1, d0`).
  */
 const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
+const KNOWN_BEFORE = /(?:typ|type|variante|klasse|class|ks)\W*$/;
 const KNOWN_AFTER = /^(?:['’]|\s*=|\W*s\d)/;
+const LETTER_PAIR = /(?<![a-z0-9])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
 const lonelyLetter = (flat: string) => {
   const text = flat.replace(ABBREVIATED, ' ');
   const lone = [...text.matchAll(LONE)];
-  const paired = (at: number) => lone.some((o) => o.index !== at && !/[a-z0-9]/.test(text.slice(Math.min(at, o.index) + 1, Math.max(at, o.index))));
-  return lone.some(({ 0: l, index: at }) => {
-    if (paired(at)) return true;
+  return LETTER_PAIR.test(text) || lone.some(({ 0: l, index: at }) => {
     const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
     const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
     const unit = /[mltg]/.test(l) && /\d$/.test(before);
-    return l !== 'a' && l !== 'u' && !dimension && !unit && !/(?:typ|type|variante|klasse|class|ks)\W*$/.test(before) && !KNOWN_AFTER.test(after);
+    return l !== 'a' && l !== 'u' && !dimension && !unit && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
   });
 };
 /**
  * The name the decision reads: every `:` part (`MDF Holz: mit PVC`, `PU-Kleber: MDF Holz`), not just the one ranking kept,
  * each its own clause so a negation ends with its part (`MDF Holz ohne Lack: mit PVC`).
  */
-function decidedName(materialName: string): string {
-  const { text, parts, kept } = cleaning(normalized(materialName));
+function decidedName(read: string): string {
+  const { text, parts, kept } = cleaning(read);
   return kept < 0 ? text : parts.join(' ; ').replace(/\s+/g, ' ').trim();
 }
 
@@ -76,11 +76,12 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
+  const read = normalized(materialName);
   // A letter no step can read may hide a key or another material (`МDF Holz PVC`, `Granite tiles + ᴘ.ᴠ.ᴄ.`).
-  if (unreadable(normalized(materialName))) return true;
+  if (unreadable(read)) return true;
   // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`), though the synonyms read it as one.
-  if (/plans?\s*[^\p{L}\p{N}\s-]\s*de|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail/iu.test(normalized(materialName))) return true;
-  const name = decidedName(materialName);
+  if (/plans?\s*[^\p{L}\p{N}\s-]\s*de|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail/iu.test(read)) return true;
+  const name = decidedName(read);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
@@ -109,7 +110,7 @@ export function undecided(
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
   if (deciding.length === 0) return true;
   // The micro sign is a unit (`80 µm`).
-  const flat = folded(name.replace(/[µμ]/gu, 'u'));
+  const flat = folded(name.replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

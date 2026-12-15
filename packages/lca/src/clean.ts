@@ -126,9 +126,9 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
 export const normalized = (name: string) =>
   name.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/\p{Pd}/gu, '-');
 /** Letters matching can read: ASCII, the accents of German, French and Italian, and unit symbols (`λ`, `µ`, `Ω`). */
-const READABLE = /^[a-zA-Z0-9äöüßÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλµμΩρδ]$/u;
+const UNREADABLE = /[^\P{L}a-zA-ZäöüßÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλμΩρδ]/u;
 /** Whether a normalized name holds a letter no step can read (`бетон`, `МDF`, `ᴘ.ᴠ.ᴄ.`, `Ł`). */
-export const unreadable = (name: string) => [...name].some((c) => /\p{L}/u.test(c) && !READABLE.test(c));
+export const unreadable = (name: string) => UNREADABLE.test(name);
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

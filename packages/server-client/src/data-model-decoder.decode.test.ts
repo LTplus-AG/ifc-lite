@@ -490,6 +490,15 @@ describe('decodeDataModel — bounding controls (well-formed buffers still decod
     expect(Array.from(model.entities.columns.hasGeometry)).toEqual([1, 0]);
   });
 
+  it('rejects an entities table with no has_geometry column instead of defaulting it', async () => {
+    const entitiesBytes = toParquetBytes(new arrow.Table({
+      entity_id: arrow.vectorFromArray([1], new arrow.Uint32()),
+      type_name: arrow.vectorFromArray(['IfcWall'], new arrow.Utf8()),
+    }));
+    await expect(decodeDataModel(buildDataModelBuffer({ entitiesBytes })))
+      .rejects.toThrow(/has no has_geometry column/);
+  });
+
   it('round-trips the relationships `rel_id` column when the server sends it (v6 payload)', async () => {
     const buf = buildDataModelBuffer({ withRelId: true });
     const model = await decodeDataModel(buf);

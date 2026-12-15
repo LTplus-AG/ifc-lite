@@ -26,7 +26,9 @@ type ParquetModule = typeof import('parquet-wasm');
 /** The slice of an Arrow-JS table the data-model decoder reads. */
 export interface DecodedTable {
   batches: unknown[];
-  getChild(name: string): { toArray(): unknown; get(index: number): unknown } | null;
+  getChild(
+    name: string,
+  ): { length: number; toArray(): unknown; get(index: number): unknown; [Symbol.iterator](): Iterator<unknown> } | null;
 }
 
 interface ArrowModule {

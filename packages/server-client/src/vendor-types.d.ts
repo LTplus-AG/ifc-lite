@@ -44,5 +44,7 @@ declare module 'apache-arrow' {
     get(index: number): unknown;
     /** Number of elements. */
     length: number;
+    /** Iterate elements in row order, chunk by chunk. */
+    [Symbol.iterator](): Iterator<unknown>;
   }
 }

@@ -6,7 +6,8 @@
  * `keepaliveIntervalMs` is validated at startup: a period that cannot clear
  * the client's 30 s watchdog with margin (over 25 s), or one `setInterval`
  * would coerce to ~1 ms (0, negative, non-finite), refuses to start instead
- * of looking configured while connections drop. No test covered it.
+ * of looking configured while connections drop (the ceiling came with #2793).
+ * No test covered it.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,6 +30,8 @@ describe('startCollabServer keepaliveIntervalMs', () => {
   });
 
   it.each([25_001, 0, -1, Number.NaN])('refuses %d', async (ms) => {
-    await expect(start(ms)).rejects.toThrow(/keepaliveIntervalMs must be a finite number in \(0, 25000\]/);
+    // Keep any server that does start (a regression) so afterEach stops it.
+    const started = start(ms).then((h) => (handle = h));
+    await expect(started).rejects.toThrow(/keepaliveIntervalMs must be a finite number in \(0, 25000\]/);
   });
 });

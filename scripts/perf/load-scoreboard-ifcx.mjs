@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync 
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkReferenceLaunchMode, measuredFixturePaths, runLaunch } from './load-scoreboard-launch.mjs';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, measuredFixturePaths, runLaunch } from './load-scoreboard-launch.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 import { loadPlan } from './load-scoreboard.mjs';
@@ -101,6 +101,7 @@ function main(opt) {
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
     const saved = JSON.parse(readFileSync(planPath, 'utf8'));
+    checkResumeLaunchMode([], launchOf(saved).provenance); // a mixed or unknown fixture read: refused here, not in the child
     if (saved.aaReference) checkAaReference(saved, selected, launchOf(saved));
   } else {
     for (const f of ['ifcx-plan.json', 'samples.jsonl', 'order.json']) if (existsSync(join(out, f))) throw new Error(`${join(out, f)} exists; pass --resume or use a new --out`);
@@ -109,6 +110,7 @@ function main(opt) {
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
     for (const name of opt.fixtures?.split(',') ?? []) if (!plan.fixtures.some((f) => f.name === name)) throw new Error(`--fixtures: ${name} is not in the plan`);
+    checkResumeLaunchMode([], launchOf(plan).provenance); // before the plan lands, so the out dir stays reusable
     if (plan.aaReference) checkAaReference(plan, selected, launchOf(plan));
     // Run load-scoreboard's own plan checks (fixture files, unique names) from the repo root before the plan lands,
     // so a plan the child would refuse never strands the out dir.

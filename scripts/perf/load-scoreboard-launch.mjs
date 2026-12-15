@@ -35,15 +35,22 @@ export const cdpChromeArgs = (env = process.env) => (env.IFC_GPU_CHROME_ARGS ?? 
 /** What a browser row (and a run's host segment) records about its launch. */
 export function launchProvenance(mode, env = process.env) {
   return mode === 'cdp'
-    ? { launchMode: 'cdp', isolation: 'context', fullyCold: false, cdpUrl: env.IFC_GPU_CDP_URL ?? null, chromeArgs: cdpChromeArgs(env) }
+    // harness: where this script ran. From WSL the viewer dist reaches Chrome over the WSL localhost relay; recorded
+    // only, not yet part of the launch label (#13035).
+    ? { launchMode: 'cdp', isolation: 'context', fullyCold: false, cdpUrl: env.IFC_GPU_CDP_URL ?? null, chromeArgs: cdpChromeArgs(env),
+      harness: env.WSL_DISTRO_NAME ? 'wsl' : 'native' }
     : { launchMode: 'local', isolation: 'process', fullyCold: true, cdpUrl: null, chromeArgs: CHROME_ARGS };
 }
+
+/** Launch labels that match no other run, themselves included (see launchLabel). */
+const UNMATCHED = new Set(['cdp+unrecorded', 'cdp+mixed']);
 
 /**
  * What a row's timings depend on in its launch: the mode, and over CDP how Chrome read the measured fixtures: a copy
  * staged in Windows' temp dir (`cdp+staged`), through \\wsl.localhost from WSL (`cdp+9p`), some each way (`cdp+mixed`),
- * or from its own disk, on its own host or under /mnt/<drive>/ from WSL (`cdp`). A CDP record with no known read
- * (`cdp+unrecorded`) matches nothing. A record from before launch modes were recorded was a local launch.
+ * or from its own disk, on its own host or under a drive mount from WSL (`cdp`). A CDP record with no known read
+ * (`cdp+unrecorded`) or a mixed one (`cdp+mixed`: which fixture read which way is not recorded) matches nothing. A
+ * record from before launch modes were recorded was a local launch.
  */
 export const launchLabel = (rec) => {
   const mode = rec?.launchMode ?? 'local';
@@ -62,8 +69,14 @@ const browserRecords = (records) => (records ?? []).filter((rec) => rec.lane ===
  * sample rows: rows count too, so an out dir with samples but no host.json cannot take rows of another launch.
  */
 export function checkResumeLaunchMode(records, launch) {
-  // An unrecorded CDP read matches nothing, itself included: two unknowns may be a staged and a 9P run.
-  const other = browserRecords(records).find((rec) => launchLabel(rec) !== launchLabel(launch) || launchLabel(rec) === 'cdp+unrecorded');
+  // An unrecorded or mixed CDP read matches nothing, itself included: two unknowns may be a staged and a 9P run, and
+  // two mixed plans may read different fixtures over 9P. Checked on every run, before anything is written: such a
+  // run is not started (so an earlier record with that label never matches this one).
+  if (UNMATCHED.has(launchLabel(launch))) {
+    throw new Error(`this run's fixture read is ${launch.fixtureRead} (${launchLabel(launch)}): its rows could never be resumed or compared. `
+      + 'Keep the measured fixtures on one side (all under a Windows drive mount, or all in WSL), or stage them in the Windows temp dir.');
+  }
+  const other = browserRecords(records).find((rec) => launchLabel(rec) !== launchLabel(launch));
   if (other) {
     throw new Error(`--resume would mix launch modes: an earlier segment or row ran ${launchLabel(other)}, this one is ${launchLabel(launch)} `
       + '(IFC_GPU_CDP_URL and the Windows temp dir decide). Their rows are not comparable; resume with the same launch or start a new --out.');
@@ -74,7 +87,7 @@ export function checkResumeLaunchMode(records, launch) {
 export function checkReferenceLaunchMode(refHost, launch, refPath) {
   if (!refHost) throw new Error(`--aa-reference has no host record, so its launch is unknown: ${refPath}`);
   const modes = new Set([refHost, ...(refHost?.segments ?? [])].map(launchLabel));
-  if (modes.size !== 1 || !modes.has(launchLabel(launch)) || modes.has('cdp+unrecorded')) {
+  if (modes.size !== 1 || !modes.has(launchLabel(launch)) || [...modes].some((mode) => UNMATCHED.has(mode))) {
     throw new Error(`--aa-reference was measured with launch mode ${[...modes].join('+')}, this run is ${launchLabel(launch)} `
       + `(IFC_GPU_CDP_URL and the Windows temp dir decide): its floors do not apply. Record an A/A in the same launch mode: ${refPath}`);
   }
@@ -154,22 +167,36 @@ export function stageFile(filePath, stageRoot) {
   return { path, cleanup: remove };
 }
 
-/**
- * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: from its own disk when the path (symlinks
- * resolved) is under /mnt/<drive>/ (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both, `unknown`
- * with no paths.
- */
 /** The paths of the fixtures a run measures (`only`: its --fixtures names, else all), resolved from `root`. */
 export function measuredFixturePaths(fixtures, only, root) {
   return fixtures.filter((f) => !only || only.includes(f.name)).map((f) => resolve(root, f.path));
 }
 
-export function unstagedRead(paths) {
-  if (!paths?.length) return 'unknown';
+/**
+ * Where WSL mounts the Windows drives, from a /proc/mounts text: drvfs mounts (`9p` with `aname=drvfs`, or `drvfs`),
+ * wherever the automount root puts them (`/mnt/c`, or `/c` with `root=/`). null when the table is unreadable or has none.
+ */
+export function windowsDriveMounts(readMounts = () => readFileSync('/proc/mounts', 'utf8')) {
+  let text;
+  try { text = readMounts(); } catch { return null; } // swallow-ok: no mount table, so the read kind is unknown
+  const drvfs = ([, , type, opts = '']) => type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts));
+  const found = text.split('\n').map((entry) => entry.split(' ')).filter(drvfs)
+    .map(([, at]) => at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
+  // None found (drives mounted some other way, e.g. virtiofs): which reads are local is unknown, never all 9P.
+  return found.length ? found : null;
+}
+
+/**
+ * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: from its own disk when the path (symlinks
+ * resolved) is under a Windows drive mount (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both.
+ * `unknown` with no paths or no mount table (`mounts` null), and an unknown read matches no other launch.
+ */
+export function unstagedRead(paths, mounts) {
+  if (!paths?.length || !mounts) return 'unknown';
   const onWindowsDisk = paths.map((path) => {
     let real = path;
     try { real = realpathSync(path); } catch { /* swallow-ok: classified as given; a missing fixture fails where it opens */ }
-    return /^\/mnt\/[a-z]\//i.test(real);
+    return mounts.some((at) => real === at || real.startsWith(at.endsWith('/') ? at : `${at}/`));
   });
   return onWindowsDisk.every(Boolean) ? 'direct' : onWindowsDisk.some(Boolean) ? 'mixed' : '9p';
 }
@@ -180,14 +207,14 @@ export function unstagedRead(paths) {
  * and the provenance every browser row and segment carries, including whether fixtures were staged. A wrapper that
  * already resolved it hands the stage dir down in IFC_SCOREBOARD_STAGE_DIR (empty: none), so both see one lookup.
  */
-export function runLaunch(browserRows, env = process.env, tempDir = windowsTempDir, fixturePaths = []) {
+export function runLaunch(browserRows, env = process.env, tempDir = windowsTempDir, fixturePaths = [], driveMounts = windowsDriveMounts) {
   const mode = browserRows ? launchModeOf(env) : 'local';
   const handed = env.IFC_SCOREBOARD_STAGE_DIR;
   // A handed dir that is gone would silently become another launch than the one the wrapper checked: refused.
   if (mode === 'cdp' && handed && !existsSync(handed)) throw new Error(`IFC_SCOREBOARD_STAGE_DIR names a missing dir: ${handed}`);
   const stageDir = mode !== 'cdp' ? null : handed !== undefined ? handed || null : tempDir(env);
-  // Unstaged is 9P only from WSL and off /mnt/<drive>/ (unstagedRead): on Chrome's own host it reads paths directly.
-  const fixtureRead = stageDir ? 'staged' : mode === 'cdp' && env.WSL_DISTRO_NAME ? unstagedRead(fixturePaths) : 'direct';
+  // Unstaged is 9P only from WSL and off the Windows drive mounts (unstagedRead): on Chrome's own host it reads directly.
+  const fixtureRead = stageDir ? 'staged' : mode === 'cdp' && env.WSL_DISTRO_NAME ? unstagedRead(fixturePaths, driveMounts()) : 'direct';
   return { stageDir, provenance: { ...launchProvenance(mode, env), fixturesStaged: Boolean(stageDir), fixtureRead } };
 }
 
@@ -231,12 +258,31 @@ export function launchSection(samples) {
     + `machine running this harness, not the Chrome host.${mixed}${viaNinep}`];
 }
 
+// A stdout write that failed (a closed pipe, a full disk) is swallowed by console.log. The run goes on (its results
+// land in files, not stdout), but says so at once and exits 1 however it ends.
+let stdoutFailed = null;
+const stdoutFailure = (err) => {
+  if (stdoutFailed) return;
+  stdoutFailed = err;
+  process.exitCode = 1;
+  process.stderr.once('error', () => { /* swallow-ok: stderr may share the closed pipe; the exit code still says it */ });
+  process.stderr.write(`ERROR: stdout failed (${err.code ?? err.message}): the output is incomplete\n`);
+};
+process.stdout.on('error', stdoutFailure);
+
 /**
- * Exit 0 once stdout has drained, `graceMs` later, so an attached Chrome's socket that never closed cannot keep the
- * process alive; a stdout reader that never drains still gets `fallbackMs` before the exit.
+ * Exit once stdout has drained, `graceMs` later, so an attached Chrome's socket that never closed cannot keep the
+ * process alive, with the exit code already set. Output that is incomplete (a write failed, or the reader did not
+ * drain within `fallbackMs`) exits 1 with a stderr diagnostic instead.
  */
 export function exitAfterDrain({ graceMs = 5000, fallbackMs = 60000 } = {}) {
-  const exit = () => process.exit(process.exitCode ?? 0);
-  setTimeout(exit, fallbackMs).unref();
-  process.stdout.write('', () => setTimeout(exit, graceMs).unref());
+  const fallback = setTimeout(() => {
+    process.stderr.write(`ERROR: stdout did not drain within ${fallbackMs} ms: the output is incomplete\n`);
+    process.exit(process.exitCode || 1); // a verdict code already set wins
+  }, fallbackMs).unref();
+  // A failed write also emits 'error' (stdoutFailure above): the callback only marks the drain.
+  process.stdout.write('', () => {
+    clearTimeout(fallback); // drained (or failed): only the grace is left
+    setTimeout(() => process.exit(process.exitCode ?? 0), graceMs).unref();
+  });
 }

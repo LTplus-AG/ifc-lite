@@ -1255,16 +1255,24 @@ parametric-objects PRs that touch ingest get a before and after.
   which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
   and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
   Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
-  `chromeArgs`, `fixturesStaged` and `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
-  path resolves under `/mnt/<drive>/` (a custom WSL automount root reads as `9p`), `mixed` when some do; `direct` when
+  `chromeArgs`, over CDP `harness` (`wsl` or `native`: recorded, not yet compared), `fixturesStaged` and
+  `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
+  path resolves under a Windows drive mount, read from `/proc/mounts` (drvfs, so a custom automount root counts;
+  no mount table: `unknown`), `mixed` when some do; `direct` when
   the harness runs on Chrome's own host), and
   the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
   refuses to mix launches. A report's browser rows must be one launch and match `host.json` (its top level and each
   segment), and an A/A `report.json`
   floors only browser runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands,
   and by a standalone `report` against the rows; native-only runs are not checked, a reference with no host record is
-  refused). Over CDP each fixture-read kind counts as a different launch, and records from before `fixtureRead` match
-  nothing. The CDP connect, context, protocol sends, detach, closes, the open's own page reads, the adapter and
+  refused). Over CDP each fixture-read kind counts as a different launch. Records from before `fixtureRead`, an
+  `unknown` read and a `mixed` plan (which fixture read which way is not recorded) match nothing, themselves included.
+  A scoreboard or IFCX wrapper run whose own read is `unknown` or `mixed` is refused before any sample (and, through
+  the wrapper, before its plan lands); so is a WSL host whose mount table shows no Windows drive. Records from `b63b74c6ec` and
+  earlier label a `/mnt/c` read `9p`; no timed run exists on them. A drvfs mount of a network share counts as the
+  Windows disk. On success the scoreboard and `ifcx-commit-cost` exit once stdout drained. A failed stdout write is
+  reported on stderr when it happens (the run goes on; its results are files) and the exit is 1; so is a drain that
+  does not come within 60 s. The CDP connect, context, protocol sends, detach, closes, the open's own page reads, the adapter and
   GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session has no timeout
   of its own; other page-level calls (e.g. the warm-reopen preparation) have no timeout of their own, as in a local
   launch. From WSL the run resolves Windows' temp dir once and copies each fixture there before its open, untimed, so

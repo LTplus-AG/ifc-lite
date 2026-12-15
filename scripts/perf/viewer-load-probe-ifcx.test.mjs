@@ -586,7 +586,7 @@ test('a CDP sample uploads a staged copy of the fixture and removes it afterward
 });
 
 test('a scoreboard run resolves its launch once: no browser row is local, a CDP run stages in one dir and says so (#13035)', async () => {
-  const { measuredFixturePaths, runLaunch } = await import('./load-scoreboard-launch.mjs');
+  const { measuredFixturePaths, runLaunch, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
   const env = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' };
   let lookups = 0;
   const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
@@ -596,7 +596,7 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   assert.deepEqual([cdp.stageDir, cdp.provenance.launchMode, cdp.provenance.fixturesStaged, lookups], ['/mnt/c/Temp', 'cdp', true, 1]);
   const unstaged = runLaunch(true, env, () => null);
   assert.deepEqual([unstaged.stageDir, unstaged.provenance.fixturesStaged, unstaged.provenance.fixtureRead], [null, false, 'direct'], 'off WSL: read directly');
-  // From WSL with no stage dir, the fixture paths decide: under /mnt/<drive>/ Windows reads its own disk, else 9P.
+  // From WSL with no stage dir, the fixture paths decide: under a Windows drive mount Windows reads its own disk, else 9P.
   const { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
@@ -604,11 +604,25 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   const linux = mkdtempSync(join(tmpdir(), 'ifcx-read-'));
   try {
     writeFileSync(join(linux, 'a.ifcx'), '{}');
-    const readOf = (paths) => runLaunch(true, wsl, noStage, paths).provenance.fixtureRead;
+    const driveMounts = () => ['/mnt/c', '/mnt/d']; // as /proc/mounts lists them by default; injected, so any host runs this
+    const readOf = (paths, mounts = driveMounts) => runLaunch(true, wsl, noStage, paths, mounts).provenance.fixtureRead;
     assert.equal(readOf([join(linux, 'a.ifcx')]), '9p');
+    assert.deepEqual([runLaunch(true, wsl, noStage, [], driveMounts).provenance.harness, runLaunch(true, env, noStage).provenance.harness], ['wsl', 'native'],
+      'where the harness ran is recorded: from WSL the dist goes over the localhost relay');
     assert.equal(readOf(['/mnt/c/models/a.ifcx', '/mnt/d/b.ifcx']), 'direct');
     assert.equal(readOf([join(linux, 'a.ifcx'), '/mnt/c/models/a.ifcx']), 'mixed');
     assert.equal(readOf([]), 'unknown', 'no paths: nothing to classify');
+    // A custom automount root (root=/ gives /c): the mount table decides, not a fixed /mnt/ prefix.
+    assert.equal(readOf(['/c/model.ifcx'], () => ['/c']), 'direct');
+    assert.equal(readOf(['/home/user/model.ifcx'], () => ['/c']), '9p');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], () => ['/c']), '9p', '/mnt/c is no drive mount under root=/');
+    assert.equal(readOf(['/mnt/cdrom/x.ifcx']), '9p', 'a sibling of a drive mount is not on it');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], () => null), 'unknown', 'no mount table: the read kind is unknown');
+    const mountTable = ['C:\\134 /c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000 0 0', 'D: /my\\040drive drvfs rw 0 0',
+      'rootfs / ext4 rw 0 0', 'share /y 9p rw,aname=other 0 0'].join('\n');
+    assert.deepEqual(windowsDriveMounts(() => mountTable), ['/c', '/my drive']);
+    assert.equal(windowsDriveMounts(() => 'rootfs / ext4 rw 0 0\nC: /mnt/c virtiofs rw 0 0'), null, 'no drvfs mount found: unknown, not all 9P');
+    assert.equal(windowsDriveMounts(() => { throw new Error('no /proc'); }), null);
     // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.
     const plan = [{ name: 'win', path: '/mnt/c/models/a.ifcx' }, { name: 'wsl', path: 'a.ifcx' }];
     assert.deepEqual(measuredFixturePaths(plan, ['win'], linux), ['/mnt/c/models/a.ifcx']);
@@ -618,7 +632,7 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     const onWindowsDisk = '/mnt/c/Windows/win.ini';
     if (existsSync(onWindowsDisk)) {
       symlinkSync(onWindowsDisk, join(linux, 'link.ifcx'));
-      assert.equal(readOf([join(linux, 'link.ifcx')]), 'direct');
+      assert.equal(readOf([join(linux, 'link.ifcx')], windowsDriveMounts), 'direct');
     }
     assert.equal(runLaunch(true, env, noStage, [join(linux, 'a.ifcx')]).provenance.fixtureRead, 'direct', 'off WSL: Chrome reads its own disk');
   } finally {
@@ -645,7 +659,14 @@ test('a resume or reference never mixes staged and 9P-read CDP rows, and the rep
   // An unstaged CDP record from before fixtureRead was recorded may have read through 9P or directly: matches nothing.
   const unrecorded = { launchMode: 'cdp', fixturesStaged: false };
   assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'mixed' }], viaNinep), /ran cdp\+mixed, this one is cdp\+9p/);
-  assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'unknown' }], { launchMode: 'cdp', fixtureRead: 'unknown' }), /ran cdp\+unrecorded, this one is cdp\+unrecorded/, 'two unknown reads are not one launch');
+  assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'unknown' }], viaNinep), /ran cdp\+unrecorded, this one is cdp\+9p/, 'an earlier unknown read is no launch to resume');
+  // A run whose own read is unknown or mixed could never be resumed or compared: refused before it starts.
+  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'unknown' }), /this run's fixture read is unknown \(cdp\+unrecorded\)/);
+  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'mixed' }), /this run's fixture read is mixed \(cdp\+mixed\)/);
+  // Two mixed plans may read different fixtures over 9P (the /mnt/c and /home fixtures swapped): never one launch.
+  const mixedRead = { launchMode: 'cdp', fixturesStaged: false, fixtureRead: 'mixed' };
+  assert.throws(() => checkResumeLaunchMode([mixedRead], viaNinep), /ran cdp\+mixed, this one is cdp\+9p/);
+  assert.throws(() => checkReferenceLaunchMode({ ...mixedRead, segments: [mixedRead] }, mixedRead, 'ref.json'), /launch mode cdp\+mixed, this run is cdp\+mixed/);
   assert.throws(() => checkReferenceLaunchMode({ launchMode: 'cdp' }, { launchMode: 'cdp' }, 'ref.json'), /launch mode cdp\+unrecorded, this run is cdp\+unrecorded/);
   assert.throws(() => checkResumeLaunchMode([unrecorded], direct), /ran cdp\+unrecorded, this one is cdp \(/);
   assert.throws(() => checkReferenceLaunchMode({ ...unrecorded, segments: [unrecorded] }, viaNinep, 'aa/report.json'), /cdp\+unrecorded/);
@@ -664,35 +685,72 @@ test('a resume or reference never mixes staged and 9P-read CDP rows, and the rep
   assert.doesNotMatch(sectionOf([cdpRow('staged'), cdpRow('direct')]), /9P/, 'a direct read is not named a 9P read');
 });
 
-test('exitAfterDrain lets a slow stdout reader get every byte before the exit, and still exits (#13035)', { skip: process.platform === 'win32' }, async () => {
+test('exitAfterDrain lets a slow stdout reader get every byte, and exits 1 on output it could not deliver (#13035)', { skip: process.platform === 'win32' }, async () => {
   const { spawn } = await import('node:child_process');
+  const { closeSync, openSync } = await import('node:fs');
   const launchModule = new URL('./load-scoreboard-launch.mjs', import.meta.url).href;
-  // The child stays alive on a listening socket, as on a Chrome socket that never closed; it writes 2 MB to a pipe.
-  const child = spawn(process.execPath, ['--input-type=module', '-e', `import { exitAfterDrain } from ${JSON.stringify(launchModule)};
-    import { createServer } from 'node:net'; createServer().listen(0);
-    process.stdout.write('x'.repeat(2_000_000)); exitAfterDrain({ graceMs: 100, fallbackMs: 20000 });`], { stdio: ['ignore', 'pipe', 'inherit'] });
-  child.stdout.pause();
-  const childExit = new Promise((done) => child.on('close', done)); // after its stdout ended: every byte counted.
+  // Each child stays alive on a listening socket, as on a Chrome socket that never closed, and logs 2 MB.
+  const childOf = (tail, stdout = 'pipe', hold = true) => spawn(process.execPath, ['--input-type=module', '-e',
+    `import { exitAfterDrain } from ${JSON.stringify(launchModule)}; import { createServer } from 'node:net';
+    ${hold ? 'createServer().listen(0);' : ''} console.log('x'.repeat(2_000_000)); ${tail}`], { stdio: ['ignore', stdout, 'pipe'] });
+  const outcomeOf = async (child) => {
+    let stderr = '', timer;
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const closed = new Promise((done) => child.on('close', (code) => done(code)));
+    const deadline = new Promise((done) => { timer = setTimeout(() => done('still running after 5 s'), 5000); });
+    const code = await Promise.race([closed, deadline]);
+    clearTimeout(timer);
+    child.kill();
+    return { code, stderr };
+  };
+
+  const slow = childOf('process.exitCode = 3; exitAfterDrain({ graceMs: 100, fallbackMs: 20000 });');
+  slow.stdout.pause();
+  const slowOutcome = outcomeOf(slow); // 'close' comes after its stdout ended: every byte counted.
   await new Promise((done) => setTimeout(done, 600)); // longer than graceMs: a timer armed before the drain would exit here.
   let bytes = 0;
-  child.stdout.on('data', (chunk) => { bytes += chunk.length; });
-  child.stdout.resume();
-  const code = await childExit;
-  assert.equal(code, 0);
-  assert.equal(bytes, 2_000_000);
+  slow.stdout.on('data', (chunk) => { bytes += chunk.length; });
+  slow.stdout.resume();
+  assert.deepEqual([(await slowOutcome).code, bytes], [3, 2_000_001], 'every byte, and the exit code already set');
 
-  // A reader that never drains: the fallback still ends the process, with the exit code already set.
-  const stalled = spawn(process.execPath, ['--input-type=module', '-e', `import { exitAfterDrain } from ${JSON.stringify(launchModule)};
-    import { createServer } from 'node:net'; createServer().listen(0);
-    process.stdout.write('x'.repeat(2_000_000)); process.exitCode = 3; exitAfterDrain({ graceMs: 100, fallbackMs: 300 });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  // A drain that lands just before the bound: the bound no longer applies, so complete output exits 0.
+  const late = childOf('exitAfterDrain({ graceMs: 3500, fallbackMs: 3000 });'); // ~2.7 s of margin for the drain
+  late.stdout.pause();
+  const lateOutcome = outcomeOf(late);
+  await new Promise((done) => setTimeout(done, 300));
+  late.stdout.resume();
+  assert.deepEqual(await lateOutcome, { code: 0, stderr: '' });
+
+  // A reader that never drains: the bounded exit still comes, as a failure that says why.
+  const stalled = childOf('exitAfterDrain({ graceMs: 100, fallbackMs: 300 });');
   stalled.stdout.pause();
-  let timer;
-  const exited = new Promise((done) => stalled.on('exit', done));
-  const deadline = new Promise((done) => { timer = setTimeout(() => done('still running after 5 s'), 5000); });
-  const outcome = await Promise.race([exited, deadline]);
-  clearTimeout(timer);
-  stalled.kill();
-  assert.equal(outcome, 3);
+  const stalledOutcome = await outcomeOf(stalled);
+  assert.equal(stalledOutcome.code, 1);
+  const verdict = await outcomeOf(childOf('process.exitCode = 3; exitAfterDrain({ graceMs: 100, fallbackMs: 300 });'));
+  assert.equal(verdict.code, 3, 'a verdict code already set survives a stalled reader');
+  assert.match(stalledOutcome.stderr, /stdout did not drain within 300 ms: the output is incomplete/);
+
+  // A reader that closed its end: console.log swallows the EPIPE, the exit does not, with or without a handle open.
+  for (const hold of [true, false]) {
+    const closed = childOf('exitAfterDrain({ graceMs: 100, fallbackMs: 20000 });', 'pipe', hold);
+    closed.stdout.destroy();
+    const closedOutcome = await outcomeOf(closed);
+    assert.equal(closedOutcome.code, 1, `a closed reader, handle open: ${hold}`);
+    assert.match(closedOutcome.stderr, /stdout failed \(EPIPE\): the output is incomplete/);
+  }
+
+  if (process.platform === 'linux') { // a full disk: /dev/full refuses every write
+    const full = openSync('/dev/full', 'w');
+    try {
+      for (const hold of [true, false]) {
+        const fullOutcome = await outcomeOf(childOf('exitAfterDrain({ graceMs: 100, fallbackMs: 20000 });', full, hold));
+        assert.equal(fullOutcome.code, 1, `a full disk, handle open: ${hold}`);
+        assert.match(fullOutcome.stderr, /stdout failed \(ENOSPC\): the output is incomplete/);
+      }
+    } finally {
+      closeSync(full);
+    }
+  }
 });
 
 test('privateDisplay takes 2..65535 with any host form libxcb parses, and refuses the desktop and wrapped numbers (#13035)', async () => {

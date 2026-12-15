@@ -134,7 +134,7 @@ mod issue_13741 {
     }
 
     /// Admit a wall with two roots under `cancel`, then run `test` on its plan.
-    fn wall(cancel: Option<Arc<AtomicBool>>, test: impl FnOnce(ProductItems, &GeometryRouter, &EntityDecoder)) {
+    fn admit_wall(cancel: Option<Arc<AtomicBool>>, test: impl FnOnce(ProductItems, &GeometryRouter, &EntityDecoder)) {
         let content = model::wall("#160", "#160=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#140,#240));");
         let mut decoder = EntityDecoder::new(&content);
         let router = GeometryRouter::new();
@@ -145,7 +145,7 @@ mod issue_13741 {
 
     /// Admitted with no cancellation: both roots, ready to mesh.
     fn admitted(test: impl FnOnce(ProductItems, &GeometryRouter, &EntityDecoder)) {
-        wall(None, |plan, router, decoder| {
+        admit_wall(None, |plan, router, decoder| {
             assert_eq!(plan.representations[0].1.len(), 2);
             test(plan, router, decoder);
         });
@@ -153,7 +153,7 @@ mod issue_13741 {
 
     #[test]
     fn admission_entry_check_stops_on_a_cancelled_request() {
-        wall(raised(), |plan, _, _| {
+        admit_wall(raised(), |plan, _, _| {
             assert_eq!(plan.terminal.as_deref(), Some(&ProgramStop::Cancelled));
             assert!(plan.representations.is_empty(), "the walk ran after the cancel");
         });

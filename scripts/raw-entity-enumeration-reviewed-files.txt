@@ -40,6 +40,7 @@ packages/export/src/step-map-unit.ts
 packages/export/src/step-property-set-readers.ts
 packages/export/src/step-georeferencing.ts
 packages/export/src/style-closure.ts
+packages/export/src/visible-entity-ids.ts
 packages/ids/src/bridge/classifications.ts
 packages/ids/src/bridge/data-accessor.ts
 packages/ids/src/bridge/properties.ts

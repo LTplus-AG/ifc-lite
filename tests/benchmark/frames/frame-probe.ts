@@ -16,8 +16,9 @@
  *              re-arms rAF every frame but renders only when dirty, so a frame
  *              with `presents > 0` is a RENDERED frame and one without is IDLE.
  *   submits    `GPUQueue.submit` calls; `draws` every draw* on a render pass.
- *   writeBytes `GPUQueue.writeBuffer` payload bytes (uploads, uniforms).
- *   uploads    the same writes in real bytes, split by the target buffer's usage, plus
+ *   writeBytes `GPUQueue.writeBuffer` payload bytes (uploads, uniforms);
+ *              a TypedArray's offset and size are scaled from elements (#13726).
+ *   uploads    the same writes split by the target buffer's usage, plus
  *              `GPUQueue.writeTexture` payload, call count and the largest
  *              single write (#13694). Diagnostic only: it says which kind of
  *              upload moved when `writeBytes` does.

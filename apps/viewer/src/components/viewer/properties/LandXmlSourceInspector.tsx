@@ -207,7 +207,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     return <div className="h-full overflow-auto border-l-2 border-border bg-card" data-landxml-source-inspector>
       <div className="space-y-2 border-b-2 border-border bg-muted p-4">
         <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-        <h3 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+        <h2 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
         <p className="break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       </div>
       <div className="space-y-2 p-4 text-xs text-muted-foreground">
@@ -229,7 +229,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     const rows = semanticDetailRows(record);
     return <div className="h-full overflow-auto border-l-2 border-border bg-card p-4 text-xs" data-landxml-source-inspector>
       <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-      <h3 className="mt-2 truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+      <h2 className="mt-2 truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
       <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       <p className="mt-3"><span className="font-semibold">{t('properties.landXmlSource.kind')}:</span> {record.kind}</p>
       {navigation.length > 0 && <div className="mt-3 border-y border-border">
@@ -282,7 +282,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     <div className="h-full overflow-auto border-l-2 border-border bg-card" data-landxml-source-inspector>
       <div className="space-y-2 border-b-2 border-border bg-muted p-4">
         <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-        <h3 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+        <h2 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
         <p className="break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       </div>
       {record.kind === 'surface' && (

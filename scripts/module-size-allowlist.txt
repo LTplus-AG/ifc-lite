@@ -78,29 +78,22 @@
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
-   499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts
-   421 packages/drawing-2d/src/edge-extractor.ts
    613 packages/export/src/reference-collector.ts
   1542 packages/geometry/src/geometry-parallel.ts
-  1120 packages/geometry/src/geometry.worker.ts
-   898 packages/geometry/src/ifc-lite-bridge.ts
+  1117 packages/geometry/src/geometry.worker.ts
+   500 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
-   787 packages/parser/src/on-demand-extractors.ts
-  1209 packages/provenance/src/merge-battery.ts
+   826 packages/provenance/src/merge-battery.ts
    882 packages/provenance/src/merge-model.ts
-   951 packages/renderer/src/pipeline.ts
+   556 packages/renderer/src/pipeline.ts
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts
-   768 packages/renderer/src/snap-detector.ts
    583 packages/server-client/src/data-model-decoder.ts
    526 scripts/check-ci-path-coverage.mjs
-   512 scripts/check-module-size.mjs
    425 scripts/check-source-text-assertions.mjs
-   578 scripts/check-test-revert-oracle.mjs
    499 scripts/docs/check-doc-samples.mjs
    506 scripts/generate-coverage-ledger.mjs
-   511 scripts/review/build-context-pack.mjs
    531 scripts/review/run-reviewer.mjs

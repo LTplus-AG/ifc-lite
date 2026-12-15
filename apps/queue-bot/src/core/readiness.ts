@@ -118,14 +118,18 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   return { ready: true };
 }
 
+/** True when the PR's workflow approval decides its admission: it changes workflow files the policy holds. */
+export function approvalMatters(pr: PrState, policy: QueuePolicy): boolean {
+  return policy.readiness.workflowChanges !== 'allow' && pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS));
+}
+
 /**
  * True while a PR changes workflow files and has no valid confirmation: a
  * `/queue approve-workflows` by a listed maintainer, without the hidden
  * `grok-bot-run` marker, made at the current head or verified to cover its workflow content.
  */
 export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
-  if (policy.readiness.workflowChanges === 'allow') return false;
-  if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
+  if (!approvalMatters(pr, policy)) return false;
   const a = pr.workflowApproval;
   if (!a || a.grokRun !== null || (a.atHeadSha !== pr.headSha && a.verifiedHeadSha !== pr.headSha)) return true;
   const by = a.by.toLowerCase();

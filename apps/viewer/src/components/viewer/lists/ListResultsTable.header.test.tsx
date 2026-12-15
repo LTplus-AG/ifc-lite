@@ -13,6 +13,7 @@
 import '@/test/setup-dom.js';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { act, StrictMode, useState } from 'react';
 import type { ListGrouping, ListResult } from '@ifc-lite/lists';
 import { render, cleanup, click, activate } from '@/test/render.js';
 import { resolve } from '@/i18n/registry';
@@ -54,8 +55,33 @@ const levelMarker = (label: string) =>
 /** Whether the header is highlighted as the colour-lens column. */
 const isColoured = (label: string) => headerCell(label).className.includes('bg-primary/10');
 const sortButton = (label: string) => headerCell(label).querySelector('button')!;
+/** Opens `label`'s column menu and picks "Colour by this column". */
+const colourByColumn = (label: string) => {
+  activate(headerCell(label).querySelector<HTMLElement>('[aria-label="Column options"]')!);
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((el) => el.textContent?.includes(resolve('lists.columnMenu.colourByThisColumn')));
+  assert.ok(item, 'the column menu offers colour-by');
+  click(item!);
+};
+/** Shows every row: the test store has no models, so "visible only" would show none. */
+const showAllRows = () => click(document.body.querySelector<HTMLElement>('[aria-label="Showing visible objects only"]')!);
 /** The Type cell of each rendered data row, top to bottom. */
 const typeColumn = () => [...document.body.querySelectorAll('button[aria-pressed] > span:nth-child(2)')].map((s) => s.textContent);
+/** Renders a table over `initial`; the returned function re-runs it with another result. */
+function renderRerunnable(initial: ListResult) {
+  let setResult: (next: ListResult) => void = () => {};
+  function Rerunnable() {
+    const [current, setCurrent] = useState(initial);
+    setResult = setCurrent;
+    return <ListResultsTable result={current} modelUnits={new Map()} onGroupingChange={() => {}} />;
+  }
+  render(<Rerunnable />);
+  return (next: ListResult) => act(() => setResult(next));
+}
+/** `from` with its columns, and each row's values, picked in `order` by old index (from `columns`). */
+const permute = (from: ListResult, order: number[], columns = from.columns): ListResult => ({
+  ...from, columns: order.map((i) => columns[i]!), rows: from.rows.map((row) => ({ ...row, values: order.map((i) => row.values[i]!) })),
+});
 
 describe('ListResultsTable — column header row', () => {
   // The row virtualizer renders nothing without a measured viewport.
@@ -80,6 +106,55 @@ describe('ListResultsTable — column header row', () => {
     click(sortButton('Type'));
     assert.equal(sortArrow('Type'), 'down', 'second click flips to descending');
     assert.deepEqual(typeColumn(), ['Wall', 'Slab', 'Door'], 'rows sorted by Type, descending');
+  });
+
+  it('flips to descending on the second click under StrictMode too (#13689)', () => {
+    render(<StrictMode><ListResultsTable result={result} modelUnits={new Map()} /></StrictMode>);
+    showAllRows();
+
+    click(sortButton('Type'));
+    assert.equal(sortArrow('Type'), 'up', 'first click sorts ascending');
+    click(sortButton('Type'));
+    assert.equal(sortArrow('Type'), 'down', 'the second click flips once, not twice');
+  });
+
+  it('keeps the sort and colour-by on their column when the columns change (#13689)', () => {
+    const rerun = renderRerunnable(result);
+    showAllRows();
+    click(sortButton('Type'));
+    colourByColumn('Type');
+
+    rerun(permute(result, [1, 0, 2]));
+    assert.equal(sortArrow('Type'), 'up', 'the sort follows Type to its new position');
+    assert.equal(sortArrow('Storey'), null, 'the column now at Type\'s old position is not sorted');
+    assert.equal(isColoured('Type'), true, 'the colour-by highlight follows Type');
+    assert.equal(isColoured('Storey'), false, 'and leaves the column now at its old position');
+
+    rerun(permute(result, [0, 2]));
+    assert.deepEqual(['Storey', 'Area'].map(sortArrow), [null, null], 'a removed column takes its sort with it');
+    assert.deepEqual(['Storey', 'Area'].map(isColoured), [false, false], 'and its colour-by highlight');
+
+    rerun(result);
+    assert.equal(sortArrow('Type'), null, 'a column that comes back is not sorted again');
+    assert.equal(isColoured('Type'), false, 'nor highlighted');
+  });
+
+  it('sorts and colours the clicked column when two columns share an id, and follows it when they swap (#13689)', () => {
+    // Imported list definitions accept a repeated column id; Storey and Type share one here.
+    const shared: ListResult = { ...result, columns: result.columns.map((col) => (col.id === 'type' ? { ...col, id: 'storey' } : col)) };
+    const rerun = renderRerunnable(shared);
+    showAllRows();
+    click(sortButton('Type'));
+    colourByColumn('Type');
+
+    assert.deepEqual(typeColumn(), ['Door', 'Slab', 'Wall'], 'the rows sort by Type');
+    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'the arrow is on Type, not on the other column with its id');
+    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so is the colour-by highlight');
+
+    // A re-run hands back fresh column objects, with the measure type the engine derives each run.
+    rerun(permute(shared, [1, 0, 2], shared.columns.map((col) => ({ ...col, dataType: 'IFCLABEL' }))));
+    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'swapped, the sort follows Type rather than stay on its old position');
+    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so does the colour-by highlight');
   });
 
   it('marks each grouped column with its level, and summed columns with the sum marker', () => {

@@ -219,6 +219,34 @@ use super::*;
         assert!((area_of(&pts, &idx) - 96.0).abs() < 1e-9);
     }
 
+    /// Crossing a third boundary returns to material, even for same-winding rings.
+    #[test]
+    fn nested_constraints_keep_the_island_and_ccw_winding_13373() {
+        let square = |lo, hi| vec![pt(lo, lo), pt(hi, lo), pt(hi, hi), pt(lo, hi)];
+        let outer = square(0., 10.);
+        let rings = [square(2., 8.), square(4., 6.)];
+        for (points, indices) in [
+            triangulate_constrained(&outer, &rings).unwrap(),
+            triangulate_refined(&outer, &rings).unwrap(),
+        ] {
+            let mut island_area = 0.;
+            for t in indices.chunks_exact(3) {
+                let (a, b, c) = (points[t[0]], points[t[1]], points[t[2]]);
+                let twice_area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                assert!(twice_area > 0., "non-CCW triangle {t:?}");
+                let center = (a.coords + b.coords + c.coords) / 3.;
+                let radius = (center.x - 5.).abs().max((center.y - 5.).abs());
+                if radius < 1. {
+                    island_area += twice_area * 0.5;
+                } else {
+                    assert!(radius > 3., "triangle in the empty ring at {center:?}");
+                }
+            }
+            assert!((island_area - 4.).abs() < 1e-9);
+            assert!((area_of(&points, &indices) - 68.).abs() < 1e-9);
+        }
+    }
+
     /// A vertex EXACTLY on a constraint edge, inserted after that edge exists:
     /// a square with an interior seam x=5 (y 2..8) and the point (5,5) last.
     /// The cavity BFS is blocked at the seam, so the seam lands on the cavity

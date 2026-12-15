@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
+import { postWorkerMessage } from './worker-post.js';
 import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 import { collectSessionGpuParametric, hasSessionGpuParametric, setWorkerGpuParametricFlag, takeSessionGpuParametric } from './worker-gpu-parametric.js';
@@ -16,6 +17,7 @@ import { initWasmWithRetry } from './wasm-init-retry.js';
 import { largeFilePrepassError } from './huge-file-error.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
+import type { MeshData } from './types.js';
 import {
   mergeGeometryDiagnostics,
   buildGeometryWorkerCompleteMessage,
@@ -81,11 +83,6 @@ export type {
   GeometryWorkerStreamStartMessage,
   GeometryWorkerStylesShardResultMessage,
 } from './geometry-worker-protocol.js';
-
-/** Post a message from this worker realm without scattering `self as unknown as Worker` casts. */
-function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
-  Reflect.apply(self.postMessage, self, transfer ? [message, transfer] : [message]);
-}
 
 let api: IfcAPI | null = null;
 let wasmInstantiated = false;
@@ -254,7 +251,7 @@ interface ProcessingSession {
   materialElementIds: Uint32Array | undefined;
   materialColorCounts: Uint32Array | undefined;
   materialColors: Uint8Array | undefined;
-  pendingMeshes: GeometryWorkerBatchMessage['meshes'];
+  pendingMeshes: MeshData[];
   pendingTransfers: ArrayBuffer[];
   /** GPU-instancing: per-batch IFNS shard bytes, flushed with the batch message. */
   pendingInstancedShards: ArrayBuffer[];
@@ -408,7 +405,7 @@ function flushPending(session: ProcessingSession): void {
       ...(instancedGeometryHashValues ? { instancedGeometryHashValues } : {}),
       ...(instancedGeometryAabbValues ? { instancedGeometryAabbValues } : {}),
       ...(instancedGeometryVolumeValues ? { instancedGeometryVolumeValues } : {}),
-    } as GeometryWorkerBatchMessage,
+    } satisfies GeometryWorkerBatchMessage,
     [...transfers, ...instancedShards],
   );
   } finally { traceGeometryWorkerMessage.end(postSpan); }

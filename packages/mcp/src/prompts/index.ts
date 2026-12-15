@@ -7,7 +7,6 @@ import { allPrompts } from './templates.js';
 
 export { PromptRegistry } from './types.js';
 export type { Prompt } from './types.js';
-export { allPrompts } from './templates.js';
 
 export function buildDefaultPromptRegistry(): PromptRegistry {
   const registry = new PromptRegistry();

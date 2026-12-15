@@ -5,7 +5,7 @@
 /** Pure InfluxDB 2 adapters shared by the headless recipe and viewer (#8090).
  * No Flow execution, DOM, storage or environment access. */
 import type { Row, Table } from '@ifc-lite/flow';
-import { parseCsvText } from './csv-parse.js';
+import { parseCsvText } from '@ifc-lite/data';
 import { queryRequest, type InfluxSelection } from './influx-query.js';
 import { dataTable, latestPerSeries } from './influx-table.js';
 export { queryRequest, dataTable, latestPerSeries };
@@ -51,7 +51,7 @@ export function parseInfluxCsv(csv: string, selection: InfluxSelection, token: s
 
 function parseInfluxResponse(csv: string, selection: InfluxSelection, token: string): { history: Table; latest: Table } {
   if (new TextEncoder().encode(csv).length > 2 * 1024 * 1024) throw new Error('InfluxDB response exceeds 2 MiB');
-  const parsed = parseCsvText(csv, ',', true);
+  const parsed = parseCsvText(csv, { strict: true });
   const containsToken = (cell: string) => containsInfluxToken(cell, token);
   // Decode CSV escaping first, then reject before grouping can change identity.
   if (token && (parsed.header.some(containsToken) || parsed.rows.some(row => row.fields.some(containsToken)))) {

@@ -96,6 +96,13 @@ describe('resolveSafePath', () => {
       ).rejects.toThrow(/outside allowed roots/i);
     });
 
+    it('accepts paths below a filesystem root passed as --allow / (#13674)', async () => {
+      // A root that already ends in the separator must not get a second one,
+      // or the check becomes startsWith('//') and nothing below it matches.
+      const target = join(scratch, 'out.ifc');
+      await expect(resolveSafePath(target, makeCtx(['/']), 'write')).resolves.toBe(resolve(target));
+    });
+
     it('rejects a sibling whose prefix matches by string but not by path boundary', async () => {
       // /tmp/scratchAB vs allowed=/tmp/scratch
       const sibling = `${scratch}-sibling`;

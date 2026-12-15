@@ -35,7 +35,7 @@ Three properties matter for what follows:
 (`IfcRelAssignsToGroup`) accepts `IfcSpace`, `IfcSpatialZone` and nested
 `IfcZone` only; a wall is not an admissible member. This repo already reads it
 that way: `extractGroupMembersOnDemand`
-(`packages/parser/src/on-demand-extractors.ts`) documents an `IfcZone`'s
+(`packages/parser/src/on-demand-relationships.ts`) documents an `IfcZone`'s
 members as the `IfcSpace` / `IfcSpatialZone` ones, and the GROUPS panel (#1672)
 browses them on that assumption.
 

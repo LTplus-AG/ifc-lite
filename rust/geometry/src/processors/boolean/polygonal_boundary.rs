@@ -8,7 +8,7 @@ use super::BooleanClippingProcessor;
 use crate::diagnostics::{BoolFailureReason, BoolOp};
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Point2, Result, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Most distinct vertices a bounded half-space boundary may have before the
 /// cut is refused (#7786). Prism build, earcut cap triangulation and the exact
@@ -24,7 +24,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 pub(super) const MAX_BOUNDARY_VERTICES: usize = 256;
 
 impl BooleanClippingProcessor {
-    /// The `PolygonalBoundary` (attribute 3) of `half_space`, read by
+    /// The `PolygonalBoundary` of `half_space`, read by
     /// [`Self::parse_polygonal_boundary_2d`] (same `Ok(None)` contract).
     pub(super) fn bounded_half_space_contour(
         &self,
@@ -32,9 +32,11 @@ impl BooleanClippingProcessor {
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Option<Vec<Point2<f64>>>> {
-        let boundary_attr = half_space.get(3).ok_or_else(|| {
-            Error::geometry("PolygonalBoundedHalfSpace missing PolygonalBoundary".to_string())
-        })?;
+        let boundary_attr = half_space
+            .attr(slot::IfcPolygonalBoundedHalfSpace::POLYGONAL_BOUNDARY)
+            .ok_or_else(|| {
+                Error::geometry("PolygonalBoundedHalfSpace missing PolygonalBoundary".to_string())
+            })?;
         let boundary = decoder
             .resolve_ref(boundary_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve PolygonalBoundary".to_string()))?;

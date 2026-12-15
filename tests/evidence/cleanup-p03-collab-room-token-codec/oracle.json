@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the HS256 sign/verify core out of room-token.ts into room-token-codec.ts must keep verifyRoomToken's issued-at bound: a token issued further in the future than the clock tolerance is refused. Dropping that check (the mutant) must fail the new codec test.",
+  "key": "packages/collab-server/src/room-token-codec.ts",
+  "mutation": "tests/evidence/cleanup-p03-collab-room-token-codec/future-iat.oracle.patch",
+  "test": "packages/collab-server/test/room-token-codec.test.ts"
+}

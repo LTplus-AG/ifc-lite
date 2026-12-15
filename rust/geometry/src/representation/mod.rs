@@ -35,7 +35,7 @@ pub(crate) use select::{
     is_drawing_camera_annotation,
 };
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Why a product's shape chain could not be read. [`ShapeError`] converts into
 /// the geometry [`Error`](crate::Error) with the exact message text the strict
@@ -116,9 +116,10 @@ fn product_shape_with_type_check(
     decoder: &mut EntityDecoder,
     check_type: bool,
 ) -> Result<Option<ProductShape>, ShapeError> {
-    // IfcProduct: GlobalId, OwnerHistory, Name, Description, ObjectType, ObjectPlacement, Representation, Tag
+    // Here and in `rep_items`, records arrive through file references, so read schema
+    // positions without an owner check: a malformed record stays an Err, not a panic.
     let attr = element
-        .get(6)
+        .attr(slot::IfcProduct::REPRESENTATION.index())
         .ok_or(ShapeError::NoRepresentationAttribute { element: element.id })?;
     if attr.is_null() {
         return Ok(None);
@@ -133,7 +134,9 @@ fn product_shape_with_type_check(
     if check_type && shape.ifc_type != IfcType::IfcProductDefinitionShape && !bare_structural {
         return Err(ShapeError::NotAProductDefinitionShape(shape.ifc_type));
     }
-    let list = shape.get(2).ok_or(ShapeError::MissingRepresentations)?;
+    let list = shape
+        .attr(slot::IfcProductRepresentation::REPRESENTATIONS.index())
+        .ok_or(ShapeError::MissingRepresentations)?;
     let representations = decoder.resolve_ref_list(list)?;
     let body_roles = select::body_roles(&representations, decoder);
     let tiers = tiers::Tiers::predicted(element, &representations, &body_roles, decoder);
@@ -206,7 +209,9 @@ pub fn rep_items(
     rep: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<Vec<DecodedEntity>, ShapeError> {
-    let items = rep.get(3).ok_or(ShapeError::MissingItems)?;
+    let items = rep
+        .attr(slot::IfcRepresentation::ITEMS.index())
+        .ok_or(ShapeError::MissingItems)?;
     Ok(decoder.resolve_ref_list(items)?)
 }
 

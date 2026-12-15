@@ -17,6 +17,7 @@ import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
+import { outputOverInput } from '../same-file.js';
 import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
 import { export3dm, validateRhinoArgs } from './export-3dm.js';
@@ -162,6 +163,8 @@ export function exportFilePath(args: string[]): string | undefined {
 
 export async function exportCommand(args: string[], internal?: { retainedChild: true }): Promise<void> {
   const filePath = exportFilePath(args);
+  const overInput = filePath && outputOverInput(args, ['--out', '--retained-report'], filePath);
+  if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
   const retainedEngine = await exportKernel(args, format);

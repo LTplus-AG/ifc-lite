@@ -22,7 +22,8 @@
  * which Cloudflare applies atomically.
  */
 
-import { emptyMemory, type DoMemory, type Millis, type World } from '../core/world.js';
+import { commandLines, grokRunOf } from '../core/commands.js';
+import { emptyMemory, type Command, type DoMemory, type Millis, type World } from '../core/world.js';
 import type { OutcomeStatus, PreparedAction } from '../github/apply-types.js';
 import type { CommandCursor } from '../github/read-world.js';
 import type { DoStorage } from './cf.js';
@@ -63,6 +64,11 @@ export interface StatusSnapshot {
   actions: number;
   shadowed: number;
   holdLabel: string | null;
+  /** The policy's control issue at the last read (stop pages go there; 0 or missing: none). */
+  controlIssue?: number;
+  /** When the current stretch of failing ticks began (null or missing: the last tick was ok), and whether it paged. */
+  failingSince?: Millis | null;
+  stopPaged?: boolean;
 }
 
 export interface Overrides {
@@ -82,6 +88,7 @@ export interface RuntimeState {
 export const LEDGER_TTL_MS = 7 * 24 * 3600 * 1000;
 export const LEDGER_MAX = 400;
 export const CURSOR_MAX = 500;
+export const PENDING_MAX = 50;
 
 export async function loadState(storage: DoStorage, now: Millis): Promise<RuntimeState> {
   const [memory, journal, ledger, cursor, status, overrides] = await Promise.all([
@@ -111,14 +118,21 @@ export function pruneLedger(ledger: Record<string, LedgerEntry>, now: Millis): R
   return Object.fromEntries(live);
 }
 
-/** Marks commands as handed over. Keeps the newest ids; `since` only moves forward. */
-export function advanceCursor(cursor: CommandCursor, commentIds: readonly number[]): CommandCursor {
-  if (commentIds.length === 0) return cursor;
-  const seen = [...cursor.seen, ...commentIds.filter((id) => !cursor.seen.includes(id))];
-  return { since: cursor.since, seen: seen.slice(-CURSOR_MAX) };
+/**
+ * Marks the read commands as handed over, except the deferred ones, kept with their command lines until their PR reads
+ * in full, when `collectCommands` reads each again before it applies (#13724). Keeps the newest ids.
+ */
+export function advanceCursor(cursor: CommandCursor, commands: readonly Command[], deferred: readonly number[]): CommandCursor {
+  const seen = [...cursor.seen];
+  const pending: Command[] = [];
+  for (const c of commands) {
+    if (deferred.includes(c.commentId)) pending.push({ ...c, grokRun: grokRunOf(c), body: commandLines(c.body).join('\n').slice(0, 500) });
+    else if (!seen.includes(c.commentId)) seen.push(c.commentId);
+  }
+  return { since: cursor.since, seen: seen.slice(-CURSOR_MAX), ...(pending.length > 0 ? { pending: pending.slice(-PENDING_MAX) } : {}) };
 }
 
-export function snapshot(memory: DoMemory, at: Millis, extra: Pick<StatusSnapshot, 'ok' | 'error' | 'requests' | 'switches' | 'actions' | 'shadowed' | 'holdLabel'>): StatusSnapshot {
+export function snapshot(memory: DoMemory, at: Millis, extra: Pick<StatusSnapshot, 'ok' | 'error' | 'requests' | 'switches' | 'actions' | 'shadowed' | 'holdLabel' | 'controlIssue' | 'failingSince' | 'stopPaged'>): StatusSnapshot {
   const checks: StatusSnapshot['checks'] = {};
   for (const [pr, c] of Object.entries(memory.lastCheck)) checks[pr] = { status: c.status, title: c.title };
   return {

@@ -444,9 +444,16 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     Do not copy a digest an MCP client reports back: the client can show you
     one graph and send another. Changing the graph or an input invalidates the
     configured grant. Repeat the flag for every approved external request.
-    `describe_flow` takes no inputs, so for a graph approved with Player
-    inputs it reports the secret nodes as unavailable even though `run_flow`
-    with those inputs is authorized.
+    `describe_flow` applies `run_flow`'s capability authorization without
+    Player inputs: a malformed capability, an ungranted external request or a
+    malformed host grant comes back as `ok: false` with `grantError` saying
+    which. Secret availability reads the environment: a secret node is
+    available only when the host granted the secret for this graph and the
+    secret's variable is set. It does not validate `{{secret:NAME}}` param
+    references; `run_flow` does. `describe_flow` takes no inputs, so for a
+    graph approved with Player inputs it reports `grantError` and the secret
+    nodes as unavailable even though `run_flow` with those inputs is
+    authorized.
 
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible
@@ -1086,7 +1093,9 @@ intent, state and any receipt. Recovery requires mutate permission:
 
 1. Call `bcf_publication_check` with `entry_id`, current `capabilities` such as
    `network.fetch:bcf.example.com`, and optional `token_env`. Reading that token
-   requires its exact `secret.read:<NAME>` capability. The check reads the
+   requires its exact `secret.read:<NAME>` capability in `capabilities`, which
+   is only a request: the server reads the variable only if it was started with
+   `--bcf-grant secret.read:<NAME>`. The check reads the
    original server target and durably records manual candidate GUIDs, including
    trim-equivalent free text. Rewritten or omitted payload fields make unmatched
    objects unavailable rather than proving absence. Revoked
@@ -1128,7 +1137,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

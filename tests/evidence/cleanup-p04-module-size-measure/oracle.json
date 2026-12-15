@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-module-size's tree walk into scripts/lib/module-size-measure.mjs must keep exempt modules (tests, .d.ts, generated) out of the measured population; counting them would put every large test file under the 400-line rule.",
+  "key": "scripts/lib/module-size-measure.mjs",
+  "mutation": "tests/evidence/cleanup-p04-module-size-measure/exempt-modules-dropped.oracle.patch",
+  "test": "scripts/lib/module-size-measure.test.mjs"
+}

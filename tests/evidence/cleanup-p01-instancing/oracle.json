@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reversing the frame choice during fallback places the surviving placeholders in the wrong coordinate system (#13373).",
+  "key": "rust/geometry/src/instancing/group/occurrences.rs",
+  "mutation": "tests/evidence/cleanup-p01-instancing/placeholder-frame.oracle.patch",
+  "test": "rust/geometry/src/instancing/tests.rs"
+}

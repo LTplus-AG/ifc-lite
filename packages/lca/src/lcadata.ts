@@ -45,13 +45,14 @@ export function kbobEditionLabel(version: string): string {
 
 /**
  * Whether a dataset of edition `actual` satisfies the request `requested`:
- * `current` takes any edition, a full key must match exactly, and a label
+ * `current` takes any full edition key (never another string, which callers would print, #13728),
+ * a full key must match exactly, and a label
  * matches itself or any full key ending in it. Throws {@link DatasetError}
  * when `requested` is not an edition (see {@link kbobEditionLabel}).
  */
 export function matchesEdition(requested: string, actual: string): boolean {
   const label = kbobEditionLabel(requested);
-  if (label === 'current') return true;
+  if (label === 'current') return KEY.test(actual);
   if (KEY.test(requested)) return actual === requested;
   return actual === label || KEY.exec(actual)?.[1] === label;
 }
@@ -104,6 +105,11 @@ async function readCapped(response: Response, url: string): Promise<string> {
 const SCHEME = '[a-z][a-z\\d+.-]*:';
 const ABSOLUTE = new RegExp(`^${SCHEME}`, 'i');
 const URL_IN_TEXT = new RegExp(`${SCHEME}//[^\\s'"()<>]+`, 'gi');
+/**
+ * A query or fragment right after a URL or path, to the next space: a fetch error may quote pathname + search
+ * with no scheme, or a normalized href that no exact match finds, and a query may hold `(` or `'`.
+ */
+const QUERY_IN_TEXT = /([^\s'"()<>?#])[?#]\S*/g;
 
 /** A URL or path fit for an error message: no user, password, query or fragment, which may hold a key. */
 export function withoutSecrets(href: string): string {
@@ -160,7 +166,10 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   checkBaseUrl(baseUrl);
   const edition = kbobEditionLabel(version);
   // A full key is asked for as is; lcadata.ch serves a key and its label alike.
-  const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
+  // The dataset path goes on the base's path; a query or fragment (a proxy's key, say) stays after it (#13714).
+  const [, basePath = '', baseTail = ''] = /^([^?#]*)(.*)$/s.exec(baseUrl) ?? [];
+  const datasetPath = `/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
+  const url = `${trimEnd(basePath, '/')}${datasetPath}${baseTail}`;
   const shown = withoutSecrets(url);
   // A control character would make fetch reject the header, quoting it.
   if (apiKey !== undefined && [...apiKey].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) {
@@ -168,8 +177,10 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   }
   /** Text from fetch or the server, fit for an error: the URL only as `shown`, no other URL's secrets, no key. */
   const redact = (text: string): string => {
-    const scrubbed = text.split(url).join(shown).replace(URL_IN_TEXT, withoutSecrets);
-    return apiKey ? scrubbed.split(apiKey).join('<apiKey>') : scrubbed;
+    // The exact URL, then the key before any pattern could cut it short (a `#` in it, say), then queries, then user info.
+    let scrubbed = text.split(url).join(shown);
+    if (apiKey) scrubbed = scrubbed.split(apiKey).join('<apiKey>');
+    return scrubbed.replace(QUERY_IN_TEXT, '$1').replace(URL_IN_TEXT, withoutSecrets);
   };
 
   async function fetchDataset(signal?: AbortSignal): Promise<LcaDataset> {

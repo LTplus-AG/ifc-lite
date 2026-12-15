@@ -514,9 +514,8 @@ describe('classifyLoadError', () => {
       classifyLoadError(new Error('Failed to initialize WebGL (context lost)')),
       'webgl_unavailable',
     );
-    // MapLibre v6's own wording, carried by the error LocationMap reconstructs
-    // when the constructor returns without a painter.
-    const v6 = new Error('WebGL2 is required to display this map. The map could not start: MapLibre built no painter.');
+    // MapLibre v6's own wording, as its `GPUInitializationError` carries it.
+    const v6 = new Error('WebGL2 is required to display this map. We are sorry, but it seems that your browser does not support WebGL2.');
     v6.name = 'GPUInitializationError';
     assert.equal(classifyLoadError(v6), 'webgl_unavailable');
     // v5's JSON blob, the shape PostHog issue 019fae1d recorded uncaught.

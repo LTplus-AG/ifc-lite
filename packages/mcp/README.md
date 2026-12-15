@@ -677,6 +677,8 @@ Use `bcf_publications_list` to inspect intents and receipts. With mutate
 permission, `bcf_publication_check` reads the original target and stores actual
 matching candidates; supply current `capabilities`, including the target's
 `network.fetch:<host>` and exact `secret.read:<NAME>` when using `token_env`.
+That `secret.read` is only a request: the server reads the variable only when
+started with `--bcf-grant secret.read:<NAME>`.
 A separate `bcf_publication_reconcile` binds `entry_id` to one checked
 `candidate_guid` without sending a write. Neither command retries an uncertain
 create, and reconciliation refuses arbitrary GUIDs or live send ownership.
@@ -707,7 +709,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

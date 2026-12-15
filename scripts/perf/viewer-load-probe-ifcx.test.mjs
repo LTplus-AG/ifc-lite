@@ -31,7 +31,9 @@ function page({ spans, settled = true, hook, settleAt = 400 }) {
 
 // A /proc/self/mountinfo text from [id, parent id, mount point, fstype, super options] entries; ROOT is the namespace `/`.
 const ROOT = ['1', '0', '/', 'ext4'];
-const mountinfo = (...entries) => entries.map(([id, parent, at, type, opts = 'rw']) => `${id} ${parent} 0:${id} / ${at} rw - ${type} src ${opts}`).join('\n');
+// Whitespace in a mount point is written octal-escaped (\\040), as the kernel does, so a TMPDIR with a space still parses.
+const mountinfo = (...entries) => entries.map(([id, parent, at, type, opts = 'rw']) =>
+  `${id} ${parent} 0:${id} / ${at.replace(/[ \t\n]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, '0')}`)} rw - ${type} src ${opts}`).join('\n');
 
 test('an IFCX load with no streamComplete or parser.complete is ready at the later of publish, camera.fit and the settle paint', () => {
   page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
@@ -348,7 +350,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, hangLongTasks = false, hangUiQuiet = false, hangShell = false, hangPaint = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, hangLongTasks = false, hangUiQuiet = false, hangShell = false, hangPaint = false, hangReadback = false, hangMark = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -367,7 +369,10 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
   process.env.IFC_GPU_CHROME_ARGS = '--enable-unsafe-webgpu --disable-gpu-vsync';
   delete process.env.WSL_DISTRO_NAME;
   if (!cdp) delete process.env.IFC_GPU_CDP_URL;
-  const never = () => new Promise(() => {});
+  // `release` answers every held read and every later one (undefined), so a pending sample can end.
+  const held = [];
+  let released = false;
+  const never = () => (released ? Promise.resolve(undefined) : new Promise((done) => held.push(done)));
 
   const events = { gpuReads: 0, cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], quietCaps: [], contextClosed: false, browserClosed: false, detached: false };
   const fakePage = {
@@ -379,7 +384,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
     waitForFunction: async (fn) => {
       if (fn.name === 'interactiveProbeIfcx') {
         return {
-          jsonValue: async () => ({
+          jsonValue: async () => (hangReadback ? never() : {
             firstFrameMs: 12, completeFrameMs: 12, geometryMs: 12, propsMs: 9, storeSettledMs: 11,
             settleQuantized: false, originAbs: 100, inputDelayMs: 1, clockFrom: 'change event',
             publishPaintMs: 10, settlePaintMs: 12, interactiveMs: 12, interactiveMsOldGate: 12,
@@ -399,6 +404,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
       if (fn.name === 'readBenchLongTasks') return hangLongTasks ? never() : [];
       const src = String(fn);
       if (hangPaint && src.includes('requestAnimationFrame')) return never();
+      if (hangMark && src.includes('scoreboard:input')) return never();
       if (src.includes('__benchSettle')) return undefined;
       if (src.includes('__benchFrameTimes')) return hangCounters ? never() : { frames: [115], gl: { draws: 0, times: [] } };
       if (src.includes('__benchLongTasks')) return hangUiQuiet ? never() : { now: 1000, tasks: [] };
@@ -450,7 +456,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     rmSync(dir, { recursive: true, force: true });
   };
-  return { events, dir, fixturePath, sampleArgs, restore };
+  return { events, dir, fixturePath, sampleArgs, restore, release: () => { released = true; held.splice(0).forEach((done) => done(undefined)); } };
 }
 
 test('browserSample uses connectOverCDP and DOM.setFileInputFiles when IFC_GPU_CDP_URL is set (#13035)', async () => {
@@ -591,7 +597,8 @@ test('a CDP sample whose GPU-health read never answers after a clean open fails 
 
 test('a CDP sample whose post-open counter, long-task or UI-quiet read never answers fails within its bound (#13035)', async () => {
   for (const [hangAt, error] of [['hangCounters', /CDP page evaluate did not answer within 100 ms/], ['hangLongTasks', /CDP page evaluate did not answer within 100 ms/],
-    ['hangUiQuiet', /CDP UI-quiet wait did not answer within 200 ms/], ['hangShell', /CDP shell-quiet wait did not answer within 200 ms/]]) {
+    ['hangUiQuiet', /CDP UI-quiet wait did not answer within 200 ms/], ['hangShell', /CDP shell-quiet wait did not answer within 200 ms/],
+    ['hangReadback', /CDP readiness readback did not answer within 100 ms/]]) {
     const { sampleArgs, restore } = await cdpSampleRig({ [hangAt]: true });
     let timer;
     try {
@@ -644,12 +651,17 @@ test('boundedShellQuiet ends a hung wait over CDP at its cap plus the CDP bound,
 });
 
 test('a local sample leaves the first-paint and boot-settled arms unbounded, and the boot-settled arm keeps its shell cap (#13035)', async () => {
+  const { existsSync } = await import('node:fs');
   const still = (sample) => Promise.race([sample.then(() => 'returned', () => 'rejected'), new Promise((done) => setTimeout(() => done('still waiting'), 300))]);
   for (const [hangAt, arm] of [['hangPaint', 'first-paint'], ['hangShell', 'boot-settled']]) {
-    const { sampleArgs, restore } = await cdpSampleRig({ [hangAt]: true, cdp: false });
+    const { events, sampleArgs, restore, release } = await cdpSampleRig({ [hangAt]: true, cdp: false });
     try {
-      assert.equal(await still(browserSample({ ...sampleArgs, arm, side: { ...sampleArgs.side, bootSignal: false }, cdpTimeoutMs: 50,
-        shellQuietCapMs: 50, bootSettleCapMs: 50 })), 'still waiting', arm);
+      const sample = browserSample({ ...sampleArgs, arm, side: { ...sampleArgs.side, bootSignal: false }, cdpTimeoutMs: 50,
+        shellQuietCapMs: 50, bootSettleCapMs: 50 });
+      assert.equal(await still(sample), 'still waiting', arm);
+      release(); // let the held read answer, so the sample ends and removes its profile dir
+      await sample;
+      assert.equal(existsSync(events.launchOptions.profileDir), false, `${arm}: the local profile dir is removed`);
     } finally {
       restore();
     }
@@ -659,6 +671,19 @@ test('a local sample leaves the first-paint and boot-settled arms unbounded, and
     await browserSample({ ...sampleArgs, arm: 'boot-settled', side: { ...sampleArgs.side, bootSignal: false }, shellQuietCapMs: 1234 });
     assert.ok(events.quietCaps.length > 0 && events.quietCaps.every((cap) => cap === 1234), JSON.stringify(events.quietCaps));
   } finally {
+    restore();
+  }
+});
+
+test('a CDP sample whose trace-mark read never answers keeps its timing and records the CPU time as failed (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hangMark: true });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, cpuTrace: true, cdpTimeoutMs: 100 }), deadline]);
+    assert.match(JSON.stringify(sample.lanes['browser-cold']), /trace marks failed: CDP page evaluate did not answer within 100 ms/);
+  } finally {
+    clearTimeout(timer);
     restore();
   }
 });

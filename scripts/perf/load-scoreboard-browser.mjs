@@ -65,15 +65,19 @@ export function boundedShellQuiet(page, { cdp = false, capMs = SHELL_QUIET_CAP_M
 
 /**
  * Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. Playwright's
- * CDPSession.send has no timeout, so every protocol call, the detach and the open's own page reads (short reads; the
- * readiness wait is waitForFunction with its own timeout) are bounded by `timeoutMs`.
+ * CDPSession.send has no timeout, so every protocol call, the detach and the open's own page reads (short reads,
+ * including the readiness result's readback; the readiness wait is waitForFunction with its own timeout) are bounded
+ * by `timeoutMs`.
  */
 export async function wrapPageForCdpUpload(context, page, { toHostPath = toCdpHostPath, timeoutMs = CDP_TIMEOUT_MS } = {}) {
   const cdp = await withTimeout(context.newCDPSession(page), timeoutMs, 'CDP newCDPSession');
   const send = (method, params) => withTimeout(cdp.send(method, params), timeoutMs, `CDP ${method}`);
   const target = {
     evaluate: (fn, arg) => withTimeout(page.evaluate(fn, arg), timeoutMs, 'CDP page evaluate'),
-    waitForFunction: page.waitForFunction.bind(page),
+    waitForFunction: async (fn, arg, options) => {
+      const handle = await page.waitForFunction(fn, arg, options);
+      return { jsonValue: () => withTimeout(handle.jsonValue(), timeoutMs, 'CDP readiness readback') };
+    },
     locator: (selector) => ({
       setInputFiles: async (files) => {
         const list = (Array.isArray(files) ? files : [files]).map(toHostPath);
@@ -242,7 +246,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     const toAbs = open.originAbs + open.interactiveMs;
     if (instrOut) { const w = await epochWindow(page, fromAbs, toAbs); if (w) instrWindows.push({ label, window: w }); }
     // A mark created now with an earlier startTime gets its trace ts from that startTime (Chrome; args.data.callTime holds the creation time).
-    const markError = tracing ? await markTraceWindow(page, fromAbs, toAbs, open.originAbs) : null;
+    const markError = tracing ? await markTraceWindow(reads, fromAbs, toAbs, open.originAbs) : null; // bounded over CDP
     // Its polls run at the page's pace (raw page); over CDP the whole wait still ends at its cap plus a CDP bound, so a
     // Chrome that stopped answering reaches catch and finally.
     const uiQuiet = waitUiQuiet(page, open.originAbs + open.interactiveMs, open.originAbs, { timeoutMs: uiQuietCapMs });

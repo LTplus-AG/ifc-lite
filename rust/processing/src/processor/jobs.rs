@@ -139,7 +139,7 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
         })
     };
     // Request cancellation reaches the worker explicitly: a job not yet started
-    // is skipped, and one already meshing sees it at the kernels' checkpoints.
+    // is skipped, and one already meshing stops at its product's resource checkpoints.
     if ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
         return Vec::new();
     }

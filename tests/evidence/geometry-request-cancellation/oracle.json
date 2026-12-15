@@ -1,6 +1,6 @@
 {
   "issue": 7955,
-  "why": "Ignore the installed request token in resource/cancellation.rs so resource/tests.rs sees check_current stay Ok after cancellation.",
+  "why": "Ignore the installed request token in resource/cancellation.rs so resource/tests.rs sees is_stopped stay false after cancellation.",
   "key": "rust/geometry/src/resource/cancellation.rs",
   "mutation": "tests/evidence/geometry-request-cancellation/ignore-request-cancellation.oracle.patch",
   "test": "rust/geometry/src/resource/tests.rs"

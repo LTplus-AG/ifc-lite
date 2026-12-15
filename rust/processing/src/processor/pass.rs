@@ -8,7 +8,7 @@
 //! [`PassContext`] is everything a job reads (the shared maps and caches) and
 //! writes (the diagnostic collectors); [`super::jobs::run_job`] takes it by
 //! reference. [`run`] owns the order of the side effects: the cancel check
-//! before every chunk, the metadata step, `on_finishes` (when asked for),
+//! before every chunk (and after it, dropping a chunk cancelled mid-run), the metadata step, `on_finishes` (when asked for),
 //! `on_batch`, mesh retention and the one-time replay of deferred styles as
 //! `on_color_update` (before the first chunk instead, with no update, when
 //! finishes need the resolved styles while meshing).

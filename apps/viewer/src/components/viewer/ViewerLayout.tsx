@@ -249,7 +249,6 @@ export function ViewerLayout() {
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
         <ConfirmDialogHost />
         <EntityContextMenuHost />
-        <HoverTooltip />
         <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
@@ -280,6 +279,7 @@ export function ViewerLayout() {
 
         {/* Main content, both form factors: the one <main> landmark and <h1>. */}
         <main className="flex-1 min-h-0 flex flex-col"><h1 className="sr-only">{PRODUCT_NAME}</h1>
+        <HoverTooltip />
         {!isMobile && (
           <div ref={containerRef} className="flex-1 min-h-0 flex flex-col relative">
             {/* Top: hierarchy | viewport split, with the unified sidebar (#1208)

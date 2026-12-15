@@ -447,11 +447,13 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     `describe_flow` applies `run_flow`'s capability authorization without
     Player inputs: a malformed capability, an ungranted external request or a
     malformed host grant comes back as `ok: false` with `grantError` saying
-    which. Its availability check does read the environment: a secret node is
-    available only when the host granted the secret for this graph and its
-    variable is set. It takes no inputs, so for a graph approved with Player
-    inputs it reports `grantError` and the secret nodes as unavailable even
-    though `run_flow` with those inputs is authorized.
+    which. Secret availability reads the environment: a secret node is
+    available only when the host granted the secret for this graph and the
+    secret's variable is set. It does not validate `{{secret:NAME}}` param
+    references; `run_flow` does. `describe_flow` takes no inputs, so for a
+    graph approved with Player inputs it reports `grantError` and the secret
+    nodes as unavailable even though `run_flow` with those inputs is
+    authorized.
 
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible

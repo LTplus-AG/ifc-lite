@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { convertEntityType, convertStepLine } from './schema-converter.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
-import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
+import mep from './schema-converter-mep.json' with { type: 'json' };
 
 const common = ["'2fv4DZfY55exwX8QDy8dmw'", '#209', "'Duct, supply'", "'Description'", "'Authored object type'", '#326', '#327', "'Tag-1'"];
 const target = getSchemaRegistryForVersion('IFC2X3').entities;
@@ -40,7 +40,7 @@ describe('MEP occurrence downgrade (#8019)', () => {
         expect(out.values.slice(0, 8), meta.name).toEqual(common);
         expect(out.values.slice(8), meta.name).toEqual(boardTypes.has(meta.name) ? ['.NOTDEFINED.', '$'] : targetName === 'IfcDistributionControlElement' ? ['$'] : []);
       }
-      if (schema === 'IFC4X3') expect([...MEP_IFC2X3_TYPES.keys()].sort()).toEqual(missing.map((m) => m.name.toUpperCase()).sort());
+      if (schema === 'IFC4X3') expect(Object.values(mep.types).flat().sort()).toEqual(missing.map((m) => m.name.toUpperCase()).sort());
     });
   }
 

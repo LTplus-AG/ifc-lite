@@ -660,15 +660,24 @@ fn extrusion_admission(
     profile: &str, xy: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
 ) -> (bool, crate::Mesh) {
     let (accepted, _, mesh) = extrusion_admission_with(
-        GpuParametricWriter::ALL_CLASSES, profile, xy, item_z, dz, depth, rtc_z,
+        GpuParametricWriter::ALL_CLASSES, profile, xy, item_z, None, dz, depth, rtc_z,
     );
     (accepted, mesh)
 }
 
-/// As [`extrusion_admission`], with a class mask; also returns the emitted record kinds.
+/// As [`extrusion_admission`], with a class mask and an optional second body
+/// item at `second_z`; also returns the emitted record kinds.
+#[allow(clippy::too_many_arguments)]
 fn extrusion_admission_with(
-    class_mask: u32, profile: &str, [x, y]: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
+    class_mask: u32, profile: &str, [x, y]: [f64; 2], item_z: f64, second_z: Option<f64>,
+    dz: f64, depth: f64, rtc_z: f64,
 ) -> (bool, Vec<u32>, crate::Mesh) {
+    let (second, items) = match second_z {
+        Some(z) => (format!("#15=IFCCARTESIANPOINT((0.,0.,{z:?}));
+#16=IFCAXIS2PLACEMENT3D(#15,$,$);
+#17=IFCEXTRUDEDAREASOLID(#10,#16,#6,{depth:?});"), "#11,#17"),
+        None => (String::new(), "#11"),
+    };
     let dx = if dz.abs() == 1.0 { 0.0 } else { 0.6 };
     let ifc = format!("ISO-10303-21;
 HEADER;
@@ -683,7 +692,8 @@ DATA;
 #6=IFCDIRECTION(({dx:?},0.,{dz:?}));
 #10={profile};
 #11=IFCEXTRUDEDAREASOLID(#10,#5,#6,{depth:?});
-#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+{second}
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',({items}));
 #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
 #14=IFCCOLUMN('0001',$,'Column',$,$,#3,#13,$);
 #20=IFCCARTESIANPOINT((0.,0.));
@@ -709,7 +719,8 @@ END-ISO-10303-21;");
     let accepted = router.try_extract_gpu_parametric_element(
         &product, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
     );
-    assert_eq!(writer.item_count(), usize::from(accepted));
+    let item_count = 1 + usize::from(second_z.is_some());
+    assert_eq!(writer.item_count(), if accepted { item_count } else { 0 }, "a refused product leaves no records");
     let kinds = if accepted {
         parse_header_and_records(&writer.into_bytes()).iter().map(|r| r.0).collect()
     } else {
@@ -803,22 +814,28 @@ fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
     }
 }
 
-/// A rectangle that fails the analytic precision bound falls through to an
-/// arbitrary-extrusion record; the class mask must gate the record it would
-/// write, and a refused element leaves no records behind.
+/// #13589: a rectangle that fails the analytic precision bound falls through to
+/// an arbitrary-extrusion record, and the class mask gates the record it would
+/// write. A product whose first item was written before a later item is refused
+/// rolls back to no records (the helper asserts that for every refusal).
 #[test]
-fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier() {
+fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier_13589() {
     use GpuParametricWriter as W;
     let rect = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)";
     let analytic = 1 << IFGP_KIND_PARAMETRIC_EXTRUSION;
     let arbitrary = 1 << IFGP_KIND_ARBITRARY_EXTRUSION;
-    let near = |mask| extrusion_admission_with(mask, rect, [0.; 2], 0., 1., 7., 0.);
-    let far = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 16_000., 1., 7., 16.);
+    let near = |mask| extrusion_admission_with(mask, rect, [0.; 2], 0., None, 1., 7., 0.);
+    let far = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 16_000., None, 1., 7., 16.);
+    // Analytic item first, then an item that needs the arbitrary fall-through.
+    let mixed = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 0., Some(16_000.), 1., 7., 16.);
     assert_eq!(near(W::ALL_CLASSES).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
     assert_eq!(far(W::ALL_CLASSES).1, [IFGP_KIND_ARBITRARY_EXTRUSION]);
+    assert_eq!(mixed(W::ALL_CLASSES).1, [IFGP_KIND_PARAMETRIC_EXTRUSION, IFGP_KIND_ARBITRARY_EXTRUSION]);
     assert_eq!(near(analytic).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
     assert!(!far(analytic).0, "analytic-only must not emit the arbitrary fall-through");
+    assert!(!mixed(analytic).0, "the analytic item already written must be rolled back");
     // Classification follows the profile type: an analytic profile needs the
     // analytic class even when only its arbitrary fall-through would be written.
     assert!(!near(arbitrary).0 && !far(arbitrary).0);
 }
+

@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const child = vi.hoisted(() => ({ source: undefined as string | undefined }));
@@ -95,14 +95,14 @@ describe('safe write helper lifecycle (#13675)', () => {
     helper.stdin.write(Buffer.concat([length, header, half]));
     // With half the body sent and stdin still open, the temp file already holds it.
     await vi.waitFor(async () => {
-      const temp = (await readdir(scratch)).find((name) => name.endsWith('.tmp'));
+      const temp = (await readdir(scratch)).find((name) => extname(name) === '.tmp');
       expect(temp && (await stat(join(scratch, temp))).size).toBe(half.length);
     }, { timeout: 5000 });
     helper.stdin.end(half);
     await closed;
     expect(JSON.parse(Buffer.concat(output).toString('utf-8'))).toEqual({ ok: true, result: null });
     expect((await readFile(target)).length).toBe(half.length * 2);
-    expect((await readdir(scratch)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    expect((await readdir(scratch)).filter((name) => extname(name) === '.tmp')).toEqual([]);
   }, 10_000);
 
   it.skipIf(process.platform === 'win32')('removes temporary files a killed helper left, and only those', async () => {

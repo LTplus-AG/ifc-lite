@@ -47,11 +47,54 @@ async fn grow_to_waits_for_bytes_a_bounded_time_and_keeps_what_it_holds() {
     assert_eq!(guard.reserved(), 4 * MIB, "a refused grow must not lose the upload's charge");
 }
 
+/// `resize_to` lands on exactly the size asked, shrinking or growing.
+#[tokio::test]
+async fn resize_to_shrinks_or_grows_to_the_size_asked() {
+    let a = Arc::new(Admission::new(cfg(10)));
+    let mut guard = a.acquire(8 * MIB).await.expect("admit");
+    guard.resize_to(3 * MIB).await.expect("shrink");
+    assert_eq!(guard.reserved(), 3 * MIB);
+    guard.resize_to(6 * MIB).await.expect("grow");
+    assert_eq!(guard.reserved(), 6 * MIB);
+}
+
+/// A parse charge above the whole budget is refused, and the guard keeps what
+/// it held.
+#[tokio::test]
+async fn resize_to_refuses_more_than_the_budget() {
+    let a = Arc::new(Admission::new(cfg(4)));
+    let mut guard = a.acquire(MIB).await.expect("admit");
+    let refused = guard.resize_to(100 * MIB).await;
+    assert!(matches!(refused, Err(ApiError::OverMemoryBudget { .. })), "{refused:?}");
+    assert_eq!(guard.reserved(), MIB, "a refused charge keeps what it held");
+}
+
+/// Two uploads that each hold their upload charge and then ask for the whole
+/// budget must not wait on each other: one runs, then the other.
+#[tokio::test]
+async fn two_whole_budget_charges_run_one_after_the_other() {
+    let a = Arc::new(Admission::new(AdmissionCfg {
+        queue_timeout: std::time::Duration::from_millis(500),
+        ..cfg(8)
+    }));
+    let first = a.acquire(2 * MIB).await.expect("admit");
+    let second = a.acquire(2 * MIB).await.expect("admit");
+    let charge = |mut guard: AdmissionGuard| async move {
+        guard.resize_to(8 * MIB).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        Ok::<_, ApiError>(guard.reserved())
+    };
+    let (one, two) = tokio::join!(charge(first), charge(second));
+    assert_eq!((one.expect("first"), two.expect("second")), (8 * MIB, 8 * MIB));
+}
+
+/// A cache read larger than the budget runs alone rather than being refused:
+/// its entry was written by a parse that fit.
 #[tokio::test]
 async fn grow_to_is_clamped_to_the_budget_and_inert_without_a_byte_gate() {
     let a = Arc::new(Admission::new(cfg(4)));
     let mut guard = a.acquire(MIB).await.expect("admit");
-    guard.grow_to(100 * MIB).await.expect("a request larger than the budget runs alone");
+    guard.grow_to(100 * MIB).await.expect("a read larger than the budget runs alone");
     assert_eq!(guard.reserved(), 4 * MIB);
 
     let ungated = Arc::new(Admission::new(cfg(0)));

@@ -4,6 +4,14 @@
 
 //! Server configuration loaded from environment variables.
 
+/// Default [`Config::parse_mem_factor`]. Measured heap peaks run 8-33x the
+/// model and resident peaks up to 37x (OPERATIONS.md), which is what the
+/// worker is held to on Linux; 48 leaves about 30% above the worst route.
+pub const DEFAULT_PARSE_MEM_FACTOR: u64 = 48;
+
+/// Default [`Config::parse_mem_floor_bytes`].
+pub const MIN_PARSE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Server configuration.
 ///
 /// `Debug` is implemented by hand (not derived) so the bearer token in
@@ -50,6 +58,17 @@ pub struct Config {
     /// RSS high-water percentage of the memory budget above which new parse
     /// jobs are shed (`IFC_MEM_SHED_PCT`, default 85).
     pub mem_shed_pct: u8,
+    /// A parse worker's memory limit as a multiple of the model's size
+    /// (`IFC_PARSE_MEM_FACTOR`, default 48), at most what is left of the
+    /// memory budget. The request is charged exactly this limit, and a parse
+    /// that needs more fails with `413 PARSE_MEMORY_LIMIT`.
+    pub parse_mem_factor: u64,
+    /// The smallest parse worker limit, bytes (`IFC_PARSE_MEM_MIN_MB`,
+    /// default 256): a tiny model still loads the pipeline's tables and
+    /// thread pool.
+    pub parse_mem_floor_bytes: u64,
+    /// How parses run: in a worker process (see `crate::parse_worker`).
+    pub(crate) parse_worker: crate::parse_worker::Mode,
     /// Expose `GET /api/v1/metrics` (`IFC_METRICS_ENABLED`, default false).
     /// Protected by the bearer token when one is configured.
     pub metrics_enabled: bool,
@@ -79,6 +98,8 @@ impl std::fmt::Debug for Config {
             .field("cors_origins", &self.cors_origins)
             .field("max_concurrent_parses", &self.max_concurrent_parses)
             .field("mem_budget_mb", &self.mem_budget_mb)
+            .field("parse_mem_factor", &self.parse_mem_factor)
+            .field("parse_mem_floor_bytes", &self.parse_mem_floor_bytes)
             .field("admission_queue_depth", &self.admission_queue_depth)
             .field("admission_queue_timeout_secs", &self.admission_queue_timeout_secs)
             .field("mem_shed_pct", &self.mem_shed_pct)
@@ -90,6 +111,18 @@ impl std::fmt::Debug for Config {
 }
 
 impl Config {
+    /// Longest a stream's parse worker may send nothing before it is killed
+    /// as stalled: the stream idle timeout (a stream outlives
+    /// `REQUEST_TIMEOUT_SECS`, and its data model can arrive well after its
+    /// last batch), or the request timeout when that is disabled.
+    pub fn stream_silence(&self) -> Option<std::time::Duration> {
+        let secs = match self.stream_idle_timeout_secs {
+            0 => self.request_timeout_secs,
+            secs => secs,
+        };
+        (secs != 0).then(|| std::time::Duration::from_secs(secs))
+    }
+
     /// Load configuration from environment variables.
     pub fn from_env() -> Self {
         Self::from_lookup(|key| std::env::var(key).ok())
@@ -166,6 +199,14 @@ impl Config {
                 .and_then(|v| v.parse::<u8>().ok())
                 .unwrap_or(85)
                 .min(100),
+            parse_mem_factor: get("IFC_PARSE_MEM_FACTOR")
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|factor| *factor > 0)
+                .unwrap_or(DEFAULT_PARSE_MEM_FACTOR),
+            parse_mem_floor_bytes: get("IFC_PARSE_MEM_MIN_MB")
+                .and_then(|v| v.parse::<u64>().ok())
+                .map_or(MIN_PARSE_LIMIT_BYTES, |mb| mb.max(1).saturating_mul(1024 * 1024)),
+            parse_worker: crate::parse_worker::Mode::current(),
             metrics_enabled: get("IFC_METRICS_ENABLED")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),

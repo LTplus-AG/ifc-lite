@@ -1,0 +1,235 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Against the built server binary: a parse runs in a worker process with a
+//! hard memory limit, so a model that needs more than its share of the budget
+//! fails its own request (`413 PARSE_MEMORY_LIMIT`) and the server goes on
+//! answering everyone else. Before the worker, the same parse ran inside the
+//! server and allocated past the budget; in a container that is the kernel
+//! OOM-killing the whole server.
+//!
+//! The budget is 64 MB with a 32 MB worker floor. The large model (~8 MB of
+//! walls) gets what the budget has left beside it, about 56 MB, and its parse
+//! needs several times that. The small one parses within its floor.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Server {
+    child: Child,
+    port: u16,
+    cache: std::path::PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.cache);
+    }
+}
+
+fn start(label: &str) -> Server {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let cache = std::env::temp_dir().join(format!(
+        "ifc-lite-worker-isolation-{}-{label}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&cache);
+    let child = Command::new(env!("CARGO_BIN_EXE_ifc-lite-server"))
+        .env("PORT", port.to_string())
+        .env("CACHE_DIR", &cache)
+        .env("IFC_MEM_BUDGET_MB", "64")
+        .env("IFC_PARSE_MEM_MIN_MB", "32")
+        .env("IFC_MEM_SHED_PCT", "0")
+        .env("RUST_LOG", "warn")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the server binary");
+    let mut server = Server { child, port, cache };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok()
+            && get(&server, "/api/v1/health").0 == 200
+        {
+            return server;
+        }
+        assert!(
+            server.child.try_wait().unwrap().is_none(),
+            "the server exited during startup"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the server did not come up");
+}
+
+/// One HTTP/1.1 exchange: status and body.
+fn exchange(server: &Server, head: &str, body: &[u8]) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(300)))
+        .unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let text = String::from_utf8_lossy(&response).into_owned();
+    let status = text
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default();
+    (status, body)
+}
+
+fn get(server: &Server, path: &str) -> (u16, String) {
+    exchange(
+        server,
+        &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+        &[],
+    )
+}
+
+fn post_model(server: &Server, path: &str, model: &str) -> (u16, String) {
+    const BOUNDARY: &str = "worker-isolation-boundary";
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"m.ifc\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(model.as_bytes());
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Content-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    exchange(server, &head, &body)
+}
+
+/// `walls` extruded walls, about 400 bytes each.
+fn walls(walls: usize) -> String {
+    let mut ifc = String::from(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('worker isolation'),'2;1');\n\
+         FILE_NAME('walls.ifc','2026-12-14T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+         #1=IFCPROJECT('0$ScRe4drECQ4DMSqUjd6e',$,'P',$,$,$,$,(#2),#3);\n\
+         #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#5,$);\n#3=IFCUNITASSIGNMENT((#6,#7));\n\
+         #4=IFCCARTESIANPOINT((0.,0.,0.));\n#5=IFCAXIS2PLACEMENT3D(#4,$,$);\n\
+         #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n\
+         #8=IFCCARTESIANPOINT((0.,0.));\n#9=IFCAXIS2PLACEMENT2D(#8,$);\n\
+         #10=IFCRECTANGLEPROFILEDEF(.AREA.,$,#9,1.0,0.2);\n#11=IFCDIRECTION((0.,0.,1.));\n",
+    );
+    for i in 0..walls {
+        let b = 100 + i * 10;
+        ifc.push_str(&format!(
+            "#{b}=IFCCARTESIANPOINT(({x}.,0.,0.));\n#{a}=IFCAXIS2PLACEMENT3D(#{b},$,$);\n\
+             #{l}=IFCLOCALPLACEMENT($,#{a});\n#{s}=IFCEXTRUDEDAREASOLID(#10,#{a},#11,3.0);\n\
+             #{r}=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#{s}));\n#{d}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{r}));\n\
+             #{w}=IFCWALL('Wall{i:017}',$,'W{i}',$,$,#{l},#{d},$,$);\n",
+            x = i * 5,
+            a = b + 1,
+            l = b + 2,
+            s = b + 3,
+            r = b + 4,
+            d = b + 5,
+            w = b + 6,
+        ));
+    }
+    ifc.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    ifc
+}
+
+fn assert_still_serving(server: &mut Server, after: &str) {
+    assert!(
+        server.child.try_wait().unwrap().is_none(),
+        "the server process died after {after}"
+    );
+    assert_eq!(get(server, "/api/v1/health").0, 200, "health after {after}");
+    let (status, body) = post_model(server, "/api/v1/parse", &walls(3));
+    assert_eq!(status, 200, "a small parse after {after}: {body}");
+    assert!(
+        body.contains("\"meshes\""),
+        "a small parse after {after} answered {body}"
+    );
+}
+
+#[test]
+fn a_parse_over_its_memory_limit_fails_alone_and_the_server_keeps_serving() {
+    let mut server = start("full");
+    let big = walls(20_000);
+    for route in ["/api/v1/parse", "/api/v1/parse/parquet"] {
+        let (status, body) = post_model(&server, route, &big);
+        assert_eq!(status, 413, "{route}: {body}");
+        assert!(body.contains("PARSE_MEMORY_LIMIT"), "{route}: {body}");
+        assert_still_serving(&mut server, route);
+    }
+}
+
+#[test]
+fn a_streamed_parse_over_its_memory_limit_ends_in_an_error_event() {
+    let mut server = start("stream");
+    let (status, body) = post_model(&server, "/api/v1/parse/parquet-stream", &walls(20_000));
+    assert_eq!(status, 200, "the stream starts before the parse: {body}");
+    assert!(
+        body.contains("\"type\":\"error\"") && body.contains("more than"),
+        "no memory-limit error event in {body}"
+    );
+    assert!(
+        !body.contains("\"type\":\"complete\""),
+        "an over-limit parse completed: {body}"
+    );
+    assert_still_serving(&mut server, "the stream");
+}
+
+/// A full job whose server stops waiting (its stdin ends: the request was
+/// dropped, or the server died) exits at once instead of finishing a parse
+/// nobody will read (#13710 review: a worker outlived a killed server).
+#[test]
+fn a_full_job_whose_input_ends_exits_at_once() {
+    let job = br#"{"kind":"Json","query":"","cache_key":"","worker_threads":1,"initial_batch_size":1,"max_batch_size":1}"#;
+    let model = walls(20_000);
+    // A binary without the worker flag starts a server instead; give it a
+    // free port so it cannot collide, and the deadline below ends it.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_ifc-lite-server"))
+        .arg("--parse-worker")
+        .env("PORT", port.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start a parse worker");
+    let mut stdin = worker.stdin.take().unwrap();
+    // On a thread, so a binary that never reads its input cannot block the
+    // deadline below; killing it ends the write.
+    std::thread::spawn(move || {
+        let _ = stdin
+            .write_all(&(job.len() as u64).to_le_bytes())
+            .and_then(|()| stdin.write_all(job))
+            .and_then(|()| stdin.write_all(&(model.len() as u64).to_le_bytes()))
+            .and_then(|()| stdin.write_all(model.as_bytes()));
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = worker.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = worker.kill();
+            let _ = worker.wait();
+            panic!("the worker did not exit within 30 s of its input ending");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(87), "{status}");
+}

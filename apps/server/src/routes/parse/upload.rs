@@ -23,11 +23,10 @@ use tokio::time::Instant;
 ///
 /// Admission comes BEFORE the body is buffered: N concurrent large uploads
 /// each buffering the whole file is the outage it exists to prevent. Multipart
-/// rarely declares a length, so the reservation is `MAX_FILE_SIZE_MB`, and it
-/// is held for the request's whole lifetime. (Shrinking it to the upload's
-/// size was tried and withdrawn: measured parse peaks are 20-33x the upload,
-/// far above any multiplier that would make a smaller charge safe. That half
-/// of SERVER-24 is deferred to L-server.)
+/// rarely declares a length, so the reservation is the upload ceiling
+/// (`MAX_FILE_SIZE_MB`, clamped to the budget as before), and a body above it
+/// is refused. Once the model is known, a miss resizes the charge to its
+/// parse's ([`charge_parse`]), which refuses a model the budget cannot parse.
 ///
 /// The guard rides the blocking decode (see [`extract_file_holding`]), so a
 /// cancelled handler cannot free the slot while the inflate still runs.
@@ -35,11 +34,40 @@ pub(crate) async fn admit_upload(
     state: &AppState,
     multipart: &mut Multipart,
 ) -> Result<(AdmissionGuard, bytes::Bytes), ApiError> {
-    let max_file_size_mb = state.config.max_file_size_mb;
-    let admission = state.admission.acquire(max_file_size_mb as u64 * 1024 * 1024).await?;
-    let (file, admission) = extract_file_holding(multipart, max_file_size_mb, admission).await?;
+    let ceiling_mb = state.config.max_file_size_mb;
+    let admission = state
+        .admission
+        .acquire(ceiling_mb as u64 * 1024 * 1024)
+        .await?;
+    let (file, admission) = extract_file_holding(multipart, ceiling_mb, admission).await?;
     refuse_non_step(&file)?;
     Ok((admission, file))
+}
+
+/// Charge `admission` for parsing a `model_bytes` model in a worker, and
+/// return the worker's memory limit (`0`: none, the byte gate is off).
+///
+/// The charge is the model, which the server holds while it hands it over,
+/// plus the limit the worker is held to (see `crate::parse_worker` for what
+/// it counts on each platform).
+/// A smaller model gives back the rest of its upload reservation; a larger
+/// one waits for the extra like any waiter (`503` on timeout).
+pub(crate) async fn charge_parse(
+    state: &AppState,
+    admission: &mut AdmissionGuard,
+    model_bytes: u64,
+) -> Result<u64, ApiError> {
+    let config = &state.config;
+    let limit = state.admission.parse_limit(
+        model_bytes,
+        config.parse_mem_factor,
+        config.parse_mem_floor_bytes,
+    )?;
+    if limit > 0 {
+        admission.resize_to(model_bytes + limit).await?;
+    }
+    tracing::debug!(model_bytes, limit, "Parse worker charged");
+    Ok(limit)
 }
 
 /// [`request_cache_key`](super::cache_keys::request_cache_key) on the blocking pool, which is where every upload

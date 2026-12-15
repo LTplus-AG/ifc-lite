@@ -1,0 +1,116 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Parsing in a memory-limited child process.
+//!
+//! A parse's working set is a large, model-dependent multiple of its upload,
+//! and parsing used to run inside the serving process, so one model whose
+//! peak passed what the box holds took the server down for every client.
+//! Every route that parses an upload now hands it to a worker: this same
+//! binary, started with [`WORKER_FLAG`], that runs the job under a hard
+//! live-heap limit ([`cap_alloc`]) and writes its results back as frames
+//! ([`protocol`]). A worker that passes its limit exits with
+//! [`cap_alloc::EXIT_MEMORY_LIMIT`] and the request fails with `413`; one the
+//! kernel kills, or that crashes, fails with `503`. The server keeps serving.
+//!
+//! The limit is what the request was charged against the admission budget
+//! (see `upload::charge_parse`). The allocator enforces it on the Rust heap;
+//! on Linux a watch on the worker's anonymous resident set (`child.rs`)
+//! enforces it on everything else the worker maps, within 20 ms. Elsewhere
+//! memory outside the heap (stacks, allocator overhead) is not counted.
+//!
+//! Under `cargo test` there is no worker binary to start, so jobs run on the
+//! blocking pool through the same frames ([`Mode::Inline`]), without a limit.
+//! The process boundary itself is tested against the built binary in
+//! `tests/parse_worker_isolation.rs`.
+
+pub mod cap_alloc;
+pub mod child;
+pub(crate) mod mesh_codec;
+pub(crate) mod protocol;
+pub(crate) mod running;
+mod pipe;
+mod spawn;
+mod spool;
+
+pub(crate) use protocol::{Job, JobKind, Tag};
+pub(crate) use spawn::{decode_error, run_full, Worker};
+
+use crate::error::ApiError;
+use bytes::Bytes;
+use protocol::{write_frame, WireError};
+use std::io::{self, Write};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+/// Argument that runs the binary as a parse worker.
+pub const WORKER_FLAG: &str = "--parse-worker";
+
+/// Environment variable carrying the worker's live-heap limit in bytes.
+const LIMIT_ENV: &str = "IFC_PARSE_WORKER_LIMIT_BYTES";
+
+/// Where a job's frames go, on the worker side.
+pub(crate) trait Emit: Sync {
+    fn frame(&self, tag: Tag, payload: &[u8]) -> io::Result<()>;
+}
+
+/// Frames to a writer, one at a time (a streaming job emits from the geometry
+/// thread and the data-model thread), each flushed as it is written.
+pub(crate) struct WriteEmit<W>(pub Mutex<W>);
+
+impl<W: Write + Send> Emit for WriteEmit<W> {
+    fn frame(&self, tag: Tag, payload: &[u8]) -> io::Result<()> {
+        let mut out = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        write_frame(&mut *out, tag, payload)?;
+        out.flush()
+    }
+}
+
+/// Run `job`, ending its frames with an `Error` frame if it fails or panics:
+/// what a worker process and [`Mode::Inline`] both do.
+pub(crate) fn run_reporting(job: &Job, content: Vec<u8>, emit: &dyn Emit, cancel: &Arc<AtomicBool>) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::routes::parse::run_job(job, content, emit, cancel)
+    }))
+    .unwrap_or_else(|_| Err(ApiError::Internal("the parse panicked".into())));
+    if let Err(error) = outcome {
+        let wire = serde_json::to_vec(&WireError::from(&error)).unwrap_or_default();
+        let _ = emit.frame(Tag::Error, &wire);
+    }
+}
+
+/// One frame, on the parent side.
+#[derive(Debug)]
+pub(crate) struct Frame {
+    pub tag: Tag,
+    pub payload: Bytes,
+}
+
+/// How jobs run.
+#[derive(Debug, Clone)]
+pub(crate) enum Mode {
+    /// A child process: this binary, at this path.
+    Process(std::path::PathBuf),
+    /// The blocking pool, for unit tests (no worker binary exists there).
+    Inline,
+}
+
+impl Mode {
+    pub(crate) fn current() -> Self {
+        if cfg!(test) {
+            return Mode::Inline;
+        }
+        // On Linux the running binary, even after an upgrade replaced (and
+        // unlinked) the file `current_exe` would name.
+        if cfg!(target_os = "linux") {
+            return Mode::Process("/proc/self/exe".into());
+        }
+        match std::env::current_exe() {
+            Ok(path) => Mode::Process(path),
+            // Not reachable on the platforms we ship; refuse rather than parse
+            // in-process without a limit.
+            Err(e) => panic!("cannot locate this binary to start parse workers: {e}"),
+        }
+    }
+}

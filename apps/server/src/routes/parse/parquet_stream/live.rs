@@ -151,12 +151,13 @@ impl LiveStreamState {
                     symbolic_data,
                 }
             }
-            StreamEvent::Error { message } => ParquetStreamEvent::Error { message },
+            StreamEvent::Error { message, code } => ParquetStreamEvent::Error { message, code },
         };
 
         let json = serde_json::to_string(&sse_event).unwrap_or_else(|e| {
             serde_json::to_string(&ParquetStreamEvent::Error {
                 message: e.to_string(),
+                code: None,
             })
             .unwrap()
         });
@@ -196,6 +197,7 @@ impl LiveStreamState {
             }
             Err(e) => ParquetStreamEvent::Error {
                 message: format!("Failed to serialize batch: {}", e),
+                code: None,
             },
         }
     }

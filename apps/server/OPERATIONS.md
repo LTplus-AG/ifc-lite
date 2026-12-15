@@ -11,24 +11,83 @@ replica.
 | Variable | Default | Meaning |
 |---|---|---|
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` (= cores) | Parse jobs running at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted upload bytes at once; `0` is an explicit opt-out that disables the byte gate |
+| `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted bytes at once (models plus their parse limits); `0` is an explicit opt-out that disables the byte gate and the worker's cap |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 * WORKER_THREADS` | Requests allowed to wait for a slot before immediate 503 |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits before 503 |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress for this long; `0` disables |
 | `IFC_MEM_SHED_PCT` | `85` | RSS percentage of the budget above which new work is shed |
 | `IFC_METRICS_ENABLED` | off | Expose `GET /api/v1/metrics` (Prometheus text; behind the bearer token when one is set) |
 
-Each admitted parse reserves the full `MAX_FILE_SIZE_MB` against the byte
-budget (multipart rarely declares a length up front), so the budget divided by
-the max file size is the number of large parses that can run concurrently. The
-reservation is held until the decode, hash and parse work has actually ended,
-even if the client disconnects or the request times out first. It is not
-shrunk to the upload's size once the file arrives: a parse's measured peak is
-20-33x its upload (53.7 MiB model: `parquet-stream` 22.5x, `parquet` 33x,
-`parse` 20x), so a smaller charge would admit more work than the box holds.
-Sizing it per route is deferred to L-server (#7676, SERVER-24). The streaming
+An upload reserves `MAX_FILE_SIZE_MB` (at most the whole budget) while its
+body arrives (multipart rarely declares a length up front), and the body read
+refuses anything past `MAX_FILE_SIZE_MB`, as before. Once the model is in memory the charge is
+resized to the model plus its parse limit (below), and it is held until the
+worker has exited, even if the client disconnects first. A request that needs
+more than the whole budget is refused with `413 MEMORY_BUDGET_EXCEEDED`
+rather than clamped down to it. A cache read is the exception: its charge is
+an estimate for an entry a parse within the budget wrote, so one above the
+budget runs alone at the whole budget, as before. To take its parse charge an
+upload gives back its upload reservation and waits for the whole charge, so
+two uploads never each hold a share the other is waiting for. Its model stays
+resident meanwhile, uncharged for at most `IFC_ADMISSION_QUEUE_TIMEOUT_SECS`;
+holding the upload share while waiting would let two uploads deadlock. The streaming
 route's data-model fill runs under its stream's reservation rather than a
 second one.
+
+## Parse worker
+
+Every parse runs in a child process: the server binary started again with
+`--parse-worker`. The server sends it the model over stdin and reads frames
+back, so a parser that runs out of memory takes down its worker, not the
+server. The worker's heap is capped by its allocator at the parse limit:
+
+```
+limit = min(max(model x IFC_PARSE_MEM_FACTOR, IFC_PARSE_MEM_MIN_MB), budget - model)
+```
+
+On a budget too small for the floor beside the model the limit is what is
+left, so a small deployment still parses (a model that fills the whole budget
+is refused with `413 MEMORY_BUDGET_EXCEEDED`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size |
+| `IFC_PARSE_MEM_MIN_MB` | `256` | Smallest parse limit, for small models with a large fixed cost |
+
+Measured heap peaks are 20-33x the upload (53.7 MiB model: `parquet-stream`
+22.5x, `parquet` 33x, `parse` 20x). The resident set the Linux worker is held
+to runs higher: 1249 MiB, about 37x, for `parquet` on a 35 MB model. The
+default factor of 48 leaves about 30% above that. A worker
+that passes its limit exits, and the request answers `413 PARSE_MEMORY_LIMIT`
+(a stream ends in an `error` event). A worker killed by a signal, the kernel
+OOM killer included, answers `503 PARSE_WORKER_DIED`. A stream's `error` event
+carries the same `code`.
+
+The allocator cap counts the Rust heap only. On Linux a thread in the worker
+also checks its anonymous resident set (thread stacks, mmaps, allocator
+overhead) every 20 ms against the same limit, and the worker sets its
+`oom_score_adj` to 1000, so when the cgroup itself runs out the kernel kills
+the worker before the server. On macOS and Windows only the heap cap applies.
+With no budget (`IFC_MEM_BUDGET_MB=0`, or no memory limit detected, which is
+the usual case on macOS) the worker runs without any cap, still in its own
+process: set `IFC_MEM_BUDGET_MB` to get one.
+
+The server holds the worker's stdin open until the worker exits. A worker
+whose stdin ends (the request was dropped, or the server died) stops: a full
+job exits at once, a stream stops meshing and exits once the server is gone.
+A stream's worker that writes nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` is
+killed as stalled (an `error` event with `PARSE_WORKER_DIED`; `REQUEST_TIMEOUT_SECS`
+when that is `0`); a full route's
+worker is bounded by `REQUEST_TIMEOUT_SECS`. A stream whose client leaves
+while its worker is silent notices at once rather than at the next event.
+
+Full (non-streaming) routes spool the worker's output to a file in
+`CACHE_DIR` (writable, and on disk) that is unlinked at once and read back
+after the worker exits, so the result is never held by both processes. On
+an overlay filesystem that costs about 1 s per 180 MB of result (the JSON
+route on a 35 MB model). A worker adds a few to a few tens of milliseconds
+to a request (the metadata route on a 4 MB model, release build, Linux
+container: 8-11 ms before, 15-45 ms after).
 
 Cache reads are admitted as well (#7676). A route that hands back a stored
 model reserves the entry's stored size against the byte budget, without a
@@ -159,18 +218,19 @@ different key anyway; if you are invalidating to reclaim space, re-issue the
 
 ## Behavior notes
 
-- RSS sampling reads `/proc/self/statm` every 500 ms (Linux; the breaker is
+- RSS sampling reads `/proc/self/statm`, plus `/proc/<pid>/statm` of every
+  running parse worker, every 500 ms (Linux; the breaker is
   inert on other platforms - the semaphores still bound admissions there). The
   allocator was deliberately NOT swapped to jemalloc: the release matrix
   includes a musl target where that is a known build risk; the RSS source
-  lives behind `admission::resident_bytes_now()` if that decision is revisited.
+  lives behind `admission::rss::resident_bytes_now()` if that decision is revisited.
 - gzip and `.ifcZIP` uploads are decompressed on the blocking pool, as is the
   SHA-256 of every upload, so neither stalls the async workers that also
   serve `/health`, `/ready` and every open stream. The admission guard rides
   those tasks, so a cancelled request keeps its slot until they end.
-- SSE disconnects cancel the parse at the next batch boundary
-  (`StreamingOptions::cancel`), freeing the core and the admission slot early.
-  Synchronous (non-streaming) parses run to completion; their admission slot
-  is held the whole time so a replacement is not admitted on top of a zombie.
+- SSE disconnects close the worker's stdin, which cancels the parse at the
+  next batch boundary. A full-route request that is dropped kills its worker;
+  either way the admission slot is held until the worker has exited, so a
+  replacement is not admitted on top of a zombie.
 - Per-client rate limiting (429) is not built in; the admission gate is
   per-process. Front with an edge limiter for per-IP fairness.

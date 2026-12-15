@@ -6,21 +6,20 @@
 
 use super::cache_keys::json_response_cache_key;
 use super::cache_read::resident_body;
-use super::cancellation::{refuse_cancelled, CancelBlockingParseOnDrop};
-use crate::routes::cache::DECODE_COPIES;
 use super::{
-    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
+    admit_upload, begin_symbolic_fill, cache_symbolic_json, charged_job, parse_in_worker,
+    request_cache_key_off_runtime, ParseQuery,
 };
 use crate::admission::ResidentBytes;
 use crate::error::ApiError;
+use crate::parse_worker::JobKind;
+use crate::routes::cache::DECODE_COPIES;
 use crate::services::axis::mesh_to_yup_in_place;
 use crate::services::process_streaming;
-use crate::types::{
-    with_finishes, CollectedFinishes, MetadataResponse, ParseResponse, SymbolicParseResponse, StreamEvent,
-};
+use crate::types::{MetadataResponse, StreamEvent, SymbolicParseResponse};
 use crate::AppState;
 use axum::{
-    extract::{Multipart, Query, State},
+    extract::{Multipart, Query, RawQuery, State},
     http::header,
     response::sse::{Event, KeepAlive, Sse},
     response::{IntoResponse, Response},
@@ -32,7 +31,6 @@ use ifc_lite_core::EntityScanner;
 use ifc_lite_processing::discovery::{Discovery, TypeGeometryPlan};
 use ifc_lite_processing::element::TypeGeometryMode;
 use ifc_lite_processing::scan::ScanClass;
-use ifc_lite_processing::{process, ProcessingRequest};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -40,6 +38,7 @@ use std::sync::Arc;
 pub async fn parse_full(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
+    RawQuery(raw_query): RawQuery,
     mut multipart: Multipart,
 ) -> Result<Response, ApiError> {
     // Extract file from multipart
@@ -102,64 +101,10 @@ pub async fn parse_full(
     }
     tracing::info!(cache_key = %cache_key, size = data.len(), "Cache MISS - processing");
 
-    // Parse content
-    let content = data;
-    let opening_filter = query.opening_filter;
-    let response_key = cache_key.clone();
-    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
-    let cancel = cancel_on_drop.token();
-
-    // Process on blocking thread pool (CPU-intensive). Bundle the 3D
-    // geometry with the 2D symbolic-data extraction (issue #843) so
-    // callers can render IfcGrid axes and IfcAnnotation polylines from
-    // the same response without re-uploading the file. The Y-up swap and the
-    // whole-model encode run in the same task, not on the async worker that
-    // resumes this handler (#4696), and one encoded body serves both the
-    // client and the cache.
-    // The guard moves INTO the blocking task and comes back with the result:
-    // if the TimeoutLayer (or a disconnect) cancels this handler future,
-    // `cancel_on_drop` stops the native work, and the slot stays held until
-    // that work actually exits, so a replacement cannot be admitted on top.
-    let (body, symbolic_data, admission) = tokio::task::spawn_blocking(move || {
-        // #5984: each mesh's IFC-authored finish, joined by the pass itself.
-        let mut finishes = CollectedFinishes::default();
-        let result = process(
-            &content,
-            &with_finishes(ProcessingRequest::full_pass().opening_filter(opening_filter).quality(tessellation_quality).layer_slicing(query.layer_slicing).cancel(Arc::clone(&cancel))),
-            &mut finishes,
-        );
-        refuse_cancelled(&cancel)?;
-        // In the frame the meshes above were baked in, not one this re-derives
-        // for itself: the two travel in one response, so a site-local model's
-        // symbols have to lose the same site translation and rotation its
-        // meshes did (#4706).
-        let symbolic = ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
-            ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(&content, result.frame)
-        })?;
-        refuse_cancelled(&cancel)?;
-        let mut meshes = finishes.attach(result.meshes);
-        drop(content);
-
-        // Emit the SAME Y-up wire frame as the parquet transports (issue #1841).
-        // This route used to ship `result.meshes` verbatim — i.e. raw IFC Z-up —
-        // while `/parse/parquet*` swapped to Y-up server-side, so a client that
-        // (correctly) treats every transport alike rendered JSON-loaded models
-        // rotated. The frame now comes from one place: services::axis.
-        for mesh in &mut meshes {
-            mesh_to_yup_in_place(mesh);
-        }
-
-        // The native mapping the FFI shares (#8341 C4-13b), with this route's
-        // additions explicit: the Y-up meshes carrying their finish above
-        // replace the result's, and the symbolic stream keeps its provenance.
-        let rest = ifc_lite_processing::ProcessingResult { meshes: Vec::new(), ..result };
-        let response = SymbolicParseResponse::new(ParseResponse::from_result(response_key, rest), symbolic)
-            .with_meshes(meshes);
-        let body = encode_response(&response)?;
-        Ok::<_, ApiError>((body, response.symbolic_data, admission_guard))
-    })
-    .await??;
-    cancel_on_drop.disarm();
+    // The geometry, the 2D symbolic data (issue #843) and the whole-model
+    // encode, all in the worker.
+    let ([body, symbolic], admission) =
+        parse_in_worker(&state, JobKind::Json, raw_query, &cache_key, data, admission_guard).await?;
 
     // Cache result (background). Also mirror the symbolic stream into the
     // dedicated `{cache_key}-symbolic-v5` entry so it's reachable through
@@ -169,7 +114,7 @@ pub async fn parse_full(
     let cached_body = body.clone();
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
     tokio::spawn(async move {
-        cache_symbolic_data_off_runtime(cache.clone(), symbolic_fill, cache_key, symbolic_data).await;
+        cache_symbolic_json(&cache, symbolic_fill, &cache_key, &symbolic).await;
         if let Err(e) = cache.set_bytes(&response_cache_key, &cached_body).await {
             tracing::error!(error = %e, "Failed to cache result");
         }
@@ -204,30 +149,33 @@ fn json_body(body: Bytes, resident: ResidentBytes) -> Response {
 pub async fn parse_stream(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
+    RawQuery(raw_query): RawQuery,
     mut multipart: Multipart,
 ) -> Result<Response, ApiError> {
-    let tessellation_quality = query.resolved_tessellation_quality()?;
+    query.resolved_tessellation_quality()?;
 
-    // Extract file
     // Admission (bounded concurrency + byte budget) before the upload is
-    // buffered; see `admit_upload`. Held for the
-    // request's whole lifetime so a disconnected-but-still-running job keeps
-    // its memory slot.
-    let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    // buffered; see `admit_upload`. Held until both the worker and the
+    // response stream are done.
+    let (mut admission_guard, data) = admit_upload(&state, &mut multipart).await?;
+    let (job, limit) = charged_job(
+        &state,
+        &mut admission_guard,
+        JobKind::Stream,
+        raw_query,
+        "",
+        data.len() as u64,
+    )
+    .await?;
 
-    let content = data;
-    let initial_batch_size = state.config.initial_batch_size;
-    let max_batch_size = state.config.max_batch_size;
-
-    // Create streaming response with dynamic batch sizing
     let stream = process_streaming(
-        content,
-        initial_batch_size,
-        max_batch_size,
-        query.opening_filter,
-        tessellation_quality,
-        Some(std::sync::Arc::new(admission_guard)),
-        query.layer_slicing,
+        &state.config.parse_worker,
+        job,
+        data,
+        limit,
+        state.config.stream_silence(),
+        Some(Arc::new(admission_guard)),
+        None,
     )
     .map(|mut event: StreamEvent| {
             // Same Y-up wire frame as every other transport (issue #1841) —
@@ -242,6 +190,7 @@ pub async fn parse_stream(
             let json = serde_json::to_string(&event).unwrap_or_else(|e| {
                 serde_json::to_string(&StreamEvent::Error {
                     message: e.to_string(),
+                    code: None,
                 })
                 .unwrap()
             });
@@ -258,51 +207,42 @@ pub async fn parse_metadata(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Result<Json<MetadataResponse>, ApiError> {
-    // Extract file
     // Admission (bounded concurrency + byte budget) before the upload is
-    // buffered; see `admit_upload`. Held for the
-    // request's whole lifetime so a disconnected-but-still-running job keeps
-    // its memory slot.
+    // buffered; see `admit_upload`.
     let (admission_guard, data) = admit_upload(&state, &mut multipart).await?;
 
-    let file_size = data.len();
-    let content = data;
+    // The scan decodes type records, so it runs in a worker like every parse.
+    let ([body], _admission) =
+        parse_in_worker(&state, JobKind::Metadata, None, "", data, admission_guard).await?;
+    Ok(Json(serde_json::from_slice(&body)?))
+}
 
-    // Fast path - just scan entities, no geometry processing
-    let result = tokio::task::spawn_blocking(move || {
-        let mut scanner = EntityScanner::new(&content);
-        let (entity_count, geometry_count) = scheduled_geometry_jobs(&content, &mut scanner);
+/// The metadata response for `content`: a scan, no geometry. Runs in a worker
+/// (`jobs.rs`).
+pub(super) fn scan_metadata(content: &[u8]) -> MetadataResponse {
+    let mut scanner = EntityScanner::new(content);
+    let (entity_count, geometry_count) = scheduled_geometry_jobs(content, &mut scanner);
 
-        // The walk above ends on `None`, which does not only mean "the file
-        // ended": the scanner skips a record whose instance name does not fit
-        // `u32` (#3395) and stops the whole scan at a record with no
-        // terminator (#3695). Either way `entity_count` is computed over less
-        // than the file declares, and a 200 carrying it reads exactly like a
-        // complete answer. Report to the server's sink like every other
-        // whole-file walk, AND carry both onto the response — a client cannot
-        // read the server log (#3791).
-        let oversized_id_count = scanner.skipped_oversized_ids();
-        let malformed_record_found = scanner.malformed_record_start().is_some();
-        ifc_lite_core::report_scan_diagnostics(oversized_id_count, malformed_record_found);
+    // The walk above ends on `None`, which does not only mean "the file
+    // ended": the scanner skips a record whose instance name does not fit
+    // `u32` (#3395) and stops the whole scan at a record with no
+    // terminator (#3695). Either way `entity_count` is computed over less
+    // than the file declares, and a 200 carrying it reads exactly like a
+    // complete answer. Report to the server's sink like every other
+    // whole-file walk, AND carry both onto the response — a client cannot
+    // read the server log (#3791).
+    let oversized_id_count = scanner.skipped_oversized_ids();
+    let malformed_record_found = scanner.malformed_record_start().is_some();
+    ifc_lite_core::report_scan_diagnostics(oversized_id_count, malformed_record_found);
 
-        let schema_version = ifc_lite_processing::detect_schema_version(&content);
-
-        (
-            MetadataResponse {
-                entity_count,
-                geometry_count,
-                schema_version: schema_version.to_string(),
-                file_size,
-                oversized_id_count,
-                malformed_record_found,
-            },
-            admission_guard,
-        )
-    })
-    .await?;
-    let (result, _admission) = result;
-
-    Ok(Json(result))
+    MetadataResponse {
+        entity_count,
+        geometry_count,
+        schema_version: ifc_lite_processing::detect_schema_version(content).to_string(),
+        file_size: content.len(),
+        oversized_id_count,
+        malformed_record_found,
+    }
 }
 
 /// Walk `scanner` once and return `(entity_count, geometry_count)`, where

@@ -35,6 +35,9 @@ fn config_with_token(token: Option<&str>) -> Arc<Config> {
         admission_queue_depth: 2,
         admission_queue_timeout_secs: 5,
         mem_shed_pct: 85,
+        parse_mem_factor: crate::config::DEFAULT_PARSE_MEM_FACTOR,
+        parse_mem_floor_bytes: crate::config::MIN_PARSE_LIMIT_BYTES,
+        parse_worker: crate::parse_worker::Mode::Inline,
         metrics_enabled: false,
         api_token: token.map(str::to_string),
     })

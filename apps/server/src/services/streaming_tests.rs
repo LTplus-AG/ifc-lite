@@ -84,13 +84,7 @@ async fn a_consumer_that_stops_reading_parks_the_producer_instead_of_buffering_t
     const STALL: Duration = Duration::from_secs(1);
     const DRAIN_BUDGET: Duration = Duration::from_secs(30);
 
-    let mut stream = process_streaming(
-        bytes::Bytes::from(walls_fixture(WALLS)),
-        1,
-        1,
-        OpeningFilterMode::Default,
-        TessellationQuality::default(),
-        None, false);
+    let mut stream = test_stream(bytes::Bytes::from(walls_fixture(WALLS)), 1, 1, false);
 
     let first = timeout(DRAIN_BUDGET, stream.next())
         .await
@@ -138,17 +132,9 @@ async fn issue_7782_d66_stream_option_reaches_router() {
     use futures::StreamExt;
     let content = include_bytes!("../../../../rust/processing/tests/fixtures/c4_native_unsliced_layers_7782.ifc");
     for (slicing, expected) in [(false, 1), (true, 3)] {
-        let events: Vec<_> = process_streaming(
-            bytes::Bytes::from_static(content),
-            50,
-            50,
-            OpeningFilterMode::Default,
-            TessellationQuality::default(),
-            None,
-            slicing,
-        )
-        .collect()
-        .await;
+        let events: Vec<_> = test_stream(bytes::Bytes::from_static(content), 50, 50, slicing)
+            .collect()
+            .await;
         let count: usize = events
             .iter()
             .map(|event| match event {

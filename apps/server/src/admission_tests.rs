@@ -82,6 +82,42 @@ async fn oversized_request_is_clamped_to_run_alone() {
     let _g2 = a.acquire(1024 * 1024).await.expect("budget released");
 }
 
+/// A parse worker's limit: `factor` times the model, at least the floor, at
+/// most what the budget has left beside the model. A model the budget cannot
+/// hold at all is refused.
+#[test]
+fn parse_limit_is_the_factor_bounded_by_the_floor_and_the_budget() {
+    const MIB: u64 = 1024 * 1024;
+    let a = Admission::new(cfg(1, 2150, 0));
+    assert_eq!(a.parse_limit(10 * MIB, 40, 256 * MIB).unwrap(), 400 * MIB);
+    assert_eq!(
+        a.parse_limit(MIB, 40, 256 * MIB).unwrap(),
+        256 * MIB,
+        "the floor"
+    );
+    assert_eq!(
+        a.parse_limit(177 * MIB, 40, 256 * MIB).unwrap(),
+        (2150 - 177) * MIB,
+        "the budget's room"
+    );
+    assert!(matches!(
+        a.parse_limit(2150 * MIB, 40, 256 * MIB),
+        Err(ApiError::OverMemoryBudget { .. })
+    ));
+    assert_eq!(
+        Admission::new(cfg(1, 32, 0)).parse_limit(MIB, 40, 64 * MIB).unwrap(),
+        31 * MIB,
+        "a budget below the floor still parses, held to what is left"
+    );
+    assert_eq!(
+        Admission::new(cfg(1, 0, 0))
+            .parse_limit(177 * MIB, 40, 256 * MIB)
+            .unwrap(),
+        0,
+        "no gate, no limit"
+    );
+}
+
 #[tokio::test]
 async fn queue_depth_rejects_immediately_when_full() {
     let a = Arc::new(Admission::new(cfg(1, 0, 0)));

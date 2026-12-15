@@ -16,7 +16,7 @@
 //! place the resolver tests exercise.
 //!
 //! No `sysinfo`/libc dependency: the readers parse `/proc` directly, matching
-//! [`crate::admission::resident_bytes_now`]; the release matrix includes a musl
+//! [`crate::admission::rss::resident_bytes_now`]; the release matrix includes a musl
 //! target where a heavy cross-platform crate is a known build risk.
 
 /// Fraction of the tightest readable memory ceiling to admit, leaving headroom

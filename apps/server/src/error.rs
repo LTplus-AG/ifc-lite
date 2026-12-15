@@ -53,6 +53,25 @@ pub enum ApiError {
     /// request took too long, sooner.
     #[error("Upload too slow: {0}")]
     UploadTimeout(String),
+
+    /// The parse passed its worker's memory limit, the share of the memory
+    /// budget it was charged. The worker died; the server did not.
+    #[error(
+        "Parsing this model needs more than the {limit_mb} MB this server allows one parse \
+         (IFC_PARSE_MEM_FACTOR times the model size, at most the memory budget)"
+    )]
+    ParseMemoryLimit { limit_mb: u64 },
+
+    /// A request needs more of the memory budget than the whole budget.
+    #[error(
+        "This request needs {needed_mb} MB of memory, more than the server's {budget_mb} MB budget"
+    )]
+    OverMemoryBudget { needed_mb: u64, budget_mb: u64 },
+
+    /// The parse worker crashed or was killed (by the kernel, when the box
+    /// itself ran out of memory).
+    #[error("The parse worker died: {0}")]
+    ParseWorkerDied(String),
 }
 
 /// The `error` text of a `CACHE_ERROR` response. The underlying detail stays
@@ -84,13 +103,10 @@ pub fn error_response(status: StatusCode, code: &str, error: impl Into<String>) 
     (status, Json(body)).into_response()
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        if let ApiError::FileTooLarge { max_mb } = &self {
-            tracing::warn!(max_mb, "Rejecting oversized upload");
-        }
-
-        let (status, code) = match &self {
+impl ApiError {
+    /// The HTTP status and the stable `code` clients branch on.
+    pub fn status_and_code(&self) -> (StatusCode, &'static str) {
+        match self {
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST"),
             ApiError::MissingFile => (StatusCode::BAD_REQUEST, "MISSING_FILE"),
             ApiError::FileTooLarge { .. } => (StatusCode::PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE"),
@@ -103,7 +119,24 @@ impl IntoResponse for ApiError {
             ApiError::Parquet(_) => (StatusCode::INTERNAL_SERVER_ERROR, "PARQUET_ERROR"),
             ApiError::Overloaded { .. } => (StatusCode::SERVICE_UNAVAILABLE, "OVERLOADED"),
             ApiError::UploadTimeout(_) => (StatusCode::REQUEST_TIMEOUT, "REQUEST_TIMEOUT"),
-        };
+            ApiError::ParseMemoryLimit { .. } => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "PARSE_MEMORY_LIMIT")
+            }
+            ApiError::OverMemoryBudget { .. } => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "MEMORY_BUDGET_EXCEEDED")
+            }
+            ApiError::ParseWorkerDied(_) => (StatusCode::SERVICE_UNAVAILABLE, "PARSE_WORKER_DIED"),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        if let ApiError::FileTooLarge { max_mb } = &self {
+            tracing::warn!(max_mb, "Rejecting oversized upload");
+        }
+
+        let (status, code) = self.status_and_code();
 
         let retry_after = match &self {
             ApiError::Overloaded { retry_after_secs } => Some(*retry_after_secs),

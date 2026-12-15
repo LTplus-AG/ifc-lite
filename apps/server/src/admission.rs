@@ -133,20 +133,20 @@ impl Admission {
         }
     }
 
-    /// Admit one parse job that will buffer up to `reserve_bytes` of upload.
+    /// Admit one parse job that will hold up to `reserve_bytes`.
     ///
     /// Multipart rarely declares a length up front, so upload routes reserve
-    /// the configured max file size, a conservative reservation that
-    /// guarantees the byte bound holds. A caller that learns the real size
-    /// afterwards can give the excess back ([`AdmissionGuard::shrink_to`]);
-    /// the upload routes do not (see there). Cache reads reserve the stored
-    /// entry's size, which the index knows up front.
-    pub async fn acquire(
-        self: &Arc<Self>,
-        reserve_bytes: u64,
-    ) -> Result<AdmissionGuard, ApiError> {
+    /// their whole upload ceiling (`MAX_FILE_SIZE_MB`) while the body
+    /// arrives, then resize the charge to the parse's own once its size is
+    /// known (`upload::charge_parse`). Cache reads reserve the stored entry's
+    /// size, which the index knows up front; one above the whole budget runs
+    /// alone (see [`Self::permits_clamped`]). An upload's reservation never
+    /// exceeds the budget, and its parse charge is refused rather than
+    /// clamped (`AdmissionGuard::resize_to`).
+    pub async fn acquire(self: &Arc<Self>, reserve_bytes: u64) -> Result<AdmissionGuard, ApiError> {
         // 1. RSS circuit breaker: shed before the kernel OOM-killer does.
         self.check_shed()?;
+        let memory_permits = self.permits_clamped(reserve_bytes);
 
         // 2. CPU slot: non-blocking first - a free slot admits regardless of
         // queue configuration. Only WAITERS are subject to the bounded queue:
@@ -168,9 +168,7 @@ impl Admission {
             }
         };
 
-        // 4. Byte-weighted memory permits (bounded wait). A request larger
-        // than the whole budget is clamped to it, so the largest allowed
-        // upload can always run - alone.
+        // 3. Byte-weighted memory permits (bounded wait).
         //
         // Ordering is deliberate: CPU first, THEN memory. Memory-first would
         // let up to queue_depth waiters pin budget BYTES while queueing for a
@@ -180,7 +178,7 @@ impl Admission {
         let mem = if let Some(mem) = &self.mem {
             match tokio::time::timeout(
                 self.cfg.queue_timeout,
-                Arc::clone(mem).acquire_many_owned(self.permits_for(reserve_bytes)),
+                Arc::clone(mem).acquire_many_owned(memory_permits),
             )
             .await
             {
@@ -211,7 +209,7 @@ impl Admission {
         let Some(mem) = &self.mem else {
             return Ok(ResidentBytes { _mem: None });
         };
-        let want = self.permits_for(bytes);
+        let want = self.permits_clamped(bytes);
         if let Ok(permit) = Arc::clone(mem).try_acquire_many_owned(want) {
             return Ok(ResidentBytes { _mem: Some(permit) });
         }
@@ -277,16 +275,58 @@ impl Admission {
         }
     }
 
-    /// Memory permits for `bytes`, clamped to the whole budget so the
-    /// largest allowed request can always run, alone.
-    fn permits_for(&self, bytes: u64) -> u32 {
+    /// Memory permits for `bytes`. More than the whole budget can never be
+    /// held, so it is refused rather than clamped (which would admit the job
+    /// charged less than it holds).
+    fn permits_for(&self, bytes: u64) -> Result<u32, ApiError> {
         let budget_permits = (self.cfg.mem_budget_bytes / BYTES_PER_PERMIT).max(1);
-        bytes.div_ceil(BYTES_PER_PERMIT).max(1).min(budget_permits) as u32
+        let want = bytes.div_ceil(BYTES_PER_PERMIT).max(1);
+        if self.mem.is_some() && want > budget_permits {
+            return Err(ApiError::OverMemoryBudget {
+                needed_mb: want,
+                budget_mb: self.cfg.mem_budget_bytes / BYTES_PER_PERMIT,
+            });
+        }
+        Ok(u32::try_from(want.min(budget_permits)).unwrap_or(u32::MAX))
     }
 
-    /// Current sampled resident set size in bytes (0 = unknown/not sampled).
+    /// Memory permits for a cache read of `bytes`, at most the whole budget:
+    /// a read larger than that runs alone. Its charge is an estimate (stored
+    /// size times the copies a decode makes) of an entry a parse within the
+    /// budget wrote, so refusing it would refuse that entry forever.
+    fn permits_clamped(&self, bytes: u64) -> u32 {
+        let budget_permits = (self.cfg.mem_budget_bytes / BYTES_PER_PERMIT).max(1);
+        let permits = bytes.div_ceil(BYTES_PER_PERMIT).clamp(1, budget_permits);
+        u32::try_from(permits).unwrap_or(u32::MAX)
+    }
+
+    /// The memory limit of a parse worker for a `model_bytes` model:
+    /// `factor` times the model, at least `floor`, and at most what the budget
+    /// has left beside the model itself, which may be under the floor: the
+    /// clipped limit is still what the worker is held to and what it is
+    /// charged, and refusing it would refuse every upload on a budget at or
+    /// below the floor. Only a model that fills the budget is refused.
+    /// `0` (no limit) with the byte gate disabled.
+    pub fn parse_limit(&self, model_bytes: u64, factor: u64, floor: u64) -> Result<u64, ApiError> {
+        if self.mem.is_none() {
+            return Ok(0);
+        }
+        let model = model_bytes.div_ceil(BYTES_PER_PERMIT).saturating_mul(BYTES_PER_PERMIT);
+        let room = (self.cfg.mem_budget_bytes / BYTES_PER_PERMIT * BYTES_PER_PERMIT).saturating_sub(model);
+        if room == 0 {
+            return Err(ApiError::OverMemoryBudget {
+                needed_mb: model.saturating_add(BYTES_PER_PERMIT).div_ceil(BYTES_PER_PERMIT),
+                budget_mb: self.cfg.mem_budget_bytes / BYTES_PER_PERMIT,
+            });
+        }
+        Ok(model_bytes.saturating_mul(factor).max(floor).min(room))
+    }
+
+    /// Current sampled resident set size in bytes (0 = unknown/not sampled):
+    /// the server's, plus each running parse worker's last sample. A worker
+    /// leaves the sum as soon as it has exited, not at the next sample.
     pub fn resident_bytes(&self) -> u64 {
-        self.resident_bytes.load(Ordering::Relaxed)
+        self.resident_bytes.load(Ordering::Relaxed) + crate::parse_worker::running::sampled_bytes()
     }
 
     /// True when the RSS breaker would currently shed new work (readiness).
@@ -294,7 +334,7 @@ impl Admission {
         if self.cfg.mem_budget_bytes == 0 || self.cfg.shed_pct == 0 {
             return false;
         }
-        let rss = self.resident_bytes.load(Ordering::Relaxed);
+        let rss = self.resident_bytes();
         rss > 0 && rss >= self.cfg.mem_budget_bytes / 100 * self.cfg.shed_pct as u64
     }
 
@@ -313,7 +353,7 @@ impl Admission {
              ifc_server_admission_rejected_total{{reason=\"overloaded\"}} {}\n\
              ifc_server_admission_rejected_total{{reason=\"queue_full\"}} {}\n\
              ifc_server_admission_rejected_total{{reason=\"rss_shed\"}} {}\n",
-            self.resident_bytes.load(Ordering::Relaxed),
+            self.resident_bytes(),
             self.cfg.mem_budget_bytes,
             self.in_flight.load(Ordering::Relaxed),
             self.queued.load(Ordering::Relaxed),
@@ -329,48 +369,11 @@ impl Admission {
     }
 }
 
-/// Resident set size of this process in bytes, or 0 when unknown.
-///
-/// Linux (`/proc/self/statm`) covers every production target (Docker,
-/// Railway, the three release binaries). Other platforms return 0, which
-/// leaves the RSS breaker inert on dev machines - the admission semaphores
-/// still bound memory there. Kept behind this helper so the source can be
-/// swapped (e.g. for jemalloc stats) without touching call sites; the
-/// allocator swap itself was deliberately skipped because the release matrix
-/// includes a musl target where jemalloc is a known build risk.
-pub fn resident_bytes_now() -> u64 {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-            // Field 1 (0-based) is resident pages.
-            if let Some(pages) = statm
-                .split_whitespace()
-                .nth(1)
-                .and_then(|v| v.parse::<u64>().ok())
-            {
-                // Page size is 4096 on every target we ship; sysconf would need libc.
-                return pages * 4096;
-            }
-        }
-        0
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        0
-    }
-}
-
-/// Background sampler: refreshes the shared RSS gauge every 500 ms so the
-/// admission breaker reads a cheap atomic, never the filesystem, per request.
-pub fn spawn_rss_sampler(admission: Arc<Admission>) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
-        loop {
-            tick.tick().await;
-            admission.set_resident_bytes(resident_bytes_now());
-        }
-    });
-}
+// RSS sampling (the breaker's input) lives in a sibling, kept out of this
+// module to stay under the module-size budget.
+#[path = "admission_rss.rs"]
+pub(crate) mod rss;
+pub use rss::spawn_rss_sampler;
 
 // The unit tests live in the ratchet-exempt sibling file `admission_tests.rs`
 // (kept out of this module to stay under the module-size budget). `#[path]`

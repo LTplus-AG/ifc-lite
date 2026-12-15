@@ -6,16 +6,18 @@
 
 mod live;
 
-use super::cache_keys::data_model_cache_key;
 use super::cache_read::Replay;
-use super::{admit_upload, begin_symbolic_fill, request_cache_key_off_runtime, ParseQuery};
-use crate::admission::AdmissionGuard;
+use super::{
+    admit_upload, begin_symbolic_fill, charged_job, request_cache_key_off_runtime, DataModelFill,
+    ParseQuery,
+};
 use crate::error::ApiError;
-use crate::services::{process_streaming, DataModelEntities, DataModelOptions};
+use crate::parse_worker::JobKind;
+use crate::services::process_streaming;
 use crate::types::StreamEvent;
 use crate::AppState;
 use axum::{
-    extract::{Multipart, Query, State},
+    extract::{Multipart, Query, RawQuery, State},
     response::sse::{Event, KeepAlive, Sse},
     response::IntoResponse,
 };
@@ -53,6 +55,7 @@ use std::sync::Arc;
 pub async fn parse_parquet_stream(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
+    RawQuery(raw_query): RawQuery,
     multipart: Option<Multipart>,
 ) -> Result<axum::response::Response, ApiError> {
     let tessellation_quality = query.resolved_tessellation_quality()?;
@@ -115,7 +118,7 @@ pub async fn parse_parquet_stream(
         admission_guard,
     )
     .await?;
-    let admission_guard = match replay {
+    let mut admission_guard = match replay {
         Replay::Hit(response) => return Ok(response),
         Replay::Miss(admission_guard) => admission_guard,
     };
@@ -126,8 +129,6 @@ pub async fn parse_parquet_stream(
         "Streaming cache MISS - processing file"
     );
 
-    let initial_batch_size = state.config.initial_batch_size;
-    let max_batch_size = state.config.max_batch_size;
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
     let mut live_state = LiveStreamState::new(
         cache_key.clone(),
@@ -136,29 +137,30 @@ pub async fn parse_parquet_stream(
         state.cache.clone(),
         symbolic_fill,
     );
-    // ONE admission for the whole request (#7676, SERVER-8): the stream and
-    // the data-model fill below share it, and it is released when the last of
-    // them ends.
-    let admission = Arc::new(admission_guard);
-    // Create streaming response that yields Parquet batches
+    // ONE admission and ONE worker for the whole request (#7676, SERVER-8):
+    // the worker extracts the data model beside the stream, under the same
+    // limit, and the admission is released when the worker and the stream
+    // have both ended.
+    let (job, limit) = charged_job(
+        &state,
+        &mut admission_guard,
+        JobKind::StreamWithDataModel,
+        raw_query,
+        &cache_key,
+        data.len() as u64,
+    )
+    .await?;
+    let data_model = DataModelFill::begin(&state, &cache_key, query.data_model_entities);
     let stream = process_streaming(
-        data.clone(),
-        initial_batch_size,
-        max_batch_size,
-        query.opening_filter,
-        tessellation_quality,
-        Some(Arc::clone(&admission)),
-        query.layer_slicing,
+        &state.config.parse_worker,
+        job,
+        data,
+        limit,
+        state.config.stream_silence(),
+        Some(Arc::new(admission_guard)),
+        Some(data_model),
     )
     .map(move |event: StreamEvent| live_state.handle_event(event));
-
-    spawn_data_model_fill(
-        &state,
-        data,
-        &cache_key,
-        query.data_model_entities,
-        &admission,
-    );
 
     let boxed_stream: std::pin::Pin<
         Box<dyn futures::Stream<Item = Result<Event, Infallible>> + Send>,
@@ -166,38 +168,6 @@ pub async fn parse_parquet_stream(
     Ok(Sse::new(boxed_stream)
         .keep_alive(KeepAlive::default())
         .into_response())
-}
-
-fn spawn_data_model_fill(
-    state: &AppState,
-    content: bytes::Bytes,
-    cache_key: &str,
-    data_model_entities: DataModelEntities,
-    admission: &Arc<AdmissionGuard>,
-) {
-    // Keyed by the data-model ENTRY this fill writes, as `get_data_model`
-    // asks (#6034): a fill of one variant says nothing about the other.
-    let dm_key = data_model_cache_key(cache_key, data_model_entities);
-    let in_flight = state.data_model_in_flight.begin(dm_key.clone());
-    // Spawn background task to extract and cache data model. Marked
-    // in-flight for the task's whole lifetime (#5129): `get_data_model`
-    // answers 202 only for a key in this set, so the marker must cover every
-    // way the task can end -- completion and a `set_bytes` failure alike --
-    // or a client polling during exactly that window sees a 404 for a fill
-    // that is, in fact, still running. `InFlightGuard::drop` handles both.
-    //
-    // The data-model extraction re-parses the whole upload, so it runs under
-    // admission, and it is this request's work, so it runs under THIS
-    // request's admission (#7676, SERVER-8). Holding the shared guard also
-    // keeps the request charged until the fill ends.
-    tokio::spawn(super::stream_data_model::fill_data_model_cache(
-        content,
-        DataModelOptions::for_entities(data_model_entities),
-        state.cache.clone(),
-        dm_key,
-        in_flight,
-        Arc::clone(admission),
-    ));
 }
 
 #[cfg(test)]

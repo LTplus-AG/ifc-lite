@@ -12,11 +12,7 @@ use crate::error::ApiError;
 impl AdmissionGuard {
     /// Give back every reserved byte above `bytes`.
     ///
-    /// Never grows the reservation, and never drops below one permit. Not
-    /// used by the upload routes: a parse's measured peak is 20-33x its
-    /// upload, so no fixed multiplier makes a smaller charge safe (#7676,
-    /// SERVER-24, deferred to L-server). It is for a caller whose real size is
-    /// known up front, such as a cache read.
+    /// Never grows the reservation, and never drops below one permit.
     pub fn shrink_to(&mut self, bytes: u64) {
         if let Some(mem) = self.mem.as_mut() {
             let keep = bytes.div_ceil(BYTES_PER_PERMIT).max(1) as usize;
@@ -45,8 +41,11 @@ impl AdmissionGuard {
     /// `503` on timeout, with everything already held kept meanwhile.
     pub async fn grow_to(&mut self, bytes: u64) -> Result<u64, ApiError> {
         let before = self.reserved();
-        let want = self.admission.permits_for(bytes) as usize;
-        let held = self.mem.as_ref().map_or(usize::MAX, |mem| mem.num_permits());
+        let want = self.admission.permits_clamped(bytes) as usize;
+        let held = self
+            .mem
+            .as_ref()
+            .map_or(usize::MAX, |mem| mem.num_permits());
         if held < want {
             let extra = self.admission.acquire_more((want - held) as u32).await?;
             // Same semaphore, so the permits merge into one.
@@ -55,6 +54,33 @@ impl AdmissionGuard {
             }
         }
         Ok(before)
+    }
+
+    /// Refuse `bytes` above the whole budget (`413`), as [`Self::resize_to`]
+    /// would, without changing the reservation.
+    pub fn refuse_over_budget(&self, bytes: u64) -> Result<(), ApiError> {
+        self.admission.permits_for(bytes).map(drop)
+    }
+
+    /// Make the reservation exactly `bytes` (to the permit), refusing more
+    /// than the whole budget. To grow it gives everything back and waits for
+    /// all of `bytes` (bounded like [`Self::grow_to`]): two jobs that each
+    /// held their share while waiting for the other's could both time out,
+    /// and a parse charge can be the whole budget. Meanwhile the model stays
+    /// resident uncharged, for at most `queue_timeout`; the RSS breaker
+    /// still sees it.
+    pub async fn resize_to(&mut self, bytes: u64) -> Result<(), ApiError> {
+        let want = self.admission.permits_for(bytes)?;
+        if self.mem.is_none() {
+            return Ok(());
+        }
+        if self.reserved() >= bytes {
+            self.shrink_to(bytes);
+            return Ok(());
+        }
+        self.mem = None;
+        self.mem = self.admission.acquire_more(want).await?;
+        Ok(())
     }
 
     /// End the job: free its CPU slot now and keep only its bytes, for as

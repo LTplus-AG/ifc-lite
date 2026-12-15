@@ -23,14 +23,7 @@
 //! - `GET /api/v1/cache/:key` - Retrieve cached result
 //! - `DELETE /api/v1/cache/:key` - Invalidate every cache entry for the source file a `cache_key` names
 
-// Native global allocator (#1623): the platform system heap's global lock was
-// ~70% of native geometry self-time and capped rayon scaling to ~1.8x on
-// IfcMappedItem-heavy models; mimalloc's per-thread heaps lifted an all-cores
-// geometry pass on a 462MB metering-station model 35s -> 16.7s (2.1x). See the
-// `mimalloc` feature.
-#[cfg(feature = "mimalloc")]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+// The global allocator (mimalloc, #1623) is `parse_worker::cap_alloc::GLOBAL`.
 
 use anyhow::Context;
 use axum::http::{header, HeaderValue, Method};
@@ -54,6 +47,7 @@ mod error;
 mod in_flight;
 mod middleware;
 mod panic_strategy;
+mod parse_worker;
 mod routes;
 mod services;
 mod write_timeout;
@@ -256,8 +250,17 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+fn main() -> anyhow::Result<()> {
+    // A parse worker (see `parse_worker`) runs one job and exits, before any
+    // of the server's runtime exists.
+    if std::env::args().nth(1).as_deref() == Some(parse_worker::WORKER_FLAG) {
+        parse_worker::child::worker_main();
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve() -> anyhow::Result<()> {
     // Build-profile self-check, before anything else starts. The release
     // pipeline runs the SHIPPED binary with this flag to prove it unwinds,
     // because `CatchPanicLayer` below is inert under `panic = "abort"` and

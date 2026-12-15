@@ -51,7 +51,7 @@ async fn a_join_error() -> tokio::task::JoinError {
 /// `VARIANT_COUNT` must equal the number of arms below; the table test asserts
 /// it saw that many distinct variants, so a new arm added without a new row
 /// fails at runtime.
-const VARIANT_COUNT: usize = 12;
+const VARIANT_COUNT: usize = 15;
 
 fn variant_name(err: &ApiError) -> &'static str {
     match err {
@@ -67,6 +67,9 @@ fn variant_name(err: &ApiError) -> &'static str {
         ApiError::Parquet(_) => "Parquet",
         ApiError::Overloaded { .. } => "Overloaded",
         ApiError::UploadTimeout(_) => "UploadTimeout",
+        ApiError::ParseMemoryLimit { .. } => "ParseMemoryLimit",
+        ApiError::OverMemoryBudget { .. } => "OverMemoryBudget",
+        ApiError::ParseWorkerDied(_) => "ParseWorkerDied",
     }
 }
 
@@ -132,6 +135,24 @@ async fn every_variant_maps_to_its_documented_status_and_code() {
             ApiError::UploadTimeout("stalled".into()),
             StatusCode::REQUEST_TIMEOUT,
             "REQUEST_TIMEOUT",
+        ),
+        (
+            ApiError::ParseMemoryLimit { limit_mb: 1024 },
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PARSE_MEMORY_LIMIT",
+        ),
+        (
+            ApiError::OverMemoryBudget {
+                needed_mb: 600,
+                budget_mb: 512,
+            },
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "MEMORY_BUDGET_EXCEEDED",
+        ),
+        (
+            ApiError::ParseWorkerDied("killed by signal 9".into()),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "PARSE_WORKER_DIED",
         ),
         // Neither of these two has a public constructor, so both are produced
         // by actually provoking the failure they represent.

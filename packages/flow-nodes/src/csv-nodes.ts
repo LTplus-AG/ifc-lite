@@ -49,7 +49,7 @@ export const csvNodes: FlowNodeDef[] = [
     type: 'table.readCsv',
     title: 'Read CSV',
     category: 'table',
-    doc: 'Parses CSV text into a typed table. A malformed row (wrong field count, an unparseable typed cell) is reported in `problems` and kept, never dropped.',
+    doc: 'Parses CSV text into a typed table. A malformed row (wrong field count, an unparseable typed cell) is reported in `problems` and kept, never dropped. A quote that never closes fails the node.',
     inputs: [{ name: 'text', type: SCALAR_ITEM }],
     outputs: [
       { name: 'table', type: TABLE_ITEM },
@@ -64,7 +64,7 @@ export const csvNodes: FlowNodeDef[] = [
     run: (_ctx, i, p) => {
       const text = String(i.text ?? '');
       const delimiter = typeof p.delimiter === 'string' && p.delimiter.length > 0 ? p.delimiter : ',';
-      const parsed = parseCsvText(text, delimiter);
+      const parsed = parseCsvText(text, delimiter, false, 'error');
       const declared = specColumns(p.columns);
       const header = declared ? declared.map((c) => c.name) : parsed.header;
       const columns: Column[] = header.map((name, idx) => ({ name, type: columnType(declared?.[idx]) }));

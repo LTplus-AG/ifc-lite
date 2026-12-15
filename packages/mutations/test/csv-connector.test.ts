@@ -909,6 +909,18 @@ describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
     expect(connector.parse(',col1\n0,lit')).toEqual([{ col1_2: '0', col1: 'lit' }]);
   });
 
+  it('5d: keeps every empty record when skipEmpty is off', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('H\nx\n""', { skipEmpty: false })).toEqual([{ H: 'x' }, { H: '' }]);
+    expect(connector.parse('\nA,B', { hasHeader: false, skipEmpty: false })).toEqual([{ col1: '', col2: '' }, { col1: 'A', col2: 'B' }]);
+    expect(connector.parse(',\nA,B\nC,D', { hasHeader: false, skipEmpty: false })).toEqual([
+      { col1: '', col2: '' },
+      { col1: 'A', col2: 'B' },
+      { col1: 'C', col2: 'D' },
+    ]);
+  });
+
   it('6: never auto-maps to an empty or shared property name', () => {
     const { connector } = makeConnector([]);
 

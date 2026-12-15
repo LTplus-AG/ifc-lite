@@ -29,12 +29,16 @@ export interface CsvParseResult {
 }
 
 /** Split raw CSV text into fields per physical row, honouring quoting. */
-function splitRows(text: string, delimiter: string, strict: boolean): string[][] {
+function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuote: UnclosedQuote): string[][] {
   const rows: string[][] = [];
   let field = '';
   let row: string[] = [];
   let inQuotes = false;
   let afterQuote = false;
+  // Whether the row being read, and the last row pushed, opened a quote: an
+  // explicitly quoted empty record (`""`) is content, not a blank line.
+  let rowQuoted = false;
+  let lastRowQuoted = false;
   let i = 0;
   const n = text.length;
   const pushField = () => {
@@ -46,6 +50,8 @@ function splitRows(text: string, delimiter: string, strict: boolean): string[][]
     pushField();
     rows.push(row);
     row = [];
+    lastRowQuoted = rowQuoted;
+    rowQuoted = false;
   };
   while (i < n) {
     const ch = text[i];
@@ -71,6 +77,7 @@ function splitRows(text: string, delimiter: string, strict: boolean): string[][]
     if (ch === '"' && (field.length === 0 || (!strict && field.trim() === ''))) {
       field = '';
       inQuotes = true;
+      rowQuoted = true;
       i += 1;
       continue;
     }
@@ -92,22 +99,31 @@ function splitRows(text: string, delimiter: string, strict: boolean): string[][]
     field += ch;
     i += 1;
   }
-  // Never lenient: an unclosed quote would read the rest of the file into one cell.
-  if (inQuotes) throw new Error('Unclosed CSV quote');
+  if (inQuotes && (strict || unclosedQuote === 'error')) throw new Error('Unclosed CSV quote');
   // A trailing field/row with no terminating newline is still real content.
-  if (field.length > 0 || row.length > 0) pushRow();
+  if (field.length > 0 || row.length > 0 || rowQuoted) pushRow();
+  // The blank line a final newline leaves is not a record.
+  const last = rows[rows.length - 1];
+  if (last && last.length === 1 && last[0] === '' && !lastRowQuoted) rows.pop();
   return rows;
 }
 
-/** Parse CSV text into a header row and data rows. Blank trailing rows (a
- *  file ending in a newline) are dropped; a genuinely blank line elsewhere
- *  is kept as a one-empty-field row and reported like any other mismatch. */
-export function parseCsvText(text: string, delimiter = ',', strict = false): CsvParseResult {
+/**
+ * What a quote that never closes does: `'lenient'` (the default) reads the rest
+ * of the text into that cell, `'error'` throws. Strict mode always throws.
+ */
+export type UnclosedQuote = 'lenient' | 'error';
+
+/** Parse CSV text into a header row and data rows. A blank trailing row (a
+ *  file ending in a newline) is dropped, but a quoted empty one (`""`) is
+ *  kept; a genuinely blank line elsewhere is kept as a one-empty-field row
+ *  and reported like any other mismatch. */
+export function parseCsvText(text: string, delimiter = ',', strict = false, unclosedQuote: UnclosedQuote = 'lenient'): CsvParseResult {
   // Excel's "CSV UTF-8" export starts with a byte-order mark. Left in, it
   // becomes part of the first header ("\uFEFFGlobalId"), so the default
   // GlobalId key is not found — and a quoted first header keeps its quotes.
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  const all = splitRows(text, delimiter, strict).filter((r, idx, arr) => !(idx === arr.length - 1 && r.length === 1 && r[0] === ''));
+  const all = splitRows(text, delimiter, strict, unclosedQuote);
   if (all.length === 0) return { header: [], rows: [] };
   const [header, ...dataRows] = all;
   const width = header.length;

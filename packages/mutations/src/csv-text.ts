@@ -56,15 +56,18 @@ export function parseCsv(content: string, options: CsvParseOptions = {}): CsvRow
   const hasHeader = options.hasHeader !== false;
   const skipEmpty = options.skipEmpty !== false;
 
-  const parsed = parseCsvText(content, delimiter);
+  const parsed = parseCsvText(content, delimiter, false, 'error');
   const lines = [parsed.header, ...parsed.rows.map((row) => row.fields)].map((fields) => fields.map((cell) => cell.trim()));
   const isBlank = (fields: readonly string[]) => fields.every((cell) => cell === '');
-  const first = lines.findIndex((fields) => !isBlank(fields));
-  if (first < 0) return [];
+  // Leading blank lines are skipped to find the header, or when empty records are skipped anyway.
+  const first = hasHeader || skipEmpty ? lines.findIndex((fields) => !isBlank(fields)) : 0;
+  if (first < 0 || parsed.header.length === 0) return [];
 
   // An empty header cell is named like an overflow cell; every literal name is
   // reserved first, so a repeat's suffix never takes a real header's name.
-  const names = lines[first].map((name) => (hasHeader ? name : ''));
+  // Headerless, every line is data, so the column count is the widest line's.
+  const width = hasHeader ? lines[first].length : lines.reduce((max, fields) => Math.max(max, fields.length), 0);
+  const names = hasHeader ? lines[first] : Array.from({ length: width }, () => '');
   const seen = new Set(names.filter(Boolean));
   const used = new Set<string>();
   const headers = names.map((name, i) => {

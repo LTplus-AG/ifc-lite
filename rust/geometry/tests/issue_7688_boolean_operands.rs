@@ -321,12 +321,12 @@ fn wrapped_boolean_distinguishes_clipping_default_from_missing_operator_13373() 
     assert!(matches!(
         unknown.failures.as_slice(),
         [BoolFailureReason::UnknownBooleanOperator(keyword)] if keyword == "<unreadable>"
-    ));
+    ), "{:?}", unknown.failures);
 
     let dangling = run("IFCBOOLEANRESULT(.DIFFERENCE.,#6,#99)");
     dangling.assert_volume(8., "missing cutter keeps the host");
     assert!(matches!(
         dangling.failures.as_slice(),
         [BoolFailureReason::EmptyOperand]
-    ));
+    ), "{:?}", dangling.failures);
 }

@@ -1,7 +1,7 @@
 {
   "SPDX-License-Identifier": "MPL-2.0",
   "issue": 7955,
-  "why": "Resolving the host again in place of the cutter loses a bounded quarter cut and its missing-operand diagnostic (#13373).",
+  "why": "Resolving FirstOperand in place of SecondOperand cuts the host with itself and hides a dangling cutter's EmptyOperand diagnostic (#13373).",
   "key": "rust/geometry/src/processors/boolean/operand/attributes.rs",
   "mutation": "tests/evidence/cleanup-p01-boolean/second-operand.oracle.patch",
   "test": "rust/geometry/tests/issue_7688_boolean_operands.rs"

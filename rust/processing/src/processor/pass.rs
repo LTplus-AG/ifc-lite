@@ -246,9 +246,8 @@ fn finish_join<'c>(
     facts: &Facts,
     ctx: &PassContext<'c>,
 ) -> Option<ModelFinishes<'c>> {
-    req.features.finishes.then(|| {
-        ModelFinishes::from_spans(&facts.prepass_spans.styled_items, ctx.entity_index.decoder(content))
-    })
+    let spans = &facts.prepass_spans.styled_items; // skipped, or abandoned mid-way, once cancelled
+    req.features.finishes.then(|| ModelFinishes::from_spans_until(spans, ctx.entity_index.decoder(content), || cancelled(req)))?
 }
 
 pub(super) fn run<'c>(

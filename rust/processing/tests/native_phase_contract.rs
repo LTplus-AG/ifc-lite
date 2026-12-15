@@ -156,3 +156,40 @@ fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
     assert!(partial.meshes.is_empty(), "{} orphan meshes", partial.meshes.len());
     assert!(partial.instances.is_empty());
 }
+
+/// A pass cancelled before meshing must not resolve the finish join, which is
+/// model-sized work the cancelled pass would only throw away.
+#[test]
+fn a_cancelled_pass_skips_the_finish_join() {
+    use ifc_lite_processing::{FrameEvent, ProcessingSink};
+    use std::fmt::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    struct CancelAtFrame(Option<Arc<AtomicBool>>, Option<Instant>);
+    impl ProcessingSink for CancelAtFrame {
+        fn on_frame(&mut self, _: &FrameEvent) {
+            self.1 = Some(Instant::now());
+            if let Some(cancel) = &self.0 { cancel.store(true, Ordering::Release); }
+        }
+    }
+    let fixture = load("../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
+    let mut model = String::from_utf8(fixture).unwrap().split("ENDSEC;\nEND-ISO").next().unwrap().to_string();
+    model.push_str("#501=IFCSURFACESTYLE($,.BOTH.,(#502));\n#502=IFCSURFACESTYLERENDERING(#503,$,$,$,$,$,IFCNORMALISEDRATIOMEASURE(0.75),$,.NOTDEFINED.);\n#503=IFCCOLOURRGB($,0.5,0.5,0.5);\n");
+    for id in 1000..61000 { writeln!(model, "#{id}=IFCSTYLEDITEM(#12,(#501),$);").unwrap(); }
+    model.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+
+    // How long the pass runs after its frame, finishes on, with or without a cancel.
+    let after_frame = |cancel: Option<Arc<AtomicBool>>| -> Duration {
+        let mut request = ProcessingRequest::full_pass();
+        let features = request.features.finishes(true);
+        request = request.features(features);
+        if let Some(cancel) = &cancel { request = request.cancel(cancel.clone()); }
+        let mut sink = CancelAtFrame(cancel, None);
+        process(model.as_bytes(), &request, &mut sink);
+        sink.1.expect("the pass announced a frame").elapsed()
+    };
+    let complete = after_frame(None);
+    let cancelled = after_frame(Some(Arc::new(AtomicBool::new(false))));
+    assert!(cancelled * 4 < complete, "the cancelled pass ran {cancelled:?} past its frame; a complete one {complete:?}");
+}

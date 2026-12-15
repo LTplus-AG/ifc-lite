@@ -158,8 +158,9 @@ const describeFlow: Tool = {
     try {
       ({ grants } = authorizeFlowCapabilities(doc, {}, registry, ctx));
     } catch (err) {
-      // Never throw: anything else would be a bug, reported rather than raised.
-      grantError = err instanceof ToolExecutionError ? err.message : 'the host could not authorize this graph';
+      // Never throw: run_flow's refusals carry no digest, and anything else is
+      // a bug, reported with its own message rather than raised.
+      grantError = err instanceof Error ? err.message : String(err);
     }
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
@@ -168,7 +169,7 @@ const describeFlow: Tool = {
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
         : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s)`
-          + (grantError ? `; ${grantError}.` : '.'),
+          + (grantError ? `; ${grantError.replace(/\.$/, '')}.` : '.'),
       { ok, ...io, diagnostics, availability, grantError },
     );
   },

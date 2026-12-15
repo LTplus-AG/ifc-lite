@@ -354,6 +354,8 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INVALID_INPUT' });
     expect(structured(await describeFlow.handler({ flow: doc }, ctx)))
       .toMatchObject({ ok: false, grantError: expect.stringMatching(/malformed capabilities/) });
+    const text = ((await describeFlow.handler({ flow: doc }, ctx)).content[0] as { text: string }).text;
+    expect(text).not.toMatch(/\.\.$/);
   });
 
   it('describe_flow reports an ungranted external request as not ok, naming it but not the digest', async () => {

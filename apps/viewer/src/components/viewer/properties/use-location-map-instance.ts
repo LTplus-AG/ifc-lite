@@ -241,7 +241,7 @@ export function useLocationMapInstance({
       }
       const map = built.map;
 
-      // A built map has its painter: MapLibre 6.20 throws `GPUInitializationError`
+      // A built map has its painter: since 6.7, MapLibre throws `GPUInitializationError`
       // from the constructor when the context is refused, handled above.
       try {
         // A lost context would otherwise be restored by MapLibre calling

@@ -27,8 +27,8 @@ function check(bcfPublicationGrants?: readonly string[]) {
     log: SILENT_LOGGER, signal: new AbortController().signal, config: { ...DEFAULT_CONFIG, bcfPublicationGrants } };
   const tool = buildDefaultToolRegistry().get('bcf_publication_check');
   if (!tool) throw new Error('bcf_publication_check is not registered');
-  return tool.handler({ entry_id: 'missing-entry', token_env: 'BCF_GRANT_TEST_TOKEN',
-    capabilities: ['network.fetch:bcf.example.test', 'secret.read:BCF_GRANT_TEST_TOKEN'] }, ctx);
+  return Promise.resolve().then(() => tool.handler({ entry_id: 'missing-entry', token_env: 'BCF_GRANT_TEST_TOKEN',
+    capabilities: ['network.fetch:bcf.example.test', 'secret.read:BCF_GRANT_TEST_TOKEN'] }, ctx));
 }
 
 it('refuses a caller-requested token_env secret the host did not grant', async () => {

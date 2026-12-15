@@ -2,5 +2,4 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-export { createTranslationService, IDSTranslationServiceImpl } from './service.js';
-export { en, de, fr } from './locales/index.js';
+export { createTranslationService } from './service.js';

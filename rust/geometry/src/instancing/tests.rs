@@ -2157,3 +2157,43 @@ fn a_rotated_group_has_different_baked_normals_and_still_collates() {
     assert_eq!(collated.flat_indices.len(), 0, "nothing may be left flat");
     assert_eq!(collated.verification_rejections, 0);
 }
+
+#[test]
+fn mixed_groups_keep_first_seen_order_and_placeholder_frame_13373() {
+    let basis = Matrix4::new_nonuniform_scaling(&nalgebra::Vector3::new(2., 3., 1.));
+    let mesh = |rep, x, shape: &[f32]| {
+        let placement = Matrix4::new_translation(&nalgebra::Vector3::new(x, 0., 0.));
+        let meta = InstanceMeta {
+            transform: mat_rm(&placement),
+            ..InstanceMeta::instanceable(rep, None)
+        };
+        mesh_from(baked(shape, &(basis * placement)), meta)
+    };
+    // The first group begins with a placeholder. Its final materialized
+    // occurrence disagrees with the template despite matching topology.
+    let meshes = [
+        mesh(80, 7., &[]),
+        mesh(10, 1., &CANON),
+        mesh(80, 3., &CANON),
+        mesh(10, 5., &CANON),
+        mesh(80, 2., &CANON_COLLIDING),
+    ];
+    let refs: Vec<_> = meshes.iter().map(InstanceMeshRef::from_mesh).collect();
+    for (groups, translation) in [
+        (collate_refs_in_basis(&refs, 2, [0.; 3], Some(&basis)), 8.),
+        (collate_refs_verified_in(&refs, 2, [0.; 3], Some(&basis)), 4.),
+    ] {
+        assert_eq!(groups.verification_rejections, 1);
+        assert_eq!(groups.dropped_placeholders, 0);
+        assert_eq!(groups.flat_indices, [4]);
+        let order: Vec<_> = groups.templates.iter().map(|t| t.rep_identity).collect();
+        assert_eq!(order, [80, 10]);
+        // Fallback puts the template first. Both paths emit in the caller's frame.
+        for (group, expected) in groups.templates.iter().zip([[2, 0], [1, 3]]) {
+            assert_eq!(group.template_index, expected[0]);
+            let indices: Vec<_> = group.occurrences.iter().map(|o| o.mesh_index).collect();
+            assert_eq!(indices, expected);
+            assert_eq!(group.occurrences[1].transform[3], translation);
+        }
+    }
+}

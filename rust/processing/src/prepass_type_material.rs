@@ -12,7 +12,7 @@
 //! occurrence already has its own (occurrence overrides type — the same
 //! precedence `resolveAllMaterialDefIds` uses on the TS side).
 
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use rustc_hash::FxHashMap;
 
 use crate::prepass::Span;
@@ -30,13 +30,14 @@ pub(crate) fn propagate_type_material(
             continue;
         };
         // IfcRelDefinesByType: RelatedObjects (attr 4), RelatingType (attr 5).
-        let Some(type_id) = entity.get_ref(5) else {
+        let Some(type_id) = entity.get_ref(slot::IfcRelDefinesByType::RELATING_TYPE.index()) else {
             continue;
         };
         let Some(&type_material) = element_to_material.get(&type_id) else {
             continue;
         };
-        let Some(occurrences) = entity.get_refs(4) else {
+        let Some(occurrences) = entity.get_refs(slot::IfcRelDefinesByType::RELATED_OBJECTS.index())
+        else {
             continue;
         };
         for occurrence_id in occurrences {

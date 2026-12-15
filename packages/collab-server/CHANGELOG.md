@@ -1,5 +1,35 @@
 # @ifc-lite/collab-server
 
+## 0.10.0
+
+### Minor Changes
+
+- [#13647](https://github.com/LTplus-AG/ifc-lite/pull/13647) [`d3c2754`](https://github.com/LTplus-AG/ifc-lite/commit/d3c2754f0a6fba2e52bc3db27650c66f5932535f) Thanks [@louistrue](https://github.com/louistrue)! - Keep room-link tokens scoped to collaboration rooms instead of promoting them
+  to layer-registry identities. Registry access in room-token deployments now
+  requires a separately trusted `authorizeRegistry` policy, and the unsafe
+  `createRoomTokenRegistryAuthorizer` export is removed.
+  
+  The token mint and `createRoomTokenAuthenticator` (and so
+  `createAccessControl`) also refuse the reserved `__layer_registry__` and
+  `__blobs__` pseudo-room names. An existing room with one of those names can no
+  longer be joined with a room token, and a token signed for `__blobs__` or
+  `__layer_registry__` no longer passes the default blob or registry authorizer.
+  Room-token deployments that need those routes must supply `authorizeBlob` and
+  `authorizeRegistry`.
+
+### Patch Changes
+
+- [#13625](https://github.com/LTplus-AG/ifc-lite/pull/13625) [`ef5d9a9`](https://github.com/LTplus-AG/ifc-lite/commit/ef5d9a9dc3be07abe5d0c5fcbc3f4d6eebf6bde4) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete drawing-2d helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13479](https://github.com/LTplus-AG/ifc-lite/pull/13479) [`b4b138e`](https://github.com/LTplus-AG/ifc-lite/commit/b4b138ea004ed3994b6f1e74512582af42f938d7) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `layer-registry-route.ts` into focused route modules (`layer-registry-refs-route.ts` and `layer-registry-reviews-route.ts`) and shared route helpers in `layer-registry-http.ts` with no public API or behaviour changes.
+
+- [#13614](https://github.com/LTplus-AG/ifc-lite/pull/13614) [`e2052bd`](https://github.com/LTplus-AG/ifc-lite/commit/e2052bd9c623e6957f1e6b30f1d5e781d5af2d51) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `room-manager.ts` below the 400-line ceiling by extracting `Room` into `room.ts` and y-protocol framing helpers into `room-wire.ts`, while keeping all public `@ifc-lite/collab-server` and `@ifc-lite/collab-server/room-manager` exports unchanged.
+- Updated dependencies [[`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b), [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f), [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca), [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196), [`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`f5e4ccc`](https://github.com/LTplus-AG/ifc-lite/commit/f5e4ccc449ec74332cd4cd05e29979882dab5982), [`3d6f3cf`](https://github.com/LTplus-AG/ifc-lite/commit/3d6f3cf38bbf3ed7d646fb83783c79b53e2f0c71), [`7be10b1`](https://github.com/LTplus-AG/ifc-lite/commit/7be10b1aa023daf6f4597d9d093fb36f17c55b91), [`08ca21d`](https://github.com/LTplus-AG/ifc-lite/commit/08ca21d119cb93d26516d854367f03f339f8ce04), [`5d0dac3`](https://github.com/LTplus-AG/ifc-lite/commit/5d0dac3c6fb74b97c873fe82a1ef522e1c61d040)]:
+  - @ifc-lite/collab@0.11.2
+  - @ifc-lite/ifcx@5.0.0
+  - @ifc-lite/diff@0.13.13
+  - @ifc-lite/merge@0.5.3
+
 ## 0.9.3
 
 ### Patch Changes

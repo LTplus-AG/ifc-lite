@@ -35,7 +35,6 @@ import init, {
   ProfileCollection,
   ProfileEntryJs,
   GridAxisCollection,
-  GridAxisJs,
 } from '@ifc-lite/wasm';
 export type {
   SymbolicRepresentationCollection,
@@ -44,7 +43,6 @@ export type {
   ProfileCollection,
   ProfileEntryJs,
   GridAxisCollection,
-  GridAxisJs,
 };
 
 const log = createLogger('Geometry');

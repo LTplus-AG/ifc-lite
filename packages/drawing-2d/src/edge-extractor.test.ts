@@ -237,7 +237,7 @@ describe('EdgeExtractor winding robustness (issue #2682)', () => {
   it('keeps the top-rim silhouette for an inward-wound IfcWall box with omitted bottom faces', async () => {
     // Open mesh (bottom 2 triangles omitted): Y in [-5, 0.5], cut Y = 1, bands 3/3, no outline provider.
     // The open bottom boundary sits at Y = -5 (outside the 3 m band), so the top rim at Y = 0.5
-    // must still be selected via windingSign rather than dropped by an open-shell guard.
+    // must still be selected via meshWindingSign rather than dropped by an open-shell guard.
     const closed = tallInward();
     const openBottomWall: MeshData = {
       ...closed,

@@ -37,7 +37,7 @@ export interface OutOfCoreStats extends WorkerSparseStats {
   perWorker: WorkerSparseStats[];
 }
 
-export function sumSparseStats(perWorker: readonly WorkerSparseStats[]): WorkerSparseStats {
+function sumSparseStats(perWorker: readonly WorkerSparseStats[]): WorkerSparseStats {
   const total: WorkerSparseStats = { rounds: 0, reads: 0, bytesRead: 0, records: 0, readMs: 0, batches: 0, retries: 0, resets: 0, peakArenaBytes: 0, fetchMs: 0 };
   for (const stats of perWorker) {
     for (const key of Object.keys(total) as Array<keyof WorkerSparseStats>) {

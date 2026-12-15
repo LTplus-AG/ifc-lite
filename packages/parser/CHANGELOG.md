@@ -1,5 +1,16 @@
 # @ifc-lite/parser
 
+## 11.5.1
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13759](https://github.com/LTplus-AG/ifc-lite/pull/13759) [`8c2f4c0`](https://github.com/LTplus-AG/ifc-lite/commit/8c2f4c046f38de478e5c902d2f0e2189e4767e40) Thanks [@louistrue](https://github.com/louistrue)! - Move the relationship extractors (`extractRelationshipsOnDemand`, `extractGroupMembersOnDemand`) into their own module. Exports and behaviour are unchanged.
+- Updated dependencies [[`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30)]:
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/wasm@17.1.0
+
 ## 11.5.0
 
 ### Minor Changes

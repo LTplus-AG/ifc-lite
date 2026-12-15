@@ -1,5 +1,11 @@
 # @ifc-lite/server-bin
 
+## 4.2.4
+
+### Patch Changes
+
+- [#13749](https://github.com/LTplus-AG/ifc-lite/pull/13749) [`4086c14`](https://github.com/LTplus-AG/ifc-lite/commit/4086c1463c4cc787a5cfdfaf87849f4a56c4b7b7) Thanks [@louistrue](https://github.com/louistrue)! - The `properties` map on IfcSpace/IfcZone meshes now writes an `IfcPropertyBoundedValue` range lower bound first (`10..30`, where it wrote `30..10`) and an `IfcPropertyReferenceValue` as the referenced object's name (else its identification, else `#id`) instead of its usage name, as the data model and the TypeScript parser already do. A reference with no target is now left out. The server's JSON response cache moves to `-json-v9`, so each file is parsed once more on its next `POST /api/v1/parse`.
+
 ## 4.2.3
 
 ### Patch Changes

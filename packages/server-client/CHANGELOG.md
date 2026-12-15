@@ -1,5 +1,13 @@
 # @ifc-lite/server-client
 
+## 6.3.1
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13780](https://github.com/LTplus-AG/ifc-lite/pull/13780) [`ff735f8`](https://github.com/LTplus-AG/ifc-lite/commit/ff735f83783e3ff3e63aacc4a4672069ec5f8879) Thanks [@louistrue](https://github.com/louistrue)! - Decode the server's Boolean `has_geometry` column correctly. Every entity used to read `has_geometry: true`.
+
 ## 6.3.0
 
 ### Minor Changes

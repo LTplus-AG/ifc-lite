@@ -1,5 +1,13 @@
 # @ifc-lite/codegen
 
+## 1.21.4
+
+### Patch Changes
+
+- [#13804](https://github.com/LTplus-AG/ifc-lite/pull/13804) [`9909b64`](https://github.com/LTplus-AG/ifc-lite/commit/9909b64a78ce9b71c4f3299271644f170ad527b1) Thanks [@louistrue](https://github.com/louistrue)! - The Rust slot generator now reads a `moves` section in `schemas/attribute-renames.json`. Each row in it gives an older spelling of an attribute that sits at a different position in that release. Both spellings share one `SchemaSlot` that resolves per schema. This replaces the `omit` list. `IfcImageTexture::URL_REFERENCE` is now `SchemaSlot([4, 5, 5, 5, 5])` instead of `Slot(5)`, because IFC2X3 stores `UrlReference` at 4. Read through the old `Slot(5)`, an IFC2X3 record has no value there ([#13678](https://github.com/LTplus-AG/ifc-lite/issues/13678)). No runtime reader used that slot. A `moves` row whose spellings never change position fails generation.
+- Updated dependencies [[`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480)]:
+  - @ifc-lite/data@7.3.0
+
 ## 1.21.3
 
 ### Patch Changes

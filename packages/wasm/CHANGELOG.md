@@ -1,5 +1,15 @@
 # @ifc-lite/wasm
 
+## 17.1.0
+
+### Minor Changes
+
+- [#13589](https://github.com/LTplus-AG/ifc-lite/pull/13589) [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d) Thanks [@louistrue](https://github.com/louistrue)! - Support per-solid GPU tessellation flag readback during compute and GPU-side removal of rejected entities' index ranges before scene adoption.
+  
+  Accept an IFGP class mask at load time. Products with a solid outside the mask stay in the CPU meshing pipeline.
+
+- [#13658](https://github.com/LTplus-AG/ifc-lite/pull/13658) [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30) Thanks [@louistrue](https://github.com/louistrue)! - Allow opt-in WebGPU tessellation for eligible IFC products with a single material colour or an authored surface finish. GPU batches preserve the selected item's colour, metallic and roughness. Products with several solid records, and extrusions whose CPU mesh would open at a nearly collinear profile vertex, stay on the CPU.
+
 ## 17.0.0
 
 ### Major Changes

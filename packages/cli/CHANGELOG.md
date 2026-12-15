@@ -1,5 +1,30 @@
 # @ifc-lite/cli
 
+## 0.52.1
+
+### Patch Changes
+
+- [#13792](https://github.com/LTplus-AG/ifc-lite/pull/13792) [`08f68bc`](https://github.com/LTplus-AG/ifc-lite/commit/08f68bc8eddec655e80f30949680527e5a3857ce) Thanks [@louistrue](https://github.com/louistrue)! - `export`, `clash`, `lca`, `georef fix` and `diff --by-content` share one check that refuses an output path naming the input file, by path or through a symlink or hard link. `export --out` and `--retained-report` had no such check, and `clash` and the retained OBJ-versus-report check compared paths only.
+  
+  This means `export m.ifc --format ifc --out m.ifc` no longer rewrites a model in place; write to a new path instead.
+
+- [#13785](https://github.com/LTplus-AG/ifc-lite/pull/13785) [`38738d6`](https://github.com/LTplus-AG/ifc-lite/commit/38738d6117a7676dd06592a6c9006671ef074f30) Thanks [@louistrue](https://github.com/louistrue)! - `lcadataSource` puts the dataset path before a base URL's query or fragment, so a proxy base such as `https://proxy.example/kbob?key=K` requests `/kbob/api/kbob/datasets/<edition>?key=K` instead of burying the path in the query. A proxy that took the whole upstream URL in its query must now be set up to take the path. For `current`, the served `version` must be a full KBOB edition key (such as `2009-1-2022-v9.0`), and `matchesEdition('current', version)` is now false for anything else, so callers never print whatever a server put there. `ifc-lite lca` no longer names a cached dataset's version unless it is such a key.
+- Updated dependencies [[`97c87fc`](https://github.com/LTplus-AG/ifc-lite/commit/97c87fc68a4a52ec3bace2b3741e07b0bf1660a7), [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`4e76f07`](https://github.com/LTplus-AG/ifc-lite/commit/4e76f0766ea3c6c2a23dd62d2f534327dd0fb6fd), [`0804524`](https://github.com/LTplus-AG/ifc-lite/commit/0804524a72ff76be829c9be1c32aeb86b8f4b369), [`38738d6`](https://github.com/LTplus-AG/ifc-lite/commit/38738d6117a7676dd06592a6c9006671ef074f30), [`ad84fd5`](https://github.com/LTplus-AG/ifc-lite/commit/ad84fd53540df9bdefde1b442cab7a33b0bcadaa), [`1226330`](https://github.com/LTplus-AG/ifc-lite/commit/12263308bde4c6a106a45c2970c779f7f17cccdc), [`aee26e4`](https://github.com/LTplus-AG/ifc-lite/commit/aee26e4aba3614591f7a9ec29997620c8338a4a6), [`7287b5f`](https://github.com/LTplus-AG/ifc-lite/commit/7287b5ff6b1aa2e70e63e62f6d2e0e5bb178a998), [`2771e2f`](https://github.com/LTplus-AG/ifc-lite/commit/2771e2f6eb9a186fc637ef5e415a693cea3bfb20), [`d88d301`](https://github.com/LTplus-AG/ifc-lite/commit/d88d3018e8290a3287d09df2d214dd7cac3471e3), [`8c2f4c0`](https://github.com/LTplus-AG/ifc-lite/commit/8c2f4c046f38de478e5c902d2f0e2189e4767e40), [`68fef86`](https://github.com/LTplus-AG/ifc-lite/commit/68fef86f208f46b5391bbff38e84986e78e23d14), [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30), [`4b8be1f`](https://github.com/LTplus-AG/ifc-lite/commit/4b8be1f7df24d0f0f596f5597b1e9379ae48f4b1)]:
+  - @ifc-lite/mcp@0.40.0
+  - @ifc-lite/create@6.4.1
+  - @ifc-lite/export@8.0.1
+  - @ifc-lite/geometry@11.1.0
+  - @ifc-lite/ids@4.1.1
+  - @ifc-lite/parser@11.5.1
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/mutations@5.1.0
+  - @ifc-lite/flow-nodes@0.16.0
+  - @ifc-lite/wasm@17.1.0
+  - @ifc-lite/lca@0.3.0
+  - @ifc-lite/ids-authoring@0.4.1
+  - @ifc-lite/rules@0.8.16
+  - @ifc-lite/diff@0.13.14
+
 ## 0.52.0
 
 ### Minor Changes

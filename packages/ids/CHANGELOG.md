@@ -1,5 +1,15 @@
 # @ifc-lite/ids
 
+## 4.1.1
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+- Updated dependencies [[`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`9909b64`](https://github.com/LTplus-AG/ifc-lite/commit/9909b64a78ce9b71c4f3299271644f170ad527b1), [`8c2f4c0`](https://github.com/LTplus-AG/ifc-lite/commit/8c2f4c046f38de478e5c902d2f0e2189e4767e40)]:
+  - @ifc-lite/parser@11.5.1
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/codegen@1.21.4
+
 ## 4.1.0
 
 ### Minor Changes

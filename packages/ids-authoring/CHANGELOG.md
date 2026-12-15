@@ -1,5 +1,13 @@
 # @ifc-lite/ids-authoring
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [[`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480)]:
+  - @ifc-lite/ids@4.1.1
+  - @ifc-lite/data@7.3.0
+
 ## 0.4.0
 
 ### Minor Changes

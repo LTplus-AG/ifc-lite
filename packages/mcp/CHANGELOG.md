@@ -1,5 +1,46 @@
 # @ifc-lite/mcp
 
+## 0.40.0
+
+### Minor Changes
+
+- [#13746](https://github.com/LTplus-AG/ifc-lite/pull/13746) [`97c87fc`](https://github.com/LTplus-AG/ifc-lite/commit/97c87fc68a4a52ec3bace2b3741e07b0bf1660a7) Thanks [@louistrue](https://github.com/louistrue)! - `bcf_publication_check` no longer reads a `token_env` secret on the caller's say-so. The caller's `secret.read:NAME` in `capabilities` is now only a request; the server reads the variable only if it was started with `--bcf-grant secret.read:NAME` (or `ServerConfig.bcfPublicationGrants`).
+  
+  Migration: a `token_env` check returns PERMISSION_DENIED until the operator adds `--bcf-grant secret.read:NAME` for each token variable the tool may read.
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13781](https://github.com/LTplus-AG/ifc-lite/pull/13781) [`4e76f07`](https://github.com/LTplus-AG/ifc-lite/commit/4e76f0766ea3c6c2a23dd62d2f534327dd0fb6fd) Thanks [@louistrue](https://github.com/louistrue)! - `describe_flow` now reports the authorization verdict `run_flow` applies. A graph with a malformed capability, or an external request the host did not grant, now comes back as `ok: false` with `grantError` saying why; before, `describe_flow` returned `ok: true` for both while `run_flow` refused them. The text summary keeps the wiring and availability counts when `grantError` is set.
+  
+  `run_flow`'s grant refusals no longer put the authorization digest in the error message. It is still in `details.authorization_digest`.
+
+- [#13767](https://github.com/LTplus-AG/ifc-lite/pull/13767) [`1226330`](https://github.com/LTplus-AG/ifc-lite/commit/12263308bde4c6a106a45c2970c779f7f17cccdc) Thanks [@louistrue](https://github.com/louistrue)! - `--allow /` (or a drive root such as `C:\`) now admits the paths below it. The root check appended a second separator, so nothing under a filesystem root matched.
+
+- [#13775](https://github.com/LTplus-AG/ifc-lite/pull/13775) [`aee26e4`](https://github.com/LTplus-AG/ifc-lite/commit/aee26e4aba3614591f7a9ec29997620c8338a4a6) Thanks [@louistrue](https://github.com/louistrue)! - The MCP safe-write helper is more robust:
+  
+  - A cancelled write stops sending data, and the helper leaves no partial file.
+  - Operations that send no file data stop after 60 s instead of hanging.
+  - It explains why when it cannot start, for example when the Node binary was removed.
+  - It streams large outputs instead of holding them in memory.
+  - It removes temporary files a killed helper left behind.
+  
+  Flow checkpoint stores keep the allowed root that approved them after the model that granted it unloads.
+- Updated dependencies [[`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`0804524`](https://github.com/LTplus-AG/ifc-lite/commit/0804524a72ff76be829c9be1c32aeb86b8f4b369), [`7287b5f`](https://github.com/LTplus-AG/ifc-lite/commit/7287b5ff6b1aa2e70e63e62f6d2e0e5bb178a998), [`2771e2f`](https://github.com/LTplus-AG/ifc-lite/commit/2771e2f6eb9a186fc637ef5e415a693cea3bfb20), [`d88d301`](https://github.com/LTplus-AG/ifc-lite/commit/d88d3018e8290a3287d09df2d214dd7cac3471e3), [`8c2f4c0`](https://github.com/LTplus-AG/ifc-lite/commit/8c2f4c046f38de478e5c902d2f0e2189e4767e40), [`68fef86`](https://github.com/LTplus-AG/ifc-lite/commit/68fef86f208f46b5391bbff38e84986e78e23d14), [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30), [`4b8be1f`](https://github.com/LTplus-AG/ifc-lite/commit/4b8be1f7df24d0f0f596f5597b1e9379ae48f4b1)]:
+  - @ifc-lite/create@6.4.1
+  - @ifc-lite/export@8.0.1
+  - @ifc-lite/geometry@11.1.0
+  - @ifc-lite/ids@4.1.1
+  - @ifc-lite/parser@11.5.1
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/mutations@5.1.0
+  - @ifc-lite/flow-nodes@0.16.0
+  - @ifc-lite/wasm@17.1.0
+  - @ifc-lite/ids-authoring@0.4.1
+  - @ifc-lite/rules@0.8.16
+  - @ifc-lite/diff@0.13.14
+
 ## 0.39.0
 
 ### Minor Changes

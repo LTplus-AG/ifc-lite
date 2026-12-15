@@ -1,5 +1,17 @@
 # @ifc-lite/collab-server
 
+## 0.10.1
+
+### Patch Changes
+
+- [#13794](https://github.com/LTplus-AG/ifc-lite/pull/13794) [`deb2929`](https://github.com/LTplus-AG/ifc-lite/commit/deb29297486ec4cae6dfb3c1513fa41cf28228c1) Thanks [@louistrue](https://github.com/louistrue)! - Move the room-token HS256 codec (claims, `signRoomToken`, `verifyRoomToken`) out of `room-token.ts` into an internal `room-token-codec.ts`. `room-token.ts` keeps the websocket authenticator, the reserved auth rooms and the HTTP mint route, and re-exports the codec, so the package's exports are unchanged.
+
+- [#13795](https://github.com/LTplus-AG/ifc-lite/pull/13795) [`17d25be`](https://github.com/LTplus-AG/ifc-lite/commit/17d25beaa565db07c426621fb610a5a9990a80cd) Thanks [@louistrue](https://github.com/louistrue)! - Move three self-contained helpers out of `server.ts`: the CORS policy (`cors.ts`), the keepalive period and its validation (`keepalive.ts`), and the `/metrics` bearer check (`metrics-auth.ts`). `server.ts` re-exports `CorsOptions`, so the package's exports and the server's behaviour are unchanged.
+
+- [#13831](https://github.com/LTplus-AG/ifc-lite/pull/13831) [`fbe7b17`](https://github.com/LTplus-AG/ifc-lite/commit/fbe7b17663395b3ebcb021674434033fbc469679) Thanks [@louistrue](https://github.com/louistrue)! - Reject room tokens with malformed JSON headers or claims. Tokens must declare HS256, and both decoded fields must be JSON objects.
+- Updated dependencies []:
+  - @ifc-lite/diff@0.13.14
+
 ## 0.10.0
 
 ### Minor Changes

@@ -1,5 +1,26 @@
 # @ifc-lite/renderer
 
+## 9.2.0
+
+### Minor Changes
+
+- [#13589](https://github.com/LTplus-AG/ifc-lite/pull/13589) [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d) Thanks [@louistrue](https://github.com/louistrue)! - Support per-solid GPU tessellation flag readback during compute and GPU-side removal of rejected entities' index ranges before scene adoption.
+  
+  Accept an IFGP class mask at load time. Products with a solid outside the mask stay in the CPU meshing pipeline.
+
+- [#13658](https://github.com/LTplus-AG/ifc-lite/pull/13658) [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30) Thanks [@louistrue](https://github.com/louistrue)! - Allow opt-in WebGPU tessellation for eligible IFC products with a single material colour or an authored surface finish. GPU batches preserve the selected item's colour, metallic and roughness. Products with several solid records, and extrusions whose CPU mesh would open at a nearly collinear profile vertex, stay on the CPU.
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13808](https://github.com/LTplus-AG/ifc-lite/pull/13808) [`7c708c1`](https://github.com/LTplus-AG/ifc-lite/commit/7c708c1a3da946ee23fbe61e6e8c4a89569c3f90) Thanks [@louistrue](https://github.com/louistrue)! - Move the scene raster pipeline descriptors out of the `RenderPipeline` constructor into an internal module. The pipelines are built from the same descriptors as before.
+
+- [#13747](https://github.com/LTplus-AG/ifc-lite/pull/13747) [`af44f34`](https://github.com/LTplus-AG/ifc-lite/commit/af44f343326cc93744deb1eacc6a9cca0d17d5ad) Thanks [@louistrue](https://github.com/louistrue)! - Split `snap-detector.ts` into its snap types, candidate finders and magnetic edge lock modules, with no change to snapping behaviour or the public API.
+- Updated dependencies [[`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`7287b5f`](https://github.com/LTplus-AG/ifc-lite/commit/7287b5ff6b1aa2e70e63e62f6d2e0e5bb178a998), [`2771e2f`](https://github.com/LTplus-AG/ifc-lite/commit/2771e2f6eb9a186fc637ef5e415a693cea3bfb20), [`d88d301`](https://github.com/LTplus-AG/ifc-lite/commit/d88d3018e8290a3287d09df2d214dd7cac3471e3), [`4b8be1f`](https://github.com/LTplus-AG/ifc-lite/commit/4b8be1f7df24d0f0f596f5597b1e9379ae48f4b1)]:
+  - @ifc-lite/geometry@11.1.0
+  - @ifc-lite/data@7.3.0
+
 ## 9.1.0
 
 ### Minor Changes

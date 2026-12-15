@@ -97,3 +97,40 @@ fn decode_bits_inverts_encode_and_refuses_invalid_ids() {
     assert_eq!(decode_bits("short"), None);
     assert_eq!(decode_bits(&format!("0{}", "-".repeat(21))), None);
 }
+
+/// A comment in a record head may hold a `(` or a GlobalId-shaped string
+/// (#13707): both readers start at the argument list's own `(`.
+#[test]
+fn leading_readers_skip_head_comments_13707() {
+    let id = Some("3CyRD_hmcIGwa2CMg6S2j2");
+    let wrong: Vec<_> = [
+        "#1 /* ( */ = IFCWALL('3CyRD_hmcIGwa2CMg6S2j2',$);",
+        "#1 = /* ( 'zzzzzzzzzzzzzzzzzzzzzz' */ IFCWALL('3CyRD_hmcIGwa2CMg6S2j2',$);",
+        "#1 = IFCWALL /* ( 'zzzzzzzzzzzzzzzzzzzzzz' */ ('3CyRD_hmcIGwa2CMg6S2j2',$);",
+        "#1=IFCWALL/* ( */('3CyRD_hmcIGwa2CMg6S2j2',$);",
+    ]
+    .into_iter()
+    .map(|line| (line, leading_global_id(line.as_bytes()), read_leading_global_id(line)))
+    .filter(|&(_, leading, rendered)| (leading, rendered) != (id, id))
+    .collect();
+    assert!(wrong.is_empty(), "(line, leading_global_id, read_leading_global_id): {wrong:#?}");
+}
+
+/// A bare `TYPE(...)` line and a complex instance still read, as before #13707.
+#[test]
+fn leading_readers_keep_the_first_paren_for_unparsed_lines_13707() {
+    let id = "3CyRD_hmcIGwa2CMg6S2j2";
+    let new = "10JRGA7NqHOtqjXClEkHK8";
+    let bare = "IFCWALL('3CyRD_hmcIGwa2CMg6S2j2',$)";
+    assert_eq!(leading_global_id(bare.as_bytes()), Some(id));
+    assert_eq!(read_leading_global_id(bare), Some(id));
+    assert_eq!(replace_rendered_global_id(bare, new), "IFCWALL('10JRGA7NqHOtqjXClEkHK8',$)");
+    let complex = "#1=(IFCA('3CyRD_hmcIGwa2CMg6S2j2')IFCB());";
+    assert_eq!(read_leading_global_id(complex), Some(id));
+    assert_eq!(replace_rendered_global_id(complex, new), "#1=(IFCA('10JRGA7NqHOtqjXClEkHK8')IFCB());");
+    // A head comment the window cuts reads nothing, not the comment's text.
+    let mut cut = b"#1 = /* ( '3CyRD_hmcIGwa2CMg6S2j2' ".to_vec();
+    cut.extend(std::iter::repeat_n(b'x', 128));
+    cut.extend_from_slice(b" */ IFCWALL('3CyRD_hmcIGwa2CMg6S2j2',$);");
+    assert_eq!(leading_global_id(&cut), None);
+}

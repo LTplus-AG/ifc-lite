@@ -1,0 +1,11 @@
+--- a/packages/provenance/src/merge-model-dag.ts
++++ b/packages/provenance/src/merge-model-dag.ts
+@@ -62,7 +62,7 @@
+       hostId: entity.hostId ?? null,
+       psets: psetIds.map((pid) => {
+         const p = entity.psets.get(pid) as PropertySetPayload;
+-        return { id: pid, name: p.name, properties: p.properties };
++        return { id: pid, name: p.name, properties: sortByName(p.properties) };
+       }),
+       meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
+     };

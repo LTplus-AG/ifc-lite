@@ -389,6 +389,8 @@ A tick writes a journal to DO storage before its first side effect and after eac
   - A rerun request is not repeated.
 - A ledger of finished keys, kept for 7 days, stops a later tick from repeating a mutating action.
 
+Recovery runs before the read, so it also runs on a tick whose read then stops on a null comment (#13700): the journal's actions, planned on an earlier full read, finish, and nothing new is planned. It stays first because the read and the plan start from the recovered memory.
+
 ### Routes
 
 - `POST /webhook` reads the body with a byte count and answers 413 once it passes 25 MB, with or without `Content-Length`, before checking the signature. `POST /control` does the same at 16 KB before forwarding.

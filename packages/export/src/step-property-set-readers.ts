@@ -240,7 +240,7 @@ export function getTypeOwnedHasPropertySetIds(ctx: PropertySetContext, entityId:
     return ids.filter((id): id is number => typeof id === 'number');
   }
   if (effective.isOverlayCreated(entityId)) {
-    const created = ctx.mutationView?.readNewEntity?.(entityId) ?? ctx.mutationView?.getNewEntity(entityId);
+    const created = ctx.mutationView?.readNewEntity?.(entityId) ?? ctx.mutationView?.getNewEntity?.(entityId);
     const authored = created?.attributes?.[HAS_PROPERTY_SETS_SLOT];
     return authoredEntityRefs(overlaySlotValue(ctx, entityId, HAS_PROPERTY_SETS_SLOT, authored));
   }
@@ -275,7 +275,7 @@ function overlaySlotValue(
   slot: number,
   authored: IfcAttributeValue | undefined,
 ): IfcAttributeValue | undefined {
-  const overrides = ctx.mutationView?.getPositionalMutationsForEntity(entityId);
+  const overrides = ctx.mutationView?.getPositionalMutationsForEntity?.(entityId);
   if (!overrides?.has(slot)) return authored;
   const value = overrides.get(slot);
   // `Map.get` widens to `| undefined`, which `has` has already ruled out. A
@@ -296,7 +296,7 @@ function getOwnerHistoryRefOfEntity(ctx: PropertySetContext, entityId: number): 
   // authored OwnerHistory in slot 1 — reading only the buffer sent every
   // generated pset on a created entity to the file's first owner history
   // instead of the one the caller named (#2012).
-  const overlay = ctx.mutationView?.readNewEntity?.(entityId) ?? ctx.mutationView?.getNewEntity(entityId);
+  const overlay = ctx.mutationView?.readNewEntity?.(entityId) ?? ctx.mutationView?.getNewEntity?.(entityId);
   if (overlay) {
     const refs = authoredEntityRefs(
       overlaySlotValue(ctx, entityId, OWNER_HISTORY_SLOT, overlay.attributes[OWNER_HISTORY_SLOT]),

@@ -7,6 +7,8 @@
 //! Includes synchronous and async mesh parsing, instanced geometry,
 //! and GPU-ready geometry generation.
 
+#![cfg(any(feature = "core", not(feature = "extras")))]
+
 mod affinity_chunks;
 mod batch;
 mod batch_run;

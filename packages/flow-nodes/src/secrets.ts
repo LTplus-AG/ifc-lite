@@ -17,11 +17,12 @@
  * a graph referencing a secret shows `unavailable` before it runs (see
  * `availability.ts`), not this module's validation error.
  *
- * Two checks run BEFORE any node executes:
+ * Three checks run BEFORE any node executes:
  *   1. every `{{secret:NAME}}` reference must be covered by a declared
- *      `secret.read:NAME` capability in the graph — an undeclared
- *      reference is a validation error, not a silently-empty string;
- *   2. every declared-and-referenced secret must actually be set in the
+ *      `secret.read:NAME` capability in the graph — the declaration is a
+ *      request, not authority to read the host environment;
+ *   2. an independent host grant must cover that exact secret request;
+ *   3. every declared-and-referenced secret must actually be set in the
  *      environment — a referenced-but-unset secret is also a validation
  *      error, not an empty string interpolated into a request.
  *
@@ -35,39 +36,74 @@
  */
 
 import { referencedSecrets, replaceSecretRefs, type FlowDocument, type FlowNode } from '@ifc-lite/flow';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 
 export { referencedSecrets };
-import { parseCapabilities } from '@ifc-lite/extensions';
 
 export interface SecretValidationError {
   readonly nodeId: string;
   readonly param: string;
   readonly name: string;
-  readonly reason: 'undeclared' | 'unset';
+  readonly reason: 'undeclared' | 'ungranted' | 'unset';
   readonly message: string;
+}
+
+/** Exact `secret.read:<NAME>` names in `caps`; wildcards and multi-segment targets never match. */
+function secretNames(caps: readonly Capability[]): Set<string> {
+  const names = new Set<string>();
+  for (const cap of caps) {
+    if (cap.scope !== 'secret' || cap.action !== 'read' || cap.target?.segments.length !== 1) continue;
+    const segment = cap.target.segments[0];
+    if (segment.kind === 'literal') names.add(segment.value);
+  }
+  return names;
+}
+
+/** Capabilities a graph may only request: a host must grant them independently. */
+export function isExternalCapability(cap: Capability): boolean {
+  return (cap.scope === 'secret' && cap.action === 'read') || (cap.scope === 'network' && cap.action === 'fetch');
+}
+
+/**
+ * An external capability naming one exact target: no glob segment, no
+ * trailing-`*` prefix segment (a literal to the parser, a prefix match to
+ * `hasCapability`), not hostless. Only these can be granted.
+ */
+export function isExactExternalCapability(cap: Capability): boolean {
+  return isExternalCapability(cap) && cap.target !== undefined
+    && cap.target.segments.every((segment) => segment.kind === 'literal' && !segment.value.endsWith('*'));
+}
+
+/**
+ * The graph's external requests that `granted` does not cover. Matching is
+ * exact, never pattern-based: a host grant must not widen to hosts the
+ * operator did not name, and a wildcard request is never covered. The parser
+ * keeps `raw` verbatim, so two exact capabilities are equal iff their `raw` is.
+ */
+export function missingExternalGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
+  return requested.filter((cap) => isExternalCapability(cap)
+    && !granted.some((grant) => isExactExternalCapability(grant) && grant.raw === cap.raw));
 }
 
 /** Every `secret:NAME` the graph's capabilities declare (from `secret.read:<NAME>` grants). */
 export function declaredSecrets(doc: FlowDocument): ReadonlySet<string> {
   const parsed = parseCapabilities(doc.capabilities);
-  const names = new Set<string>();
-  if (!parsed.ok) return names;
-  for (const cap of parsed.value) {
-    if (cap.scope === 'secret' && cap.action === 'read' && cap.target?.segments.length === 1) {
-      const seg = cap.target.segments[0];
-      if (seg.kind === 'literal') names.add(seg.value);
-    }
-  }
-  return names;
+  return parsed.ok ? secretNames(parsed.value) : new Set();
 }
 
 /**
- * Validate every `{{secret:NAME}}` reference against the graph's declared
- * capabilities AND the environment, before any node runs. Returns an empty
- * array when the graph is clean (including "no secrets used at all").
+ * Validate every `{{secret:NAME}}` reference against the graph's requested
+ * capabilities, independent host grants, and the environment before any node
+ * runs. The grant check precedes the environment lookup, so an untrusted graph
+ * cannot probe whether an ungranted variable exists.
  */
-export function validateSecretReferences(doc: FlowDocument, env: Readonly<Record<string, string | undefined>>): SecretValidationError[] {
+export function validateSecretReferences(
+  doc: FlowDocument,
+  env: Readonly<Record<string, string | undefined>>,
+  hostGrants: readonly Capability[],
+): SecretValidationError[] {
   const declared = declaredSecrets(doc);
+  const granted = secretNames(hostGrants);
   const errors: SecretValidationError[] = [];
   for (const ref of referencedSecrets(doc)) {
     if (!declared.has(ref.name)) {
@@ -77,6 +113,16 @@ export function validateSecretReferences(doc: FlowDocument, env: Readonly<Record
         name: ref.name,
         reason: 'undeclared',
         message: `node "${ref.nodeId}" param "${ref.param}" references {{secret:${ref.name}}}, but the graph does not declare "secret.read:${ref.name}"`,
+      });
+      continue;
+    }
+    if (!granted.has(ref.name)) {
+      errors.push({
+        nodeId: ref.nodeId,
+        param: ref.param,
+        name: ref.name,
+        reason: 'ungranted',
+        message: `node "${ref.nodeId}" param "${ref.param}" requests {{secret:${ref.name}}}, but the host did not grant "secret.read:${ref.name}"`,
       });
       continue;
     }
@@ -93,10 +139,20 @@ export function validateSecretReferences(doc: FlowDocument, env: Readonly<Record
   return errors;
 }
 
-/** Resolve every declared-and-referenced secret's value from `env`. Call only after `validateSecretReferences` returns no errors. */
-export function resolveSecretValues(doc: FlowDocument, env: Readonly<Record<string, string | undefined>>): ReadonlyMap<string, string> {
+/** Resolve host-granted referenced secrets from `env`. Call only after validation returns no errors. */
+export function resolveSecretValues(
+  doc: FlowDocument,
+  env: Readonly<Record<string, string | undefined>>,
+  hostGrants: readonly Capability[],
+): ReadonlyMap<string, string> {
   const values = new Map<string, string>();
+  const granted = secretNames(hostGrants);
   for (const ref of referencedSecrets(doc)) {
+    // Keep the authorization check at the read itself as well as preflight:
+    // future callers cannot bypass the boundary by skipping validation.
+    if (!granted.has(ref.name)) {
+      throw new Error(`host did not grant "secret.read:${ref.name}"; refusing to read it from the environment`);
+    }
     const v = env[ref.name];
     if (v === undefined) continue;
     // Redaction is a substring scrub, and a very short value cannot be
@@ -180,24 +236,28 @@ export function redactText(text: string, redaction: ReadonlyMap<string, string>)
 }
 
 /**
+ * The exact independently granted env names a host may report as available.
+ * Values must also be long enough to redact; `resolveSecretValues` refuses a
+ * shorter value, so advertising it would make validation pass and execution
+ * fail (#5446 review).
+ */
+export function usableSecretNames(
+  env: Readonly<Record<string, string | undefined>>,
+  hostGrants: readonly Capability[],
+): string[] {
+  return [...secretNames(hostGrants)].filter((name) => {
+    const value = env[name];
+    return typeof value === 'string' && value.length >= MIN_REDACTED_SECRET_LENGTH;
+  });
+}
+
+/**
  * Walk an arbitrary JSON-ish value (a run summary, a log entry, a thrown
  * error's message) and redact every string found, at any depth — this is
  * what catches a secret that travelled through a response body and back
  * into the run's own output, not just the literal param it was
  * interpolated into.
  */
-/**
- * The env names a host may report as available secrets: set, and long
- * enough to be redacted. `resolveSecretValues` refuses a shorter value, so
- * counting it as available made `flow validate` pass a graph the run then
- * refused (#5446 review).
- */
-export function usableSecretNames(env: Readonly<Record<string, string | undefined>>): string[] {
-  return Object.entries(env)
-    .filter(([, value]) => typeof value === 'string' && value.length >= MIN_REDACTED_SECRET_LENGTH)
-    .map(([name]) => name);
-}
-
 function redactUnknown(value: unknown, redaction: ReadonlyMap<string, string>): unknown {
   if (redaction.size === 0) return value;
   if (typeof value === 'string') return redactText(value, redaction);

@@ -15,6 +15,8 @@
 
 // See `loadMaplibre` below for why the worker URL is threaded in by hand.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
+import { classifyLoadError } from '@/lib/load-errors';
 
 // Lazy-load maplibre-gl to avoid bloating the initial bundle
 let maplibrePromise: Promise<typeof import('maplibre-gl')> | null = null;
@@ -84,6 +86,126 @@ export function disposeMap(map: InstanceType<typeof import('maplibre-gl').Map>) 
   } catch (err) {
     console.warn('[location-map] map teardown failed; continuing:', err);
   }
+}
+
+type MapLibre = typeof import('maplibre-gl');
+type MapInstance = InstanceType<MapLibre['Map']>;
+
+/**
+ * `new Map(options)` that keeps hold of the instance when its constructor
+ * throws. MapLibre registers its worker-pool, window, document and resize
+ * listeners as it goes and only `remove()` takes them back, so a throw that
+ * drops the half-built map leaks all of them, once per retrying mount.
+ * `_setupContainer` is the constructor's first step on our container (and
+ * public in MapLibre's typings), so overriding it is how the half-built
+ * instance stays reachable.
+ */
+export function constructMap(
+  library: MapLibre,
+  options: ConstructorParameters<MapLibre['Map']>[0],
+): { map: MapInstance } | { error: unknown; partial: MapInstance | undefined } {
+  let partial: MapInstance | undefined;
+  class RecoverableMap extends library.Map {
+    override _setupContainer() {
+      partial = this;
+      super._setupContainer();
+    }
+  }
+  try {
+    return { map: new RecoverableMap(options) };
+  } catch (error) {
+    return { error, partial };
+  }
+}
+
+type ReleasableContext = Pick<WebGL2RenderingContext, 'getExtension' | 'isContextLost'>;
+
+/**
+ * Lose `gl` unless it is already lost. `isContextLost()` is the per-context
+ * released flag, and the browser sets it for every `loseContext()`, including
+ * the one inside MapLibre's own `remove()`, which a flag of ours never sees.
+ */
+function loseContext(gl: ReleasableContext | null | undefined) {
+  if (!gl || gl.isContextLost()) return;
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+/**
+ * Release behind any in-flight model load, and never throw: the release runs
+ * from a settle timer, where a throw reaches nothing of ours.
+ */
+function deferRelease(release: () => void) {
+  runOrDeferWebglRelease(() => {
+    try {
+      release();
+    } catch (err) {
+      console.warn('[location-map] could not release the failed map:', err);
+    }
+  });
+}
+
+/**
+ * Release what a map whose constructor threw still holds. Only needed where
+ * the failure does NOT latch the session gate (#13645): the next mount
+ * retries, and each try would otherwise keep its context and listeners. The
+ * release waits out an in-flight model load, like every other
+ * `loseContext()` in the viewer. Call it before purging `container`.
+ *
+ * - With a painter, `remove()` releases everything, its context included.
+ *   Its ResizeObserver is cut at once, so a deferred release cannot see the
+ *   purged container resize and re-run the step that threw. If `remove()`
+ *   stops partway (the constructor threw before building its input handlers,
+ *   or the painter's own teardown threw), MapLibre's context-lost listener is
+ *   detached first and the context lost only then: losing it under that
+ *   listener re-enters the teardown that just threw. If the listener cannot be
+ *   detached, the context is left for the browser to collect. What
+ *   `remove()` releases after the step that threw stays: up to the input
+ *   handlers' window and document listeners, the window `online` listener,
+ *   the image throttle and the worker-pool `restart` listener. The session
+ *   cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds how many such maps there can be.
+ * - Without one, `remove()` throws at once, so the context is all there is to
+ *   release, and only a canvas MapLibre took back out itself has one: its
+ *   `_setupPainter` asked for the context and then threw, and MapLibre's own
+ *   cleanup removed the context-lost listener. A canvas still in `container`
+ *   failed before any context was asked for, and asking now would create one.
+ *   MapLibre's worker-pool `restart` listener stays registered in both cases.
+ *   Nothing public reaches it, and it does nothing on a map with no style.
+ */
+export function releaseFailedMap(map: MapInstance | undefined, container: HTMLElement) {
+  if (!map) return;
+  if (map.painter) {
+    map._resizeObserver?.disconnect();
+    deferRelease(() => {
+      try {
+        map.remove();
+        return;
+      } catch (err) {
+        console.warn('[location-map] failed map teardown stopped partway; releasing its context:', err);
+      }
+      const gl = map.painter.context.gl;
+      if (gl.isContextLost()) return;
+      map._cleanupContainer();
+      loseContext(gl);
+    });
+    return;
+  }
+  // Undefined when `_setupContainer` threw before building the canvas.
+  const canvas: HTMLCanvasElement | undefined = map.getCanvas();
+  if (canvas && !container.contains(canvas)) {
+    deferRelease(() => loseContext(canvas.getContext('webgl2')));
+  }
+}
+
+/**
+ * How a non-device map failure is filed in analytics: as classified, but never
+ * as `webgl_unavailable`. The scrub files anything that READS like a context
+ * refusal under that benign family (shared fingerprint, warning); only the
+ * gate's own verdict may be (#13699). Set explicitly, so the scrub does not
+ * re-tag it from the message.
+ */
+export function nonDeviceErrorKind(err: unknown): string {
+  const kind = classifyLoadError(err);
+  return kind === 'webgl_unavailable' ? 'unknown' : kind;
 }
 
 /**

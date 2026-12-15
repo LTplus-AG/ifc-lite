@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildEntityColumnsFromIndex, buildEntityRefsFromIndex } from '../src/entity-refs-from-index.js';
+import { contiguousSourceBytes } from '../src/source-bytes.js';
 
 const SOURCE = ["#10=IFCWALL('a',$);", '#2=IFCSLAB($);', '#7=IFCWALL($);'].join('\n');
 const src = new TextEncoder().encode(SOURCE);
@@ -207,5 +208,30 @@ describe('buildEntityColumnsFromIndex shared columns', () => {
     expect(shared.expressIds.buffer instanceof SharedArrayBuffer).toBe(true);
     expect([...shared.expressIds.subarray(0, 3)]).toEqual([...owned.expressIds.subarray(0, 3)]);
     expect(shared.typeStrings).toEqual(owned.typeStrings);
+  });
+});
+
+/**
+ * A STEP comment may sit anywhere in a record head (#13707). The type
+ * token is the keyword after the `=` outside comments, on both read paths: a
+ * contiguous view and a blocked source read through its bounded prefix, which
+ * must grow past a comment longer than that prefix.
+ */
+describe('buildEntityRefsFromIndex reads a type past head comments (#13707)', () => {
+  const long = `/* ${'x'.repeat(600)} */`;
+  it.each([
+    ['= in a comment before =', '#8 /* = */ = IFCWALL($);'],
+    ['comment after =', '#8 = /* c */ IFCWALL($);'],
+    ['( in a comment glued to the type', '#8=IFCWALL/* ( */($);'],
+    ['( in a comment before (', '#8 = IFCWALL /* ( */ ($);'],
+    ['comment past the blocked prefix, after =', `#8 = ${long} IFCWALL($);`],
+    ['comment past the blocked prefix, before =', `#8 ${long} = IFCWALL($);`],
+    ['comment opening on the blocked prefix\'s last byte', `#8 =${' '.repeat(251)}/* c */ IFCWALL($);`],
+  ])('%s', (_name, record) => {
+    const bytes = new TextEncoder().encode(record);
+    const cols = [Uint32Array.of(8), Uint32Array.of(0), Uint32Array.of(bytes.length)] as const;
+    const types = [bytes, contiguousSourceBytes(bytes)].map((source) =>
+      buildEntityRefsFromIndex(source, ...cols)[0].type);
+    expect(types).toEqual(['IFCWALL', 'IFCWALL']);
   });
 });

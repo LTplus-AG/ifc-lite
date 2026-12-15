@@ -16,6 +16,8 @@ import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
+import type { SourceMembers } from './step-pset-copy-on-write.js';
+import { renamedMemberLine } from './step-renamed-members.js';
 import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
 import {
@@ -137,8 +139,8 @@ export function generatePropertySetEntities(
   effective: EffectiveEntityIndex,
   typeOwnedPsetNames: Set<string> | undefined,
   freshGlobalId: () => string,
-  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
-  canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  sourceMembers?: SourceMembers,
+  canReferenceSourceMember: (id: number, copying?: boolean) => boolean = willBeEmitted,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   sourceText?: ReadonlyMap<string, SourceSetText>,
@@ -165,7 +167,9 @@ export function generatePropertySetEntities(
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
     const enums = sourceEnums?.get(pset.name);
+    const setUnits = sourceUnits?.get(pset.name);
     const occurrences = new Map<string, number>();
+    const unitOccurrences = new Map<string, number>();
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -174,12 +178,22 @@ export function generatePropertySetEntities(
       // complex member re-serialized below would come back as flattened
       // single-value text (#5794).
       // Only live members are listed (`liveSetMembers`), so the n-th row of a name reuses its n-th one.
-      const sourceIds = members?.get(prop.name);
+      const rows = members?.get(prop.name);
       const occurrence = occurrences.get(prop.name) ?? 0;
-      if (sourceIds) occurrences.set(prop.name, occurrence + 1);
-      const sourceMemberId = sourceIds?.[occurrence];
-      if (sourceMemberId !== undefined && sourceMemberId !== null && canReferenceSourceMember(sourceMemberId)) {
-        propertyIds.push(sourceMemberId);
+      if (rows) occurrences.set(prop.name, occurrence + 1);
+      const units = setUnits?.get(prop.name);
+      const unitOccurrence = unitOccurrences.get(prop.name) ?? 0;
+      if (units) unitOccurrences.set(prop.name, unitOccurrence + 1);
+      const source = rows?.[occurrence];
+      if (source && canReferenceSourceMember(source.id, source.name !== prop.name)) {
+        if (source.name === prop.name) {
+          propertyIds.push(source.id);
+        } else {
+          const id = ctx.allocateExpressId();
+          lines.push(renamedMemberLine(ctx, source.id, id, prop.name));
+          propertyIds.push(id);
+          count++;
+        }
         continue;
       }
       // An edited enumerated value stays one: the new value is written as the
@@ -213,11 +227,8 @@ export function generatePropertySetEntities(
       // derived unit would be re-emitted as `$` (the property would then read in
       // the project unit). `sourceUnits` only holds members whose edit named no
       // unit, so reuse does not depend on the overlay carrying a unit symbol.
-      // Each occurrence of a repeated name keeps its own unit, in set order. An edited name has no reusable
-      // members, so it shares `occurrences` with them.
-      const units = sourceUnits?.get(pset.name)?.get(prop.name);
-      const unitOccurrence = occurrences.get(prop.name) ?? 0;
-      if (units) occurrences.set(prop.name, unitOccurrence + 1);
+      // Each occurrence of a repeated name keeps its own unit, in set order,
+      // tracked independently of `sourceMembers`.
       const sourceUnitId = units?.[unitOccurrence] ?? undefined;
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId

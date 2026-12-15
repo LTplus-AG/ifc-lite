@@ -36,7 +36,8 @@
  * Kept free of `posthog-js` and of `maplibre-gl` on purpose, so the contract is
  * unit-testable under the Node test runner without a browser or a 1 MB map
  * bundle (same discipline as `analytics-scrub.ts`). Reporting is the caller's
- * job; this module only rations it via `takeMapWebglReportSlot`.
+ * job; this module only rations it, via `takeMapWebglReportSlot` for device
+ * failures and `takeMapLoadFailureReportSlot` for the non-device one.
  */
 
 import {
@@ -75,7 +76,7 @@ const MAP_CONTEXT_ATTRIBUTES: Readonly<Record<string, unknown>> = Object.freeze(
 export type MapWebglFailureReason =
   /** The pre-flight probe could not get a context at all. */
   | 'probe_no_context'
-  /** The probe passed but `new maplibregl.Map(...)` still threw. */
+  /** The probe passed but `new maplibregl.Map(...)` still refused the context. */
   | 'map_construction_failed'
   /** The context was lost after the map had been running. */
   | 'context_lost';
@@ -92,9 +93,16 @@ const gate = createWebglCapabilityGate<MapWebglFailureReason>({
   label: 'map',
 });
 
+/** Whether the non-device report slot is spent; see `takeMapLoadFailureReportSlot`. */
+let mapLoadFailureReported = false;
+/** Constructor failures this session that were no device verdict; see `MAP_CONSTRUCTION_ATTEMPTS`. */
+let mapConstructionFailures = 0;
+
 /** Reset the session latches. Test seam — not used in production. */
 export function resetMapWebglSupportForTests(): void {
   gate.resetForTests();
+  mapLoadFailureReported = false;
+  mapConstructionFailures = 0;
 }
 
 /** The latched verdict, or `null` if nothing has been determined yet. */
@@ -121,6 +129,38 @@ export function markMapWebglUnsupported(reason: MapWebglFailureReason): void {
  */
 export function takeMapWebglReportSlot(): boolean {
   return gate.takeReportSlot();
+}
+
+/**
+ * The once-per-session report slot for the non-device `map_load_failed`, kept
+ * apart from the WebGL one: a failed chunk download or a constructor bug must
+ * not use up the report a later genuine device failure needs (#13645).
+ */
+export function takeMapLoadFailureReportSlot(): boolean {
+  if (mapLoadFailureReported) return false;
+  mapLoadFailureReported = true;
+  return true;
+}
+
+/**
+ * How many constructor failures that are no device verdict a session allows,
+ * counted cumulatively whatever succeeded in between (#13699). Past it no
+ * mount constructs the map again. Those failures stay retryable, but a
+ * failure before MapLibre has a painter leaves its worker-pool `restart`
+ * listener registered, which nothing public releases, and that listener keeps
+ * the half-built map reachable. Capping the attempts caps what can be kept.
+ * Not a device verdict: the WebGL gate stays open.
+ */
+const MAP_CONSTRUCTION_ATTEMPTS = 3;
+
+/** Count a constructor failure that did not latch the WebGL gate. */
+export function recordMapConstructionFailure(): void {
+  mapConstructionFailures += 1;
+}
+
+/** Whether another construction is allowed after the failures counted so far. */
+export function mapConstructionAttemptsLeft(): boolean {
+  return mapConstructionFailures < MAP_CONSTRUCTION_ATTEMPTS;
 }
 
 /**

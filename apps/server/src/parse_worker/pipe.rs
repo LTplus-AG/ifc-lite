@@ -20,7 +20,8 @@ pub(super) type Frames = mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>;
 /// Read the worker's frames off `out` on a task of its own, one at a time:
 /// the next is read only once the last one's [`FrameCredit`] has dropped,
 /// i.e. once its event has gone out to the client. A slow reader so holds
-/// the worker at its pipe instead of piling frames up in the server.
+/// the worker at its pipe instead of piling frames up in the server: what
+/// the server holds of its output is one frame plus the 1 MiB read buffer.
 /// The output ends only on a frame boundary: a header cut short is a worker
 /// that died mid-write. A worker that sends nothing for `silence` while the
 /// server waits for it is taken as stalled; time the client spends reading
@@ -40,9 +41,8 @@ pub(super) fn read_frames(
             let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
                 return;
             };
-            let frame = within(silence, read_frame(&mut out, limit))
+            let frame = read_frame(&mut out, limit, silence)
                 .await
-                .and_then(|read| read)
                 .transpose()
                 .map(|frame| frame.map(|frame| (frame, FrameCredit(Some(permit)))));
             let Some(frame) = frame else { return };
@@ -55,22 +55,40 @@ pub(super) fn read_frames(
     (rx, fed)
 }
 
+/// One frame, or `None` at the end. Each read gets `silence`, so a frame
+/// that keeps arriving, however slowly, is not taken as stalled.
 pub(super) async fn read_frame(
     out: &mut (impl AsyncRead + Unpin),
     limit: u64,
+    silence: Option<Duration>,
 ) -> Result<Option<Frame>, ApiError> {
     let mut header = [0u8; 10];
-    if out.read(&mut header[..1]).await.map_err(io_error)? == 0 {
+    if within(silence, out.read(&mut header[..1])).await?.map_err(io_error)? == 0 {
         return Ok(None);
     }
-    out.read_exact(&mut header[1..]).await.map_err(io_error)?;
+    fill(out, &mut header[1..], silence).await?;
     let (tag, len) = parse_header(&header).map_err(io_error)?;
     let mut payload = vec![0u8; frame_len(len, limit)?];
-    out.read_exact(&mut payload).await.map_err(io_error)?;
+    fill(out, &mut payload, silence).await?;
     Ok(Some(Frame {
         tag,
         payload: payload.into(),
     }))
+}
+
+async fn fill(
+    out: &mut (impl AsyncRead + Unpin),
+    buf: &mut [u8],
+    silence: Option<Duration>,
+) -> Result<(), ApiError> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match within(silence, out.read(&mut buf[filled..])).await?.map_err(io_error)? {
+            0 => return Err(io_error(std::io::ErrorKind::UnexpectedEof.into())),
+            read => filled += read,
+        }
+    }
+    Ok(())
 }
 
 /// Lets the worker's next frame be read once dropped: hold it until the

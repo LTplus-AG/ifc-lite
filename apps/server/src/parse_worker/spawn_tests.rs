@@ -58,20 +58,23 @@ fn a_job_error_crosses_with_its_status() {
 async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
     assert_eq!(frame_len(MIB, MIB).unwrap(), MIB as usize);
     assert_eq!(frame_len(u64::MAX >> 1, 0).ok(), usize::try_from(u64::MAX >> 1).ok());
-    assert!(frame_len(MIB + 1, MIB).is_err(), "a frame larger than the worker's heap");
+    assert!(
+        matches!(frame_len(MIB + 1, MIB), Err(ApiError::ParseMemoryLimit { limit_mb: 1 })),
+        "a frame larger than the worker's heap"
+    );
 
     let mut written = Vec::new();
     write_frame(&mut written, Tag::Event, b"{}").unwrap();
-    let frame = read_frame(&mut written.as_slice(), MIB).await.unwrap().unwrap();
+    let frame = read_frame(&mut written.as_slice(), MIB, None).await.unwrap().unwrap();
     assert_eq!((frame.tag, &frame.payload[..]), (Tag::Event, &b"{}"[..]));
-    assert!(read_frame(&mut &[][..], MIB).await.unwrap().is_none(), "the end");
+    assert!(read_frame(&mut &[][..], MIB, None).await.unwrap().is_none(), "the end");
     assert!(
-        read_frame(&mut &written[..4], MIB).await.is_err(),
+        read_frame(&mut &written[..4], MIB, None).await.is_err(),
         "a worker that died mid-header"
     );
     write_frame(&mut written, Tag::Blob, &[0; 64]).unwrap();
     assert!(
-        read_frame(&mut &written[written.len() - 74..], 32).await.is_err(),
+        read_frame(&mut &written[written.len() - 74..], 32, None).await.is_err(),
         "a frame past the limit is refused before it is read"
     );
 }
@@ -521,5 +524,31 @@ async fn the_feed_does_not_count_against_the_first_frame() {
     assert!(
         matches!(events.as_slice(), [StreamEvent::Batch { .. }]),
         "the time spent feeding counted against the first frame: {events:?}"
+    );
+}
+
+/// #13710 round 9 (Astra): the silence bound is on the worker going quiet,
+/// not on a whole frame. A frame arriving in pieces, each well inside the
+/// bound but the whole frame not, is read.
+#[tokio::test(start_paused = true)]
+async fn a_frame_that_keeps_arriving_is_not_stalled() {
+    use tokio::io::AsyncWriteExt as _;
+    let mut frame = Vec::new();
+    write_frame(&mut frame, Tag::Blob, &[7; 1000]).unwrap();
+    let (mut worker, mut server) = tokio::io::duplex(64);
+    tokio::spawn(async move {
+        for piece in frame.chunks(100) {
+            worker.write_all(piece).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    });
+    let silence = Some(Duration::from_millis(500));
+    let read = read_frame(&mut server, MIB, silence).await.unwrap().unwrap();
+    assert_eq!(read.payload.len(), 1000);
+    let stalled = read_frame(&mut server, MIB, silence).await;
+    assert!(
+        matches!(&stalled, Err(ApiError::ParseWorkerDied(m)) if m.contains("stalled")),
+        "{stalled:?}"
     );
 }

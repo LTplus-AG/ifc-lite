@@ -68,6 +68,8 @@ function makeTree(tscShim, { readme = README, packages = [], fillFloor = true } 
 
   for (const f of [
     'check-doc-samples.mjs',
+    'doc-samples-fences.mjs',
+    'doc-samples-verdict.mjs',
     'doc-samples-globals.d.ts',
     'doc-samples-externals.d.ts',
   ]) {
@@ -517,6 +519,8 @@ function mirrorRealPackages() {
   mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
   for (const f of [
     'check-doc-samples.mjs',
+    'doc-samples-fences.mjs',
+    'doc-samples-verdict.mjs',
     'check-package-readmes.mjs',
     'doc-samples-globals.d.ts',
     'doc-samples-externals.d.ts',

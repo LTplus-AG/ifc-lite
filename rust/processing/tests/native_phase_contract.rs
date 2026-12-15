@@ -116,7 +116,7 @@ fn cancelled_native_request_stops_without_poisoning_the_source() {
 }
 
 /// A chunk cancelled while it runs is dropped, so nothing it meshed may reach
-/// the result: its instanced occurrences must not come back as orphan meshes.
+/// the result: its instanced occurrences must not come back as orphan meshes (#13611).
 #[test]
 fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
     use ifc_lite_processing::{FrameEvent, MeshData, ProcessingSink, ProductGeometryAudit};
@@ -162,7 +162,7 @@ fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
 }
 
 /// A pass cancelled before meshing must not resolve the finish join, which is
-/// model-sized work the cancelled pass would only throw away.
+/// model-sized work the cancelled pass would only throw away (#13611).
 #[test]
 fn a_cancelled_pass_skips_the_finish_join() {
     use ifc_lite_processing::{FrameEvent, ProcessingSink};

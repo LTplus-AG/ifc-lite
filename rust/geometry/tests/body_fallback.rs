@@ -57,7 +57,7 @@ fn body_fallback_preserves_shape_errors_and_resource_stops() {
 
 /// A job that is already meshing when its request is cancelled stops at the
 /// product's own checkpoints instead of finishing the body, and the request's
-/// token leaves later work untouched.
+/// token leaves later work untouched (#13611).
 #[test]
 fn a_cancelled_request_stops_a_product_it_is_already_meshing() {
     use ifc_lite_geometry::resource::{with_cancellation, ProgramStop};

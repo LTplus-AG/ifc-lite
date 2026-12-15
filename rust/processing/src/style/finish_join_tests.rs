@@ -115,7 +115,7 @@ fn the_exact_join_reads_the_source_not_the_colour() {
 }
 
 /// The pass's join stops with its request: `stop` is asked before every
-/// styled item, a raised stop gives no join, and an unraised one changes nothing.
+/// styled item, a raised stop gives no join, and an unraised one changes nothing (#13611).
 #[test]
 fn the_join_checks_its_stop_per_styled_item_and_gives_up_when_raised() {
     let content = MAPPED.as_bytes();

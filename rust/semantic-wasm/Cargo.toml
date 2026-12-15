@@ -29,7 +29,7 @@ wasm-bindgen = "=0.2.130"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wasm-encoder = { version = "=0.244.0", features = ["wasmparser"], optional = true }
-wasmparser = { version = "=0.244.0", optional = true }
+wasmparser = { version = "=0.264.0", optional = true }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

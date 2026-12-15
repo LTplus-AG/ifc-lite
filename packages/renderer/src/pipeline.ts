@@ -92,7 +92,7 @@ export class RenderPipeline {
             ],
         });
 
-        this.environment = new PipelineEnvironment(this.device);
+        this.environment = new PipelineEnvironment(this.device, this.colorFormat === 'rgba16float');
         this.selectionColorUniform = this.environment.selectionColorUniform;
         sectionExclusions(this.device).retain();
 
@@ -485,8 +485,8 @@ export class RenderPipeline {
      * Write the global lighting environment uniform buffer. Cheap (224 bytes);
      * called once per frame with the resolved `RenderOptions.environment`.
      */
-    updateEnvironment(env?: LightingEnvironment): void {
-        this.environment.updateEnvironment(env);
+    updateEnvironment(env?: LightingEnvironment, eye?: readonly number[]): void {
+        this.environment.updateEnvironment(env, eye);
     }
 
     /** Base opaque descriptor + group(1) layout for the draw-stream pipelines (draw-stream.ts). */

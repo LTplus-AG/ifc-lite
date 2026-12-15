@@ -10,7 +10,7 @@ import { getHostProtocolSchemas } from '../src/schema/index.js';
 const HOST_PROTOCOL_SCHEMAS = getHostProtocolSchemas();
 import type { Transcript } from '../src/testing/index.js';
 
-export const TRANSCRIPT_DIR = fileURLToPath(new URL('../transcripts/', import.meta.url));
+const TRANSCRIPT_DIR = fileURLToPath(new URL('../transcripts/', import.meta.url));
 export const SCHEMA_DIR = fileURLToPath(new URL('../schemas/', import.meta.url));
 
 export function transcripts(): Transcript[] {

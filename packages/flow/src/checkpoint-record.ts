@@ -141,7 +141,7 @@ export function validPortableOutputs(outputs: Readonly<Record<string, Readonly<R
   return true;
 }
 
-export function fromPortable(data: PortableFlowData): FlowData {
+function fromPortable(data: PortableFlowData): FlowData {
   if (data.kind === 'item') return { kind: 'item', value: data.value };
   if (data.kind === 'list') return { kind: 'list', items: data.items };
   return { kind: 'group', branches: new Map(data.branches) };

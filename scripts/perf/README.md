@@ -8,6 +8,17 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Local STEP streaming opt-in (#13165)
+
+Keep the streaming path off by default. A local primary IFC load can opt in
+with `?perf.unbounded=1` or the `perf-unbounded` ramp. Check WebGPU and
+OPFS before replacing the scene. The streaming session owns the source file
+so model subscribers cannot accidentally read the entire file into memory.
+
+Cold indexing and warm reopen both worked on FZK-Haus with the same entity
+and triangle counts. That check exercises the loader and cache. Automatic
+routing still needs large-file memory measurements and field parity checks.
+
 ## Rust alignment decomposition (W1-03d)
 
 Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.
@@ -168,9 +179,17 @@ first wave planned from its own keys, removed that on the real models. On a
 very large model of small, cheap elements the stages still dispatch at
 hashing speed, which is slower than the workers mesh, so the stream finished
 far behind off. The plan therefore stops at a job cap and such models load
-exactly as off. Hashing the stages on the geometry workers is the open lever:
-the planner itself is cheap, and the workers already hold the source and the
-entity index.
+exactly as off.
+
+Native profiling traced most of the cost to decoding the product, shape and
+representation records before hashing their items. Project references from
+complete STEP tokens to avoid allocating owned attributes. Reading just a
+prefix can count malformed records toward the instancing gate. Limit the
+total projected bytes per job and use the decoder cache on larger paths so
+a large shared wrapper is not scanned afresh for every occurrence. Keep the
+200k occurrence cap until paired worker-pool runs establish the effect on
+larger loads.
+Hashing on the geometry workers stays a lever if a larger model needs it.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 
@@ -1023,7 +1042,7 @@ tools and compiles nothing:
 | lane | sample | interactive | peak memory |
 |---|---|---|---|
 | `native-cold` | fresh `perf_probe --cold --iters 1 --fingerprint` process | file read + whole `process_geometry` (incl. trailing metadata) | process max RSS (`/usr/bin/time`) |
-| `browser-cold` | fresh Chrome, empty profile, first open | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes |
+| `browser-cold` | fresh Chrome, empty profile, first open (over `IFC_GPU_CDP_URL`: a fresh context in a running Chrome, not fully cold; see "IFCX load probe") | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes (skipped over CDP) |
 | `browser-warm1` | same browser, first reopen: adopts the snapshot the cold load wrote (W2, #9728; before it, streamed the hit and wrote the snapshot) | see below | as cold |
 | `browser-warm` | same browser, last of `warmOpens` (default 2) reopens: adopts the scene snapshot | see below | as cold |
 | `browser-cold-early` (#9740) | fresh Chrome, file picked at the first paint after the file input exists (no quiet arming) | as cold, but timed from the pick: the boot-delayed input dispatch counts | not sampled |
@@ -1241,16 +1260,59 @@ parametric-objects PRs that touch ingest get a before and after.
   witnesses the upload pass, not its success) and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
   no `camera.fit` fails the sample after 5 s with that reason; it never takes the publish time as its mark.
   `viewer-load-probe.mjs` picks this rule when every picked file is `.ifcx`.
-- **Lanes.** Only `browser-cold` and `browser-cold-settled`. `native-cold` runs Rust `perf_probe`, which cannot load
-  IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a reopen
-  would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses other
-  lanes and non-IFCX fixtures. Fixtures: `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest)
-  and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Lanes.** Only `browser-cold` and `browser-cold-settled` are allowed. `native-cold` runs Rust `perf_probe`, which
+  cannot load IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a
+  reopen would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses
+  other lanes and non-IFCX fixtures. The committed plan runs `browser-cold` only: the viewer exposes no
+  `__ifc_lite_boot_settled__()`, so every `browser-cold-settled` sample fails at its arm. Fixtures:
+  `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest) and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Launch.** Headed Chrome on a private Xvfb with the Vulkan flags of `load-scoreboard-browser.mjs` by default.
+  With `IFC_GPU_CDP_URL` set (the PC's `ifc-gpu-check` / `ifc-benchmark-gpu` export it: WSL Chrome only gets
+  SwiftShader there), each sample attaches to that Windows Chrome in a fresh context and picks files through CDP
+  `DOM.setFileInputFiles` with `wslpath -w` paths. Chrome then runs outside Linux, so the PSS memory pass, VRAM and
+  the instruction counter are skipped, its CPU is recorded as unknown (never a measured 0), and the `boot` lane,
+  which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
+  and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
+  Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
+  `chromeArgs`, over CDP `harness` (`wsl` or `native`: recorded, not yet compared), `fixturesStaged` and
+  `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
+  path is on a Windows drive: the mount visible at that path, walked down the mount tree of `/proc/self/mountinfo`
+  (ids, not table order, so a custom automount root counts and a Linux mount nested under, stacked on or moved over
+  a drive does not, and a mount stacked on `/` is passed over, as the kernel's absolute lookups pass it over; no or
+  malformed mountinfo, a mount the root does not reach (an orphan or a parent cycle), or two mounts on one point
+  under one parent:
+  `unknown`), `mixed` when some do; `direct` when
+  the harness runs on Chrome's own host), and
+  the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
+  refuses to mix launches. A report's browser rows must be one launch and match `host.json` (its top level and each
+  segment), and an A/A `report.json`
+  floors only browser runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands,
+  and by a standalone `report` against the rows; native-only runs are not checked, a reference with no host record is
+  refused). Over CDP each fixture-read kind counts as a different launch. Records from before `fixtureRead`, an
+  `unknown` read and a `mixed` plan (which fixture read which way is not recorded) match nothing, themselves included.
+  A scoreboard or IFCX wrapper run whose own read is `unknown` or `mixed` is refused before any sample (and, through
+  the wrapper, before its plan lands); so is a WSL host whose mount table shows no Windows drive. Records from `b63b74c6ec` and
+  earlier label a `/mnt/c` read `9p`; no timed run exists on them. A drvfs mount of a network share counts as the
+  Windows disk. On success the scoreboard and `ifcx-commit-cost` exit once stdout drained. A failed stdout write is
+  reported on stderr when it happens (the run goes on; its results are files) and the exit is 1; so is a drain that
+  does not come within 60 s. The CDP connect, context, protocol sends, detach, closes, the open's own page reads and the post-open frame, GL and long-task
+  reads (each 30 s: a page whose main thread is blocked longer fails the sample), the adapter and
+  GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session has no timeout
+  of its own. Every arm's wait ends over CDP: the first-paint arm's one frame at the CDP bound, the shell-quiet,
+  boot-settled and UI-quiet waits (also `ifcx-commit-cost`'s shell-quiet wait) at their cap plus the CDP bound, polling at the page's pace until then:
+  a renderer busy that long fails the sample over CDP, where a local run marks it capped.
+  Other page-level calls (e.g. the fingerprint and identity reads, which may hash for minutes on a large model, and
+  the warm-reopen preparation) have no timeout of their own, as in a local
+  launch. From WSL the run resolves Windows' temp dir once and copies each fixture there before its open, untimed, so
+  Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine
+  running the harness, not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`) and record
+  the same launch modes.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
-- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), a private Xvfb and Playwright, so its A/A has
-  to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
+- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), Playwright, and either a private Xvfb or a
+  Chrome reached over `IFC_GPU_CDP_URL`, so its A/A has to run on a benchmark host, once per launch mode (the two are
+  not comparable): `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
 
@@ -1261,17 +1323,32 @@ through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit
 tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
 
 - **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
-  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
-- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
-  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
-  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
-  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+  `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
+  with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
+  when set, and the installed Chrome on other hosts. Over CDP from WSL the fixtures and overlays are read from Windows'
+  temp dir (copied once, untimed; `IFC_GPU_CDP_STAGE=0` reads them in place instead, for both probes, and wins over a
+  handed-down `IFC_SCOREBOARD_STAGE_DIR`, which must exist; any stage dir must sit on a Windows drive mount, and with
+  no mount tree only the dir `wslpath` returned is trusted: looked up in this run, or handed down by the IFCX wrapper
+  marked as its `wslpath` dir). `IFC_SCOREBOARD_STAGE_DIR` and `IFC_SCOREBOARD_STAGE_WSLPATH` are internal hand-down
+  variables from the IFCX wrapper to its child, not settings. These launch guards stop accidental launch mixing on
+  standard Linux and WSL hosts; they do not defend against deliberate env forgery or privileged mount games. The
+  probe's mesh, adapter and commit readbacks are bounded like the load probe's reads; the shell-quiet wait polls at the
+  page's pace and ends over CDP at its 15 s cap plus the CDP bound, failing the session (a renderer that never yields
+  cannot stop it in-page, and a pick armed on a stalled page would be tainted). It records a
+  `mixed` or `unknown` read without refusing it (it never resumes or compares). When that dir is not found, the overlays sit in WSL's tmpdir and the run records
+  a `9p` or `mixed` read. Provenance records the launch mode, the flags, the isolation and whether the run
+  was inside benchmark admission (`timedEvidence`).
+- **What it measures.** Each round is a fresh Chrome profile (a fresh browser context over `IFC_GPU_CDP_URL`) per
+  fixture of `ifcx-load-plan.json`: one cold open, then commits in that page, 5 rounds of 5 by default. Both use the
+  IFCX readiness rule above, from the input's change event. A commit picks a one-layer overlay through
+  `#file-input-add`, the product route into `addIfcxOverlays`, so the stack grows by one layer each time. The cold
+  open is the first load of a tab and also pays one-time setup.
 - **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
   authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
   parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
   profile the first commit also opens the Layers panel, and later commits run with it open.
-- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
-  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
+- **Outstanding (M0.5).** A timed bench-host run with an A/A (two runs over one build), for this probe and the load
+  probe's noise floor. The launch above is what it needs; no timed number has been recorded with it yet.
 
 ## Presentation layer attribute reads (#9928)
 

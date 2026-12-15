@@ -94,7 +94,7 @@ const NAMED_UNIT = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUN
  * `UnitComponent` (`IfcUnit`). Inside the top-level unit, a read is free only
  * for these types.
  */
-export const FLAT_UNIT = {
+const FLAT_UNIT = {
   element: new Set(['IFCDERIVEDUNITELEMENT']),
   unit: new Set(NAMED_UNIT),
   factor: new Set(['IFCMEASUREWITHUNIT']),

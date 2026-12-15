@@ -23,7 +23,7 @@ import { voxelKeyId, type VoxelKey } from './copc-info.js';
 
 const ENTRY_SIZE = 32;
 /** Deepest level accepted: keeps `2^d` cell indices inside int32. */
-export const MAX_COPC_LEVEL = 30;
+const MAX_COPC_LEVEL = 30;
 /** Largest single node accepted (points). Real writers stay far below. */
 export const MAX_COPC_NODE_POINTS = 1 << 24;
 

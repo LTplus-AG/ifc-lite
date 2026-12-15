@@ -4,8 +4,13 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::collections::HashMap;
+
+const _: () = assert!(
+    slot::IfcCartesianPointList2D::COORD_LIST.index()
+        == slot::IfcCartesianPointList3D::COORD_LIST.index()
+);
 
 use super::fill_style::resolve_fill_style;
 use super::conic::{conic_basis, Conic};
@@ -30,14 +35,14 @@ pub(super) fn extract_annotation_fill_area(
     out: &mut SymbolicAccumulator,
     geometry_item_id: Option<u32>,
 ) {
-    let Some(outer_ref) = item.get_ref(0) else { return };
+    let Some(outer_ref) = item.get_ref(slot::IfcAnnotationFillArea::OUTER_BOUNDARY.index()) else { return };
     let mut points = extract_curve_ring(outer_ref, decoder, unit_scale, transform, rebase);
     if points.len() < 6 {
         return;
     }
 
     let mut holes_offsets: Vec<u32> = Vec::new();
-    if let Some(inners_attr) = item.get(1) {
+    if let Some(inners_attr) = item.get(slot::IfcAnnotationFillArea::INNER_BOUNDARIES.index()) {
         if let Ok(inner_list) = decoder.resolve_ref_list(inners_attr) {
             for inner in inner_list {
                 let hole = extract_curve_ring(inner.id, decoder, unit_scale, transform, rebase);
@@ -92,7 +97,7 @@ fn extract_curve_ring(
     };
     match curve.ifc_type {
         IfcType::IfcPolyline => {
-            let Some(points_attr) = curve.get(0) else { return Vec::new() };
+            let Some(points_attr) = curve.attr(slot::IfcPolyline::POINTS) else { return Vec::new() };
             let Ok(point_entities) = decoder.resolve_ref_list(points_attr) else {
                 return Vec::new();
             };
@@ -101,7 +106,7 @@ fn extract_curve_ring(
                 if pe.ifc_type != IfcType::IfcCartesianPoint {
                     continue;
                 }
-                let Some(coords) = pe.get(0).and_then(|a| a.as_list()) else { continue };
+                let Some(coords) = pe.attr(slot::IfcCartesianPoint::COORDINATES).and_then(|a| a.as_list()) else { continue };
                 let (wx, wy, _) = transform.transform_coordinates(coords, unit_scale);
                 let (px, py) = rebase.plan(wx, wy);
                 push_finite_point(&mut out, px, py);
@@ -109,9 +114,9 @@ fn extract_curve_ring(
             out
         }
         IfcType::IfcIndexedPolyCurve => {
-            let Some(points_ref) = curve.get_ref(0) else { return Vec::new() };
+            let Some(points_ref) = curve.ref_at(slot::IfcIndexedPolyCurve::POINTS) else { return Vec::new() };
             let Ok(points_entity) = decoder.decode_by_id(points_ref) else { return Vec::new() };
-            let Some(coord_list_attr) = points_entity.get(0) else { return Vec::new() };
+            let Some(coord_list_attr) = points_entity.get(slot::IfcCartesianPointList2D::COORD_LIST.index()) else { return Vec::new() };
             let Some(coord_list) = coord_list_attr.as_list() else { return Vec::new() };
             let mut out = Vec::with_capacity(coord_list.len() * 2);
             for tuple in coord_list {
@@ -157,22 +162,22 @@ fn sample_curve_world_y(
     }
     match curve.ifc_type {
         IfcType::IfcPolyline => {
-            let Some(points_attr) = curve.get(0) else { return transform.tz };
+            let Some(points_attr) = curve.attr(slot::IfcPolyline::POINTS) else { return transform.tz };
             let Ok(point_entities) = decoder.resolve_ref_list(points_attr) else { return transform.tz };
             for pe in point_entities {
                 if pe.ifc_type != IfcType::IfcCartesianPoint {
                     continue;
                 }
-                if let Some(coords) = pe.get(0).and_then(|a| a.as_list()) {
+                if let Some(coords) = pe.attr(slot::IfcCartesianPoint::COORDINATES).and_then(|a| a.as_list()) {
                     return transform.transform_coordinates(coords, unit_scale).2;
                 }
             }
             transform.tz
         }
         IfcType::IfcIndexedPolyCurve => {
-            let Some(points_ref) = curve.get_ref(0) else { return transform.tz };
+            let Some(points_ref) = curve.ref_at(slot::IfcIndexedPolyCurve::POINTS) else { return transform.tz };
             let Ok(points_entity) = decoder.decode_by_id(points_ref) else { return transform.tz };
-            let Some(coord_list_attr) = points_entity.get(0) else { return transform.tz };
+            let Some(coord_list_attr) = points_entity.get(slot::IfcCartesianPointList2D::COORD_LIST.index()) else { return transform.tz };
             let Some(coord_list) = coord_list_attr.as_list() else { return transform.tz };
             if let Some(first) = coord_list.first().and_then(|v| v.as_list()) {
                 return transform.transform_coordinates(first, unit_scale).2;

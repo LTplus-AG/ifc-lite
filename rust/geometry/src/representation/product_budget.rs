@@ -67,7 +67,7 @@ impl AdmittedProduct {
         decoder: &EntityDecoder,
     ) -> crate::Result<()> {
         if crate::resource::is_stopped() {
-            crate::resource::check_current()?;
+            crate::resource::check_stopped()?;
         }
         self.owners.validate(router, decoder)
     }
@@ -192,7 +192,7 @@ impl ProductItems {
 
     fn check(&mut self) -> Flow {
         if crate::resource::is_stopped() {
-            self.terminal = crate::resource::check_current().err().map(Box::new);
+            self.terminal = crate::resource::check_stopped().err().map(Box::new);
         }
         if self.terminal.is_some() {
             Flow::Stop
@@ -208,7 +208,7 @@ impl ProductItems {
         decoder: &EntityDecoder,
     ) -> crate::Result<()> {
         if crate::resource::is_stopped() {
-            crate::resource::check_current()?;
+            crate::resource::check_stopped()?;
         }
         if let Some(stop) = &self.terminal {
             return Err((**stop).into());
@@ -228,7 +228,7 @@ impl ProductItems {
     /// executes. Drawings deliberately retain profiles from earlier roots.
     pub(crate) fn strict(&mut self) -> crate::Result<()> {
         if crate::resource::is_stopped() {
-            crate::resource::check_current()?;
+            crate::resource::check_stopped()?;
         }
         if let Some(stop) = &self.terminal {
             return Err((**stop).into());

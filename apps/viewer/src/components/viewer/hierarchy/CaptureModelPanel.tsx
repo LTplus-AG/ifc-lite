@@ -15,6 +15,7 @@ import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { frameModels } from '@/lib/model-placement/scene';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { gaussianNeedsReload, useGaussianCaptureState } from '@/hooks/ingest/gaussianAssets';
@@ -32,7 +33,7 @@ export interface CaptureModelPanelProps {
   rootProps?: Record<`data-${string}`, string>;
 }
 
-const ACTION = 'p-1 shrink-0 text-muted-foreground hover:text-foreground hover:bg-muted';
+const ACTION = 'h-auto shrink-0 rounded-none p-1 text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-3.5';
 
 export function CaptureModelPanel({ model, title, onRemove, onReload, rootProps }: CaptureModelPanelProps) {
   const { t, locale } = useTranslation();
@@ -50,32 +51,32 @@ export function CaptureModelPanel({ model, title, onRemove, onReload, rootProps 
       <ul className="p-2">
         <li data-testid="capture-model-row" className={cn('flex items-center gap-2 border border-border px-2 py-1.5', !model.visible && 'opacity-60')}>
           <Camera className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-          <button type="button" className="flex-1 min-w-0 text-left" onClick={() => setSelectedModelId(model.id)}
+          <Button variant="ghost" type="button" className="block h-auto min-w-0 flex-1 rounded-none p-0 text-left font-normal whitespace-normal hover:bg-transparent" onClick={() => setSelectedModelId(model.id)}
             aria-label={t('gaussianCapture.row.inspect')} title={t('gaussianCapture.row.inspect')}>
             <span className="block truncate text-xs font-medium text-foreground">{model.name}</span>
             <span className="block text-2xs text-muted-foreground">{t('gaussianCapture.row.summary', { count, formatted: formatLocaleNumber(locale, count) })}</span>
-          </button>
-          <button type="button" className={ACTION} aria-label={visibility} title={visibility} aria-pressed={!model.visible}
+          </Button>
+          <Button variant="ghost" type="button" className={ACTION} aria-label={visibility} title={visibility} aria-pressed={!model.visible}
             onClick={() => setModelVisibility(model.id, !model.visible)}>
             {model.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-          </button>
-          <button type="button" className={ACTION} aria-label={t('gaussianCapture.row.fit')} title={t('gaussianCapture.row.fit')}
+          </Button>
+          <Button variant="ghost" type="button" className={ACTION} aria-label={t('gaussianCapture.row.fit')} title={t('gaussianCapture.row.fit')}
             onClick={() => { try { frameModels([model.id]); } catch { /* bounds not resident yet */ } }}>
             <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+          </Button>
           <PositionedDownload modelId={model.id} />
           {gaussianNeedsReload(state) && (
-            <button type="button" className={ACTION} aria-label={t('gaussianCapture.row.reload')} title={t('gaussianCapture.row.reload')}
+            <Button variant="ghost" type="button" className={ACTION} aria-label={t('gaussianCapture.row.reload')} title={t('gaussianCapture.row.reload')}
               onClick={() => void onReload(model.id).then((result) => {
                 if (!result.ok) toast.error(t(result.reason === 'source-unavailable' ? 'gaussianCapture.reload.sourceUnavailable' : 'gaussianCapture.reload.notLoaded'));
               })}>
               <RotateCw className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           )}
-          <button type="button" className={ACTION} aria-label={t('gaussianCapture.row.remove')} title={t('gaussianCapture.row.remove')}
+          <Button variant="ghost" type="button" className={ACTION} aria-label={t('gaussianCapture.row.remove')} title={t('gaussianCapture.row.remove')}
             onClick={(event) => onRemove(model.id, event)}>
             <X className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         </li>
         {state.state !== 'resident' && (
           <li className="px-2 py-1 text-2xs text-muted-foreground"><output data-testid="capture-model-state">{t(label.key, label.values)}</output></li>

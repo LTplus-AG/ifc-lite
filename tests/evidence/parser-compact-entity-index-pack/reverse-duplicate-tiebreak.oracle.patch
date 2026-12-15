@@ -1,0 +1,11 @@
+--- a/packages/parser/src/compact-entity-index-pack.ts
++++ b/packages/parser/src/compact-entity-index-pack.ts
+@@ -76,7 +76,7 @@ export function sortAndCompactBuilderColumns(
+     // Build index array, sort it, then reorder all parallel arrays
+     const indices = new Uint32Array(count);
+     for (let i = 0; i < count; i++) indices[i] = i;
+-    indices.sort((a, b) => expressIds[a] - expressIds[b] || b - a);
++    indices.sort((a, b) => expressIds[a] - expressIds[b] || a - b);
+ 
+     const sortedIds = new Uint32Array(count);
+     const sortedOffsets = new Uint32Array(count);

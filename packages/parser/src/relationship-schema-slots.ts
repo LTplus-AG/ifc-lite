@@ -39,7 +39,7 @@ import { CONCRETE_RELATIONSHIP_TYPES as CONCRETE_RELATIONSHIP_TYPES_IFC4X3 } fro
 import { CONCRETE_RELATIONSHIP_TYPES as CONCRETE_RELATIONSHIP_TYPES_IFC2X3 } from './generated/ifc2x3/schema-registry.js';
 
 /** One relating/related attribute's position and cardinality. */
-export interface RelationshipSlot {
+interface RelationshipSlot {
     /** 0-based position AFTER the 4 shared IfcRoot+IfcRelationship attrs
      *  (GlobalId, OwnerHistory, Name, Description) that every
      *  `IfcRelationship` subtype starts with. */
@@ -168,7 +168,7 @@ export interface RelationshipReadPlan {
     /** Position of the last declared attribute, counted like `RelationshipSlot.index`. */
     lastIndex: number;
 }
-export interface RelationshipReadSlot extends RelationshipSlot { relating: boolean }
+interface RelationshipReadSlot extends RelationshipSlot { relating: boolean }
 
 const PLAN_CACHE = new Map<string, RelationshipReadPlan | undefined>();
 

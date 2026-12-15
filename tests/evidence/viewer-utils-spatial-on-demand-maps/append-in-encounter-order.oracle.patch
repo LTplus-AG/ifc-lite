@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/utils/spatialOnDemandMaps.ts
++++ b/apps/viewer/src/utils/spatialOnDemandMaps.ts
+@@ -148,6 +148,7 @@
+           }
+           // Insert in rel-express-id order (lists are tiny).
+           let at = relIds.length;
++          while (at > 0 && relIds[at - 1] > edge.relationshipId) at--;
+           relIds.splice(at, 0, edge.relationshipId);
+           list.splice(at, 0, materialId);
+         }

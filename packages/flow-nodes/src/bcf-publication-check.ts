@@ -31,9 +31,8 @@ export async function lookupNativeBcfAttempt(attempt: StoredBcfAttempt, options:
     if (!record(item) || !text(item.guid)) refuse('invalid server check response');
     // Servers may trim free text on storage. Such a match still only proposes
     // a manual candidate: discarding it could falsely release a duplicate write.
-    const remote = item as unknown as Record<string, unknown>;
     if (!Object.entries(intent.payload).every(([key, value]) => {
-      const stored = remote[key];
+      const stored = Reflect.get(item, key);
       if (['title', 'description', 'comment'].includes(key) && typeof stored === 'string' && typeof value === 'string') {
         return stored.trim() === value.trim();
       }

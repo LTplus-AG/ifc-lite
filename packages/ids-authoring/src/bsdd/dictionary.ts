@@ -67,7 +67,7 @@ function onCycle(code: string, byCode: ReadonlyMap<string, BsddClassSummary>): b
 }
 
 /** Default bound on classes fetched for one generator run. */
-export const MAX_CLASSES = 2000;
+const MAX_CLASSES = 2000;
 
 /**
  * Fetch the selected classes and every ancestor (for inherited
@@ -106,7 +106,7 @@ export async function loadClassesWithAncestors(
 }
 
 /** The class's ancestors, nearest first (cycle-safe). */
-export function ancestors(cls: BsddClass, classes: ReadonlyMap<string, BsddClass>): BsddClass[] {
+function ancestors(cls: BsddClass, classes: ReadonlyMap<string, BsddClass>): BsddClass[] {
   const out: BsddClass[] = [];
   const seen = new Set<string>([cls.uri]);
   let cursor = cls.parentClass ? classes.get(cls.parentClass.uri) : undefined;

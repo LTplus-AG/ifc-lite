@@ -16,7 +16,7 @@ function userMessage(text: string) {
   return { role: 'user' as const, content: { type: 'text' as const, text } };
 }
 
-export const auditModel: Prompt = {
+const auditModel: Prompt = {
   name: 'audit_model',
   description: 'Run the model_audit tool and explain the top issues by impact, suggesting fixes.',
   arguments: [{ name: 'model_id', description: 'Optional explicit model id.', required: false }],
@@ -41,7 +41,7 @@ export const auditModel: Prompt = {
   },
 };
 
-export const findFireRatedDoors: Prompt = {
+const findFireRatedDoors: Prompt = {
   name: 'find_fire_rated_doors',
   description: 'Find doors that are missing or under-spec on fire rating, and prepare BCF topics.',
   arguments: [
@@ -65,7 +65,7 @@ export const findFireRatedDoors: Prompt = {
   },
 };
 
-export const generateBcfFromIds: Prompt = {
+const generateBcfFromIds: Prompt = {
   name: 'generate_bcf_from_ids',
   description: 'Run an IDS validation and create a BCF topic per failed entity.',
   arguments: [
@@ -88,7 +88,7 @@ export const generateBcfFromIds: Prompt = {
   },
 };
 
-export const compareVersions: Prompt = {
+const compareVersions: Prompt = {
   name: 'compare_versions',
   description: 'Diff two loaded models and summarize material/quantity changes by storey.',
   arguments: [
@@ -108,7 +108,7 @@ export const compareVersions: Prompt = {
   },
 };
 
-export const spaceProgramCheck: Prompt = {
+const spaceProgramCheck: Prompt = {
   name: 'space_program_check',
   description: 'Compare IfcSpace areas to a target program, list deviations.',
   arguments: [{ name: 'program_csv', description: 'Path to program CSV (Name,TargetArea_m2).', required: true }],
@@ -126,7 +126,7 @@ export const spaceProgramCheck: Prompt = {
   },
 };
 
-export const clashReview: Prompt = {
+const clashReview: Prompt = {
   name: 'clash_review',
   description: 'Run the discipline clash matrix, group by trade, and triage the closest clashes.',
   arguments: [
@@ -151,7 +151,7 @@ export const clashReview: Prompt = {
   },
 };
 
-export const propQualityPass: Prompt = {
+const propQualityPass: Prompt = {
   name: 'prop_quality_pass',
   description: 'Find entities with missing required properties and suggest values from bSDD.',
   arguments: [{ name: 'type', description: 'IFC type to focus on (default: IfcWall).', required: false }],
@@ -171,7 +171,7 @@ export const propQualityPass: Prompt = {
   },
 };
 
-export const migrateToIfcx: Prompt = {
+const migrateToIfcx: Prompt = {
   name: 'migrate_to_ifcx',
   description: 'Walk through migrating a model to IFC5/IFCX and flag attributes that don\'t translate cleanly.',
   render() {
@@ -190,7 +190,7 @@ export const migrateToIfcx: Prompt = {
   },
 };
 
-export const visualAudit: Prompt = {
+const visualAudit: Prompt = {
   name: 'visual_audit',
   description: 'Open the 3D viewer, run model_audit, and paint problem entities so the user can see them at a glance.',
   arguments: [{ name: 'model_id', required: false }],
@@ -213,7 +213,7 @@ export const visualAudit: Prompt = {
   },
 };
 
-export const interactivePropertyInspect: Prompt = {
+const interactivePropertyInspect: Prompt = {
   name: 'interactive_property_inspect',
   description: 'Open the viewer, wait for the user to click an entity, then explain everything we know about it.',
   arguments: [{ name: 'model_id', required: false }],
@@ -233,7 +233,7 @@ export const interactivePropertyInspect: Prompt = {
   },
 };
 
-export const visualizeQuery: Prompt = {
+const visualizeQuery: Prompt = {
   name: 'visualize_query',
   description: 'Run a query, then color-code matching entities so the user can see them.',
   arguments: [

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping the MIN_RADIUS_POINTS guard in finishRadius lets a 2-point circle fit record prematurely instead of leaving the sequence intact, failing measurementSlice.radius.test.ts (#13379).",
+  "key": "apps/viewer/src/store/slices/measurementSlice.modes.ts",
+  "mutation": "tests/evidence/viewer-store-measurement-modes/skip-radius-min-points-guard.oracle.patch",
+  "test": "apps/viewer/src/store/slices/measurementSlice.radius.test.ts"
+}

@@ -12,7 +12,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stripScheduleEntities } from './export-schedule-strip.js';
+import * as scheduleStrip from './export-schedule-strip.js';
+
+const { stripScheduleEntities } = scheduleStrip;
 
 const STEP = (header: string, data: string[]): string => [
   'ISO-10303-21;',
@@ -67,4 +69,54 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   ]));
   assert.match(out, /#30=IFCRELNESTS\([^;]*#40,\(#31\)\);/);
   assert.doesNotMatch(out, /#22/);
+});
+
+test('any malformed apostrophe record refuses edited stripping while comments and escaped apostrophes in well-formed records still work (#13370)', () => {
+  const refusalFor = (id: number) => new RegExp(
+    `Cannot rewrite the schedule: record #${id} \\(IFCRELSEQUENCE\\) has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+
+  for (const [id, line] of [
+    [33, "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);"],
+    [34, "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);"],
+    [33, "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);"],
+    [34, "#34=IFCRELSEQUENCE('r',#10,'Note's x',$,#41,#42,$,$,.FINISH_START.);"],
+  ] as const) {
+    assert.throws(
+      () => stripScheduleEntities(STEP(PLAIN_HEADER, [line])),
+      refusalFor(id),
+      `malformed #${id} refuses with the single unescaped-apostrophe error`,
+    );
+  }
+
+  const out = stripScheduleEntities(STEP(PLAIN_HEADER, [
+    "#35=IFCRELSEQUENCE('r',#10,/* #22 */'ok',$,#41,#42,$,$,.FINISH_START.);",
+    "#36=IFCRELSEQUENCE('r',#10,'Note''s #22',$,#41,#42,$,$,.FINISH_START.);",
+  ]));
+  assert.doesNotMatch(out, /#22=/, 'task #22 must be stripped');
+  assert.doesNotMatch(out, /#23=/, 'workschedule #23 must be stripped');
+  assert.match(out, /#35=/, 'sequence mentioning #22 only inside a closed comment must be kept');
+  assert.match(out, /#36=/, 'sequence with escaped apostrophe and #22 inside string must be kept');
+});
+
+test('hasMalformedApostrophe fails closed and referencesAnyId refuses on unclosed comments and unterminated literals (#13370 code review round 14 finding 5)', () => {
+  assert.equal(typeof scheduleStrip.hasMalformedApostrophe, 'function');
+  assert.equal(typeof scheduleStrip.referencesAnyId, 'function');
+
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* unclosed", 0, 17), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* closed past end */)", 0, 18), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe('(1, /* unclosed', 0, 15), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* closed */)", 0, 19), false);
+
+  const ids = new Set(['22']);
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("('a', /* unclosed", ids),
+    /Cannot rewrite the schedule: malformed STEP text has an unclosed comment, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
+  assert.throws(
+    () => scheduleStrip.referencesAnyId("('unterminated", ids),
+    /Cannot rewrite the schedule: malformed STEP text has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+  );
+  assert.equal(scheduleStrip.referencesAnyId("('a', /* #22 */ 'b', #41)", ids), false);
+  assert.equal(scheduleStrip.referencesAnyId("('a', #22)", ids), true);
 });

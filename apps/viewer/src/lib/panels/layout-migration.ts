@@ -99,7 +99,7 @@ const PRIOR_SIX_GROUP_DEFAULT_ORDER: readonly WorkspacePanelId[] = [
   // check
   'compare', 'bcf', 'validation', 'lens', 'clash', 'layers', 'loadReport', 'changes', 'idsStudio',
   // quantify
-  'gantt', 'lists', 'charts', 'cost', 'measurements',
+  'gantt', 'lists', 'charts', 'cost', 'measurements', 'lca',
   // automate
   'extensions', 'script', 'flow',
   // site

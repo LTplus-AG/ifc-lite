@@ -7,9 +7,10 @@ import { runModelRequest, type RootBudget, type UsageReceipt } from '@ifc-lite/a
 import { flowAiConfig, chatCompletionsTransport } from '@ifc-lite/ai/chat-completions';
 import { AI_FEATURE, type FlowAiService } from '@ifc-lite/flow-nodes/ai';
 import { headlessFeatures, usableSecretNames } from '@ifc-lite/flow-nodes';
+import type { Capability } from '@ifc-lite/extensions';
 
-export function mcpFlowFeatures() {
-  const headless = headlessFeatures(usableSecretNames(process.env));
+export function mcpFlowFeatures(hostGrants: readonly Capability[] = []) {
+  const headless = headlessFeatures(usableSecretNames(process.env, hostGrants));
   const features = { ...headless, backend: new Set([...headless.backend, 'review', 'review.native']) };
   return flowAiConfig(process.env) ? { ...features, backend: new Set([...features.backend, AI_FEATURE]) } : features;
 }

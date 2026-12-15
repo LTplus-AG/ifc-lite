@@ -435,6 +435,19 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     output downstream of it comes back with no data rather than reporting the
     half-applied model as a success.
 
+    `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+    not grants. `run_flow` refuses them before reading the environment or
+    starting a request unless the MCP host was started with matching
+    `--flow-grant <digest>=<capability>` entries. Compute the digest yourself
+    from the graph file you reviewed, with the same Player inputs the run will
+    use: `ifc-lite flow digest graph.flow.json [--input nodeId.param=value]...`.
+    Do not copy a digest an MCP client reports back: the client can show you
+    one graph and send another. Changing the graph or an input invalidates the
+    configured grant. Repeat the flag for every approved external request.
+    `describe_flow` takes no inputs, so for a graph approved with Player
+    inputs it reports the secret nodes as unavailable even though `run_flow`
+    with those inputs is authorized.
+
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible
     transport and root budget. A review-capable `run_flow` requires a new

@@ -357,6 +357,14 @@ test('WIRING (#12205): no regeneration path runs the cadence script, so none tak
   }
 });
 
+test('WIRING: release-pr-freshness drafts without a label, so the queue can still read the label history', () => {
+  // A label toggled on every push to main left #13017 with 281 label events,
+  // past what queue-bot's label provenance can read.
+  const script = workflow('release-pr-freshness.yml').jobs.freshness.steps.map((s) => s.run ?? '').join('\n');
+  assert.doesNotMatch(script, /version-pr-stale|\/labels/);
+  assert.match(script, /gh pr ready "\$\{PR\}" --repo "\$\{REPO\}" --undo/);
+});
+
 test('ghApiWithRetry retries transient gh errors and rethrows others at once', async () => {
   const { ghApiWithRetry, isTransientGhError } = await import('./ci-release-cadence.mjs');
   const failing = (stderr) => Object.assign(new Error('Command failed: gh api'), { stderr });

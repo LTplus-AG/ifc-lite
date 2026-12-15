@@ -183,17 +183,17 @@ async function recoverRendererDeviceOnce(
     // Loaded on first use (released scenes only). A clear() while it loads replaces the released content
     // (its templates destroyed, new content keeps CPU geometry), so the verdict above is re-taken. A flat
     // clear or reshape keeps the released templates: the released rebuild below still owns that scene.
-    const scene = host.scene, clearedAt = (scene as unknown as { clearEpoch: number }).clearEpoch;
+    const scene = host.scene, clearedAt = scene.clearEpoch;
     const { recoverReleasedScene } = await import('./released-scene-recovery.js');
     if (generation !== host.initGeneration || host.destroyed || host.deviceLossSequence !== lossSequence) return invalidatedRecovery(host);
-    if (host.scene !== scene || (scene as unknown as { clearEpoch: number }).clearEpoch !== clearedAt) return recoverRendererDeviceOnce(host, generation);
+    if (host.scene !== scene || scene.clearEpoch !== clearedAt) return recoverRendererDeviceOnce(host, generation);
     return recoverReleasedScene(host, generation, rebuild, { WebGPUDevice, ownsLifecycle });
   }
   if (generation !== host.initGeneration || host.destroyed) {
     return invalidatedRecovery(host);
   }
   const scene = host.scene;
-  const sceneHost = scene as unknown as SceneRecoveryHost;
+  const sceneHost: SceneRecoveryHost = scene;
   const lease = acquireStreamingRecoveryLease(sceneHost);
   let rollbackRestoredGpu: (() => void) | null = null;
   const sourceValid = () => host.scene === scene && (!lease || lease.valid());

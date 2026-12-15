@@ -14,11 +14,13 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import { isAbortError } from '@/lib/runs/abort';
-import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Crosshair, Download, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
+import { useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Download, ImageDown, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
-import { activeModelName, downloadBlob, modelExportFilename } from '@/lib/export/download';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { captureViewportFrame } from '@/lib/viewport-capture';
+import { activeModelName, downloadDataUrl, downloadBlob, modelExportFilename } from '@/lib/export/download';
 import '@/i18n/catalogues/render-panel.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
@@ -30,8 +32,11 @@ import { RenderStillExportDialog } from './RenderStillExportDialog';
 import {
   capturePhotorealPng, photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isIfcRenderEnabled } from '@/lib/ifcrender/availability';
+import { RenderWorkspace, type RenderTab } from './ifcrender/RenderWorkspace';
 import { useRenderAutoStart } from './useRenderAutoStart';
-import { photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
+import { readLiveStatus, photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import {
   getPhotorealHdriName, getPhotorealSettings,
   resetPhotorealSettings, subscribePhotorealSettings, updatePhotorealSettings,
@@ -41,9 +46,7 @@ import {
   type PhotorealBackground, type PhotorealSettings, type PhotorealToneMapping,
 } from '@/lib/photoreal/photoreal-settings';
 import { photorealStatusKey } from '@/lib/photoreal/photoreal-status';
-import {
-  armPhotorealFocusPick, photorealFocusPickBlocker, type PhotorealFocusPickStatus,
-} from '@/lib/photoreal/photoreal-focus-picker';
+import { FocusPicker } from './RenderFocusPicker';
 import { useViewerStore } from '@/store';
 
 const TONE_OPTIONS: Array<{ value: PhotorealToneMapping; labelKey: TranslationKey }> = [
@@ -71,18 +74,73 @@ function useRenderState() {
 
 export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
+  const [tab, setTab] = useState<RenderTab>('local');
+  const hostHasHeader = useContext(PanelHostHeaderContext);
+  if (!isIfcRenderEnabled()) return <LocalRenderPanel onClose={onClose} />;
+
+  return <Tabs value={tab} onValueChange={value => {
+    if (value === 'local' || value === 'generate' || value === 'results') setTab(value);
+  }} className="h-full">
+    <RenderPanelLayout onClose={onClose} tab={tab}
+      tabs={<div className="flex shrink-0 items-center border-b px-1">
+        <TabsList scrollable className="min-w-0 flex-1 justify-start" aria-label={t('ribbon.view.render')}>
+          <TabsTrigger className="flex-1 px-2" value="local">{t('ifcrender.local')}</TabsTrigger>
+          <TabsTrigger className="flex-1 px-2" value="generate">{t('ifcrender.aiGenerate')}</TabsTrigger>
+          <TabsTrigger className="flex-1 px-2" value="results">{t('ifcrender.results')}</TabsTrigger>
+        </TabsList>
+        {onClose && !hostHasHeader && tab !== 'local' &&
+          <IconButton label={t('renderPanel.close')} onClick={onClose}><X className="size-4" /></IconButton>}
+      </div>}
+      content={<RenderWorkspace tab={tab} select={setTab} />} />
+  </Tabs>;
+}
+
+// Local owns the renderer lifetime hold and the capture source on every tab.
+function RenderPanelLayout({ onClose, tab, tabs, content }: {
+  onClose?: () => void;
+  tab: RenderTab;
+  tabs: ReactNode;
+  content: ReactNode;
+}) {
+  return <div className="flex h-full flex-col">
+    {tabs}
+    <TabsContent value="local" forceMount hidden={tab !== 'local'} className="mt-0 min-h-0 flex-1">
+      <LocalRenderPanel onClose={onClose} />
+    </TabsContent>
+    {content}
+  </div>;
+}
+
+function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
+  const { t } = useTranslation();
   const { settings, hdriName, active, requested, stats, available } = useRenderState();
   const set = (patch: Partial<PhotorealSettings>) => updatePhotorealSettings(patch);
   const L = PHOTOREAL_LIMITS;
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
   const hostHasHeader = useContext(PanelHostHeaderContext);
-  const settleAutoStart = useRenderAutoStart(available);
+  const liveStatus = useSyncExternalStore(subscribePhotoreal, readLiveStatus, readLiveStatus);
+  const live = !requested && liveStatus === 'ready';
+  const settleAutoStart = useRenderAutoStart(available && liveStatus === 'unsupported');
   const [savingPng, setSavingPng] = useState(false);
   const showSavePng = isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
-  const canSavePng = active && Boolean(stats?.presented) && !savingPng;
+  const canSavePng = (live || (active && Boolean(stats?.presented))) && !savingPng;
   const handleSavePng = useCallback(async () => {
     setSavingPng(true);
     try {
+      if (live) {
+        const renderer = getGlobalRenderer();
+        const image = renderer && await captureViewportFrame(renderer, {
+          options: {
+            hoverOutline: null, capHighlight: null, selectedItemId: undefined,
+            selectedId: null, selectedIds: new Set<number>(), selectedModelIndex: undefined,
+          },
+          read: canvas => canvas.toDataURL('image/png'),
+        });
+        if (!image) throw new Error('Live capture failed');
+        downloadDataUrl(image, modelExportFilename(activeModelName(useViewerStore.getState()), 'png', '_live'));
+        toast.success(t('exportCommands.screenshot.saved'));
+        return;
+      }
       const blob = await capturePhotorealPng();
       if (!blob) {
         toast.error(t('exportCommands.screenshot.failed'));
@@ -97,7 +155,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
     } finally {
       setSavingPng(false);
     }
-  }, [t]);
+  }, [live, t]);
 
   return (
     <div className="flex h-full flex-col">
@@ -106,7 +164,20 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           <RenderPanelIcon className="h-4 w-4 text-muted-foreground" />
           <span className="flex-1 text-sm font-medium">{t('ribbon.view.render')}</span>
         </>}
-        <Button
+        {liveStatus === 'ready' || liveStatus === 'preparing' ? (
+          <SegmentedControl size="sm" label={t('ribbon.view.render')}
+            value={requested ? 'trace' : 'live'}
+            options={[
+              { value: 'live', label: t('renderPanel.live') },
+              { value: 'trace', label: t('renderPanel.trace'), disabled: !available },
+            ]}
+            onValueChange={mode => {
+              settleAutoStart();
+              if (mode === 'live') stopPhotorealLazily();
+              else void requestPhotorealStart();
+            }}
+          />
+        ) : <Button
           type="button"
           variant={requested ? 'outline' : 'default'}
           size="sm"
@@ -119,7 +190,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
         >
           {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}
           {t(requested ? 'renderPanel.stop' : 'renderPanel.start')}
-        </Button>
+        </Button>}
         {showSavePng && <IconButton
           label={t('exportCommands.screenshot.tooltip')}
           className="h-7 w-7"
@@ -136,7 +207,8 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
       </div>
 
       <output className="block border-b px-3 py-1.5 text-2xs text-muted-foreground">
-        {active ? t(photorealStatusKey(stats), {
+        {live ? t('renderPanel.liveReady') : liveStatus === 'preparing' && !requested
+          ? t('renderPanel.status.preparing') : active ? t(photorealStatusKey(stats), {
           samples: stats?.samples ?? 0,
           total: samples,
         }) : requested ? t('renderPanel.status.preparing')
@@ -160,7 +232,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
             }))}
             onValueChange={(quality) => set({ quality })}
           />
-          <p className="text-muted-foreground">{t('renderPanel.quality.hint', { samples, bounces })}</p>
+          <p className="text-muted-foreground">{live ? t('renderPanel.liveQuality') : t('renderPanel.quality.hint', { samples, bounces })}</p>
         </Section>
 
         <Section title={t('renderPanel.look.title')}>
@@ -175,6 +247,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
             range={L.exposureEv} step={0.1} format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} EV`}
             resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.exposure') })} onChange={(exposureEv) => set({ exposureEv })}
           />
+          {!live && <>
           <Slider
             label={t('renderPanel.look.contrast')} value={settings.contrast} neutral={1}
             range={L.contrast} step={0.05} format={(v) => `${v.toFixed(2)}×`}
@@ -191,6 +264,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
             resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.vignette') })} onChange={(vignette) => set({ vignette })}
           />
           <SettingSwitch label={t('renderPanel.look.bloom')} hint={t('renderPanel.look.bloomHint')} checked={settings.bloom} onChange={(bloom) => set({ bloom })} />
+          </>}
         </Section>
 
         <Section title={t('renderPanel.light.title')}>
@@ -244,6 +318,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           )}
         </Section>
 
+        {!live && <>
         <Section title={t('renderPanel.scene.title')}>
           <SettingSelect
             label={t('renderPanel.scene.background.label')}
@@ -283,6 +358,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           )}
         </Section>
 
+        </>}
         <RenderStillExportDialog surface="render_panel" trigger={
           <Button type="button" variant="outline" size="sm" className="self-start gap-1.5" disabled={!available}>
             <ImageDown className="h-3.5 w-3.5" />
@@ -294,73 +370,6 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           {t('renderPanel.resetAll')}
         </Button>
       </div>
-    </div>
-  );
-}
-
-const FOCUS_PICK_HINTS = {
-  perspective: 'renderPanel.camera.focusPickPerspective',
-  select: 'renderPanel.camera.focusPickSelect',
-  loading: 'renderPanel.camera.focusPickLoading',
-} as const;
-
-function FocusPicker({ available, focus, distance }: {
-  available: boolean;
-  focus: PhotorealSettings['focus'];
-  distance: number;
-}) {
-  const { t } = useTranslation();
-  const hintId = useId();
-  const blocker = useViewerStore(photorealFocusPickBlocker);
-  const [status, setStatus] = useState<PhotorealFocusPickStatus>('idle');
-  const release = useRef<(() => void) | undefined>(undefined);
-  const armed = status !== 'idle';
-  const bindButton = useCallback((button: HTMLButtonElement | null) => {
-    if (button === null) release.current?.();
-  }, []);
-
-  const hint = blocker ? FOCUS_PICK_HINTS[blocker] : status === 'miss'
-    ? 'renderPanel.camera.focusPickMiss' : armed ? 'renderPanel.camera.focusPickHint' : undefined;
-
-  return (
-    <div className="flex flex-col items-start gap-1">
-      <Button ref={bindButton} type="button" variant="toggle" size="sm" aria-pressed={armed}
-        disabled={!available || blocker !== null} aria-describedby={hint ? hintId : undefined}
-        onClick={() => {
-          if (armed) {
-            release.current?.();
-            return;
-          }
-          const focusMatches = () => {
-            const current = getPhotorealSettings();
-            return current.depthOfField && current.focus === focus && current.focusDistance === distance;
-          };
-          let stopWatching: (() => void) | undefined;
-          const stop = armPhotorealFocusPick(
-            (focusDistance) => {
-              if (focusMatches()) updatePhotorealSettings({ focus: 'manual', focusDistance });
-            },
-            (next) => {
-              if (next === 'idle') stopWatching?.();
-              setStatus(next);
-            },
-          );
-          if (!stop) return;
-          release.current = stop;
-          const unsubscribeSettings = subscribePhotorealSettings(() => { if (!focusMatches()) stop(); });
-          const unsubscribeAvailability = subscribePhotoreal(() => { if (!photorealAvailable()) stop(); });
-          stopWatching = () => {
-            unsubscribeSettings();
-            unsubscribeAvailability();
-            release.current = undefined;
-          };
-        }}>
-        <Crosshair aria-hidden="true" />
-        {t('renderPanel.camera.focusPick')}
-      </Button>
-      <output id={hintId} className="text-2xs text-muted-foreground empty:hidden">
-        {hint && t(hint)}
-      </output>
     </div>
   );
 }

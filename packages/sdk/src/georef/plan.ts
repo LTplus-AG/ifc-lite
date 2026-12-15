@@ -295,7 +295,7 @@ const EPSET_DATA_TYPES: Readonly<Record<string, EPSetDataType>> = Object.freeze(
   Description: 'IfcText',
 });
 
-export function ePSetValues(src: Record<string, unknown>, fields: readonly string[]): Array<[string, string | number, EPSetDataType]> {
+export function ePSetValues<T extends object>(src: T, fields: readonly (keyof T & string)[]): Array<[string, string | number, EPSetDataType]> {
   return fields
     .filter((f) => src[f] !== undefined)
     .map((f) => [f, src[f] as string | number, EPSET_DATA_TYPES[f] ?? 'IfcLabel']);
@@ -362,8 +362,8 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     georefMutations: null,
     propertySetOps: [
       ...gone.ops,
-      ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc as unknown as Record<string, unknown>, MC_FIELDS)),
-      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
+      ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc, MC_FIELDS)),
+      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
     ],
   };
 }

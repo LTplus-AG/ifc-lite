@@ -17,7 +17,6 @@ import { Plus, Trash2, Upload, Calendar, Hash, FileText, User } from 'lucide-rea
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
@@ -30,6 +29,7 @@ import { usePlacedTitleBlockFields } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
 import { useMountFocus } from '@/hooks/useMountFocus';
 import type { TitleBlockField } from '@ifc-lite/drawing-2d';
+import { TitleBlockRevisionsSection, type RevisionDraft } from './TitleBlockRevisionsSection';
 
 interface TitleBlockEditorProps {
   open: boolean;
@@ -77,8 +77,8 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
   const newFieldFocusRef = useMountFocus<HTMLInputElement>();
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
 
-  // Local state for new revision form
-  const [newRevision, setNewRevision] = useState({
+  // Local state for new revision form (kept on always-mounted editor so drafts survive dialog hide/reopen)
+  const [newRevision, setNewRevision] = useState<RevisionDraft>({
     revision: '',
     date: new Date().toLocaleDateString(),
     description: '',
@@ -173,6 +173,11 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
     });
     setShowRevisionForm(false);
   }, [newRevision, addRevision]);
+
+  const handleCancelRevision = useCallback(() => {
+    setShowRevisionForm(false);
+    setNewRevision({ revision: '', date: new Date().toLocaleDateString(), description: '', author: '' });
+  }, []);
 
   if (!activeSheet) return <></>;
 
@@ -318,108 +323,16 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
           </div>
 
           {/* Revisions */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
-                {t('sheetsPdf.titleBlock.revisionHistoryHeading')}
-              </h3>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowRevisionForm(true)}
-              >
-                <Plus className="h-4 w-4 mr-1" />
-                {t('sheetsPdf.titleBlock.addRevisionButton')}
-              </Button>
-            </div>
-
-            {showRevisionForm && (
-              <div className="p-3 bg-muted/30 rounded-lg space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label className="text-xs">{t('sheetsPdf.titleBlock.revisionNumberLabel')}</Label>
-                    <Input aria-label={t('sheetsPdf.titleBlock.revisionNumberLabel')}
-                      value={newRevision.revision}
-                      onChange={(e) => setNewRevision(prev => ({ ...prev, revision: e.target.value }))}
-                      placeholder={t('sheetsPdf.titleBlock.revisionNumberPlaceholder')}
-                      className="h-8 mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">{t('sheetsPdf.titleBlock.dateLabel')}</Label>
-                    <Input aria-label={t('sheetsPdf.titleBlock.dateLabel')}
-                      value={newRevision.date}
-                      onChange={(e) => setNewRevision(prev => ({ ...prev, date: e.target.value }))}
-                      placeholder={t('sheetsPdf.titleBlock.datePlaceholder')}
-                      className="h-8 mt-1"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Label className="text-xs">{t('sheetsPdf.titleBlock.descriptionLabel')}</Label>
-                  <Input aria-label={t('sheetsPdf.titleBlock.descriptionLabel')}
-                    value={newRevision.description}
-                    onChange={(e) => setNewRevision(prev => ({ ...prev, description: e.target.value }))}
-                    placeholder={t('sheetsPdf.titleBlock.descriptionPlaceholder')}
-                    className="h-8 mt-1"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs">{t('sheetsPdf.titleBlock.authorLabel')}</Label>
-                  <Input aria-label={t('sheetsPdf.titleBlock.authorLabel')}
-                    value={newRevision.author}
-                    onChange={(e) => setNewRevision(prev => ({ ...prev, author: e.target.value }))}
-                    placeholder={t('sheetsPdf.titleBlock.authorPlaceholder')}
-                    className="h-8 mt-1"
-                  />
-                </div>
-                <div className="flex gap-2 pt-2">
-                  <Button size="sm" onClick={handleAddRevision} disabled={!newRevision.revision || !newRevision.description}>
-                    {t('sheetsPdf.titleBlock.addRevisionButton')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setShowRevisionForm(false);
-                      setNewRevision({ revision: '', date: new Date().toLocaleDateString(), description: '', author: '' });
-                    }}
-                  >
-                    {t('common.cancel')}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {activeSheet.revisions.length === 0 && !showRevisionForm ? (
-              <div className="text-sm text-muted-foreground text-center py-4">
-                {t('sheetsPdf.titleBlock.noRevisions')}
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {activeSheet.revisions.map((rev, index) => (
-                  <div
-                    key={index}
-                    className="flex items-center justify-between px-3 py-2 bg-muted/30 rounded text-xs"
-                  >
-                    <div className="flex gap-4">
-                      <span className="font-mono font-bold">{rev.revision}</span>
-                      <span className="text-muted-foreground">{rev.date}</span>
-                      <span className="truncate">{rev.description}</span>
-                      {rev.author && <span className="text-muted-foreground">{t('sheetsPdf.titleBlock.byAuthor', { author: rev.author })}</span>}
-                    </div>
-                    <IconButton
-                      label={t('sheetsPdf.titleBlock.removeRevisionLabel', { revision: rev.revision })}
-                      className="h-6 w-6 text-destructive hover:text-destructive"
-                      onClick={() => removeRevision(index)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </IconButton>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <TitleBlockRevisionsSection
+            revisions={activeSheet.revisions}
+            showForm={showRevisionForm}
+            draft={newRevision}
+            onOpenForm={() => setShowRevisionForm(true)}
+            onDraftChange={setNewRevision}
+            onAddRevision={handleAddRevision}
+            onCancelForm={handleCancelRevision}
+            onRemoveRevision={removeRevision}
+          />
         </div>
 
         <DialogFooter>

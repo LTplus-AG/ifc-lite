@@ -25,6 +25,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
+import { Input } from '@/components/ui/input';
 import { AssistantAction } from '../assistant/AssistantAction';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -188,8 +189,8 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       </div>
 
       {/* Scrub bar */}
-      <div className="flex-1 flex items-center gap-2 min-w-[240px]">
-        <input
+      <div className="flex-1 flex items-center gap-2 min-w-60">
+        <Input
           type="range"
           min={0}
           max={100}
@@ -198,7 +199,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
           onChange={onScrubInput}
           onPointerDown={onScrubPointerDown}
           disabled={!hasData}
-          className="flex-1 accent-primary cursor-pointer h-1 appearance-none bg-muted rounded-full"
+          className="h-1 w-auto flex-1 cursor-pointer appearance-none rounded-full border-0 bg-muted p-0 shadow-none accent-primary"
           aria-label={t('schedule.toolbar.playbackPosition')}
         />
         <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
@@ -210,7 +211,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       <div className="flex items-center gap-1">
         <Calendar className="h-4 w-4 text-muted-foreground" />
         <Select value={selectedScheduleValue} onValueChange={handleScheduleChange}>
-          <SelectTrigger className="h-8 w-[180px] text-xs">
+          <SelectTrigger className="h-8 w-45 text-xs">
             <SelectValue placeholder={t('schedule.toolbar.allTasks')} />
           </SelectTrigger>
           <SelectContent>
@@ -235,7 +236,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
           value={String(playbackSpeed)}
           onValueChange={(v) => setSpeed(parseFloat(v))}
         >
-          <SelectTrigger className="h-8 w-[110px] text-xs">
+          <SelectTrigger className="h-8 w-27.5 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -250,7 +251,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
 
       {/* Scale */}
       <Select value={scale} onValueChange={(v) => setScale(v as GanttTimeScale)}>
-        <SelectTrigger className="h-8 w-[90px] text-xs">
+        <SelectTrigger className="h-8 w-22.5 text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -346,7 +347,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
               toast.success(t('schedule.toolbar.discardedToast', localizedCount(locale, removed)));
             }
           }}
-          className="text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300"
+          className="text-warn hover:text-foreground"
         >
           <Trash2 className="h-4 w-4" />
         </IconButton>
@@ -360,7 +361,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       />
 
       {hasData && !hasDates && (
-        <span className="text-xs text-amber-500 whitespace-nowrap" title={t('schedule.toolbar.noDatesTitle')}>
+        <span className="text-xs text-warn whitespace-nowrap" title={t('schedule.toolbar.noDatesTitle')}>
           {t('schedule.toolbar.noDates')}
         </span>
       )}

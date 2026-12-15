@@ -40,7 +40,7 @@
 #[cfg(feature = "export")] mod export_obj;
 #[cfg(feature = "export")] mod export_step;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod extract_profiles;
-#[cfg(any(feature = "core", not(feature = "extras")))] mod gpu_meshes;
+mod gpu_meshes;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod grid_lines;
 #[cfg(feature = "landxml")] mod landxml;
 #[cfg(feature = "landxml")] mod landxml_stream;

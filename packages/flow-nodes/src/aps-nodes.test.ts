@@ -99,8 +99,9 @@ const ENV = { APS_CLIENT_ID: CLIENT_ID, APS_CLIENT_SECRET: CLIENT_SECRET };
 
 /** Interpolate secrets like `flow run` does, then run with the fake APS as transport. */
 async function run(doc: FlowDocument, transport: FetchTransport, networkCaps: readonly string[] = doc.capabilities) {
-  expect(validateSecretReferences(doc, ENV)).toEqual([]);
-  const values = resolveSecretValues(doc, ENV);
+  const hostGrants = grants(doc.capabilities);
+  expect(validateSecretReferences(doc, ENV, hostGrants)).toEqual([]);
+  const values = resolveSecretValues(doc, ENV, hostGrants);
   const result = await runFlow(interpolateSecrets(doc, values), {
     host: { bim: {} as never, networkGrants: grants(networkCaps.filter((c) => c.startsWith('network.'))), networkTransport: transport },
     registry,

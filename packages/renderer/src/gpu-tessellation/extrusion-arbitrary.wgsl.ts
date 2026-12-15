@@ -7,7 +7,7 @@
  * Reads pre-oriented 2D contours directly from L1-cached `contourPts` storage
  * (ZERO `pts` local-memory copy!) with streaming cap emission (ZERO `capTris`),
  * Eberly `locallyInside` hole bridging, O(N) convex fan fast path, and
- * non-sliver O(N*R) ear clipping.
+ * bounded ear clipping that refuses ambiguous or collapsed caps.
  */
 
 import {
@@ -52,7 +52,10 @@ function buildArbitraryShader(maxPoly: number, withHoles: boolean): string {
 
   const holeSides = withHoles ? /* wgsl */ `
     for (var h: u32 = 0u; h < hc; h = h + 1u) {
-      emitSideLoop(ptOffset + hStarts[h], hCounts[h], depth, m, flip, entityId, smoothRadial, true, &vCur, &iCur);
+      let off = hStarts[h];
+      failed = !emitSideLoop(ptOffset + off, hCounts[h], botBase + off, topBase + off, depth, m, flip, entityId,
+        smoothRadial, true, skipCaps, &vCur, &iCur);
+      if (failed) { break; }
     }
 ` : '';
 
@@ -91,10 +94,10 @@ ${buildWgslExtrudeCapEarClip(maxPoly, true)}
 ${holeFn}
 
 fn emitSideLoop(
-  loopOff: u32, cnt: u32, depth: f32, m: Affine3x4, flip: bool, entityId: u32,
-  smoothRadial: bool, isHole: bool,
+  loopOff: u32, cnt: u32, bot: u32, top: u32, depth: f32, m: Affine3x4, flip: bool, entityId: u32,
+  smoothRadial: bool, isHole: bool, skipCaps: bool,
   vCur: ptr<function, u32>, iCur: ptr<function, u32>,
-) {
+) -> bool {
   var cx: f32 = 0.0; var cy: f32 = 0.0;
   if (smoothRadial && cnt > 0u) {
     for (var i: u32 = 0u; i < cnt; i = i + 1u) {
@@ -119,21 +122,24 @@ fn emitSideLoop(
     }
     let n0 = transformNorm(m, n0Loc); let n1 = transformNorm(m, n1Loc);
     let vBase = *vCur;
-    writeVertex(vBase + 0u, transformPos(m, vec3<f32>(p0.x, p0.y, 0.0)), n0, entityId);
-    writeVertex(vBase + 1u, transformPos(m, vec3<f32>(p1.x, p1.y, 0.0)), n1, entityId);
-    writeVertex(vBase + 2u, transformPos(m, vec3<f32>(p1.x, p1.y, depth)), n1, entityId);
-    writeVertex(vBase + 3u, transformPos(m, vec3<f32>(p0.x, p0.y, depth)), n0, entityId);
+    if (skipCaps) {
+      writeVertex(vBase + 0u, transformPos(m, vec3<f32>(p0.x, p0.y, 0.0)), n0, entityId);
+      writeVertex(vBase + 1u, transformPos(m, vec3<f32>(p1.x, p1.y, 0.0)), n1, entityId);
+      writeVertex(vBase + 2u, transformPos(m, vec3<f32>(p1.x, p1.y, depth)), n1, entityId);
+      writeVertex(vBase + 3u, transformPos(m, vec3<f32>(p0.x, p0.y, depth)), n0, entityId);
+    } else {
+      writeExtrusionSideFromCaps(vBase, bot, top, i, j, n0, n1, entityId);
+    }
     *vCur = vBase + 4u;
     let iBase = *iCur;
-    if (elen > 1e-10) {
-      writeTri(iBase + 0u, vBase + 0u, vBase + 1u, vBase + 2u, flip);
-      writeTri(iBase + 3u, vBase + 0u, vBase + 2u, vBase + 3u, flip);
-    } else {
-      writeTri(iBase + 0u, vBase, vBase, vBase, false);
-      writeTri(iBase + 3u, vBase, vBase, vBase, false);
-    }
+    if (elen <= 1e-10
+        || !extrusionTriangleFacesForward(vBase, vBase + 1u, vBase + 2u, flip)
+        || !extrusionTriangleFacesForward(vBase, vBase + 2u, vBase + 3u, flip)) { return false; }
+    writeTri(iBase + 0u, vBase + 0u, vBase + 1u, vBase + 2u, flip);
+    writeTri(iBase + 3u, vBase + 0u, vBase + 2u, vBase + 3u, flip);
     *iCur = iBase + 6u;
   }
+  return true;
 }
 
 @compute @workgroup_size(${GPU_TESS_WORKGROUP})
@@ -177,14 +183,14 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     fallbackFlags[idx] = 1u;
   } else {
     var failed = false;
+    let botBase = vStart;
+    let topBase = botBase + totalPts;
     if (!skipCaps) {
-      let botBase = vCur;
       for (var i: u32 = 0u; i < totalPts; i = i + 1u) {
         let p = contourPts[ptOffset + i];
         writeVertex(vCur, transformPos(m, vec3<f32>(p.x, p.y, 0.0)), nBot, entityId);
         vCur = vCur + 1u;
       }
-      let topBase = vCur;
       for (var i: u32 = 0u; i < totalPts; i = i + 1u) {
         let p = contourPts[ptOffset + i];
         writeVertex(vCur, transformPos(m, vec3<f32>(p.x, p.y, depth)), nTop, entityId);
@@ -196,12 +202,14 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       ${holeBridge}
     }
 
+    if (!failed) {
+      failed = !emitSideLoop(ptOffset, outerCount, botBase, topBase, depth, m, flip, entityId,
+        smoothRadial, false, skipCaps, &vCur, &iCur);
+    }
+    if (!failed) { ${holeSides} }
     if (failed) {
       fallbackFlags[idx] = 1u;
       iCur = iStart;
-    } else {
-      emitSideLoop(ptOffset, outerCount, depth, m, flip, entityId, smoothRadial, false, &vCur, &iCur);
-      ${holeSides}
     }
   }
 

@@ -50,7 +50,7 @@ export interface HttpRequestOptions {
 }
 
 /** Combine the caller's signal with an optional timeout into one fetch signal. */
-export function requestSignal(signal?: AbortSignal, timeoutMs?: number): AbortSignal | undefined {
+function requestSignal(signal?: AbortSignal, timeoutMs?: number): AbortSignal | undefined {
   const timeout = timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0
     ? AbortSignal.timeout(timeoutMs) : undefined;
   if (!signal || !timeout) return signal ?? timeout;

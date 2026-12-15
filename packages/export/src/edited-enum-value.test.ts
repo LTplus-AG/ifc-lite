@@ -255,10 +255,9 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     });
   });
 
-  it('keeps the positional parameter order of generatePropertySetEntities (sourceUnits, keptGlobalId, sourceText, then sourceEnums)', async () => {
-    const { store, view } = await setup();
+  function generatorContext(store: IfcDataStore, view: MutablePropertyView): PropertySetContext {
     let nextId = 100;
-    const ctx: PropertySetContext = {
+    return {
       dataStore: store,
       entityExtractor: null,
       mutationView: view,
@@ -267,6 +266,26 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
       ownerHistory: { fallbackRef: null, byEntity: new Map() },
       applySourceLineMutations: (_id, text) => ({ text, attributed: false, retyped: false, positional: false, unreadable: false }),
     };
+  }
+
+  it('copies a renamed enumeration only when the source member is eligible for reuse', async () => {
+    const { store, view } = await setup();
+    const effective = getEffectiveEntityIndex(store, view, true);
+    const sets = [{ name: 'Info', globalId: '', properties: [
+      { name: 'State', value: 'NEW', type: PropertyValueType.String },
+    ] }];
+    const sources = new Map([['Info', new Map([['State', [{ id: 21, name: 'Status' }]]])]]);
+    const generate = (allowed: boolean) => generatePropertySetEntities(
+      generatorContext(store, view), 8, sets, () => true, effective, undefined,
+      () => '0000000000000000000000', sources, id => allowed && id === 21,
+    ).lines.join('\n');
+    expect(generate(true)).toContain("IFCPROPERTYENUMERATEDVALUE('State',$,(IFCLABEL('NEW')),#20)");
+    expect(generate(false)).toContain("IFCPROPERTYSINGLEVALUE('State',$,IFCLABEL('NEW'),$)");
+  });
+
+  it('keeps the positional parameter order of generatePropertySetEntities (sourceUnits, keptGlobalId, sourceText, then sourceEnums)', async () => {
+    const { store, view } = await setup();
+    const ctx = generatorContext(store, view);
     const effective = getEffectiveEntityIndex(store, view, true);
     const psets = [{
       name: 'Pset_WallCommon',

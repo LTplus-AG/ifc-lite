@@ -22,7 +22,7 @@ export interface NativeMeshData {
   color: [number, number, number, number];
 }
 
-export interface NativePackedMeshRange {
+interface NativePackedMeshRange {
   expressId: number;
   ifcType?: string;
   positionsOffset: number;
@@ -43,13 +43,13 @@ export interface NativePackedGeometryBatch {
   telemetry?: NativeBatchTelemetryPayload;
 }
 
-export interface NativePoint3 {
+interface NativePoint3 {
   x: number;
   y: number;
   z: number;
 }
 
-export interface NativeBounds {
+interface NativeBounds {
   min: NativePoint3;
   max: NativePoint3;
 }

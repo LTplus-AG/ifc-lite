@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/store/slices/measurementSlice.modes.ts
++++ b/apps/viewer/src/store/slices/measurementSlice.modes.ts
+@@ -202,6 +202,7 @@ export function createMeasurementModeActions(
+         ) {
+           points = points.slice(0, -1);
+         }
++        if (points.length < MIN_RADIUS_POINTS) return {};
+         const measurement: RadiusMeasurement = {
+           id: nextMeasurementId('rad'),
+           points,

@@ -12,6 +12,7 @@
 
 import { useState } from 'react';
 import '@/i18n/catalogues/review-workspace.register';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -30,12 +31,12 @@ function ChangedChips({ changed, row, navigation, onUnavailable }: { changed: re
   return (
     <span className="flex flex-wrap gap-1">
       {changed.map(c => (
-        <button type="button" key={`${c.side}:${c.globalId}`} disabled={!navigation.canSelect(row, c)}
+        <Button variant="ghost" type="button" key={`${c.side}:${c.globalId}`} disabled={!navigation.canSelect(row, c)}
           title={t(navigation.canSelect(row, c) ? 'reviewWorkspace.selectIn3d' : 'reviewWorkspace.selectIn3dNone')}
-          onClick={() => { if (!navigation.select(row, c)) onUnavailable(); }} className="rounded bg-muted px-1 text-2xs text-muted-foreground hover:bg-accent disabled:opacity-60 disabled:cursor-not-allowed">
+          onClick={() => { if (!navigation.select(row, c)) onUnavailable(); }} className="h-auto rounded bg-muted px-1 py-0 text-left text-2xs font-normal whitespace-normal text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-auto disabled:opacity-60 disabled:cursor-not-allowed">
           {t(c.side === 'base' ? 'compareAnalysis.side.base' : 'compareAnalysis.side.head')} · {c.ifcType.replace(/^Ifc/, '')}{' '}
           {c.globalId} · {t(STATE_KEY[c.state])}
-        </button>
+        </Button>
       ))}
     </span>
   );
@@ -72,11 +73,11 @@ function RowView({ row, navigation }: { row: ImpactRow; navigation: ImpactNaviga
         <span className="text-muted-foreground">{t(`compareAnalysis.source.${row.kind}`)}: </span>{title}
       </div>
       {detail && <div className="text-2xs text-muted-foreground break-words">{detail}</div>}
-      <button type="button" disabled={!navigation.canOpen(row)} title={!navigation.canOpen(row) ? t('compareAnalysis.impact.navigationUnavailable') : undefined}
+      <Button variant="link" type="button" disabled={!navigation.canOpen(row)} title={!navigation.canOpen(row) ? t('compareAnalysis.impact.navigationUnavailable') : undefined}
         onClick={() => { if (!navigation.open(row)) setUnavailable(true); }}
-        className="text-2xs underline underline-offset-2 disabled:opacity-60 disabled:cursor-not-allowed">
+        className="h-auto p-0 text-2xs font-normal text-foreground underline underline-offset-2 hover:text-foreground disabled:pointer-events-auto disabled:opacity-60 disabled:cursor-not-allowed">
         {t('reviewWorkspace.open')}
-      </button>
+      </Button>
       <ChangedChips changed={changed} row={row} navigation={navigation} onUnavailable={() => setUnavailable(true)} />
       {unavailable && <output className="block text-2xs text-muted-foreground">{t('compareAnalysis.impact.navigationUnavailable')}</output>}
     </li>

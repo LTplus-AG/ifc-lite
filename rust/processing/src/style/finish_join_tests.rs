@@ -113,3 +113,25 @@ fn the_exact_join_reads_the_source_not_the_colour() {
     assert_eq!(finishes.finish_for_source(StyleSource::Unstyled), None);
     assert_eq!(finishes.finish_for_source(StyleSource::Unavailable), None);
 }
+
+/// The pass's join stops with its request: `stop` is asked before every
+/// styled item, a raised stop gives no join, and an unraised one changes nothing (#13611).
+#[test]
+fn the_join_checks_its_stop_per_styled_item_and_gives_up_when_raised() {
+    let content = MAPPED.as_bytes();
+    let (mut spans, mut index) = (PrepassSpans::default(), EntityIndex::default());
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        index.insert(id, (start, end));
+        spans.stash(type_name, id, start, end);
+    }
+    let asked = std::cell::Cell::new(0);
+    let asked = &asked;
+    let ask = |raised: bool| move || -> bool { asked.set(asked.get() + 1); raised };
+    let decoder = || EntityDecoder::with_index(content, index.clone());
+
+    let joined = ModelFinishes::from_spans_until(&spans.styled_items, decoder(), ask(false)).expect("not stopped");
+    assert!(asked.get() > spans.styled_items.len(), "asked {} times for {} styled items", asked.get(), spans.styled_items.len());
+    assert_eq!(joined.finishes, ModelFinishes::from_content(content).finishes);
+    assert!(ModelFinishes::from_spans_until(&spans.styled_items, decoder(), ask(true)).is_none());
+}

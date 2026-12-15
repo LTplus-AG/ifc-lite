@@ -28,7 +28,7 @@ export interface QuantityValue {
   formula?: string;
 }
 
-export type QuantityValueType = 'length' | 'area' | 'volume' | 'count' | 'weight' | 'time';
+type QuantityValueType = 'length' | 'area' | 'volume' | 'count' | 'weight' | 'time';
 
 // Map IFC type names to our quantity types
 const QUANTITY_TYPE_MAP: Record<string, QuantityValueType> = {

@@ -3,34 +3,49 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `stripScheduleEntities` and the STEP statement tokenizer it walks with —
- * the "remove every 4D record from this STEP text" half of
- * `export-adapter.ts`'s schedule rewrite path, split into its own module so
- * that file stays under its recorded module-size budget (see
- * `scripts/module-size-allowlist.txt`). Pure string in / string out: it
- * never touches the store, the viewer, or the DOM.
+ * `stripScheduleEntities` and its reference/pruning helpers: removes every 4D
+ * record from STEP text for `export-adapter.ts`'s edited-schedule rewrite path.
+ * Pure string in / string out: it never touches the store, the viewer, or the DOM.
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { literalClosedCleanly } from '@ifc-lite/export';
+import {
+  scheduleSourceIds,
+  stepDeclarations,
+  type StepEntityStatement,
+  type StepScanStop,
+} from './export-schedule-step-scan.js';
+import {
+  firstNonTriviaOffset,
+  formatRecordTypeLabel,
+  hasLiteralRecordBoundary,
+  isStepSpaceCode,
+  normalizeExpressIdKey,
+} from './export-schedule-step-tokens.js';
+
+export { scheduleSourceIds };
 
 /**
  * Remove every schedule-related entity declaration from the STEP body.
  *
  * Two-pass:
- *   1. Identify every express ID whose entity type is in the "always a
- *      schedule entity" set (`IfcTask`, `IfcWorkSchedule`, `IfcWorkPlan`,
- *      `IfcTaskTime`, `IfcLagTime`, `IfcWorkCalendar` + its own entities).
- *   2. Drop lines whose ID is in that set OR whose entity type is one of
- *      the sometimes-schedule types (`IfcRelSequence`, `IfcRelAssignsTo-
- *      Process`, `IfcRelAssignsToControl`) and references any ID from
- *      step 1. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
- *      instead: schedule ids leave their RelatedObjects, and the record is
- *      dropped only when nothing else remains.
- *
- * The pruning keeps cost-item/resource nests and cost items pricing a
- * product, which share those entities but aren't schedule-owned. The
- * serializer re-emits the task side of IfcRelAssignsToProduct (task
- * outputs, #6749), so leaving it would point at a deleted IfcTask.
+ *   1. Validate every statement up front and collect express IDs whose entity
+ *      type is in the "always a schedule entity" set (`IfcTask`,
+ *      `IfcWorkSchedule`, `IfcWorkPlan`, `IfcTaskTime`, `IfcLagTime`,
+ *      `IfcWorkCalendar` + its own entities). Refuse the entire rewrite on
+ *      the first failure rather than guessing record-by-record: any resync
+ *      by `stepDeclarations`, malformed apostrophe position (not after `(`,
+ *      `,`, or wrapped `''` continuation modulo trivia) or unclean close,
+ *      early stop on an unterminated string literal or unclosed comment,
+ *      malformed unmatched/HEADER statement, or string literal containing a
+ *      record head (`#id = TYPE(` or `#id = (`).
+ *   2. Drop records whose ID is in that set or whose sometimes-schedule type
+ *      (`IfcRelSequence`, `IfcRelAssignsToProcess`, `IfcRelAssignsToControl`)
+ *      references one. `IfcRelNests` and `IfcRelAssignsToProduct` are pruned
+ *      instead (dropped only when no non-schedule RelatedObjects remain),
+ *      keeping cost-item/resource nests and cost items pricing a product;
+ *      task outputs (#6749) are re-emitted by the serializer.
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -39,10 +54,10 @@ const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASKTIME',
   'IFCTASKTIMERECURRING',
   'IFCLAGTIME',
-  // #4830. Each of the three below is reachable ONLY from the 4D pipeline —
+  // #4830. Each of the three below is reachable ONLY from the 4D pipeline:
   // IfcWorkTime from a calendar's WorkingTimes/ExceptionTimes,
   // IfcRecurrencePattern from an IfcWorkTime or IfcTaskTimeRecurring,
-  // IfcTimePeriod from a pattern's TimePeriods — so all are schedule-owned.
+  // IfcTimePeriod from a pattern's TimePeriods, so all are schedule-owned.
   // Leaving them while the serializer re-emits the calendar would duplicate
   // the whole calendar on every edited export.
   'IFCWORKCALENDAR',
@@ -57,20 +72,145 @@ const SOMETIMES_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCRELASSIGNSTOCONTROL',
 ]);
 
+/** Only these types can be dropped or rewritten in pass 2. */
+function isScheduleStripType(typeUpper: string): boolean {
+  return (
+    ALWAYS_SCHEDULE_TYPES.has(typeUpper) ||
+    SOMETIMES_SCHEDULE_TYPES.has(typeUpper) ||
+    PRUNED_RELATION_LAYOUTS.has(typeUpper)
+  );
+}
+
+function refuseSchedule(subject: string, detail: string): never {
+  throw new Error(
+    `Cannot rewrite the schedule: ${subject} ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
+  );
+}
+
+const UNESCAPED_APOSTROPHE = 'has an unescaped apostrophe';
+const LITERAL_RECORD_BOUNDARY = 'has a string literal that spans a record boundary';
+const UNTERMINATED_LITERAL = 'has an unterminated string literal';
+const UNCLOSED_COMMENT = 'has an unclosed comment';
+const MISSING_SEMICOLON_BEFORE_RECORD = 'is missing its terminating semicolon before the next record';
+const BARE_EQUALS = "has a bare '=' outside string literals and comments";
+
+function headOrApostropheDetail(stoppedAtRecordHead: boolean, quoteHazard: boolean): string | undefined {
+  if (stoppedAtRecordHead) return MISSING_SEMICOLON_BEFORE_RECORD;
+  return quoteHazard ? UNESCAPED_APOSTROPHE : undefined;
+}
+
+function recordSubject(text: string, idKey: string, typeUpper: string, attrStart: number): string {
+  return `record #${idKey} (${formatRecordTypeLabel(text, typeUpper, attrStart)})`;
+}
+
+function throwMalformedRecord(text: string, stmt: StepEntityStatement, detail = UNESCAPED_APOSTROPHE): never {
+  return refuseSchedule(recordSubject(text, stmt.idKey, stmt.typeUpper, stmt.attrStart), detail);
+}
+
+function throwMalformedUnmatched(text: string, start: number, end: number, detail = UNESCAPED_APOSTROPHE): never {
+  return refuseSchedule(
+    `malformed STEP statement at character offset ${firstNonTriviaOffset(text, start, end)}`,
+    detail,
+  );
+}
+
+function throwEarlyStop(text: string, stop: StepScanStop): never {
+  const detail = stop.reason === 'unterminated-literal' ? UNTERMINATED_LITERAL : UNCLOSED_COMMENT;
+  const subject = stop.idKey !== undefined
+    ? recordSubject(text, stop.idKey, stop.typeUpper ?? '', stop.attrStart ?? -1)
+    : `malformed STEP text at character offset ${firstNonTriviaOffset(text, stop.offset, text.length)}`;
+  return refuseSchedule(subject, detail);
+}
+
+function malformedLiteralDetail(text: string, start: number, end: number): string | undefined {
+  let i = start;
+  let afterDelim = false;
+  while (i < end) {
+    const c = text.charCodeAt(i);
+    if (isStepSpaceCode(c)) {
+      i++;
+    } else if (c === 0x2f /* / */ && i + 1 < end && text.charCodeAt(i + 1) === 0x2a /* * */) {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0 || close + 2 > end) return UNCLOSED_COMMENT;
+      i = close + 2;
+    } else if (c === 0x27 /* ' */) {
+      if (!afterDelim) return UNESCAPED_APOSTROPHE;
+      const litEnd = stepStringLiteralEnd(text, i);
+      if (litEnd < 0) return UNTERMINATED_LITERAL;
+      if (litEnd > end || literalClosedCleanly(text, litEnd) !== 1) return UNESCAPED_APOSTROPHE;
+      if (hasLiteralRecordBoundary(text, i + 1, litEnd - 1)) return LITERAL_RECORD_BOUNDARY;
+      let wrap = litEnd;
+      while (wrap < end && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+      afterDelim = wrap > litEnd && wrap < end && text.charCodeAt(wrap) === 0x27;
+      i = litEnd;
+    } else {
+      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
+      i++;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * True when `text[start..end)` contains an apostrophe outside `(`, `,`, or
+ * a wrapped `''` continuation (modulo STEP trivia), an unclean close, a
+ * literal containing a `#digits =` record head, or an unclosed block comment.
+ */
+export const hasMalformedApostrophe = (text: string, start: number, end: number): boolean =>
+  malformedLiteralDetail(text, start, end) !== undefined;
+
+/**
+ * Strip all schedule entities and schedule-only relations from well-formed
+ * STEP text, or refuse the entire rewrite on: scanner resync, malformed
+ * apostrophe position/close, incomplete records or unmatched DATA statements
+ * containing an apostrophe outside comments, unmatched spans or records
+ * missing `;` before a following `#id=` record head, records containing a
+ * bare `=` outside string literals and comments, early stop on an
+ * unterminated literal or unclosed comment, malformed unmatched/HEADER
+ * statements, or a literal spanning a record boundary. A late ed.3 DATA marker
+ * or no-DATA header statement whose literal holds `/*` or `#` is treated as
+ * data, since the parser's record scanner does not track quotes there.
+ * Accepted false refusal: any well-formed literal whose text contains `#N=`
+ * followed by a type token (core's record-head lead `[A-Za-z]`, `!` or
+ * non-ASCII, read as `scanTypeTokenEnd` does,
+ * including prose like `'Room #3 = Kitchen (north)'`) and `(` (or `#N=(` for a
+ * complex instance) is refused, because it cannot be told apart from a swallowed
+ * record without guessing.
+ */
 export function stripScheduleEntities(stepContent: string): string {
-  // Pass 1: collect schedule-entity IDs by tokenizing declarations.
-  //
-  // We walk the STEP content at the STATEMENT level (terminated by `;`
-  // outside string literals), not line-by-line. Line-based splitting
-  // breaks when a writer spans an entity across multiple lines —
-  // valid STEP allows whitespace and newlines anywhere outside string
-  // literals. Statement-based walking handles multi-line entities
-  // transparently.
-  const statements = tokenizeStepStatements(stepContent);
-  const scheduleIds = new Set<number>();
-  for (const stmt of statements) {
-    if (stmt.kind !== 'entity') continue;
-    if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.id);
+  const statements: StepEntityStatement[] = [];
+  const scheduleIds = new Set<string>();
+  const statementFailure = (
+    resynced: boolean,
+    hasQuote: boolean,
+    start: number,
+    end: number,
+  ): string | undefined => {
+    if (resynced) return UNESCAPED_APOSTROPHE;
+    return hasQuote ? malformedLiteralDetail(stepContent, start, end) : undefined;
+  };
+  const declarations = stepDeclarations(stepContent);
+  for (;;) {
+    const next = declarations.next();
+    if (next.done) {
+      if (next.value !== undefined) throwEarlyStop(stepContent, next.value);
+      break;
+    }
+    const stmt = next.value;
+    if (stmt.kind === 'unmatched') {
+      const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.start, stmt.end)
+        ?? headOrApostropheDetail(stmt.stoppedAtRecordHead, stmt.inData && stmt.hasQuote);
+      if (detail !== undefined) throwMalformedUnmatched(stepContent, stmt.start, stmt.end, detail);
+      continue;
+    }
+    const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
+    const detail = statementFailure(stmt.resynced, stmt.hasQuote, stmt.attrStart, rangeEnd)
+      ?? headOrApostropheDetail(stmt.stoppedAtRecordHead, stmt.attrEnd < 0 && stmt.hasQuote)
+      ?? (stmt.hasBareEquals ? BARE_EQUALS : undefined);
+    if (detail !== undefined) throwMalformedRecord(stepContent, stmt, detail);
+    if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
+    if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
+    statements.push(stmt);
   }
 
   if (scheduleIds.size === 0) {
@@ -84,11 +224,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   let cursor = 0;
   for (const stmt of statements) {
-    if (stmt.kind !== 'entity') {
-      // Non-entity text (header, section markers, whitespace) — always keep.
-      continue;
-    }
-    const action = classifyScheduleStatement(stmt, scheduleIds);
+    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, stmt.attrEnd), scheduleIds);
     if (action === 'drop') {
       let end = stmt.end;
       // Also consume a trailing newline so we don't leave blank lines
@@ -97,12 +233,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (stepContent[end] === '\n') end++;
       edits.push({ start: stmt.start, end, replacement: '' });
     } else if (action !== 'keep') {
-      const original = stepContent.slice(stmt.start, stmt.end);
-      edits.push({
-        start: stmt.start,
-        end: stmt.end,
-        replacement: original.replace(stmt.attributesText, action.attributesText),
-      });
+      edits.push({ start: stmt.attrStart, end: stmt.attrEnd, replacement: action.attributesText });
     }
   }
 
@@ -121,17 +252,17 @@ type StripAction = 'keep' | 'drop' | { attributesText: string };
 
 /** Per-statement classification: keep, drop, or rewrite this record. */
 function classifyScheduleStatement(
-  stmt: { typeUpper: string; id: number; attributesText: string },
-  scheduleIds: ReadonlySet<number>,
+  stmt: StepEntityStatement,
+  attributesText: string,
+  scheduleIds: ReadonlySet<string>,
 ): StripAction {
-  if (scheduleIds.has(stmt.id)) return 'drop'; // Always-schedule entity itself.
+  if (scheduleIds.has(stmt.idKey)) return 'drop'; // Always-schedule entity itself.
   if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper)) {
     // Relationship entity; strip only if it references a schedule id.
-    return referencesAnyId(stmt.attributesText, scheduleIds) ? 'drop' : 'keep';
+    return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
   }
   const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
-  if (layout) return classifyPrunedRelation(stmt.attributesText, scheduleIds, layout);
-  return 'keep';
+  return layout ? classifyPrunedRelation(attributesText, scheduleIds, layout) : 'keep';
 }
 
 /** Attribute positions of a relation whose RelatedObjects may mix schedule and non-schedule ids. */
@@ -152,7 +283,7 @@ const PRUNED_RELATION_LAYOUTS: ReadonlyMap<string, PrunedRelationLayout> = new M
 
 function classifyPrunedRelation(
   attributesText: string,
-  scheduleIds: ReadonlySet<number>,
+  scheduleIds: ReadonlySet<string>,
   layout: PrunedRelationLayout,
 ): StripAction {
   const attributes = splitTopLevelAttributes(attributesText);
@@ -180,18 +311,18 @@ function splitTopLevelAttributes(attributesText: string): string[] {
   return splitStepTopLevel(attributesText.slice(1, -1));
 }
 
-function parseStepRef(value: string): number | undefined {
+function parseStepRef(value: string): string | undefined {
   const match = /^#(\d+)$/.exec(value.trim());
-  return match ? parseInt(match[1], 10) : undefined;
+  return match ? normalizeExpressIdKey(match[1]) : undefined;
 }
 
-function splitReferenceAggregate(value: string): Array<{ id: number; text: string }> | undefined {
-  // STEP allows `/* … */` comments between tokens; a reference aggregate
+function splitReferenceAggregate(value: string): Array<{ id: string; text: string }> | undefined {
+  // STEP allows `/* ... */` comments between tokens; a reference aggregate
   // holds no string literals, so stripping them here is safe.
   const trimmed = value.replace(/\/\*[\s\S]*?\*\//g, '').trim();
   if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return undefined;
   const members = trimmed.slice(1, -1).split(',');
-  const refs: Array<{ id: number; text: string }> = [];
+  const refs: Array<{ id: string; text: string }> = [];
   for (const member of members) {
     const text = member.trim();
     const id = parseStepRef(text);
@@ -201,149 +332,31 @@ function splitReferenceAggregate(value: string): Array<{ id: number; text: strin
   return refs;
 }
 
-interface StepEntityStatement {
-  kind: 'entity';
-  /** Byte offset of the `#` in `#ID=…`. */
-  start: number;
-  /** Byte offset just past the terminating `;`. */
-  end: number;
-  id: number;
-  typeUpper: string;
-  /** The parenthesised attribute list text including the outer parens. */
-  attributesText: string;
-}
-
 /**
- * Tokenize `stepContent` into entity statements. Skips HEADER / DATA
- * section markers and whitespace; returns only `#ID=TYPE(…);` records.
- * Respects `'…'` string literals (STEP uses `''` to escape a quote).
+ * True when any `#N` token in `rest` (outside string literals and closed
+ * block comments) has N in `ids`. Refuses via `refuseSchedule` on an unclosed
+ * comment or unterminated string literal instead of silently dropping records.
  */
-function tokenizeStepStatements(stepContent: string): StepEntityStatement[] {
-  const out: StepEntityStatement[] = [];
-  const len = stepContent.length;
+export function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   let i = 0;
-  while (i < len) {
-    // Skip whitespace.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t' || stepContent[i] === '\n' || stepContent[i] === '\r')) i++;
-    if (i >= len) break;
-    // Only interested in `#N=…;` records. Anything else — header keywords,
-    // section markers, end markers — gets scanned to the next `;` and
-    // discarded as non-entity text.
-    if (stepContent[i] !== '#') {
-      // Scan to next `;` (STEP statements are `;`-terminated).
-      i = scanToStatementEnd(stepContent, i);
-      continue;
-    }
-    const declStart = i;
-    i++; // past '#'
-    // Read id digits.
-    const idStart = i;
-    while (i < len && stepContent.charCodeAt(i) >= 0x30 && stepContent.charCodeAt(i) <= 0x39) i++;
-    if (i === idStart) {
-      // `#` not followed by a digit — not an entity reference. Skip to `;`.
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    const id = parseInt(stepContent.slice(idStart, i), 10);
-    // Allow whitespace before `=`.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    if (stepContent[i] !== '=') {
-      // `#N` without `=` — reference inside an attribute list; bail.
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    i++; // past '='
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    // Type name: uppercase letters, digits, underscore.
-    const typeStart = i;
-    while (i < len) {
-      const c = stepContent[i];
-      if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || (c >= 'a' && c <= 'z')) i++;
-      else break;
-    }
-    if (i === typeStart) {
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    const typeUpper = stepContent.slice(typeStart, i).toUpperCase();
-    // Optional whitespace before attribute list.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t' || stepContent[i] === '\n' || stepContent[i] === '\r')) i++;
-    // Attribute list starts with `(`. Read until matching `)`, respecting
-    // string literals and nested parens.
-    const attrStart = i;
-    if (stepContent[i] !== '(') {
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    i++; // past '('
-    let depth = 1;
-    while (i < len && depth > 0) {
-      const c = stepContent[i];
-      if (c === "'") {
-        // The shared literal-end rule (`''`, PAGE-directive operand, #7589).
-        // A string that never closes runs to the end, as before.
-        const strEnd = stepStringLiteralEnd(stepContent, i);
-        i = strEnd < 0 ? len : strEnd;
-        continue;
-      }
-      if (c === '(') { depth++; i++; continue; }
-      if (c === ')') { depth--; i++; continue; }
+  while (i < rest.length) {
+    const c = rest.charCodeAt(i);
+    if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
+      const end = rest.indexOf('*/', i + 2);
+      if (end < 0) refuseSchedule('malformed STEP text', UNCLOSED_COMMENT);
+      i = end + 2;
+    } else if (c === 0x27 /* ' */) {
+      const end = stepStringLiteralEnd(rest, i);
+      if (end < 0) refuseSchedule('malformed STEP text', UNTERMINATED_LITERAL);
+      i = end;
+    } else if (c === 0x23 /* # */) {
+      let d = i + 1;
+      while (d < rest.length && rest.charCodeAt(d) >= 0x30 && rest.charCodeAt(d) <= 0x39) d++;
+      if (d > i + 1 && ids.has(normalizeExpressIdKey(rest.slice(i + 1, d)))) return true;
+      i = d;
+    } else {
       i++;
     }
-    const attrEnd = i;
-    // Expect `;` terminator (optionally preceded by whitespace).
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    if (stepContent[i] !== ';') {
-      // Malformed — scan to next `;` and skip this record.
-      i = scanToStatementEnd(stepContent, attrEnd);
-      continue;
-    }
-    i++; // past ';'
-    const end = i;
-    out.push({
-      kind: 'entity',
-      start: declStart,
-      end,
-      id,
-      typeUpper,
-      attributesText: stepContent.slice(attrStart, attrEnd),
-    });
-  }
-  return out;
-}
-
-/** Advance past the next `;` outside string literals. Never walks backwards. */
-function scanToStatementEnd(s: string, from: number): number {
-  const len = s.length;
-  let i = from;
-  while (i < len) {
-    const c = s[i];
-    if (c === "'") {
-      // Header strings too (FILE_NAME, FILE_DESCRIPTION): a PAGE directive's
-      // apostrophe operand must not end the literal (#7589).
-      const end = stepStringLiteralEnd(s, i);
-      if (end < 0) return len;
-      i = end;
-      continue;
-    }
-    if (c === ';') return i + 1;
-    i++;
-  }
-  return len;
-}
-
-/** True iff any `#N` token in `rest` has N in the given set. */
-function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
-  const refRegex = /'|#(\d+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = refRegex.exec(rest)) !== null) {
-    if (m[1] === undefined) {
-      // A string literal: its `#9` text is not a reference (#7589).
-      const end = stepStringLiteralEnd(rest, m.index);
-      if (end >= 0) refRegex.lastIndex = end; // unclosed: keep scanning raw, the safe side
-      continue;
-    }
-    if (ids.has(parseInt(m[1], 10))) return true;
   }
   return false;
 }

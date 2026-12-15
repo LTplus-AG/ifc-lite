@@ -19,13 +19,13 @@ import type { PointCloudBBox } from '../types.js';
 import type { PointSourceSpatialMetadata, RangeByteSource } from '../streaming/types.js';
 
 /** Byte size of the LAS 1.4 public header block. */
-export const LAS14_HEADER_SIZE = 375;
+const LAS14_HEADER_SIZE = 375;
 const VLR_HEADER_SIZE = 54;
 const COPC_INFO_SIZE = 160;
 /** Header + the `copc` VLR header + its payload: everything detection needs. */
 export const COPC_PROBE_BYTES = LAS14_HEADER_SIZE + VLR_HEADER_SIZE + COPC_INFO_SIZE;
 /** VLRs are control-plane metadata; a larger block is refused before allocation. */
-export const MAX_COPC_VLR_BYTES = 16 << 20;
+const MAX_COPC_VLR_BYTES = 16 << 20;
 const COPC_POINT_FORMATS = new Set([6, 7, 8]);
 const LASF_PROJECTION = 'LASF_Projection';
 const WKT_RECORD_ID = 2112;

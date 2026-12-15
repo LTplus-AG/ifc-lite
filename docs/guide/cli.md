@@ -1634,6 +1634,7 @@ ifc-lite mcp install --client claude-desktop ./model.ifc   # add it to a client'
 | `--read-only` | Hide mutation tools. Loading and unloading models still works, and export and flow-checkpoint tools still write files under the allowed roots (`--allow`, or the working, temp and model directories without it) |
 | `--bsdd <url>` | Override the bSDD endpoint |
 | `--allow <path>` | Restrict file-system access (repeatable) |
+| `--flow-grant <digest>=<capability>` | Grant one exact Flow `secret.read` or `network.fetch` request to one graph-and-input digest (repeatable). Compute the digest from the reviewed graph with `ifc-lite flow digest <graph.flow.json> [--input nodeId.param=value]...` (from `@ifc-lite/cli`, e.g. via `npx @ifc-lite/cli`), passing the same inputs the client sends; `--input` values parse as JSON, so a string that looks like a number needs quotes (`--input 'a.code="5"'`). Never copy the digest a client's `run_flow` refusal reports, since the client chose what it sent |
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer and open the URL in the browser |
@@ -1836,12 +1837,17 @@ ifc-lite flow validate audit.flow.json
 
 | Subcommand | Purpose |
 |------------|---------|
-| `run <graph> <file.ifc>` | Evaluate the graph. `--input <nodeId.param=value>` (repeatable; JSON values parse, others are strings), `--out <file>` (IFC with the run's mutations applied), `--tracking <file>` / `--no-tracking` (element sets of tracked creation nodes; default `<graph>.tracking.json` beside the graph), `--json` |
+| `run <graph> <file.ifc>` | Evaluate the graph. `--input <nodeId.param=value>` (repeatable; JSON values parse, others are strings), `--grant <capability>` (repeatable and required for each requested `secret.read` / `network.fetch` capability), `--out <file>` (IFC with the run's mutations applied), `--tracking <file>` / `--no-tracking` (element sets of tracked creation nodes; default `<graph>.tracking.json` beside the graph), `--json` |
 | `describe <graph>` | Print declared inputs (with param defaults) and outputs (with value kind and access). `--json` |
+| `digest <graph>` | Print the graph-and-input digest an MCP operator approves with `--flow-grant <digest>=<capability>`. Pass the same `--input` values the run will use. `--json` |
 | `run ... --checkpoint <file>` | A graph with AI nodes pauses for review: the run saves a review checkpoint to `<file>`, prints the proposal and its digest, and exits **3**. A run that wrote to the model or opened a different model before pausing also needs `--out`; the resume must start from that file. `--ai-max-requests` / `--ai-max-output-tokens` set the run's AI root budget (default 12 requests, 24,000 output tokens) |
 | `review <checkpoint> --approve <digest>` / `--reject` | Approve exactly the proposal that was shown (the digest must match) or decline it. Without a flag it prints the checkpoint. `--json` |
 | `resume <graph> <file.ifc> --checkpoint <file>` | Claim an approved checkpoint once, check that the graph, `--input` values and model are the ones the pause recorded, restore every completed node without running it again (no AI request is sent for the reviewed proposal), and run what was paused. `--out`, `--next-checkpoint <file>` when the graph pauses again |
-| `validate <graph>` | Validate the document's wiring against the node registry (unknown types, missing ports, type-incompatible edges, unconnected required inputs, `inputs`/`outputs` markers that name nothing) and report each node as `ok`, `noop`, `unavailable` or `unknown` on this host. Exit 2 on any wiring problem or unrunnable node. `--json` |
+| `validate <graph>` | Validate the document's wiring against the node registry (unknown types, missing ports, type-incompatible edges, unconnected required inputs, `inputs`/`outputs` markers that name nothing) and report each node as `ok`, `noop`, `unavailable` or `unknown` on this host. `--grant <capability>` (repeatable) approves requested `secret.read` / `network.fetch` capabilities as for `run`. Exit 2 on any wiring problem, unrunnable node, malformed capability (`capabilityErrors`) or ungranted request (`ungranted`). `--json` |
+
+Graph capabilities are requests. A CLI `run` or `resume` that requests
+`secret.read:<NAME>` or `network.fetch:<host>` must receive matching explicit
+`--grant` values on that invocation; model-only flows need no additional flag.
 
 BCF API create-topic and create-comment nodes save a credential-free native publication intent
 before sending. CLI stores its outbox at `IFCLITE_BCF_OUTBOX_DIR`, defaulting to

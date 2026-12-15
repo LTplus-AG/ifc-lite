@@ -4,10 +4,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { FlowDocument } from '@ifc-lite/flow';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   declaredSecrets,
   interpolateSecrets,
+  missingExternalGrants,
   redactDeep,
   redactText,
   referencedSecrets,
@@ -18,6 +20,12 @@ import {
 
 function doc(overrides: Partial<FlowDocument>): FlowDocument {
   return { flowVersion: 1, id: 'g', name: 'g', capabilities: [], inputs: [], outputs: [], nodes: [], edges: [], ...overrides };
+}
+
+function grants(...raw: string[]): readonly Capability[] {
+  const parsed = parseCapabilities(raw);
+  if (!parsed.ok) throw new Error(parsed.errors.map((error) => error.message).join('; '));
+  return parsed.value;
 }
 
 describe('declaredSecrets', () => {
@@ -59,12 +67,12 @@ describe('referencedSecrets', () => {
 describe('validateSecretReferences', () => {
   it('is clean for a graph with no secret references', () => {
     const d = doc({ nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/' } }] });
-    expect(validateSecretReferences(d, {})).toEqual([]);
+    expect(validateSecretReferences(d, {}, [])).toEqual([]);
   });
 
   it('reports an undeclared reference as a validation error, not a silent empty string', () => {
     const d = doc({ nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/{{secret:TOKEN}}' } }] });
-    const errors = validateSecretReferences(d, { TOKEN: 'abc123456' });
+    const errors = validateSecretReferences(d, { TOKEN: 'abc123456' }, []);
     expect(errors).toHaveLength(1);
     expect(errors[0].reason).toBe('undeclared');
   });
@@ -74,9 +82,20 @@ describe('validateSecretReferences', () => {
       capabilities: ['secret.read:TOKEN'],
       nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/{{secret:TOKEN}}' } }],
     });
-    const errors = validateSecretReferences(d, {});
+    const errors = validateSecretReferences(d, {}, grants('secret.read:TOKEN'));
     expect(errors).toHaveLength(1);
     expect(errors[0].reason).toBe('unset');
+  });
+
+  it('rejects a document declaration without an independent host grant', () => {
+    const d = doc({
+      capabilities: ['secret.read:TOKEN'],
+      nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/{{secret:TOKEN}}' } }],
+    });
+    const env = { get TOKEN(): string { throw new Error('ungranted environment entry was inspected'); } };
+    const errors = validateSecretReferences(d, env, []);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].reason).toBe('ungranted');
   });
 
   it('passes when the secret is declared, referenced, and set', () => {
@@ -84,17 +103,26 @@ describe('validateSecretReferences', () => {
       capabilities: ['secret.read:TOKEN'],
       nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/{{secret:TOKEN}}' } }],
     });
-    expect(validateSecretReferences(d, { TOKEN: 'abc123456' })).toEqual([]);
+    expect(validateSecretReferences(d, { TOKEN: 'abc123456' }, grants('secret.read:TOKEN'))).toEqual([]);
   });
 });
 
 describe('resolveSecretValues + interpolateSecrets', () => {
+  it('refuses to inspect the environment when the host did not grant the secret', () => {
+    const d = doc({
+      capabilities: ['secret.read:TOKEN'],
+      nodes: [{ id: 'n1', type: 'core.string', params: { value: '{{secret:TOKEN}}' } }],
+    });
+    const env = { get TOKEN(): string { throw new Error('ungranted environment entry was inspected'); } };
+    expect(() => resolveSecretValues(d, env, [])).toThrow(/host did not grant "secret\.read:TOKEN"/);
+  });
+
   it('substitutes a resolved secret into a string param', () => {
     const d = doc({
       capabilities: ['secret.read:TOKEN'],
       nodes: [{ id: 'n1', type: 'http.request', params: { url: 'https://x/?t={{secret:TOKEN}}' } }],
     });
-    const values = resolveSecretValues(d, { TOKEN: 'sekret-value-123' });
+    const values = resolveSecretValues(d, { TOKEN: 'sekret-value-123' }, grants('secret.read:TOKEN'));
     const out = interpolateSecrets(d, values);
     expect(out.nodes[0].params?.url).toBe('https://x/?t=sekret-value-123');
     // The input document is never mutated.
@@ -106,7 +134,7 @@ describe('resolveSecretValues + interpolateSecrets', () => {
       capabilities: ['secret.read:TOKEN'],
       nodes: [{ id: 'n1', type: 'http.request', params: { headers: { Authorization: 'Bearer {{secret:TOKEN}}', Accept: 'application/json' } } }],
     });
-    const values = resolveSecretValues(d, { TOKEN: 'sekret-value-123' });
+    const values = resolveSecretValues(d, { TOKEN: 'sekret-value-123' }, grants('secret.read:TOKEN'));
     const out = interpolateSecrets(d, values);
     expect(out.nodes[0].params?.headers).toEqual({ Authorization: 'Bearer sekret-value-123', Accept: 'application/json' });
   });
@@ -160,10 +188,12 @@ describe('redaction — overlapping and shared secret values (#5446 review)', ()
 });
 
 describe('secret availability and key redaction (#5446 review)', () => {
-  it('reports only set secrets long enough to redact as usable', () => {
+  it('reports only independently granted secrets long enough to redact as usable', () => {
     // A 4-character value is refused at run time, so it must not count as
     // available to `flow validate` either.
-    expect(usableSecretNames({ LONG: 'long-enough', SHORT: '4711', EMPTY: '', UNSET: undefined })).toEqual(['LONG']);
+    const env = { LONG: 'long-enough', OTHER: 'also-long-enough', SHORT: '4711', EMPTY: '', UNSET: undefined };
+    expect(usableSecretNames(env, grants('secret.read:LONG', 'secret.read:SHORT', 'secret.read:EMPTY', 'secret.read:UNSET')))
+      .toEqual(['LONG']);
   });
 
   it('redacts secrets used as object keys and map keys, not only values', () => {
@@ -171,5 +201,21 @@ describe('secret availability and key redaction (#5446 review)', () => {
     const out = redactDeep({ 'key-secret-99': 1, nested: new Map([['key-secret-99', 2]]) }, redaction);
     expect(Object.keys(out)).toEqual(['<secret:K>', 'nested']);
     expect([...(out.nested as Map<string, number>).keys()]).toEqual(['<secret:K>']);
+  });
+});
+
+describe('missingExternalGrants: a host grant never widens', () => {
+  it('covers a network request only with the exact same host', () => {
+    const requested = grants('network.fetch:api.example.com');
+    expect(missingExternalGrants(requested, grants('network.fetch:api.example.com'))).toEqual([]);
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
+      expect(missingExternalGrants(requested, grants(wider)).map((cap) => cap.raw)).toEqual(['network.fetch:api.example.com']);
+    }
+  });
+
+  it('never grants a wildcard or hostless request, even by an identical grant', () => {
+    for (const raw of ['network.fetch:*.example.com', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
+      expect(missingExternalGrants(grants(raw), grants(raw)).map((cap) => cap.raw)).toEqual([raw]);
+    }
   });
 });

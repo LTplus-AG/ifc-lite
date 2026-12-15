@@ -364,6 +364,7 @@ it('#7039 an opened model survives reviewed pause and resume through the require
     { from: ['open', 'modelId'], to: ['walls', 'modelId'] });
   const path = join(dir, 'opened.flow.json');
   await writeFile(path, JSON.stringify(graph));
+  const networkGrant = ['--grant', 'network.fetch:files.cde.example'];
   const bytes = await readFile(resolve(here, '../../../../apps/viewer/public/samples/hello-wall.ifc'));
   const installProvider = () => {
     const model = provider();
@@ -375,7 +376,7 @@ it('#7039 an opened model survives reviewed pause and resume through the require
   installProvider();
   let captured = capture();
   exits();
-  await expect(flowCommand(['run', path, SAMPLE_IFC, '--checkpoint', join(dir, 'refused.json'), '--no-tracking'])).rejects.toThrow('exit 1');
+  await expect(flowCommand(['run', path, SAMPLE_IFC, ...networkGrant, '--checkpoint', join(dir, 'refused.json'), '--no-tracking'])).rejects.toThrow('exit 1');
   expect(captured.err.join('')).toMatch(/opened a different model.*pass --out/);
   vi.restoreAllMocks();
   installProvider();
@@ -383,7 +384,7 @@ it('#7039 an opened model survives reviewed pause and resume through the require
   exits();
   const checkpoint = join(dir, 'opened.json');
   const pausedModel = join(dir, 'paused.ifc');
-  await expect(flowCommand(['run', path, SAMPLE_IFC, '--checkpoint', checkpoint, '--out', pausedModel, '--no-tracking', '--json'])).rejects.toThrow('exit 3');
+  await expect(flowCommand(['run', path, SAMPLE_IFC, ...networkGrant, '--checkpoint', checkpoint, '--out', pausedModel, '--no-tracking', '--json'])).rejects.toThrow('exit 3');
   const digest = (captured.json() as { checkpoint: { proposalDigest: string } }).checkpoint.proposalDigest;
   expect((await createHeadlessContext(pausedModel)).bim.query().byType('IfcWall').count()).toBe(1);
   vi.restoreAllMocks();
@@ -393,7 +394,7 @@ it('#7039 an opened model survives reviewed pause and resume through the require
   const resumedProvider = provider();
   capture();
   const done = join(dir, 'done.ifc');
-  await flowCommand(['resume', path, pausedModel, '--checkpoint', checkpoint, '--out', done, '--no-tracking', '--json']);
+  await flowCommand(['resume', path, pausedModel, ...networkGrant, '--checkpoint', checkpoint, '--out', done, '--no-tracking', '--json']);
   expect(resumedProvider.calls).toEqual([]);
   expect((await createHeadlessContext(done)).bim.query().byType('IfcWall').count()).toBe(1);
   const written = await roles(done);
@@ -427,7 +428,9 @@ it('#7039 refuses persisted and displayed checkpoint outputs containing a declar
   const c = capture();
   exits();
   const checkpoint = join(dir, 'cp.json');
-  await expect(flowCommand(['run', path, SAMPLE_IFC, '--checkpoint', checkpoint, '--no-tracking'])).rejects.toThrow('exit 1');
+  await expect(flowCommand([
+    'run', path, SAMPLE_IFC, '--grant', 'secret.read:CHECKPOINT_TOKEN', '--checkpoint', checkpoint, '--no-tracking',
+  ])).rejects.toThrow('exit 1');
   expect(c.err.join('')).toContain('paused outputs contain a secret');
   expect(c.out.join('') + c.err.join('')).not.toContain(secret);
   await expect(readFile(checkpoint)).rejects.toMatchObject({ code: 'ENOENT' });

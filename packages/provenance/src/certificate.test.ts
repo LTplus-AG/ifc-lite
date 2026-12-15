@@ -12,6 +12,7 @@ import {
   type PropertySetPayload,
   type ResolvedNode,
 } from './index.js';
+import { applyOp, type ModelState } from './merge-model.js';
 
 const KERNEL_VERSION = 'ifc-lite-geometry@0.0.0-test';
 const TRUST_ROOT = 'fnv1a64:0xfeedfacefeedface';
@@ -643,6 +644,79 @@ describe('scalar-delta: non-finite values are rejected', () => {
       ]),
     );
     const result = await verifyCertificate(cert, resolver);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('claim-scalar-delta-before-mismatch');
+  });
+});
+
+describe('verifyCertificate: property-numeric names compare under NFC (#13756)', () => {
+  // Built from code points so no formatter can renormalize the test into passing.
+  const NFC = `${String.fromCharCode(0x00c9)}paisseur`;
+  const NFD = `E${String.fromCharCode(0x0301)}paisseur`;
+
+  /** Before: the pset as authored, with an NFD name. After: one attr-set
+   *  through the merge model, which stores the NFC spelling. */
+  function snapshots(after: number): NodeResolver {
+    const before: PropertySetPayload = { name: 'Pset_WallCommon', properties: [{ name: NFD, value: 1 }] };
+    const base: ModelState = {
+      storeyIds: ['S0'],
+      entities: new Map([
+        ['element:a', { key: 'GUID-a', ifcType: 'IfcWall', storeyId: 'S0', psets: new Map([['pset:a', before]]), meshes: new Map() }],
+      ]),
+    };
+    const next = applyOp(base, { opId: 'op', type: 'attr-set', psetNodeId: 'pset:a', property: NFD, value: after });
+    const updated = next.entities.get('element:a')?.psets.get('pset:a') as PropertySetPayload;
+    expect(updated.properties).toEqual([{ name: NFC, value: after }]);
+    return resolverFromMap(
+      new Map<string, ResolvedNode>([
+        ['pset#before', { kind: 'property-set', payload: before }],
+        ['pset#after', { kind: 'property-set', payload: updated }],
+      ]),
+    );
+  }
+
+  const claim = (property: string, after: number) =>
+    createCertificate({
+      kernelVersion: KERNEL_VERSION,
+      trustRoot: TRUST_ROOT,
+      reads: [],
+      writes: [],
+      claims: [
+        {
+          type: 'scalar-delta',
+          metric: 'property-numeric',
+          property,
+          before: 1,
+          after,
+          delta: after - 1,
+          beforeNodeId: 'pset#before',
+          afterNodeId: 'pset#after',
+        },
+      ],
+    });
+
+  it.each([NFD, NFC])('a true 1 -> 2 claim verifies across both spellings (claim spelled %#)', async (name) => {
+    expect(await verifyCertificate(claim(name, 2), snapshots(2))).toEqual({ ok: true });
+  });
+
+  it('a false 1 -> 3 claim still fails on the after value', async () => {
+    const result = await verifyCertificate(claim(NFD, 3), snapshots(2));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('claim-scalar-delta-after-mismatch');
+  });
+
+  it('a pset holding both spellings is ambiguous and never resolves a value', async () => {
+    const ambiguous: PropertySetPayload = {
+      name: 'Pset_WallCommon',
+      properties: [{ name: NFD, value: 1 }, { name: NFC, value: 2 }],
+    };
+    const resolver = resolverFromMap(
+      new Map<string, ResolvedNode>([
+        ['pset#before', { kind: 'property-set', payload: ambiguous }],
+        ['pset#after', { kind: 'property-set', payload: ambiguous }],
+      ]),
+    );
+    const result = await verifyCertificate(claim(NFD, 2), resolver);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('claim-scalar-delta-before-mismatch');
   });

@@ -99,8 +99,15 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
       ({ opId, type: 'geometry-replace', meshNodeId: 'mesh:a', payload: mesh(positions) }) as const;
     const bad = [...POSITIONS];
     bad[0] = NaN;
-    const outcome = attemptBothOrders(state({}), [replace('a', POSITIONS)], [replace('b', bad)]);
-    expect(outcome.status).toBe('apply-failed');
+    // The order whose LAST write is the bad mesh is the one that fails.
+    expect(attemptBothOrders(state({}), [replace('a', POSITIONS)], [replace('b', bad)])).toMatchObject({
+      status: 'apply-failed',
+      order: 'ab',
+    });
+    expect(attemptBothOrders(state({}), [replace('a', bad)], [replace('b', POSITIONS)])).toMatchObject({
+      status: 'apply-failed',
+      order: 'ba',
+    });
   });
 
   /** One entity holding two psets, or two meshes, whose node ids are NFC-equivalent. */

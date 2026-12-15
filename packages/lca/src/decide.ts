@@ -18,22 +18,25 @@ import { tokens } from './words.js';
 /** Abbreviations that name no material (`z.B.`, `o.ä.`). */
 const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
 /**
- * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`); it is known only as an elision (`d'outre-mer`),
- * a dimension `x` (`3 x 4`), a type (`Typ A`), a symbol before `=` (`d=30`) or French `à`.
+ * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). It is known only as French `à`, German `u.`, an elision
+ * (`d'outre-mer`), a unit after a number (`2 m`), a dimension `x` (`60 cm x 60`), a type (`Typ A`, `KS-L`), a symbol before `=`
+ * (`d=30`) or a fire class (`B-s1, d0`).
  */
 const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
+const KNOWN_BEFORE = /(?:\d|(?:typ|type|variante|klasse|class|ks)\W*)$/;
+const KNOWN_AFTER = /^(?:['’]|\s*=|\W*s\d)/;
 const lonelyLetter = (flat: string) => {
   const text = flat.replace(ABBREVIATED, ' ');
   return [...text.matchAll(LONE)].some(({ 0: l, index: at }) => {
-    const before = text.slice(0, at), after = text.slice(at + 1);
-    return l !== 'a' && !/^['’]/.test(after) && !/^\s*=/.test(after) && !(l === 'x' && /\d\s*$/.test(before) && /^\s*\d/.test(after)) &&
-      !/(?:typ|type|variante|klasse|class)\W*$/.test(before);
+    const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
+    const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
+    return l !== 'a' && l !== 'u' && !dimension && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
   });
 };
-/** The name the decision reads: every `:` part from the kept one on (`MDF Holz: mit PVC`), not just the kept one. */
+/** The name the decision reads: every `:` part (`MDF Holz: mit PVC`, `PU-Kleber: MDF Holz`), not just the one ranking kept. */
 function decidedName(materialName: string): string {
   const { text, parts, kept } = cleaning(normalized(materialName));
-  return kept < 0 ? text : parts.slice(kept).join(' ').replace(/\s+/g, ' ').trim();
+  return kept < 0 ? text : parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 const ENDING = '(?:e|en|er|es|em)?$';

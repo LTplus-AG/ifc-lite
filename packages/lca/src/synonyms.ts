@@ -127,7 +127,7 @@ const SLAB_FORMS = new Set([
   'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
 ]);
 /** `plan de travail`, a worktop only whole (`Plan de sol` is none), read as one word. */
-export const WORKTOP_PHRASE = /plans?\s+de\s+travail/giu;
+export const WORKTOP_PHRASE = /plans?[\s-]+de[\s-]+travail/giu;
 export const WORKTOP_WORD = 'plandetravail';
 const WORKTOP_FORMS = new Set([
   'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD,

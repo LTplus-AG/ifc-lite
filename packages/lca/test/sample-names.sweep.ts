@@ -61,7 +61,7 @@ const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
 const UNIT_FORM = /\b(?:brick|block|stone|stein|kalksandstein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu;
 const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
-const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans? de travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
+const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans?[\s-]+de[\s-]+travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
 const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone|druck|print|folie|foliert/iu;
 const MDF = /\bmdf\b/i;
@@ -111,11 +111,15 @@ const FORMAT = /^(?:nf|df|ks|xl)$/i;
  * an elision (`d'outre-mer`), `x` between numbers, after `Typ` or before `=`.
  */
 const LONE_LETTER = /(?<!\p{L}|\p{N})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|['’]|\s*=)/iu;
-const DIMENSION_X = /\d\s*x\s*\d/giu;
+const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
+/** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
+const UNIT_LETTER = /(\d)\s*\p{L}(?!\p{L})/gu;
+const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})/giu;
+const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
-  if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, '1 1').replace(/[µμ]/gu, 'u'))) return false;
+  if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1').replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
 };
@@ -132,7 +136,7 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const name = authored.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/gu, '');
+  const name = authored.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;

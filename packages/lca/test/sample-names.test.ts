@@ -240,6 +240,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granitplatte cut', 'Granite tiles gloss', 'Granite slab hochglanz', 'Granitplatte high gloss', 'Granite tiles KS', 'Granite tiles K-S',
       'Granite tiles NF', 'Granite tiles 2DF', 'Granite worktop KS', 'h.p.l. granite worktop', 'H.-P.-L. granite worktop', 'Granite tiles p.u.',
       'Granite tiles P U', 'Granite tiles p-u', 'm.d.f. granite tiles', 'Granite worktop floor',
+      // /code-review on bc967a0a58: a binder before the colon.
+      'PU-Kleber: MDF Holz',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -259,7 +261,10 @@ describe('sample material names (#13669, #13691)', () => {
     // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
     const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012', 'Granitplatte gestockt': '11.015',
       'Granite worktop leathered': '21.007', 'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
-      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=30 mm': '11.015', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012' };
+      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=30 mm': '11.015',
+      // /code-review on bc967a0a58: units, dimensions, sand-lime types, fire classes, `u.`, a dashed `plan-de-travail`.
+      'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'Granitplatte 2 m': '11.015', 'MDF Platte B-s1, d0': '07.012',
+      'Sand lime brick KS-L 2DF': '02.002', 'Granitplatte geschliffen u. geflammt': '11.015', 'Plan-de-travail en granit': '21.007', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012' };
     expect(await assigned(Object.keys(said))).toEqual(said);
     // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
     const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });
@@ -282,7 +287,8 @@ describe('sample material names (#13669, #13691)', () => {
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
     const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=30 mm', '11.015'],
-      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012']];
+      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'], ['Granitplatte 2 m', '11.015'],
+      ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Granitplatte geschliffen u. geflammt', '11.015'], ['Plan-de-travail en granit', '21.007'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });
 });

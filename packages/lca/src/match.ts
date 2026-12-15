@@ -157,7 +157,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
 
 /** Dataset entries a name's negations leave: `Beton ohne Bewehrung` drops Stahlbeton. */
 export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
-  const excludedWords = termWords(nameNegations(name).excluded);
+  const excludedWords = termWords(nameNegations(normalized(name)).excluded);
   return indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => e.material);
 }
 

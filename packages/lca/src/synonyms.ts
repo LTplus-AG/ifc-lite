@@ -117,6 +117,8 @@ export const QUALIFIERS = new Set([
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
   'staerke', 'epaisseur', 'thickness', 'breite', 'hoehe', 'laenge', 'grossformat', 'stk', 'stueck', 'innenwand', 'aussenwand', 'trennwand',
   'cloison', 'partition', 'partitions', 'bad', 'sockel',
+  // Engineering units (`15MPa`; `kN` is a short qualifier) (Astra on 715ad158c7)
+  'mpa', 'kpa', 'gpa',
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
@@ -140,13 +142,17 @@ const WORKTOP_FORMS = new Set([
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',
   'cladding', 'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard', 'mitteldichte', 'medium', 'density', 'densite', 'moyenne',
+  'lastra', 'lastre', 'pannello', 'pannelli',
 ]);
+/** A treated or shaped board is still the board (`MDF lackiert`, `Panneau MDF hydrofuge`, `MDF Sockelleiste`) (Opus on 715ad158c7). */
+const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'furniert', 'veneered', 'melaminbeschichtet', 'beschichtet', 'grundiert',
+  'feuchtebestaendig', 'hydrofuge', 'ignifuge', 'laque', 'laquee', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste']);
 /** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
 export function formsOf(key: string): ReadonlySet<string> {
   if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
   if (key in STONE_SLABS) return SLAB_FORMS;
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
-  return BOARD_FORMS;
+  return MDF_FORMS;
 }
 /**
  * Whether `word` contradicts the forms: a floor, roof or ceiling beside a worktop is a second form, not a place (`Granite worktop
@@ -165,11 +171,15 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
  * (Opus on 5442a61500). With an id, a level or {@link QUALIFIERS} they are the only words such a part may hold.
  */
 export const WRAPPER_WORDS = new Set(['basic', 'casework', 'furniture', 'systems', 'curtain', 'panel', 'panels', 'compound', 'model', 'models', 'specialty', 'equipment', 'millwork', 'moebel', 'innenausbau', 'ausbau', 'schreiner',
-  'schreinerarbeiten', 'waende', 'mobilier', 'meuble', 'meubles', 'menuiserie', 'agencement']);
-/** A `:` part that is an id or a level (`123456`, `EG`, `1.OG`, `Level 2`, `Étage B`), folded. */
-export const ID_OR_LEVEL = /^[^a-z]*$|^\W*(?:\d+\W*)?(?:eg|og|ug|dg|kg|level|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\W*(?:\d{1,3}[a-z]?|[a-z]))?\W*$/;
+  'schreinerarbeiten', 'waende', 'mobilier', 'meuble', 'meubles', 'menuiserie', 'agencement',
+  // Revit categories and families, and IFC layer functions (`Doors:MDF board`, `M_Single-Flush:MDF`, `Core:MDF board`) (Opus on 715ad158c7)
+  'doors', 'tueren', 'portes', 'windows', 'fenster', 'fenetres', 'railings', 'stairs', 'columns', 'column', 'structural', 'framing', 'rectangular',
+  'single', 'flush', 'wandbekleidung', 'einbaumoebel', 'structure', 'core', 'substrate', 'finish', 'layer', 'schicht', 'couche', 'bekleidung',
+  'verkleidung', 'belag', 'tragschicht']);
+/** A `:` part that is an id or a level (`123456`, `EG`, `1. Obergeschoss`, `Level 2`, `1er étage`, `Rez-de-chaussée`), folded. */
+export const ID_OR_LEVEL = new RegExp(String.raw`^[^a-z]*$|^\W*(?:\d+\W*(?:er|e|st|nd|rd|th)?\W*)?(?:eg|og|ug|dg|kg|level|etage|(?:erd|ober|unter|dach)?geschoss|attika|niveau|storey|stockwerk|ebene|rdc|rez\W*de\W*chaussee|sous\W*sol|ground\W*floor|basement|piano\W*terra)(?:\W*(?:\d{1,3}[a-z]?|[a-z]))?\W*$`);
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'kn', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);

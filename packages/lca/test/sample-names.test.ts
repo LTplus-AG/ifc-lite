@@ -75,14 +75,19 @@ describe('sample material names (#13669, #13691)', () => {
     // Ranking reads the normalized name: full-width letters rank as plain ones (mutation on 09d6ad68a9).
     expect(lexicalMatch({ name: 'ＭＤＦ' }, dataset, 1)[0]?.code).toBe('07.012');
     // The model matcher's admissible list reads the name as ranking does: an invisible mark keeps the negation (/code-review on bc967a0a58).
-    const negated = admissible('Beton ohne Bewehrung', dataset).map((m) => m.code);
-    expect(['Beton ohne Bew\u200behrung', 'Beton ohne Bew\ufeffehrung'].map((n) => admissible(n, dataset).map((m) => m.code))).toEqual([negated, negated]);
+    // Fixed ids, not one admissible list against another (CodeRabbit on 715ad158c7): the reinforcing steel is out, plain concrete in.
+    for (const n of ['Beton ohne Bewehrung', 'Beton ohne Bew\u200behrung', 'Beton ohne Bew\ufeffehrung']) {
+      const codes = admissible(n, dataset).map((m) => m.code);
+      expect([n, codes.includes('06.003'), codes.includes('01.002')]).toEqual([n, false, true]);
+    }
+    expect(admissible('Beton mit Bewehrung', dataset).map((m) => m.code)).toContain('06.003');
     // Every final check reads that name too: a hidden or wide spelling assigns what the plain one does (Astra and Opus on 88a8b55094).
     const spellings = [['Stahl\u00adbeton', 'Stahlbeton'], ['Ｂｅｔｏｎ ｍｉｔ Ｂｅｗｅｈｒｕｎｇ', 'Beton mit Bewehrung'], ['Beton mit Bew\u200behrung', 'Beton mit Bewehrung'],
       ['EPS ２００', 'EPS 200'], ['oh\u00adne Putz: Kalksandstein', 'ohne Putz: Kalksandstein'], ['Kalk\u00adsandstein', 'Kalksandstein']];
     const read = await assigned(spellings.flat());
-    expect(read['Kalksandstein']).toBe('02.002');
-    expect(spellings.map(([odd]) => [odd, read[odd]])).toEqual(spellings.map(([odd, plain]) => [odd, read[plain]]));
+    // Fixed codes for both spellings (CodeRabbit on 715ad158c7); on the synthetic fixture only Kalksandstein is assigned.
+    const expected: Record<string, string | null> = { Stahlbeton: null, 'Beton mit Bewehrung': null, 'EPS 200': null, 'ohne Putz: Kalksandstein': null, Kalksandstein: '02.002' };
+    expect(spellings.map(([odd, plain]) => [odd, read[odd], read[plain]])).toEqual(spellings.map(([odd, plain]) => [odd, expected[plain], expected[plain]]));
     const reversed = ['brick sand lime', 'block Calcium silicate', 'Silico-calcaire brique', 'Calcium silicate Mauerwerk', 'maçonnerie Silico-calcaire'];
     expect(await assigned(reversed)).toEqual(all(reversed, '02.002'));
   });
@@ -278,7 +283,9 @@ describe('sample material names (#13669, #13691)', () => {
       // CodeRabbit on 5442a61500: a privative across a `:` part.
       'Sand lime brick mortar: free',
       // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
-      'Kalksandstein Mörtel: frei', 'Sand lime brick mortar: free',       'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
+      'Kalksandstein Mörtel: frei', 'Sand lime brick mortar: free',       'MDF board PU 20', 'MDF board PU-20', 'Granitplatte EP 20', 'MDF Platte ohne Formaldehyd', 'MDF Platte formaldehydfrei', 'M_Granite:MDF board',
+      'Compound:MDF board', 'MDF board compound: Ceiling', 'Doors:MDF board:Oak', 'Ground Floor:Granite worktop floor',
+      'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
       'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
       'Granite slab:Oak', 'MDF board: PU', 'Floors:Granite worktop', 'Granitplatte rau', 'Granite slab sandblasted', 'Granite slab textured',
       'Granite worktop sandblasted', 'Granite worktop textured', 'Granite slab + EP 20 m²', 'Granite slab + EP 20 m³',
@@ -317,6 +324,15 @@ describe('sample material names (#13669, #13691)', () => {
       'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
       'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=30 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
       'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      // Opus and Astra on 715ad158c7: trademark signs, spelled-out levels, Revit categories and families, IFC layers, type marks, MDF
+      // treatments and uses, Italian boards, engineering units.
+      'MDF™ Platte 19 mm': '07.012', 'Erdgeschoss:MDF Platte': '07.012', '1. Obergeschoss:MDF Platte': '07.012', 'Rez-de-chaussée:Panneau MDF': '07.012',
+      'Sous-sol:Brique silico-calcaire': '02.002', 'Ground Floor:Granite worktop': '21.007', 'Doors:MDF board': '07.012',
+      'M_Single-Flush:MDF 0915 x 2134mm': '07.012', 'Compound Ceiling:MDF board 19mm': '07.012', 'Core:MDF board': '07.012',
+      'Belag:Granite slab': '11.015', 'Granite slab:Belag': '11.015', 'T-01:MDF board': '07.012', 'MDF board T-01': '07.012', 'IW 175 MDF board': '07.012',
+      'AW 01:MDF board': '07.012', 'F-02 MDF Platte': '07.012', 'MDF Platte lackiert': '07.012', 'Panneau MDF hydrofuge': '07.012',
+      'MDF Sockelleiste': '07.012', 'Lastra in MDF 19 mm': '07.012', 'Pannello MDF 19 mm': '07.012', 'MDF board 15MPa': '07.012',
+      'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012',
       // Mutation on 8552e5b9a6: `λ` is in the closed set.
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.

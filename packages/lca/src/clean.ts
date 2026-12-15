@@ -120,10 +120,10 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
 }
 
 /**
- * An authored name as every matching step reads it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
+ * An authored name as every matching step reads it: trademark signs dropped (`MDF™`, not NFKC's `MDFTM`), NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
  * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`, `−`), a modifier apostrophe an apostrophe (`dʼ`).
  */
-const nfkcDashed = (name: string) => name.normalize('NFKC').replace(/\p{Dash}/gu, '-');
+const nfkcDashed = (name: string) => name.replace(/[™℠©]/gu, ' ').normalize('NFKC').replace(/\p{Dash}/gu, '-');
 export const normalized = (name: string) =>
   nfkcDashed(name).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
 /**

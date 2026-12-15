@@ -64,10 +64,28 @@ const WRAPPED = WRAPPED_TYPES.flatMap((t) => [
   // Opus on 5442a61500: English and compound materials in a wrapper part.
   `${t}:Marble`, `Plastic:${t}:123456`, `${t}:Kupfer`, `${t}:Marmorplatte`, `${t}:Oak`, `Basic Wall:${t}:Limestone`,
 ]);
+/**
+ * Names a BIM author types (Opus and Astra on 715ad158c7): spelled-out levels, Revit categories and families, IFC `Material:Layer`,
+ * type marks, MDF treatments and uses, Italian boards, engineering units, trademark signs.
+ */
+const REALISTIC_TYPES = ['MDF board', 'MDF Platte 19 mm', 'Panneau MDF', 'Sand lime brick 175', 'Kalksandstein', 'Granite slab', 'Granitplatte', 'Granite worktop'];
+const REALISTIC = [
+  ...REALISTIC_TYPES.flatMap((t) => ['Erdgeschoss', '1. Obergeschoss', 'Untergeschoss', 'Dachgeschoss', 'Attika', 'Rez-de-chaussée', 'RDC', 'Sous-sol',
+    '1er étage', 'Ground Floor', 'Basement', 'Piano terra', 'Doors', 'Türen', 'Portes', 'Windows', 'Fenster', 'Fenêtres', 'Railings', 'Stairs',
+    'Columns', 'Structural Framing', 'M_Rectangular Column', 'M_Single-Flush', 'Wandbekleidung', 'Einbaumöbel', 'Compound Ceiling', 'Structure',
+    'Core', 'Substrate', 'Finish', 'Layer', 'Schicht', 'Tragschicht', 'Couche', 'Bekleidung', 'Verkleidung', 'Belag', 'T-01', 'AW 01', 'IW 175']
+    .flatMap((w) => [`${w}:${t}`, `${t}:${w}`, `${w}:${t}:123456`])),
+  ...REALISTIC_TYPES.flatMap((t) => ['T-01', 'F-02', 'IW 175', 'K01', 'PU 20', 'EP 20', 'PU-20', '15MPa', '15 MPa', '5kN/m²', '15N/mm²', '2 kN/m']
+    .flatMap((w) => [`${t} ${w}`, `${w} ${t}`])),
+  ...['lackiert', 'weiss lackiert', 'painted', 'primed', 'furniert', 'melaminbeschichtet', 'beschichtet', 'grundiert', 'feuchtebeständig', 'hydrofuge',
+    'ignifuge', 'laqué', 'Paneel', 'Verkleidung', 'Holzwerkstoff', 'Sockelleiste', 'formaldehydfrei', 'ohne Formaldehyd']
+    .flatMap((w) => [`MDF Platte ${w}`, `Panneau MDF ${w}`, `Sand lime brick ${w}`, `Granitplatte ${w}`]),
+  'Lastra in MDF 19 mm', 'Pannello MDF 19 mm', 'Lastra in granito', 'MDF™ Platte 19 mm', 'MDF® Platte 19 mm', 'MDF© Platte', 'Kalksandstein™ 175',
+];
 /** Names with no decisive key and a letter outside the closed set: as on main. */
 const OUT_OF_SCOPE = ['Kalksandstein Wienerberger Łódź', 'Brettschichtholz Fichte č', 'Beton ΔT 20', 'Stahl α', 'EPS ε', 'Beton C25/30 Š', 'Holz Ł', 'Stahlbeton Ω', 'Bew\ufff9ehrung', 'МDF Holz PVC'];
 
-export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])), ...WRAPPED, ...OUT_OF_SCOPE])];
+export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])), ...WRAPPED, ...REALISTIC, ...OUT_OF_SCOPE])];
 
 /** What `match` (this branch's `matchMaterials`, or a ref's in the baseline script) assigns each name. */
 export async function assignedAll(match: typeof matchMaterials, dataset: LcaDataset, names: readonly string[]): Promise<Map<string, string | null>> {
@@ -101,7 +119,7 @@ const KNOWN = [
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
   'antik', 'satiniert', 'feingeschliffen', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'rectifiée?',
-  'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
+  'cloison', 'bad', 'sockel', '[mkg]pa', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
 ];
 /**
  * The words a decisive pick may stand beside, typed out here rather than read
@@ -130,9 +148,10 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '11.017': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'platten?', 'fliesen?', 'dalles?', 'plaques?',
     'polished', 'poliert', 'polie?', 'gloss', 'glossy', 'hochglanz'],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
-    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding', ...STONE_FINISH],
+    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding', 'lastr[ae]', 'pannell[oi]', 'lackiert', 'painted', 'primed', 'furniert', 'veneered', '(?:melamin)?beschichtet',
+    'grundiert', 'feuchtebeständig', 'hydrofuge', 'ignifuge', 'laquée?', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste', ...STONE_FINISH],
 };
-const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|mk|ae|ca|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|kn|mk|ae|ca|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Sand-lime formats, known beside Kalksandstein only. */
@@ -145,6 +164,8 @@ const LONE_LETTER = /(?<!\p{L})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
 const UNIT_LETTER = /(\d)\s*[mltgwnhsv](?!\p{L})(?![^\p{L}\p{N}]+[a-wyz](?![\p{L}\p{N}])(?!\s*=|\P{L}*s\d))/giu;
+/** A unit per length or mass after a number (`2 kN/m`, `2kg/m`). */
+const PER_UNIT = /(\d)\s*\p{L}{1,2}\s*\/\s*[mltgwnhsv](?!\p{L})/giu;
 const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.`, or `ep` before a length; a bare `EP` is a code. */
 const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})\.?|ep\.?(?=\s*[\d.,]+\s*(?:mm|cm|dm|m)(?![\p{L}\d])))/giu;
@@ -156,15 +177,17 @@ const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
 const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ä(?:\.|$))/giu;
 /** A `:` wrapper part: an id, a level, or Revit categories, trades and known words only, typed here apart from the matcher. */
-const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\P{L}*(?:\d{1,3}\p{L}?|\p{L}))?\P{L}*$/iu;
-const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings)$/iu;
+const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*(?:er|e|st|nd|rd|th)?\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|(?:erd|ober|unter|dach)?geschoss|attika|niveau|storey|stockwerk|ebene|rdc|rez\P{L}+de\P{L}+chaussée|sous\P{L}+sol|ground\P{L}+floor|basement|piano\P{L}+terra)(?:\P{L}*(?:\d{1,3}\p{L}?|\p{L}))?\P{L}*$/iu;
+const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings|doors|türen|portes|windows|fenster|fenêtres|railings|stairs|columns?|structural|framing|rectangular|single|flush|(?:wand)?bekleidung|einbaumöbel|structure|core|substrate|finish|layer|(?:trag)?schicht|couche|verkleidung|belag)$/iu;
 const KNOWN_WORD = new RegExp(`^(?:${KNOWN.join('|')})$`, 'iu');
+/** A type mark (`T-01`, `IW 175`), not a plastic code (`PU 20`), typed here apart from the matcher. */
+const TYPE_MARK = /(?<![\p{L}\d.])(?!(?:PU|PE|PS|PP|EP|UF|MF|PF|PA|PC)(?!\p{L}))\p{Lu}{1,2}[- ]?\d{1,4}(?![\p{L}\d])/gu;
 const wrapper = (part: string) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : KNOWN_WORD.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (text: string, now: string) => {
   const affirmed = text.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ');
-  const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1');
+  const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(PER_UNIT, '$1').replace(UNIT_LETTER, '$1');
   if (LETTER_PAIR.test(plainLetters)) return false;
   if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u').replace(/λ/gu, ' '))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
@@ -183,7 +206,7 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const dashed = authored.normalize('NFKC').replace(/\p{Dash}/gu, '-');
+  const dashed = authored.replace(/[™℠©]/gu, ' ').normalize('NFKC').replace(/\p{Dash}/gu, '-');
   const name = dashed.replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
@@ -195,7 +218,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
   // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
-  const parts = affirmed.split(':'), keyed = parts.filter((p) => KEYED.test(p));
+  const parts = affirmed.replace(TYPE_MARK, ' ').split(':'), keyed = parts.filter((p) => KEYED.test(p));
   if (parts.some((p) => !KEYED.test(p) && !wrapper(p))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
   if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
@@ -204,7 +227,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (stone && now !== '07.012' && STONE_FINISHED.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
   if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
-  // A floor, roof or ceiling beside a worktop names a second form.
-  if (now === '21.007') return stone && WORKTOP_FORM.test(name) && !/(?<!\p{L})(?:floor|boden|sol|plancher|roof|dach|toiture|ceiling|decke|plafond)(?!\p{L})/iu.test(affirmed);
+  // A floor, roof or ceiling beside a worktop names a second form, outside a level part (`Ground Floor:Granite worktop`).
+  if (now === '21.007') return stone && WORKTOP_FORM.test(name) && !/(?<!\p{L})(?:floor|boden|sol|plancher|roof|dach|toiture|ceiling|decke|plafond)(?!\p{L})/iu.test(parts.filter((p) => !ID_LEVEL.test(p.trim())).join(':'));
   return now === '07.012' && mdf;
 }

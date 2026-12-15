@@ -22,6 +22,11 @@ const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\
 const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
+/**
+ * A type mark (`T-01`, `IW 175`, `K01`) as authored: no code, unless its letters are a
+ * plastic or resin (`PU 20`, `EP 20 m²`) (Opus on 715ad158c7).
+ */
+const TYPE_MARK = /(?<![\p{L}\d.])(?!(?:PU|PE|PS|PP|EP|UF|MF|PF|PA|PC)\b)[A-Z]{1,2}[- ]?\d{1,4}(?![\p{L}\d])/gu;
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
 const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**
@@ -111,7 +116,8 @@ export function undecided(
   // A key with no entry (`granit`) reached the entry through its family; the same allowlist applies (`Mastic pour plan de travail en granit`).
   const stems = concepts.filter((c) => c.key in NO_ENTRY_FAMILY);
   const byStem = units.length === 0;
-  const binder = words.map(isBinder);
+  // Revit's `Compound Ceiling` is a category, not a filler.
+  const binder = words.map((w, i) => isBinder(w) && !(w === 'compound' && /^(?:ceiling|wall|floor)s?$/.test(words[i + 1] ?? '')));
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
@@ -131,6 +137,8 @@ export function undecided(
   if (deciding.length === 0) return true;
   // A character outside the closed set may hide another key or material (`M̶D̶F̶ Holz`, `🅟🅤 MDF Platte`, `MDF Holz: ρU`).
   if (outsideCharset(materialName)) return true;
+  // KBOB's MDF is UF-bonded; a formaldehyde-free board is another product, said either way (`formaldehydfrei`, `ohne Formaldehyd`).
+  if (/formald[eé]hyd/iu.test(read)) return true;
   // `plan de travail` split by marks or digits is no worktop phrase (`plan;de;travail`, `plan;;de`, `plan 2 de`), though the synonyms read it as one.
   if (/(?<!\p{L})plans?\P{L}*[^\p{L}\s-]\P{L}*de(?!\p{L})|(?<!\p{L})de\P{L}*[^\p{L}\s-]\P{L}*travail(?!\p{L})/iu.test(read)) return true;
   // A `:` part without a deciding key must be a wrapper: an id, a level, a Revit category or qualifiers only (`Casework:MDF board:123456`,
@@ -140,7 +148,7 @@ export function undecided(
   const level = parts.map((p, k) => !keyed[k] && ID_OR_LEVEL.test(folded(p)));
   if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
@@ -148,7 +156,7 @@ export function undecided(
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = [...decidingWords];
   const rest = words.flatMap((w, i) => {
-    if (without.has(i)) return [];
+    if (without.has(i) || level[partOf[i]]) return [];
     const at = unitWords.indexOf(w);
     if (at >= 0) unitWords.splice(at, 1);
     return at < 0 ? [[w, i] as const] : [];

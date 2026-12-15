@@ -180,8 +180,8 @@ const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*�
 const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*(?:er|e|st|nd|rd|th)?\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|(?:erd|ober|unter|dach)?geschoss|attika|niveau|storey|stockwerk|ebene|rdc|rez\P{L}+de\P{L}+chaussée|sous\P{L}+sol|ground\P{L}+floor|basement|piano\P{L}+terra)(?:\P{L}*(?:\d{1,3}\p{L}?|\p{L}))?\P{L}*$/iu;
 const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings|doors|türen|portes|windows|fenster|fenêtres|railings|stairs|columns?|structural|framing|rectangular|single|flush|(?:wand)?bekleidung|einbaumöbel|structure|core|substrate|finish|layer|(?:trag)?schicht|couche|verkleidung|belag)$/iu;
 const KNOWN_WORD = new RegExp(`^(?:${KNOWN.join('|')})$`, 'iu');
-/** A type mark (`T-01`, `IW 175`), not a plastic code (`PU 20`), typed here apart from the matcher. */
-const TYPE_MARK = /(?<![\p{L}\d.])(?!(?:PU|PE|PS|PP|EP|UF|MF|PF|PA|PC)(?!\p{L}))\p{Lu}{1,2}[- ]?\d{1,4}(?![\p{L}\d])/gu;
+/** A type mark (`T-01`) or wall type (`IW 175`), not a code before a number (`PU 20`, `GK 12.5`), typed here apart from the matcher. */
+const TYPE_MARK = /(?<![\p{L}\d.])(?:\p{Lu}-\d+|(?:IW|AW|TW)[- ]?\d+)(?![\p{L}\d])/gu;
 const wrapper = (part: string) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : KNOWN_WORD.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
@@ -213,6 +213,8 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (now === null) return sandLime || stone || mdf;
   // A character outside the closed set, or `plan de travail` split by marks, decides nothing.
   if (OUTSIDE.test(dashed)) return false;
+  // KBOB's MDF is UF-bonded: a formaldehyde-free board, negated or not, is another product.
+  if (/formald[eé]h?[iy]d/iu.test(name)) return false;
   if (/(?<!\p{L})plans?\P{L}*[^\p{L}\s-]\P{L}*de(?!\p{L})|(?<!\p{L})de\P{L}*[^\p{L}\s-]\P{L}*travail(?!\p{L})/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');

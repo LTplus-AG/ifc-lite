@@ -284,7 +284,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Sand lime brick mortar: free',
       // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
       'Kalksandstein Mörtel: frei', 'MDF board PU 20', 'MDF board PU-20', 'Granitplatte EP 20', 'MDF Platte ohne Formaldehyd', 'MDF Platte formaldehydfrei', 'M_Granite:MDF board',
-      'Compound:MDF board', 'MDF board compound: Ceiling', 'Doors:MDF board:Oak', 'Ground Floor:Granite worktop floor',
+      'MDF board PU20', 'Granitplatte EP20', 'MDF Platte GK 12.5', 'MDF board CW 50', 'Granitplatte GF 30', 'Pannello MDF senza formaldeide',
+      'Backstein compound wall', 'Backstein compound: Wall', 'Compound: Ceiling:MDF board', 'MDF board T 01',       'Compound:MDF board', 'MDF board compound: Ceiling', 'Doors:MDF board:Oak', 'Ground Floor:Granite worktop floor',
       'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
       'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
       'Granite slab:Oak', 'MDF board: PU', 'Floors:Granite worktop', 'Granitplatte rau', 'Granite slab sandblasted', 'Granite slab textured',
@@ -332,7 +333,7 @@ describe('sample material names (#13669, #13691)', () => {
       'Belag:Granite slab': '11.015', 'Granite slab:Belag': '11.015', 'T-01:MDF board': '07.012', 'MDF board T-01': '07.012', 'IW 175 MDF board': '07.012',
       'AW 01:MDF board': '07.012', 'F-02 MDF Platte': '07.012', 'MDF Platte lackiert': '07.012', 'Panneau MDF hydrofuge': '07.012',
       'MDF Sockelleiste': '07.012', 'Lastra in MDF 19 mm': '07.012', 'Pannello MDF 19 mm': '07.012', 'MDF board 15MPa': '07.012',
-      'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012',
+      'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012', 'TW 3:MDF board': '07.012',
       // Mutation on 8552e5b9a6: `λ` is in the closed set.
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.
@@ -358,7 +359,7 @@ describe('sample material names (#13669, #13691)', () => {
 
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {
     const wrong: [string, string][] = [
-      ['EG PVC:MDF Platte', '07.012'], ['Granite slab:PU', '11.015'],
+      ['MDF Platte GK 12.5', '07.012'], ['MDF board PU20', '07.012'], ['Pannello MDF senza formaldeide', '07.012'], ['EG PVC:MDF Platte', '07.012'], ['Granite slab:PU', '11.015'],
       ['Granite tiles without resin, ceramic', '11.015'], ['Granite tiles sealant', '11.015'], ['Granite tiles', '21.007'],
       ['Granite worktop', '11.015'], ['Granitplatte Fuge', '11.015'], ['Granite tiles mastic', '11.015'], ['Granite tiles Fugenversiegelung', '11.015'],
       ['Granitplatte Dichtmasse', '11.015'], ['Bonding agent for granite tiles', '11.015'], ['Artificial granite worktop', '21.007'],

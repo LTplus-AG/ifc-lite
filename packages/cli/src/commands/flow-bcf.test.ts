@@ -16,6 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const preload = resolve(here, '../test/bcf-publication-preload.mjs');
 const executable = resolve(here, '../../dist/index.js');
 const model = resolve(here, '../../../../apps/viewer/public/samples/hello-wall.ifc');
+const FLOW_GRANTS = ['--grant', 'network.fetch:bcf-peer.test', '--grant', 'secret.read:BCF_TOKEN'];
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
@@ -62,7 +63,7 @@ async function setup(options: Parameters<typeof startLocalBcfServer>[0] = {}) {
   });
   const write = async (type: string, params: Record<string, string>) => {
     await writeFile(graph, JSON.stringify(document(type, params)));
-    return run(['run', graph, model, '--no-tracking', '--json']);
+    return run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json']);
   };
   const entries = async () => {
     const listed = await run(['bcf', 'list']);
@@ -82,7 +83,7 @@ it.each(['literal', 'Player'] as const)('native %s id bearer preserves topic/com
     edges: [{ from: ['write', 'guids'], to: ['comment', 'topicGuid'] }],
     outputs: [{ nodeId: 'comment', port: 'created', label: 'Comment' }] };
   await writeFile(graph, JSON.stringify(doc));
-  const result = await run(['run', graph, model, '--no-tracking', '--json',
+  const result = await run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json',
     ...(source === 'Player' ? ['--input', 'write.token=id'] : [])]);
   expect(peer.state.acceptedWrites).toBe(2);
   const retained = [...peer.state.topics.values()][0];
@@ -119,7 +120,7 @@ it.each([['bcf.createTopic', 'literal'], ['bcf.createTopic', 'Player'],
       inputs: source === 'Player' ? [{ nodeId: 'write', param: 'token', label: 'BCF token', kind: 'scalar' }] : [],
       outputs: [{ nodeId: 'write', port: type === 'bcf.createTopic' ? 'topics' : 'created', label: 'Published object' }] };
     await writeFile(graph, JSON.stringify(doc));
-    const result = await run(['run', graph, model, '--no-tracking', '--json',
+    const result = await run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json',
       ...(source === 'Player' ? ['--input', `write.token=${token}`] : [])]);
     expect(peer.state.acceptedWrites).toBe(type === 'bcf.createTopic' ? 1 : 2);
     expect(peer.state.receivedWrites).toBe(type === 'bcf.createTopic' ? 1 : 2);

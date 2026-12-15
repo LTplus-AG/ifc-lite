@@ -51,7 +51,7 @@ pub(super) fn build_spatial_nodes_recursive(
     }
     // Mark as visited (considered) BEFORE the depth check below, not after: a
     // node excluded for being too deep must still count as "reached" for the
-    // orphan-fill loop's purposes (see build_spatial_hierarchy). Marking it
+    // orphan-fill loop's purposes (see SpatialMaps::rescue_orphans). Marking it
     // only on the success path left `visited` unable to distinguish "the walk
     // never found this entity at all" (genuinely orphaned, worth rescuing)
     // from "the walk found it and deliberately excluded it" (must stay

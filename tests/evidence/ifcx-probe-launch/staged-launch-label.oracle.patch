@@ -1,0 +1,7 @@
+diff --git a/scripts/perf/load-scoreboard-launch.mjs b/scripts/perf/load-scoreboard-launch.mjs
+--- a/scripts/perf/load-scoreboard-launch.mjs
++++ b/scripts/perf/load-scoreboard-launch.mjs
+@@ -49,2 +49,3 @@ export const launchLabel = (rec) => {
+   if (mode !== 'cdp') return mode;
++  if (rec?.fixturesStaged) return 'cdp+staged';
+   // Unstaged CDP records from before fixtureRead was recorded, or with fixture paths unknown, match nothing.

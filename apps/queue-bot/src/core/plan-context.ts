@@ -5,7 +5,7 @@
 /** Shared per-tick state for the `plan` passes. */
 
 import type { QueuePolicy } from './policy.js';
-import type { Action, DoMemory, GrokEvent, MutatingAction, PrState, World } from './world.js';
+import type { Action, BatchMemory, DoMemory, GrokEvent, MutatingAction, PrState, World } from './world.js';
 
 export class PlanContext {
   readonly actions: Action[] = [];
@@ -16,6 +16,8 @@ export class PlanContext {
   readonly grokAvailable: boolean;
   /** Per-PR note for this tick's `Queue` check (ejections, removals). */
   readonly notes = new Map<number, string>();
+  /** Commands left unapplied and unseen, so a later tick reads them again. */
+  readonly deferred: number[] = [];
   private readonly deletedRefs = new Set<string>();
   private readonly cancelledRuns = new Set<string>();
 
@@ -64,6 +66,17 @@ export class PlanContext {
     if (this.cancelledRuns.has(key)) return;
     this.cancelledRuns.add(key);
     this.mutate({ kind: 'cancelRuns', batchId, ref, sha });
+  }
+
+  /** A PR read in part, or missing from a partial PR list: nothing acts on it this tick (#13700). */
+  readInPart(n: number): boolean {
+    const p = this.prs.get(n);
+    return p ? p.readIncomplete === true : this.world.prsIncomplete === true && !this.world.closedPrs?.includes(n);
+  }
+
+  /** A batch with an unmerged member read in part: nothing in it is judged, ejected or merged until a full read (#13704 review). */
+  batchFrozen(b: BatchMemory): boolean {
+    return b.entries.some((e) => !e.merged && this.readInPart(e.pr));
   }
 
   /** Relays a Grok event if the kill switch allows it and the policy subscribes to its kind. */

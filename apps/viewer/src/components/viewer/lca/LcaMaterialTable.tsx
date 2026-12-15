@@ -62,7 +62,12 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 <Button type="button" variant="link" className="h-auto w-full justify-start truncate p-0 text-left text-xs font-normal text-foreground" title={t('lcaPanel.select', { material: label })} onClick={() => selectCostTargets(row.elementIds.map(resolveEntityRef))}>
                   <span className="truncate">{label}</span>
                 </Button>
-                <span className="text-muted-foreground">{t('lcaPanel.elements', { count: row.elementIds.length })}</span>
+                {/* The quantity sits with the element count, so the impact column holds one number. */}
+                <span className="block text-muted-foreground">
+                  {t('lcaPanel.elements', { count: row.elementIds.length })}
+                  {row.quantity && ` · ${format(row.quantity.value)} ${row.quantity.unit}`}
+                </span>
+                {row.quantity && row.issueCount > 0 && <span className="block text-warn">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
               </td>
               <td className="py-1 pr-1" title={entryLabel}>
                 {/* The badge keeps its place; only the entry name truncates. */}
@@ -72,14 +77,8 @@ export function LcaMaterialTable({ result, dataset, indicator, overrides, format
                 </div>
               </td>
               {/* A quantity means at least one row was calculated; otherwise the sum is no impact, not zero. */}
-              <td className="py-1 text-right tabular-nums">
-                {row.quantity ? (
-                  <>
-                    {format(row.impacts[indicator].total)}
-                    <span className="block text-muted-foreground">{`${format(row.quantity.value)} ${row.quantity.unit}`}</span>
-                    {row.issueCount > 0 && <span className="block text-warn">{t('lcaPanel.rowPartial', { count: row.issueCount })}</span>}
-                  </>
-                ) : '–'}
+              <td className="whitespace-nowrap py-1 text-right tabular-nums">
+                {row.quantity ? format(row.impacts[indicator].total) : '–'}
               </td>
               <td className="py-1 text-right">
                 {row.materialName && (

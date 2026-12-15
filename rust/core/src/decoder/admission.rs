@@ -44,9 +44,15 @@ impl EntityDecoder<'_> {
     /// The default stays lossless, so a decoder that is missed behaves as
     /// before rather than silently losing data.
     pub fn with_strict_reals(mut self) -> Self {
+        self.enable_strict_reals();
+        self
+    }
+
+    /// In-place equivalent of [`Self::with_strict_reals`]. Like the builder,
+    /// this invalidates pending execution work.
+    pub fn enable_strict_reals(&mut self) {
         self.execution_owner.changed();
         self.strict_reals = true;
-        self
     }
 
     /// Whether this decoder refuses unrepresentable reals.

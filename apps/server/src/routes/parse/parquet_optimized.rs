@@ -9,6 +9,7 @@
 //! lives in `parquet_optimized_replay.rs` (issue #5128) for the same reason.
 
 use super::parquet::DataModelStats;
+use super::cancellation::{refuse_cancelled, CancelBlockingParseOnDrop};
 use super::parquet_optimized_replay::{
     cache_data_model, cache_optimized_response, optimized_parquet_response,
     replay_optimized_by_client_hash, try_cached_optimized_parquet, OptimizedParquetMetadataHeader,
@@ -33,6 +34,7 @@ use ifc_lite_processing::{
     extract_symbolic_data_with_provenance_in_frame, process, ProcessingRequest, ProcessingResult,
     SymbolicDataWithProvenance, TessellationQuality,
 };
+use std::sync::Arc;
 
 /// POST /api/v1/parse/parquet/optimized - Full parse with ara3d BOS-optimized Parquet format.
 ///
@@ -104,14 +106,17 @@ pub async fn parse_parquet_optimized(
         "Optimized Parquet cache MISS - processing file (ara3d BOS format)"
     );
 
+    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
     let parsed = run_optimized_parse_blocking(
         &cache_key,
         data,
         &query,
         tessellation_quality,
+        cancel_on_drop.token(),
         admission_guard,
     )
     .await?;
+    cancel_on_drop.disarm();
 
     // Cache the data model FIRST (#5129), so it can never sit missing behind
     // a geometry/metadata pair the replay gate would treat as current -- the
@@ -189,6 +194,7 @@ async fn run_optimized_parse_blocking(
     content: bytes::Bytes,
     query: &ParseQuery,
     tessellation_quality: TessellationQuality,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
     admission_guard: AdmissionGuard,
 ) -> Result<OptimizedParseOutput, ApiError> {
     let opening_filter = query.opening_filter;
@@ -217,7 +223,8 @@ async fn run_optimized_parse_blocking(
                             ProcessingRequest::full_pass()
                                 .opening_filter(opening_filter)
                                 .quality(tessellation_quality)
-                                .layer_slicing(layer_slicing),
+                                .layer_slicing(layer_slicing)
+                                .cancel(Arc::clone(&cancel)),
                         ),
                         &mut finishes,
                     )
@@ -229,6 +236,7 @@ async fn run_optimized_parse_blocking(
                     )
                 },
             );
+        refuse_cancelled(&cancel)?;
         let meshes = finishes.attach(std::mem::take(&mut result.meshes));
         // The stats describe the MODEL (#6034), so the header both
         // variants share carries `total_entities`, not the served
@@ -258,7 +266,11 @@ async fn run_optimized_parse_blocking(
         // being freed before the serialization; admission reserves the
         // upload size for the request's whole lifetime either way.
         let (symbolic_data, (serialized, dm_parquet)) = rayon::join(
-            || extract_symbolic_data_with_provenance_in_frame(&content, result.frame),
+            || {
+                ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
+                    extract_symbolic_data_with_provenance_in_frame(&content, result.frame)
+                })
+            },
             || {
                 rayon::join(
                     || serialize_to_parquet_optimized_with_stats(&meshes, false, Some(&basis)),
@@ -266,6 +278,7 @@ async fn run_optimized_parse_blocking(
                 )
             },
         );
+        refuse_cancelled(&cancel)?;
         drop(content);
         let (parquet_data, opt_stats) = serialized?;
         let dm_parquet = dm_parquet?;

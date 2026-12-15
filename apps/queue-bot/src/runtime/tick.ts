@@ -166,10 +166,10 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
   report.baseSha = world.base.sha;
   report.holdLabel = world.policy.labels.hold;
   report.runs = world.runs;
-  report.commands = world.commands;
   report.grokCommits = read.grokCommits;
 
-  const { actions, memory } = step(world);
+  const { actions, memory, deferred } = step(world);
+  report.commands = world.commands.filter((c) => !deferred.includes(c.commentId)); // a deferred command is reported once it applies
   const prepared = prepareActions(actions, world, read.meta, memory);
   const journal: Journal = {
     tickId,
@@ -182,7 +182,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
       return { prepared: p, state: 'pending' };
     }),
   };
-  state.cursor = { ...advanceCursor(state.cursor, world.commands.map((c) => c.commentId)), heads: read.heads ?? state.cursor.heads };
+  state.cursor = { ...advanceCursor(state.cursor, report.commands.map((c) => c.commentId)), heads: read.heads ?? state.cursor.heads };
   state.journal = journal;
   await deps.storage.put({ journal, cursor: state.cursor });
   await finishJournal(state, journal, deps, report);

@@ -57,7 +57,7 @@
  * A confidently wrong answer, not "no match". The overrun is also the shape
  * that is REACHABLE — it is the #2491 corrupt-store shape above, a ref
  * claiming bytes the source cannot serve. The negative offset is not, twice
- * over: `OVERLAY_BYTE_OFFSET = -1` (`mutations/src/store-editor.ts`) is the
+ * over: `OVERLAY_BYTE_OFFSET = -1` (`mutations/src/overlay-constants.ts`) is the
  * only negative offset in the repo and every site that writes it pairs it
  * with `byteLength: 0`; and `CompactEntityIndex` — the index those readers
  * consult — keeps offsets in a `Uint32Array`, so a negative value cannot

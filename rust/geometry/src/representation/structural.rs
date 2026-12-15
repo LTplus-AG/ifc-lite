@@ -4,6 +4,7 @@
 
 //! Shallow structural entries for callers that must not eagerly decode a shape.
 
+use ifc_lite_core::parser::{parse_entity, Token};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Identity only: no type admission, shape decoding or representation selection.
@@ -32,6 +33,51 @@ pub fn pds_representation_ids(pds: &DecodedEntity) -> impl Iterator<Item = u32> 
     pds.get_refs(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())
         .unwrap_or_default()
         .into_iter()
+}
+
+/// Project a single slot only after tokenizing the complete STEP record
+/// with the decoder's grammar. This rejects malformed neighbouring fields
+/// and trailing tokens inside attributes. Route complex attributes and
+/// unrepresentable reals through normal decoder admission (#7678).
+fn projected_slot(raw: &[u8], index: usize) -> Option<Token<'_>> {
+    let (_, _, mut attrs) = parse_entity(raw).ok()?;
+    if index >= attrs.len() {
+        return None;
+    }
+    let value = attrs.swap_remove(index);
+    if attrs.iter().any(|t| matches!(t, Token::List(_) | Token::TypedValue(..) | Token::UnrepresentableReal(_))) {
+        return None;
+    }
+    Some(value)
+}
+
+/// A missing representation (`$`) is conclusive. Other non-references
+/// need the decoder, which also understands typed attributes.
+pub(crate) fn product_shape_id_raw(raw: &[u8]) -> Option<Option<u32>> {
+    match projected_slot(raw, slot::IfcProduct::REPRESENTATION.index())? {
+        Token::EntityRef(id) => Some(Some(id)),
+        Token::Null => Some(None),
+        _ => None,
+    }
+}
+
+/// Append a complete list of bare references. The caller discards the
+/// entire projection if any list contains a non-reference.
+fn append_refs(raw: &[u8], index: usize, out: &mut Vec<u32>) -> Option<()> {
+    let Token::List(values) = projected_slot(raw, index)? else { return None };
+    for value in values {
+        let Token::EntityRef(id) = value else { return None };
+        out.push(id);
+    }
+    Some(())
+}
+
+pub(crate) fn pds_representation_ids_raw(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    append_refs(raw, slot::IfcProductDefinitionShape::REPRESENTATIONS.index(), out)
+}
+
+pub(crate) fn rep_item_ids_raw_into(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    append_refs(raw, slot::IfcRepresentation::ITEMS.index(), out)
 }
 
 /// Read MappingSource -> MappedRepresentation, decoding only the source.

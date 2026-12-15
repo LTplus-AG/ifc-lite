@@ -31,13 +31,13 @@ export function PlaygroundDownloadsPanel({ theme }: { theme: PlaygroundThemeStyl
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between">
-        <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-[0.22em]">
+        <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-stage-caps">
           {t('mcp.mcpPlayground.downloadsCount', { count: files.length })}
         </span>
         <button
           onClick={() => playgroundFiles.clear()}
           style={{ ...theme.mono, color: theme.paperDim }}
-          className="text-2xs uppercase tracking-[0.18em] hover:text-white"
+          className="text-2xs uppercase tracking-stage-caps-snug hover:text-stage-fg"
         >
           {t('mcp.mcpPlayground.clear')}
         </button>
@@ -46,7 +46,7 @@ export function PlaygroundDownloadsPanel({ theme }: { theme: PlaygroundThemeStyl
         {files.map((f) => (
           <li
             key={f.id}
-            className="flex flex-col gap-1.5 rounded-md border border-white/10 bg-white/[0.02] px-3 py-2"
+            className="flex flex-col gap-1.5 rounded-md border border-stage-fg/10 bg-stage-fg/2 px-3 py-2"
           >
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate text-xs" style={{ color: theme.paper }} title={f.filename}>
@@ -62,13 +62,13 @@ export function PlaygroundDownloadsPanel({ theme }: { theme: PlaygroundThemeStyl
               </span>
             )}
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-[0.18em]">
+              <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-stage-caps-snug">
                 {t('mcp.mcpPlayground.fromSource', { source: f.source })}
               </span>
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => playgroundFiles.remove(f.id)}
-                  className="rounded p-1 text-white/40 hover:bg-white/5 hover:text-white"
+                  className="rounded p-1 text-stage-fg/40 hover:bg-stage-fg/5 hover:text-stage-fg"
                   aria-label={t('mcp.mcpPlayground.removeAriaLabel')}
                   title={t('mcp.mcpPlayground.removeTitle')}
                 >
@@ -110,17 +110,17 @@ export function PlaygroundViewerPanel({
 }): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className={cn('border-b border-white/10 transition-[height]')}>
+    <div className={cn('border-b border-stage-fg/10 transition-[height]')}>
       <button
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/[0.025]"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 hover:bg-stage-fg/2.5"
       >
         <span className="flex items-center gap-2">
           <Box size={13} style={{ color: theme.accent }} />
           <span className="text-xs" style={{ color: theme.paper }}>
             {t('mcp.mcpPlayground.viewer3d')}
           </span>
-          <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-[0.22em]">
+          <span style={{ ...theme.mono, color: theme.paperDim }} className="text-2xs uppercase tracking-stage-caps">
             {open ? t('mcp.mcpPlayground.viewerStatusOn') : t('mcp.mcpPlayground.viewerStatusOff')}
           </span>
         </span>
@@ -134,7 +134,7 @@ export function PlaygroundViewerPanel({
         </span>
       </button>
       {open && (
-        <div className="relative h-[360px] w-full border-t border-white/10">
+        <div className="relative h-90 w-full border-t border-stage-fg/10">
           <PlaygroundViewer
             ref={controllerRef}
             model={model}

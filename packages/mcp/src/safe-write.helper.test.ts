@@ -4,7 +4,7 @@
 
 /** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,6 +97,25 @@ describe('safe write helper lifecycle (#13675)', () => {
     expect((await readFile(target)).length).toBe(half.length * 2);
     expect((await readdir(scratch)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   }, 10_000);
+
+  it.skipIf(process.platform === 'win32')('removes temporary files a killed helper left, and only those', async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const stale = ['.ifclite-0123456789abcdef01234567.tmp', 'out.ifc.4242.01234567-89ab-cdef-0123-456789abcdef.tmp'];
+    const kept = [
+      '.ifclite-fedcba9876543210fedcba98.tmp', // fresh: a write may still be streaming into it
+      '.ifclite-0123456789abcdef01234567.old', // may hold the only copy of an output
+      'other.ifc.4242.01234567-89ab-cdef-0123-456789abcdef.tmp', // another file's store temp
+      'notes.tmp',
+    ];
+    for (const name of [...stale, ...kept]) {
+      await writeFile(join(scratch, name), 'x');
+      if (name !== kept[0]) await utimes(join(scratch, name), twoHoursAgo, twoHoursAgo);
+    }
+    await symlink(join(scratch, 'notes.tmp'), join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'));
+    await writeOutputFile(join(scratch, 'out.ifc'), 'new', ctx());
+    expect((await readdir(scratch)).sort()).toEqual(
+      [...kept, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp', 'out.ifc'].sort());
+  });
 
   it('keeps a checkpoint store working after the model that granted its root unloads', async () => {
     // No --allow: roots are cwd, the temp dir, and loaded models' folders.

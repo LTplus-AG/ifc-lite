@@ -274,6 +274,31 @@ async function readRequest() {
   return { config, payload: { length: config.payloadLength, chunks: chunks() } };
 }
 
+/** Older than this, a temporary sibling belongs to a helper that was killed. */
+const STALE_TEMP_MS = 60 * 60 * 1000;
+const HELPER_TEMP = /^\.ifclite-[0-9a-f]{24}\.tmp$/;
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/**
+ * Remove temporary files that a killed helper or checkpoint store left in
+ * the current (output parent) directory. An active write keeps its file's
+ * mtime fresh. '.ifclite-*.old' files are kept: after a failed Windows
+ * restore one may hold the only copy of the previous output.
+ */
+function reapStaleTemps(leaf) {
+  const escaped = leaf.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
+  const storeTemp = new RegExp('^' + escaped + '\\.\\d+\\.' + UUID + '\\.tmp$');
+  const cutoff = Date.now() - STALE_TEMP_MS;
+  for (const name of fs.readdirSync('.')) {
+    if (!HELPER_TEMP.test(name) && !storeTemp.test(name)) continue;
+    // swallow-ok: best-effort cleanup must never fail the write it precedes.
+    try {
+      const entry = fs.lstatSync(name);
+      if (entry.isFile() && entry.mtimeMs < cutoff) fs.unlinkSync(name);
+    } catch { /* swallow-ok */ }
+  }
+}
+
 async function main() {
   const { config, payload } = await readRequest();
   if (config.operation !== 'write' && payload.length !== 0) failure('EINVAL', 'Only a write carries a payload.');
@@ -287,9 +312,15 @@ async function main() {
     fs.accessSync('.', fs.constants.W_OK);
     replaceableDestination(config);
   }
-  else if (config.operation === 'write') await replaceFile(config, payload);
+  else if (config.operation === 'write') {
+    reapStaleTemps(config.leaf);
+    await replaceFile(config, payload);
+  }
   else if (config.operation === 'remove') removeFile(config);
-  else if (config.operation === 'checkpoint') result = await checkpoint(config);
+  else if (config.operation === 'checkpoint') {
+    if (config.checkpointMethod === 'write') reapStaleTemps(config.leaf);
+    result = await checkpoint(config);
+  }
   else failure('EINVAL', 'Unknown safe-write operation.');
   process.stdout.write(JSON.stringify({ ok: true, result }));
 }

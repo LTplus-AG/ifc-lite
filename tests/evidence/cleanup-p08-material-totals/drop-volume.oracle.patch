@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/properties/material-total-quantities.ts
++++ b/apps/viewer/src/components/viewer/properties/material-total-quantities.ts
+@@ -97,7 +97,7 @@
+     }
+   }
+   return {
+-    volume: undefined,
++    volume: pickQuantity(volByName, VOLUME_CANDIDATES),
+     area: pickQuantity(areaByName, AREA_CANDIDATES, AREA_TYPE_FALLBACK_DENY),
+     weight: pickQuantity(weightByName, WEIGHT_CANDIDATES),
+   };

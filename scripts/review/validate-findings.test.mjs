@@ -1922,6 +1922,32 @@ test('#3831 FAIL: a verdict of "checked" or a one-word reason is not a verdict o
   assert.match(r2.out, /checkbox/);
 });
 
+// #13758: the Claude CLI fallback wrote every `class_pass` row with a real `why`
+// and no `verdict` key, so a clean review was refused on both attempts and
+// nothing posted. A missing verdict reads as `clear`, which every class accepts
+// anyway; everything else about the pass is still checked.
+const withoutVerdicts = (rows) => rows.map(({ verdict: _drop, ...row }) => row);
+
+test('#13758 PASS: class_pass rows with no verdict key read as clear, with a warning', () => {
+  const r = run(response({ class_pass: withoutVerdicts(classPass()) }));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /VALIDATED: verdict=clean/);
+  assert.match(r.out, /::warning::class-pass: .*no `verdict`/);
+});
+
+test('#13758 FAIL: a missing verdict does not excuse the rest of the pass', () => {
+  const repeated = DEFECT_CLASSES.map((c) => ({ class: c, why: 'nothing of this kind in the diff' }));
+  const r1 = run(response({ class_pass: repeated }));
+  assert.equal(r1.code, 1, r1.out);
+  assert.match(r1.out, /SAME reason/);
+
+  const nullVerdict = classPass();
+  nullVerdict[0] = { ...nullVerdict[0], verdict: null };
+  const r2 = run(response({ class_pass: nullVerdict }));
+  assert.equal(r2.code, 1, r2.out);
+  assert.match(r2.out, /CLASS_PASS_INCOMPLETE/);
+});
+
 test('#3831 FAIL: a class named twice cannot stand in for the class it displaced', () => {
   // Duplicating a row keeps the COUNT right while leaving a real class
   // unanswered, so a check that counted rows would pass this.

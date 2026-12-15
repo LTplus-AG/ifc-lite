@@ -138,10 +138,19 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
   }
 
   const seen = new Map();
-  for (const [i, row] of rows.entries()) {
-    if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+  const unlabelled = [];
+  for (const [i, given] of rows.entries()) {
+    if (given === null || typeof given !== 'object' || Array.isArray(given)) {
       fail(`\`class_pass[${i}]\` is not an object.`);
     }
+    // A ROW WITH NO `verdict` KEY READS AS `clear` (#13758). The Claude CLI
+    // fallback wrote twelve real reasons and no labels, on both attempts, and a
+    // clean review posted nothing. `clear` is the one label every class accepts,
+    // so this grants nothing the model could not have written; the reason, the
+    // distinctness and the full roster below are still checked. A verdict that
+    // is present but wrong (`null`, `"checked"`) is still refused.
+    const row = 'verdict' in given ? given : { ...given, verdict: 'clear' };
+    if (row !== given) unlabelled.push(row.class);
     if (!DEFECT_CLASSES.includes(row.class)) {
       fail(`\`class_pass[${i}].class\` is ${JSON.stringify(row.class)}, which is not one of the rubric's classes.`);
     }
@@ -161,6 +170,13 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
       );
     }
     seen.set(row.class, row);
+  }
+
+  if (unlabelled.length > 0) {
+    warn(
+      `::warning::class-pass: ${unlabelled.length} row(s) had no \`verdict\` and were read as ` +
+        `\`clear\`: ${unlabelled.join(', ')}.`,
+    );
   }
 
   const missing = DEFECT_CLASSES.filter((c) => !seen.has(c));

@@ -30,6 +30,7 @@ pub mod child;
 pub(crate) mod mesh_codec;
 pub(crate) mod protocol;
 pub(crate) mod running;
+mod exit;
 mod pipe;
 mod spawn;
 mod spool;

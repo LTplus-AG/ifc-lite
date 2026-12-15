@@ -92,10 +92,7 @@ fn watch_resident_set(limit: u64) {
     if limit != 0 {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            let (resident, shared) =
-                crate::admission::rss::statm_bytes("/proc/self/statm").unwrap_or((0, 0));
-            let resident = resident.saturating_sub(shared);
-            if resident > limit {
+            if crate::admission::rss::statm_anon_bytes("/proc/self/statm") > limit {
                 cap_alloc::exceeded();
             }
         });

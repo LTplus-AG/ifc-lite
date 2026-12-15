@@ -6,13 +6,7 @@
 //! breaker (`Admission::resident_bytes`) counts their memory with the
 //! server's, and stops counting a worker the moment it is gone.
 
-use super::cap_alloc::EXIT_MEMORY_LIMIT;
-use super::child::EXIT_ABANDONED;
-use crate::error::ApiError;
-use std::process::ExitStatus;
 use std::sync::Mutex;
-
-const MIB: u64 = 1024 * 1024;
 use tokio::process::Child;
 
 /// Running workers and their last sampled RSS.
@@ -116,32 +110,3 @@ async fn a_worker_leaves_the_sum_when_it_is_dropped() {
     drop(worker);
     assert_eq!(REGISTRY.sampled_bytes(), 0, "an exited worker still counted");
 }
-/// How the worker ended, as the request's error; `None` for a clean exit.
-pub(super) fn exit_error(status: ExitStatus, limit: u64, stopped: bool) -> Option<ApiError> {
-    // Abandoned: it saw its input end. Clean only when the server ended it.
-    if status.success() || (stopped && status.code() == Some(EXIT_ABANDONED)) {
-        return None;
-    }
-    if status.code() == Some(EXIT_MEMORY_LIMIT) {
-        tracing::warn!(limit, "Parse worker passed its memory limit");
-        return Some(ApiError::ParseMemoryLimit {
-            limit_mb: limit.div_ceil(MIB),
-        });
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt as _;
-        if let Some(signal) = status.signal() {
-            let hint = if signal == 9 {
-                " (the system ran out of memory, or the worker was stopped)"
-            } else {
-                ""
-            };
-            return Some(ApiError::ParseWorkerDied(format!(
-                "killed by signal {signal}{hint}"
-            )));
-        }
-    }
-    Some(ApiError::ParseWorkerDied(format!("exited with {status}")))
-}
-

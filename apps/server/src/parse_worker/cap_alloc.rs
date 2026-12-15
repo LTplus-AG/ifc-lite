@@ -22,7 +22,7 @@
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 
 /// Exit status of a worker that hit its memory limit. The parent maps it to
 /// `413 PARSE_MEMORY_LIMIT`.
@@ -35,9 +35,6 @@ const FLUSH_BYTES: isize = 1 << 20;
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 /// Shared live-byte total (sum of the flushed per-thread counts).
 static LIVE: AtomicIsize = AtomicIsize::new(0);
-/// Set once the limit is hit: from then on the process is exiting, and the
-/// exit path may allocate without being refused again.
-static EXITING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// This thread's unflushed count, under [`FLUSH_BYTES`] either way.
@@ -100,10 +97,9 @@ fn count_shared(pending: isize) {
 
 /// End the worker as over its limit, at once: nothing is written (a full
 /// stderr would block it with the limit no longer counted). The server logs
-/// the exit (`spawn::exit_error`).
+/// the exit (`exit::exit_error`).
 #[cold]
 pub(super) fn exceeded() {
-    EXITING.store(true, Ordering::Relaxed);
     exit_now(EXIT_MEMORY_LIMIT);
 }
 
@@ -116,7 +112,7 @@ pub(super) fn exit_now(code: i32) -> ! {
 
 #[inline]
 fn counting() -> bool {
-    limit() != 0 && !EXITING.load(Ordering::Relaxed)
+    limit() != 0
 }
 
 /// Counted before the inner call, so an allocation past the limit ends the

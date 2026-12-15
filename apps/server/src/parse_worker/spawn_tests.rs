@@ -7,14 +7,11 @@
 //! process boundary itself is tested in `tests/parse_worker_isolation.rs`.
 
 use super::*;
-use crate::parse_worker::cap_alloc::EXIT_MEMORY_LIMIT;
-use crate::parse_worker::child::EXIT_ABANDONED;
-use std::process::ExitStatus;
-
-const MIB: u64 = 1024 * 1024;
 use crate::parse_worker::mesh_codec::{decode_batch, encode_batch};
 use crate::parse_worker::pipe::{frame_len, read_frame};
 use crate::parse_worker::protocol::{write_frame, JobKind, WireError};
+
+const MIB: u64 = 1024 * 1024;
 
 #[test]
 fn spooled_frames_read_back_in_order_and_a_cut_frame_is_an_error() {
@@ -53,39 +50,6 @@ fn a_job_error_crosses_with_its_status() {
     assert!(
         matches!(error, ApiError::BadRequest(ref m) if m == "no"),
         "{error:?}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_worker_exit_maps_to_the_request_answer() {
-    use std::os::unix::process::ExitStatusExt as _;
-    assert!(exit_error(ExitStatus::from_raw(0), MIB, true).is_none());
-    let over = exit_error(ExitStatus::from_raw(EXIT_MEMORY_LIMIT << 8), 300 * MIB, true);
-    assert!(
-        matches!(over, Some(ApiError::ParseMemoryLimit { limit_mb: 300 })),
-        "{over:?}"
-    );
-    let killed = exit_error(ExitStatus::from_raw(9), MIB, true);
-    assert!(
-        matches!(killed, Some(ApiError::ParseWorkerDied(ref m)) if m.contains("signal 9")),
-        "{killed:?}"
-    );
-    assert!(
-        exit_error(ExitStatus::from_raw(EXIT_ABANDONED << 8), MIB, true).is_none(),
-        "a worker that saw the server stop waiting says nothing new"
-    );
-    assert!(
-        matches!(
-            exit_error(ExitStatus::from_raw(EXIT_ABANDONED << 8), MIB, false),
-            Some(ApiError::ParseWorkerDied(_))
-        ),
-        "input that ended without the server ending it is a dead worker"
-    );
-    let crashed = exit_error(ExitStatus::from_raw(1 << 8), MIB, true);
-    assert!(
-        matches!(crashed, Some(ApiError::ParseWorkerDied(_))),
-        "{crashed:?}"
     );
 }
 

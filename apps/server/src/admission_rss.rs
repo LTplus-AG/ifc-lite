@@ -19,17 +19,20 @@ use std::sync::Arc;
 /// allocator swap itself was deliberately skipped because the release matrix
 /// includes a musl target where jemalloc is a known build risk.
 pub fn resident_bytes_now() -> u64 {
-    statm_resident("/proc/self/statm")
+    statm_bytes("/proc/self/statm").map_or(0, |(resident, _)| resident)
 }
 
-/// Resident bytes from a `statm` file, 0 when unreadable (or not Linux).
-fn statm_resident(path: &str) -> u64 {
-    statm_bytes(path).map_or(0, |(resident, _)| resident)
+/// Anonymous resident bytes from a `statm` file: resident minus the
+/// file-backed pages every worker shares with the server's binary. What a
+/// worker's limit measures, in the worker and in the sampler. 0 when
+/// unreadable or not Linux.
+pub(crate) fn statm_anon_bytes(path: &str) -> u64 {
+    statm_bytes(path).map_or(0, |(resident, shared)| resident.saturating_sub(shared))
 }
 
 /// Resident and shared (file-backed) bytes from a `statm` file; `None` when
 /// unreadable or not Linux.
-pub(crate) fn statm_bytes(path: &str) -> Option<(u64, u64)> {
+fn statm_bytes(path: &str) -> Option<(u64, u64)> {
     #[cfg(target_os = "linux")]
     {
         let statm = std::fs::read_to_string(path).ok()?;
@@ -57,12 +60,7 @@ pub fn spawn_rss_sampler(admission: Arc<Admission>) {
         loop {
             tick.tick().await;
             admission.set_resident_bytes(resident_bytes_now());
-            // A worker as its own limit measures it: without the file-backed
-            // pages every worker shares with the server's binary.
-            crate::parse_worker::running::sample(|pid| {
-                statm_bytes(&format!("/proc/{pid}/statm"))
-                    .map_or(0, |(resident, shared)| resident.saturating_sub(shared))
-            });
+            crate::parse_worker::running::sample(|pid| statm_anon_bytes(&format!("/proc/{pid}/statm")));
         }
     });
 }

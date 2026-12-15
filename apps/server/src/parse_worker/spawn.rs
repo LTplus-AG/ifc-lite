@@ -19,7 +19,8 @@ use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
-use super::running::{exit_error, WorkerChild};
+use super::exit::exit_error;
+use super::running::WorkerChild;
 use super::spool::{split_frames, Spool};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc;
@@ -181,21 +182,18 @@ impl<H: Send + 'static> Worker<H> {
     pub(crate) async fn stop(&mut self) -> Option<ApiError> {
         self.close_input();
         let limit = self.limit;
-        let ended = match self.run.as_mut() {
-            Some(Run::Process(child)) => {
-                let exited = tokio::time::timeout(std::time::Duration::from_secs(1), child.wait()).await;
-                match exited {
-                    Ok(Ok(status)) => exit_error(status, limit, true),
-                    _ => {
-                        kill_and_reap(child).await;
-                        None
-                    }
-                }
+        // A blocking task cannot be aborted: it stays in `self`, stopped by
+        // the cancel flag, so `Drop` holds `H` until it has ended.
+        let Some(Run::Process(child)) = self.run.as_mut() else {
+            return None;
+        };
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(1), child.wait()).await;
+        let ended = match exited {
+            Ok(Ok(status)) => exit_error(status, limit, true),
+            _ => {
+                kill_and_reap(child).await;
+                None
             }
-            // A blocking task cannot be aborted: it stays in `self`, stopped
-            // by the cancel flag, so `Drop` holds `H` until it has ended.
-            Some(Run::Inline(_)) => return None,
-            None => None,
         };
         self.run = None;
         ended

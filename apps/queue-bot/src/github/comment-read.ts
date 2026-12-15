@@ -14,6 +14,7 @@
  * skipped comments on is read in part instead.
  */
 
+import { orderCommands } from '../core/commands.js';
 import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
@@ -247,7 +248,7 @@ export async function collectCommands(
       prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
     });
   }
-  return out.sort((a, b) => a.createdAt - b.createdAt || a.commentId - b.commentId);
+  return orderCommands(out);
 }
 
 const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);

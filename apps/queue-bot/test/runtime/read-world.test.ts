@@ -19,7 +19,7 @@ import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
 import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness, sha, type FakeGitHub, type FakeResponse, type RecordedRequest } from '../github/fake-github.js';
-import { MAIN_SHA, MAIN_TREE_SHA, headCommit, rawPr, scriptRepo } from './github-fixture.js';
+import { MAIN_SHA, MAIN_TREE_SHA, buildingBatch, headCommit, rawPr, scriptRepo } from './github-fixture.js';
 
 let appKeyPem: string | undefined;
 /** An App private key for the tests that need App auth, generated on first use (keygen takes about a second). */
@@ -1341,8 +1341,7 @@ describe('readWorld with a null connection node (#13700)', () => {
   it.each(aliasCases)('counts %s in the batch alias of a PR the list read in full', async (_, partial) => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(9)], extras: { 9: rawPr(9, partial) } });
-    const memory = emptyMemory();
-    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const memory = buildingBatch(9, NOW);
     const r = readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
     expect((await r).world.prs.find((p) => p.number === 9)?.readIncomplete).toBe(true);
   });
@@ -1350,16 +1349,14 @@ describe('readWorld with a null connection node (#13700)', () => {
   it('records a batch PR its alias read as closed, so a partial PR list does not hold its batch (Opus on #13704)', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [null, rawPr(5)], extras: { 9: rawPr(9, { state: 'MERGED' }) } });
-    const memory = emptyMemory();
-    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const memory = buildingBatch(9, NOW);
     expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world).toMatchObject({ prsIncomplete: true, closedPrs: [9] });
   });
 
   it('counts a batch alias returned as null as a partial PR list', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(5)], extras: { 9: null as unknown as RawPr } });
-    const memory = emptyMemory();
-    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const memory = buildingBatch(9, NOW);
     expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world.prsIncomplete).toBe(true);
   });
 

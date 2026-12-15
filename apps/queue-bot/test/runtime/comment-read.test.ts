@@ -15,7 +15,7 @@ import { parsePolicy } from '../../src/core/policy.js';
 import { needsWorkflowApproval } from '../../src/core/readiness.js';
 import { POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness } from '../github/fake-github.js';
-import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
+import { buildingBatch, rawPr, scriptRepo } from './github-fixture.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 /** The last read that handed its commands over: comments before it were read then. */
@@ -78,8 +78,7 @@ describe('comment windows (#13724)', () => {
 
   it('reads a PR by REST when its batch alias has a null comment the list copy does not', async () => {
     const { client, restCalls } = setup({ prs: [rawPr(9)], extras: { 9: rawPr(9, { comments: { nodes: [null] } }) } }, { 9: [rest(12, '/queue hold')] });
-    const memory = emptyMemory();
-    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 9, headSha: rawPr(9).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const memory = buildingBatch(9, NOW);
     expect((await read(client, CURSOR, memory)).world.commands.map((c) => c.commentId)).toEqual([12]);
     expect(restCalls(9)).toHaveLength(1);
   });
@@ -394,8 +393,7 @@ describe('how a workflow approval binds (#13768 review)', () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [wfPr([approval, null])], extras: { 1: wfPr([approval, gql(6, 'chatter', NOW - 90_000)]) } });
     gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(4, APPROVE, NOW - 120_000, 'User', 'louistrue')] });
-    const memory = emptyMemory();
-    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 1, headSha: rawPr(1).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    const memory = buildingBatch(1, NOW);
     expect((await read(client, HEADS, memory)).world.prs[0]).toMatchObject({ approvalUnread: true, workflowApproval: null });
   });
 });

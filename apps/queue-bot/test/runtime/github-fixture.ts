@@ -4,6 +4,7 @@
 
 /** Raw GitHub fixtures and a scripted repository for the read and apply tests. */
 
+import { emptyMemory, type DoMemory } from '../../src/core/world.js';
 import type { RawComment, RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { API, sha, type FakeGitHub, type FakeResponse } from '../github/fake-github.js';
 import { POLICY_TEXT } from '../helpers.js';
@@ -84,6 +85,13 @@ export interface RepoScript {
 }
 
 export const MAIN_SHA = sha('main');
+
+/** A memory with one building batch holding `pr` at its fixture head, created at `at`. */
+export function buildingBatch(pr: number, at: number): DoMemory {
+  const memory = emptyMemory();
+  memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr, headSha: rawPr(pr).headRefOid, tree: null, merged: false }], refSha: null, createdAt: at, testingSince: null, singleton: false, conflict: null });
+  return memory;
+}
 export const MAIN_TREE_SHA = sha('maintree');
 
 /** Registers every read `readWorld` makes against `gh`. */

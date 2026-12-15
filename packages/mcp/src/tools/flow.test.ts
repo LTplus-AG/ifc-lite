@@ -364,9 +364,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     const described = structured(await describeFlow.handler({ flow: doc }, ctx));
     expect(described).toMatchObject({ ok: false, grantError: expect.stringContaining('network.fetch:api.example.com') });
-    const digest = graphDigest(parseFlowDocument(JSON.stringify(doc)), {}, createStandardRegistry().registerAll(aiNodes));
-    expect(described.grantError).not.toContain(digest);
-    authorizeFlow(ctx, doc);
+    expect(described.grantError).not.toContain(authorizeFlow(ctx, doc));
     expect(structured(await describeFlow.handler({ flow: doc }, ctx))).toMatchObject({ ok: true, grantError: undefined });
   });
 

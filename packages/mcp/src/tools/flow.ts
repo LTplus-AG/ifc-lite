@@ -126,19 +126,6 @@ function parseGraphValue(value: unknown): { ok: true; doc: FlowDocument } | { ok
   return { ok: true, doc: migrated as FlowDocument };
 }
 
-/**
- * describe_flow's text for a run_flow authorization refusal. Never the error's
- * own message when it names a digest: the client chose what it sent.
- */
-function describeGrantError(err: unknown): string {
-  if (err instanceof ToolExecutionError && err.code === ToolErrorCode.INVALID_INPUT) return err.message;
-  const missing = err instanceof ToolExecutionError && err.code === ToolErrorCode.PERMISSION_DENIED
-    ? err.details?.missing_capabilities : undefined;
-  if (Array.isArray(missing)) return `the host did not grant this graph's external requests: ${missing.join(', ')}`;
-  if (err instanceof ToolExecutionError) return 'the host has malformed or non-exact Flow grants for this graph';
-  return 'the host could not authorize this graph';
-}
-
 const describeFlow: Tool = {
   name: 'describe_flow', title: 'Describe flow', annotations: READ_ONLY,
   description:
@@ -171,7 +158,8 @@ const describeFlow: Tool = {
     try {
       ({ grants } = authorizeFlowCapabilities(doc, {}, registry, ctx));
     } catch (err) {
-      grantError = describeGrantError(err);
+      // Never throw: anything else would be a bug, reported rather than raised.
+      grantError = err instanceof ToolExecutionError ? err.message : 'the host could not authorize this graph';
     }
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');

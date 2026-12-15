@@ -34,7 +34,8 @@ function configuredFlowGrants(
   if (!parsed.ok || parsed.value.some((cap) => isExternalCapability(cap) && !isExactExternalCapability(cap))) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INTERNAL_ERROR,
-      message: `the host has malformed or non-exact Flow grants for authorization digest ${digest}`,
+      message: 'the host has malformed or non-exact Flow grants for this graph',
+      details: { authorization_digest: digest },
     });
   }
   return { digest, grants: parsed.value.filter(isExactExternalCapability) };
@@ -54,7 +55,7 @@ function authorizedExternalCapabilities(
   if (missing.length > 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
-      message: `the graph requests external capabilities the host did not grant for authorization digest ${authorizationDigest}: ${missing.map((capability) => capability.raw).join(', ')}`,
+      message: `the graph requests external capabilities the host did not grant: ${missing.map((capability) => capability.raw).join(', ')}`,
       details: { authorization_digest: authorizationDigest, missing_capabilities: missing.map((capability) => capability.raw) },
       hint: 'Review the graph file and inputs yourself and compute their digest with `ifc-lite flow digest <graph.flow.json> [--input k=v]...`; '
         + 'configure --flow-grant <that digest>=<capability> for each approved request. Do not copy the digest reported here: the client chose what it sent.',

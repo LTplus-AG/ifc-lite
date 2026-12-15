@@ -12,7 +12,7 @@ import type { IDSAuditIssue } from '../audit/types.js';
 import { IDS11_PREVIEW_FEATURES, findIds11Features } from './features.js';
 
 /** The schema location the preview writer uses; accepted only under the preview. */
-export const IDS11_PREVIEW_SCHEMA_URL = 'http://standards.buildingsmart.org/IDS/1.1/ids.xsd';
+const IDS11_PREVIEW_SCHEMA_URL = 'http://standards.buildingsmart.org/IDS/1.1/ids.xsd';
 
 /**
  * Specification identifiers are "for clear and unambiguous identification

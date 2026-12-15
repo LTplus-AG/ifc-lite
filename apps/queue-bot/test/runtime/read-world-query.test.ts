@@ -16,8 +16,9 @@ import {
   isQueueCommand,
   toPrState,
   workflowApproval,
+  type RawPr,
 } from '../../src/github/read-world-query.js';
-import { rawPr } from './github-fixture.js';
+import { headCommit, rawPr } from './github-fixture.js';
 
 describe('PR mapping', () => {
   it('maps a ready PR', () => {
@@ -56,14 +57,14 @@ describe('PR mapping', () => {
     const pr = rawPr(1);
     expect(toPrState(pr).reviewPostedAtHead).toBe(true);
     const failed = rawPr(2);
-    const n = failed.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    const n = headCommit(failed).statusCheckRollup?.contexts.nodes ?? [];
     n.splice(2, 1, { __typename: 'CheckRun', name: 'Review posted', status: 'COMPLETED', conclusion: 'FAILURE' });
     expect(toPrState(failed).reviewPostedAtHead).toBe(false);
   });
 
   it('ignores a rollup that belongs to an older head', () => {
     const pr = rawPr(1);
-    pr.head.nodes[0].commit.oid = 'old'.padEnd(40, '0');
+    headCommit(pr).oid = 'old'.padEnd(40, '0');
     expect(toPrState(pr).checks).toEqual({});
     expect(toPrState(pr).reviewPostedAtHead).toBe(false);
   });
@@ -99,6 +100,13 @@ describe('markers and commands', () => {
       },
     });
     expect(grokCommits(pr)).toEqual([{ sha: 'a'.repeat(40), at: Date.parse('2026-12-01T09:00:00Z'), grokRun: 'r-1', finding: 'thread 12' }]);
+    expect(toPrState(pr).grokCommits).toHaveLength(1);
+  });
+
+  it('skips a null commit node or a node without a commit instead of failing the tick (#13681)', () => {
+    const grok = { commit: { oid: 'a'.repeat(40), message: 'fix: x\n\nGrok-Bot-Run: r-1', committedDate: '2026-12-01T09:00:00Z' } };
+    const pr = rawPr(3, { commits: { nodes: [null, { commit: null }, grok] } });
+    expect(grokCommits(pr).map((c) => c.sha)).toEqual(['a'.repeat(40)]);
     expect(toPrState(pr).grokCommits).toHaveLength(1);
   });
 
@@ -139,9 +147,21 @@ describe('workflow approval and comment heads', () => {
 
   it('cannot tell the head without a check suite (fail closed)', () => {
     const pr = rawPr(4);
-    pr.head.nodes[0].commit.checkSuites = { nodes: [] };
+    headCommit(pr).checkSuites = { nodes: [] };
     expect(headPushedAt(pr)).toBeNull();
     expect(headAtComment(pr, Date.parse('2026-12-02T00:00:00Z'), 0)).toBeNull();
+  });
+
+  it('skips a null check suite: the earliest readable suite dates the head (#13700)', () => {
+    const pr = rawPr(4);
+    headCommit(pr).checkSuites = { nodes: [null, { createdAt: '2026-12-01T10:00:00Z' }] };
+    expect(headPushedAt(pr)).toBe(Date.parse('2026-12-01T10:00:00Z'));
+  });
+
+  it('binds no approval when a comment is null: it may be a newer approval that blocks (#13700)', () => {
+    const approval = comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z');
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [approval] } }), 0)?.commentId).toBe(1);
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [approval, null] } }), 0)).toBeNull();
   });
 
   it('ignores bot comments and the queue bot\'s own replies', () => {
@@ -149,6 +169,40 @@ describe('workflow approval and comment heads', () => {
     expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);
     const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot')] } });
     expect(workflowApproval(pr, 0)).toBeNull();
+  });
+});
+
+describe('a null head or check-context node (#13700)', () => {
+  it('counts review threads with a null node as incomplete', () => {
+    const pr = rawPr(1, { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: 'a' }, nodes: [null, { id: 'a', isResolved: false }] } });
+    expect(toPrState(pr)).toMatchObject({ unresolvedThreads: 1, reviewThreadsIncomplete: true });
+  });
+
+  // One rule for every connection: a null node marks the PR readIncomplete, which readiness holds pending (#13700).
+  it.each([
+    ['labels', (p: RawPr) => p.labels.nodes.push(null)],
+    ['files', (p: RawPr) => p.files.nodes.push(null)],
+    ['review threads', (p: RawPr) => p.reviewThreads.nodes.push(null)],
+    ['commits', (p: RawPr) => p.commits.nodes.push(null)],
+    ['a commit node', (p: RawPr) => p.commits.nodes.push({ commit: null })],
+    ['the head', (p: RawPr) => p.head.nodes.splice(0, 1, null)],
+    ['the head commit', (p: RawPr) => p.head.nodes.splice(0, 1, { commit: null })],
+    ['check suites', (p: RawPr) => headCommit(p).checkSuites?.nodes.push(null)],
+    ['check contexts', (p: RawPr) => headCommit(p).statusCheckRollup?.contexts.nodes.push(null)],
+  ] as const)('marks a PR with a null node in %s as read incomplete', (_, addNull) => {
+    expect(toPrState(rawPr(1)).readIncomplete).toBeUndefined();
+    const pr = rawPr(1);
+    addNull(pr);
+    expect(toPrState(pr).readIncomplete).toBe(true);
+  });
+
+  it.each([
+    ['a null head node', [null]],
+    ['a head node with no commit', [{ commit: null }]],
+  ] as const)('reads no checks and no push time for %s (fail closed)', (_, nodes) => {
+    const pr = rawPr(1, { head: { nodes: [...nodes] } });
+    expect(toPrState(pr).checks).toEqual({});
+    expect(headPushedAt(pr)).toBeNull();
   });
 });
 

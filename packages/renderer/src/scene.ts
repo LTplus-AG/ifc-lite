@@ -72,7 +72,7 @@ import {
   type SceneInstancedAppearanceState,
 } from './scene-instanced-appearance.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
-import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats, type PoolEngageHost } from './scene-gpu-instancing.js';
+import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats } from './scene-gpu-instancing.js';
 import { SceneGpuBatches } from './scene-gpu-batches.js';
 import { bucketBaseKeyFor, colorKey, type ChunkAnchorSource, type MaterialKeySource, type SpatialChunkingConfig } from './chunk-grid.js';
 import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
@@ -3109,8 +3109,7 @@ export class Scene {
     }
     this.instancedDevice = device; this.bumpPickGeometryRevision(); // cached for per-instance selection/overlay writeBuffer
     const prepared = prepareInstancedRender(shard);
-    const host: PoolEngageHost = this;
-    if (this.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) engageGpuInstancePool(host, device); // a requested pool crossed its threshold
+    if (this.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) engageGpuInstancePool(this, device); // a requested pool crossed its threshold
     // Selected ids whose occurrences arrived in THIS shard (selection recorded
     // before the shard streamed in) — their flags are written after upload.
     const lateSelectedEids = new Set<number>();
@@ -3128,11 +3127,11 @@ export class Scene {
     sceneCodecDevices.set(this, device); const batch = this.instancePool.enabled ? undefined : getGpuCodecFor(device)?.inst(device, createStaticGpuBuffer, createInstancedRteDeltaStream);
     const epoch = this.clearEpoch;
     if (batch) this.instancePool.trackUpload(batch, () => {
-      if (epoch === this.clearEpoch && device === this.instancedDevice && this.instancePool.wantsEngage(0)) { engageGpuInstancePool(host, device); this.requestRenderAfterInstanceRecovery?.(); }
+      if (epoch === this.clearEpoch && device === this.instancedDevice && this.instancePool.wantsEngage(0)) { engageGpuInstancePool(this, device); this.requestRenderAfterInstanceRecovery?.(); }
     });
     try {
-      for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late, batch);
-      for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late, batch);
+      for (const keyed of routed.keyed) this.keyedInstancing.append(this, device, keyed, modelIndex, late, batch);
+      for (const t of routed.plain) uploadInstancedTemplate(this, device, t, modelIndex, late, batch);
       batch?.finish();
     } catch (err) { batch?.abort(); throw err; } finally { if (this.instancedEntityMap.size !== previousSize) this.instancedEntityRevision++; }
     this.refreshLiveInstancedTemplates();

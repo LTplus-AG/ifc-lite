@@ -27,7 +27,7 @@ import { along } from './cut-noise.js';
  * viewed side, so the one flat face was cut along the diagonals of its triangles and the plan drew a hole through
  * the wall. 10 µm is 0.1 µm on paper at 1:100.
  */
-export const PLANE_EPSILON = 1e-5;
+const PLANE_EPSILON = 1e-5;
 
 /** `+1` when the drawing looks along the plane normal (a flipped cut), `-1` when it looks against it. */
 export function viewedSide(plane: Pick<SectionPlaneConfig, 'flipped'>): 1 | -1 {

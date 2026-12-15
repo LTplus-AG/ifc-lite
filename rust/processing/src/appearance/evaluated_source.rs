@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Eligibility for occurrence-local evaluated Body replacement (#4404).
 use super::{source::{refs, Source}, *};
-use ifc_lite_core::DecodedEntity;
+use ifc_lite_core::{slot, DecodedEntity};
 
 /// Body representation types the canonical funnel evaluates to one face set.
 /// Curve, point, annotation and bounding-box types are refused explicitly.
@@ -18,7 +18,7 @@ pub(super) fn body(source: &mut Source<'_>, product_id: u32) -> Result<(DecodedE
         return Err("Evaluated appearance requires an element whose IFC class permits tessellation".into());
     }
     source.validate_world_placement(&product)?;
-    let pds_id = product.get_ref(6).ok_or("Product has no representation")?;
+    let pds_id = product.ref_at(slot::IfcProduct::REPRESENTATION).ok_or("Product has no representation")?;
     let pds = source.entity(pds_id)?;
     if pds.ifc_type != IfcType::IfcProductDefinitionShape || !source.single_parent(pds_id, product_id) {
         return Err("Evaluated appearance requires an occurrence-owned ProductDefinitionShape".into());
@@ -28,19 +28,19 @@ pub(super) fn body(source: &mut Source<'_>, product_id: u32) -> Result<(DecodedE
     // mesh path draws. Unlike colour edits (`Source::product_items`), there is
     // no drawn Body-FallBack to retarget.
     let mut found = None;
-    for id in refs(pds.get(2))? {
+    for id in refs(pds.attr(slot::IfcProductDefinitionShape::REPRESENTATIONS))? {
         let rep = source.entity(id)?;
         if rep.ifc_type != IfcType::IfcShapeRepresentation { return Err("Unsupported product representation".into()); }
-        if !rep.get_string(1).is_some_and(|s| s.eq_ignore_ascii_case("Body")) {
-            if !matches!(rep.get_string(2), Some("BoundingBox" | "Curve2D" | "Curve3D" | "GeometricCurveSet")) {
+        if !rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER).is_some_and(|s| s.eq_ignore_ascii_case("Body")) {
+            if !matches!(rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE), Some("BoundingBox" | "Curve2D" | "Curve3D" | "GeometricCurveSet")) {
                 return Err("Additional renderable representations are unsupported for evaluated appearance".into());
             }
             continue;
         }
         if found.is_some() { return Err("Evaluated appearance requires exactly one Body representation".into()); }
         // A shared Body is cloned with its attributes copied verbatim (#7677).
-        if rep.get_ref(0).is_none() { return Err("Body representation has no ContextOfItems reference".into()); }
-        let kind = rep.get_string(2).unwrap_or("");
+        if rep.ref_at(slot::IfcShapeRepresentation::CONTEXT_OF_ITEMS).is_none() { return Err("Body representation has no ContextOfItems reference".into()); }
+        let kind = rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE).unwrap_or("");
         let mapped = kind == "MappedRepresentation";
         // A type's representation map may reference an occurrence's own solid
         // Body; the replacement then clones the wrapper and leaves the map. A
@@ -53,7 +53,7 @@ pub(super) fn body(source: &mut Source<'_>, product_id: u32) -> Result<(DecodedE
         if !TESSELLATABLE.contains(&kind) {
             return Err("Evaluated appearance requires a Body representation type that permits tessellation".into());
         }
-        let items=refs(rep.get(3))?;
+        let items=refs(rep.attr(slot::IfcShapeRepresentation::ITEMS))?;
         if items.len()!=1 || (mapped && source.types.get(&items[0])!=Some(&IfcType::IfcMappedItem)) {
             return Err("Evaluated appearance requires one Body representation item".into());
         }
@@ -68,12 +68,12 @@ pub(super) fn surface_styles(source: &mut Source<'_>, item: u32) -> Result<Vec<u
     let styled = source.styled_items.get(&item).cloned().unwrap_or_default();
     if styled.len() != 1 { return Err("Evaluated appearance requires one explicit source surface style".into()); }
     let entity = source.entity(styled[0])?;
-    let direct = refs(entity.get(1))?;
+    let direct = refs(entity.get(slot::IfcStyledItem::STYLES.index()))?;
     if direct.len() > 8 { return Err("Source style assignment exceeds its budget".into()); }
     let mut result = Vec::new();
     for id in direct {
         let style = source.entity(id)?;
-        let ids = if source.style_assignments.contains(&id) { refs(style.get(0))? } else { vec![id] };
+        let ids = if source.style_assignments.contains(&id) { refs(style.get(slot::IfcPresentationStyleAssignment::STYLES.index()))? } else { vec![id] };
         if ids.len() > 8 { return Err("Source style assignment exceeds its budget".into()); }
         for id in ids {
             if source.types.get(&id) != Some(&IfcType::IfcSurfaceStyle) { return Err("Source has unsupported non-surface styles".into()); }
@@ -82,7 +82,7 @@ pub(super) fn surface_styles(source: &mut Source<'_>, item: u32) -> Result<Vec<u
     }
     if result.len() != 1 { return Err("Multiple or missing source surface styles are unsupported".into()); }
     let surface = source.entity(result[0])?;
-    let members=refs(surface.get(2))?;
+    let members=refs(surface.get(slot::IfcSurfaceStyle::STYLES.index()))?;
     if members.len()>5 { return Err("Surface style exceeds its schema budget".into()); }
     for id in members {
         if source.types.get(&id) == Some(&IfcType::IfcSurfaceStyleWithTextures) {
@@ -133,7 +133,7 @@ pub(super) fn validate_style_tree(source:&mut Source<'_>, body:&DecodedEntity, l
         }
         let entity=source.entity(id)?;
         let mut values:Vec<&ifc_lite_core::AttributeValue>=if entity.ifc_type==IfcType::IfcShapeRepresentation {
-            entity.get(3).into_iter().collect()
+            entity.attr(slot::IfcShapeRepresentation::ITEMS).into_iter().collect()
         } else {entity.attributes.iter().collect()};
         while let Some(value)=values.pop() {
             work+=1;

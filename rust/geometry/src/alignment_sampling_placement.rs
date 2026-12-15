@@ -6,7 +6,7 @@
 //! No transform is computed here. Unsupported placement families fail explicitly.
 use crate::placement::{validate_chain, ChainPolicy};
 use crate::{Error, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 /// Alignment sampling accepts local links with exactly-3D, non-degenerate,
 /// non-parallel frames; the walk is the shared one (no depth cap, D27).
@@ -21,7 +21,10 @@ pub(super) fn validate_placement(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<()> {
-    let Some(attr) = entity.get(5).filter(|a| !a.is_null()) else {
+    let Some(attr) = entity
+        .attr(slot::IfcAlignment::OBJECT_PLACEMENT)
+        .filter(|a| !a.is_null())
+    else {
         return Ok(());
     };
     let id = attr

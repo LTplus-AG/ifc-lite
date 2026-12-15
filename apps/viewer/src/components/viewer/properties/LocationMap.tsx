@@ -14,47 +14,30 @@
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
 
-import { useLocationMapReady } from './use-location-map-ready.js';
-import { LocationMapWaiting } from './LocationMapWaiting.js';
-import { trackExportCompleted } from '@/lib/analytics';
-import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { useChanged } from '@/hooks/useChanged';
-import { Map as MapIcon, MapPinOff, Search, Mountain, MapPin, X, Check } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
-import { Spinner } from '@/components/ui/spinner';
-import { toast } from '@/components/ui/toast';
-import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { useCallback, useMemo, useRef } from 'react';
+import { Map as MapIcon, MapPinOff, Search } from 'lucide-react';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
+import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { IconButton } from '@/components/ui/icon-button';
+import { toast } from '@/components/ui/toast';
+import { formatLocaleNumber, useTranslation } from '@/i18n';
+import { trackExportCompleted } from '@/lib/analytics';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
-import { reprojectFromLatLon, queryTerrainElevation, computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
 import { buildKmzForResolvedGeoref, kmzDocumentName } from '@/lib/geo/kmz-export';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter';
-import type { InstancedModelRange } from '@/utils/instancedExport';
-import { formatLocaleNumber, useTranslation } from '@/i18n';
-import {
-  probeMapWebglSupport, markMapWebglUnsupported, takeMapWebglReportSlot,
-  getMapWebglVerdict, describeMapInitFailure, watchContextCreationStatus,
-  reconstructMapInitFailure, type MapWebglFailureReason,
-} from '@/lib/geo/map-webgl-support';
-import { posthog } from '@/lib/analytics';
-import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
-import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
-import { loadMaplibre, disposeMap, purgeMapContainer, updateOriginMarker } from './location-map-lifecycle';
-import { mapInkClass, mapInkStyle, pickedPinElement } from './location-map-ink';
-import { LocationMapSearchBar } from './location-map-search';
-import { LocationMapLinks } from './location-map-links';
-import { useViewerStore } from '@/store';
-import { LocationGeoreferenceNotices } from './location-georeference-notices';
 import { readSiteLocationReference } from '@/lib/geo/site-location-disagreement';
+import type { InstancedModelRange } from '@/utils/instancedExport';
+import { LocationGeoreferenceNotices } from './location-georeference-notices';
+import { mapInkClass, mapInkStyle } from './location-map-ink';
+import { LocationMapLinks } from './location-map-links';
+import { LocationMapSearchBar } from './location-map-search';
+import { LocationMapPickedBar } from './LocationMapPickedBar';
+import { LocationMapWaiting } from './LocationMapWaiting.js';
 import { useLocationGeoreference } from './use-location-georeference';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useLocationMapEditing, type PickedPosition } from './use-location-map-editing';
+import { useLocationMapInstance } from './use-location-map-instance';
 
-/** Position picked on the map, ready to be applied to IfcMapConversion */
-export interface PickedPosition {
-  easting: number;
-  northing: number;
-  terrainHeight: number | null;
-}
+export type { PickedPosition };
 
 export interface LocationMapProps {
   dataStore?: IfcDataStore;
@@ -94,449 +77,28 @@ export interface LocationMapProps {
   createKmzProcessor?: () => KmzProcessor;
 }
 
-/**
- * Why the minimap could not be shown. Kept separate from `MapState`, which
- * tracks *coordinate resolution*: the two are independent, and folding them
- * together would let a later reprojection silently clear a device-level
- * failure and re-trigger the very construction that failed.
- *
- * `map_load_failed` is the one non-device reason — the maplibre chunk itself
- * failed to download — and it deliberately does NOT latch, because a chunk
- * fetch is transient in a way a missing GPU capability is not.
- */
-type MapUnavailableReason = MapWebglFailureReason | 'map_load_failed';
-
-function basemapStyleUrl(dark: boolean): string {
-  return dark
-    ? 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
-    : 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-}
-
 export function LocationMap({
   mapConversion, projectedCRS, coordinateInfo, geometryResult, dataStore,
   lengthUnitScale = 1, editable, onApplyPosition, createKmzProcessor,
   instancedModelRange = null, modelName = '',
 }: LocationMapProps) {
   const { t, locale } = useTranslation();
-  const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<InstanceType<typeof import('maplibre-gl').Map> | null>(null);
-  const markerRef = useRef<InstanceType<typeof import('maplibre-gl').Marker> | null>(null);
   const pickedMarkerRef = useRef<InstanceType<typeof import('maplibre-gl').Marker> | null>(null);
-  const editableRef = useRef(editable);
-  // Keep editableRef in sync; clean up edit-only state when leaving edit mode
-  useEffect(() => {
-    editableRef.current = editable;
-    if (!editable) {
-      setSearchOpen(false);
-      setSearchQuery('');
-      setSearchResults([]);
-      setSearchLoading(false);
-      pickedMarkerRef.current?.remove();
-      pickedMarkerRef.current = null;
-      setPickedLatLon(null);
-      setProjectedCoords(null);
-      setPickedElevation(null);
-      setElevationLoading(false);
-    }
-  }, [editable]);
 
   const siteReference = useMemo(() => readSiteLocationReference(dataStore), [dataStore]);
   const { latLon, mapState, errorKey, geometryDistanceKm, locationKind, siteDistanceMetres } = useLocationGeoreference(
     mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, siteReference,
   );
 
-  // Seeded from the session latch, so a remount on a device already known to
-  // refuse WebGL paints the fallback immediately — no probe, no construction,
-  // no half-built canvas. This is what turns the accordion's collapse/expand
-  // cycle from "throw again" into "already answered".
-  const [mapUnavailable, setMapUnavailable] = useState<MapUnavailableReason | null>(() => {
-    const verdict = getMapWebglVerdict();
-    return verdict && !verdict.supported ? verdict.reason ?? 'probe_no_context' : null;
+  const editing = useLocationMapEditing({
+    editable, projectedCRS, lengthUnitScale, onApplyPosition, mapRef, pickedMarkerRef,
   });
 
-  /**
-   * Degrade to the no-map fallback and report once per session.
-   *
-   * `posthog.captureException` (rather than letting the throw escape) is the
-   * point: an explicit capture is recorded as HANDLED, so an unsupported GPU
-   * stops arriving as an error-level uncaught exception for something no user
-   * and no code change can fix.
-   *
-   * Handled is not the same as low-severity, though, and posthog-js stamps
-   * every capture `$exception_level: 'error'` regardless. Grouping and severity
-   * are settled downstream in `lib/analytics-scrub.ts`, off the
-   * `webgl_unavailable` kind `classifyLoadError` derives from the message: ONE
-   * fingerprint for the whole family (the default hash includes the stack, so
-   * this minted a new issue per deploy — #2354) and `error` rewritten to
-   * `warning`. Nothing here needs to opt in; do not add a second reporting path
-   * for it. `map_load_failed` is deliberately outside that family — a chunk
-   * that would not download is ours to fix and stays loud.
-   */
-  const degradeMap = useCallback((reason: MapUnavailableReason, err: unknown) => {
-    // A missing GPU capability is a property of the device, so latch it for the
-    // session. A failed chunk download is not — leave that one retryable.
-    if (reason !== 'map_load_failed') markMapWebglUnsupported(reason);
-    setMapUnavailable(reason);
-    if (!takeMapWebglReportSlot()) return;
-    const detail = describeMapInitFailure(err);
-    posthog.captureException(err, {
-      context: 'location_map_webgl',
-      map_unavailable_reason: reason,
-      // `webgl_status`, not `..._message`: the analytics scrub deletes any key
-      // containing the word `message` (free text is where model names leak).
-      // This value is a driver capability string — it describes the GPU and
-      // carries nothing about the model — so it is worth keeping intact.
-      ...(detail.status ? { webgl_status: detail.status } : {}),
-      ...(detail.eventType ? { webgl_event_type: detail.eventType } : {}),
-    });
-  }, []);
-
-  // Picked position state (user-placed pin)
-  const [pickedLatLon, setPickedLatLon] = useState<LatLon | null>(null);
-  const [pickedElevation, setPickedElevation] = useState<number | null>(null);
-  const [elevationLoading, setElevationLoading] = useState(false);
-  const [projectedCoords, setProjectedCoords] = useState<{ easting: number; northing: number } | null>(null);
-
-  // Search state
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<GeocodeResult[]>([]);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const debouncedQuery = useDebouncedValue(searchQuery, 400);
-
-  // Building footprint state (bounding box polygon in WGS84)
-  const [footprint, setFootprint] = useState<[number, number][] | null>(null);
-  const [styleVersion, setStyleVersion] = useState(0);
-  // Tiles follow the app theme (#8802 R4); "Toggle style" flips them. The ref feeds the async map
-  // construction and is synced in an effect (not during render) that runs before the construction and style effects.
-  const theme = useViewerStore((s) => s.theme);
-  const [styleFlipped, setStyleFlipped] = useState(false);
-  const darkBasemap = (theme === 'dark') !== styleFlipped;
-  const darkBasemapRef = useRef(darkBasemap);
-  useEffect(() => { darkBasemapRef.current = darkBasemap; }, [darkBasemap]);
-  /** The tile style the live map was last given; null before it exists. */
-  const appliedDarkRef = useRef<boolean | null>(null);
-  const footprintRef = useRef<[number, number][] | null>(null);
-
-  // Compute building footprint from bounding box
-  if (useChanged([mapConversion, projectedCRS, coordinateInfo, lengthUnitScale])) setFootprint(null);
-  useEffect(() => {
-    footprintRef.current = null;
-    if (!mapConversion || !projectedCRS || !coordinateInfo) return;
-
-    let cancelled = false;
-
-    computeFootprintGeoJSON(mapConversion, projectedCRS, coordinateInfo, lengthUnitScale).then(fp => {
-      if (cancelled) return;
-      setFootprint(fp);
-      footprintRef.current = fp;
-    });
-
-    return () => { cancelled = true; };
-  }, [mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
-
-  // Geocode search
-  useEffect(() => {
-    if (!debouncedQuery.trim()) {
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSearchLoading(true);
-    geocodeSearch(debouncedQuery).then(results => {
-      if (!cancelled) {
-        setSearchResults(results);
-        setSearchLoading(false);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [debouncedQuery]);
-
-  useEffect(() => {
-    if (!pickedLatLon || !projectedCRS) {
-      setProjectedCoords(null);
-      setPickedElevation(null);
-      return;
-    }
-
-    let cancelled = false;
-    setProjectedCoords(null);
-
-    // Reverse-project to get IfcMapConversion eastings/northings
-    // The pin edits the declared origin, so do not subtract the mesh centre (#6677).
-    reprojectFromLatLon(pickedLatLon, projectedCRS, lengthUnitScale).then(coords => {
-      if (!cancelled) setProjectedCoords(coords);
-    });
-
-    // Query terrain elevation
-    setElevationLoading(true);
-    queryTerrainElevation(pickedLatLon).then(elev => {
-      if (!cancelled) {
-        setPickedElevation(elev);
-        setElevationLoading(false);
-      }
-    });
-
-    return () => { cancelled = true; };
-  }, [pickedLatLon, projectedCRS, lengthUnitScale]);
-
-  // Place or move the picked marker on the map
-  const updatePickedMarker = useCallback((pos: LatLon, maplibregl: typeof import('maplibre-gl')) => {
-    if (!mapRef.current) return;
-    if (pickedMarkerRef.current) {
-      pickedMarkerRef.current.setLngLat([pos.lon, pos.lat]);
-    } else {
-      const marker = new maplibregl.Marker({ element: pickedPinElement(), draggable: true })
-        .setLngLat([pos.lon, pos.lat])
-        .addTo(mapRef.current);
-      marker.on('dragend', () => {
-        const lngLat = marker.getLngLat();
-        setPickedLatLon({ lat: lngLat.lat, lon: lngLat.lng });
-      });
-      pickedMarkerRef.current = marker;
-    }
-  }, []);
-
-  // Handle map click to place pin (reads editable from ref to avoid stale closure)
-  const handleMapClick = useCallback((e: { lngLat: { lat: number; lng: number } }) => {
-    if (!editableRef.current) return;
-    const pos = { lat: e.lngLat.lat, lon: e.lngLat.lng };
-    setPickedLatLon(pos);
-    // These two chains reach maplibre only to move a marker, so a failed chunk
-    // is not worth degrading the panel for: the pin state above is already set
-    // and the coordinate readout still updates. Without a handler the rejection
-    // would surface as an uncaught error (see lib/chunk-version-skew.ts).
-    loadMaplibre()
-      .then(ml => updatePickedMarker(pos, ml))
-      .catch(err => console.warn('[location-map] could not update the picked marker:', err));
-  }, [updatePickedMarker]);
-
-  // Handle search result selection
-  const handleSearchSelect = useCallback((result: GeocodeResult) => {
-    const pos = { lat: result.lat, lon: result.lon };
-    setPickedLatLon(pos);
-    setSearchOpen(false);
-    setSearchQuery('');
-    setSearchResults([]);
-
-    loadMaplibre()
-      .then(ml => {
-        updatePickedMarker(pos, ml);
-        mapRef.current?.flyTo({ center: [pos.lon, pos.lat], zoom: 16, duration: 1200 });
-      })
-      .catch(err => console.warn('[location-map] could not move to the search result:', err));
-  }, [updatePickedMarker]);
-
-  // Handle apply position (waits for elevation to finish loading)
-  const handleApply = useCallback(() => {
-    if (!projectedCoords || !onApplyPosition || elevationLoading) return;
-    onApplyPosition({
-      easting: Math.round(projectedCoords.easting * 1000) / 1000,
-      northing: Math.round(projectedCoords.northing * 1000) / 1000,
-      terrainHeight: pickedElevation,
-    });
-    // Clear picked state after applying
-    pickedMarkerRef.current?.remove();
-    pickedMarkerRef.current = null;
-    setPickedLatLon(null);
-    setProjectedCoords(null);
-    setPickedElevation(null);
-  }, [projectedCoords, pickedElevation, onApplyPosition, elevationLoading]);
-
-  // Clear picked pin
-  const handleClearPick = useCallback(() => {
-    pickedMarkerRef.current?.remove();
-    pickedMarkerRef.current = null;
-    setPickedLatLon(null);
-    setProjectedCoords(null);
-    setPickedElevation(null);
-  }, []);
-
-  const mapReady = useLocationMapReady(!!latLon && !mapUnavailable);
-  useEffect(() => {
-    if (!mapReady || !latLon || !containerRef.current) return;
-    if (mapUnavailable) return;
-
-    let cancelled = false;
-
-    loadMaplibre().then(maplibregl => {
-      if (cancelled || !containerRef.current) return;
-
-      // If map already exists, just fly to new position
-      if (mapRef.current) {
-        mapRef.current.flyTo({ center: [latLon.lon, latLon.lat], zoom: 15, duration: 1200 });
-        markerRef.current = updateOriginMarker(maplibregl, mapRef.current, markerRef.current, latLon, locationKind === 'origin');
-        return;
-      }
-
-      // Pre-flight, before MapLibre gets anywhere near our container: its
-      // constructor builds the canvas FIRST and asks for a WebGL context
-      // second, so letting it fail leaves a half-built canvas behind. Probing
-      // first makes the fallback the user's first paint instead of a flash of
-      // a broken map.
-      if (!probeMapWebglSupport().supported) {
-        degradeMap('probe_no_context', new Error('Failed to initialize WebGL (pre-flight probe)'));
-        return;
-      }
-
-      // The probe is an optimisation, not a guarantee: it can pass and the
-      // context still be refused a moment later when the GPU process is
-      // contended (the reported `BindToCurrentSequence failed` case). This
-      // callback is a microtask, so anything escaping it becomes an
-      // *unhandled rejection* — which is exactly how this reached error
-      // tracking as an uncaught error.
-      const container = containerRef.current;
-      // Must be listening BEFORE the constructor runs: the canvas it asks for a
-      // context is created inside that call, and the driver's explanation
-      // arrives as a DOM event on it. See `watchContextCreationStatus`.
-      const contextStatus = watchContextCreationStatus(container);
-      let map: InstanceType<typeof maplibregl.Map>;
-      appliedDarkRef.current = darkBasemapRef.current;
-      try {
-        map = new maplibregl.Map({
-          container,
-          style: basemapStyleUrl(appliedDarkRef.current),
-          center: [latLon.lon, latLon.lat],
-          zoom: 15,
-          attributionControl: false,
-          interactive: true,
-        });
-      } catch (err) {
-        // `_setupContainer` already added its class, canvas and control
-        // containers to our div. `mapRef` was never assigned, so the unmount
-        // cleanup cannot reach them — purge them here, before the fallback
-        // renders, so no frame shows a dead canvas.
-        contextStatus.stop();
-        purgeMapContainer(container);
-        degradeMap('map_construction_failed', err);
-        return;
-      }
-
-      // v6 stopped THROWING this failure, so the try/catch above no longer
-      // sees it. `_setupPainter` now asks for `webgl2`, and on refusal fires an
-      // `error` event carrying a `GPUInitializationError` and returns, leaving
-      // `painter` undefined. The event goes out from inside the constructor,
-      // before any `map.on('error')` of ours could be attached; `Evented.fire`
-      // console.errors it for us (verified in the browser, not assumed), but
-      // console output is not a control-flow signal we can act on. Without this
-      // check the map object looks fine until the first call that touches the
-      // painter throws somewhere unrelated.
-      //
-      // `painter` is on the public class surface, so testing it is a supported
-      // read rather than a reach into internals.
-      if (!map.painter) {
-        // No painter means nothing will ever render, but the constructor still
-        // built the canvas and control containers into our div. Same cleanup as
-        // the throwing path, for the same reason.
-        //
-        // `remove()` can only ever run PARTWAY here, and deliberately so: it
-        // reaches `this.painter.destroy()` fifth and throws on the undefined
-        // painter, so the hash, the controls, the frame request and the render
-        // queue are released while `_handlers.destroy()`, `setStyle(null)`, the
-        // window `online` listener, the image-queue handle, the ResizeObserver
-        // and the canvas listeners are not. There is no public API that gets
-        // further on a painter-less map, and partial teardown beats none, so
-        // this stays: `disposeMap` contains the throw, and the warning it logs
-        // on this path is expected rather than a symptom to chase.
-        queueMicrotask(() => disposeMap(map));
-        purgeMapContainer(container);
-        // Rebuilt from the DOM event rather than invented, so this path reports
-        // the driver's own words. A bare `new Error(...)` here would have made
-        // `describeMapInitFailure` return nothing and collapsed every v6 map
-        // failure into one bucket with no `webgl_status`.
-        const failure = reconstructMapInitFailure(contextStatus.statusMessage());
-        contextStatus.stop();
-        degradeMap('map_construction_failed', failure);
-        return;
-      }
-      contextStatus.stop();
-
-      // A lost context would otherwise be restored by MapLibre calling
-      // `_setupPainter()` again from inside a DOM listener — where a throw is
-      // beyond any try/catch of ours. Tear down deterministically instead:
-      // `remove()` detaches both the lost and restored listeners, so that
-      // un-catchable path can never run. Deferred out of MapLibre's own stack.
-      map.on('webglcontextlost', () => {
-        if (mapRef.current !== map) return;
-        mapRef.current = null;
-        markerRef.current = null;
-        queueMicrotask(() => disposeMap(map));
-        degradeMap('context_lost', new Error('Failed to initialize WebGL (context lost)'));
-      });
-
-      // Without a listener MapLibre logs style/tile fetch failures straight to
-      // console.error. These are transient network problems, not map failures,
-      // so keep a breadcrumb and leave the map running.
-      map.on('error', e => {
-        console.warn('[location-map] maplibre error:', e?.error ?? e);
-      });
-
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-      map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
-
-      // Teal marker is the declared origin, independent of geometry bounds.
-      const marker = updateOriginMarker(maplibregl, map, null, latLon, locationKind === 'origin');
-
-      // Map click to place pin (only in edit mode)
-      map.on('click', handleMapClick);
-
-      mapRef.current = map;
-      markerRef.current = marker;
-
-      // If footprint was already computed before the map was created, add it now
-      if (footprintRef.current) {
-        map.once('load', () => {
-          const current = footprintRef.current;
-          if (current) addFootprintToMap(map, current);
-        });
-      }
-    }).catch(err => {
-      // The backstop. Nothing above may escape this chain: with no handler the
-      // derived promise rejects unhandled and PostHog records it as an
-      // uncaught, error-level exception (issue #1914). Reaching here means the
-      // maplibre chunk itself failed to load, or a shape the try/catch above
-      // did not cover — either way the panel degrades instead of throwing.
-      if (cancelled) return;
-      console.warn('[location-map] map initialisation failed:', err);
-      degradeMap('map_load_failed', err);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [mapReady, latLon, locationKind, handleMapClick, mapUnavailable, degradeMap]);
-
-  // Add/update the footprint when it or the style changes, and repaint it when the theme
-  // changes the container ink without a style reload.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (!footprint) {
-      removeFootprintFromMap(map);
-      return;
-    }
-
-    if (map.isStyleLoaded()) {
-      addFootprintToMap(map, footprint);
-    } else {
-      map.once('style.load', () => addFootprintToMap(map, footprint));
-    }
-  }, [footprint, styleVersion, theme]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      pickedMarkerRef.current?.remove();
-      pickedMarkerRef.current = null;
-      markerRef.current?.remove();
-      markerRef.current = null;
-      // Guarded: teardown throws if the context was already lost, and an
-      // uncaught throw in cleanup unmounts the properties panel around us.
-      if (mapRef.current) disposeMap(mapRef.current);
-      mapRef.current = null;
-    };
-  }, []);
+  const map = useLocationMapInstance({
+    mapRef, pickedMarkerRef, mapConversion, projectedCRS, coordinateInfo,
+    lengthUnitScale, latLon, locationKind, handleMapClick: editing.handleMapClick,
+  });
 
   const googleMapsUrl = useMemo(() => {
     if (!latLon) return null;
@@ -588,21 +150,6 @@ export function LocationMap({
       toast.error(t('properties.locationMap.kmzExportFailedUnknown', { message: err instanceof Error ? err.message : t('properties.locationMap.unknownError') }));
     }
   }, [latLon, geometryResult, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, createKmzProcessor, instancedModelRange, modelName, t]);
-  const handleStyleToggle = useCallback(() => setStyleFlipped(f => !f), []);
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || appliedDarkRef.current === darkBasemap) return;
-    appliedDarkRef.current = darkBasemap;
-    map.setStyle(basemapStyleUrl(darkBasemap));
-    // Re-add markers and layers after style fully loads
-    map.once('style.load', () => {
-      if (mapRef.current !== map) return;
-      markerRef.current?.addTo(map);
-      pickedMarkerRef.current?.addTo(map);
-      // Trigger footprint layer re-add
-      setStyleVersion(v => v + 1);
-    });
-  }, [darkBasemap]);
 
   // Nothing to show if no georeferencing data
   if (!mapConversion || !projectedCRS) {
@@ -617,7 +164,7 @@ export function LocationMap({
         <span className="text-xs font-semibold text-foreground flex-1">
           {t('properties.locationMap.heading')}
         </span>
-        {latLon && !searchOpen && (
+        {latLon && !editing.searchOpen && (
           <span className="text-xs font-mono text-muted-foreground" title={t(locationKind === 'geometry' ? 'properties.locationMap.geometryLatLon' : 'properties.locationMap.latLon')}>
             {formatLocaleNumber(locale, latLon.lat, { minimumFractionDigits: 5, maximumFractionDigits: 5 })}, {formatLocaleNumber(locale, latLon.lon, { minimumFractionDigits: 5, maximumFractionDigits: 5 })}
           </span>
@@ -625,7 +172,7 @@ export function LocationMap({
         {editable && (
           <IconButton
             label={t('properties.locationMap.searchTooltip')} size="icon-xs"
-            onClick={() => { setSearchOpen(!searchOpen); setSearchQuery(''); setSearchResults([]); }}
+            onClick={editing.toggleSearch}
             className="text-muted-foreground hover:text-foreground"
           >
             <Search className="h-3 w-3" />
@@ -634,16 +181,16 @@ export function LocationMap({
       </div>
       {/* Search bar + results dropdown (#5817: the dropdown is now a Radix
           Popover) — extracted to `location-map-search.tsx`. */}
-      {editable && searchOpen && (
+      {editable && editing.searchOpen && (
         <LocationMapSearchBar
-          query={searchQuery}
-          onQueryChange={setSearchQuery}
-          results={searchResults}
-          onResultsChange={setSearchResults}
-          loading={searchLoading}
+          query={editing.searchQuery}
+          onQueryChange={editing.setSearchQuery}
+          results={editing.searchResults}
+          onResultsChange={editing.setSearchResults}
+          loading={editing.searchLoading}
           placeholder={t('properties.locationMap.searchPlaceholder')}
-          onSelect={handleSearchSelect}
-          onClose={() => { setSearchOpen(false); setSearchQuery(''); setSearchResults([]); }}
+          onSelect={editing.handleSearchSelect}
+          onClose={editing.closeSearch}
         />
       )}
 
@@ -664,7 +211,7 @@ export function LocationMap({
 
       {(mapState === 'ready' || (mapState === 'loading' && latLon)) && (
         <>
-          {mapUnavailable ? (
+          {map.mapUnavailable ? (
             /* No WebGL context on this device. Everything that does not need a
                GPU stays: the coordinate readout above, the external map links
                and the KMZ export below, and — in edit mode — place search,
@@ -675,20 +222,20 @@ export function LocationMap({
                 {t('properties.locationMap.unavailableOnDevice')}
               </span>
               <span className="text-xs text-muted-foreground max-w-[240px]">
-                {mapUnavailable === 'map_load_failed' ? t('properties.locationMap.mapLoadFailed') : t('properties.locationMap.graphicsUnavailable')}
+                {map.mapUnavailable === 'map_load_failed' ? t('properties.locationMap.mapLoadFailed') : t('properties.locationMap.graphicsUnavailable')}
               </span>
             </div>
           ) : (
             <div className="relative">
-              {!mapReady && <LocationMapWaiting label={t('commandPalette.availability.loading')} />}
+              {!map.mapReady && <LocationMapWaiting label={t('commandPalette.availability.loading')} />}
               <div
-                ref={containerRef}
-                hidden={!mapReady}
-                className={`h-[180px] w-full ${mapInkClass(darkBasemap)} [&_.maplibregl-ctrl-attrib]:!text-2xs [&_.maplibregl-ctrl-attrib]:!bg-popover/40 [&_.maplibregl-ctrl-attrib]:!py-0 [&_.maplibregl-ctrl-attrib]:!px-1 [&_.maplibregl-ctrl-attrib]:!shadow-none [&_.maplibregl-ctrl-attrib]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib_a]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib]:!leading-normal`}
-                style={{ minHeight: 180, ...mapInkStyle(darkBasemap) }}
+                ref={map.containerRef}
+                hidden={!map.mapReady}
+                className={`h-[180px] w-full ${mapInkClass(map.darkBasemap)} [&_.maplibregl-ctrl-attrib]:!text-2xs [&_.maplibregl-ctrl-attrib]:!bg-popover/40 [&_.maplibregl-ctrl-attrib]:!py-0 [&_.maplibregl-ctrl-attrib]:!px-1 [&_.maplibregl-ctrl-attrib]:!shadow-none [&_.maplibregl-ctrl-attrib]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib_a]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib]:!leading-normal`}
+                style={{ minHeight: 180, ...mapInkStyle(map.darkBasemap) }}
               />
               {/* Edit mode hint overlay */}
-              {editable && !pickedLatLon && (
+              {editable && !editing.pickedLatLon && (
                 <div className="absolute top-2 left-2 bg-popover/90 backdrop-blur-sm px-2 py-1 text-xs text-muted-foreground pointer-events-none shadow-sm border border-border/50">
                   {t('properties.locationMap.clickToPlacePin')}
                 </div>
@@ -697,70 +244,15 @@ export function LocationMap({
           )}
 
           {/* Picked position info bar */}
-          {pickedLatLon && editable && (
-            <div className="bg-overlay-accent-soft border-t border-overlay-accent/40 px-3 py-2">
-              <div className="flex items-center gap-2 mb-1.5">
-                <MapPin className="h-3 w-3 text-overlay-accent shrink-0" />
-                <span className="text-xs font-semibold text-foreground flex-1">
-                  {t('properties.locationMap.newPosition')}
-                </span>
-                <button
-                  onClick={handleClearPick}
-                  className="p-0.5 text-muted-foreground hover:text-foreground transition-colors"
-                  title={t('properties.locationMap.removePinTooltip')}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs font-mono mb-2">
-                <div className="text-muted-foreground">{t('properties.locationMap.latLon')}</div>
-                <div className="text-foreground text-right">
-                  {formatLocaleNumber(locale, pickedLatLon.lat, { minimumFractionDigits: 6, maximumFractionDigits: 6 })}, {formatLocaleNumber(locale, pickedLatLon.lon, { minimumFractionDigits: 6, maximumFractionDigits: 6 })}
-                </div>
-
-                {projectedCoords && (
-                  <>
-                    <div className="text-muted-foreground">{t('properties.locationMap.easting')}</div>
-                    <div className="text-foreground text-right tabular-nums">
-                      {formatLocaleNumber(locale, projectedCoords.easting, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
-                    </div>
-                    <div className="text-muted-foreground">{t('properties.locationMap.northing')}</div>
-                    <div className="text-foreground text-right tabular-nums">
-                      {formatLocaleNumber(locale, projectedCoords.northing, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
-                    </div>
-                  </>
-                )}
-
-                <div title={t('properties.locationMap.terrainHeightHelp')} className="text-muted-foreground flex items-center gap-1">
-                  <Mountain className="h-2.5 w-2.5" />
-                  {t('properties.locationMap.elevation')}
-                </div>
-                <div className="text-foreground text-right tabular-nums">
-                  {elevationLoading ? (
-                    <Spinner className="h-2.5 w-2.5 inline" />
-                  ) : pickedElevation !== null ? (
-                    t('properties.locationMap.elevationMeters', { value: formatLocaleNumber(locale, pickedElevation, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </div>
-              </div>
-
-              {/* Apply button */}
-              {onApplyPosition && projectedCoords && (
-                <button
-                  onClick={handleApply}
-                  disabled={elevationLoading}
-                  className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-overlay-halo bg-overlay-accent hover:bg-overlay-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  <Check className="h-3 w-3" />
-                  {pickedElevation !== null
-                    ? t('properties.locationMap.applyToEastingsNorthingsHeight')
-                    : t('properties.locationMap.applyToEastingsNorthings')}
-                </button>
-              )}
-            </div>
+          {editing.pickedLatLon && editable && (
+            <LocationMapPickedBar
+              pickedLatLon={editing.pickedLatLon}
+              projectedCoords={editing.projectedCoords}
+              pickedElevation={editing.pickedElevation}
+              elevationLoading={editing.elevationLoading}
+              onApply={onApplyPosition ? editing.handleApply : undefined}
+              onClear={editing.handleClearPick}
+            />
           )}
 
           <LocationMapLinks
@@ -768,7 +260,7 @@ export function LocationMap({
             openStreetMapUrl={openStreetMapUrl}
             geometryLocation={locationKind === 'geometry'}
             onExportKmz={geometryResult ? handleExportKmz : undefined}
-            onToggleStyle={mapUnavailable ? undefined : handleStyleToggle}
+            onToggleStyle={map.mapUnavailable ? undefined : map.handleStyleToggle}
           />
         </>
       )}

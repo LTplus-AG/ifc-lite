@@ -9,6 +9,7 @@
 
 import type { ReactNode } from 'react';
 import { Plus, Minus, PencilLine, MousePointerClick } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -70,10 +71,10 @@ export function CountBadge({
   );
   const className = 'flex flex-col items-center gap-0.5 rounded px-1 py-1 min-w-0';
   return onClick ? (
-    <button type="button" aria-label={label} aria-pressed={pressed} onClick={onClick}
-      className={cn(className, 'hover:bg-muted focus-visible:outline focus-visible:outline-primary', pressed && 'bg-muted ring-1 ring-primary')}>
+    <Button variant="ghost" type="button" aria-label={label} aria-pressed={pressed} onClick={onClick}
+      className={cn(className, 'h-auto font-normal whitespace-normal hover:bg-muted hover:text-foreground focus-visible:outline-solid focus-visible:outline-1 focus-visible:outline-primary focus-visible:ring-0', pressed && 'bg-muted ring-1 ring-primary')}>
       {content}
-    </button>
+    </Button>
   ) : <div className={className}>{content}</div>;
 }
 
@@ -142,13 +143,14 @@ export function CompareResultsList({
             const label = t(labelKey);
             return (
               <div key={state}>
-                <button
+                <Button
+                  variant="ghost"
                   type="button"
                   onClick={() => onFocusGroup(state)}
                   title={t('comparePanel.resultsList.selectAllInDTitle', { label: label.toLowerCase() })}
-                  className="group w-full flex items-center gap-1.5 px-1 py-1 text-xs font-medium rounded hover:bg-muted transition-colors"
+                  className="group flex h-auto w-full justify-start gap-1.5 rounded px-1 py-1 text-left text-xs font-medium whitespace-normal hover:bg-muted hover:text-foreground [&_svg]:size-3.5"
                 >
-                  <Icon className="h-3.5 w-3.5" style={{ color: rgbaCss(color) }} />
+                  <Icon style={{ color: rgbaCss(color) }} />
                   <span>{label}</span>
                   {/* Products-first, matching the count badges above: the raw
                       bucket length conflates products and type
@@ -157,18 +159,20 @@ export function CompareResultsList({
                   <span className="text-muted-foreground">
                     ({split ? groupHeaderCount(split, state) : bucket.rows.length})
                   </span>
-                  <MousePointerClick className="h-3 w-3 ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
-                </button>
+                  <MousePointerClick className="size-3! ml-auto opacity-0 group-hover:opacity-60 transition-opacity" />
+                </Button>
                 <AnalysisResultList
                   className="max-h-80"
                   items={bucket.rows}
                   getKey={(row) => row.key}
                   estimateSize={() => 26}
                   renderRow={(row) => (
-                    <button
+                    <Button
+                      variant="ghost"
+                      type="button"
                       onClick={() => onFocus(row)}
                       className={cn(
-                        'w-full text-left rounded px-2 py-1 flex items-center gap-2 hover:bg-muted transition-colors min-w-0',
+                        'flex h-auto w-full min-w-0 justify-start gap-2 rounded px-2 py-1 text-left text-xs font-normal hover:bg-muted hover:text-foreground',
                         selectedKey === row.key && 'bg-muted',
                       )}
                     >
@@ -179,7 +183,7 @@ export function CompareResultsList({
                           ? row.changeKinds.join(' · ')
                           : row.ifcType.replace(/^Ifc/, '')}
                       </span>
-                    </button>
+                    </Button>
                   )}
                 />
               </div>

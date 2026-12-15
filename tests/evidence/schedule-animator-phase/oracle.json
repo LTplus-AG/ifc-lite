@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Schedule animator phase extraction must preserve demolition lifecycle inversion when animateDemolition is enabled",
+  "key": "apps/viewer/src/components/viewer/schedule/schedule-animator-phase.ts",
+  "mutation": "tests/evidence/schedule-animator-phase/invert-demolition-guard.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/schedule/schedule-animator.test.ts"
+}

@@ -21,6 +21,7 @@ export const pack04De = {
   "assistantSources.boundaryEnvironment": "Anzeigeeinstellungen für Himmel, Beleuchtung und Sonnenzeit. Es wird keine Sonnenanalyse aufgezeichnet und die Anzeigeeinstellungen beziehen sich nicht auf die Tageslichtleistung.",
   "assistantSources.boundaryRender": "Rendereinstellungen bestimmen, wie das Bild aussieht, und liefern dem Assistenten keine Analyseergebnisse.",
   "assistantSources.boundaryIdsStudio": "IDS-Erstellung. Das Bearbeiten eines Anforderungsdokuments führt zu keinem Analyseergebnis; es in der Validierung ausführen, um zu besprechen, was es findet.",
+  "assistantSources.boundaryLca": "Ökobilanz. Die Wirkungen werden noch nicht mit dem Assistenten geteilt.",
   "assistantSources.boundaryInflux": "Experimentelle InfluxDB-Telemetrie. Die Messwerte werden mit einem reinen Sitzungstoken abgerufen und nicht mit dem Assistenten geteilt.",
   "assistantUsage.receiptTokens": "{input} → {output} Tokens · {seconds} s",
   "assistantUsage.receiptUnreported": "Verwendung nicht gemeldet · {seconds} s",

@@ -12,8 +12,6 @@ export interface PerfSink {
   measure(name: string, start: number, end: number, detail: Record<string, TraceAttrValue>): void;
 }
 
-type MeasureFn = (name: string, options: { start: number; end: number; detail: unknown }) => unknown;
-
 /**
  * Mirror spans into `performance.measure`. Prefers the instance method but
  * falls back to `Performance.prototype.measure`: the viewer's DEV bootstrap
@@ -22,17 +20,17 @@ type MeasureFn = (name: string, options: { start: number; end: number; detail: u
  */
 export function createPerfSink(perf: Performance | undefined = globalThis.performance): PerfSink | null {
   if (!perf) return null;
-  const proto = typeof Performance !== 'undefined' ? (Performance.prototype as unknown as { measure?: MeasureFn }) : undefined;
-  const instance = perf as unknown as { measure?: MeasureFn };
-  const measure = typeof instance.measure === 'function' ? instance.measure : proto?.measure;
-  if (typeof measure !== 'function') return null;
+  const protoMeasure = typeof Performance !== 'undefined' ? Reflect.get(Performance.prototype, 'measure') : undefined;
+  const instanceMeasure = Reflect.get(perf, 'measure');
+  const measureFn = typeof instanceMeasure === 'function' ? instanceMeasure : typeof protoMeasure === 'function' ? protoMeasure : undefined;
+  if (!measureFn) return null;
   let warned = false;
   return {
     measure(name, start, end, detail) {
       // User Timing rejects negative timestamps and end < start.
       const s = Math.max(0, start);
       try {
-        measure.call(perf, name, { start: s, end: Math.max(s, end), detail });
+        Reflect.apply(measureFn, perf, [name, { start: s, end: Math.max(s, end), detail }]);
       } catch (err) {
         if (!warned) {
           warned = true;

@@ -34,6 +34,14 @@ describe('sharesFromVolumes', () => {
     expect(sharesFromVolumes([unresolvedLast]).map((s) => s.unquantified)).toEqual(['unresolved']);
   });
 
+  it('names an unresolved association as such even when it makes the element incomplete (Neon r1 on PR4)', () => {
+    const gap = (complete: boolean, unresolved: boolean) =>
+      sharesFromVolumes([{ entityId: 1, elementVolume: 1, complete, associations: [{ unresolved, shares: [] }] }])[0].unquantified;
+    expect(gap(false, true)).toBe('unresolved');
+    expect(gap(true, true)).toBe('unresolved');
+    expect(gap(false, false)).toBe('incomplete');
+  });
+
   it('turns incomplete stores, unresolved or missing materials and missing volumes into gaps, not zeros', () => {
     const shares = sharesFromVolumes([
       { entityId: 1, elementVolume: 1, complete: false, associations: [] },

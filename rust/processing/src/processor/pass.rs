@@ -8,7 +8,7 @@
 //! [`PassContext`] is everything a job reads (the shared maps and caches) and
 //! writes (the diagnostic collectors); [`super::jobs::run_job`] takes it by
 //! reference. [`run`] owns the order of the side effects: the cancel check
-//! before every chunk, the metadata step, `on_finishes` (when asked for),
+//! before every chunk (and after it, dropping a chunk cancelled mid-run), the metadata step, `on_finishes` (when asked for),
 //! `on_batch`, mesh retention and the one-time replay of deferred styles as
 //! `on_color_update` (before the first chunk instead, with no update, when
 //! finishes need the resolved styles while meshing).
@@ -79,6 +79,7 @@ pub(super) struct PassContext<'c> {
     /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
     pub(super) worker_point_caches: WorkerPointCaches,
     pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
+    pub(super) cancel: Option<Arc<std::sync::atomic::AtomicBool>>, // installed on every worker
     /// Some job of this pass started on a thread inside a resource scope
     /// (account, source stop, terminal domain) it did not install: its output
     /// may be refused or degraded by that scope (`jobs::run_job`).
@@ -178,8 +179,8 @@ impl<'c> PassContext<'c> {
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
         #[cfg(not(target_arch = "wasm32"))]
-        let cut_cache = ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
-            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)));
+        let cut_cache = (!req.is_cancelled()).then(|| ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
+            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)))).flatten(); // none once cancelled
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
             void_index: Arc::new(void_index),
             geometry_style_index: Arc::clone(&geometry_style_index),
@@ -213,6 +214,7 @@ impl<'c> PassContext<'c> {
             // Sized identically to `worker_point_caches`: memoizes each worker's
             // resolved placements and representation contexts across the model.
             worker_decoder_caches: new_worker_decoder_caches(),
+            cancel: req.cancel.clone(),
             foreign_resource_scope: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -232,9 +234,7 @@ struct ResolvedInputs {
 /// Whether the caller asked the pass to stop meshing and emitting. The
 /// result is partial by contract; see `ProcessingRequest::cancel`.
 pub(super) fn cancelled(req: &ProcessingRequest) -> bool {
-    req.cancel
-        .as_ref()
-        .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    req.is_cancelled()
 }
 
 /// #8341 C4-13a: with `Features::finishes`, the finish join over this pass's
@@ -246,9 +246,8 @@ fn finish_join<'c>(
     facts: &Facts,
     ctx: &PassContext<'c>,
 ) -> Option<ModelFinishes<'c>> {
-    req.features.finishes.then(|| {
-        ModelFinishes::from_spans(&facts.prepass_spans.styled_items, ctx.entity_index.decoder(content))
-    })
+    let spans = &facts.prepass_spans.styled_items; // skipped, or abandoned mid-way, once cancelled
+    req.features.finishes.then(|| ModelFinishes::from_spans_until(spans, ctx.entity_index.decoder(content), || cancelled(req))).flatten()
 }
 
 pub(super) fn run<'c>(
@@ -338,7 +337,7 @@ pub(super) fn run<'c>(
         let chunk_end = (chunk_start + current_chunk_size).min(total_jobs);
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
-        let (chunk_meshes, chunk_styles) = super::scheduling::run_chunk(jobs_chunk, &ctx);
+        let Some((chunk_meshes, chunk_styles)) = super::scheduling::run_accepted_chunk(jobs_chunk, &ctx) else { break };
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();

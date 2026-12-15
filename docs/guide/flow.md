@@ -490,10 +490,14 @@ beside it opens the full CodeMirror editor (the same `bim.*` completions as the 
 
 ## Network requests and secrets
 
-`http.request` issues one `https:` GET/POST to a host the graph explicitly
-grants. A `network.fetch:<host>` capability names the exact hostname (or a
-single-label wildcard, e.g. `network.fetch:*.example.com` — the `*` never
-spans a `.`); it is matched against `new URL(url).hostname`, never the raw
+`http.request` issues one `https:` GET/POST to a host the graph requests and
+the host independently grants. A `network.fetch:<host>` capability names the exact hostname. A
+wildcard (`network.fetch:*.example.com`, `api.*`, `*`) or hostless
+`network.fetch` request can never be granted, so a graph declaring one cannot
+run under `flow run` or `run_flow`. The viewer still applies the graph's own
+declarations, where a single-label wildcard matches one label (the `*` never
+spans a `.`). The host is matched against
+`new URL(url).hostname`, never the raw
 URL string, so a spoofed suffix (`api.example.com.evil.net`) or a userinfo
 trick (`https://user@api.example.com@evil.net/`, whose real hostname is
 `evil.net`) does not match a grant for the real host. Only `https:` is
@@ -510,16 +514,31 @@ not CORS-limited).
 
 A node param may reference an environment secret with `{{secret:NAME}}`
 (inside a plain string or nested in a `json`-kind param, such as a header
-map). The graph must also declare `secret.read:NAME` as a capability —
-an undeclared or declared-but-unset reference is a **validation error
-raised before the run starts**, not a silently empty string. Secrets are
+map). The graph must also request `secret.read:NAME`, but that declaration is
+not authority to inspect the environment. An undeclared, independently
+ungranted, or declared-but-unset reference is a **validation error raised
+before the run starts**, not a silently empty string. Secrets are
 resolved from `process.env` **only** by `ifc-lite flow run` and MCP's
 `run_flow`. The viewer's `HostFeatures.secrets` is always empty, so a graph
 needing a secret shows `unavailable` in the panel before it ever runs.
 `ifc-lite flow validate` checks against its own environment: a referenced
-secret counts as available there only when the graph declares it and the
-variable is set to a value at least 6 characters long (the redaction
+secret counts as available there only when the graph declares it, the
+invocation grants it with `--grant secret.read:<NAME>`, and the variable is set to a value at least 6 characters long (the redaction
 minimum below), the same conditions `flow run` enforces.
+
+For the CLI, approve each external request on that invocation with repeated
+`--grant` flags, for example `--grant secret.read:API_TOKEN --grant
+network.fetch:api.example.com`. MCP operators configure equivalent
+`--flow-grant <graph-and-input-digest>=<capability>` entries, computing the
+digest from the reviewed file with `ifc-lite flow digest <graph.flow.json>
+[--input nodeId.param=value]...`. The digest
+includes the graph and Player inputs, so changing script code, a request
+destination, or an input invalidates the approval. Grants are exact: a
+`network.fetch` grant names one host, with no `*` or `*.example.com`
+pattern, and covers only an identical request. For a graph that requests a
+`secret.read` or `network.fetch` capability, `run_flow` runs the graph and
+inputs with object keys sorted, the form the digest names; other graphs, and
+`ifc-lite flow run`, keep the authored key order.
 
 Every secret value at least 6 characters long is redacted — as
 `<secret:NAME>` — from run logs, node outputs, error messages, and
@@ -702,6 +721,8 @@ jobs:
         run: |
           set +e
           ifc-lite flow run graphs/fire-rating-audit.flow.json model.ifc \
+            --grant secret.read:API_TOKEN \
+            --grant network.fetch:api.example.com \
             --out audit-result.ifc --json > run-summary.json
           status=$?
           set -e
@@ -735,10 +756,10 @@ jobs:
             });
 ```
 
-`API_TOKEN` is scoped by two independent things: the repository secret
-(`${{ secrets.API_TOKEN }}`, GitHub's own access control) and the graph's
-own `secret.read:API_TOKEN` capability (`ifc-lite`'s — a graph that does
-not declare it cannot read the env var even though the workflow set it).
+`API_TOKEN` is scoped by three independent things: the repository secret
+(`${{ secrets.API_TOKEN }}`, GitHub's own access control), the graph's
+`secret.read:API_TOKEN` request, and the workflow's explicit CLI grant. A
+graph that merely declares the capability cannot read the env var.
 `flow run --json` redacts literal occurrences of resolved secrets in the run
 summary, which this workflow writes to `run-summary.json` and uses for the PR
 comment. The CLI also redacts run diagnostics. Other workflow output and
@@ -812,7 +833,11 @@ model through the `IfcGUID` that Revit's IFC exporter writes:
 ```
 
 ```bash
-APS_CLIENT_ID=… APS_CLIENT_SECRET=… ifc-lite flow run aps-join.json model.ifc --json
+APS_CLIENT_ID=… APS_CLIENT_SECRET=… ifc-lite flow run aps-join.json model.ifc \
+  --grant secret.read:APS_CLIENT_ID \
+  --grant secret.read:APS_CLIENT_SECRET \
+  --grant network.fetch:developer.api.autodesk.com \
+  --json
 ```
 
 **Getting a URN.** `urn` takes either form:

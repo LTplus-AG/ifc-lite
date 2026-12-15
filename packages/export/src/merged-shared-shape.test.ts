@@ -140,6 +140,14 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
     expect(content.match(/=IFCGEOMETRICREPRESENTATIONCONTEXT\(/g)).toHaveLength(1); // its context is the unified one
   });
 
+  it('adopts a shape into a kept product whose head has a comment before its = (#13370)', async () => {
+    const kept = file({ height: null }).map(line => line.replace(/^#40=/, '#40 /* c */='));
+    const { content } = await merge([kept, { height: 3 }]);
+    const line = content.split('\n').find(l => l.includes(`IFCWALL('${WALL}'`));
+    expect(line).toMatch(/^#\d+ \/\* c \*\/=IFCWALL\(/);
+    expect(split(line!)[6]).toMatch(/^#\d+$/);
+  });
+
   it('adopts the placement too when the kept product has none', async () => {
     const { content, warnings } = await merge([{ at: null, height: null }, { at: [7, 2, 0], height: 3 }]);
     expect(wall(content)).toMatchObject({ height: 3, at: [7, 2, 0] });

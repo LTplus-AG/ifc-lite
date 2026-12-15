@@ -90,7 +90,7 @@ function declaredScale(
  * `undefined` fields mean "no explicit AREAUNIT/VOLUMEUNIT declared" —
  * the caller is expected to fall back to `lengthScale ** 2` / `** 3`.
  */
-export function resolveMeasureScales(store: IfcDataStore): MeasureScales {
+function resolveMeasureScales(store: IfcDataStore): MeasureScales {
   if (!store.source?.length || !store.entityIndex) return {};
   let units = projectUnitsCache.get(store);
   if (!units) {
@@ -245,7 +245,7 @@ function lengthFamilyScale(
  * correction write all key off, so "which measures convert, and how" can't
  * drift between them.
  */
-export function measureConversionFor(
+function measureConversionFor(
   dataType: string | undefined,
   scales: EntityMeasureScales
 ): SiConversion | undefined {

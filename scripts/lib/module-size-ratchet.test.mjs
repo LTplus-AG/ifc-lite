@@ -293,10 +293,14 @@ test('the digest agrees with the Rust ratchet, byte for byte', () => {
   assert.equal(pinned.size, computed.size, 'the two sides must cover the same scopes');
   assert.deepEqual([...computed].sort(), [...pinned].sort());
 
-  // And the SCOPING itself must agree, not just the hashes: a JS scope rule
+  // The SCOPING itself must agree too, not just the hashes: a JS scope rule
   // that differed from the Rust one could still produce matching digests if
-  // every row happened to land in one bucket.
-  assert.ok(computed.size > 1, 'the Rust allowlist must span more than one scope');
+  // every row landed in one bucket. That is no longer asserted here through
+  // `computed.size > 1`, because the Rust allowlist is down to a single scope
+  // (`rust/geometry`) now that `rust/export` has no rows. The shared vectors in
+  // `module_size_scope_vectors.json` prove the rule instead, in both languages:
+  // the SCOPE RULE test above and `allowlist_scope_matches_the_shared_vectors`
+  // in module_size_ratchet.rs.
 });
 
 // ---------------------------------------------------------------------------

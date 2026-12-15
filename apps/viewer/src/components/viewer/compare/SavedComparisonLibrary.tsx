@@ -11,6 +11,7 @@ import { useSavedComparisonFocus } from '@/lib/panels/evidence-focus';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import type { CompareResult } from '@/store/slices/compareSlice';
 import { snapshotComparison, comparisonSummary, type SavedComparison } from '@/lib/compare/savedComparisons';
@@ -74,7 +75,7 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
       <div className="font-semibold">{t('comparePanel.saved.title')}</div>
       <SavedComparisonHistoryNotice />
       <div className="flex flex-wrap gap-2">
-        <input className="min-w-32 flex-1 rounded border bg-background px-2" value={name} onChange={(e) => setName(e.target.value)}
+        <Input className="h-auto w-auto min-w-32 flex-1 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={name} onChange={(e) => setName(e.target.value)}
           aria-label={t('comparePanel.saved.name')} placeholder={result ? `${result.baseName} → ${result.headName}` : t('comparePanel.saved.name')} />
         <Button size="sm" variant="outline" disabled={!canSave} onClick={saveCurrent}>{t('comparePanel.saved.save')}</Button>
       </div>
@@ -89,7 +90,7 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
       {selected && <>
         <div className="space-y-1" data-saved-comparison-summary>{comparisonSummary(selected).map((line, i) => <p key={i}>{line}</p>)}</div>
         <div className="flex flex-wrap gap-2">
-          <input className="min-w-32 flex-1 rounded border bg-background px-2" value={renamed} onChange={(e) => setRenamed(e.target.value)} aria-label={t('comparePanel.saved.renameName')} />
+          <Input className="h-auto w-auto min-w-32 flex-1 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={renamed} onChange={(e) => setRenamed(e.target.value)} aria-label={t('comparePanel.saved.renameName')} />
           <Button size="sm" variant="outline" disabled={!renamed.trim()} onClick={() => void rename(selected.id, renamed).then(persisted)}>{t('common.rename')}</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'csv')}>CSV</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'json')}>JSON</Button>

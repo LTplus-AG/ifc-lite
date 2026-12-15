@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it } from 'node:test';
+import JSZip from 'jszip';
+import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import assert from 'node:assert/strict';
 import { bundleAgeHours, classifyLoadError, errorCaptureProps } from './load-errors.js';
 import { RetainedHostError } from './retained/retained-protocol.js';
@@ -909,7 +911,62 @@ describe('invalid .ifcZIP contents (#8258)', () => {
     'This .ifcZIP archive contains 12 model files (a.ifc, ...) — expected exactly one.',
     'This .ifcZIP archive\'s model entry "tower.ifc" declares an uncompressed size of 8.0 GiB, over the 4.0 GiB limit — refusing to decompress.',
     'This .ifcZIP archive\'s extracted entry "tower.ifc" exceeds the 4096 MiB limit.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" declares an uncompressed size its compressed data cannot produce.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" exceeds its declared uncompressed size.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" is 10 bytes, not its declared 20 bytes.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" is shorter than its declared uncompressed size.',
+    'This .ifcZIP archive\'s extracted entry "tower.ifc" is 2 GiB or larger, beyond what the ZIP reader can extract.',
+    'This .ifcZIP archive has an invalid ZIP structure: the central directory starts beyond the 2 GiB the reader can address.',
+    'This .ifcZIP archive has an invalid ZIP structure: ZIP64 values of 4 GiB or more are unsupported.',
+    'This .ifcZIP archive has an invalid ZIP structure: the central directory contains more than 4096 entries.',
+    'This .ifcZIP archive has an invalid ZIP structure: the central directory exceeds the 16 MiB limit.',
+    'This .ifcZIP archive has an invalid ZIP structure: the central directory extra fields exceed the 1 MiB limit.',
+    'This .ifcZIP archive has an invalid ZIP structure: a local file header lies beyond the 2 GiB the reader can address.',
+    'This .ifcZIP archive has an invalid ZIP structure: the ZIP64 end-of-directory record lies beyond the 2 GiB the reader can address.',
+    'This .ifcZIP archive has an invalid ZIP structure: the local file names exceed the 16 MiB limit.',
+    'This .ifcZIP archive has an invalid ZIP structure: ZIP64 extensible data is unsupported.',
+    'This .ifcZIP archive has an invalid ZIP structure: multi-volume ZIP files are unsupported.',
   ];
+
+  it('classifies refusals produced by the real parser', async () => {
+    const archive = async (files: Record<string, string>) => {
+      const zip = new JSZip();
+      for (const [name, text] of Object.entries(files)) zip.file(name, text);
+      return zip.generateAsync({ type: 'arraybuffer' });
+    };
+    const refusalOf = async (buffer: ArrayBuffer, limit?: number) => {
+      try {
+        await unwrapIfcZipWithResources(buffer, limit);
+      } catch (error) {
+        return error;
+      }
+      throw new Error('expected the parser to refuse the archive');
+    };
+    // A stored entry cannot inflate past its compressed size, so a larger
+    // declared size is refused before extraction.
+    const forgeModelSize = (buffer: ArrayBuffer, size: number) => {
+      const view = new DataView(buffer);
+      for (let offset = 0; offset <= buffer.byteLength - 46; offset++) {
+        if (view.getUint32(offset, true) === 0x02014b50) {
+          view.setUint32(offset + 24, size, true);
+          return buffer;
+        }
+      }
+      throw new Error('test archive has no central record');
+    };
+    const crowded: Record<string, string> = { 'model.ifc': 'ISO-10303-21;' };
+    for (let i = 0; i < 4096; i++) crowded[`r${i}.txt`] = '';
+    const cases = [
+      await refusalOf(await archive({ 'readme.txt': 'no model' })),
+      await refusalOf(await archive({ 'a.ifc': 'ISO-10303-21;', 'b.ifc': 'ISO-10303-21;' })),
+      await refusalOf(await archive({ 'model.ifc': 'ISO-10303-21;' }), 4),
+      await refusalOf(await archive(crowded)),
+      await refusalOf(forgeModelSize(await archive({ 'model.ifc': 'ISO-10303-21;' }), 1024 * 1024)),
+    ];
+    for (const error of cases) {
+      assert.equal(classifyLoadError(error), 'invalid_archive', String(error));
+    }
+  });
 
   it('classifies every parser content/size refusal and gives actionable guidance', () => {
     for (const message of refusals) {
@@ -956,6 +1013,15 @@ describe('invalid .ifcZIP contents (#8258)', () => {
       ), 'invalid_archive');
     }
     assert.equal(classifyLoadError('out of memory while decompressing archive'), 'out_of_memory');
+    assert.equal(classifyLoadError(
+      'This .ifcZIP archive has an invalid ZIP structure: the end-of-directory record is missing.',
+    ), 'unknown');
+    assert.equal(classifyLoadError(
+      'This .ifcZIP archive entry has unreadable size metadata.',
+    ), 'unknown');
+    assert.equal(classifyLoadError(
+      'This .ifcZIP archive entry could not be extracted: array buffer allocation failed.',
+    ), 'out_of_memory');
   });
 
   it('keeps unrelated archive bugs and quoted or extended refusals loud', () => {

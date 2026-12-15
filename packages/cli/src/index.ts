@@ -181,6 +181,9 @@ async function main(): Promise<void> {
     case 'stats':
       await (await import('./commands/stats.js')).statsCommand(commandArgs);
       break;
+    case 'lca':
+      await (await import('./commands/lca.js')).lcaCommand(commandArgs);
+      break;
     case 'mutate':
       await (await import('./commands/mutate.js')).mutateCommand(commandArgs);
       break;

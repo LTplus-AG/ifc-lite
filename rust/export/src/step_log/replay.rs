@@ -127,6 +127,18 @@ pub(crate) fn replay(
         )));
     }
     if let Some(m) = mutations.iter().find(|m| {
+        m.property_rename == Some(true)
+            || m.renamed_path.as_ref().is_some_and(|v| !v.is_null())
+            || m.rename_removal.as_ref().is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    }) {
+        // Property and property-set renames rely on live overlay provenance to
+        // preserve source records and units; refuse rather than flatten them.
+        return Err(Unsupported(format!(
+            "property/property-set rename mutations (entity #{}) are not yet supported by the native STEP log writer",
+            m.entity_id
+        )));
+    }
+    if let Some(m) = mutations.iter().find(|m| {
         m.kind == MutationKind::UpdateAttribute && m.new_value.as_ref().is_some_and(Value::is_null)
     }) {
         // `setAttribute(id, name, null)` leaves a value the TypeScript

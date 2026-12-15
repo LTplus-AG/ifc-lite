@@ -6,6 +6,7 @@ import { createVerify, generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { pemToPkcs8Der, signAppJwt, importAppPrivateKey } from '../../src/github/app-jwt.js';
 import { GitHubClient } from '../../src/github/client.js';
+import type { GitHubClientOptions } from '../../src/github/client-types.js';
 import { BudgetExceededError, GitHubApiError, GitHubGraphQLError, GitHubTransportError, RateLimitError } from '../../src/github/errors.js';
 import { FakeGitHub, TOKEN, harness, type FakeResponse } from './fake-github.js';
 
@@ -51,7 +52,7 @@ describe('App JWT', () => {
 });
 
 describe('installation token', () => {
-  function appHarness(tokenBodies: Array<{ token: string; expires_at: string }>) {
+  function appHarness(tokenBodies: Array<{ token: string; expires_at: string }>, options: Partial<GitHubClientOptions> = {}) {
     const gh = new FakeGitHub();
     const clock = { now: Date.parse('2026-12-01T12:00:00Z') };
     gh.on('POST', '/app/installations/77/access_tokens', ...tokenBodies.map((body) => ({ status: 201, body })));
@@ -60,6 +61,7 @@ describe('installation token', () => {
       auth: { kind: 'app', appId: '42', privateKeyPem: PKCS8_PEM, installationId: 77 },
       fetch: gh.fetch,
       now: () => clock.now,
+      ...options,
     });
     return { gh, clock, client };
   }
@@ -112,6 +114,19 @@ describe('installation token', () => {
     const res = await client.get<{ ok: boolean }>('/repos/a/b');
     expect(res.data.ok).toBe(true);
     expect(gh.apiRequests.map((r) => r.headers.authorization)).toEqual(['Bearer tok-old', 'Bearer tok-new']);
+  });
+
+  // read-runs prices a page at maxSendsPerGet (#13654): it must be the most one GET can spend.
+  it.each([undefined, 5])('spends exactly maxSendsPerGet on a GET in the worst case (maxRetries %s)', async (maxRetries) => {
+    const tokens = [{ token: 'tok-old', expires_at: inOneHour }, { token: 'tok-new', expires_at: inOneHour }];
+    const { gh, client } = appHarness(tokens, { sleep: async () => {}, requestBudget: 100, maxRetries });
+    // Every retry on a 502, then a 401 that forces one resend with a fresh token. The `?? 3` is the client default.
+    const retries = maxRetries ?? 3;
+    const bad = { status: 502, body: { message: 'Bad Gateway' } };
+    gh.on('GET', '/repos/a/b', ...Array(retries).fill(bad), { status: 401, body: { message: 'Bad credentials' } }, { status: 200, body: { ok: true } });
+    await client.get('/repos/a/b', { cache: false });
+    expect(gh.calls('GET', '/repos/a/b')).toHaveLength(client.maxSendsPerGet);
+    expect(100 - client.remainingBudget).toBe(client.maxSendsPerGet);
   });
 
   it('reports a failed exchange without leaking the JWT or key', async () => {

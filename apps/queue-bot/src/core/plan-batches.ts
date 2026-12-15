@@ -72,8 +72,14 @@ export function latestJobs(refSha: string, runs: readonly RunState[]): Map<strin
   return latest;
 }
 
-/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
+/** A run on `refSha` whose job list could not be read: no other run's job may stand in for its jobs. */
+export function hasUnreadableRun(refSha: string, runs: readonly RunState[]): boolean {
+  return runs.some((r) => r.headSha === refSha && r.unreadable === true);
+}
+
+/** Evaluates the required checks on a batch tip. The latest attempt of each job wins; pending while a run on it is unreadable. */
 export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+  if (hasUnreadableRun(refSha, runs)) return { state: 'pending' };
   const latest = latestJobs(refSha, runs);
   const failed: JobState[] = [];
   const failedRuns = new Map<number, number>();
@@ -247,6 +253,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
 
     const conflictIdx = b.conflict ? b.entries.findIndex((e) => e.pr === b.conflict?.pr) : -1;
+    // A member read in part freezes its batch: no ejection (conflict, CI failure or a block), merge or judgement until a
+    // full read (#13704 review). Only a broken stack and the timeouts still drop it, ejecting nobody.
+    const frozen = ctx.batchFrozen(b);
     let invalid = false;
     let prefixInvalid = false;
     // A required signal still pending on an entry holds that entry's merge (but never ejects).
@@ -257,6 +266,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       const isConflictPr = b.conflict !== null && i === conflictIdx;
       const inPrefix = b.conflict !== null && (conflictIdx < 0 || i <= conflictIdx);
       const pr = ctx.prs.get(e.pr);
+      if (frozen) continue;
       if (!pr || !isQueueLabelled(pr, policy)) {
         delete mem.entries[String(e.pr)];
         invalid = true;
@@ -284,7 +294,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         notYet.set(e.pr, r.reason);
       }
     }
-    if (b.conflict && !prefixInvalid) {
+    if (b.conflict && !prefixInvalid && !frozen) {
       const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
       if (!deferSpeculativeConflict(ctx, kept, b, conflictIdx)) {
         eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
@@ -315,7 +325,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     // Safety-paused time is excluded because `resumeQueue` / `resumeSafety` refresh `lastMergedAt`.
     // A green batch not yet landing gets PASSED_WAIT_GRACE_MS past batch_timeout_min.
     const landing = b.entries.some((e) => e.merged);
-    if (!landing && result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
+    if (!landing && result?.state === 'passed' && (notYet.size > 0 || frozen) && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -349,7 +359,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       }
     }
 
-    if (result) {
+    if (result && !frozen) {
       if (result.state === 'passed' && (!prev || passed.has(prev.id))) passed.add(b.id);
       if (result.state === 'failed' && prev && !passed.has(prev.id)) {
         // A stacked batch carries every PR below it, so a failure here may be

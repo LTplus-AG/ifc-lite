@@ -1,0 +1,10 @@
+--- a/packages/drawing-2d/src/architectural-types.ts
++++ b/packages/drawing-2d/src/architectural-types.ts
+@@ -21,7 +21,5 @@ export interface OpeningInfo {
+ export interface OpeningInfo {
+   /** Type of opening */
+   type: 'door' | 'window' | 'opening';
+-  /** Mutant: an extra optional field the moved type never had */
+-  label?: string;
+   /** Express ID of the opening element */
+   openingId: number;

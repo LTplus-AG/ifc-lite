@@ -81,6 +81,14 @@ describe('review thread pagination (#13169)', () => {
     expect(result.requests).toEqual([{ owner: REPO.owner, name: REPO.repo, number: 13169, after: '100' }]);
   });
 
+  // CodeRabbit on #13704: a null thread on a follow-up page holds the PR like one on the first page.
+  it.each([['the final page', 0], ['a rechecked earlier page', 1]])('marks the PR read in part for a null thread on %s (#13700)', async (_, at) => {
+    const pages = [page(0, 100), page(100, 17)];
+    pages[at] = { ...pages[at], nodes: [null, ...pages[at].nodes.slice(1)] };
+    const result = await read(pr, [response(pages[1], pr.headRefOid, [pages[0]])]);
+    expect(result.verdict).toMatchObject({ rule: 'read-incomplete', pending: true });
+  });
+
   it('rechecks earlier pages for threads reopened before the final page resolved (#13354)', async () => {
     const last = page(100, 17);
     const moved = { ...pr.reviewThreads, pageInfo: { hasNextPage: true, endCursor: 'shifted' } };

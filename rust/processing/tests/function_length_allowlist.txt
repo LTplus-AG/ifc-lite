@@ -12,9 +12,6 @@
    299 rust/processing/src/data_model/spatial.rs build_spatial_hierarchy
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
-   190 rust/export/src/gltf.rs export_gltf_streaming_impl
-   619 rust/export/src/gltf.rs plan_bounded_glb
-   158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
    259 rust/processing/src/data_model/rows/mod.rs stream_rows
    231 rust/geometry/src/instancing/group.rs collate_refs_impl
@@ -29,5 +26,3 @@
    197 rust/geometry/src/router/voids/synthesis.rs Execution::extend_opening_along_direction
    163 rust/geometry/src/router/voids/synthesis/membrane.rs GeometryRouter::remove_internal_membrane
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve
-   331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
-   181 rust/processing/src/pdf_vector/interpret_ops.rs Interpreter::operation

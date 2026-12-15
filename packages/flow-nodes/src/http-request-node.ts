@@ -9,13 +9,11 @@
  * exact-host-grant / no-redirect / body-cap / header-denylist policy lives
  * in exactly one implementation.
  *
- * The host allow-list check runs against `ctx.host.networkGrants` — which
- * every caller (CLI, MCP, viewer) populates from the graph's own declared
- * `network.fetch:<host>` capabilities REGARDLESS of whether that caller
- * treats the graph as a "trusted, no capability gate" run (see the doc
- * comment on `FlowHost.networkGrants` in `host.ts`): a local CLI run is
- * trusted to mutate the model it was pointed at, but it is not trusted to
- * reach an arbitrary host the graph never wrote down.
+ * The host allow-list check runs against `ctx.host.networkGrants`. Headless
+ * callers (CLI, MCP) populate it with graph requests only after independent
+ * host or invocation authorization, so there a document cannot make its own
+ * destination effective merely by declaring `network.fetch:<host>`. The
+ * viewer uses the declared capabilities (see `FlowHost.networkGrants`).
  *
  * `headers`/`body`/`url` are ordinary string/json params, so the graph
  * author can put a `{{secret:NAME}}` reference in a header value; secret
@@ -27,15 +25,6 @@
 
 import { coreNetworkRequest, NetworkDeniedError, type NetworkMethod } from '@ifc-lite/sandbox';
 import { ANY_ITEM, SCALAR_ITEM, type Ctx, type FlowNodeDef } from './host.js';
-
-interface HttpRequestParams {
-  readonly url: string;
-  readonly method: string;
-  readonly headers?: Record<string, string>;
-  readonly body?: string;
-  readonly timeoutMs?: number;
-  readonly maxBytes?: number;
-}
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
@@ -68,19 +57,18 @@ export function boundOr(value: unknown, fallback: number, min: number): number {
 }
 
 async function run(ctx: Ctx, _inputs: Readonly<Record<string, unknown>>, params: Readonly<Record<string, unknown>>) {
-  const p = params as unknown as HttpRequestParams;
-  const url = typeof p.url === 'string' ? p.url : '';
+  const url = typeof params.url === 'string' ? params.url : '';
   if (url.length === 0) throw new Error('http.request: "url" is required');
   const grants = ctx.host.networkGrants ?? [];
   try {
     const res = await coreNetworkRequest(
       {
         url,
-        method: normalizeMethod(p.method),
-        headers: normalizeHeaders(p.headers),
-        body: typeof p.body === 'string' ? p.body : undefined,
-        timeoutMs: boundOr(p.timeoutMs, DEFAULT_TIMEOUT_MS, 1),
-        maxBytes: boundOr(p.maxBytes, DEFAULT_MAX_BYTES, 0),
+        method: normalizeMethod(params.method),
+        headers: normalizeHeaders(params.headers),
+        body: typeof params.body === 'string' ? params.body : undefined,
+        timeoutMs: boundOr(params.timeoutMs, DEFAULT_TIMEOUT_MS, 1),
+        maxBytes: boundOr(params.maxBytes, DEFAULT_MAX_BYTES, 0),
         signal: ctx.signal,
       },
       grants,

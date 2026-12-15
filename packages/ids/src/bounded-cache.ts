@@ -6,7 +6,7 @@
  * model × attribute-name population must not exhaust a JS Map (#4057).
  * Evicted values can be recomputed from the same accessor without changing
  * validation results. FIFO avoids changing insertion order on every hit. */
-export const ACCESSOR_CACHE_LIMIT = 100_000;
+const ACCESSOR_CACHE_LIMIT = 100_000;
 
 export class BoundedCache<K, V> {
   private readonly entries = new Map<K, V>();

@@ -46,9 +46,10 @@ omit it only for a trusted caller such as the CLI running a local file.
 ## Secrets
 
 A string param (or a string inside a `json` param) can reference a host secret
-as `{{secret:NAME}}`. The graph must declare `secret.read:NAME` in its
-`capabilities`. `validateSecretReferences(doc, env)` reports an
-undeclared or unset reference before any node runs; `resolveSecretValues` and
+as `{{secret:NAME}}`. The graph must request `secret.read:NAME` in its
+`capabilities`, and the host must independently grant that exact request.
+`validateSecretReferences(doc, env, hostGrants)` reports an undeclared,
+ungranted, or unset reference before any node runs; `resolveSecretValues` and
 `interpolateSecrets` substitute the values, and `buildRedactionMap` with
 `redactText` / `redactDeep` removes them from output. Only the CLI and MCP
 hosts read secrets; in the viewer `BROWSER_FEATURES.secrets` is empty, so such

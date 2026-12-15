@@ -42,7 +42,8 @@ it('#7372 CLI rejects native Review before an earlier registered BCF publication
       { id: 'read', type: 'review.snapshot', params: {} }],
       edges: [{ from: ['write', 'guids'], to: ['read', 'after'] }],
     }));
-    const result = await run(['run', graph, model, '--no-tracking', '--json']);
+    const grants = ['--grant', 'network.fetch:bcf-peer.test', '--grant', 'secret.read:BCF_TOKEN'];
+    const result = await run(['run', graph, model, ...grants, '--no-tracking', '--json']);
     const listing = await run(['bcf', 'list']);
     expect(listing.code, listing.stderr).toBe(0);
     const entries: unknown = JSON.parse(listing.stdout);
@@ -73,7 +74,7 @@ it('#7372 CLI rejects native Review before an earlier registered BCF publication
     historical.inputs = [{ nodeId: 'read', param: 'savedValidationReports', kind: 'scalar', label: 'Saved history' }];
     historical.outputs = [{ nodeId: 'read', port: 'snapshot', label: 'Historical Review' }];
     await writeFile(graph, JSON.stringify(historical));
-    const allowed = await run(['run', graph, model, '--no-tracking', '--json', '--input', 'read.savedValidationReports=[]']);
+    const allowed = await run(['run', graph, model, ...grants, '--no-tracking', '--json', '--input', 'read.savedValidationReports=[]']);
     expect(peer.state.receivedWrites).toBe(1);
     expect(peer.state.acceptedWrites).toBe(1);
     expect([...peer.state.topics.values()][0].topic.title).toBe('Before unsupported native Review');

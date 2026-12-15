@@ -63,6 +63,11 @@ export function defaultChannel(): ChannelLike {
 }
 
 export function defaultWindow(): MessageSourceLike | null {
-  const self = globalThis as unknown as Partial<MessageSourceLike>;
-  return typeof self.addEventListener === 'function' && typeof self.removeEventListener === 'function' ? self as MessageSourceLike : null;
+  const addListener = Reflect.get(globalThis, 'addEventListener');
+  const removeListener = Reflect.get(globalThis, 'removeEventListener');
+  if (typeof addListener !== 'function' || typeof removeListener !== 'function') return null;
+  return {
+    addEventListener(type, listener) { Reflect.apply(addListener, globalThis, [type, listener]); },
+    removeEventListener(type, listener) { Reflect.apply(removeListener, globalThis, [type, listener]); },
+  };
 }

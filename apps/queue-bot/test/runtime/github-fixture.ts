@@ -58,14 +58,21 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
   };
 }
 
+/** The fixture's head commit; the type allows a null node, which `rawPr` never builds. */
+export function headCommit(pr: RawPr) {
+  const commit = pr.head.nodes[0]?.commit;
+  if (!commit) throw new Error('fixture has no head commit');
+  return commit;
+}
+
 export interface RepoScript {
   main?: string;
   tree?: string;
   policy?: FakeResponse;
-  prs?: RawPr[];
+  prs?: Array<RawPr | null>;
   /** Aliased batch PRs returned on the first page (`pr<N>`). */
   extras?: Record<number, RawPr | null>;
-  control?: RawComment[];
+  control?: Array<RawComment | null>;
   queueRefs?: Array<{ name: string; sha: string }>;
   stagingRefs?: Array<{ name: string; sha: string }>;
   queueEnabled?: FakeResponse;

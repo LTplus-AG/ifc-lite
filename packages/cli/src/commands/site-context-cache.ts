@@ -20,9 +20,10 @@ import { join } from 'node:path';
 import type { CachedResponse, FetchLike, ResponseCache } from '@ifc-lite/geodata-ch';
 import type { FetchLike as TilesFetchLike, TilesCache } from '@ifc-lite/tiles3d';
 
-export function defaultCacheDir(): string {
+/** `$XDG_CACHE_HOME/ifc-lite/<sub>` (default `~/.cache`), shared by the commands that cache downloads. */
+export function defaultCacheDir(sub = 'geodata'): string {
   const base = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
-  return join(base, 'ifc-lite', 'geodata');
+  return join(base, 'ifc-lite', sub);
 }
 
 interface Meta {
@@ -32,14 +33,14 @@ interface Meta {
 }
 
 /** Write `bytes` to `target` through a temporary file of this writer's own, removed if publishing fails. */
-async function publish(target: string, bytes: Uint8Array): Promise<void> {
+export async function publish(target: string, bytes: Uint8Array | string): Promise<void> {
   const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, bytes);
     await rename(tmp, target);
   } catch (err) {
     await unlink(tmp).catch((cleanup: unknown) => {
-      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`[site-context] could not remove ${tmp}:`, cleanup);
+      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`[cache] could not remove ${tmp}:`, cleanup);
     });
     throw err;
   }

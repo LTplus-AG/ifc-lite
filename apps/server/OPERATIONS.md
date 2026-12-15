@@ -108,18 +108,26 @@ trickling client so holds its slot, its charge and its worker until the
 connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
 default; `0` leaves it unbounded).
 
-While the server turns a frame into an event it holds a few copies of it
-(the decoded meshes, the JSON, the SSE line). A stream's charge keeps a
-reserve for them: the worker is held to its limit less the reserve, which is
-a tenth of the limit, at least 32 MiB and at most half the limit (a 1 GiB
-limit keeps about 102 MiB). The worker cuts geometry into frames of at most
-8 MiB; only a single mesh can make a larger one, and one past a quarter of
-the reserve (at least 8 MiB; about 25 MiB on a 1 GiB limit) is refused with
-`413 PARSE_MEMORY_LIMIT`. The parquet stream's geometry cache fill also lives
-in the server and gets about that reserve (a tenth of the whole charge):
-past it the fill is dropped, that model is not cached, and the stream goes
-on. A full fill and a frame in flight share it, so a stream can pass its
-charge by that frame's copies.
+While the server turns a frame into an event it holds copies of it (the
+frame, the decoded meshes, the JSON or base64 event, the SSE line), measured
+at up to 9 times the frame on Linux release builds. Under a memory budget the
+server and its workers hand freed pages back to the OS at once (mimalloc's
+purge delay is set to 0), so those copies do not stay resident after the
+frame; this costs full parses some speed. A stream's charge keeps a
+reserve for them and for the parquet stream's geometry cache fill: the worker
+is held to its limit less the reserve, which is 30% of the limit, at least
+64 MiB and at most half the limit (a 1 GiB limit keeps about 307 MiB). Of the
+reserve:
+
+- A frame gets a sixteenth (about 19 MiB on a 1 GiB limit), so its copies
+  take a little over half. The worker cuts geometry into frames of at most
+  that or 8 MiB, whichever is smaller; only a single mesh can make a larger
+  one, and it is refused with `413 PARSE_MEMORY_LIMIT`, naming the mesh and
+  the frame cap.
+- The cache fill gets a quarter (about 77 MiB), counted by what its buffers
+  have allocated. Past it the fill is dropped, that model is not cached, and
+  the stream goes on. Finishing the fill copies it once more, after the last
+  frame, so it then holds up to half the reserve.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

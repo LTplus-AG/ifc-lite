@@ -63,6 +63,14 @@ pub enum ApiError {
     )]
     ParseMemoryLimit { limit_mb: u64 },
 
+    /// One mesh of a stream encodes to more than the server reads in one
+    /// frame (`parse_worker::stream_limits`): a share of the parse's limit.
+    #[error(
+        "One mesh of this model is {frame_mb} MB encoded, more than the {cap_mb} MB stream \
+         frame this server reads for a parse of this size"
+    )]
+    MeshTooLarge { frame_mb: u64, cap_mb: u64 },
+
     /// A request needs more of the memory budget than the whole budget.
     #[error(
         "This request needs {needed_mb} MB of memory, more than the server's {budget_mb} MB budget"
@@ -120,7 +128,7 @@ impl ApiError {
             ApiError::Parquet(_) => (StatusCode::INTERNAL_SERVER_ERROR, "PARQUET_ERROR"),
             ApiError::Overloaded { .. } => (StatusCode::SERVICE_UNAVAILABLE, "OVERLOADED"),
             ApiError::UploadTimeout(_) => (StatusCode::REQUEST_TIMEOUT, "REQUEST_TIMEOUT"),
-            ApiError::ParseMemoryLimit { .. } => {
+            ApiError::ParseMemoryLimit { .. } | ApiError::MeshTooLarge { .. } => {
                 (StatusCode::PAYLOAD_TOO_LARGE, "PARSE_MEMORY_LIMIT")
             }
             ApiError::OverMemoryBudget { .. } => {

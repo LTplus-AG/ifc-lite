@@ -180,3 +180,41 @@ static GLOBAL: CappedAlloc<mimalloc::MiMalloc> =
 #[global_allocator]
 static GLOBAL: CappedAlloc<std::alloc::System> =
     CappedAlloc(std::alloc::System);
+
+/// `mi_option_purge_delay` in mimalloc's `mi_option_t` (v2 and v3).
+#[cfg(feature = "mimalloc")]
+const MI_OPTION_PURGE_DELAY: std::ffi::c_int = 15;
+
+#[cfg(feature = "mimalloc")]
+extern "C" {
+    #[cfg(test)]
+    fn mi_option_get(option: std::ffi::c_int) -> std::ffi::c_long;
+    fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
+}
+
+/// Hand freed pages back to the OS at once. mimalloc otherwise purges them a
+/// second later (v3), and only on a later call from the same thread, so a
+/// thread that turned one
+/// large frame into an event, or a parse thread gone idle, kept those pages
+/// resident: measured on Linux at 1 GiB, a parquet stream's server peaked at
+/// 260 MiB instead of 115, and its worker passed its limit (#13710 round 11).
+/// It costs full parses some speed, so only a process under a memory budget
+/// or limit turns it on.
+pub fn purge_eagerly() {
+    #[cfg(feature = "mimalloc")]
+    // SAFETY: setting an option is thread-safe and takes effect from the
+    // next purge; any value is valid.
+    unsafe {
+        mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+    }
+}
+
+/// The current purge delay, in ms (`None` without mimalloc).
+#[cfg(test)]
+pub fn purge_delay() -> Option<i64> {
+    #[cfg(feature = "mimalloc")]
+    // SAFETY: reading an option is thread-safe.
+    return Some(unsafe { mi_option_get(MI_OPTION_PURGE_DELAY) } as i64);
+    #[cfg(not(feature = "mimalloc"))]
+    None
+}

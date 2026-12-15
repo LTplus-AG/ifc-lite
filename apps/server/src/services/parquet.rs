@@ -264,12 +264,12 @@ impl StreamingParquetCacheWriter {
         self.mesh_count
     }
 
-    /// The bytes the three tables hold so far: the fill is skipped past the
-    /// request's charge, since it lives in the server outside the worker.
+    /// The bytes the three tables hold allocated so far: the fill lives in
+    /// the server outside the worker, so it is held to a share of the limit.
     pub fn buffered_bytes(&self) -> usize {
         [&self.mesh_w, &self.vert_w, &self.idx_w]
             .iter()
-            .map(|w| w.inner().len() + w.in_progress_size())
+            .map(|w| w.inner().capacity() + w.in_progress_size())
             .sum()
     }
 

@@ -71,7 +71,13 @@ pub(super) async fn read_frame(
     }
     fill(out, &mut header[1..], silence).await?;
     let (tag, len) = parse_header(&header).map_err(io_error)?;
-    let limit = if tag == Tag::Batch { batch_limit } else { limit };
+    if tag == Tag::Batch && batch_limit > 0 && len > batch_limit {
+        // The worker cuts batches below this: only one mesh alone gets here.
+        return Err(ApiError::MeshTooLarge {
+            frame_mb: len.div_ceil(1 << 20),
+            cap_mb: batch_limit.div_ceil(1 << 20),
+        });
+    }
     let mut payload = vec![0u8; frame_len(len, limit)?];
     fill(out, &mut payload, silence).await?;
     Ok(Some(Frame {

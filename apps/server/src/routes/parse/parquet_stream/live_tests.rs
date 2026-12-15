@@ -22,6 +22,7 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
         state.cache.clone(),
         state.data_model_in_flight.begin("live-cache-holds-symbolic".into()),
         admission,
+        u64::MAX,
     );
     let wall = MeshData::new(
         7,
@@ -65,33 +66,27 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
     );
 }
 
-/// #13710 round 10 (Opus): the geometry cache fill lives in the server,
-/// outside the worker's limit, and grows with the model. Past what the
-/// request's charge keeps back from the worker it is dropped; the client
+/// #13710 round 10 (Opus), round 11: the geometry cache fill lives in the
+/// server, outside the worker's limit, and grows with the model. Past its
+/// share of the stream's limit (`stream_limits`) it is dropped; the client
 /// still gets every batch.
 #[tokio::test]
-async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
+async fn a_cache_fill_past_its_share_is_skipped_and_the_stream_goes_on() {
     // Varied, so the tables do not compress away: about 28 MiB in all.
     let floats = || (0..3 * 400_000).map(|i| (i as f32 * 0.37).sin()).collect::<Vec<_>>();
     let surface = |id| MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..1_200_000).rev().collect(), [0.5; 4]);
-    // Under a 40 MiB charge, but past the 20 MiB it keeps from the worker.
-    for (charge, cached) in [(40 << 20, false), (1 << 30, true)] {
-        let key = format!("live-cache-cap-{charge}");
-        let mut state = crate::parity_tests::test_state(&key).await;
-        state.admission = Arc::new(crate::admission::Admission::new(crate::admission::AdmissionCfg {
-            max_concurrent_parses: 1,
-            mem_budget_bytes: 2 << 30,
-            queue_depth: 0,
-            queue_timeout: Duration::from_millis(50),
-            shed_pct: 0,
-        }));
+    // A 100 MiB limit leaves the fill 12.5 MiB, 1 GiB about 77 MiB.
+    for (limit, cached) in [(100u64 << 20, false), (1 << 30, true)] {
+        let key = format!("live-cache-cap-{limit}");
+        let state = crate::parity_tests::test_state(&key).await;
         let mut live = LiveStreamState::new(
             key.clone(),
             ParquetLayout::default(),
             StreamShapes::default(),
             state.cache.clone(),
             state.data_model_in_flight.begin(format!("{key}-symbolic")),
-            Arc::new(state.admission.acquire(charge).await.unwrap()),
+            Arc::new(state.admission.acquire(0).await.unwrap()),
+            crate::parse_worker::stream_limits(limit).fill,
         );
         for batch_number in 1..=2 {
             let batch = StreamEvent::Batch {
@@ -116,6 +111,6 @@ async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
             tokio::time::sleep(Duration::from_millis(50)).await;
             found = state.cache.lookup(&geometry).await.unwrap().is_some();
         }
-        assert_eq!(found, cached, "charge {charge}: cached {found}");
+        assert_eq!(found, cached, "limit {limit}: cached {found}");
     }
 }

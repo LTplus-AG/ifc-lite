@@ -1241,7 +1241,7 @@ Before #5750 those used a `text/plain` body or no body at all.
 | `REQUEST_TIMEOUT` | 408 | The request ran past `REQUEST_TIMEOUT_SECS`, or its upload went 30 s without a byte or fell below 8 KiB/s on average after its first 15 s |
 | `FILE_TOO_LARGE` | 413 | Upload above `MAX_FILE_SIZE_MB` |
 | `MEMORY_BUDGET_EXCEEDED` | 413 | The request needs more memory than the whole budget |
-| `PARSE_MEMORY_LIMIT` | 413 | The parse passed its memory limit; the server keeps serving. A stream ends in an `error` event instead |
+| `PARSE_MEMORY_LIMIT` | 413 | The parse passed its memory limit, or on a stream one mesh encodes larger than the frame the server reads (a sixteenth of the stream's reserve, see `OPERATIONS.md`); the server keeps serving. A stream ends in an `error` event instead |
 | `OVERLOADED` | 503 | Admission queue full or memory breaker shedding; retry after `Retry-After` seconds |
 | `PARSE_WORKER_DIED` | 503 | The parse worker process was killed (for example by the OOM killer) or, on a stream, sent nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` |
 | `PROCESSING_ERROR`, `PARQUET_ERROR`, `CACHE_ERROR`, `TASK_ERROR`, `INTERNAL_ERROR` | 500 | Server-side failure |

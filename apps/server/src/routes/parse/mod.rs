@@ -157,6 +157,7 @@ async fn charged_job(
         worker_threads: state.config.worker_threads,
         initial_batch_size: state.config.initial_batch_size,
         max_batch_size: state.config.max_batch_size,
+        frame_bytes: crate::parse_worker::stream_limits(limit).frame_cut(),
     };
     Ok((job, limit))
 }

@@ -147,9 +147,10 @@ async fn issue_7782_d66_stream_option_reaches_router() {
 }
 
 /// #13710 round 9 (Astra): the server holds a few uncharged copies of each
-/// frame, so a batch is cut into frames of at most about
-/// [`BATCH_FRAME_BYTES`]. Here one surface instanced 400 times, about 96 MiB
-/// in one batch, the shape that took a 1 GiB box down.
+/// frame, so a batch is cut into frames of at most the job's `frame_bytes`
+/// (round 11: the server's frame cap, under [`BATCH_FRAME_BYTES`]). Here one
+/// surface instanced 400 times, about 96 MiB in one batch, the shape that
+/// took a 1 GiB box down.
 #[test]
 fn an_instanced_surface_batch_is_cut_into_small_frames() {
     use crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES;
@@ -163,8 +164,10 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     }
     let meshes: Vec<_> = (0..400).map(surface).collect();
     let emit = Frames(Mutex::new(Vec::new()));
+    let cut = BATCH_FRAME_BYTES / 4;
     let mut sink = FrameSink {
         emit: &emit,
+        frame_bytes: cut,
         finishes: vec![None; 3],
         baked_basis: None,
         started: false,
@@ -177,7 +180,7 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     let batches: Vec<_> = frames.iter().filter(|(tag, _)| *tag == Tag::Batch).collect();
     assert!(batches.len() > 1, "the batch went out whole");
     let largest = batches.iter().map(|(_, b)| b.len()).max().unwrap();
-    assert!(largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
+    assert!(largest <= cut, "a {largest}-byte frame");
     let ids: Vec<u32> = batches
         .iter()
         .flat_map(|(_, b)| decode_batch(b).unwrap().2)
@@ -261,6 +264,7 @@ fn a_cut_batch_stops_at_the_first_frame_that_does_not_go_out() {
     let emit = Gone(AtomicUsize::new(0));
     let mut sink = FrameSink {
         emit: &emit,
+        frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
         finishes: Vec::new(),
         baked_basis: None,
         started: false,

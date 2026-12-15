@@ -22,6 +22,9 @@ pub fn worker_main() -> ! {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
     cap_alloc::set_limit(limit);
+    if limit > 0 {
+        cap_alloc::purge_eagerly();
+    }
     prefer_this_process_for_the_oom_killer();
     watch_resident_set(limit);
 

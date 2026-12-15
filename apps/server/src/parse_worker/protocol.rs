@@ -28,6 +28,8 @@ pub(crate) struct Job {
     pub worker_threads: usize,
     pub initial_batch_size: usize,
     pub max_batch_size: usize,
+    /// The bytes the worker cuts a batch frame at (`stream_limits`).
+    pub frame_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

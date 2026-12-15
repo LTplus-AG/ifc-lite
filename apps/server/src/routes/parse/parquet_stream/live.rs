@@ -51,6 +51,8 @@ pub(super) struct LiveStreamState {
     // The request's admission: each background cache write at Complete holds
     // a clone, so the bytes it keeps alive stay charged until it ends.
     admission: Arc<AdmissionGuard>,
+    /// The fill is dropped past this (`stream_limits`).
+    fill_cap: u64,
 }
 
 struct CompleteCacheJob {
@@ -76,6 +78,7 @@ impl LiveStreamState {
         cache: Arc<DiskCache>,
         symbolic_fill: InFlightGuard,
         admission: Arc<AdmissionGuard>,
+        fill_cap: u64,
     ) -> Self {
         let writer = match StreamingParquetCacheWriter::new(layout) {
             Ok(w) => Some(w),
@@ -95,6 +98,7 @@ impl LiveStreamState {
             progress_recorder: StreamProgressRecorder::default(),
             symbolic_fill: Some(symbolic_fill),
             admission,
+            fill_cap,
         }
     }
 
@@ -195,12 +199,7 @@ impl LiveStreamState {
                 baked_basis.as_ref(),
                 self.planner.as_mut(),
                 &self.cache_writer,
-                // The fill sits in the server beside the worker: it gets what
-                // the worker is not held to. No budget, no cap.
-                match self.admission.reserved() {
-                    0 => u64::MAX,
-                    charge => charge - crate::parse_worker::stream_limits(charge).0,
-                },
+                self.fill_cap,
             )
         });
 

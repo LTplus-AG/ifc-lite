@@ -52,19 +52,47 @@ pub const WORKER_FLAG: &str = "--parse-worker";
 /// Environment variable carrying the worker's live-heap limit in bytes.
 const LIMIT_ENV: &str = "IFC_PARSE_WORKER_LIMIT_BYTES";
 
-/// A stream's `limit` split into what its worker is held to and the largest
-/// batch frame the server reads (`0`, `0` with no budget). The rest is kept
-/// back for the server's uncharged copies of the frame in flight (decoded
-/// meshes, JSON, the SSE line): a tenth of the limit, at least 32 MiB, at most
-/// half. A batch frame past a quarter of that (at least the 8 MiB the worker
-/// cuts at), which only one mesh alone can make, is refused with `413`.
-pub(crate) fn stream_limits(limit: u64) -> (u64, u64) {
-    if limit == 0 {
-        return (0, 0);
+/// What a stream's `limit` is split into ([`stream_limits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StreamLimits {
+    /// The worker's own limit (`0`: none).
+    pub worker: u64,
+    /// The largest batch frame the server reads (`0`: none). The worker cuts
+    /// its batches at this or [`mesh_codec::BATCH_FRAME_BYTES`], whichever is
+    /// smaller, so only one mesh alone can pass it, and is refused with `413`.
+    pub frame: u64,
+    /// The most the parquet stream's cache fill may hold, by allocated bytes.
+    pub fill: u64,
+}
+
+impl StreamLimits {
+    /// The bytes the worker cuts a batch frame at.
+    pub fn frame_cut(&self) -> usize {
+        match self.frame {
+            0 => mesh_codec::BATCH_FRAME_BYTES,
+            frame => mesh_codec::BATCH_FRAME_BYTES.min(frame as usize),
+        }
     }
-    let frame = mesh_codec::BATCH_FRAME_BYTES as u64;
-    let reserve = (4 * frame).max(limit / 10).min(limit / 2);
-    (limit - reserve, (reserve / 4).max(frame))
+}
+
+/// Split a stream's `limit` between its worker and a reserve for what the
+/// server holds outside it: the cache fill and its copies of the frame in
+/// flight (frame, decoded meshes, the JSON or base64 event, the SSE line).
+/// Measured on Linux release builds, those copies peak at 7 to 9 times the
+/// frame, and the fill is copied once more when it is finished. So the
+/// reserve is 30% of the limit (at least 64 MiB, at most half), a frame gets
+/// a sixteenth of it (nine copies: about 56%) and the fill a quarter (twice
+/// that, a half, once the stream is over). No budget, no limits.
+pub(crate) fn stream_limits(limit: u64) -> StreamLimits {
+    if limit == 0 {
+        return StreamLimits { worker: 0, frame: 0, fill: u64::MAX };
+    }
+    let reserve = (limit / 10 * 3).max(64 << 20).min(limit / 2);
+    StreamLimits {
+        worker: limit - reserve,
+        frame: (reserve / 16).max(1),
+        fill: reserve / 4,
+    }
 }
 
 /// Where a job's frames go, on the worker side.

@@ -220,7 +220,7 @@ fn a_streamed_parse_over_its_memory_limit_ends_in_an_error_event() {
 /// nobody will read (#13710 review: a worker outlived a killed server).
 #[test]
 fn a_full_job_whose_input_ends_exits_at_once() {
-    let job = br#"{"kind":"Json","query":"","cache_key":"","worker_threads":1,"initial_batch_size":1,"max_batch_size":1}"#;
+    let job = br#"{"kind":"Json","query":"","cache_key":"","worker_threads":1,"initial_batch_size":1,"max_batch_size":1,"frame_bytes":8388608}"#;
     let model = walls(20_000);
     // A binary without the worker flag starts a server instead; give it a
     // free port so it cannot collide, and the deadline below ends it.
@@ -319,4 +319,29 @@ fn curved_geometry_parses_under_the_default_factor() {
         assert_eq!(status, 200, "{route}: {}", &body[..body.len().min(300)]);
     }
     assert_still_serving(&mut server, "curved geometry");
+}
+
+/// #13710 round 11: the worker cuts a stream's batches at the server's frame
+/// cap, a share of the parse's limit, not at the fixed 8 MiB. Here one batch
+/// of small walls, about 7 MB encoded, under a 4.5 MiB cap (a 240 MiB limit):
+/// it goes out in several frames instead of being refused as one mesh too
+/// large.
+#[test]
+fn a_streamed_batch_is_cut_at_the_frame_cap() {
+    let mut server = start_with(
+        "frame-cap",
+        &[
+            ("IFC_MEM_BUDGET_MB", "4096"),
+            ("IFC_PARSE_MEM_FACTOR", "100"),
+            ("INITIAL_BATCH_SIZE", "6000"),
+            ("MAX_BATCH_SIZE", "6000"),
+        ],
+    );
+    let (status, body) = post_model(&server, "/api/v1/parse/stream", &walls(6000));
+    assert_eq!(status, 200, "{}", &body[..body.len().min(300)]);
+    let tail = &body[body.len().saturating_sub(600)..];
+    assert!(body.contains("\"type\":\"complete\""), "no complete event: {tail:?}");
+    let batches = body.matches("\"type\":\"batch\"").count();
+    assert!(batches > 1, "{batches} batch events");
+    assert_still_serving(&mut server, "a cut stream");
 }

@@ -79,25 +79,33 @@ async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
     );
 }
 
-/// #13710 round 10 (Astra): a stream's charge keeps a reserve for the
-/// server's copies of a frame, and a batch frame past a quarter of it (one
-/// mesh too large to cut) is refused with `413` before it is read; any other
-/// frame is held to the worker's limit.
+/// #13710 round 10 (Astra), round 11 (Opus, Astra): a stream's limit keeps
+/// a reserve for what the server holds outside the worker, sized from the
+/// measured copies of a frame. A batch frame past the frame share (one mesh
+/// too large to cut) is refused with `413`, naming the mesh and the frame
+/// cap, before it is read; any other frame is held to the worker's limit.
 #[tokio::test]
 async fn a_batch_frame_past_the_server_reserve_is_refused() {
-    use crate::parse_worker::stream_limits;
-    assert_eq!(stream_limits(0), (0, 0), "no budget, no limits");
+    use crate::parse_worker::{stream_limits, StreamLimits};
+    let none = StreamLimits { worker: 0, frame: 0, fill: u64::MAX };
+    assert_eq!(stream_limits(0), none, "no budget, no limits");
     let gib = 1u64 << 30;
-    assert_eq!(stream_limits(gib), (gib - gib / 10, gib / 40));
-    assert_eq!(stream_limits(100 * MIB), (68 * MIB, 8 * MIB));
-    assert_eq!(stream_limits(40 * MIB), (20 * MIB, 8 * MIB), "at most half the limit");
+    let reserve = gib / 10 * 3;
+    let at_gib = StreamLimits { worker: gib - reserve, frame: reserve / 16, fill: reserve / 4 };
+    assert_eq!(stream_limits(gib), at_gib, "30% of the limit");
+    let at_least = StreamLimits { worker: 136 * MIB, frame: 4 * MIB, fill: 16 * MIB };
+    assert_eq!(stream_limits(200 * MIB), at_least, "at least 64 MiB");
+    let at_most = StreamLimits { worker: 50 * MIB, frame: 50 * MIB / 16, fill: 50 * MIB / 4 };
+    assert_eq!(stream_limits(100 * MIB), at_most, "at most half the limit");
     let mut frames = Vec::new();
-    write_frame(&mut frames, Tag::Batch, &[0; 64]).unwrap();
+    write_frame(&mut frames, Tag::Batch, &vec![0; 3 * MIB as usize]).unwrap();
     write_frame(&mut frames, Tag::Event, &[0; 64]).unwrap();
     let mut out = frames.as_slice();
-    let refused = read_frame(&mut out, MIB, 32, None).await;
-    assert!(matches!(refused, Err(ApiError::ParseMemoryLimit { .. })), "{refused:?}");
-    let mut event = &frames[74..];
+    let refused = read_frame(&mut out, 4 * MIB, 2 * MIB, None).await;
+    assert!(matches!(refused, Err(ApiError::MeshTooLarge { frame_mb: 3, cap_mb: 2 })), "{refused:?}");
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("One mesh") && message.contains("2 MB stream frame"), "{message}");
+    let mut event = &frames[frames.len() - 74..];
     assert!(read_frame(&mut event, MIB, 32, None).await.unwrap().is_some(), "an event is held to the limit");
 }
 
@@ -189,6 +197,7 @@ async fn an_inline_job_error_is_the_request_error() {
         worker_threads: 1,
         initial_batch_size: 1,
         max_batch_size: 1,
+        frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
     };
     let admission = std::sync::Arc::new(crate::admission::Admission::new(
         crate::admission::AdmissionCfg {
@@ -299,6 +308,7 @@ fn stream_job(kind: JobKind) -> Job {
         worker_threads: 1,
         initial_batch_size: 1,
         max_batch_size: 1,
+        frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
     }
 }
 
@@ -573,4 +583,15 @@ async fn a_frame_that_keeps_arriving_is_not_stalled() {
         matches!(&stalled, Err(ApiError::ParseWorkerDied(m)) if m.contains("stalled")),
         "{stalled:?}"
     );
+}
+
+/// #13710 round 11: the option `purge_eagerly` sets is mimalloc's purge
+/// delay (its default: 1000 ms in v3, 10 ms in v2), and it is set to 0.
+#[test]
+#[cfg(feature = "mimalloc")]
+fn the_allocator_purges_freed_pages_at_once() {
+    use crate::parse_worker::cap_alloc::{purge_delay, purge_eagerly};
+    assert!(matches!(purge_delay(), Some(10 | 1000)), "not mimalloc's purge delay");
+    purge_eagerly();
+    assert_eq!(purge_delay(), Some(0));
 }

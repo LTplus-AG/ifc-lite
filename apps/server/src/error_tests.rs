@@ -51,7 +51,7 @@ async fn a_join_error() -> tokio::task::JoinError {
 /// `VARIANT_COUNT` must equal the number of arms below; the table test asserts
 /// it saw that many distinct variants, so a new arm added without a new row
 /// fails at runtime.
-const VARIANT_COUNT: usize = 15;
+const VARIANT_COUNT: usize = 16;
 
 fn variant_name(err: &ApiError) -> &'static str {
     match err {
@@ -68,6 +68,7 @@ fn variant_name(err: &ApiError) -> &'static str {
         ApiError::Overloaded { .. } => "Overloaded",
         ApiError::UploadTimeout(_) => "UploadTimeout",
         ApiError::ParseMemoryLimit { .. } => "ParseMemoryLimit",
+        ApiError::MeshTooLarge { .. } => "MeshTooLarge",
         ApiError::OverMemoryBudget { .. } => "OverMemoryBudget",
         ApiError::ParseWorkerDied(_) => "ParseWorkerDied",
     }
@@ -138,6 +139,11 @@ async fn every_variant_maps_to_its_documented_status_and_code() {
         ),
         (
             ApiError::ParseMemoryLimit { limit_mb: 1024 },
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PARSE_MEMORY_LIMIT",
+        ),
+        (
+            ApiError::MeshTooLarge { frame_mb: 30, cap_mb: 19 },
             StatusCode::PAYLOAD_TOO_LARGE,
             "PARSE_MEMORY_LIMIT",
         ),

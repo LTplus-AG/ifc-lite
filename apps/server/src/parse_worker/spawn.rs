@@ -71,10 +71,11 @@ impl<H: Send + 'static> Worker<H> {
         match mode {
             Mode::Inline => Ok(Self::inline(job, content, limit, silence, held)),
             Mode::Process(path) => {
-                let (limit, batch_limit) = super::stream_limits(limit);
+                let limits = super::stream_limits(limit);
+                let limit = limits.worker;
                 let mut child = spawn(path, limit, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
-                let (frames, fed) = read_frames(stdout, limit, batch_limit, silence);
+                let (frames, fed) = read_frames(stdout, limit, limits.frame, silence);
                 let mut worker = Self {
                     frames: Some(frames),
                     input: None,

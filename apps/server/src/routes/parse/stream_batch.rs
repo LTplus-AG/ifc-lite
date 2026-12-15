@@ -25,7 +25,7 @@ pub(super) type EncodedBatch = (Bytes, Option<(u32, u32)>);
 /// the cache row group, so the two cannot disagree on a range. Batch-local:
 /// the cache writer plans whole-stream offsets and the client blob stays
 /// batch-local, as before. A cache-writer error, or a fill past `cache_cap`
-/// bytes (what the request's charge keeps back from the worker), drops the
+/// allocated bytes (`stream_limits`' fill share), drops the
 /// cache fill (the slot goes `None`) and never the client's batch.
 pub(super) fn encode_batch(
     meshes: &[MeshData],
@@ -47,7 +47,7 @@ pub(super) fn encode_batch(
                 tracing::error!(error = %e, "Streaming cache writer failed; skipping cache fill");
                 *slot = None;
             } else if past_cap {
-                tracing::warn!(cap_bytes = cache_cap, "Streamed geometry passed what its charge keeps for the server; skipping cache fill");
+                tracing::warn!(cap_bytes = cache_cap, "Streamed geometry passed the server's share for the cache fill; skipping cache fill");
                 *slot = None;
             }
         }

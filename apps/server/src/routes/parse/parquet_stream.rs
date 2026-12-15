@@ -152,6 +152,7 @@ pub async fn parse_parquet_stream(
         state.cache.clone(),
         symbolic_fill,
         admission.clone(),
+        crate::parse_worker::stream_limits(limit).fill,
     );
     let stream = process_streaming(
         &state.config.parse_worker,

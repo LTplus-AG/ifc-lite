@@ -168,6 +168,20 @@
     /// The incremental cache writer must produce a blob DECODE-equivalent to
     /// the one-shot serializer for the same meshes: same schemas, same rows,
     /// same GLOBAL vertex/index offsets - only the row-group layout differs.
+    /// #13710 round 11 (Opus, Astra): the stream's cache fill is held to what
+    /// its tables have allocated, not what they have written: a `Vec` grows
+    /// by doubling, so the two differ by up to half.
+    #[test]
+    fn the_cache_fill_counts_what_its_tables_have_allocated() {
+        let positions: Vec<f32> = (0..30_000).map(|i| (i as f32 * 0.37).sin()).collect();
+        let mesh = MeshData::new(1, "IfcSlab".into(), positions.clone(), positions, (0..30_000).collect(), [0.5; 4]);
+        let mut writer = StreamingParquetCacheWriter::new(ParquetLayout::Flat).unwrap();
+        writer.append(&[mesh]).unwrap();
+        let tables = [&writer.mesh_w, &writer.vert_w, &writer.idx_w];
+        let written: usize = tables.iter().map(|w| w.inner().len() + w.in_progress_size()).sum();
+        assert!(writer.buffered_bytes() > written, "counted what was written, not allocated");
+    }
+
     #[test]
     fn incremental_writer_matches_one_shot_serializer() {
         let mesh = |id: u32, verts: usize| {

@@ -23,7 +23,7 @@
 
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
-use crate::parse_worker::mesh_codec::{decode_batch, encode_batches, BATCH_FRAME_BYTES};
+use crate::parse_worker::mesh_codec::{decode_batch, encode_batches};
 use crate::parse_worker::protocol::{from_cbor, to_cbor};
 use crate::parse_worker::{Emit, Frame, FrameCredit, Job, JobKind, Mode, Tag, Worker};
 use crate::routes::parse::{DataModelFill, ParseQuery};
@@ -227,7 +227,7 @@ pub(crate) fn stream_job(
             let content = &content;
             scope.spawn(move || data_model_job(content, options, emit));
         }
-        stream_geometry(&content, &request, emit, cancel);
+        stream_geometry(&content, &request, job.frame_bytes, emit, cancel);
     });
     Ok(())
 }
@@ -253,11 +253,13 @@ fn data_model_job(content: &[u8], options: DataModelOptions, emit: &dyn Emit) {
 fn stream_geometry(
     content: &[u8],
     request: &ProcessingRequest,
+    frame_bytes: usize,
     emit: &dyn Emit,
     cancel: &Arc<AtomicBool>,
 ) {
     let mut sink = FrameSink {
         emit,
+        frame_bytes,
         finishes: Vec::new(),
         baked_basis: None,
         started: false,
@@ -311,6 +313,7 @@ fn event(emit: &dyn Emit, event: &StreamEvent) -> bool {
 /// What the pipeline hears, written out as frames.
 struct FrameSink<'a> {
     emit: &'a dyn Emit,
+    frame_bytes: usize,
     /// The finishes of the batch about to arrive (`on_finishes` fires just
     /// before each `on_batch`).
     finishes: Vec<Option<SpecularMaterial>>,
@@ -354,7 +357,7 @@ impl ProcessingSink for FrameSink<'_> {
         let (emit, broken) = (self.emit, &mut self.broken);
         let finishes = std::mem::take(&mut self.finishes);
         let basis = self.baked_basis.as_ref();
-        encode_batches(&mut self.batch_number, basis, meshes, &finishes, BATCH_FRAME_BYTES, |batch| {
+        encode_batches(&mut self.batch_number, basis, meshes, &finishes, self.frame_bytes, |batch| {
             *broken |= emit.frame(Tag::Batch, &batch).is_err();
             !*broken
         });
@@ -387,6 +390,7 @@ pub(crate) fn test_stream(
         worker_threads: 1,
         initial_batch_size,
         max_batch_size,
+        frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
     };
     process_streaming(&Mode::Inline, job, content, 0, None, None, None)
 }

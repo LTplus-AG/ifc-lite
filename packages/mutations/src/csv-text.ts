@@ -45,9 +45,10 @@ export interface CsvParseOptions {
  * cell may hold the delimiter, doubled quotes or a line break, may follow
  * spaces, and must close (an unclosed quote throws); a quote inside an
  * unquoted cell is a literal character. Cells are trimmed. Blank lines before
- * the header are skipped. A repeated header name gets a `_2`, `_3` … suffix,
- * and a cell past the header width is kept under `col<N>` (its 1-based
- * position, suffixed the same way if taken), so no cell is dropped silently
+ * the header are skipped. A repeated header name gets a `_2`, `_3` … suffix
+ * that no other header has, and an empty header cell or a cell past the header
+ * width is kept under `col<N>` (its 1-based position, suffixed the same way if
+ * taken), so no cell is dropped silently
  * (#13761).
  */
 export function parseCsv(content: string, options: CsvParseOptions = {}): CsvRow[] {
@@ -61,8 +62,16 @@ export function parseCsv(content: string, options: CsvParseOptions = {}): CsvRow
   const first = lines.findIndex((fields) => !isBlank(fields));
   if (first < 0) return [];
 
-  const seen = new Set<string>();
-  const headers = lines[first].map((name, i) => claimUnique(seen, hasHeader ? name : `col${i + 1}`));
+  // An empty header cell is named like an overflow cell; every literal name is
+  // reserved first, so a repeat's suffix never takes a real header's name.
+  const names = lines[first].map((name, i) => (hasHeader && name ? name : `col${i + 1}`));
+  const seen = new Set(names);
+  const used = new Set<string>();
+  const headers = names.map((name) => {
+    const unique = used.has(name) ? claimUnique(seen, name) : name;
+    used.add(unique);
+    return unique;
+  });
   const rows: CsvRow[] = [];
   for (const values of lines.slice(hasHeader ? first + 1 : first)) {
     if (skipEmpty && isBlank(values)) continue;

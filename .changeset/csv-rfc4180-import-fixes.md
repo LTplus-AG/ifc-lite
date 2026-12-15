@@ -11,6 +11,6 @@ Fix seven CSV import defects (#13761). `CsvConnector` now reads CSV through one 
 - A quote inside an unquoted cell is a literal and no longer merges columns.
 - A tab-delimited row with an empty first cell keeps its column positions.
 - Blank lines before the header are skipped.
-- A repeated header gets a `_2`, `_3` … suffix, and cells past the header width are kept as `col<N>` (suffixed if a header already has that name).
+- A repeated header gets a `_2`, `_3` … suffix no other header has, and an empty header cell or a cell past the header width is kept as `col<N>` (suffixed if a header already has that name).
 - Auto-detected custom property names are never empty (`Column_<N>`) and never shared (`_2` suffix).
 - FireRating, LoadBearing, IsExternal, AcousticRating and ThermalTransmittance now auto-map to `Pset_{Class}Common`. It resolves per element to its own common set (`Pset_DoorCommon` on a door, `Pset_WallCommon` on a wall type) through the new `resolveTargetPset` and the now-exported `effectiveClass`, in both `CsvConnector` and the viewer's review-as-changes path.

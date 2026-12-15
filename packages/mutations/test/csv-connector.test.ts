@@ -900,6 +900,14 @@ describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
     expect(connector.parse('GlobalId,col3\nG1,EI60,extra')).toEqual([{ GlobalId: 'G1', col3: 'EI60', col3_2: 'extra' }]);
   });
 
+  it('5c: names an empty header cell col<N>, and never lets a suffix take a real header', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse(',GlobalId,Note,Note,Note_2\n0,abc,a,b,c')).toEqual([
+      { col1: '0', GlobalId: 'abc', Note: 'a', Note_3: 'b', Note_2: 'c' },
+    ]);
+  });
+
   it('6: never auto-maps to an empty or shared property name', () => {
     const { connector } = makeConnector([]);
 

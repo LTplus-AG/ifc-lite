@@ -17,7 +17,7 @@
  * silently truncating or padding.
  */
 
-export interface CsvParseRow {
+interface CsvParseRow {
   readonly fields: readonly string[];
   /** True when this row's field count does not match the header's. */
   readonly fieldCountMismatch: boolean;

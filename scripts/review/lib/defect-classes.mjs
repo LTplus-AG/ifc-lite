@@ -175,13 +175,6 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
     seen.set(row.class, row);
   }
 
-  if (unlabelled.length > 0) {
-    warn(
-      `::warning::class-pass: ${unlabelled.length} row(s) had no \`verdict\` and were read as ` +
-        `\`clear\`: ${unlabelled.join(', ')}.`,
-    );
-  }
-
   const missing = DEFECT_CLASSES.filter((c) => !seen.has(c));
   if (missing.length > 0) {
     fail(`\`class_pass\` never reaches a verdict on: ${missing.join(', ')}.`);
@@ -267,6 +260,13 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
     fail(
       `${wavedOff.length} class(es) the harness found a site for were declared not-applicable. ` +
         `Walk each and report \`clear\`, or report the defect:\n  ${wavedOff.join('\n  ')}`,
+    );
+  }
+  // Only once the pass is accepted, so a refused pass never logs rows as read.
+  if (unlabelled.length > 0) {
+    warn(
+      `::warning::class-pass: ${unlabelled.length} row(s) had no \`verdict\` and were read as ` +
+        `\`clear\`: ${unlabelled.join(', ')}.`,
     );
   }
 }

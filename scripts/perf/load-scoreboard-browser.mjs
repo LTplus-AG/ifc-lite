@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 import { chromePids, memoryOf, vramOf } from './scenoptic-bench-sampling.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage, readOutputFingerprint, replacePage, waitCacheWrites, waitSceneSnapshots, webglAroundPick, framesBetween, presentTimes } from './viewer-load-probe.mjs';
 import { UI_QUIET_CAP_MS, browserShares, browserStages, expectedCacheTier, failedOpenIndex, gpuUnhealthy, openIdentity, stageShares, uiQuietValue } from './load-scoreboard-stats.mjs';
-import { BOOT_OBSERVERS, BOOT_SETTLE_CAP_MS, SHELL_QUIET_CAP_MS, armAfterBootSettled, boundedShellQuiet, quietAtArm, readBenchLongTasks, waitUiQuiet } from './viewer-load-boot.mjs';
+import { BOOT_OBSERVERS, BOOT_SETTLE_CAP_MS, SHELL_QUIET_CAP_MS, armAfterBootSettled, quietAtArm, readBenchLongTasks, waitShellQuiet, waitUiQuiet } from './viewer-load-boot.mjs';
 import { rebaseToArm, waitCacheEntryStable, waitFirstPaint } from './load-scoreboard-lanes.mjs';
 import { expectSceneSnapshot, prepareWarmOpen } from './viewer-scene-snapshot.mjs';
 import { readGpuHealth } from '../../tests/benchmark/gpu-health.ts';
@@ -53,6 +53,15 @@ export function toCdpHostPath(filePath) {
 
 /** Over CDP Chrome runs outside this job, so its CPU and stall are unknown: never a measured 0 (settleHostLoad). */
 export const CDP_BROWSER_OUTSIDE = Object.freeze({ cpuMs: null, pressureUs: null, reason: 'browser attached over IFC_GPU_CDP_URL runs outside this host job; its CPU is not measured' });
+
+/**
+ * waitShellQuiet whose whole wait, over CDP (`cdp`), ends at its cap plus the CDP bound: a renderer busy past that
+ * fails the caller, where a local run would mark it capped, since a Chrome that stopped answering looks the same from here.
+ */
+export function boundedShellQuiet(page, { cdp = false, capMs = SHELL_QUIET_CAP_MS, cdpTimeoutMs = CDP_TIMEOUT_MS } = {}) {
+  const quiet = waitShellQuiet(page, { timeoutMs: capMs });
+  return cdp ? withTimeout(quiet, capMs + cdpTimeoutMs, 'CDP shell-quiet wait') : quiet;
+}
 
 /**
  * Wrap a Playwright Page so `#file-input-*` picks upload host paths over CDP DOM.setFileInputFiles. Playwright's

@@ -26,9 +26,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
-import { BOOT_OBSERVERS, boundedShellQuiet } from './viewer-load-boot.mjs';
+import { BOOT_OBSERVERS } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
-import { NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
+import { NVIDIA_ICD, boundedShellQuiet, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
 import { closeProbeContext, exitAfterDrain, openProbeContext, privateDisplay, runLaunch, stageFile } from './load-scoreboard-launch.mjs';
 
 /** The installed Chrome's flags for a local launch off Linux (no Vulkan flags, no private display). */

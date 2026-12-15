@@ -178,24 +178,29 @@ export function measuredFixturePaths(fixtures, only, root) {
 /**
  * The mount tree from a /proc/self/mountinfo text: each mount's id, parent id and mount point (escapes decoded), and
  * whether it is a Windows drive (drvfs: `drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it.
- * null when the table is unreadable or unparsable, has no single namespace root, or has no drive mount (drives
- * mounted some other way, e.g. virtiofs): which reads are local is then unknown, never all 9P.
+ * null when the table is unreadable or malformed (a record without its numeric ids, device, absolute mount point,
+ * separator, fstype, source field (possibly empty) or options, or a repeated id), has no single namespace root (the one mount whose parent is not listed,
+ * at `/`; any other such orphan could not be placed), or has no drive mount (drives mounted some other way, e.g.
+ * virtiofs): which reads are local is then unknown, never all 9P.
  */
 export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/mountinfo', 'utf8')) {
   let text;
   try { text = readMounts(); } catch { return null; } // swallow-ok: no mount table, so the read kind is unknown
   const mounts = [];
   for (const entry of text.split('\n').filter(Boolean)) {
-    const [head, tail] = entry.split(' - ');
-    const [id, parent, , , at] = head.split(' ');
-    const [type, , opts = ''] = tail?.split(' ') ?? [];
-    if (!id || !parent || !at?.startsWith('/') || !type) return null;
+    const halves = entry.split(' - ');
+    if (halves.length !== 2) return null;
+    const fields = halves[0].split(' '), [type, source, opts] = halves[1].split(' ');
+    const [id, parent, device, , at] = fields;
+    if (fields.length < 6 || !/^\d+$/.test(id) || !/^\d+$/.test(parent) || !/^\d+:\d+$/.test(device) || !at.startsWith('/')
+      || !type || source === undefined || opts === undefined) return null; // a source may print empty
     mounts.push({ id, parent, at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
       drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts)) });
   }
   const ids = new Set(mounts.map((mount) => mount.id));
-  const roots = mounts.filter((mount) => mount.at === '/' && !ids.has(mount.parent));
-  return roots.length === 1 && mounts.some((mount) => mount.drive) ? mounts : null;
+  const orphans = mounts.filter((mount) => !ids.has(mount.parent));
+  const tree = ids.size === mounts.length && orphans.length === 1 && orphans[0].at === '/';
+  return tree && mounts.some((mount) => mount.drive) ? mounts : null;
 }
 
 /**
@@ -207,6 +212,7 @@ export function visibleMount(real, mounts) {
   const ids = new Set(mounts.map((mount) => mount.id));
   const roots = mounts.filter((mount) => mount.at === '/' && !ids.has(mount.parent));
   if (roots.length !== 1) return null;
+  // The kernel's absolute lookup starts at the process root and never climbs into mounts stacked on `/`: neither does this.
   let current = roots[0];
   const climb = (at) => {
     for (let guard = 0; current && guard < mounts.length; guard++) {
@@ -215,7 +221,6 @@ export function visibleMount(real, mounts) {
       current = tops.length === 1 ? tops[0] : null;
     }
   };
-  climb('/');
   let at = '';
   for (const part of real.split('/').filter(Boolean)) climb(at += `/${part}`);
   return current;

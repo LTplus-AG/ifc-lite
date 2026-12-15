@@ -369,7 +369,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
   if (!cdp) delete process.env.IFC_GPU_CDP_URL;
   const never = () => new Promise(() => {});
 
-  const events = { gpuReads: 0, cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], contextClosed: false, browserClosed: false, detached: false };
+  const events = { gpuReads: 0, cdpUrls: [], launchedPersistent: false, launchOptions: null, uploads: [], localPicks: [], released: [], waited: [], sequence: [], quietCaps: [], contextClosed: false, browserClosed: false, detached: false };
   const fakePage = {
     on: () => {},
     goto: async () => {},
@@ -394,7 +394,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
     evaluate: async (fn, arg) => {
       if (fn.name === 'readBootSignal') return { kind: 'absent' };
       if (fn.name === 'shellState') return hangShell ? never() : { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
-      if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
+      if (fn.name === 'watchQuietInPage') { events.quietCaps.push(arg.timeoutMs); return { armAbs: 20, timedOut: false, lateTicks: 0 }; }
       if (fn.name === 'armLoadClock') { if (hangArm) return never(); events.sequence.push('arm'); return 100; }
       if (fn.name === 'readBenchLongTasks') return hangLongTasks ? never() : [];
       const src = String(fn);
@@ -635,12 +635,32 @@ test('a CDP sample on the first-paint arm whose rAF read never answers fails wit
 
 // ifcx-commit-cost.mjs waits through this helper: over CDP a hung shell read rejects, locally the wait is left alone.
 test('boundedShellQuiet ends a hung wait over CDP at its cap plus the CDP bound, and only over CDP (#13035)', async () => {
-  const { boundedShellQuiet } = await import('./viewer-load-boot.mjs'); // added here: a static import would not load on main
+  const { boundedShellQuiet } = await import('./load-scoreboard-browser.mjs'); // added here: a static import would not load on main
   const hung = { evaluate: () => new Promise(() => {}) };
   const outcome = (wait) => Promise.race([wait.then(() => 'answered', (error) => error.message),
     new Promise((done) => setTimeout(() => done('still waiting'), 300))]);
   assert.match(await outcome(boundedShellQuiet(hung, { cdp: true, capMs: 50, cdpTimeoutMs: 50 })), /CDP shell-quiet wait did not answer within 100 ms/);
   assert.equal(await outcome(boundedShellQuiet(hung, { cdp: false, capMs: 50, cdpTimeoutMs: 50 })), 'still waiting');
+});
+
+test('a local sample leaves the first-paint and boot-settled arms unbounded, and the boot-settled arm keeps its shell cap (#13035)', async () => {
+  const still = (sample) => Promise.race([sample.then(() => 'returned', () => 'rejected'), new Promise((done) => setTimeout(() => done('still waiting'), 300))]);
+  for (const [hangAt, arm] of [['hangPaint', 'first-paint'], ['hangShell', 'boot-settled']]) {
+    const { sampleArgs, restore } = await cdpSampleRig({ [hangAt]: true, cdp: false });
+    try {
+      assert.equal(await still(browserSample({ ...sampleArgs, arm, side: { ...sampleArgs.side, bootSignal: false }, cdpTimeoutMs: 50,
+        shellQuietCapMs: 50, bootSettleCapMs: 50 })), 'still waiting', arm);
+    } finally {
+      restore();
+    }
+  }
+  const { events, sampleArgs, restore } = await cdpSampleRig({ cdp: false });
+  try {
+    await browserSample({ ...sampleArgs, arm: 'boot-settled', side: { ...sampleArgs.side, bootSignal: false }, shellQuietCapMs: 1234 });
+    assert.ok(events.quietCaps.length > 0 && events.quietCaps.every((cap) => cap === 1234), JSON.stringify(events.quietCaps));
+  } finally {
+    restore();
+  }
 });
 
 test('a CDP sample whose adapter read never answers fails within its bound (#13035)', async () => {
@@ -678,7 +698,7 @@ test('a CDP sample uploads a staged copy of the fixture and removes it afterward
 });
 
 test('a scoreboard run resolves its launch once: no browser row is local, a CDP run stages in one dir and says so (#13035)', async () => {
-  const { measuredFixturePaths, runLaunch, stageHandDown, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
+  const { measuredFixturePaths, runLaunch, stageHandDown, visibleMount, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
   const env = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' };
   let lookups = 0;
   const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
@@ -735,7 +755,8 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     assert.equal(readOf(['/mnt/d/model.ifcx'], overAncestor), 'direct');
     // `mount --move` keeps a mount's old place in the table: an older tmpfs moved over /mnt, or onto /mnt/c itself,
     // is listed before the drive it hides. The tree (ids), not the order, decides.
-    // Two mounts on one point under one parent (propagation can do that): which hides the other is not in the table.
+    // Two mounts on one point under one parent: since Linux 4.11 propagation tucks a new mount under the old one instead,
+    // so this is no table the kernel writes; which would hide the other is not in it, so unknown.
     assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf(ROOT, ['7', '1', '/mnt/c', 'tmpfs'], ['2', '1', '/mnt/c', 'drvfs'])), 'unknown');
     const movedOverMnt = mountsOf(ROOT, ['5', '1', '/mnt', 'tmpfs'], ['2', '1', '/mnt/c', 'drvfs'], ['4', '5', '/mnt/d', 'drvfs']);
     assert.equal(readOf(['/mnt/c/model.ifcx'], movedOverMnt), '9p');
@@ -756,6 +777,26 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     assert.equal(windowsDriveMounts(() => 'rootfs / ext4 rw 0 0\nC: /mnt/c drvfs rw 0 0'), null, 'a /proc/mounts text is no mountinfo');
     assert.equal(windowsDriveMounts(() => `${mountinfo(ROOT, ['2', '1', '/mnt/c', 'drvfs'])}\ngarbled line`), null, 'one unparsable line: unknown');
     assert.equal(windowsDriveMounts(() => { throw new Error('no /proc'); }), null);
+    // A mount stacked or moved onto `/` is not where absolute paths resolve: the kernel starts at the process root and
+    // never climbs into it, so C: under the root is still read directly, and Linux /tmp is not a drive.
+    const driveC = ['2', '1', '/mnt/c', 'drvfs'];
+    assert.equal(visibleMount('/mnt/c/a.ifcx', windowsDriveMounts(() => mountinfo(ROOT, driveC, ['5', '1', '/', 'tmpfs']))).drive, true);
+    assert.equal(visibleMount('/tmp/a.ifcx', windowsDriveMounts(() => mountinfo(ROOT, driveC, ['5', '1', '/', 'drvfs']))).drive, false);
+    // A drive under the mount stacked on `/` is not reached either: the root's own /mnt/c (a tmpfs) is.
+    const underStacked = windowsDriveMounts(() => mountinfo(ROOT, ['2', '1', '/mnt/c', 'tmpfs'], ['5', '1', '/', 'tmpfs'], ['6', '5', '/mnt/c', 'drvfs']));
+    assert.equal(visibleMount('/mnt/c/a.ifcx', underStacked).id, '2');
+    // Malformed records are unknown, not guessed: a truncated `- tmpfs` record, non-numeric ids, a bad device, no
+    // separator, a repeated id, or an orphan (its parent is not in the table, so the walk cannot place it).
+    const good = mountinfo(ROOT, driveC);
+    for (const [why, line] of [['truncated', '3 1 0:3 / /mnt/c/x rw - tmpfs'], ['ids', 'x3 1 0:3 / /mnt/c/x rw - tmpfs src rw'],
+      ['device', '3 1 dev / /mnt/c/x rw - tmpfs src rw'], ['separator', '3 1 0:3 / /mnt/c/x rw tmpfs src rw'],
+      ['repeated id', '2 1 0:3 / /mnt/c/x rw - tmpfs src rw'], ['orphan', '3 9 0:3 / /mnt/c/x rw - tmpfs src rw']]) {
+      assert.equal(windowsDriveMounts(() => `${good}\n${line}`), null, why);
+    }
+    assert.notEqual(windowsDriveMounts(() => `${good}\n3 1 0:3 / /mnt/c/x rw shared:1 - tmpfs src rw`), null, 'optional fields parse');
+    assert.notEqual(windowsDriveMounts(() => `${good}\n3 1 0:3 / /mnt/c/x rw - tmpfs  rw`), null, 'an empty source parses');
+    // The one orphan must be the root at `/`: a loop through the root leaves an orphan elsewhere and no root.
+    assert.equal(windowsDriveMounts(() => mountinfo(['1', '3', '/', 'ext4'], driveC, ['3', '7', '/mnt/x', 'tmpfs'])), null, 'orphan off /');
     // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.
     const plan = [{ name: 'win', path: '/mnt/c/models/a.ifcx' }, { name: 'wsl', path: 'a.ifcx' }];
     assert.deepEqual(measuredFixturePaths(plan, ['win'], linux), ['/mnt/c/models/a.ifcx']);

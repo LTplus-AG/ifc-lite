@@ -21,7 +21,6 @@
  *   still visible to the scoreboard.
  */
 
-import { CDP_TIMEOUT_MS, withTimeout } from './load-scoreboard-launch.mjs';
 import { UI_QUIET_CAP_MS } from './load-scoreboard-stats.mjs';
 
 /** Init script (arg: { countersOff }): record long tasks from boot; optionally disable perf counters. */
@@ -111,15 +110,6 @@ export function watchQuietInPage({ includeTasks = false, quietMs = 1000, timeout
     };
     setTimeout(tick, tickMs);
   });
-}
-
-/**
- * waitShellQuiet whose whole wait, over CDP (`cdp`), ends at its cap plus the CDP bound: a renderer busy past that
- * fails the caller, where a local run would mark it capped, since a Chrome that stopped answering looks the same from here.
- */
-export function boundedShellQuiet(page, { cdp = false, capMs = SHELL_QUIET_CAP_MS, cdpTimeoutMs = CDP_TIMEOUT_MS } = {}) {
-  const quiet = waitShellQuiet(page, { timeoutMs: capMs });
-  return cdp ? withTimeout(quiet, capMs + cdpTimeoutMs, 'CDP shell-quiet wait') : quiet;
 }
 
 /** Read the completed long tasks on the page clock. */

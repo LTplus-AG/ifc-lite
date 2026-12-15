@@ -1259,7 +1259,9 @@ parametric-objects PRs that touch ingest get a before and after.
   `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
   path is on a Windows drive: the mount visible at that path, walked down the mount tree of `/proc/self/mountinfo`
   (ids, not table order, so a custom automount root counts and a Linux mount nested under, stacked on or moved over
-  a drive does not; no or unparsable mountinfo, or two mounts on one point under one parent: `unknown`), `mixed` when some do; `direct` when
+  a drive does not, and a mount stacked on `/` is passed over, as the kernel's absolute lookups pass it over; no or
+  malformed mountinfo, an unlisted parent other than the root's, or two mounts on one point under one parent:
+  `unknown`), `mixed` when some do; `direct` when
   the harness runs on Chrome's own host), and
   the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
   refuses to mix launches. A report's browser rows must be one launch and match `host.json` (its top level and each
@@ -1307,8 +1309,10 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   temp dir (copied once, untimed; `IFC_GPU_CDP_STAGE=0` reads them in place instead, for both probes, and wins over a
   handed-down `IFC_SCOREBOARD_STAGE_DIR`, which must exist; any stage dir must sit on a Windows drive mount, and with
   no mount tree only the dir `wslpath` returned is trusted: looked up in this run, or handed down by the IFCX wrapper
-  marked as its `wslpath` dir), and its
-  mesh, adapter and commit readbacks are bounded like the load probe's reads; the shell-quiet wait polls at the
+  marked as its `wslpath` dir). `IFC_SCOREBOARD_STAGE_DIR` and `IFC_SCOREBOARD_STAGE_WSLPATH` are internal hand-down
+  variables from the IFCX wrapper to its child, not settings. These launch guards stop accidental launch mixing on
+  standard Linux and WSL hosts; they do not defend against deliberate env forgery or privileged mount games. The
+  probe's mesh, adapter and commit readbacks are bounded like the load probe's reads; the shell-quiet wait polls at the
   page's pace and ends over CDP at its 15 s cap plus the CDP bound, failing the session (a renderer that never yields
   cannot stop it in-page, and a pick armed on a stalled page would be tainted). It records a
   `mixed` or `unknown` read without refusing it (it never resumes or compares). When that dir is not found, the overlays sit in WSL's tmpdir and the run records

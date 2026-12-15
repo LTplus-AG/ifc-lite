@@ -9,12 +9,10 @@
  * `diff-content.ts` for size.
  */
 
-import { stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import type { Stats } from 'node:fs';
 import { unwrapIfcZipView } from '@ifc-lite/parser';
 import { fatal } from '../output.js';
 import { ModelInputError, openModelInput } from '../model-input.js';
+import { isSameFile } from '../same-file.js';
 
 /**
  * Refuse to run at all if `--identity-out` names one of the two input models.
@@ -24,60 +22,35 @@ import { ModelInputError, openModelInput } from '../model-input.js';
  * two arguments right before it are IFC paths. So this is checked first, and
  * the command exits without reading, comparing, or writing anything.
  *
- * Two independent tests, because a path string is not a file:
- *
- * 1. Resolved paths are equal. Catches `./v1.ifc` vs `v1.ifc` vs `sub/../v1.ifc`
- *    with no filesystem access, and is the whole answer on a platform where
- *    `stat` reports no usable inode.
- * 2. The output already exists AND is the same file as an input, by device +
- *    inode. This is the exhaustive test: it catches a symlink, a hard link, a
- *    bind mount, and `V1.IFC` on a case-insensitive filesystem — every way two
- *    different strings can name one file. It is also sufficient on its own for
- *    the destructive case, because a path that does not resolve to an existing
- *    file cannot be overwriting an input: the inputs must exist to be read.
+ * `isSameFile` matches by resolved path or, through a symlink or hard link, by
+ * device + inode.
  *
  * `--identity-in` and `--identity-out` naming the SAME sidecar is not checked
  * here, because that is the carry-forward workflow this feature is built around
  * (read the accepted claims, write back the ones that still held).
  */
-export async function refuseOverwritingAnInput(options: {
+export function refuseOverwritingAnInput(options: {
   basePath: string;
   headPath: string;
   identityOut?: string;
   lineageOut?: string;
-}): Promise<void> {
+}): void {
   for (const [flag, target] of [
     ['--identity-out', options.identityOut],
     ['--lineage-out', options.lineageOut],
   ] as const) {
     if (target === undefined) continue;
-    const out = resolve(target);
-    const outStat = await statOrUndefined(target);
     for (const [label, input] of [
       ['base model', options.basePath],
       ['head model', options.headPath],
     ] as const) {
-      if (resolve(input) !== out && !isSameFile(outStat, await statOrUndefined(input))) continue;
+      if (!isSameFile(target, input)) continue;
       fatal(
         `${flag} ${target} is the ${label} (${input}). ` +
           'Writing there would overwrite the input file.',
       );
     }
   }
-}
-
-async function statOrUndefined(path: string): Promise<Stats | undefined> {
-  // A missing or unreadable path cannot be an input file being overwritten;
-  // reading the models is what reports it, with its own message.
-  try {
-    return await stat(path);
-  } catch {
-    return undefined;
-  }
-}
-
-function isSameFile(a: Stats | undefined, b: Stats | undefined): boolean {
-  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
 /**

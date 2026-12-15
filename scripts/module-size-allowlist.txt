@@ -81,7 +81,7 @@
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts
   1542 packages/geometry/src/geometry-parallel.ts
-  1312 packages/geometry/src/geometry.worker.ts
+  1117 packages/geometry/src/geometry.worker.ts
    500 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
    826 packages/provenance/src/merge-battery.ts

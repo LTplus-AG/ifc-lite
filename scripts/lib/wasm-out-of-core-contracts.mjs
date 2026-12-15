@@ -65,7 +65,7 @@ function prepass(IfcAPI, bytes, sparseFacts, disabledTypes) {
   }
 }
 
-/** What a worker installs from the `prepass-columns` event (geometry.worker.ts `applyPrepassColumnsToApi`). */
+/** What a worker installs from the `prepass-columns` event (worker-api-replay.ts `WorkerApiReplay.applyPrepassColumns`). */
 function installColumns(api, columns) {
   if (!columns) return;
   api.setReferencedRepmaps(columns.referencedRepmaps);

@@ -163,6 +163,7 @@ for (const [fault, error, count] of [
   ['index', /did not load the viewer from the harness distribution server/, 2],
   ['unreadable', /could not read the fixture at the expected size/, 2],
   ['none', null, 2],
+  ['reset', null, 2],
 ]) {
   test(`#13791 CDP harness exercises ${fault} with simulated browser transport`, async () => {
     const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
@@ -210,3 +211,22 @@ for (const [fault, error, count] of [
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 }
+
+test('#13791 classifies native and mapped UNC fixture reads consistently', async () => {
+  let cdpFixture;
+  try { cdpFixture = await tsImport('./perf/browser-cold-cdp-fixture.ts', import.meta.url); } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+  }
+  assert.ok(cdpFixture, 'CDP fixture path mapping is available');
+  const { coldAbFixturePath } = cdpFixture;
+  const unc = String.raw`\\wsl.localhost\Ubuntu\home\u\a.ifc`;
+  const native = coldAbFixturePath(unc, '', 100);
+  const mapped = coldAbFixturePath('/home/u/a.ifc', 'Windows', 100, (source, timeout) => {
+    assert.equal(source, '/home/u/a.ifc');
+    assert.equal(timeout, 100);
+    return unc;
+  });
+  assert.deepEqual(native, { path: unc, fixtureRead: '9p' });
+  assert.deepEqual(mapped, native);
+  assert.equal(coldAbFixturePath('C:/fixtures/a.ifc', '', 100).fixtureRead, 'direct');
+});

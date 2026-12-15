@@ -15,7 +15,15 @@ function page(attached) {
   const adapter = fault === 'software'
     ? { vendor: 'google', architecture: 'swiftshader' } : { vendor: 'nvidia', architecture: 'blackwell' };
   globalThis.__ifc_lite_render_stats__ = () => ({ adapter });
-  globalThis.document = { querySelector: () => ({ width: 100, height: 100, files: file ? [file] : [] }) };
+  const input = { width: 100, height: 100, get files() { return file ? [file] : []; } };
+  const document = Object.assign(new EventTarget(), { querySelector: () => input });
+  const capture = new EventTarget();
+  const add = document.addEventListener.bind(document);
+  const remove = document.removeEventListener.bind(document);
+  document.addEventListener = (type, listener, options) => (options === true ? capture.addEventListener(type, listener) : add(type, listener, options));
+  document.removeEventListener = (type, listener, options) => (options === true ? capture.removeEventListener(type, listener) : remove(type, listener, options));
+  globalThis.document = document;
+  document.addEventListener('change', () => { if (fault === 'reset') file = undefined; });
   Object.defineProperty(globalThis, 'crossOriginIsolated', { value: true, configurable: true });
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -41,6 +49,10 @@ function page(attached) {
     waitForLoadState: async () => {},
     waitForTimeout: async () => { await new Promise(resolve => setTimeout(resolve, 1)); },
     evaluate: async (fn, arg) => fn(arg),
+    evaluateHandle: async (fn) => {
+      const value = fn();
+      return { evaluate: async (evaluate, arg) => evaluate(value, arg) };
+    },
     screenshot: async ({ path }) => { writeFileSync(path, 'test transport'); },
     setFile,
     locator: () => ({ first: () => ({ setInputFiles: setFile }) }),
@@ -56,6 +68,11 @@ function page(attached) {
           return new ArrayBuffer(1);
         } }),
       };
+      const change = new Event('change');
+      Object.defineProperty(change, 'target', { value: input });
+      capture.dispatchEvent(change);
+      document.dispatchEvent(change);
+      if (fault === 'reset') assert.equal(input.files.length, 0, 'viewer clears the input during change');
     }
     await new Promise(resolve => setTimeout(resolve, 5));
     globalThis.__COLD_AB_UPLOADED = true;

@@ -15,12 +15,47 @@ function fakeFetch(status: number, body: unknown) {
   return { fetch, seen };
 }
 
+/** The synthetic fixture as lcadata.ch serves it: under a KBOB edition key. */
+function served(version = '2009-1-2022-v9.0'): Record<string, unknown> {
+  return { ...syntheticJson(), version };
+}
+
 describe('lcadataSource', () => {
+  it('puts the dataset path before a base URL\'s query or fragment (#13714)', async () => {
+    for (const [baseUrl, expected] of [
+      ['https://proxy.example/kbob?key=K', 'https://proxy.example/kbob/api/kbob/datasets/9.0?key=K'],
+      ['https://proxy.example/kbob/?key=K#f', 'https://proxy.example/kbob/api/kbob/datasets/9.0?key=K#f'],
+      ['/lca-proxy?key=K', '/lca-proxy/api/kbob/datasets/9.0?key=K'],
+    ]) {
+      const { fetch, seen } = fakeFetch(200, served());
+      await lcadataSource({ baseUrl, version: '9.0', fetch }).load();
+      expect(seen[0].url, baseUrl).toBe(expected);
+    }
+    // Errors still name the URL without its query.
+    const missing = await lcadataSource({ baseUrl: 'https://proxy.example/kbob?key=q-secret', fetch: fakeFetch(404, {}).fetch })
+      .load()
+      .catch((err: Error) => err);
+    expect((missing as Error).message).toContain('https://proxy.example/kbob/api/kbob/datasets/current');
+    expect((missing as Error).message).not.toMatch(/secret/);
+  });
+
+  it('accepts only a KBOB edition key as the served version, even for current (#13728)', async () => {
+    for (const version of ['q-secret', '9.0', 'current', '2009-1-2022-v9.0 q-secret']) {
+      const error = await lcadataSource({ fetch: fakeFetch(200, served(version)).fetch }).load().catch((err: Error) => err);
+      expect(error, version).toBeInstanceOf(DatasetError);
+      expect((error as Error).message, version).toMatch(/got another edition/);
+      expect((error as Error).message, version).not.toMatch(/secret/);
+    }
+    await expect(lcadataSource({ fetch: fakeFetch(200, served('2030-1-2030-v10.0')).fetch }).load()).resolves.toMatchObject({
+      version: '2030-1-2030-v10.0',
+    });
+  });
+
   it('requests the pinned edition with a bearer key and validates the body', async () => {
-    const { fetch, seen } = fakeFetch(200, { ...syntheticJson(), version: '1.0' });
+    const { fetch, seen } = fakeFetch(200, served('2009-1-2022-v1.0'));
     const source = lcadataSource({ version: '1.0', apiKey: 'k', baseUrl: 'https://proxy.test/', fetch });
     const ds = await source.load();
-    expect(ds.version).toBe('1.0');
+    expect(ds.version).toBe('2009-1-2022-v1.0');
     expect(seen[0].url).toBe('https://proxy.test/api/kbob/datasets/1.0');
     expect((seen[0].init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer k');
   });
@@ -50,7 +85,10 @@ describe('lcadataSource', () => {
     }
     expect(matchesEdition('2009-1-2022-v9.0', '2030-1-2030-v9.0')).toBe(false);
     expect(matchesEdition('9.0', '2030-1-2030-v9.0')).toBe(true);
-    expect(matchesEdition('current', 'anything')).toBe(true);
+    expect(matchesEdition('current', '2030-1-2030-v10.0')).toBe(true);
+    // `current` takes only a full key: callers print the edition (#13728).
+    expect(matchesEdition('current', 'anything')).toBe(false);
+    expect(matchesEdition('current', '9.0')).toBe(false);
   });
 
   it('refuses a base URL that URL parsing would rewrite, before any check or request (#13621)', () => {
@@ -60,7 +98,7 @@ describe('lcadataSource', () => {
   });
 
   it('requires https, allowing plain http only on this machine', async () => {
-    const { fetch } = fakeFetch(200, syntheticJson());
+    const { fetch } = fakeFetch(200, served());
     expect(() => lcadataSource({ baseUrl: 'http://mirror.example' })).toThrow(/must be https/);
     for (const baseUrl of ['http://localhost:8080', 'http://127.0.0.1:9', 'https://mirror.example']) {
       await expect(lcadataSource({ baseUrl, fetch }).load(), baseUrl).resolves.toBeDefined();
@@ -68,7 +106,7 @@ describe('lcadataSource', () => {
   });
 
   it('follows no redirect, so no request reaches another host, and refuses a protocol-relative base', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    const { fetch, seen } = fakeFetch(200, served());
     await lcadataSource({ fetch }).load();
     expect(seen[0].init?.redirect).toBe('error');
     for (const baseUrl of ['//mirror.example', '/\\mirror.example', '\\\\mirror.example']) {
@@ -197,7 +235,7 @@ describe('lcadataSource', () => {
   });
 
   it('refuses an edition other than the one pinned', async () => {
-    const source = lcadataSource({ version: '2009-1-2022-v8.02', fetch: fakeFetch(200, syntheticJson()).fetch });
+    const source = lcadataSource({ version: '2009-1-2022-v8.02', fetch: fakeFetch(200, served()).fetch });
     await expect(source.load()).rejects.toThrow(/asked lcadata.ch for '2009-1-2022-v8.02', got another edition/);
   });
 
@@ -238,7 +276,7 @@ describe('lcadataSource', () => {
 
   it('builds the URL from a long base in linear time (Astra round 2 on #13361)', async () => {
     const ms = await cpuMs(async () => {
-      const { fetch, seen } = fakeFetch(200, syntheticJson());
+      const { fetch, seen } = fakeFetch(200, served());
       await lcadataSource({ fetch, baseUrl: `https://x${'/'.repeat(40_000)}x/` }).load();
       expect(seen[0].url.endsWith('x/api/kbob/datasets/current')).toBe(true);
     });
@@ -246,13 +284,13 @@ describe('lcadataSource', () => {
   });
 
   it('keeps a same-origin proxy base relative to the root (/code-review on #13361)', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    const { fetch, seen } = fakeFetch(200, served());
     await lcadataSource({ fetch, baseUrl: '/lca-proxy/' }).load();
     expect(seen[0].url).toBe('/lca-proxy/api/kbob/datasets/current');
   });
 
   it('sends no Authorization header without a key', async () => {
-    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    const { fetch, seen } = fakeFetch(200, served());
     await lcadataSource({ fetch }).load();
     expect(seen[0].url).toBe('https://www.lcadata.ch/api/kbob/datasets/current');
     expect(seen[0].init?.headers).not.toHaveProperty('Authorization');

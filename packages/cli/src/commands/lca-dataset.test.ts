@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -44,6 +44,26 @@ describe('loadLcaDataset errors (#13621)', () => {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     await rm(cacheHome, { recursive: true, force: true });
+  });
+
+  it('never prints a cached version that is not a KBOB edition key (#13728)', async () => {
+    const dir = join(cacheHome, 'ifc-lite', 'lca');
+    await mkdir(dir, { recursive: true });
+    const cached = { ...JSON.parse(await readFile(SYNTHETIC, 'utf8')), version: SECRET };
+    await writeFile(join(dir, 'kbob-current.json'), JSON.stringify(cached));
+    process.env.IFC_LITE_LCADATA_URL = 'http://127.0.0.1:9';
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const error = await loadLcaDataset({ edition: 'current', refresh: false }).catch((err: Error) => err);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toContain(SECRET);
+      const notes = stderr.mock.calls.join('\n');
+      expect(notes).toContain('it holds an unrecognised version, not current');
+      expect(notes).not.toContain(SECRET);
+    } finally {
+      stderr.mockRestore();
+      await rm(join(dir, 'kbob-current.json'), { force: true });
+    }
   });
 
   it('never prints the user, password or query of IFC_LITE_LCADATA_URL', async () => {

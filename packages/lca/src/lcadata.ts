@@ -45,13 +45,14 @@ export function kbobEditionLabel(version: string): string {
 
 /**
  * Whether a dataset of edition `actual` satisfies the request `requested`:
- * `current` takes any edition, a full key must match exactly, and a label
+ * `current` takes any full edition key (never another string, which callers would print, #13728),
+ * a full key must match exactly, and a label
  * matches itself or any full key ending in it. Throws {@link DatasetError}
  * when `requested` is not an edition (see {@link kbobEditionLabel}).
  */
 export function matchesEdition(requested: string, actual: string): boolean {
   const label = kbobEditionLabel(requested);
-  if (label === 'current') return true;
+  if (label === 'current') return KEY.test(actual);
   if (KEY.test(requested)) return actual === requested;
   return actual === label || KEY.exec(actual)?.[1] === label;
 }
@@ -160,7 +161,10 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   checkBaseUrl(baseUrl);
   const edition = kbobEditionLabel(version);
   // A full key is asked for as is; lcadata.ch serves a key and its label alike.
-  const url = `${trimEnd(baseUrl, '/')}/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
+  // The dataset path goes on the base's path; a query or fragment (a proxy's key, say) stays after it (#13714).
+  const [, basePath = '', baseTail = ''] = /^([^?#]*)(.*)$/s.exec(baseUrl) ?? [];
+  const datasetPath = `/api/kbob/datasets/${encodeURIComponent(edition === 'current' ? edition : version)}`;
+  const url = `${trimEnd(basePath, '/')}${datasetPath}${baseTail}`;
   const shown = withoutSecrets(url);
   // A control character would make fetch reject the header, quoting it.
   if (apiKey !== undefined && [...apiKey].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) {

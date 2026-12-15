@@ -172,3 +172,7 @@ pub fn scan_bulk_ops(parsed: &ParsedSections<'_>) -> Result<BulkSummary, String>
     }
     Ok(summary)
 }
+
+#[cfg(test)]
+#[path = "parse_tests.rs"]
+mod tests;

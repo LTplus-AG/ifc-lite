@@ -176,46 +176,71 @@ export function measuredFixturePaths(fixtures, only, root) {
 }
 
 /**
- * The mount table from a /proc/mounts text, each mount point (escapes decoded) with whether it is a Windows drive:
- * drvfs (`drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it (`/mnt/c`, or `/c` with `root=/`).
- * null when the table is unreadable or has no drive mount (drives mounted some other way, e.g. virtiofs): which reads
- * are local is then unknown, never all 9P.
+ * The mount tree from a /proc/self/mountinfo text: each mount's id, parent id and mount point (escapes decoded), and
+ * whether it is a Windows drive (drvfs: `drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it.
+ * null when the table is unreadable or unparsable, has no single namespace root, or has no drive mount (drives
+ * mounted some other way, e.g. virtiofs): which reads are local is then unknown, never all 9P.
  */
-export function windowsDriveMounts(readMounts = () => readFileSync('/proc/mounts', 'utf8')) {
+export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/mountinfo', 'utf8')) {
   let text;
   try { text = readMounts(); } catch { return null; } // swallow-ok: no mount table, so the read kind is unknown
-  const mounts = text.split('\n').filter(Boolean).map((entry) => entry.split(' ')).map(([, at = '', type, opts = '']) => ({
-    at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
-    drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts)),
-  }));
-  return mounts.some((mount) => mount.drive) ? mounts : null;
+  const mounts = [];
+  for (const entry of text.split('\n').filter(Boolean)) {
+    const [head, tail] = entry.split(' - ');
+    const [id, parent, , , at] = head.split(' ');
+    const [type, , opts = ''] = tail?.split(' ') ?? [];
+    if (!id || !parent || !at?.startsWith('/') || !type) return null;
+    mounts.push({ id, parent, at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
+      drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts)) });
+  }
+  const ids = new Set(mounts.map((mount) => mount.id));
+  const roots = mounts.filter((mount) => mount.at === '/' && !ids.has(mount.parent));
+  return roots.length === 1 && mounts.some((mount) => mount.drive) ? mounts : null;
 }
 
 /**
- * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: each path (symlinks resolved) belongs to
- * its deepest mount (on a tie the last listed, which the kernel shows over the others), so a Linux mount nested
- * under or over a drive is not the drive. A path whose mount is hidden by a later mount over an ancestor (tmpfs on
- * /mnt after /mnt/c) is `unknown`. On a Windows drive mount it reads its
- * own disk (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both. `unknown` with no paths or no mount
- * table (`mounts` null), and an unknown read matches no other launch.
+ * The mount a resolved path is on, walking the real tree (ids, not table order, which `mount --move` keeps): from the
+ * namespace root down the path's components, at each step taking the mount stacked topmost on that point. null when
+ * the tree has no single root, or two mounts share a parent and a point: which one hides the other is not in the table.
+ */
+export function visibleMount(real, mounts) {
+  const ids = new Set(mounts.map((mount) => mount.id));
+  const roots = mounts.filter((mount) => mount.at === '/' && !ids.has(mount.parent));
+  if (roots.length !== 1) return null;
+  let current = roots[0];
+  const climb = (at) => {
+    for (let guard = 0; current && guard < mounts.length; guard++) {
+      const tops = mounts.filter((mount) => mount.parent === current.id && mount.at === at && mount !== current);
+      if (tops.length === 0) return;
+      current = tops.length === 1 ? tops[0] : null;
+    }
+  };
+  climb('/');
+  let at = '';
+  for (const part of real.split('/').filter(Boolean)) climb(at += `/${part}`);
+  return current;
+}
+
+/**
+ * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: each path (symlinks resolved) is on the
+ * mount visible there (visibleMount), so a Linux mount nested under, stacked on or moved over a drive is not the
+ * drive. On a Windows drive mount it reads its own disk (`direct`), else through \\wsl.localhost (`9p`); `mixed`
+ * when both. `unknown` with no paths or no mount tree (`mounts` null), and an unknown read matches no other launch.
  */
 export function unstagedRead(paths, mounts) {
   if (!paths?.length || !mounts) return 'unknown';
-  const under = (real, at) => real === at || real.startsWith(at.endsWith('/') ? at : `${at}/`);
   const reads = paths.map((path) => {
     let real = path;
     try { real = realpathSync(path); } catch { /* swallow-ok: classified as given; a missing fixture fails where it opens */ }
-    const owner = mounts.filter((mount) => under(real, mount.at)).reduce((deepest, mount) => (mount.at.length >= (deepest?.at.length ?? -1) ? mount : deepest), null);
-    if (!owner) return 'unknown';
-    // A mount listed later over an ancestor of the owner's mount point (tmpfs on /mnt after /mnt/c) hides it: the
-    // path is on whatever covers it now, which this table cannot tell. `/` is no cover: WSL lists it after some of its
-    // own mounts (/mnt/wsl), which stay visible.
-    const hidden = mounts.slice(mounts.lastIndexOf(owner) + 1).some((mount) => mount.at !== owner.at && mount.at !== '/' && under(owner.at, mount.at));
-    return hidden ? 'unknown' : owner.drive ? 'direct' : '9p';
+    const owner = visibleMount(real, mounts);
+    return !owner ? 'unknown' : owner.drive ? 'direct' : '9p';
   });
   if (reads.includes('unknown')) return 'unknown';
   return reads.every((read) => read === 'direct') ? 'direct' : reads.includes('direct') ? 'mixed' : '9p';
 }
+
+/** The IFCX wrapper's hand-down of the stage dir wslpath returned to it (empty: none), named as such for runLaunch. */
+export const stageHandDown = (stageDir) => ({ IFC_SCOREBOARD_STAGE_DIR: stageDir ?? '', IFC_SCOREBOARD_STAGE_WSLPATH: stageDir ?? '' });
 
 /**
  * A scoreboard run's launch, resolved once: its mode (a run with no browser row attaches nothing, so it is local
@@ -232,11 +257,15 @@ export function runLaunch(browserRows, env = process.env, tempDir = windowsTempD
     if (!existsSync(handed)) throw new Error(`IFC_SCOREBOARD_STAGE_DIR names a missing dir: ${handed}`);
   }
   const stageDir = mode !== 'cdp' ? null : handed !== undefined ? handed || null : tempDir(env);
-  // Every stage dir, handed down or looked up, must sit on a Windows drive, or `staged` would hide a 9P read. With no
-  // mount table to tell, the Windows temp dir wslpath gave is trusted.
+  // Every stage dir, handed down or looked up, must sit on a Windows drive, or `staged` would hide a 9P read.
   const mounts = stageDir ? driveMounts() : null;
   if (mounts && unstagedRead([stageDir], mounts) !== 'direct') {
     throw new Error(`the stage dir (IFC_SCOREBOARD_STAGE_DIR or Windows' temp dir) is not on a Windows drive mount: ${stageDir}`);
+  }
+  // Only the dir wslpath returned is trusted unverified: a handed-down one this host cannot check must be the one the
+  // IFCX wrapper looked up and names again in IFC_SCOREBOARD_STAGE_WSLPATH (no second lookup), else it is refused.
+  if (stageDir && !mounts && handed && env.IFC_SCOREBOARD_STAGE_WSLPATH !== handed) {
+    throw new Error(`IFC_SCOREBOARD_STAGE_DIR cannot be checked against a mount table and is not the wrapper's wslpath dir: ${stageDir}`);
   }
   // Unstaged is 9P only from WSL and off the Windows drive mounts (unstagedRead): on Chrome's own host it reads directly.
   const fixtureRead = stageDir ? 'staged' : mode === 'cdp' && env.WSL_DISTRO_NAME ? unstagedRead(fixturePaths, driveMounts()) : 'direct';

@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync 
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkReferenceLaunchMode, checkResumeLaunchMode, measuredFixturePaths, runLaunch } from './load-scoreboard-launch.mjs';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, measuredFixturePaths, runLaunch, stageHandDown } from './load-scoreboard-launch.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 import { loadPlan } from './load-scoreboard.mjs';
@@ -92,8 +92,9 @@ function main(opt) {
   const planPath = join(out, 'ifcx-plan.json');
   // Once, ignoring any inherited hand-down: the child gets this stage dir, so the check and the rows see one launch.
   const { stageDir } = runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: undefined });
+  const handDown = stageHandDown(stageDir); // from wslpath: trusted where no mount table can check it, with no second lookup
   const selected = opt.fixtures?.split(',');
-  const launchOf = (plan) => runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: stageDir ?? '' }, undefined,
+  const launchOf = (plan) => runLaunch(true, { ...process.env, ...handDown }, undefined,
     measuredFixturePaths(plan.fixtures, selected, resolve(HERE, '../..'))); // the measured fixtures decide 9P or not
   if (opt.resume) {
     // The run reuses its order.json, sides and floor: resume exactly the plan it started with.
@@ -126,7 +127,7 @@ function main(opt) {
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);
   // Fixture paths in the plan are relative to the repository root; the floor travels in the plan.
   const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..'),
-    env: { ...process.env, IFC_SCOREBOARD_STAGE_DIR: stageDir ?? '' } });
+    env: { ...process.env, ...handDown } });
   if (child.error) throw child.error;
   if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);
   return child.status ?? 1;

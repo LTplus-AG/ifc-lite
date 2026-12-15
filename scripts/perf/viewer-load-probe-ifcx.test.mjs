@@ -28,6 +28,11 @@ function page({ spans, settled = true, hook, settleAt = 400 }) {
   globalThis.__ifc_lite_scene_settled_supported__ = true;
 }
 
+
+// A /proc/self/mountinfo text from [id, parent id, mount point, fstype, super options] entries; ROOT is the namespace `/`.
+const ROOT = ['1', '0', '/', 'ext4'];
+const mountinfo = (...entries) => entries.map(([id, parent, at, type, opts = 'rw']) => `${id} ${parent} 0:${id} / ${at} rw - ${type} src ${opts}`).join('\n');
+
 test('an IFCX load with no streamComplete or parser.complete is ready at the later of publish, camera.fit and the settle paint', () => {
   page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
   const open = interactiveProbeIfcx(1);
@@ -338,11 +343,12 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * A browserSample rig with a fake Playwright Chrome reached over CDP (IFC_GPU_CDP_URL set for the sample's duration).
  * `hang` makes the file upload, the failure screenshot, the GPU-health read, the CDP detach and both closes never
  * answer, as a stalled remote Chrome would.
- * `hangGpu` makes only the GPU-health read never answer, after a clean cold open; `hangArm` the open's clock arm.
+ * `hangGpu` makes only the GPU-health read never answer, after a clean cold open; `hangArm` the open's clock arm;
+ * `hangPaint` the first-paint arm's rAF read; the other `hang*` options the read they name.
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, hangLongTasks = false, hangUiQuiet = false, hangShell = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, hangLongTasks = false, hangUiQuiet = false, hangShell = false, hangPaint = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -386,11 +392,13 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
       return {};
     },
     evaluate: async (fn, arg) => {
+      if (fn.name === 'readBootSignal') return { kind: 'absent' };
       if (fn.name === 'shellState') return hangShell ? never() : { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
       if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
       if (fn.name === 'armLoadClock') { if (hangArm) return never(); events.sequence.push('arm'); return 100; }
       if (fn.name === 'readBenchLongTasks') return hangLongTasks ? never() : [];
       const src = String(fn);
+      if (hangPaint && src.includes('requestAnimationFrame')) return never();
       if (src.includes('__benchSettle')) return undefined;
       if (src.includes('__benchFrameTimes')) return hangCounters ? never() : { frames: [115], gl: { draws: 0, times: [] } };
       if (src.includes('__benchLongTasks')) return hangUiQuiet ? never() : { now: 1000, tasks: [] };
@@ -598,6 +606,43 @@ test('a CDP sample whose post-open counter, long-task or UI-quiet read never ans
   }
 });
 
+test('a CDP sample on the boot-settled arm whose shell-quiet read never answers fails within its bound (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hangShell: true });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, arm: 'boot-settled', side: { ...sampleArgs.side, bootSignal: false },
+      cdpTimeoutMs: 100, shellQuietCapMs: 100, bootSettleCapMs: 100 }), deadline]);
+    assert.match(JSON.stringify(sample.lanes), /CDP boot-settled arm did not answer within 300 ms/);
+  } finally {
+    clearTimeout(timer);
+    restore();
+  }
+});
+
+test('a CDP sample on the first-paint arm whose rAF read never answers fails within its bound (#13035)', async () => {
+  const { sampleArgs, restore } = await cdpSampleRig({ hangPaint: true });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: 'the CDP sample did not return within 5 s' })), 5000); });
+    const sample = await Promise.race([browserSample({ ...sampleArgs, arm: 'first-paint', cdpTimeoutMs: 100 }), deadline]);
+    assert.match(JSON.stringify(sample.lanes), /CDP first-paint arm did not answer within 100 ms/);
+  } finally {
+    clearTimeout(timer);
+    restore();
+  }
+});
+
+// ifcx-commit-cost.mjs waits through this helper: over CDP a hung shell read rejects, locally the wait is left alone.
+test('boundedShellQuiet ends a hung wait over CDP at its cap plus the CDP bound, and only over CDP (#13035)', async () => {
+  const { boundedShellQuiet } = await import('./viewer-load-boot.mjs'); // added here: a static import would not load on main
+  const hung = { evaluate: () => new Promise(() => {}) };
+  const outcome = (wait) => Promise.race([wait.then(() => 'answered', (error) => error.message),
+    new Promise((done) => setTimeout(() => done('still waiting'), 300))]);
+  assert.match(await outcome(boundedShellQuiet(hung, { cdp: true, capMs: 50, cdpTimeoutMs: 50 })), /CDP shell-quiet wait did not answer within 100 ms/);
+  assert.equal(await outcome(boundedShellQuiet(hung, { cdp: false, capMs: 50, cdpTimeoutMs: 50 })), 'still waiting');
+});
+
 test('a CDP sample whose adapter read never answers fails within its bound (#13035)', async () => {
   const { sampleArgs, restore } = await cdpSampleRig({ hangAdapter: true });
   let timer;
@@ -633,7 +678,7 @@ test('a CDP sample uploads a staged copy of the fixture and removes it afterward
 });
 
 test('a scoreboard run resolves its launch once: no browser row is local, a CDP run stages in one dir and says so (#13035)', async () => {
-  const { measuredFixturePaths, runLaunch, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
+  const { measuredFixturePaths, runLaunch, stageHandDown, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
   const env = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9' };
   let lookups = 0;
   const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
@@ -658,9 +703,9 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   const linux = mkdtempSync(join(tmpdir(), 'ifcx-read-'));
   try {
     writeFileSync(join(linux, 'a.ifcx'), '{}');
-    // The mount table is injected, so any host runs this: drives at /mnt/c and /mnt/d, as WSL mounts them by default.
-    const mountsOf = (...entries) => () => windowsDriveMounts(() => ['rootfs / ext4 rw 0 0', ...entries].join('\n'));
-    const driveMounts = mountsOf('C:\\ /mnt/c 9p rw,aname=drvfs;path=C:\\ 0 0', 'D: /mnt/d drvfs rw 0 0');
+    // The mount tree is injected, so any host runs this: drives at /mnt/c and /mnt/d, as WSL mounts them by default.
+    const mountsOf = (...entries) => () => windowsDriveMounts(() => mountinfo(...entries));
+    const driveMounts = mountsOf(ROOT, ['2', '1', '/mnt/c', '9p', 'rw,aname=drvfs;path=C:\\'], ['3', '1', '/mnt/d', 'drvfs']);
     const readOf = (paths, mounts = driveMounts) => runLaunch(true, wsl, noStage, paths, mounts).provenance.fixtureRead;
     assert.equal(readOf([join(linux, 'a.ifcx')]), '9p');
     assert.deepEqual([runLaunch(true, wsl, noStage, [], driveMounts).provenance.harness, runLaunch(true, env, noStage).provenance.harness], ['wsl', 'native'],
@@ -668,38 +713,48 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     assert.equal(readOf(['/mnt/c/models/a.ifcx', '/mnt/d/b.ifcx']), 'direct');
     assert.equal(readOf([join(linux, 'a.ifcx'), '/mnt/c/models/a.ifcx']), 'mixed');
     assert.equal(readOf([]), 'unknown', 'no paths: nothing to classify');
-    // A custom automount root (root=/ gives /c): the mount table decides, not a fixed /mnt/ prefix.
-    const rootSlash = mountsOf('C: /c drvfs rw 0 0');
+    // A custom automount root (root=/ gives /c): the mount tree decides, not a fixed /mnt/ prefix.
+    const rootSlash = mountsOf(ROOT, ['2', '1', '/c', 'drvfs']);
     assert.equal(readOf(['/c/model.ifcx'], rootSlash), 'direct');
     assert.equal(readOf(['/home/user/model.ifcx'], rootSlash), '9p');
     assert.equal(readOf(['/mnt/c/model.ifcx'], rootSlash), '9p', '/mnt/c is no drive mount under root=/');
-    // A Linux mount nested under a drive owns its paths: the deepest mount decides.
+    // A Linux mount nested under a drive owns its paths.
     for (const [at, type] of [['/mnt/c/linux', 'ext4'], ['/mnt/c/scratch', 'tmpfs']]) {
-      const table = mountsOf('C: /mnt/c drvfs rw 0 0', `none ${at} ${type} rw 0 0`);
+      const table = mountsOf(ROOT, ['2', '1', '/mnt/c', 'drvfs'], ['3', '2', at, type]);
       assert.equal(readOf([`${at}/model.ifcx`], table), '9p', `${type} nested under the drive`);
       assert.equal(readOf(['/mnt/c/models/model.ifcx'], table), 'direct', type);
       assert.equal(readOf([`${at}ish/model.ifcx`], table), 'direct', 'a sibling of the nested mount is still the drive');
     }
     // A drive mounted under a Linux mount is the drive again.
-    assert.equal(readOf(['/data/win/model.ifcx'], mountsOf('none /data ext4 rw 0 0', 'C: /data/win drvfs rw 0 0')), 'direct');
-    // Mounted over the drive (same mount point, listed after it): the visible tmpfs owns the paths.
-    assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf('C: /mnt/c drvfs rw 0 0', 'none /mnt/c tmpfs rw 0 0')), '9p');
-    // Mounted over an ancestor of the drive (tmpfs on /mnt after /mnt/c): what /mnt/c now is cannot be told.
-    const overAncestor = mountsOf('C: /mnt/c drvfs rw 0 0', 'none /mnt tmpfs rw 0 0', 'D: /mnt/d drvfs rw 0 0');
-    assert.equal(readOf(['/mnt/c/model.ifcx'], overAncestor), 'unknown');
-    assert.equal(readOf(['/mnt/c/model.ifcx', '/mnt/d/model.ifcx'], overAncestor), 'unknown', 'one hidden path makes the plan unknown');
-    assert.equal(readOf(['/mnt/d/model.ifcx'], overAncestor), 'direct', 'a drive mounted after the cover is visible');
-    // WSL lists `/` after some of its own mounts (/mnt/wsl): those stay visible, `/` covers nothing.
-    const wslOrder = () => windowsDriveMounts(() => ['none /mnt/wsl tmpfs rw 0 0', '/dev/sdd / ext4 rw 0 0', 'C: /mnt/c drvfs rw 0 0'].join('\n'));
+    assert.equal(readOf(['/data/win/model.ifcx'], mountsOf(ROOT, ['2', '1', '/data', 'ext4'], ['3', '2', '/data/win', 'drvfs'])), 'direct');
+    // Stacked on the drive (same mount point, a child of it): the tmpfs on top owns the paths.
+    assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf(ROOT, ['2', '1', '/mnt/c', 'drvfs'], ['3', '2', '/mnt/c', 'tmpfs'])), '9p');
+    // Mounted over an ancestor of the drive (tmpfs on /mnt): /mnt/c is now on the tmpfs; a drive mounted on it after is visible.
+    const overAncestor = mountsOf(ROOT, ['2', '1', '/mnt/c', 'drvfs'], ['3', '1', '/mnt', 'tmpfs'], ['4', '3', '/mnt/d', 'drvfs']);
+    assert.equal(readOf(['/mnt/c/model.ifcx'], overAncestor), '9p');
+    assert.equal(readOf(['/mnt/d/model.ifcx'], overAncestor), 'direct');
+    // `mount --move` keeps a mount's old place in the table: an older tmpfs moved over /mnt, or onto /mnt/c itself,
+    // is listed before the drive it hides. The tree (ids), not the order, decides.
+    // Two mounts on one point under one parent (propagation can do that): which hides the other is not in the table.
+    assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf(ROOT, ['7', '1', '/mnt/c', 'tmpfs'], ['2', '1', '/mnt/c', 'drvfs'])), 'unknown');
+    const movedOverMnt = mountsOf(ROOT, ['5', '1', '/mnt', 'tmpfs'], ['2', '1', '/mnt/c', 'drvfs'], ['4', '5', '/mnt/d', 'drvfs']);
+    assert.equal(readOf(['/mnt/c/model.ifcx'], movedOverMnt), '9p');
+    assert.equal(readOf(['/mnt/d/model.ifcx'], movedOverMnt), 'direct');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf(ROOT, ['5', '2', '/mnt/c', 'tmpfs'], ['2', '1', '/mnt/c', 'drvfs'])), '9p');
+    // WSL lists `/` after some of its own mounts (/mnt/wsl): its children stay where the tree puts them.
+    const wslOrder = mountsOf(['82', '92', '/mnt/wsl', 'tmpfs'], ['92', '71', '/', 'ext4'], ['141', '92', '/mnt/c', '9p', 'rw,aname=drvfs']);
     assert.equal(readOf(['/mnt/wsl/model.ifcx'], wslOrder), '9p');
     assert.equal(readOf(['/mnt/c/model.ifcx'], wslOrder), 'direct');
     assert.equal(readOf(['/mnt/cdrom/x.ifcx']), '9p', 'a sibling of a drive mount is not on it');
-    assert.equal(readOf(['/mnt/c/model.ifcx'], () => null), 'unknown', 'no mount table: the read kind is unknown');
-    const mountTable = ['C:\\134 /c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000 0 0', 'D: /my\\040drive drvfs rw 0 0',
-      'rootfs / ext4 rw 0 0', 'share /y 9p rw,aname=other 0 0'].join('\n');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], () => null), 'unknown', 'no mount tree: the read kind is unknown');
+    const mountTable = mountinfo(ROOT, ['2', '1', '/c', '9p', 'rw,noatime,aname=drvfs;path=C:\\;uid=1000'], ['3', '1', '/my\\040drive', 'drvfs'],
+      ['4', '1', '/y', '9p', 'rw,aname=other']);
     assert.deepEqual(windowsDriveMounts(() => mountTable).filter((mount) => mount.drive).map((mount) => mount.at), ['/c', '/my drive']);
     assert.deepEqual(windowsDriveMounts(() => mountTable).filter((mount) => !mount.drive).map((mount) => mount.at), ['/', '/y']);
-    assert.equal(windowsDriveMounts(() => 'rootfs / ext4 rw 0 0\nC: /mnt/c virtiofs rw 0 0'), null, 'no drvfs mount found: unknown, not all 9P');
+    assert.equal(windowsDriveMounts(() => mountinfo(ROOT, ['2', '1', '/mnt/c', 'virtiofs'])), null, 'no drvfs mount found: unknown, not all 9P');
+    assert.equal(windowsDriveMounts(() => mountinfo(ROOT, ['2', '9', '/', 'ext4'], ['3', '1', '/mnt/c', 'drvfs'])), null, 'two namespace roots');
+    assert.equal(windowsDriveMounts(() => 'rootfs / ext4 rw 0 0\nC: /mnt/c drvfs rw 0 0'), null, 'a /proc/mounts text is no mountinfo');
+    assert.equal(windowsDriveMounts(() => `${mountinfo(ROOT, ['2', '1', '/mnt/c', 'drvfs'])}\ngarbled line`), null, 'one unparsable line: unknown');
     assert.equal(windowsDriveMounts(() => { throw new Error('no /proc'); }), null);
     // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.
     const plan = [{ name: 'win', path: '/mnt/c/models/a.ifcx' }, { name: 'wsl', path: 'a.ifcx' }];
@@ -720,14 +775,23 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   assert.deepEqual([runLaunch(true, {}, tempDir).provenance.fixturesStaged, lookups], [false, 1], 'a local run looks up no Windows temp dir');
   // The IFCX wrapper resolved it already and hands its stage dir down (empty: none): the child does not look again.
   const { realpathSync } = await import('node:fs');
-  const tmpAsDrive = () => windowsDriveMounts(() => `C: ${realpathSync(tmpdir())} drvfs rw 0 0`); // stand-in: a stage dir must be on a drive
+  const tmpAsDrive = () => windowsDriveMounts(() => mountinfo(ROOT, ['2', '1', realpathSync(tmpdir()), 'drvfs'])); // stand-in: a stage dir must be on a drive
+  const onlyC = () => windowsDriveMounts(() => mountinfo(ROOT, ['2', '1', '/mnt/c', 'drvfs']));
   assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], tmpAsDrive).stageDir, lookups], [tmpdir(), 1]);
   // A handed dir off the Windows drives would be labelled staged without being staged: refused.
-  assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], () => windowsDriveMounts(() => 'C: /mnt/c drvfs rw 0 0')),
+  assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], onlyC),
     /the stage dir .* is not on a Windows drive mount/);
-  // A looked-up Windows temp dir off the drives is refused the same way; with no mount table it is trusted.
-  assert.throws(() => runLaunch(true, env, () => tmpdir(), [], () => windowsDriveMounts(() => 'C: /mnt/c drvfs rw 0 0')), /the stage dir .* is not on a Windows drive mount/);
-  assert.equal(runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], () => null).stageDir, tmpdir());
+  // A looked-up Windows temp dir off the drives is refused the same way. With no mount tree only the dir wslpath
+  // itself returned is trusted; a handed-down one that cannot be checked is refused.
+  assert.throws(() => runLaunch(true, env, () => tmpdir(), [], onlyC), /the stage dir .* is not on a Windows drive mount/);
+  assert.equal(runLaunch(true, env, () => tmpdir(), [], () => null).stageDir, tmpdir());
+  assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], () => null), /IFC_SCOREBOARD_STAGE_DIR cannot be checked/);
+  // The IFCX wrapper hands down the dir wslpath returned to it, named again as such: accepted with no second lookup.
+  const wrapperHandDown = { ...env, ...stageHandDown(tmpdir()) };
+  const noLookup = () => { throw new Error('looked up again'); };
+  assert.equal(runLaunch(true, wrapperHandDown, noLookup, [], () => null).stageDir, tmpdir());
+  assert.throws(() => runLaunch(true, { ...wrapperHandDown, IFC_SCOREBOARD_STAGE_WSLPATH: '/mnt/c/Temp' }, noLookup, [], () => null),
+    /IFC_SCOREBOARD_STAGE_DIR cannot be checked/);
   // IFC_GPU_CDP_STAGE=0 wins over a handed-down dir, so a direct call never stages after opting out.
   const optedOut = runLaunch(true, { ...env, IFC_GPU_CDP_STAGE: '0', IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], tmpAsDrive);
   assert.deepEqual([optedOut.stageDir, optedOut.provenance.fixturesStaged, lookups], [null, false, 1]);

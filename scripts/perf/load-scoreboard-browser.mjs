@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 import { chromePids, memoryOf, vramOf } from './scenoptic-bench-sampling.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage, readOutputFingerprint, replacePage, waitCacheWrites, waitSceneSnapshots, webglAroundPick, framesBetween, presentTimes } from './viewer-load-probe.mjs';
 import { UI_QUIET_CAP_MS, browserShares, browserStages, expectedCacheTier, failedOpenIndex, gpuUnhealthy, openIdentity, stageShares, uiQuietValue } from './load-scoreboard-stats.mjs';
-import { BOOT_OBSERVERS, SHELL_QUIET_CAP_MS, armAfterBootSettled, quietAtArm, readBenchLongTasks, waitShellQuiet, waitUiQuiet } from './viewer-load-boot.mjs';
+import { BOOT_OBSERVERS, BOOT_SETTLE_CAP_MS, SHELL_QUIET_CAP_MS, armAfterBootSettled, boundedShellQuiet, quietAtArm, readBenchLongTasks, waitUiQuiet } from './viewer-load-boot.mjs';
 import { rebaseToArm, waitCacheEntryStable, waitFirstPaint } from './load-scoreboard-lanes.mjs';
 import { expectSceneSnapshot, prepareWarmOpen } from './viewer-scene-snapshot.mjs';
 import { readGpuHealth } from '../../tests/benchmark/gpu-health.ts';
@@ -160,7 +160,7 @@ function summarizeOpen(open, memory) {
  * quiet shell alone and is reported as a different protocol.
  * Returns { lanes: { 'browser-cold<suffix>', 'browser-warm1<suffix>', 'browser-warm<suffix>' }, warmOpens, meta }.
  */
-export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false, cdpTimeoutMs = CDP_TIMEOUT_MS, cdpStageDir = null, uiQuietCapMs = UI_QUIET_CAP_MS, shellQuietCapMs = SHELL_QUIET_CAP_MS }) {
+export async function browserSample({ chromium, executablePath, baseUrl, setRoot, side, fixture, warmOpens, outDir, tag, log, pass = 'timing', arm = 'quiet', cpuTrace = false, instructions = false, cdpTimeoutMs = CDP_TIMEOUT_MS, cdpStageDir = null, uiQuietCapMs = UI_QUIET_CAP_MS, shellQuietCapMs = SHELL_QUIET_CAP_MS, bootSettleCapMs = BOOT_SETTLE_CAP_MS }) {
   const suffix = ARM_LANE_SUFFIX[arm];
   if (suffix === undefined) throw new Error(`unknown arm ${arm}`);
   const early = arm === 'first-paint';
@@ -202,15 +202,15 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     // A failed trace start makes CPU time unavailable for this open; it never fails the load (review #10138).
     const started = cpuTrace && pass === 'timing' ? await startCpuTraceSafe(context, page) : null;
     const tracing = started?.cdp ?? null;
-    // A renderer busy past the cap plus the CDP bound fails the sample over CDP, where a local run would mark it capped:
-    // a Chrome that stopped answering looks the same from here.
-    const shellQuiet = () => {
-      const quiet = waitShellQuiet(page, { timeoutMs: shellQuietCapMs });
-      return cdpUrl ? withTimeout(quiet, shellQuietCapMs + cdpTimeoutMs, 'CDP shell-quiet wait') : quiet;
+    // Over CDP each arm's whole wait ends at its cap plus the CDP bound (first paint: one rAF, the CDP bound alone).
+    const firstPaint = () => (cdpUrl ? withTimeout(waitFirstPaint(page), cdpTimeoutMs, 'CDP first-paint arm') : waitFirstPaint(page));
+    const bootSettled = () => { // its waits run back to back
+      const armed = armAfterBootSettled(page, { expectSignal: side.bootSignal !== false, timeoutMs: bootSettleCapMs, shellTimeoutMs: shellQuietCapMs });
+      return cdpUrl ? withTimeout(armed, bootSettleCapMs + shellQuietCapMs + cdpTimeoutMs, 'CDP boot-settled arm') : armed;
     };
-    const shell = early ? await waitFirstPaint(page)
-      : arm === 'boot-settled' ? await armAfterBootSettled(page, { expectSignal: side.bootSignal !== false })
-        : await shellQuiet(); // over CDP its whole wait ends at its cap plus a CDP bound, as the UI-quiet wait's
+    const shell = early ? await firstPaint()
+      : arm === 'boot-settled' ? await bootSettled()
+        : await boundedShellQuiet(page, { cdp: Boolean(cdpUrl), capMs: shellQuietCapMs, cdpTimeoutMs });
     phase = label;
     const sampler = pass === 'memory' && !cdpUrl ? startMemorySampler(profileDir) : null;
     const upload = cdpUrl ? await wrapPageForCdpUpload(context, page, { timeoutMs: cdpTimeoutMs }) : null;

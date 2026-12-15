@@ -193,3 +193,34 @@ async fn small_cache_hit_still_yields_the_live_event_sequence() {
         .collect();
     assert_eq!(progresses, vec![0, 1], "processed must still reach total");
 }
+
+/// #13710 round 10 (Astra): a pipeline batch cut into several frames is
+/// several batches in the cache, sharing one checkpoint, after which the live
+/// stream sent one progress. The replay sends progress where the live stream
+/// did, not after each frame, so a bar does not reach 100% early.
+#[tokio::test]
+async fn a_cut_batch_replays_its_progress_once_after_its_last_frame() {
+    let state = test_state("cut-batch-progress").await;
+    let cache_key = "cut-batch-progress-key";
+    let batches: Vec<_> = (1..=4).map(|id| vec![test_mesh(id, 3)]).collect();
+    seed_cache_from_batches(&state, cache_key, &batches, 4).await;
+    let progress = super::stream_progress::StreamProgress {
+        total_jobs: 10,
+        after_batch: vec![4, 4, 4, 10],
+    };
+    super::stream_progress::cache_stream_progress(&state.cache, cache_key, &progress).await;
+
+    let events = replay_sse_payloads(&state, cache_key).await;
+    let shape: Vec<String> = events
+        .iter()
+        .map(|e| match e["type"].as_str().unwrap() {
+            "progress" => format!("progress {}", e["processed"]),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        ["start", "progress 0", "batch", "batch", "batch", "progress 4", "batch", "progress 10", "complete"],
+        "{events:?}"
+    );
+}

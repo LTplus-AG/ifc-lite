@@ -135,13 +135,14 @@ async fn a_hit_that_misses_gives_the_bytes_back_to_the_parse() {
     assert_eq!(reparsed.status(), StatusCode::OK);
     drain(reparsed).await;
     // The background cache writes hold the reservation until they end
-    // (#13710), so wait for them rather than a fixed queue timeout.
+    // (#13710), so wait for them to end.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while state.admission.acquire(14 * MIB).await.is_err() {
         assert!(
             std::time::Instant::now() < deadline,
             "the re-parse's reservation was not given back after the response"
         );
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 

@@ -240,19 +240,6 @@ fn big_model() -> Bytes {
     Bytes::from(vec![b' '; 8 << 20])
 }
 
-/// Wait until every strong reference to the admission is gone.
-#[cfg(unix)]
-async fn released<T>(weak: &std::sync::Weak<T>, within: Duration) -> bool {
-    let deadline = std::time::Instant::now() + within;
-    while std::time::Instant::now() < deadline {
-        if weak.upgrade().is_none() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    false
-}
-
 /// #13710 review (Astra 1): a worker stalled before it reads its input is
 /// killed after the silence bound, and only then releases what it held.
 #[cfg(unix)]
@@ -286,6 +273,7 @@ async fn a_worker_that_never_reads_its_input_is_stalled_and_then_releases() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
+    use crate::parity_tests::released;
     use crate::services::process_streaming;
     let state = crate::parity_tests::test_state("stand-in-leave").await;
 

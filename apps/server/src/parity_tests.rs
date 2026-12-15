@@ -122,6 +122,18 @@ pub(crate) async fn test_state(label: &str) -> AppState {
     }
 }
 
+/// Whether every strong reference behind `weak` is gone within `within`.
+pub(crate) async fn released<T>(weak: &std::sync::Weak<T>, within: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    while std::time::Instant::now() < deadline {
+        if weak.upgrade().is_none() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
 /// Admission sized for tests: `n` CPU slots, no byte budget, tiny queue wait.
 fn test_admission(n: usize) -> Arc<crate::admission::Admission> {
     Arc::new(crate::admission::Admission::new(

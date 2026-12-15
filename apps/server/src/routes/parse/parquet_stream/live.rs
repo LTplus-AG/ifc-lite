@@ -64,6 +64,8 @@ struct CompleteCacheJob {
     mesh_coordinate_space: Option<MeshCoordinateSpace>,
     site_transform: Option<Vec<f64>>,
     building_transform: Option<Vec<f64>>,
+    /// Held until the job ends: the writer's bytes stay charged.
+    _admission: Arc<AdmissionGuard>,
 }
 
 impl LiveStreamState {
@@ -143,8 +145,7 @@ impl LiveStreamState {
                 // Finish the incremental writer: the cache blob was built row
                 // group by row group as batches streamed, so nothing is
                 // re-serialized and no second copy of the geometry exists.
-                let held = self.admission.clone();
-                let finalize = finalize_stream_cache(CompleteCacheJob {
+                tokio::spawn(finalize_stream_cache(CompleteCacheJob {
                     cache: self.cache.clone(),
                     cache_key: self.cache_key.clone(),
                     layout: self.layout,
@@ -155,11 +156,8 @@ impl LiveStreamState {
                     mesh_coordinate_space,
                     site_transform,
                     building_transform,
-                });
-                tokio::spawn(async move {
-                    finalize.await;
-                    drop(held);
-                });
+                    _admission: self.admission.clone(),
+                }));
 
                 ParquetStreamEvent::Complete {
                     stats,

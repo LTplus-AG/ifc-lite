@@ -36,9 +36,8 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
     // The spawned writes have not run yet (one-thread runtime): only they
     // can be holding it now.
     assert!(weak.upgrade().is_some(), "the cache writes run uncharged");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while weak.upgrade().is_some() {
-        assert!(std::time::Instant::now() < deadline, "the cache writes never released it");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    assert!(
+        crate::parity_tests::released(&weak, Duration::from_secs(5)).await,
+        "the cache writes never released it"
+    );
 }

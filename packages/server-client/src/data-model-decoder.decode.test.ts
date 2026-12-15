@@ -128,7 +128,6 @@ function entitiesTable(
     type_name: arrow.vectorFromArray(rows.map((r) => r.type), new arrow.Utf8()),
     global_id: arrow.vectorFromArray(rows.map((r) => r.globalId), new arrow.Utf8()),
     name: arrow.vectorFromArray(rows.map((r) => r.name), new arrow.Utf8()),
-    // Boolean, as the server's writer emits it (core_tables.rs).
     has_geometry: arrow.vectorFromArray(
       rows.map((r) => r.hasGeometry ?? true),
       new arrow.Bool()

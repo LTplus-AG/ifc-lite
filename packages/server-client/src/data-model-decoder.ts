@@ -476,9 +476,11 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // toArray() decodes all strings in one pass vs per-element offset lookup + UTF-8 decode
   const entityIds = entitiesArrow.getChild('entity_id')?.toArray() as Uint32Array;
   // The server writes has_geometry as an Arrow Boolean, whose toArray() yields
-  // booleans, so `false !== 0` would read every row as true (#13755).
-  const hasGeometryBools = entitiesArrow.getChild('has_geometry')?.toArray() as ArrayLike<boolean>;
-  const hasGeometry = Uint8Array.from(hasGeometryBools, (v) => (v ? 1 : 0));
+  // booleans, so `false !== 0` read every row as true (#13755). Fill 0/1 in
+  // one pass; get() is what toArray() calls per row for Bool anyway.
+  const hasGeometryCol = entitiesArrow.getChild('has_geometry');
+  const hasGeometry = new Uint8Array(entityIds.length);
+  for (let i = 0; i < hasGeometry.length; i++) hasGeometry[i] = hasGeometryCol?.get(i) ? 1 : 0;
   const typeNames = entitiesArrow.getChild('type_name')?.toArray() as string[];
   const globalIds = entitiesArrow.getChild('global_id')?.toArray() as (string | null)[];
   const names = entitiesArrow.getChild('name')?.toArray() as (string | null)[];

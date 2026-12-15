@@ -133,23 +133,24 @@ export function oraclePrerequisites(root, oracle, base, contrastBrowser = probeC
 
 /**
  * The environment for git calls that must fail rather than wait for a human.
- * An empty GIT_ASKPASS beats core.askPass and SSH_ASKPASS in git's own lookup;
- * an OpenSSH command (GIT_SSH_COMMAND, else core.sshCommand, else plain `ssh`)
- * keeps its options and gains BatchMode. A bare GIT_SSH wrapper is left as is.
+ * An empty GIT_ASKPASS beats core.askPass and SSH_ASKPASS in git's own lookup.
+ * SSH gets BatchMode only when nobody configured it (no GIT_SSH_COMMAND,
+ * core.sshCommand or GIT_SSH); a configured command is passed through as is,
+ * and the timeout bounds any prompt it still shows.
  */
 export function nonInteractiveGitEnv(root, env = process.env) {
-  const configured = spawnSync('git', ['config', '--get', 'core.sshCommand'], { cwd: root, encoding: 'utf8', env }).stdout?.trim();
-  const ssh = env.GIT_SSH_COMMAND ?? (configured || (env.GIT_SSH ? null : 'ssh'));
-  const openSsh = ssh && /^(?:\S*[\\/])?ssh(?:\.exe)?(?:\s|$)/i.test(ssh.trim());
+  const sshConfigured = env.GIT_SSH_COMMAND !== undefined || env.GIT_SSH !== undefined
+    || spawnSync('git', ['config', '--get', 'core.sshCommand'], { cwd: root, encoding: 'utf8', env }).status === 0;
   return {
     ...env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '',
-    ...(openSsh ? { GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes` } : {}),
+    ...(sshConfigured ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
   };
 }
 
-function nonInteractiveGit(root) {
-  const env = nonInteractiveGitEnv(root);
-  return (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env });
+/** git with that environment, killed outright once `timeout` ms pass. */
+export function nonInteractiveGit(root, { timeout = 60000, env = process.env } = {}) {
+  const gitEnv = nonInteractiveGitEnv(root, env);
+  return (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout, killSignal: 'SIGKILL', env: gitEnv });
 }
 
 /**
@@ -195,7 +196,8 @@ export function resolveFetchedBase(root, ref, git = nonInteractiveGit(root)) {
   return mergeBase ? { tip, mergeBase, stale } : null;
 }
 
-export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), commands = gateCommands) {
+export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), commands = gateCommands,
+  git = nonInteractiveGit(root)) {
   let ref = 'origin/main';
   if (argv.length) {
     if (argv.length !== 2 || argv[0] !== '--base' || !argv[1]) throw new Error('Usage: node scripts/pre-handoff.mjs [--base origin/main]');
@@ -204,7 +206,7 @@ export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL(
   // A dirty/untracked manifest would otherwise silently escape HEAD discovery.
   const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim();
   if (status) throw new Error('Commit local changes before pre-handoff; mutation checks require a clean tree.');
-  const resolved = resolveFetchedBase(root, ref);
+  const resolved = resolveFetchedBase(root, ref, git);
   const baseMissing = resolved ? null : `${ref} not found or shares no history with HEAD; fetch it (git fetch origin +refs/heads/main:refs/remotes/origin/main) or deepen a shallow clone`;
   const base = resolved?.mergeBase ?? ref;
   const tip = resolved?.tip ?? ref;

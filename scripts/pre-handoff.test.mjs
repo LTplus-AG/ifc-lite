@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import * as preHandoff from './pre-handoff.mjs';
 
 const { gateCommands, main } = preHandoff;
@@ -90,7 +90,7 @@ function staleClone(t) {
 }
 
 /** main() with a recording `commands`; console output and the results table are captured. */
-function runMain(root) {
+function runMain(root, gitRunner) {
   const calls = [];
   const lines = [];
   let rows = [];
@@ -101,7 +101,7 @@ function runMain(root) {
     const code = main([], root, (base, tip) => {
       calls.push({ base, tip });
       return [];
-    });
+    }, gitRunner);
     return { code, calls, rows, out: lines.join('\n') };
   } finally {
     Object.assign(console, saved);
@@ -133,11 +133,16 @@ test('a mirror-style +refs/*:refs/* refspec does not let the fetch rewrite local
   const mirror = join(dir, 'mirror.git');
   const work = join(dir, 'work');
   git(dir, 'clone', '-q', '--mirror', up, mirror);
-  git(mirror, 'update-ref', 'refs/heads/main', stale);
+  // Local main diverges from upstream: it is the feature commit, not an ancestor of the tip.
+  git(mirror, 'update-ref', 'refs/heads/main', head);
   git(mirror, 'worktree', 'add', '-q', '--detach', work, head);
+  git(work, 'fetch', '-q', 'origin', 'refs/heads/feature');
+  const fetchHead = () => readFileSync(resolve(work, git(work, 'rev-parse', '--git-path', 'FETCH_HEAD')), 'utf8');
+  const before = fetchHead();
 
   const { code, calls, rows } = runMain(work);
-  assert.equal(git(mirror, 'rev-parse', 'refs/heads/main'), stale, 'local main was rewritten');
+  assert.equal(git(mirror, 'rev-parse', 'refs/heads/main'), head, 'local main was rewritten');
+  assert.equal(fetchHead(), before, 'FETCH_HEAD was rewritten');
   assert.deepEqual(calls, [{ base: mergeBase, tip }]);
   assert.equal(code, 0, JSON.stringify(rows));
   assert.equal(leftovers(work), '');
@@ -188,17 +193,38 @@ test('a fetch whose ref then fails to resolve falls back with the reason', (t) =
   assert.equal(leftovers(clone), '');
 });
 
-test('git runs without askpass helpers, and an OpenSSH command gains BatchMode', (t) => {
+test('a fetch that hangs is killed at the timeout and falls back with a WARN', (t) => {
+  assert.equal(typeof preHandoff.nonInteractiveGit, 'function', 'nonInteractiveGit is exported');
+  const { dir, clone, stale } = staleClone(t);
+  // A git whose fetch never returns; every other command is the real git.
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exec sleep 30; done\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+  const hanging = preHandoff.nonInteractiveGit(clone, { timeout: 1000, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` } });
+
+  const started = Date.now();
+  const { code, calls, rows } = runMain(clone, hanging);
+  assert.ok(Date.now() - started < 20000, 'the hung fetch outlived its timeout');
+  assert.deepEqual(calls, [{ base: stale, tip: stale }]);
+  const base = rows.find((row) => row.gate === 'base');
+  assert.equal(base?.result, 'WARN', JSON.stringify(rows));
+  assert.match(base.detail, /ETIMEDOUT|SIGKILL/);
+  assert.equal(code, 0, JSON.stringify(rows));
+  assert.equal(leftovers(clone), '');
+});
+
+test('git runs without askpass helpers; ssh gets BatchMode only when nobody configured it', (t) => {
   assert.equal(typeof preHandoff.nonInteractiveGitEnv, 'function', 'nonInteractiveGitEnv is exported');
   const { clone } = staleClone(t);
   const env = (extra) => preHandoff.nonInteractiveGitEnv(clone, { PATH: process.env.PATH, HOME: clone, GIT_CONFIG_NOSYSTEM: '1', ...extra });
   const asked = env({ GIT_ASKPASS: '/bin/askpass', SSH_ASKPASS: '/bin/askpass' });
   assert.deepEqual([asked.GIT_TERMINAL_PROMPT, asked.GIT_ASKPASS, asked.SSH_ASKPASS], ['0', '', '']);
   assert.equal(asked.GIT_SSH_COMMAND, 'ssh -o BatchMode=yes');
-  assert.equal(env({ GIT_SSH_COMMAND: 'ssh -i key' }).GIT_SSH_COMMAND, 'ssh -i key -o BatchMode=yes');
-  assert.equal(env({ GIT_SSH: '/opt/wrapper' }).GIT_SSH_COMMAND, undefined, 'a GIT_SSH wrapper is left alone');
-  git(clone, 'config', 'core.sshCommand', '/usr/bin/ssh -F cfg');
-  assert.equal(env({ GIT_SSH: '/opt/wrapper' }).GIT_SSH_COMMAND, '/usr/bin/ssh -F cfg -o BatchMode=yes', 'core.sshCommand beats GIT_SSH');
-  git(clone, 'config', 'core.sshCommand', 'plink -batch');
-  assert.equal(env({}).GIT_SSH_COMMAND, undefined, 'a non-OpenSSH command gets no -o flag');
+  const quoted = '"/usr/bin/ssh" -o BatchMode=no -i "key file"';
+  assert.equal(env({ GIT_SSH_COMMAND: quoted }).GIT_SSH_COMMAND, quoted, 'a configured command is passed through byte-identical');
+  const wrapped = env({ GIT_SSH: '/opt/wrapper' });
+  assert.deepEqual([wrapped.GIT_SSH, wrapped.GIT_SSH_COMMAND], ['/opt/wrapper', undefined], 'a GIT_SSH wrapper is left alone');
+  git(clone, 'config', 'core.sshCommand', 'ssh -F cfg');
+  assert.equal(env({}).GIT_SSH_COMMAND, undefined, 'core.sshCommand is left to git');
 });

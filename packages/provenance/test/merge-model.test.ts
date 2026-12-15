@@ -157,6 +157,20 @@ describe('canonicalStateBytes: the byte-identical convergence oracle', () => {
     const changed = applyOp(base, { opId: 'op', type: 'attr-set', psetNodeId: 'pset:a', property: 'IsExternal', value: false });
     expect(canonicalStateBytes(changed)).not.toBe(canonicalStateBytes(base));
   });
+
+  it('two attr-sets on one pset converge in either order: properties are sorted by name (#13375)', () => {
+    const base = baseState();
+    const opA: MergeOp = { opId: 'a0', type: 'attr-set', psetNodeId: 'pset:a', property: 'FireRating', value: 'EI60' };
+    const opB: MergeOp = { opId: 'b0', type: 'attr-set', psetNodeId: 'pset:a', property: 'LoadBearing', value: true };
+    const ab = applyOps(base, [opA, opB]);
+    const ba = applyOps(base, [opB, opA]);
+    const order = (s: ModelState) => s.entities.get('element:a')!.psets.get('pset:a')!.properties.map((p) => p.name);
+    // The replicas hold the properties in different orders (attr-set appends)...
+    expect(order(ab)).toEqual(['IsExternal', 'FireRating', 'LoadBearing']);
+    expect(order(ba)).toEqual(['IsExternal', 'LoadBearing', 'FireRating']);
+    // ...yet they are one logical state, so the convergence oracle must agree.
+    expect(canonicalStateBytes(ab)).toBe(canonicalStateBytes(ba));
+  });
 });
 
 describe('buildStateDag / hashModelState', () => {

@@ -1359,6 +1359,9 @@ importers:
       '@ifc-lite/ifcx':
         specifier: workspace:^
         version: link:../ifcx
+      '@ifc-lite/lca':
+        specifier: workspace:^
+        version: link:../lca
       '@ifc-lite/mcp':
         specifier: workspace:^
         version: link:../mcp

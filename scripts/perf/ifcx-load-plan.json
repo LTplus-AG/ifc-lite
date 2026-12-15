@@ -1,6 +1,6 @@
 {
   "name": "ifcx-load",
-  "lanes": ["browser-cold", "browser-cold-settled"],
+  "lanes": ["browser-cold"],
   "rounds": 5,
   "seed": 20261204,
   "fixtures": [

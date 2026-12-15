@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { LocalBackend } from '@/sdk/local-backend';
 import { useViewerStore } from '@/store';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
@@ -142,6 +143,54 @@ describe('LCA operations (#13356)', () => {
     await assert.rejects(run('lca.setColours', { shown: true }), /models changed/);
     assert.equal(useViewerStore.getState().lcaColoursShown, false);
     assert.equal(layer(), undefined);
+  });
+
+  it('refuses a write when any matched input changes before the commit, and writes nothing (Astra and Opus on e837ad9a7d)', async () => {
+    const a = useViewerStore.getState().models.get('a')!;
+    // Differs from `a` only in its id, so the reorder pins the model ids.
+    const b = { ...a, id: 'b' };
+    const set = (...entries: (typeof a)[]) => useViewerStore.setState({ models: new Map(entries.map((m) => [m.id, m])) });
+    const changes: [string, (typeof a)[], () => void][] = [
+      ['a new view', [a], () => useViewerStore.setState({ mutationViews: new Map([['a', new MutablePropertyView(null, 'a')]]) })],
+      ['an idOffset change', [a], () => set({ ...a, idOffset: 1 })],
+      ['a replaced store', [a], () => set({ ...a, ifcDataStore: { ...a.ifcDataStore! } })],
+      ['a mutationVersion bump', [a], () => useViewerStore.setState({ mutationVersion: 1 })],
+      ['an added model', [a], () => set(a, b)],
+      ['a removed model', [a, b], () => set(a)],
+      ['a reorder', [a, b], () => set(b, a)],
+    ];
+    for (const [change, start, apply] of changes) {
+      await seed(false);
+      set(...start);
+      beforeCommit(apply);
+      await assert.rejects(run('lca.setIndicator', { indicator: 'pe' }), /models changed/, change);
+      assert.equal(useViewerStore.getState().lcaIndicator, 'gwp', change);
+    }
+  });
+
+  it('writes after a visibility, collapse or rename change during the match and before the commit (#13657)', async () => {
+    const cosmetic = (name: string) => {
+      const s = useViewerStore.getState();
+      s.setModelVisibility('a', false);
+      s.setModelCollapsed('a', true);
+      s.setModelName('a', name);
+    };
+    beforeCommit(() => cosmetic('Renamed again'));
+    const written = run('lca.setIndicator', { indicator: 'pe' });
+    cosmetic('Renamed');
+    assert.equal((await written).indicator, 'pe');
+  });
+
+  it('writes the input it was called with when the caller edits it during the match (#13657)', async () => {
+    const indicator = { indicator: 'pe' };
+    beforeCommit(() => Object.assign(indicator, { indicator: 'bogus' }));
+    assert.equal((await run('lca.setIndicator', indicator)).indicator, 'pe');
+    // Edited while the match awaits the dataset, before the code and name checks.
+    const override = { materialName: ' Beton ', code: '07.002', quantityFactor: 2 };
+    const written = run('lca.setOverride', override);
+    Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 });
+    await written;
+    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.002', quantityFactor: 2 }]);
   });
 
   it('refuses an undo whose step was undone after the check (/code-review on 86f7123891)', async () => {

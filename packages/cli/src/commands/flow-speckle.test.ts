@@ -80,7 +80,7 @@ describe('flow run: speckle.receive into a real model (#5634)', () => {
     await writeFile(graphPath, JSON.stringify(graph(['model.read', 'model.create', `network.fetch:${HOST}`])));
     const server = await serveCorpus();
     const c = capture();
-    await flowCommand(['run', graphPath, HELLO_WALL, '--out', outPath, '--json']);
+    await flowCommand(['run', graphPath, HELLO_WALL, '--grant', `network.fetch:${HOST}`, '--out', outPath, '--json']);
     expect((c.json() as { ok: boolean }).ok).toBe(true);
     expect(server.urls.every((u) => u.startsWith(`https://${HOST}/`))).toBe(true);
     vi.restoreAllMocks();

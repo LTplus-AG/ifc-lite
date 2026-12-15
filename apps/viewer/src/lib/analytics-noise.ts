@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isMapWebglInitFailureMessage } from './geo/map-webgl-support.js';
+import { isLoopbackHostname } from './loopback.js';
 
 // ── Noise filter ───────────────────────────────────────────────────────────
 // Every matcher here decides whether to DELETE an event — irreversibly and
@@ -192,6 +193,30 @@ const POSTHOG_REQUEST_TIMEOUT_BARE =
 const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
   /^AbortError:[ \t]*PostHog request timed out(?: after \d+ms)?$/;
 
+// A lazy chunk that failed to load from a loopback host (#13718, #13719). The
+// PostHog key ships only in Vercel builds, so a chunk URL on localhost means a
+// copy of a production bundle served or proxied locally, whose asset serving we
+// do not control. A real production chunk failure names the production URL and
+// still reaches us. WebKit's wording carries no URL, so it is never matched.
+// Handled reports (ChunkErrorBoundary's) drop too: keyed on where the chunk
+// lives, not on whether anyone caught it, both come from the same local copy.
+//
+// Whole value: Chromium's or Gecko's sentence (two of the wordings in
+// ./chunk-load-error.ts), then exactly one URL. The URL must parse, and its
+// hostname must be loopback, so `localhost.example.com` stays.
+const LOOPBACK_CHUNK_FAILURE =
+  /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/;
+
+const isLoopbackChunkFailure = (value: string): boolean => {
+  const match = LOOPBACK_CHUNK_FAILURE.exec(value.trim());
+  if (!match) return false;
+  try {
+    return isLoopbackHostname(new URL(match[1]).hostname);
+  } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
+    return false;
+  }
+};
+
 export const frameCount = (e: unknown): number => {
   const frames = (e as { stacktrace?: { frames?: unknown } } | null)
     ?.stacktrace?.frames;
@@ -203,6 +228,8 @@ export const frameCount = (e: unknown): number => {
 // `captureException`. Only the autocaptured ones are "nobody is dealing with
 // this"; a deliberate capture is a report we asked for and must never be
 // dropped by a message matcher aimed at the uncaught form of the same failure.
+// (The loopback chunk arm is keyed on where the code runs, not on who caught
+// it, so it drops both forms on purpose.)
 const isUnhandled = (e: unknown): boolean =>
   (e as { mechanism?: { handled?: unknown } } | null)?.mechanism?.handled === false;
 
@@ -231,6 +258,7 @@ export const isUnactionableThirdPartyException = (
     // this rule would blind us to the very condition it exists to de-noise.
     if (isMapWebglInitFailureMessage(value) && isUnhandled(entry)) return true;
     if (isPostHogRequestTimeout(entry, value)) return true;
+    if (isLoopbackChunkFailure(value)) return true;
     if (OPAQUE_CROSS_ORIGIN.test(value.trim()) && frameCount(entry) === 0) return true;
     if (RESIZE_OBSERVER_LOOP.test(value.trim()) && frameCount(entry) === 0) return true;
     return false;

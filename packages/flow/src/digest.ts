@@ -35,7 +35,10 @@ function canonicalize(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value as Record<string, unknown>).sort()) {
     const v = (value as Record<string, unknown>)[key];
-    if (v !== undefined) out[key] = canonicalize(v);
+    // defineProperty, not `out[key] =`: an own "__proto__" key from JSON is
+    // data everywhere else, and assignment would set the prototype and drop
+    // it from the hash (#13648).
+    if (v !== undefined) Object.defineProperty(out, key, { value: canonicalize(v), enumerable: true, writable: true, configurable: true });
   }
   return out;
 }

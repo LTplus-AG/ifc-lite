@@ -241,6 +241,22 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
   });
 
+  it('a classify_unknown policy with no deadline asks with no deadline', () => {
+    const open = policy((p) => { p.hooks.classifyUnknown = { deadlineS: null, default: 'pr' }; });
+    const r = tick(world({ policy: open, prs: [p1], runs: [red(unknownJob)], memory: testing() }));
+    expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', hook: 'classify_unknown', deadline: null }));
+    expect(r.memory.decisions[0]).toMatchObject({ deadline: null, answer: null });
+    expect(kinds(r.actions)).not.toContain('eject');
+  });
+
+  it('a decision with no deadline stays open: no default once a deadline would have passed (#13704 review)', () => {
+    const m = asked();
+    m.decisions[0].deadline = null;
+    const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: m, now: T0 + 600_000 })); // past the 300 s a deadline would be, inside the batch timeout
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.decisions[0]).toMatchObject({ id: 'd-0001', answer: null });
+  });
+
   it('answered flake: the failed jobs are rerun once', () => {
     const m = asked();
     m.decisions[0].answer = 'flake';
@@ -313,6 +329,17 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     expect(kinds(bisectTick.actions)).not.toContain('eject');
     expect(['1', '2', '3'].map((k) => bisectTick.memory.entries[k].group)).toEqual(['b-0001/0', 'b-0001/0', 'b-0001/1']);
     expect(bisectTick.memory.decisions).toEqual([]);
+  });
+});
+
+describe('a CI failure on a batch with a member read in part (#13704 review)', () => {
+  it.each([[{}], [{ labels: [] }]])('ejects, reruns, discards and cancels nothing until it reads in full (%j)', (extra) => {
+    for (const job of [realJob, flakeJob, unknownJob]) {
+      const r = tick(world({ prs: [pr(1, { readIncomplete: true, ...extra })], runs: [red(job)], memory: testing() }));
+      for (const kind of ['eject', 'rerunFailed', 'deleteRef', 'cancelRuns', 'requestDecision'] as const) expect(kinds(r.actions)).not.toContain(kind);
+      expect(r.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+    }
+    expect(tick(world({ prs: [p1], runs: [red(realJob)], memory: testing() })).actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1 }));
   });
 });
 

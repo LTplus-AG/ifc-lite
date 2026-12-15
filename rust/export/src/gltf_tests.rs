@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Tests for `gltf.rs`, split out under the house pattern (AGENTS.md).
 //!
-//! `gltf.rs` sits on the module-size ratchet's allowlist at its recorded
-//! budget, and the ratchet counts non-test lines -- so tests that grow with
-//! the module have to live beside it rather than inside it.
+//! The module-size ratchet counts non-test lines, so tests that grow with the
+//! module live beside it rather than inside it.
 
 use super::*;
 // The exporters route through the quality-carrying entry point now, so the
@@ -2342,11 +2341,12 @@ fn index_u32_promote_in_memory() {
 }
 
 /// Same boundary through the BOUNDED TWO-PASS streaming assembler: pass 1
-/// declares the accessor's `componentType` (gltf.rs, near line 2295), pass 2
-/// writes the actual index bytes using a SEPARATELY re-evaluated copy of the
-/// same expression stashed on `StreamedWrite.quant` (near line 2367,
-/// consumed near line 2618). Both duplicated copies have to agree with pass
-/// 1 AND with the untruncated value for this to pass.
+/// declares the accessor's `componentType` (`push_mesh_accessors` in
+/// gltf/bounded_emit.rs), pass 2 writes the actual index bytes using a
+/// SEPARATELY re-evaluated copy of the same expression stashed on
+/// `StreamedWrite.quant` (`plan_mesh_writes` in gltf/bounded_emit.rs, consumed
+/// in gltf/bounded_write.rs). Both duplicated copies have to agree with pass 1
+/// AND with the untruncated value for this to pass.
 #[test]
 fn index_u16_boundary_streaming_bounded() {
     let content = faceted_brep_fixture(65536);
@@ -2394,7 +2394,7 @@ fn the_streamed_mesh_plan_stays_small() {
     assert_eq!(
         std::mem::size_of::<StreamedMeshMeta>(),
         240,
-        "the per-mesh plan grew; see the rep side table in plan_bounded_glb"
+        "the per-mesh plan grew; see the rep side table in gltf/bounded_plan.rs collect_pass1"
     );
 }
 

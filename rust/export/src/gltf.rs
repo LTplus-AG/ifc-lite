@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
 // Only the test module uses std's SipHash-keyed `HashMap` (its own scratch maps); the
 // exporter's own dedup/material maps are all `FxHashMap`.
 #[cfg(test)]
@@ -44,7 +43,10 @@ use ifc_lite_processing::TessellationQuality;
 use serde_json::Value;
 
 // Split-out submodules (kept child modules so they can reach this module's private
-// assembler internals via `super`; the code moved verbatim, so output is unchanged).
+// assembler internals via `super`; split into helpers without changing behaviour, so
+// output is unchanged).
+mod bounded_emit;
+mod bounded_plan;
 mod bounded_write;
 mod build;
 mod build_emit;
@@ -58,29 +60,35 @@ use emit_mesh::pack_glb;
 mod from_meshes;
 mod matrix;
 mod finish;
-use finish::{with_finishes, CollectFinishes, OnFinishedBatch, SparseFinishes};
-use crate::material_key::MaterialKey;
+use finish::CollectFinishes;
 use ifc_lite_processing::style::SpecularMaterial;
 
 mod material;
 mod nodes;
 mod options;
 pub(super) use nodes::frame_parts;
-use nodes::{bounds_midpoint, scene_root, site_restore};
+use nodes::site_restore;
 mod schema;
 mod streaming;
 mod texture;
-use bounded_write::{write_bounded_glb, BoundedGlbPlan, Retention, StreamedMeshMeta, StreamedWrite};
-use material::{geom_color_key, make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
+pub use bounded_plan::{project_glb_size, project_glb_size_with_index, GlbSizeProjection};
+use bounded_plan::plan_bounded_glb;
+use bounded_write::write_bounded_glb;
+#[cfg(test)]
+use bounded_write::{Retention, StreamedMeshMeta};
+use material::make_material;
+#[cfg(test)]
+use material::geom_color_key;
 #[cfg(test)]
 use options::mesh_visible;
 pub use options::{GltfOptions, GltfStats};
 use options::VisibilityFilter;
-use schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
+use schema::{Material, Node};
 pub use streaming::{export_gltf_streaming, export_gltf_streaming_with_index, GltfBuffer};
-use streaming::{glb_container_size, glb_stream_threshold_bytes, streamed_request};
-use element_nodes::SceneNodes;
-use texture::{GltfTextures, TextureTable};
+use streaming::glb_stream_threshold_bytes;
+#[cfg(test)]
+use streaming::glb_container_size;
+use texture::TextureTable;
 #[cfg(feature = "gltf-textures")]
 use texture::ViewTexture;
 
@@ -88,9 +96,6 @@ use texture::ViewTexture;
 #[cfg(test)]
 use from_meshes::export_glb_from_meshes;
 pub use from_meshes::{try_export_glb_from_meshes, try_export_glb_from_meshes_with_finishes};
-use matrix::{
-    affine_inverse, compose_world_meta, occurrence_node_matrix_composed,
-};
 
 /// Export the render geometry in `content` as a binary **GLB**.
 ///
@@ -268,26 +273,6 @@ fn try_export_glb_from_result(
     })
 }
 
-/// Projected size of the single-GLB export for a model, computed from pass 1
-/// only (no output allocation) — issue #1516. A caller uses it to pick single
-/// GLB vs multi-buffer glTF ([`export_gltf_streaming`]) WITHOUT the historical
-/// "attempt the GLB, catch the 4 GiB panic, re-run as multi-buffer" dance.
-#[derive(Debug, Clone, Copy)]
-pub struct GlbSizeProjection {
-    /// Projected total GLB container size in bytes (padded JSON + padded BIN +
-    /// chunk headers). Exact when it fits; a lower bound once oversize (the
-    /// truncated buffer numbers in the discarded JSON make it marginally short).
-    pub total_bytes: u64,
-    /// Projected BIN payload (positions + normals + indices), the value checked
-    /// against the glTF 4 GiB per-buffer limit. Always exact (u64, no truncation).
-    pub bin_bytes: u64,
-    /// `false` when the projected GLB would exceed the glTF 32-bit (4 GiB) limit
-    /// — route to [`export_gltf_streaming`] (multi-buffer) instead.
-    pub fits_single_glb: bool,
-    /// Coverage of the projected export (post content-dedup mesh/vertex/tri counts).
-    pub stats: GltfStats,
-}
-
 /// Bounded-memory single-**GLB** export: two passes over the deterministic mesh
 /// stream (`retain_emitted_meshes: false`, peak input = one batch).
 ///
@@ -371,635 +356,6 @@ fn try_export_glb_streaming_bounded_impl(
         return Err(ExportError::TooLarge { bytes: plan.total });
     }
     Ok(write_bounded_glb(content, opts, index, plan))
-}
-
-/// Project the single-GLB size for `content` from pass 1 only — the world AABB +
-/// per-mesh byte sizes the bounded assembler already computes — WITHOUT meshing
-/// twice or allocating the output (#1516). Lets a caller pick single GLB vs
-/// multi-buffer glTF up front. Meshes the model once (the price of an exact size).
-pub fn project_glb_size(content: &[u8], opts: &GltfOptions) -> GlbSizeProjection {
-    project_glb_size_impl(content, opts, None)
-}
-
-/// Shared-index [`project_glb_size`] (see [`try_export_glb_streaming_bounded_with_index`]).
-pub fn project_glb_size_with_index(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Arc<EntityIndex>,
-) -> GlbSizeProjection {
-    project_glb_size_impl(content, opts, Some(index))
-}
-
-fn project_glb_size_impl(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Option<Arc<EntityIndex>>,
-) -> GlbSizeProjection {
-    let index = index.or_else(|| Some(Arc::new(build_entity_index_parallel(content))));
-    let plan = plan_bounded_glb(content, opts, index, 0);
-    GlbSizeProjection {
-        total_bytes: plan.total,
-        bin_bytes: plan.bin_total,
-        fits_single_glb: plan.bin_total <= u32::MAX as u64 && plan.total <= u32::MAX as u64,
-        stats: plan.stats,
-    }
-}
-
-/// Pass 1 of the bounded assembler: mesh the model once to gather per-mesh
-/// metadata + the world AABB, build the complete glTF JSON, and compute the exact
-/// output sizes — returning a [`BoundedGlbPlan`] the caller either writes
-/// ([`write_bounded_glb`]) or inspects for size ([`project_glb_size`]). Does NOT
-/// assert the 4 GiB limits; the caller decides (panic vs typed error).
-fn plan_bounded_glb(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Option<Arc<EntityIndex>>,
-    retain_budget: u64,
-) -> BoundedGlbPlan {
-    // A shared `index` (when present) is injected into BOTH passes' request
-    // so neither re-scans `content` for its entity index (#1516).
-
-    // ── Pass 1: metadata + world AABB ────────────────────────────────────────
-    let filter = VisibilityFilter::new(opts);
-    let mut yscratch = crate::frame::YUpScratch::new();
-    // Intern IFC type names so each distinct type is heap-allocated once, not per mesh.
-    let mut type_intern: FxHashMap<String, Arc<str>> = FxHashMap::default();
-    let mut metas: Vec<StreamedMeshMeta> = Vec::new();
-    let mut material_finishes = SparseFinishes::default();
-    let mut reps: Vec<(u128, [f64; 16])> = Vec::new();
-    let mut rep_of: FxHashMap<u32, u32> = FxHashMap::default();
-    let mut retention = Retention::new(retain_budget);
-    let mut wmin = [f64::INFINITY; 3];
-    let mut wmax = [f64::NEG_INFINITY; 3];
-    // Pass 1's result carries `site_transform` and the RTC offset. Dropping it
-    // is why this path kept emitting the site-local frame after the plain path
-    // stopped, so the same file moved when it grew past the streaming
-    // threshold.
-    let meta_result = process(
-        content,
-        &with_finishes(streamed_request(opts, &index)),
-        &mut OnFinishedBatch::new(|batch, finishes| {
-            for (i, m) in batch.iter().enumerate() {
-                if !filter.visible(m) {
-                    continue;
-                }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
-                let y = &yscratch;
-                // Same geometry-sanity gate as `view_ok` on the in-memory path.
-                if y.indices.is_empty()
-                    || y.positions.len() < 9
-                    || !y.positions.len().is_multiple_of(3)
-                    || y.normals.len() != y.positions.len()
-                {
-                    continue;
-                }
-                let mut lmin = [f32::INFINITY; 3];
-                let mut lmax = [f32::NEG_INFINITY; 3];
-                for p in y.positions.chunks_exact(3) {
-                    for (k, &v) in p.iter().enumerate() {
-                        if v < lmin[k] {
-                            lmin[k] = v;
-                        }
-                        if v > lmax[k] {
-                            lmax[k] = v;
-                        }
-                    }
-                }
-                // World AABB from the local bbox: `x as f64` is exact and the fold
-                // is order-independent, so this equals the in-memory per-vertex fold.
-                for k in 0..3 {
-                    wmin[k] = wmin[k].min(lmin[k] as f64 + y.origin[k]);
-                    wmax[k] = wmax[k].max(lmax[k] as f64 + y.origin[k]);
-                }
-                // Intern: clone the String key only the first time a type is seen; every
-                // later mesh of that type just bumps the shared Arc<str> refcount.
-                let ifc_type = match type_intern.get(m.ifc_type.as_str()) {
-                    Some(a) => a.clone(),
-                    None => {
-                        let a: Arc<str> = Arc::from(m.ifc_type.as_str());
-                        type_intern.insert(m.ifc_type.clone(), a.clone());
-                        a
-                    }
-                };
-                // Shape identity and this occurrence's composed world
-                // placement, for meshes the geometry engine says are provably
-                // shareable. `canonical_transform` marks the rotation-
-                // normalized tier, where a template is congruent rather than
-                // identical; the in-memory path refuses those groups and so
-                // does this one.
-                //
-                // Beside `metas` rather than in it. An `InstanceMeta` is 424
-                // bytes and one entry here is 160, which is what makes
-                // rep-identity instancing affordable on the path that exists to
-                // bound memory. Measured on a 1.05 GB model: about 30 MB of
-                // plan against 680 MB of geometry not written (glTF 1.82 GB ->
-                // 1.14 GB, peak RSS 6.02 GB -> 5.36 GB, same wall time).
-                //
-                // Out of the per-mesh struct for two reasons: only instanceable
-                // meshes pay, and nothing reads it after planning, so it drops
-                // instead of sitting beside the whole output buffer while pass
-                // 2 writes it. (That 160 is this entry, not the per-mesh struct
-                // -- `the_streamed_mesh_plan_stays_small` pins that separately
-                // at 240, and it is 240 *because* this moved out.)
-                let instanceable = m
-                    .instance
-                    .as_ref()
-                    .filter(|i| i.instanceable && i.canonical_transform.is_none());
-                if let Some(inst) = instanceable {
-                    rep_of.insert(metas.len() as u32, reps.len() as u32);
-                    reps.push((inst.rep_identity, compose_world_meta(inst)));
-                }
-                let key = geom_color_key(&y.positions, &y.normals, &y.indices, m.color);
-                material_finishes.record(metas.len(), m.color, finishes[i]);
-                metas.push(StreamedMeshMeta {
-                    express_id: m.express_id,
-                    ifc_type,
-                    global_id: m.global_id.clone(),
-                    color: m.color,
-                    origin: y.origin,
-                    nverts: (y.positions.len() / 3) as u32,
-                    nidx: y.indices.len() as u32,
-                    local_min: lmin,
-                    local_max: lmax,
-                    key,
-                    write: None,
-                });
-                retention.keep(key, y);
-            }
-        }),
-    );
-    let scene_center = if metas.is_empty() {
-        [0.0, 0.0, 0.0]
-    } else {
-        bounds_midpoint(wmin, wmax)
-    };
-
-    // ── Build the glTF JSON (mirrors build_gltf's flat branch exactly) ──────
-
-    // Rep-identity instancing, which this path used to give up on because it
-    // "needs every occurrence co-resident". The vertex data does; the decision
-    // does not. `collate_refs` reads nothing off a mesh's geometry but its
-    // length, so what a group needs is an identity and a placement, and those
-    // fit in the plan this path already keeps.
-    //
-    // Quantized too: the occurrence gets the nested dequant node
-    // `push_occurrence_node` builds for both assemblers.
-    let (space, rtc_zup, site_zup) = site_restore(&meta_result);
-    // Rep identities whose occurrences disagree about shape size. Resolved
-    // before any bucketing, because one disagreeing member refuses the whole
-    // identity and it may be the last one seen.
-    //
-    // This is `collate_refs`' policy, arrived at the hard way. Keying the
-    // bucket on size instead shares more -- on one 1 GB file, 532 rep groups of
-    // 87,393 hold an occurrence clipped to a different vertex count, and
-    // between them 22,343 of the 151,282 occurrences. But the collator's
-    // refusal is a safety property rather than an oversight: `rep_identity` is
-    // only the RepresentationMap entity id for a mapped item, so two
-    // occurrences of one map clipped differently that land on the same vertex
-    // and index counts are a group whose members are not one shape.
-    // Sub-bucketing by size hands one of them the other's geometry, silently.
-    // Refusing costs sharing; the other way costs correctness. What it costs,
-    // measured on a 342 MB model: 34.5 MB of glTF instead of 25.0 MB, against
-    // 108 MB with no instancing at all.
-    //
-    // This aligns the size rule with the collator, and it does not make the two
-    // paths identical: the in-memory one refuses a whole group where any
-    // occurrence has no instance side-channel, and this one drops that
-    // occurrence and keeps the rest. See
-    // `the_bounded_path_shares_at_least_as_much`, which pins that difference.
-    //
-    // The other difference, and it is a KNOWN GAP (#3666 follow-up): the
-    // in-memory path additionally reconstructs each occurrence from
-    // `(template, rel)` and compares it against that occurrence's own baked
-    // vertices (`ifc_lite_geometry::instancing::verify_pairing`), so a
-    // same-count rep_identity COLLISION is caught there and falls back to
-    // flat. This path cannot run that check as written: it holds a plan, not
-    // geometry — `retain_emitted_meshes: false` is the whole reason it bounds
-    // memory — so nothing here has an occurrence's vertices to compare. Closing
-    // it needs a streaming variant that retains one template's vertices per live
-    // rep group and verifies each later occurrence as it streams past, which is
-    // a memory-budget decision of its own, not a drop-in of the same call.
-    let refused: FxHashSet<u128> = {
-        let mut seen: FxHashMap<u128, (u32, u32)> = FxHashMap::default();
-        let mut bad: FxHashSet<u128> = FxHashSet::default();
-        for (i, meta) in metas.iter().enumerate() {
-            let Some(&slot) = rep_of.get(&(i as u32)) else { continue };
-            let rid = reps[slot as usize].0;
-            match seen.get(&rid) {
-                None => {
-                    seen.insert(rid, (meta.nverts, meta.nidx));
-                }
-                Some(&size) if size != (meta.nverts, meta.nidx) => {
-                    bad.insert(rid);
-                }
-                Some(_) => {}
-            }
-        }
-        bad
-    };
-    /// Geometry identity and material. A glTF material belongs to the mesh primitive.
-    type RepBucket = (u128, MaterialKey);
-    let bucket_of = |mi: usize, m: &StreamedMeshMeta| -> Option<RepBucket> {
-        let rid = reps[*rep_of.get(&(mi as u32))? as usize].0;
-        if refused.contains(&rid) {
-            return None;
-        }
-        Some((rid, MaterialKey::from_bits(m.color, material_finishes.bits_at(mi))))
-    };
-    /// What one shape does about being shared, decided before the emission loop
-    /// so it can read the template's placement while holding the occurrence's
-    /// mutably.
-    ///
-    /// Per bucket rather than per occurrence. The same plan indexed by mesh is
-    /// 208 bytes on every member of every group: on the 1 GB file's 151,282
-    /// occurrences that is 31 MB, which is what the whole plan costs in the
-    /// first place, on the path that exists to bound memory. It also inverts
-    /// the template's placement once per occurrence instead of once per shape.
-    struct RepGroup {
-        first: usize,
-        /// `affine_inverse` of the template's world placement, which maps its
-        /// baked geometry back into the shape's own frame.
-        m_ref_inv: [f64; 16],
-        template_origin: [f64; 3],
-    }
-    let rep_groups: FxHashMap<RepBucket, RepGroup> = {
-        let mut counts: FxHashMap<RepBucket, (usize, u32)> = FxHashMap::default();
-        for (i, meta) in metas.iter().enumerate() {
-            let Some(bucket) = bucket_of(i, meta) else { continue };
-            let e = counts.entry(bucket).or_insert((i, 0));
-            e.1 += 1;
-        }
-        counts
-            .into_iter()
-            .filter(|&(_, (_, n))| n >= 2)
-            .filter_map(|(bucket, (first, _))| {
-                // A singular placement has no inverse, so the shape cannot be
-                // recovered from its baked form and the bucket stays flat.
-                let m_ref = reps[*rep_of.get(&(first as u32))? as usize].1;
-                let m_ref_inv = affine_inverse(&m_ref)?;
-                Some((
-                    bucket,
-                    RepGroup { first, m_ref_inv, template_origin: metas[first].origin },
-                ))
-            })
-            .collect()
-    };
-    // Content-dedup over the flat remainder only. A rep-grouped mesh never
-    // reads or writes `shared_cache`, so counting it here would make the sole
-    // flat member of its key look shared: it would emit local geometry and a
-    // node translation instead of the baked singleton, and write a cache entry
-    // nothing reads. The in-memory twin counts the remainder, so this matches
-    // rather than diverges from it.
-    let mut key_counts: FxHashMap<FlatKey, u32> = FxHashMap::default();
-    for (i, meta) in metas.iter().enumerate() {
-        if bucket_of(i, meta).is_some_and(|b| rep_groups.contains_key(&b)) {
-            continue;
-        }
-        *key_counts.entry((meta.key, material_finishes.bits_at(i))).or_insert(0) += 1;
-    }
-    // bucket -> (mesh_idx, dequant center, dequant half) of the TEMPLATE: every
-    // occurrence dequantizes the template's bytes, not its own bbox.
-    let mut rep_cache: FxHashMap<RepBucket, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
-    let mut accessors: Vec<Accessor> = Vec::new();
-    let mut meshes: Vec<Mesh> = Vec::new();
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut materials: Vec<Material> = Vec::new();
-    let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
-    let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
-    let mut stats = GltfStats { meshes: 0, vertices: 0, triangles: 0, materials: 0, unverified_instance_groups: 0 };
-    // key -> (mesh_idx, dequant center, dequant half). center/half are dummy
-    // zeros/ones on the f32 path (node scale stays None), the per-mesh dequant
-    // the node folds in on the quantized path (mirrors build_gltf's flat_cache).
-    // Every group this path instances is instanced unverified; see the field's
-    // docs and the KNOWN GAP note above `refused`. Counted per REP IDENTITY, not
-    // per bucket: a bucket is (identity, material) because a glTF material rides
-    // the primitive, so one shape in two colours is two buckets — but it is one
-    // identity, and the identity is the thing the unverified substitution is
-    // made on the strength of. Counting buckets reported the same unchecked
-    // hash more than once and inflated the figure against its own doc comment.
-    stats.unverified_instance_groups =
-        rep_groups.keys().map(|&(rid, _)| rid).collect::<FxHashSet<u128>>().len();
-    let mut shared_cache: FxHashMap<FlatKey, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
-    let (mut pos_len, mut norm_len, mut idx_len) = (0u64, 0u64, 0u64);
-    let quantize = opts.quantize;
-
-    // First simulation pass computes run lengths so accessor emission below can
-    // reference stable bufferView indices (0/1/2) with per-run byte offsets.
-    // Emission order = stream order, geometry emitted on a shared key's FIRST
-    // occurrence only — identical to the in-memory flat pass.
-    struct Emitted {
-        mesh_idx: u32,
-        translation: Option<[f64; 3]>,
-        scale: Option<[f64; 3]>,
-        /// An instanced occurrence's placement, and its template's dequant when quantized.
-        occurrence: Option<([f32; 16], Option<Dequant>)>,
-    }
-    let mut per_meta: Vec<Emitted> = Vec::with_capacity(metas.len());
-    for (mi, meta) in metas.iter_mut().enumerate() {
-        // The bucket is the shape's identity, and it is also what the mesh
-        // cache is keyed on, so carry both rather than looking it up twice.
-        let rep = bucket_of(mi, meta).and_then(|b| rep_groups.get(&b).map(|g| (b, g)));
-        let placement = [
-            meta.origin[0] - scene_center[0],
-            meta.origin[1] - scene_center[1],
-            meta.origin[2] - scene_center[2],
-        ];
-        let flat_key = (meta.key, material_finishes.bits_at(mi));
-        let shared = key_counts.get(&flat_key).copied().unwrap_or(1) >= 2;
-        // Per-mesh dequant frame (quantized layout): centre + half-extent of the
-        // LOCAL bbox, degenerate axes guarded to 1, exactly as push_mesh_quantized.
-        let (q_center, q_half) = {
-            let mut c = [0.0f64; 3];
-            let mut h = [1.0f64; 3];
-            for k in 0..3 {
-                let lo = meta.local_min[k] as f64;
-                let hi = meta.local_max[k] as f64;
-                c[k] = (lo + hi) * 0.5;
-                let hh = (hi - lo) * 0.5;
-                if hh > 0.0 {
-                    h[k] = hh;
-                }
-            }
-            (c, h)
-        };
-        // A shape's geometry goes out once, on its bucket's template. Every
-        // other occurrence of it emits a node and no bytes.
-        let emit = match rep {
-            Some((_, group)) => mi == group.first,
-            None => !(shared && shared_cache.contains_key(&flat_key)),
-        };
-        // f32 path only: singletons bake world-minus-centre into the vertices.
-        // A shared shape stays in its own frame, because what places it is the
-        // node, and for an instanced occurrence that node is a full matrix.
-        let vertex_offset = if shared || quantize || rep.is_some() {
-            [0.0, 0.0, 0.0]
-        } else {
-            placement
-        };
-        let (mesh_idx, center, half) = if emit {
-            let (pos_acc, norm_acc, idx_acc) = if quantize {
-                // Quantize is monotone per axis, so the accessor min/max are the
-                // quantized local bbox corners in closed form.
-                let q1 = |v: f32, k: usize| -> f32 {
-                    let n = ((v as f64 - q_center[k]) / q_half[k]).clamp(-1.0, 1.0);
-                    ((n * 32767.0).round() as i16) as f32
-                };
-                let qv = |v: [f32; 3]| [q1(v[0], 0), q1(v[1], 1), q1(v[2], 2)];
-                let pos_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 0,
-                    byte_offset: pos_len as u32,
-                    component_type: 5122, // SHORT
-                    count: meta.nverts,
-                    ty: "VEC3",
-                    normalized: Some(true),
-                    min: Some(qv(meta.local_min)),
-                    max: Some(qv(meta.local_max)),
-                });
-                let norm_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 1,
-                    byte_offset: norm_len as u32,
-                    component_type: 5122,
-                    count: meta.nverts,
-                    ty: "VEC3",
-                    normalized: Some(true),
-                    min: None,
-                    max: None,
-                });
-                let small = meta.nverts <= u16::MAX as u32 + 1;
-                let idx_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 2,
-                    byte_offset: idx_len as u32,
-                    component_type: if small { 5123 } else { 5125 },
-                    count: meta.nidx,
-                    ty: "SCALAR",
-                    normalized: None,
-                    min: None,
-                    max: None,
-                });
-                (pos_acc, norm_acc, idx_acc)
-            } else {
-                let bake = |local: [f32; 3]| -> [f32; 3] {
-                    [
-                        (local[0] as f64 + vertex_offset[0]) as f32,
-                        (local[1] as f64 + vertex_offset[1]) as f32,
-                        (local[2] as f64 + vertex_offset[2]) as f32,
-                    ]
-                };
-                let pos_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 0,
-                    byte_offset: pos_len as u32,
-                    component_type: 5126,
-                    count: meta.nverts,
-                    ty: "VEC3",
-                    normalized: None,
-                    min: Some(bake(meta.local_min)),
-                    max: Some(bake(meta.local_max)),
-                });
-                let norm_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 1,
-                    byte_offset: norm_len as u32,
-                    component_type: 5126,
-                    count: meta.nverts,
-                    ty: "VEC3",
-                    normalized: None,
-                    min: None,
-                    max: None,
-                });
-                let idx_acc = accessors.len() as u32;
-                accessors.push(Accessor {
-                    buffer_view: 2,
-                    byte_offset: idx_len as u32,
-                    component_type: 5125,
-                    count: meta.nidx,
-                    ty: "SCALAR",
-                    normalized: None,
-                    min: None,
-                    max: None,
-                });
-                (pos_acc, norm_acc, idx_acc)
-            };
-            let key = MaterialKey::from_bits(meta.color, material_finishes.bits_at(mi));
-            let material = *material_map.entry(key).or_insert_with(|| {
-                let idx = materials.len() as u32;
-                materials.push(make_material(meta.color, key, opts.lit, opts.emissive));
-                idx
-            });
-            let mesh_idx = meshes.len() as u32;
-            meshes.push(Mesh {
-                primitives: vec![Primitive {
-                    attributes: Attributes { position: pos_acc, normal: norm_acc, texcoord_0: None },
-                    indices: idx_acc,
-                    material: Some(material),
-                }],
-            });
-            stats.meshes += 1;
-            stats.vertices += meta.nverts as usize;
-            stats.triangles += meta.nidx as usize / 3;
-            let small = meta.nverts <= u16::MAX as u32 + 1;
-            meta.write = Some(StreamedWrite {
-                pos_off: pos_len,
-                norm_off: norm_len,
-                idx_off: idx_len,
-                vertex_offset,
-                quant: quantize.then_some((q_center, q_half, small)),
-            });
-            if quantize {
-                pos_len += meta.nverts as u64 * 8;
-                norm_len += meta.nverts as u64 * 8;
-                idx_len += meta.nidx as u64 * if small { 2 } else { 4 };
-                // The in-memory chunker pads the index run to 4-byte alignment
-                // after every mesh; mirror it so offsets and lengths agree.
-                idx_len = idx_len.div_ceil(4) * 4;
-            } else {
-                pos_len += meta.nverts as u64 * 12;
-                norm_len += meta.nverts as u64 * 12;
-                idx_len += meta.nidx as u64 * 4;
-            }
-            if let Some((bucket, _)) = rep {
-                rep_cache.insert(bucket, (mesh_idx, q_center, q_half));
-            } else if shared {
-                shared_cache.insert(flat_key, (mesh_idx, q_center, q_half));
-            }
-            (mesh_idx, q_center, q_half)
-        } else if let Some((bucket, _)) = rep {
-            rep_cache[&bucket]
-        } else {
-            shared_cache[&flat_key]
-        };
-        // An occurrence differs from its template by a rotation as often as by
-        // a translation, so it needs the whole placement and not an offset.
-        // `rep` is `Some` only where `bucket_of` was, which is only where
-        // `meta.rep` was, so the placement is there by construction.
-        let matrix = rep.map(|(_, group)| {
-            // Indexed, not `?`. `emit` and `vertex_offset` above have already
-            // committed to this mesh being in a group; falling back to `None`
-            // here would place the template's geometry at this occurrence's
-            // origin with no rotation, which is silent corruption. A miss is a
-            // broken invariant and should say so.
-            let slot = rep_of[&(mi as u32)] as usize;
-            let (_, m_k) = reps[slot];
-            occurrence_node_matrix_composed(
-                m_k,
-                &group.m_ref_inv,
-                space,
-                rtc_zup,
-                site_zup.as_deref(),
-                group.template_origin,
-                scene_center,
-            )
-        });
-        let occurrence = matrix.map(|m| (m, quantize.then_some((center, half))));
-        let (translation, scale) = if matrix.is_some() {
-            (None, None)
-        } else if quantize {
-            // Placement is pure translation, so it commutes with the dequant
-            // translate: node = T(placement + center) · S(half).
-            (
-                Some([
-                    placement[0] + center[0],
-                    placement[1] + center[1],
-                    placement[2] + center[2],
-                ]),
-                Some(half),
-            )
-        } else if shared {
-            (
-                placement.iter().any(|c| c.abs() > ifc_lite_geometry::math::tol::IDENTITY_EPS).then_some(placement),
-                None,
-            )
-        } else {
-            (None, None)
-        };
-        per_meta.push(Emitted { mesh_idx, translation, scale, occurrence });
-    }
-    for (meta, emitted) in metas.iter().zip(&per_meta) {
-        let extras = node_extras(
-            opts.include_metadata,
-            meta.express_id,
-            meta.ifc_type.as_ref(),
-            meta.global_id.as_deref(),
-            opts.model_id.as_deref(),
-        );
-        let node_idx = if let Some((matrix, dequant)) = emitted.occurrence {
-            push_occurrence_node(&mut nodes, emitted.mesh_idx, matrix, dequant, extras)
-        } else {
-            nodes.push(Node {
-                name: None,
-                rotation: None,
-                mesh: Some(emitted.mesh_idx),
-                children: None,
-                translation: emitted.translation,
-                scale: emitted.scale,
-                matrix: None,
-                extras,
-            });
-            nodes.len() as u32 - 1
-        };
-        scene_parts.push(node_idx, meta.express_id, meta.global_id.as_deref());
-    }
-    stats.materials = materials.len();
-
-    let bin_total = pos_len + norm_len + idx_len;
-    // NOTE: the 4 GiB buffer/container limits are NOT asserted here — the caller
-    // decides (typed `ExportError::TooLarge` in `try_export_glb_streaming_bounded*`,
-    // a `fits_single_glb` verdict in `project_glb_size*`). The `bin_total as
-    // u32` casts below therefore truncate on an oversize model, but that JSON is
-    // only ever emitted when the size fits (an oversize plan is discarded), so
-    // every path that actually produces bytes stays correct.
-    let (buffers, buffer_views) = if bin_total == 0 && stats.meshes == 0 {
-        (vec![Buffer { byte_length: 0, uri: None }], Vec::new())
-    } else {
-        (
-            vec![Buffer { byte_length: bin_total as u32, uri: None }],
-            vec![
-                BufferView {
-                    buffer: 0,
-                    byte_offset: 0,
-                    byte_length: pos_len as u32,
-                    byte_stride: Some(if quantize { 8 } else { 12 }),
-                    target: Some(34962),
-                },
-                BufferView {
-                    buffer: 0,
-                    byte_offset: pos_len as u32,
-                    byte_length: norm_len as u32,
-                    byte_stride: Some(if quantize { 8 } else { 12 }),
-                    target: Some(34962),
-                },
-                BufferView {
-                    buffer: 0,
-                    byte_offset: (pos_len + norm_len) as u32,
-                    byte_length: idx_len as u32,
-                    byte_stride: None,
-                    target: Some(34963),
-                },
-            ],
-        )
-    };
-
-    let (root_translation, site_rotation) =
-        scene_root(scene_center, space, rtc_zup, site_zup.as_deref());
-    let scene_nodes = scene_parts.finish(&mut nodes, root_translation, site_rotation);
-
-    let gltf = assemble_gltf_document(
-        opts.include_metadata, (opts.lit, opts.emissive), opts.quantize, &stats,
-        scene_nodes, nodes, meshes, materials, accessors,
-        buffer_views, buffers, GltfTextures::default(),
-    );
-    let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-
-    // Projected container size in u64 (see `glb_container_size`): this crate also
-    // compiles to wasm32 (32-bit `usize`), so an oversize model must NOT truncate
-    // here — the size has to stay a reliable > 4 GiB fail-fast signal.
-    let total = glb_container_size(json.len() as u64, bin_total);
-
-    let retained = retention.finish(&metas);
-    BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained }
 }
 
 #[cfg(test)]

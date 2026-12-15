@@ -107,6 +107,8 @@ function propertyRow(
         ? complexPropertyListingValue(store, extractor, psetId, index)
         : parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget, view);
     const entry: ExtractedProperty = { name, type: parsed.type, value: parsed.value };
+    // Preserve record identity for moves without adding a column to serialized property rows.
+    Object.defineProperty(entry, 'expressId', { value: propEntity.expressId });
     copyParsedExtras(entry, parsed);
     const unit = resolvePropertyUnit(store, extractor, propEntity.type, propEntity.attributes || [], parsed.dataType, view);
     if (unit) entry.unit = unit.symbol;

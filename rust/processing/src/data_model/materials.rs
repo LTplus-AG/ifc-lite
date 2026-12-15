@@ -36,7 +36,12 @@ fn material_details_of(decoder: &mut EntityDecoder, material_id: u32) -> Option<
         return None;
     }
     // An unnamed IfcMaterial still proves an association and may have a Category.
-    Some((mat.get_string(0).unwrap_or("").to_string(), mat.get_string(2).map(str::to_string), mat.get_string(0).is_some()))
+    let name = mat.get_string(slot::IfcMaterial::NAME.index());
+    Some((
+        name.unwrap_or("").to_string(),
+        mat.get_string(slot::IfcMaterial::CATEGORY.index()).map(str::to_string),
+        name.is_some(),
+    ))
 }
 
 /// Resolve a `RelatingMaterial` into a flat list of layers. Handles
@@ -75,9 +80,9 @@ pub(super) fn resolve_material(
 pub(super) fn usage_target(entity: &DecodedEntity) -> Option<Option<u32>> {
     match entity.ifc_type.as_str().to_ascii_uppercase().as_str() {
         // ForLayerSet is attribute 0.
-        "IFCMATERIALLAYERSETUSAGE" => Some(entity.get_ref(0)),
+        "IFCMATERIALLAYERSETUSAGE" => Some(entity.get_ref(slot::IfcMaterialLayerSetUsage::FOR_LAYER_SET.index())),
         // ForProfileSet is attribute 0.
-        "IFCMATERIALPROFILESETUSAGE" => Some(entity.get_ref(0)),
+        "IFCMATERIALPROFILESETUSAGE" => Some(entity.get_ref(slot::IfcMaterialProfileSetUsage::FOR_PROFILE_SET.index())),
         _ => None,
     }
 }
@@ -310,19 +315,19 @@ fn resolve_definition(
                 member_count: 1,
                 set_name: None,
                 layer_index: 0,
-                material_name: entity.get_string(0).unwrap_or("").to_string(),
-                material_name_present: entity.get_string(0).is_some(),
+                material_name: entity.get_string(slot::IfcMaterial::NAME.index()).unwrap_or("").to_string(),
+                material_name_present: entity.get_string(slot::IfcMaterial::NAME.index()).is_some(),
                 profile_position: None,
                 profile_id: None,
                 profile_name: None,
                 profile_type: None,
                 material_id: Some(id),
                 member_name: None,
-                material_category: entity.get_string(2).map(str::to_string),
+                material_category: entity.get_string(slot::IfcMaterial::CATEGORY.index()).map(str::to_string),
                 fraction: None,
                 thickness: None,
                 is_ventilated: None,
-                category: entity.get_string(2).map(str::to_string),
+                category: entity.get_string(slot::IfcMaterial::CATEGORY.index()).map(str::to_string),
             }]
         },
         "IFCMATERIALLAYERSET" => {

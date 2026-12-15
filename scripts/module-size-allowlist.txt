@@ -75,7 +75,6 @@
    989 apps/viewer/src/hooks/useDrawingGeneration.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
-   700 apps/viewer/src/store/slices/clashSlice.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
@@ -93,7 +92,7 @@
    558 packages/mutations/src/csv-connector.ts
    787 packages/parser/src/on-demand-extractors.ts
   1209 packages/provenance/src/merge-battery.ts
-  1032 packages/provenance/src/merge-model.ts
+   882 packages/provenance/src/merge-model.ts
    951 packages/renderer/src/pipeline.ts
   3589 packages/renderer/src/renderer.ts
   3818 packages/renderer/src/scene.ts

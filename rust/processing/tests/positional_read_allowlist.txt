@@ -45,6 +45,5 @@
 2 rust/processing/src/appearance/evaluated.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
-9 rust/processing/src/data_model/materials.rs
 4 rust/processing/src/processor/properties.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

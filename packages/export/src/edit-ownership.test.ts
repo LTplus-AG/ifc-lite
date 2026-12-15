@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { editOwnershipRefusal, effectiveReferencers } from './edit-ownership.js';
+import { editOwnershipRefusal, effectiveReferencers, sourceReferencers } from './edit-ownership.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { expandAffectedSet } from './affected-set.js';
 import { StepExporter } from './step-exporter.js';
@@ -489,4 +489,17 @@ it('#13360 mutant M11 re-lays out schema-resolved retyped tokens via retypeArgTo
   editor.setAttribute(quotedMoved, 'Unit', `#${target}`);
   expect(() => effectiveCreatedRecord(view, quotedMoved, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).not.toContain(quotedMoved);
+});
+
+it('#13362 sourceReferencers matches an empty overlay and returns copies of the cached inverse', async () => {
+  const bytes = new Uint8Array(await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url)));
+  const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+  const empty = effectiveReferencers(store, new MutablePropertyView(null, 'empty'));
+  const parents = sourceReferencers(store)(1260);
+  expect(parents.length).toBeGreaterThan(0);
+  expect(parents).not.toContain(1260);
+  expect([...parents].sort()).toEqual([...empty(1260)].sort());
+  (parents as number[]).push(-1);
+  expect(sourceReferencers(store)(1260)).not.toContain(-1);
+  expect(effectiveReferencers(store, new MutablePropertyView(null, 'again'))(1260)).not.toContain(-1);
 });

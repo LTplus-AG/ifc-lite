@@ -8,6 +8,7 @@ import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { currentClash, clashSettings, clashViewSettingsSignature } from './clash-native';
 import { invalidInput, stale, parseJsonInput, saveRefusal } from './refusals';
 import type { SaveResult } from '@/lib/clash/persistence';
+import { CLASH_FOCUS_MODES, type ClashFocusMode } from '@/store/slices/clashSlice.types';
 const meta = (id: string, description: string) => nativeJsonMeta('clash', id, description, ['configuration']);
 function saved(result: SaveResult) {
   if (!result.ok) throw saveRefusal(result);
@@ -17,7 +18,7 @@ export const clashSettingsOperations = [
   viewerOperation<{
     sortBy: 'severity' | 'depth' | 'distance';
     hideTouching: boolean;
-    focusMode: 'highlight' | 'isolate' | 'ghost';
+    focusMode: ClashFocusMode;
     showRegionBox: boolean;
     statusFilter: Array<'open' | 'resolved' | 'accepted'>;
     expected_settings?: string | null;
@@ -32,7 +33,7 @@ export const clashSettingsOperations = [
       properties: {
         sortBy: { type: 'string', enum: ['severity', 'depth', 'distance'] },
         hideTouching: { type: 'boolean' },
-        focusMode: { type: 'string', enum: ['highlight', 'isolate', 'ghost'] },
+        focusMode: { type: 'string', enum: [...CLASH_FOCUS_MODES] },
         showRegionBox: { type: 'boolean' },
         statusFilter: {
           type: 'array',

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { effectiveReferencers } from '@ifc-lite/export';
+import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { sourceInventorySignature } from './source-inventory-signature.js';
 
 const TYPE = 'IFCRELCONNECTSPATHELEMENTS';
+const NO_CREATIONS: Pick<MutablePropertyView, 'getNewEntityCreationOrder'> = { getNewEntityCreationOrder: () => null };
 const orders = new WeakMap<IfcDataStore, Map<string, { signature: unknown[]; ranks: Map<number, number> }>>();
 function sourceOrder(store: IfcDataStore, type: string): ReadonlyMap<number, number> {
   const signature = sourceInventorySignature(store);
@@ -30,16 +31,16 @@ export function orderedWallJoinCandidates(
   if (view && (typeof view.getNewEntityCreationOrder !== 'function'
     || typeof view.getNewEntitiesReferencing !== 'function'
     || typeof view.getAttributeOverrideReferenceCandidates !== 'function')) return reader.ids(type);
-  const overlay = view ?? new MutablePropertyView(null, 'wall-join-read');
-  const referencing = effectiveReferencers(store, overlay);
+  // Without a view the bounded source-inverse lookup still applies; nothing was created this session.
+  const referencing = view ? effectiveReferencers(store, view) : sourceReferencers(store);
   const candidates = [...new Set([...walls].flatMap(id => referencing(id)))];
-  return orderEntityCandidates(store, overlay, reader, type, candidates) ?? reader.ids(type);
+  return orderEntityCandidates(store, view ?? NO_CREATIONS, reader, type, candidates) ?? reader.ids(type);
 }
 
 /** Preserve effective class order when a caller already has a bounded ID set.
  * Undefined asks the caller to enumerate the class for source retype order. */
 export function orderEntityCandidates(
-  store: IfcDataStore, overlay: MutablePropertyView, reader: AnchorEntityReader, type: string, candidates: Iterable<number>,
+  store: IfcDataStore, overlay: Pick<MutablePropertyView, 'getNewEntityCreationOrder'>, reader: AnchorEntityReader, type: string, candidates: Iterable<number>,
 ): number[] | undefined {
   const source = sourceOrder(store, type), ranks = new Map<number, readonly [number, number]>();
   const paths: number[] = [];

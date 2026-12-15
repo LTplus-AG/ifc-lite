@@ -38,6 +38,7 @@ import type { EffectiveEntityIndex } from './effective-index.js';
 // existing `from './reference-collector.js'` import keeps working unchanged.
 import { INFRASTRUCTURE_TYPES, PRODUCT_TYPES, collectDescendantNames, getProductTypes } from './entity-type-sets.js';
 import { extractRefsFromBytes, collectRefsInByteRange } from './reference-byte-scan.js';
+import { stepArgumentListOpenInBytes } from './step-record-frame.js';
 import {
   BARE_REF_RE,
   filterHiddenRefsFromRelationshipLine,
@@ -578,13 +579,11 @@ function propagateOpeningExclusions(
       // does. `slice` is a `subarray` on a contiguous source, so this is the
       // same zero-copy read, and the scan below indexes the span from 0.
       const span = source.slice(entityRef.byteOffset, entityRef.byteOffset + entityRef.byteLength);
-      // Find the opening paren to skip the leading #ID=TYPE(
-      const end = span.length;
-      let parenPos = 0;
-      while (parenPos < end && span[parenPos] !== 0x28 /* '(' */) parenPos++;
-      if (parenPos >= end) continue;
+      // Skip the leading #ID=TYPE( (a head comment may hold a `(`, #13707).
+      const parenPos = stepArgumentListOpenInBytes(span);
+      if (parenPos === -1) continue;
       refs.length = 0;
-      extractRefsFromBytes(span, parenPos, end - parenPos, refs);
+      extractRefsFromBytes(span, parenPos, span.length - parenPos, refs);
       if (refs.length >= 2) {
         relatingElementId = refs[refs.length - 2];
         relatedOpeningId = refs[refs.length - 1];

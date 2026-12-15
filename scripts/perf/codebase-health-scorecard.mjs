@@ -311,28 +311,19 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   };
 }
 
-/**
- * The scorecard's UI drift section from a `scanTree` result: counted drift is
- * the score; #13381's preserved sites ride beside it, never in `grandTotal`.
- */
+/** UI drift section of a `scanTree` result: counted drift is the score; #13381's preserved sites ride beside it. */
 export function uiDriftSummary(scan, baseline) {
-  const topFiles = Object.entries(scan.files)
-    .map(([path, counts]) => ({ path, total: sum(counts), ...counts }))
-    .filter((r) => r.total > 0)
-    .sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path))
-    .slice(0, 15);
-  return {
-    live: scan.totals, grandTotal: sum(scan.totals), baseline, topFiles,
-    preserved: { totals: scan.preserved.totals, total: sum(scan.preserved.totals) },
-  };
+  const topFiles = Object.entries(scan.files).map(([path, counts]) => ({ path, total: sum(counts), ...counts }))
+    .filter((r) => r.total > 0).sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path)).slice(0, 15);
+  const preserved = { totals: scan.preserved.totals, total: sum(scan.preserved.totals) };
+  return { live: scan.totals, grandTotal: sum(scan.totals), baseline, topFiles, preserved };
 }
 
-/** One summary line; names raw = preserved + counted so a reclassification never reads as progress. */
-export function formatUiDriftLine(uiDrift) {
-  const ud = uiDrift.live;
-  return `UI Drift (live):              ${uiDrift.grandTotal} total` +
+/** Names raw = preserved + counted so a reclassification never reads as progress. */
+export function formatUiDriftLine({ live: ud, grandTotal, preserved }) {
+  return `UI Drift (live):              ${grandTotal} total` +
     ` (native=${ud['native-control']}, palette=${ud['palette-class']}, arb=${ud['arbitrary-value']}, hex=${ud['hex-literal']}, bw=${ud['bw-class']})` +
-    `; raw ${uiDrift.grandTotal + uiDrift.preserved.total} = ${uiDrift.preserved.total} preserved + ${uiDrift.grandTotal} counted`;
+    `; raw ${grandTotal + preserved.total} = ${preserved.total} preserved + ${grandTotal} counted`;
 }
 
 export function formatDirtyFlag(dirty) {

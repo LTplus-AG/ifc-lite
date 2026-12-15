@@ -78,7 +78,6 @@
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
-   499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts

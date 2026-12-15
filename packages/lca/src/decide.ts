@@ -11,7 +11,7 @@
 import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { slabThicknesses } from './numbers.js';
+import { hasUnitlessDimensionChain, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
@@ -131,12 +131,15 @@ export function undecided(
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
   // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
-  if (e.material.unit === 'm2' && e.lengths.size > 0 &&
+  if (e.material.unit === 'm2' &&
     (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {
     const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
     if (requested.length > 0) {
-      const reference = slabThicknesses(e.material.name.de.split(':'), e.material.name.fr.split(':'));
-      if (requested.some((mm) => !reference.includes(mm))) return true;
+      const names = [e.material.name.de, e.material.name.fr];
+      if (e.lengths.size > 0 || names.some(hasUnitlessDimensionChain)) {
+        const reference = slabThicknesses(...names.map((name) => name.split(':')));
+        if (requested.some((mm) => !reference.includes(mm))) return true;
+      }
     }
   }
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));

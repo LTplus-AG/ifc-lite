@@ -116,14 +116,14 @@ export function withTimeout(promise, ms, what) {
  * Windows' temp dir as a WSL path, when attaching over CDP from WSL; else null. It comes from the .NET API through
  * PowerShell's -Command, not from expanding %TEMP% in a cmd.exe shell.
  */
-export function windowsTempDir(env = process.env) {
+export function windowsTempDir(env = process.env, exec = execFileSync) {
   // IFC_GPU_CDP_STAGE=0: read the fixtures in place (to measure that read), never staged.
   if (!env.IFC_GPU_CDP_URL || !env.WSL_DISTRO_NAME || env.IFC_GPU_CDP_STAGE === '0') return null;
   try {
-    const winTemp = execFileSync('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+    const winTemp = exec('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', '[System.IO.Path]::GetTempPath()'], { cwd: '/mnt/c', encoding: 'utf8', timeout: 15000 }).trim();
     if (!/^[A-Za-z]:\\/.test(winTemp)) return null;
-    const unixTemp = execFileSync('wslpath', ['-u', winTemp], { encoding: 'utf8', timeout: 5000 }).trim();
+    const unixTemp = exec('wslpath', ['-u', winTemp], { encoding: 'utf8', timeout: 5000 }).trim();
     return unixTemp.startsWith('/') && existsSync(unixTemp) ? unixTemp : null;
   } catch {
     return null; // swallow-ok: no Windows temp dir reachable; callers fall back to reading through WSL
@@ -194,20 +194,27 @@ export function windowsDriveMounts(readMounts = () => readFileSync('/proc/mounts
 /**
  * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: each path (symlinks resolved) belongs to
  * its deepest mount (on a tie the last listed, which the kernel shows over the others), so a Linux mount nested
- * under or over a drive is not the drive. A later mount over an ancestor of a drive (tmpfs on /mnt) is not detected. On a Windows drive mount it reads its
+ * under or over a drive is not the drive. A path whose mount is hidden by a later mount over an ancestor (tmpfs on
+ * /mnt after /mnt/c) is `unknown`. On a Windows drive mount it reads its
  * own disk (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both. `unknown` with no paths or no mount
  * table (`mounts` null), and an unknown read matches no other launch.
  */
 export function unstagedRead(paths, mounts) {
   if (!paths?.length || !mounts) return 'unknown';
   const under = (real, at) => real === at || real.startsWith(at.endsWith('/') ? at : `${at}/`);
-  const onWindowsDisk = paths.map((path) => {
+  const reads = paths.map((path) => {
     let real = path;
     try { real = realpathSync(path); } catch { /* swallow-ok: classified as given; a missing fixture fails where it opens */ }
     const owner = mounts.filter((mount) => under(real, mount.at)).reduce((deepest, mount) => (mount.at.length >= (deepest?.at.length ?? -1) ? mount : deepest), null);
-    return owner?.drive === true;
+    if (!owner) return 'unknown';
+    // A mount listed later over an ancestor of the owner's mount point (tmpfs on /mnt after /mnt/c) hides it: the
+    // path is on whatever covers it now, which this table cannot tell. `/` is no cover: WSL lists it after some of its
+    // own mounts (/mnt/wsl), which stay visible.
+    const hidden = mounts.slice(mounts.lastIndexOf(owner) + 1).some((mount) => mount.at !== owner.at && mount.at !== '/' && under(owner.at, mount.at));
+    return hidden ? 'unknown' : owner.drive ? 'direct' : '9p';
   });
-  return onWindowsDisk.every(Boolean) ? 'direct' : onWindowsDisk.some(Boolean) ? 'mixed' : '9p';
+  if (reads.includes('unknown')) return 'unknown';
+  return reads.every((read) => read === 'direct') ? 'direct' : reads.includes('direct') ? 'mixed' : '9p';
 }
 
 /**
@@ -218,10 +225,19 @@ export function unstagedRead(paths, mounts) {
  */
 export function runLaunch(browserRows, env = process.env, tempDir = windowsTempDir, fixturePaths = [], driveMounts = windowsDriveMounts) {
   const mode = browserRows ? launchModeOf(env) : 'local';
-  const handed = env.IFC_SCOREBOARD_STAGE_DIR;
-  // A handed dir that is gone would silently become another launch than the one the wrapper checked: refused.
-  if (mode === 'cdp' && handed && !existsSync(handed)) throw new Error(`IFC_SCOREBOARD_STAGE_DIR names a missing dir: ${handed}`);
+  // IFC_GPU_CDP_STAGE=0 wins over a handed-down stage dir too: an opted-out run is never staged.
+  const optedOut = env.IFC_GPU_CDP_STAGE === '0', handed = optedOut ? '' : env.IFC_SCOREBOARD_STAGE_DIR;
+  if (mode === 'cdp' && handed) {
+    // A handed dir that is gone would be another launch than the one the wrapper checked: refused.
+    if (!existsSync(handed)) throw new Error(`IFC_SCOREBOARD_STAGE_DIR names a missing dir: ${handed}`);
+  }
   const stageDir = mode !== 'cdp' ? null : handed !== undefined ? handed || null : tempDir(env);
+  // Every stage dir, handed down or looked up, must sit on a Windows drive, or `staged` would hide a 9P read. With no
+  // mount table to tell, the Windows temp dir wslpath gave is trusted.
+  const mounts = stageDir ? driveMounts() : null;
+  if (mounts && unstagedRead([stageDir], mounts) !== 'direct') {
+    throw new Error(`the stage dir (IFC_SCOREBOARD_STAGE_DIR or Windows' temp dir) is not on a Windows drive mount: ${stageDir}`);
+  }
   // Unstaged is 9P only from WSL and off the Windows drive mounts (unstagedRead): on Chrome's own host it reads directly.
   const fixtureRead = stageDir ? 'staged' : mode === 'cdp' && env.WSL_DISTRO_NAME ? unstagedRead(fixturePaths, driveMounts()) : 'direct';
   return { stageDir, provenance: { ...launchProvenance(mode, env), fixturesStaged: Boolean(stageDir), fixtureRead } };

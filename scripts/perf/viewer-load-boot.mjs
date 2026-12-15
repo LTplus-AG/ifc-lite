@@ -74,7 +74,10 @@ function shellState() {
  * which only lengthens the wait before the timer). Reported entries count too. Timer ticks leave idle periods
  * free, so idle-started boot work is not held off by the wait.
  */
-export async function waitShellQuiet(page, { quietMs = 1000, timeoutMs = 15000, tickMs = 16, maxGapMs = 45 } = {}) {
+/** waitShellQuiet's in-page cap: callers that bound the whole wait add their margin to it. */
+export const SHELL_QUIET_CAP_MS = 15000;
+
+export async function waitShellQuiet(page, { quietMs = 1000, timeoutMs = SHELL_QUIET_CAP_MS, tickMs = 16, maxGapMs = 45 } = {}) {
   const first = await page.evaluate(shellState);
   const w = await page.evaluate(watchQuietInPage, { quietMs, timeoutMs, tickMs, maxGapMs });
   const s = await page.evaluate(shellState);

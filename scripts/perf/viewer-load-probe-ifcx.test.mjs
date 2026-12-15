@@ -300,8 +300,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
     writeFileSync(inWsl, '{}');
     if (existsSync('/mnt/c/Windows/win.ini')) symlinkSync('/mnt/c/Windows/win.ini', onDrive); else writeFileSync(onDrive, '{}');
     // Mixed where C: holds win.ini, unknown where no drive is mounted (CI); any other host cannot be split this way.
-    const { windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
-    const { unstagedRead } = await import('./load-scoreboard-launch.mjs');
+    const { unstagedRead, windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
     const splittable = ['mixed', 'unknown'].includes(unstagedRead([inWsl, onDrive], windowsDriveMounts()));
     if (!splittable) console.log('# skipped the mixed-read wrapper case: this host cannot split a plan across a drive and WSL');
     const splitPlan = join(dir, 'split-plan.json');
@@ -310,18 +309,18 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
     const inPlace = { ...env, IFC_GPU_CDP_URL: 'http://127.0.0.1:9', WSL_DISTRO_NAME: 'Ubuntu', IFC_GPU_CDP_STAGE: '0' };
     const splitOut = join(dir, 'ifcx-split');
     if (splittable) {
-    const split = spawnSync(process.execPath, [wrapper, 'run', '--aa', '--out', splitOut, '--plan', splitPlan, '--base-dist', dist, '--branch-dist', dist],
-      { encoding: 'utf8', env: inPlace });
-    assert.equal(split.status, 2);
-    assert.match(split.stderr, /this run's fixture read is (mixed|unknown)/);
-    assert.equal(existsSync(join(splitOut, 'ifcx-plan.json')), false, 'no plan landed');
-    const resumedOut = join(dir, 'ifcx-split-resumed');
-    mkdirSync(resumedOut);
-    writeFileSync(join(resumedOut, 'ifcx-plan.json'), JSON.stringify({ fixtures: [{ name: 'wsl', path: inWsl }, { name: 'drive', path: onDrive }] }));
-    const resumed = spawnSync(process.execPath, [wrapper, 'run', '--out', resumedOut, '--resume'], { encoding: 'utf8', env: inPlace });
-    assert.equal(resumed.status, 2);
-    assert.match(resumed.stderr, /this run's fixture read is (mixed|unknown)/);
-    assert.equal(existsSync(join(resumedOut, 'samples.jsonl')), false, 'no child ran');
+      const split = spawnSync(process.execPath, [wrapper, 'run', '--aa', '--out', splitOut, '--plan', splitPlan, '--base-dist', dist, '--branch-dist', dist],
+        { encoding: 'utf8', env: inPlace });
+      assert.equal(split.status, 2);
+      assert.match(split.stderr, /this run's fixture read is (mixed|unknown)/);
+      assert.equal(existsSync(join(splitOut, 'ifcx-plan.json')), false, 'no plan landed');
+      const resumedOut = join(dir, 'ifcx-split-resumed');
+      mkdirSync(resumedOut);
+      writeFileSync(join(resumedOut, 'ifcx-plan.json'), JSON.stringify({ fixtures: [{ name: 'wsl', path: inWsl }, { name: 'drive', path: onDrive }] }));
+      const resumed = spawnSync(process.execPath, [wrapper, 'run', '--out', resumedOut, '--resume'], { encoding: 'utf8', env: inPlace });
+      assert.equal(resumed.status, 2);
+      assert.match(resumed.stderr, /this run's fixture read is (mixed|unknown)/);
+      assert.equal(existsSync(join(resumedOut, 'samples.jsonl')), false, 'no child ran');
     }
 
     // An IFC_SCOREBOARD_STAGE_DIR inherited from an earlier shell is not the wrapper's: it resolves its own launch.
@@ -343,7 +342,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, hangLongTasks = false, hangUiQuiet = false, hangShell = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -387,14 +386,14 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
       return {};
     },
     evaluate: async (fn, arg) => {
-      if (fn.name === 'shellState') return { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
+      if (fn.name === 'shellState') return hangShell ? never() : { now: 10, lastLongTaskEnd: 0, longTaskMs: 0, longTasks: 0, rendererReady: true, countersOff: true };
       if (fn.name === 'watchQuietInPage') return { armAbs: 20, timedOut: false, lateTicks: 0 };
       if (fn.name === 'armLoadClock') { if (hangArm) return never(); events.sequence.push('arm'); return 100; }
-      if (fn.name === 'readBenchLongTasks') return [];
+      if (fn.name === 'readBenchLongTasks') return hangLongTasks ? never() : [];
       const src = String(fn);
       if (src.includes('__benchSettle')) return undefined;
       if (src.includes('__benchFrameTimes')) return hangCounters ? never() : { frames: [115], gl: { draws: 0, times: [] } };
-      if (src.includes('__benchLongTasks')) return { now: 1000, tasks: [] };
+      if (src.includes('__benchLongTasks')) return hangUiQuiet ? never() : { now: 1000, tasks: [] };
       if (src.includes('geometryResult')) return [{ name: 'm', identity: 'elements=1 hashed=0 bytes-hashed=1 unhashed=0 conflicts=0 sig=0000000100000001', elements: { 1: 'd1' }, unhashedIds: [], hashed: 0, dataHashed: 1, unhashed: 0, conflicts: 0, flat: { meshes: 1, triangles: 1, instancedElements: 0, signature: '1' }, entities: 1 }];
       if (src.includes('__ifc_lite_render_stats__')) return hangAdapter ? never() : { vendor: 'nvidia', architecture: 'blackwell' };
       if (arg === '__IFC_LITE_LOAD_TRACE__' && ++events.gpuReads && (hang || hangGpu)) return never();
@@ -582,15 +581,16 @@ test('a CDP sample whose GPU-health read never answers after a clean open fails 
   }
 });
 
-test('a CDP sample whose post-open counter read never answers fails within its bound (#13035)', async () => {
-  for (const hangAt of ['hangCounters']) {
+test('a CDP sample whose post-open counter, long-task or UI-quiet read never answers fails within its bound (#13035)', async () => {
+  for (const [hangAt, error] of [['hangCounters', /CDP page evaluate did not answer within 100 ms/], ['hangLongTasks', /CDP page evaluate did not answer within 100 ms/],
+    ['hangUiQuiet', /CDP UI-quiet wait did not answer within 200 ms/], ['hangShell', /CDP shell-quiet wait did not answer within 200 ms/]]) {
     const { sampleArgs, restore } = await cdpSampleRig({ [hangAt]: true });
     let timer;
     try {
       const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: `${hangAt}: the CDP sample did not return within 5 s` })), 5000); });
-      const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
+      const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100, uiQuietCapMs: 100, shellQuietCapMs: 100 }), deadline]);
       assert.equal(sample.lanes['browser-cold'].ok, false, hangAt);
-      assert.match(sample.lanes['browser-cold'].error, /CDP page evaluate did not answer within 100 ms/);
+      assert.match(sample.lanes['browser-cold'].error, error);
     } finally {
       clearTimeout(timer);
       restore();
@@ -640,7 +640,12 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   // A native-only run attaches no Chrome, so an exported IFC_GPU_CDP_URL neither tags it cdp nor blocks its resume.
   assert.deepEqual([runLaunch(false, env, tempDir).provenance.launchMode, lookups], ['local', 0]);
   const { windowsTempDir } = await import('./load-scoreboard-launch.mjs');
-  assert.equal(windowsTempDir({ IFC_GPU_CDP_URL: 'http://127.0.0.1:9', WSL_DISTRO_NAME: 'Ubuntu', IFC_GPU_CDP_STAGE: '0' }), null, 'IFC_GPU_CDP_STAGE=0 reads in place');
+  const calls = [];
+  const exec = (cmd) => { calls.push(cmd); return cmd === 'wslpath' ? '/tmp' : 'C:\\Temp\\'; };
+  const wslCdp = { IFC_GPU_CDP_URL: 'http://127.0.0.1:9', WSL_DISTRO_NAME: 'Ubuntu' };
+  assert.equal(windowsTempDir({ ...wslCdp, IFC_GPU_CDP_STAGE: '0' }, exec), null, 'IFC_GPU_CDP_STAGE=0 reads in place');
+  assert.deepEqual(calls, [], 'opted out: Windows is not even asked for its temp dir');
+  assert.equal(windowsTempDir(wslCdp, exec), '/tmp', 'without the opt-out the same lookup stages');
   const cdp = runLaunch(true, env, tempDir);
   assert.deepEqual([cdp.stageDir, cdp.provenance.launchMode, cdp.provenance.fixturesStaged, lookups], ['/mnt/c/Temp', 'cdp', true, 1]);
   const unstaged = runLaunch(true, env, () => null);
@@ -679,6 +684,15 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     assert.equal(readOf(['/data/win/model.ifcx'], mountsOf('none /data ext4 rw 0 0', 'C: /data/win drvfs rw 0 0')), 'direct');
     // Mounted over the drive (same mount point, listed after it): the visible tmpfs owns the paths.
     assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf('C: /mnt/c drvfs rw 0 0', 'none /mnt/c tmpfs rw 0 0')), '9p');
+    // Mounted over an ancestor of the drive (tmpfs on /mnt after /mnt/c): what /mnt/c now is cannot be told.
+    const overAncestor = mountsOf('C: /mnt/c drvfs rw 0 0', 'none /mnt tmpfs rw 0 0', 'D: /mnt/d drvfs rw 0 0');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], overAncestor), 'unknown');
+    assert.equal(readOf(['/mnt/c/model.ifcx', '/mnt/d/model.ifcx'], overAncestor), 'unknown', 'one hidden path makes the plan unknown');
+    assert.equal(readOf(['/mnt/d/model.ifcx'], overAncestor), 'direct', 'a drive mounted after the cover is visible');
+    // WSL lists `/` after some of its own mounts (/mnt/wsl): those stay visible, `/` covers nothing.
+    const wslOrder = () => windowsDriveMounts(() => ['none /mnt/wsl tmpfs rw 0 0', '/dev/sdd / ext4 rw 0 0', 'C: /mnt/c drvfs rw 0 0'].join('\n'));
+    assert.equal(readOf(['/mnt/wsl/model.ifcx'], wslOrder), '9p');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], wslOrder), 'direct');
     assert.equal(readOf(['/mnt/cdrom/x.ifcx']), '9p', 'a sibling of a drive mount is not on it');
     assert.equal(readOf(['/mnt/c/model.ifcx'], () => null), 'unknown', 'no mount table: the read kind is unknown');
     const mountTable = ['C:\\134 /c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000 0 0', 'D: /my\\040drive drvfs rw 0 0',
@@ -705,7 +719,18 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   assert.equal(cdp.provenance.fixtureRead, 'staged');
   assert.deepEqual([runLaunch(true, {}, tempDir).provenance.fixturesStaged, lookups], [false, 1], 'a local run looks up no Windows temp dir');
   // The IFCX wrapper resolved it already and hands its stage dir down (empty: none): the child does not look again.
-  assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir).stageDir, lookups], [tmpdir(), 1]);
+  const { realpathSync } = await import('node:fs');
+  const tmpAsDrive = () => windowsDriveMounts(() => `C: ${realpathSync(tmpdir())} drvfs rw 0 0`); // stand-in: a stage dir must be on a drive
+  assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], tmpAsDrive).stageDir, lookups], [tmpdir(), 1]);
+  // A handed dir off the Windows drives would be labelled staged without being staged: refused.
+  assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], () => windowsDriveMounts(() => 'C: /mnt/c drvfs rw 0 0')),
+    /the stage dir .* is not on a Windows drive mount/);
+  // A looked-up Windows temp dir off the drives is refused the same way; with no mount table it is trusted.
+  assert.throws(() => runLaunch(true, env, () => tmpdir(), [], () => windowsDriveMounts(() => 'C: /mnt/c drvfs rw 0 0')), /the stage dir .* is not on a Windows drive mount/);
+  assert.equal(runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], () => null).stageDir, tmpdir());
+  // IFC_GPU_CDP_STAGE=0 wins over a handed-down dir, so a direct call never stages after opting out.
+  const optedOut = runLaunch(true, { ...env, IFC_GPU_CDP_STAGE: '0', IFC_SCOREBOARD_STAGE_DIR: tmpdir() }, tempDir, [], tmpAsDrive);
+  assert.deepEqual([optedOut.stageDir, optedOut.provenance.fixturesStaged, lookups], [null, false, 1]);
   // A handed dir that is gone would make the child another launch than the one the wrapper checked: refused.
   assert.throws(() => runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: '/nonexistent/ifcx-stage' }, tempDir), /names a missing dir/);
   assert.deepEqual([runLaunch(true, { ...env, IFC_SCOREBOARD_STAGE_DIR: '' }, tempDir).provenance.fixturesStaged, lookups], [false, 1]);

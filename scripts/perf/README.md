@@ -1258,7 +1258,8 @@ parametric-objects PRs that touch ingest get a before and after.
   `chromeArgs`, over CDP `harness` (`wsl` or `native`: recorded, not yet compared), `fixturesStaged` and
   `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
   path's deepest mount is a Windows drive, read from `/proc/mounts` (drvfs, so a custom automount root counts and
-  a Linux mount nested under a drive does not;
+  a Linux mount nested under a drive does not; a path hidden by a later mount over an ancestor of its mount is
+  `unknown`;
   no mount table: `unknown`), `mixed` when some do; `direct` when
   the harness runs on Chrome's own host), and
   the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
@@ -1276,8 +1277,10 @@ parametric-objects PRs that touch ingest get a before and after.
   does not come within 60 s. The CDP connect, context, protocol sends, detach, closes, the open's own page reads and the post-open frame, GL and long-task
   reads (each 30 s: a page whose main thread is blocked longer fails the sample), the adapter and
   GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session has no timeout
-  of its own. Other page-level calls (e.g. the UI-quiet wait and the fingerprint and identity reads, which may hash
-  for minutes on a large model, and the warm-reopen preparation) have no timeout of their own, as in a local
+  of its own. The shell-quiet and UI-quiet waits poll at the page's pace but end over CDP at their cap plus the CDP bound:
+  a renderer busy that long fails the sample over CDP, where a local run marks it capped.
+  Other page-level calls (e.g. the fingerprint and identity reads, which may hash for minutes on a large model, and
+  the warm-reopen preparation) have no timeout of their own, as in a local
   launch. From WSL the run resolves Windows' temp dir once and copies each fixture there before its open, untimed, so
   Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine
   running the harness, not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`) and record
@@ -1301,8 +1304,12 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
   with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
   when set, and the installed Chrome on other hosts. Over CDP from WSL the fixtures and overlays are read from Windows'
-  temp dir (copied once, untimed; `IFC_GPU_CDP_STAGE=0` reads them in place instead, for both probes), and its
-  mesh, adapter and commit readbacks are bounded like the load probe's reads (the shell-quiet wait keeps its own cap). It records a
+  temp dir (copied once, untimed; `IFC_GPU_CDP_STAGE=0` reads them in place instead, for both probes, and wins over a
+  handed-down `IFC_SCOREBOARD_STAGE_DIR`, which must exist; any stage dir, handed down or looked up, must sit on a
+  Windows drive mount when the mount table can tell), and its
+  mesh, adapter and commit readbacks are bounded like the load probe's reads; the shell-quiet wait polls at the
+  page's pace and ends over CDP at its 15 s cap plus the CDP bound, failing the session (a renderer that never yields
+  cannot stop it in-page, and a pick armed on a stalled page would be tainted). It records a
   `mixed` or `unknown` read without refusing it (it never resumes or compares). When that dir is not found, the overlays sit in WSL's tmpdir and the run records
   a `9p` or `mixed` read. Provenance records the launch mode, the flags, the isolation and whether the run
   was inside benchmark admission (`timedEvidence`).

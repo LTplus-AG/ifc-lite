@@ -26,10 +26,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
-import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
+import { BOOT_OBSERVERS, SHELL_QUIET_CAP_MS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
 import { NVIDIA_ICD, wrapPageForCdpUpload } from './load-scoreboard-browser.mjs';
-import { closeProbeContext, exitAfterDrain, openProbeContext, privateDisplay, runLaunch, stageFile } from './load-scoreboard-launch.mjs';
+import { CDP_TIMEOUT_MS, closeProbeContext, exitAfterDrain, openProbeContext, privateDisplay, runLaunch, stageFile, withTimeout } from './load-scoreboard-launch.mjs';
 
 /** The installed Chrome's flags for a local launch off Linux (no Vulkan flags, no private display). */
 const LOCAL_ARGS = ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'];
@@ -92,7 +92,11 @@ async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, com
     const reads = upload ? upload.target : page; // over CDP its evaluate is bounded
     let quietTimeouts = 0; // picks armed while earlier work still ran
     const timed = async (files, overlayCommit) => {
-      if ((await waitShellQuiet(page)).timedOut) quietTimeouts++; // its own 15 s cap; a busy page counts, never throws
+      // Its polls run at the page's pace (raw page): a busy page counts toward quietTimeouts. Its in-page 15 s cap cannot
+      // stop a renderer that never yields, so over CDP the whole wait ends at that cap plus a CDP bound and the session
+      // fails: a pick armed while a stale wait still runs on a stalled page would be a tainted measurement.
+      const quiet = waitShellQuiet(page, { timeoutMs: SHELL_QUIET_CAP_MS });
+      if ((await (cdpUrl ? withTimeout(quiet, SHELL_QUIET_CAP_MS + CDP_TIMEOUT_MS, 'CDP shell-quiet wait') : quiet)).timedOut) quietTimeouts++;
       const open = await openAndWaitInteractive(reads, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
       if (open.clockFrom !== 'change event') throw new Error(`${fixture.name}: clock started at the ${open.clockFrom}`);
       return open;

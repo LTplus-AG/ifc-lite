@@ -538,7 +538,7 @@ export function SearchModalFilter() {
 
         {progress && progress.total > 0 && (
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <span className="relative h-1.5 w-32 overflow-hidden rounded bg-muted">
+            <span className="relative h-1.5 w-32 overflow-hidden rounded bg-border">
               <span
                 className="absolute left-0 top-0 h-full bg-primary transition-[width] duration-100"
                 style={{

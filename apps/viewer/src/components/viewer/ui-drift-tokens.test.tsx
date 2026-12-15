@@ -248,7 +248,11 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     const option = [...document.querySelectorAll('button')].find((b) => b.textContent === 'IfcSlab');
     assertTokens(option, 'hover:bg-muted');
     // The popover keeps PopoverContent's floating-surface frame instead of overriding it.
-    assertTokens(option!.closest('.bg-popover'), 'border-line-strong');
+    const popup = option!.closest<HTMLElement>('.bg-popover');
+    assertTokens(popup, 'border-line-strong', 'z-[120]');
+    // The override that stays: above dialogs (not the primitive's z-50) and as wide as the trigger.
+    assert.equal(popup!.classList.contains('z-50'), false);
+    assert.equal(popup!.style.width, 'var(--radix-popper-anchor-width)');
     assert.deepEqual(collectClassNames(document.body).filter((c) => RAW_PALETTE_OR_BW_CLASS.test(c)), []);
     click(option!);
     assert.deepEqual(picked, ['IfcSlab']);
@@ -256,10 +260,11 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
 
   it('script editor: its CodeMirror theme reads the semantic colour variables', () => {
     render(<CodeEditor value="console.log(1)" onChange={() => {}} />);
+    // Only CodeMirror's own theme rules (style-mod scopes them under `.ͼ…` classes).
     const css = [
-      ...[...document.querySelectorAll('style')].map((s) => s.textContent ?? ''),
+      ...[...document.querySelectorAll('style')].flatMap((s) => (s.textContent ?? '').split('}')),
       ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
-    ].join('\n');
+    ].filter((rule) => rule.includes('.ͼ')).join('\n');
     assert.match(css, /var\(--color-foreground\)/, 'editor text and caret follow the foreground token');
     assert.match(css, /var\(--color-popover\)/, 'tooltips sit on the popover token');
     assert.match(css, /var\(--ifl-line-strong\)/, 'tooltips take the floating-surface edge');

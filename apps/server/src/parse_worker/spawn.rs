@@ -58,26 +58,28 @@ enum Run {
 }
 
 impl<H: Send + 'static> Worker<H> {
-    /// Start `job` on `content`, its frames on a pipe (streaming jobs). A
-    /// worker that sends nothing for `silence` is killed as stalled.
+    /// Start `job` on `content`, its frames on a pipe (streaming jobs), the
+    /// worker held to `limit.cap`. A frame is refused past `limit.charge`,
+    /// which is all the server reserved to read it. A worker that sends
+    /// nothing for `silence` is killed as stalled.
     pub(crate) async fn start(
         mode: &Mode,
         job: Job,
         content: Bytes,
-        limit: u64,
+        limit: crate::admission::ParseLimit,
         silence: Option<Duration>,
         held: H,
     ) -> Result<Self, ApiError> {
         match mode {
-            Mode::Inline => Ok(Self::inline(job, content, limit, silence, held)),
+            Mode::Inline => Ok(Self::inline(job, content, limit.cap, silence, held)),
             Mode::Process(path) => {
-                let mut child = spawn(path, limit, Stdio::piped())?;
+                let mut child = spawn(path, limit.cap, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
                 let mut worker = Self {
-                    frames: Some(read_frames(stdout, limit)),
+                    frames: Some(read_frames(stdout, limit.charge)),
                     input: None,
                     run: Some(Run::Process(child)),
-                    limit,
+                    limit: limit.cap,
                     silence,
                     stopped: false,
                     held: Some(held),
@@ -230,7 +232,7 @@ impl<H: Send + 'static> Drop for Worker<H> {
 ///
 /// The worker writes to a spool file rather than a pipe, read only once it
 /// has exited: a result read while the worker still held it would sit in
-/// both processes at once, twice what the request was charged. Afterwards the
+/// both processes at once, uncharged in one of them. Afterwards the
 /// reservation is cut to the result's size, which is what stays resident.
 ///
 /// The spool goes under `spool_dir` (the cache directory: writable, and on

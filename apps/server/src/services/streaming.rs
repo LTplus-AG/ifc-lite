@@ -62,15 +62,13 @@ use tokio::sync::mpsc;
 pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a
-/// worker limited to `limit` bytes, killed if it sends nothing for `silence`
-/// (once the `200` is out, the request timeout no longer covers it).
+/// worker held to `limit`, killed if it sends nothing for `silence` (once the
+/// `200` is out, the request timeout no longer covers it).
 ///
-/// The admission is held until every holder is done: the worker (it keeps its
-/// memory until it has exited), the response stream (the channel can still
-/// hold emitted events after the worker exits), the data-model cache write,
-/// and the caller's own background writes (the parquet stream's geometry and
-/// symbolic cache). An Arc'd guard held by each releases on whichever
-/// finishes last.
+/// The admission is held until every holder is done (an Arc'd guard each):
+/// the worker (until it has exited), the response stream (its channel can
+/// outlive the worker), the data-model cache write, and the caller's own
+/// background writes (the parquet stream's geometry and symbolic cache).
 ///
 /// A client that goes away ends the worker's stdin: the worker stops meshing
 /// between chunks and skips `Complete`, but still finishes the data model for
@@ -79,7 +77,7 @@ pub fn process_streaming(
     mode: &Mode,
     job: Job,
     content: Bytes,
-    limit: u64,
+    limit: crate::admission::ParseLimit,
     silence: Option<Duration>,
     admission: Option<Arc<AdmissionGuard>>,
     data_model: Option<DataModelFill>,
@@ -394,7 +392,7 @@ pub(crate) fn test_stream(
         initial_batch_size,
         max_batch_size,
     };
-    process_streaming(&Mode::Inline, job, content, 0, None, None, None)
+    process_streaming(&Mode::Inline, job, content, Default::default(), None, None, None)
 }
 
 #[cfg(test)]

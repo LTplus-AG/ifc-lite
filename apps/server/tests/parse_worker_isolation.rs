@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Against the built server binary: a parse runs in a worker process with a
-//! hard memory limit, so a model that needs more than its share of the budget
-//! fails its own request (`413 PARSE_MEMORY_LIMIT`) and the server goes on
+//! hard memory limit, so a model that needs more than the budget leaves beside
+//! it fails its own request (`413 PARSE_MEMORY_LIMIT`) and the server goes on
 //! answering everyone else. Before the worker, the same parse ran inside the
 //! server and allocated past the budget; in a container that is the kernel
 //! OOM-killing the whole server.

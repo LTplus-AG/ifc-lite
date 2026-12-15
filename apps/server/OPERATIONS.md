@@ -63,11 +63,17 @@ Measured resident peaks, which the Linux worker is held to: about 37x the
 model for `parquet` on a 35 MB model of mostly flat geometry, 43x on extruded
 walls, and 71x (`parquet`) to 102x (`parse`) on a 6.8 MB model of 20,000
 round columns. The default factor of 48 covers typical models; a parse
-above its charge still runs, up to the cap. Several such parses at once can
-pass the budget together: the RSS breaker (`IFC_MEM_SHED_PCT`), which counts
-the workers, sheds new work meanwhile, and on Linux the kernel kills a worker
-before the server (below). Raise the factor on a box whose models are mostly
-curved, to run fewer of them at once. A worker
+above its charge still runs, up to the cap.
+
+So the budget bounds what is admitted, not what concurrent parses use: two
+parses that each run past their charge can pass it together. One parse alone
+never can. On Linux the RSS breaker (`IFC_MEM_SHED_PCT`), which counts the
+workers, sheds new work meanwhile, and if the cgroup runs out the kernel
+kills a worker before the server (below), whose request answers `503
+PARSE_WORKER_DIED`. On macOS and Windows neither applies, so nothing stops
+concurrent parses past their charges from swapping. Raise the factor, or
+lower `IFC_MAX_CONCURRENT_PARSES`, on a box whose models are mostly curved,
+to run fewer of them at once. A worker
 that passes its cap exits, and the request answers `413 PARSE_MEMORY_LIMIT`
 (a stream ends in an `error` event). A worker killed by a signal, the kernel
 OOM killer included, answers `503 PARSE_WORKER_DIED`. A stream's `error` event
@@ -236,7 +242,8 @@ different key anyway; if you are invalidating to reclaim space, re-issue the
 
 - RSS sampling reads `/proc/self/statm`, plus `/proc/<pid>/statm` of every
   running parse worker, every 500 ms (Linux; the breaker is
-  inert on other platforms - the semaphores still bound admissions there). The
+  inert on other platforms - the semaphores still bound admissions there, but
+  not parses past their charges, see Parse worker). The
   allocator was deliberately NOT swapped to jemalloc: the release matrix
   includes a musl target where that is a known build risk; the RSS source
   lives behind `admission::rss::resident_bytes_now()` if that decision is revisited.

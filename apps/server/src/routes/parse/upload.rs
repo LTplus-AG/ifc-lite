@@ -48,7 +48,7 @@ pub(crate) async fn admit_upload(
 const METADATA_PARSE_MEM_FACTOR: u64 = 4;
 
 /// Charge `admission` for parsing a `model_bytes` model in a worker, and
-/// return the worker's memory limit (`0`: none, the byte gate is off).
+/// return the charge and the worker's cap (both `0`: the byte gate is off).
 ///
 /// The charge is the model, which the server holds while it hands it over,
 /// plus the parse's share; the worker is held to all the budget leaves
@@ -61,7 +61,7 @@ pub(crate) async fn charge_parse(
     admission: &mut AdmissionGuard,
     kind: crate::parse_worker::JobKind,
     model_bytes: u64,
-) -> Result<u64, ApiError> {
+) -> Result<crate::admission::ParseLimit, ApiError> {
     let config = &state.config;
     // A metadata scan builds no geometry: its worker peaks at about 1.1-1.4x
     // the model (177 MB and 35 MB models, Linux release). A lower setting
@@ -78,8 +78,13 @@ pub(crate) async fn charge_parse(
     if limit.charge > 0 {
         admission.resize_to(model_bytes + limit.charge).await?;
     }
-    tracing::debug!(model_bytes, charge = limit.charge, cap = limit.cap, "Parse worker charged");
-    Ok(limit.cap)
+    tracing::debug!(
+        model_bytes,
+        charge = limit.charge,
+        cap = limit.cap,
+        "Parse worker charged"
+    );
+    Ok(limit)
 }
 
 /// [`request_cache_key`](super::cache_keys::request_cache_key) on the blocking pool, which is where every upload

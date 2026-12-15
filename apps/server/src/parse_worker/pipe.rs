@@ -50,8 +50,8 @@ pub(super) async fn read_frame(
     }))
 }
 
-/// A frame's declared length, refused past what the worker could have held:
-/// a frame is written from the worker's heap, so it is at most its limit.
+/// A frame's declared length, refused past `limit`: what the server reserved
+/// to read it (a stream's charge).
 pub(super) fn frame_len(len: u64, limit: u64) -> Result<usize, ApiError> {
     usize::try_from(len)
         .ok()

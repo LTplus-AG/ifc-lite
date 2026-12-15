@@ -5,26 +5,9 @@
 /** Blob and layer-registry authorizers derived from the websocket `authenticate` hook. */
 
 import { canWrite, type AuthenticateFn, type Principal } from './auth.js';
+import { BLOB_AUTH_ROOM, REGISTRY_AUTH_ROOM } from './room-token.js';
 import type { BlobAuthorizeFn } from './blob-route.js';
 import type { RegistryAuthorizeFn } from './layer-registry-route.js';
-
-/**
- * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
- * content-addressed and not room-scoped, but reusing the WS `authenticate`
- * hook keeps the credential scheme identical. Custom authenticators that
- * key off roomId see this sentinel and can grant/deny blob access
- * explicitly.
- */
-const BLOB_AUTH_ROOM = '__blobs__';
-
-/**
- * Derive a blob authorizer from the websocket `authenticate` hook so the
- * blob route shares the same token scheme. A null principal (bad/missing
- * token) is rejected; PUT/DELETE additionally require write capability,
- * GET/HEAD/list accept any authenticated principal.
- */
-/** Room key the registry authorizer authenticates against. */
-const REGISTRY_AUTH_ROOM = '__layer_registry__';
 
 /**
  * Derive a registry authorizer from the websocket `authenticate` hook —
@@ -49,6 +32,12 @@ export function makeRegistryAuthorizer(authenticate: AuthenticateFn): RegistryAu
   };
 }
 
+/**
+ * Derive a blob authorizer from the websocket `authenticate` hook so the
+ * blob route shares the same token scheme. A null principal (bad/missing
+ * token) is rejected; PUT/DELETE additionally require write capability,
+ * GET/HEAD/list accept any authenticated principal.
+ */
 export function makeBlobAuthorizer(authenticate: AuthenticateFn): BlobAuthorizeFn {
   return async (token, method, _hash) => {
     let principal: Principal | null;

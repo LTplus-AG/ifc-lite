@@ -85,14 +85,19 @@ export const CLASS_VERDICTS = ['clear', 'not-applicable'];
 // downstream).
 export const MIN_WHY_CHARS = 12;
 
+/** A reason that waves the class off, in the words models actually use. */
+const DISMISSAL_RE = /not[\s-]+applicable|\bn\/a\b|\bdo(?:es)?(?:\s+not|n't)\s+apply\b/i;
+
 /**
- * A `class_pass` row with no `verdict` key reads as `clear` (#13758): the Claude
- * CLI fallback wrote twelve real reasons and no labels. `clear` is accepted on
- * every class, so this grants nothing the model could not have written. A
- * verdict that is present but wrong (`null`, `"checked"`) is left as it is and
- * refused. Shared with `merge-class-pass.mjs` so both read a row the same way.
+ * A `class_pass` row with no `verdict` key gets one from its reason (#13758):
+ * the Claude CLI fallback wrote twelve real reasons and no labels. A reason
+ * that dismisses the class reads as `not-applicable`, so the wave-off check
+ * still refuses it on a sited class; anything else reads as `clear`. A verdict
+ * that is present but wrong (`null`, `"checked"`) is left as it is and refused.
+ * Shared with `merge-class-pass.mjs` so both read a row the same way.
  */
-export const withDefaultVerdict = (row) => ('verdict' in row ? row : { ...row, verdict: 'clear' });
+export const withDefaultVerdict = (row) =>
+  'verdict' in row ? row : { ...row, verdict: DISMISSAL_RE.test(String(row.why)) ? 'not-applicable' : 'clear' };
 
 /** @param {unknown} v */
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
@@ -153,7 +158,7 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
       fail(`\`class_pass[${i}]\` is not an object.`);
     }
     const row = withDefaultVerdict(given);
-    if (!('verdict' in given)) unlabelled.push(row.class);
+    if (row !== given) unlabelled.push(`${row.class}=${row.verdict}`);
     if (!DEFECT_CLASSES.includes(row.class)) {
       fail(`\`class_pass[${i}].class\` is ${JSON.stringify(row.class)}, which is not one of the rubric's classes.`);
     }
@@ -265,8 +270,8 @@ export function checkClassPass({ response, input, warn = (m) => console.log(m) }
   // Only once the pass is accepted, so a refused pass never logs rows as read.
   if (unlabelled.length > 0) {
     warn(
-      `::warning::class-pass: ${unlabelled.length} row(s) had no \`verdict\` and were read as ` +
-        `\`clear\`: ${unlabelled.join(', ')}.`,
+      `::warning::class-pass: ${unlabelled.length} row(s) had no \`verdict\` and were read ` +
+        `from their reason: ${unlabelled.join(', ')}.`,
     );
   }
 }

@@ -73,8 +73,10 @@ export function checkResumeLaunchMode(records, launch) {
   // two mixed plans may read different fixtures over 9P. Checked on every run, before anything is written: such a
   // run is not started (so an earlier record with that label never matches this one).
   if (UNMATCHED.has(launchLabel(launch))) {
-    throw new Error(`this run's fixture read is ${launch.fixtureRead} (${launchLabel(launch)}): its rows could never be resumed or compared. `
-      + 'Keep the measured fixtures on one side (all under a Windows drive mount, or all in WSL), or stage them in the Windows temp dir.');
+    const fix = launch.fixtureRead === 'mixed' ? 'Keep the measured fixtures on one side (all under a Windows drive mount, or all in WSL)'
+      : 'Check that --fixtures names a fixture and that /proc/mounts shows the Windows drives (WSL automount)';
+    throw new Error(`this run's fixture read is ${launch.fixtureRead ?? 'unrecorded'} (${launchLabel(launch)}): its rows could never be resumed or `
+      + `compared. ${fix}, or stage the fixtures in the Windows temp dir (IFC_GPU_CDP_STAGE=0 turns staging off).`);
   }
   const other = browserRecords(records).find((rec) => launchLabel(rec) !== launchLabel(launch));
   if (other) {
@@ -115,7 +117,8 @@ export function withTimeout(promise, ms, what) {
  * PowerShell's -Command, not from expanding %TEMP% in a cmd.exe shell.
  */
 export function windowsTempDir(env = process.env) {
-  if (!env.IFC_GPU_CDP_URL || !env.WSL_DISTRO_NAME) return null;
+  // IFC_GPU_CDP_STAGE=0: read the fixtures in place (to measure that read), never staged.
+  if (!env.IFC_GPU_CDP_URL || !env.WSL_DISTRO_NAME || env.IFC_GPU_CDP_STAGE === '0') return null;
   try {
     const winTemp = execFileSync('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', '[System.IO.Path]::GetTempPath()'], { cwd: '/mnt/c', encoding: 'utf8', timeout: 15000 }).trim();
@@ -173,30 +176,36 @@ export function measuredFixturePaths(fixtures, only, root) {
 }
 
 /**
- * Where WSL mounts the Windows drives, from a /proc/mounts text: drvfs mounts (`9p` with `aname=drvfs`, or `drvfs`),
- * wherever the automount root puts them (`/mnt/c`, or `/c` with `root=/`). null when the table is unreadable or has none.
+ * The mount table from a /proc/mounts text, each mount point (escapes decoded) with whether it is a Windows drive:
+ * drvfs (`drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it (`/mnt/c`, or `/c` with `root=/`).
+ * null when the table is unreadable or has no drive mount (drives mounted some other way, e.g. virtiofs): which reads
+ * are local is then unknown, never all 9P.
  */
 export function windowsDriveMounts(readMounts = () => readFileSync('/proc/mounts', 'utf8')) {
   let text;
   try { text = readMounts(); } catch { return null; } // swallow-ok: no mount table, so the read kind is unknown
-  const drvfs = ([, , type, opts = '']) => type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts));
-  const found = text.split('\n').map((entry) => entry.split(' ')).filter(drvfs)
-    .map(([, at]) => at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
-  // None found (drives mounted some other way, e.g. virtiofs): which reads are local is unknown, never all 9P.
-  return found.length ? found : null;
+  const mounts = text.split('\n').filter(Boolean).map((entry) => entry.split(' ')).map(([, at = '', type, opts = '']) => ({
+    at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
+    drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts)),
+  }));
+  return mounts.some((mount) => mount.drive) ? mounts : null;
 }
 
 /**
- * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: from its own disk when the path (symlinks
- * resolved) is under a Windows drive mount (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both.
- * `unknown` with no paths or no mount table (`mounts` null), and an unknown read matches no other launch.
+ * How Windows Chrome reads unstaged fixture `paths` handed over from WSL: each path (symlinks resolved) belongs to
+ * its deepest mount (on a tie the last listed, which the kernel shows over the others), so a Linux mount nested
+ * under or over a drive is not the drive. A later mount over an ancestor of a drive (tmpfs on /mnt) is not detected. On a Windows drive mount it reads its
+ * own disk (`direct`), else through \\wsl.localhost (`9p`); `mixed` when both. `unknown` with no paths or no mount
+ * table (`mounts` null), and an unknown read matches no other launch.
  */
 export function unstagedRead(paths, mounts) {
   if (!paths?.length || !mounts) return 'unknown';
+  const under = (real, at) => real === at || real.startsWith(at.endsWith('/') ? at : `${at}/`);
   const onWindowsDisk = paths.map((path) => {
     let real = path;
     try { real = realpathSync(path); } catch { /* swallow-ok: classified as given; a missing fixture fails where it opens */ }
-    return mounts.some((at) => real === at || real.startsWith(at.endsWith('/') ? at : `${at}/`));
+    const owner = mounts.filter((mount) => under(real, mount.at)).reduce((deepest, mount) => (mount.at.length >= (deepest?.at.length ?? -1) ? mount : deepest), null);
+    return owner?.drive === true;
   });
   return onWindowsDisk.every(Boolean) ? 'direct' : onWindowsDisk.some(Boolean) ? 'mixed' : '9p';
 }
@@ -264,11 +273,12 @@ let stdoutFailed = null;
 const stdoutFailure = (err) => {
   if (stdoutFailed) return;
   stdoutFailed = err;
-  process.exitCode = 1;
   process.stderr.once('error', () => { /* swallow-ok: stderr may share the closed pipe; the exit code still says it */ });
   process.stderr.write(`ERROR: stdout failed (${err.code ?? err.message}): the output is incomplete\n`);
 };
 process.stdout.on('error', stdoutFailure);
+// However the process ends, a failed write exits nonzero: a verdict code already set wins, a 0 becomes 1.
+process.on('exit', (code) => { if (stdoutFailed && !code) process.exitCode = 1; });
 
 /**
  * Exit once stdout has drained, `graceMs` later, so an attached Chrome's socket that never closed cannot keep the

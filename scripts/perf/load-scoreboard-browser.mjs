@@ -208,6 +208,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     phase = label;
     const sampler = pass === 'memory' && !cdpUrl ? startMemorySampler(profileDir) : null;
     const upload = cdpUrl ? await wrapPageForCdpUpload(context, page, { timeoutMs: cdpTimeoutMs }) : null;
+    const reads = upload ? upload.target : page; // over CDP its evaluate is bounded, also after the detach
     let open;
     try { open = await openAndWaitInteractive(upload ? upload.target : page, [staged?.path ?? fixture.path], { timeoutMs }); } finally {
       if (sampler) meta[`${label}Memory`] = sampler.stop();
@@ -215,7 +216,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     }
     // From in-page timestamps, at the measured boundaries (pick = originAbs .. interactive): canvas frames the viewer
     // rendered, and whether WebGL (the start screen's mark) drew around the pick. A counter that was never installed is null.
-    const counters = await page.evaluate(() => ({ frames: globalThis.__benchFrameTimes ?? null, gl: globalThis.__benchGl ?? null }));
+    const counters = await reads.evaluate(() => ({ frames: globalThis.__benchFrameTimes ?? null, gl: globalThis.__benchGl ?? null }));
     open.framesToInteractive = framesBetween(counters.frames, open.originAbs, open.originAbs + open.interactiveMs);
     open.presentTimesFromChangeMs = presentTimes(counters.frames, open.originAbs, open.originAbs + open.interactiveMs + 3000);
     open.webgl = webglAroundPick(counters.gl, open.originAbs, open.originAbs + open.interactiveMs);
@@ -228,7 +229,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     // A mark created now with an earlier startTime gets its trace ts from that startTime (Chrome; args.data.callTime holds the creation time).
     const markError = tracing ? await markTraceWindow(page, fromAbs, toAbs, open.originAbs) : null;
     Object.assign(open, { shell }, await waitUiQuiet(page, open.originAbs + open.interactiveMs, open.originAbs));
-    if (!early) Object.assign(shell, quietAtArm(await page.evaluate(readBenchLongTasks), shell.armAbs));
+    if (!early) Object.assign(shell, quietAtArm(await reads.evaluate(readBenchLongTasks), shell.armAbs));
     if (tracing) Object.assign(open, await stopCpuTrace(tracing, { spans: open.trace, file: join(outDir, `${tag}-${label}.cputrace.json.gz`) }));
     if (started && !tracing) open.cpuTime = { error: started.error };
     if (markError) open.cpuTime = { error: markError };
@@ -236,7 +237,7 @@ export async function browserSample({ chromium, executablePath, baseUrl, setRoot
     const memory = meta[`${label}Memory`] ?? null;
     // Identity pass (untimed, flag on): what the scene holds after this open, for the reopen verdict.
     if (pass === 'identity') meta.identityOpens.push({ label, identity: await readSceneIdentity(page) });
-    const fingerprint = await readOutputFingerprint(page);
+    const fingerprint = await readOutputFingerprint(page); // may hash every mesh byte: its own pace, as the identity read
     const f0 = (v) => (Number.isFinite(v) ? v.toFixed(0) : 'n/a');
     log?.(`  ${tag} ${pass} ${label}: first ${f0(open.firstFrameMs)} ms, interactive ${f0(open.interactiveMs)} ms, ui quiet ${open.uiQuietTimedOut ? 'capped' : `${f0(open.uiQuietMs)} ms`}, input delay ${f0(open.inputDelayMs)} ms${memory ? `, peak PSS ${f0(memory.peakPssMiB)} MiB` : ''}, path ${open.loadPaths.join(',')}`);
     const { identity, elements, identitySource } = openIdentity({ label, fingerprint, coldFingerprint });

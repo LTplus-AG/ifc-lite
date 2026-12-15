@@ -89,21 +89,22 @@ async function session({ chromium, executablePath, cdpUrl, baseUrl, fixture, com
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1`);
     upload = cdpUrl ? await wrapPageForCdpUpload(context, page) : null;
+    const reads = upload ? upload.target : page; // over CDP its evaluate is bounded
     let quietTimeouts = 0; // picks armed while earlier work still ran
     const timed = async (files, overlayCommit) => {
-      if ((await waitShellQuiet(page)).timedOut) quietTimeouts++;
-      const open = await openAndWaitInteractive(upload ? upload.target : page, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
+      if ((await waitShellQuiet(page)).timedOut) quietTimeouts++; // its own 15 s cap; a busy page counts, never throws
+      const open = await openAndWaitInteractive(reads, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
       if (open.clockFrom !== 'change event') throw new Error(`${fixture.name}: clock started at the ${open.clockFrom}`);
       return open;
     };
     const cold = await timed([file], false);
-    const { meshes } = await page.evaluate(readCommit, { path, key: KEY });
-    const pageInfo = await page.evaluate(() => ({ adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent }));
+    const { meshes } = await reads.evaluate(readCommit, { path, key: KEY });
+    const pageInfo = await reads.evaluate(() => ({ adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent }));
     if (!meshes) throw new Error(`${fixture.name}: the cold load holds no meshes`);
     const done = [];
     for (let i = 1; i <= commits; i++) {
       const open = await timed([writeOverlay(overlayDir, path, i)], true);
-      const got = await page.evaluate(readCommit, { path, key: KEY });
+      const got = await reads.evaluate(readCommit, { path, key: KEY });
       if (got.error || got.layers !== i + 1 || got.meshes !== meshes || !got.values.includes(`R${i}`)) {
         throw new Error(`${fixture.name} commit ${i} did not apply: ${JSON.stringify(got)}`);
       }

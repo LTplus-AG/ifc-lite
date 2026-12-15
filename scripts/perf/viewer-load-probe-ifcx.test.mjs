@@ -293,6 +293,37 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
     assert.match(viaWrapper.stderr, /measured with launch mode cdp, this run is local/);
     assert.equal(existsSync(join(ifcxOut, 'ifcx-plan.json')), false, 'no plan landed');
 
+    // A run whose own read is mixed (one fixture on a Windows drive, one in WSL) or unknown (no drive mount, e.g. CI)
+    // could never be resumed or compared: the wrapper refuses it before its plan lands, new or resumed.
+    const { symlinkSync } = await import('node:fs');
+    const inWsl = join(dir, 'in-wsl.ifcx'), onDrive = join(dir, 'on-drive.ifcx');
+    writeFileSync(inWsl, '{}');
+    if (existsSync('/mnt/c/Windows/win.ini')) symlinkSync('/mnt/c/Windows/win.ini', onDrive); else writeFileSync(onDrive, '{}');
+    // Mixed where C: holds win.ini, unknown where no drive is mounted (CI); any other host cannot be split this way.
+    const { windowsDriveMounts } = await import('./load-scoreboard-launch.mjs');
+    const { unstagedRead } = await import('./load-scoreboard-launch.mjs');
+    const splittable = ['mixed', 'unknown'].includes(unstagedRead([inWsl, onDrive], windowsDriveMounts()));
+    if (!splittable) console.log('# skipped the mixed-read wrapper case: this host cannot split a plan across a drive and WSL');
+    const splitPlan = join(dir, 'split-plan.json');
+    writeFileSync(splitPlan, JSON.stringify({ name: 'split', lanes: ['browser-cold'], rounds: 1, seed: 1,
+      fixtures: [{ name: 'wsl', path: inWsl }, { name: 'drive', path: onDrive }] }));
+    const inPlace = { ...env, IFC_GPU_CDP_URL: 'http://127.0.0.1:9', WSL_DISTRO_NAME: 'Ubuntu', IFC_GPU_CDP_STAGE: '0' };
+    const splitOut = join(dir, 'ifcx-split');
+    if (splittable) {
+    const split = spawnSync(process.execPath, [wrapper, 'run', '--aa', '--out', splitOut, '--plan', splitPlan, '--base-dist', dist, '--branch-dist', dist],
+      { encoding: 'utf8', env: inPlace });
+    assert.equal(split.status, 2);
+    assert.match(split.stderr, /this run's fixture read is (mixed|unknown)/);
+    assert.equal(existsSync(join(splitOut, 'ifcx-plan.json')), false, 'no plan landed');
+    const resumedOut = join(dir, 'ifcx-split-resumed');
+    mkdirSync(resumedOut);
+    writeFileSync(join(resumedOut, 'ifcx-plan.json'), JSON.stringify({ fixtures: [{ name: 'wsl', path: inWsl }, { name: 'drive', path: onDrive }] }));
+    const resumed = spawnSync(process.execPath, [wrapper, 'run', '--out', resumedOut, '--resume'], { encoding: 'utf8', env: inPlace });
+    assert.equal(resumed.status, 2);
+    assert.match(resumed.stderr, /this run's fixture read is (mixed|unknown)/);
+    assert.equal(existsSync(join(resumedOut, 'samples.jsonl')), false, 'no child ran');
+    }
+
     // An IFC_SCOREBOARD_STAGE_DIR inherited from an earlier shell is not the wrapper's: it resolves its own launch.
     const inherited = spawnSync(process.execPath, [wrapper, 'run', '--out', join(dir, 'ifcx-out-2'), '--base-dist', dist, '--branch-dist', dist,
       '--aa-reference', stagedRef], { encoding: 'utf8', env: { ...env, IFC_GPU_CDP_URL: 'http://127.0.0.1:9', IFC_SCOREBOARD_STAGE_DIR: '/nonexistent/stale-stage' } });
@@ -312,7 +343,7 @@ test('an A/A reference floors only runs of its own launch mode, refused before t
  * `cdp: false` runs the local launch instead (a fresh persistent profile), with IFC_GPU_CDP_URL unset.
  * `events.sequence` logs the arm, every input wait and every CDP send in order.
  */
-async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, cdp = true } = {}) {
+async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, hangAdapter = false, hangCounters = false, cdp = true } = {}) {
   const { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -362,7 +393,7 @@ async function cdpSampleRig({ hang = false, hangGpu = false, hangArm = false, ha
       if (fn.name === 'readBenchLongTasks') return [];
       const src = String(fn);
       if (src.includes('__benchSettle')) return undefined;
-      if (src.includes('__benchFrameTimes')) return { frames: [115], gl: { draws: 0, times: [] } };
+      if (src.includes('__benchFrameTimes')) return hangCounters ? never() : { frames: [115], gl: { draws: 0, times: [] } };
       if (src.includes('__benchLongTasks')) return { now: 1000, tasks: [] };
       if (src.includes('geometryResult')) return [{ name: 'm', identity: 'elements=1 hashed=0 bytes-hashed=1 unhashed=0 conflicts=0 sig=0000000100000001', elements: { 1: 'd1' }, unhashedIds: [], hashed: 0, dataHashed: 1, unhashed: 0, conflicts: 0, flat: { meshes: 1, triangles: 1, instancedElements: 0, signature: '1' }, entities: 1 }];
       if (src.includes('__ifc_lite_render_stats__')) return hangAdapter ? never() : { vendor: 'nvidia', architecture: 'blackwell' };
@@ -551,6 +582,22 @@ test('a CDP sample whose GPU-health read never answers after a clean open fails 
   }
 });
 
+test('a CDP sample whose post-open counter read never answers fails within its bound (#13035)', async () => {
+  for (const hangAt of ['hangCounters']) {
+    const { sampleArgs, restore } = await cdpSampleRig({ [hangAt]: true });
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new assert.AssertionError({ message: `${hangAt}: the CDP sample did not return within 5 s` })), 5000); });
+      const sample = await Promise.race([browserSample({ ...sampleArgs, cdpTimeoutMs: 100 }), deadline]);
+      assert.equal(sample.lanes['browser-cold'].ok, false, hangAt);
+      assert.match(sample.lanes['browser-cold'].error, /CDP page evaluate did not answer within 100 ms/);
+    } finally {
+      clearTimeout(timer);
+      restore();
+    }
+  }
+});
+
 test('a CDP sample whose adapter read never answers fails within its bound (#13035)', async () => {
   const { sampleArgs, restore } = await cdpSampleRig({ hangAdapter: true });
   let timer;
@@ -592,6 +639,8 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   const tempDir = () => { lookups++; return '/mnt/c/Temp'; };
   // A native-only run attaches no Chrome, so an exported IFC_GPU_CDP_URL neither tags it cdp nor blocks its resume.
   assert.deepEqual([runLaunch(false, env, tempDir).provenance.launchMode, lookups], ['local', 0]);
+  const { windowsTempDir } = await import('./load-scoreboard-launch.mjs');
+  assert.equal(windowsTempDir({ IFC_GPU_CDP_URL: 'http://127.0.0.1:9', WSL_DISTRO_NAME: 'Ubuntu', IFC_GPU_CDP_STAGE: '0' }), null, 'IFC_GPU_CDP_STAGE=0 reads in place');
   const cdp = runLaunch(true, env, tempDir);
   assert.deepEqual([cdp.stageDir, cdp.provenance.launchMode, cdp.provenance.fixturesStaged, lookups], ['/mnt/c/Temp', 'cdp', true, 1]);
   const unstaged = runLaunch(true, env, () => null);
@@ -604,7 +653,9 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
   const linux = mkdtempSync(join(tmpdir(), 'ifcx-read-'));
   try {
     writeFileSync(join(linux, 'a.ifcx'), '{}');
-    const driveMounts = () => ['/mnt/c', '/mnt/d']; // as /proc/mounts lists them by default; injected, so any host runs this
+    // The mount table is injected, so any host runs this: drives at /mnt/c and /mnt/d, as WSL mounts them by default.
+    const mountsOf = (...entries) => () => windowsDriveMounts(() => ['rootfs / ext4 rw 0 0', ...entries].join('\n'));
+    const driveMounts = mountsOf('C:\\ /mnt/c 9p rw,aname=drvfs;path=C:\\ 0 0', 'D: /mnt/d drvfs rw 0 0');
     const readOf = (paths, mounts = driveMounts) => runLaunch(true, wsl, noStage, paths, mounts).provenance.fixtureRead;
     assert.equal(readOf([join(linux, 'a.ifcx')]), '9p');
     assert.deepEqual([runLaunch(true, wsl, noStage, [], driveMounts).provenance.harness, runLaunch(true, env, noStage).provenance.harness], ['wsl', 'native'],
@@ -613,14 +664,27 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     assert.equal(readOf([join(linux, 'a.ifcx'), '/mnt/c/models/a.ifcx']), 'mixed');
     assert.equal(readOf([]), 'unknown', 'no paths: nothing to classify');
     // A custom automount root (root=/ gives /c): the mount table decides, not a fixed /mnt/ prefix.
-    assert.equal(readOf(['/c/model.ifcx'], () => ['/c']), 'direct');
-    assert.equal(readOf(['/home/user/model.ifcx'], () => ['/c']), '9p');
-    assert.equal(readOf(['/mnt/c/model.ifcx'], () => ['/c']), '9p', '/mnt/c is no drive mount under root=/');
+    const rootSlash = mountsOf('C: /c drvfs rw 0 0');
+    assert.equal(readOf(['/c/model.ifcx'], rootSlash), 'direct');
+    assert.equal(readOf(['/home/user/model.ifcx'], rootSlash), '9p');
+    assert.equal(readOf(['/mnt/c/model.ifcx'], rootSlash), '9p', '/mnt/c is no drive mount under root=/');
+    // A Linux mount nested under a drive owns its paths: the deepest mount decides.
+    for (const [at, type] of [['/mnt/c/linux', 'ext4'], ['/mnt/c/scratch', 'tmpfs']]) {
+      const table = mountsOf('C: /mnt/c drvfs rw 0 0', `none ${at} ${type} rw 0 0`);
+      assert.equal(readOf([`${at}/model.ifcx`], table), '9p', `${type} nested under the drive`);
+      assert.equal(readOf(['/mnt/c/models/model.ifcx'], table), 'direct', type);
+      assert.equal(readOf([`${at}ish/model.ifcx`], table), 'direct', 'a sibling of the nested mount is still the drive');
+    }
+    // A drive mounted under a Linux mount is the drive again.
+    assert.equal(readOf(['/data/win/model.ifcx'], mountsOf('none /data ext4 rw 0 0', 'C: /data/win drvfs rw 0 0')), 'direct');
+    // Mounted over the drive (same mount point, listed after it): the visible tmpfs owns the paths.
+    assert.equal(readOf(['/mnt/c/model.ifcx'], mountsOf('C: /mnt/c drvfs rw 0 0', 'none /mnt/c tmpfs rw 0 0')), '9p');
     assert.equal(readOf(['/mnt/cdrom/x.ifcx']), '9p', 'a sibling of a drive mount is not on it');
     assert.equal(readOf(['/mnt/c/model.ifcx'], () => null), 'unknown', 'no mount table: the read kind is unknown');
     const mountTable = ['C:\\134 /c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000 0 0', 'D: /my\\040drive drvfs rw 0 0',
       'rootfs / ext4 rw 0 0', 'share /y 9p rw,aname=other 0 0'].join('\n');
-    assert.deepEqual(windowsDriveMounts(() => mountTable), ['/c', '/my drive']);
+    assert.deepEqual(windowsDriveMounts(() => mountTable).filter((mount) => mount.drive).map((mount) => mount.at), ['/c', '/my drive']);
+    assert.deepEqual(windowsDriveMounts(() => mountTable).filter((mount) => !mount.drive).map((mount) => mount.at), ['/', '/y']);
     assert.equal(windowsDriveMounts(() => 'rootfs / ext4 rw 0 0\nC: /mnt/c virtiofs rw 0 0'), null, 'no drvfs mount found: unknown, not all 9P');
     assert.equal(windowsDriveMounts(() => { throw new Error('no /proc'); }), null);
     // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.
@@ -661,8 +725,8 @@ test('a resume or reference never mixes staged and 9P-read CDP rows, and the rep
   assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'mixed' }], viaNinep), /ran cdp\+mixed, this one is cdp\+9p/);
   assert.throws(() => checkResumeLaunchMode([{ launchMode: 'cdp', fixtureRead: 'unknown' }], viaNinep), /ran cdp\+unrecorded, this one is cdp\+9p/, 'an earlier unknown read is no launch to resume');
   // A run whose own read is unknown or mixed could never be resumed or compared: refused before it starts.
-  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'unknown' }), /this run's fixture read is unknown \(cdp\+unrecorded\)/);
-  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'mixed' }), /this run's fixture read is mixed \(cdp\+mixed\)/);
+  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'unknown' }), /this run's fixture read is unknown \(cdp\+unrecorded\).*--fixtures names a fixture.*WSL automount/);
+  assert.throws(() => checkResumeLaunchMode([], { launchMode: 'cdp', fixtureRead: 'mixed' }), /this run's fixture read is mixed \(cdp\+mixed\).*Keep the measured fixtures on one side/);
   // Two mixed plans may read different fixtures over 9P (the /mnt/c and /home fixtures swapped): never one launch.
   const mixedRead = { launchMode: 'cdp', fixturesStaged: false, fixtureRead: 'mixed' };
   assert.throws(() => checkResumeLaunchMode([mixedRead], viaNinep), /ran cdp\+mixed, this one is cdp\+9p/);
@@ -728,6 +792,13 @@ test('exitAfterDrain lets a slow stdout reader get every byte, and exits 1 on ou
   assert.equal(stalledOutcome.code, 1);
   const verdict = await outcomeOf(childOf('process.exitCode = 3; exitAfterDrain({ graceMs: 100, fallbackMs: 300 });'));
   assert.equal(verdict.code, 3, 'a verdict code already set survives a stalled reader');
+  // A failed write keeps a verdict already set, and a later exitCode = 0 does not hide it.
+  for (const [tail, want, hold] of [['process.exitCode = 3;', 3, true], ['setTimeout(() => { process.exitCode = 0; }, 50);', 1, true],
+    ['setTimeout(() => { process.exitCode = 0; }, 50);', 1, false]]) {
+    const child = childOf(`${tail} exitAfterDrain({ graceMs: 300, fallbackMs: 20000 });`, 'pipe', hold);
+    child.stdout.destroy();
+    assert.equal((await outcomeOf(child)).code, want, tail);
+  }
   assert.match(stalledOutcome.stderr, /stdout did not drain within 300 ms: the output is incomplete/);
 
   // A reader that closed its end: console.log swallows the EPIPE, the exit does not, with or without a handle open.

@@ -149,11 +149,13 @@ export function takeMapLoadFailureReportSlot(): boolean {
  * failure before MapLibre has a painter leaves its worker-pool `restart`
  * listener registered, which nothing public releases, and that listener keeps
  * the half-built map reachable. Capping the attempts caps what can be kept.
+ * A built map whose own setup then fails counts too (#13713): it is released,
+ * but each retry would take a fresh WebGL context for a bug that recurs.
  * Not a device verdict: the WebGL gate stays open.
  */
 const MAP_CONSTRUCTION_ATTEMPTS = 3;
 
-/** Count a constructor failure that did not latch the WebGL gate. */
+/** Count a constructor or post-build setup failure that did not latch the WebGL gate. */
 export function recordMapConstructionFailure(): void {
   mapConstructionFailures += 1;
 }

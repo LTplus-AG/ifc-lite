@@ -138,21 +138,22 @@ const LONE_LETTER = /(?<!\p{L})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
 const UNIT_LETTER = /(\d)\s*[mltgwnhsv](?!\p{L})(?![^\p{L}\p{N}]+[a-wyz](?![\p{L}\p{N}])(?!\s*=|\P{L}*s\d))/giu;
-/** French `ép.`, or `ep` before a dot or a number; a bare `EP` is a code. */
-const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})|ep(?=\s*[.\d]))\.?/giu;
+const CONDUCTIVITY = /w\s*\/\s*\(?\s*m\s*[·.*]?\s*k\s*\)?/giu;
+/** French `ép.`, or `ep` before a length; a bare `EP` is a code. */
+const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})\.?|ep\.?(?=\s*[\d.,]+\s*(?:mm|cm|m)(?!\p{L})))/giu;
 /** A French elision (`l'extérieur`, `d'outre-mer`). */
 const ELISION = /(?<!\p{L})[cdjlmnst]['’]\s*(?=\p{L}{2})/giu;
 const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})/giu;
 const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 /** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
-const ABBREVIATION = /(?<!\p{L})(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ä)\./giu;
+const ABBREVIATION = /(?<!\p{L})(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ä)(?:\.|$)/giu;
 /** Another material in a `:` wrapper part, typed here apart from the matcher's lists. */
 const SIDE_MATERIAL = /(?<!\p{L})(?:beton|béton|concrete|stahl\p{L}*|steel|acier|glas|glass|verre|holz|wood|bois|timber|pvc|eps|xps|gips|plâtre|ziegel|backstein|aluminium|kupfer|copper|zink|zinc|kunststoff|plastic)(?!\p{L})/iu;
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (text: string, now: string) => {
-  const affirmed = text.replace(THICKNESS, ' ');
+  const affirmed = text.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ');
   const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1');
   if (LETTER_PAIR.test(plainLetters)) return false;
   if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
@@ -189,7 +190,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
-  if (stone && (now === '11.015' || now === '21.007') && STONE_FINISHED.test(affirmed)) return false;
+  if (stone && now !== '02.002' && now !== '07.012' && STONE_FINISHED.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
   if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
   // A floor, roof or ceiling beside a worktop names a second form.

@@ -128,10 +128,11 @@ export const normalized = (name: string) =>
   nfkcDashed(name).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
 /**
  * Characters a name may hold for a decisive pick, after NFKC with every dash a hyphen: printable ASCII, the letters of German,
- * French, Italian, Spanish, Danish, Norwegian and Swedish, `λ` and `µ`, and common quotes and apostrophes, `°` and `×`. Anything else, an
+ * French, Italian, Spanish, Danish, Norwegian and Swedish, `λ` and `µ`, common quotes and
+ * apostrophes, and the unit and tolerance signs `°×·±®≤≥⁄`. Anything else, an
  * invisible or format character, a combining mark, a symbol or another script, may hide a key or another material.
  */
-const OUTSIDE = /[^\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×]/u;
+const OUTSIDE = /[^\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×·±®≤≥⁄]/u;
 /** Whether an authored name holds a character outside {@link OUTSIDE}'s closed set (`бетон`, `M̶D̶F̶`, `🅟🅤`, `Bew\ufff9ehrung`). */
 export const outsideCharset = (name: string) => OUTSIDE.test(nfkcDashed(name));
 

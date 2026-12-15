@@ -271,6 +271,8 @@ describe('sample material names (#13669, #13691)', () => {
       'MDF Platte \ufff9PU', 'Granitplatte \u00adPU',
       // Mutations on 8552e5b9a6: an undotted abbreviation, one doubled mark.
       'Granitplatte U A.', 'Granite plan;;de travail',
+      // /code-review on 340e12e41b: `EP` before a dot or a weight.
+      'Granite tiles + EP.', 'Granite tiles EP 25 kg',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -309,6 +311,8 @@ describe('sample material names (#13669, #13691)', () => {
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.
       'MDF Platte brut': '07.012', 'Sand lime brick roh': '02.002',
+      // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
+      'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
       'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
       'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };

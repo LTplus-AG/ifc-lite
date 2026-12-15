@@ -15,10 +15,12 @@ import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, contradicts, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
-/** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
-const ABBREVIATED = /(?<![a-z])(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ae)\./g;
-/** French `ép.` (épaisseur), also as `ep` before a dot or number; a bare `EP` is a code (Opus on a28d8566f1). */
-const THICKNESS = /(?<!\p{L})(?:ép|ep(?=\s*[.\d]))\.?/giu;
+/** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
+const ABBREVIATED = /(?<![a-z])(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ae)(?:\.|$)/g;
+/** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
+/** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
+const CONDUCTIVITY = /w\s*\/\s*\(?\s*m\s*[·.*]?\s*k\s*\)?/giu;
+const THICKNESS = /(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|m)(?!\p{L})))/giu;
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
  * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). A letter
@@ -124,12 +126,12 @@ export function undecided(
   // Only the keys that name this entry decide it; another key's words are then unknown (`MDF Granitplatte`, `Granite worktop` without the worktop entry).
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
   if (deciding.length === 0) return true;
-  // A character outside the closed set may hide a key or another material (`МDF Holz PVC`, `M̶D̶F̶ Holz`, `🅟🅤`).
+  // A character outside the closed set may hide another key or material (`M̶D̶F̶ Holz`, `🅟🅤 MDF Platte`, `MDF Holz: ρU`).
   if (outsideCharset(materialName)) return true;
   // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`, `plan;;de`), though the synonyms read it as one.
   if (/(?<!\p{L})plans?[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*de(?!\p{L})|(?<!\p{L})de[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*travail(?!\p{L})/iu.test(read)) return true;
   // The micro sign is a unit (`80 µm`).
-  const flat = folded(name.replace(THICKNESS, ' ').replace(/μ/gu, 'u'));
+  const flat = folded(name.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

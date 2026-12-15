@@ -31,7 +31,7 @@
 import { stagingPrefix } from '../core/plan.js';
 import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
-import type { DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
+import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
@@ -87,6 +87,8 @@ export interface ReadWorldResult {
   heads?: CommandCursor['heads'];
   /** `CommandCursor.readAt` once this read's commands are handed over (test doubles may omit it). */
   readAt?: Millis;
+  /** Pending commands whose comment could not be read: not applied, kept pending (#13768 review). */
+  held?: Command[];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -128,6 +130,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await completeAllContexts(client, repo, eligiblePrs);
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
+    raw.comments = { nodes: [...read.fill(raw.number, raw.comments.nodes)] }; // a null the REST read accounts for blocks no approval (#13768 review)
     const state = toPrState(raw, seenAt(raw));
     if (read.capped.has(raw.number)) state.readIncomplete = true; // too many comments to read: its commands wait (#13724 review)
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
@@ -139,7 +142,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
   const waits = (n: number) => readInPart(prs.find((x) => x.number === n), n, { prsIncomplete: raws.incomplete, closedPrs: raws.closed });
-  const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits);
+  const held: Command[] = [];
+  const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits, held);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -156,9 +160,9 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
-  // A PR or the control issue read as null had no window read: `readAt` waits for it (#13724 review).
-  const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
+  // A PR or the control issue read as null, or a PR with comments REST did not reach, holds `readAt` (#13724 review).
+  const unreadTarget = raws.incomplete || read.capped.size > 0 || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {

@@ -16,7 +16,7 @@
 
 import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
-import { GitHubApiError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
@@ -95,6 +95,8 @@ export interface CommentRead {
   covered(target: number | 'control', at: Millis): boolean;
   /** PRs with more comments since `floor` than REST reads: read in part, so their commands wait (#13724 review). */
   capped: Set<number>;
+  /** The window with its nulls filled from the REST read when that read accounts for each; else as it came. */
+  fill(target: number | 'control', nodes: ReadonlyArray<RawComment | null>): ReadonlyArray<RawComment | null>;
 }
 
 /**
@@ -122,30 +124,41 @@ export async function readComments(client: GitHubClient, api: string, windows: r
     comments.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floor) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
-  return { comments, covered, capped };
+  // A null after a readable comment made since `floor` is itself that recent, so the REST read listed it (or GitHub hides it).
+  const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
+    const first = nodes.find((c): c is RawComment => c !== null);
+    const accounted = viaRest.has(target) && nodes.every((c, i) => c !== null || (i > 0 && nodes[i - 1] !== null && Date.parse((nodes[i - 1] as RawComment).createdAt) >= floor));
+    if (!first || !nodes.includes(null) || !accounted) return nodes;
+    return (comments.get(target) ?? []).filter((c) => Date.parse(c.createdAt) >= Date.parse(first.createdAt));
+  };
+  return { comments, covered, capped, fill };
 }
 
 /**
  * A pending command about to apply, as its comment reads now: edited, deleted or no longer a command, it changes or
  * goes (#13724 review). Its author's write permission and the head it was made on are read again.
  */
-async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: (login: string) => Promise<boolean>): Promise<Command | null> {
-  let now: RawComment | null | undefined = read.comments.get(c.target)?.find((x) => x.databaseId === c.commentId);
+async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: (login: string) => Promise<boolean>): Promise<Command | null | 'unread'> {
+  let now: RawComment | null | 'unread' | undefined = read.comments.get(c.target)?.find((x) => x.databaseId === c.commentId);
   if (!now && !read.covered(c.target, c.createdAt)) now = await commentById(client, api, c.commentId);
+  if (now === 'unread') return now;
   if (!now || isBotComment(now) || !isQueueCommand(now.body)) return null;
   return { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now), authorCanWrite: await ask(c.author) };
 }
 
-async function commentById(client: GitHubClient, api: string, id: number): Promise<RawComment | null> {
+/** The comment now; null when GitHub says it is gone; `unread` on any other error, so it waits (#13768 review). */
+async function commentById(client: GitHubClient, api: string, id: number): Promise<RawComment | null | 'unread'> {
   try {
     return fromRest((await client.get<RestComment>(`${api}/issues/comments/${id}`)).data);
   } catch (error) {
-    if (error instanceof GitHubApiError && error.status === 404) return null; // deleted
-    throw error;
+    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+    if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410)) return null;
+    /* swallow-ok: the command stays pending, unapplied, and is fetched again next tick */
+    return 'unread';
   }
 }
 
-/** When the comment was last written; unknown (a `decide` then counts as late) when GitHub gives no time. */
+/** When the comment was last written; unknown when GitHub gives no time (a `decide` is then judged at read time). */
 function editedAt(c: RawComment): Millis | undefined {
   const at = Date.parse(c.updatedAt ?? '');
   return Number.isFinite(at) ? Math.max(at, Date.parse(c.createdAt)) : undefined;
@@ -153,7 +166,8 @@ function editedAt(c: RawComment): Millis | undefined {
 
 /**
  * The commands among the comments read not handed over yet, with the pending ones, oldest first. A pending command
- * whose PR reads in full now applies, so it is read again first; one still waiting is kept as stored.
+ * whose PR reads in full now applies, so it is read again first; one still waiting is kept as stored. `held` gets the
+ * pending ones whose comment could not be read: they are not applied and stay pending.
  */
 export async function collectCommands(
   client: GitHubClient,
@@ -163,6 +177,7 @@ export async function collectCommands(
   prs: ReadonlyMap<number, RawPr>,
   seenAt: (pr: RawPr) => Millis,
   waits: (target: number) => boolean,
+  held: Command[],
 ): Promise<Command[]> {
   const permission = new Map<string, Promise<boolean>>();
   const ask = (login: string) => {
@@ -177,7 +192,8 @@ export async function collectCommands(
     const n = typeof c.target === 'number' ? c.target : null;
     const pr = n === null ? undefined : prs.get(n);
     const next = n !== null && waits(n) ? c : await refreshPending(client, api, c, read, ask);
-    if (next) out.push(pr ? { ...next, prHeadSha: headAtComment(pr, next.createdAt, seenAt(pr)) } : next);
+    if (next === 'unread') held.push(c);
+    else if (next) out.push(pr ? { ...next, prHeadSha: headAtComment(pr, next.createdAt, seenAt(pr)) } : next);
   }
   for (const [target, list] of read.comments) for (const comment of list) {
     if (comment.databaseId === null || seen.has(comment.databaseId) || isBotComment(comment)) continue;

@@ -98,14 +98,15 @@ describe('comment windows (#13724)', () => {
     await expect(read(client)).rejects.toThrow('#77 has more than 10 pages of comments since the last read');
   });
 
-  it('reads a PR with more pages than REST reads in part: its commands wait, the tick goes on', async () => {
+  it('reads a PR with more pages than REST reads in part, holding `readAt` so the skipped comments are read again', async () => {
     const { gh, client } = harness();
-    scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [null] } })] });
+    scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [gql(5, '/queue approve-workflows'), null] } })] });
     gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
     flood(gh, 1);
     const { world } = await read(client);
-    expect(world.prs[0].readIncomplete).toBe(true);
-    expect(step(world).deferred).toEqual([1001]);
+    expect(world.prs[0]).toMatchObject({ readIncomplete: true, approvalUnread: true }); // REST did not reach the null
+    expect(step(world).deferred).toEqual([1001]); // the approval is refused (not a listed maintainer), not deferred
+    expect((await read(client)).readAt).toBe(READ_AT);
   });
 
   describe('a pending command', () => {
@@ -115,8 +116,8 @@ describe('comment windows (#13724)', () => {
       scriptRepo(gh, s);
       gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'write' } });
       for (const [path, r] of Object.entries(routes)) gh.on('GET', `${API}${path}`, r);
-      const { world } = await read(client, { ...CURSOR, pending: pending as never });
-      return { commands: world.commands, permissionCalls: gh.calls('GET', `${API}/collaborators/maintainer/permission`).length };
+      const { world, held } = await read(client, { ...CURSOR, pending: pending as never });
+      return { commands: world.commands, held, permissionCalls: gh.calls('GET', `${API}/collaborators/maintainer/permission`).length };
     };
 
     it('is kept as stored, with no request, while its PR is read in part', async () => {
@@ -152,26 +153,40 @@ describe('comment windows (#13724)', () => {
       expect(r.commands).toEqual([]);
     });
 
-    it('is fetched by id when no read reaches back to it: dropped on a 404, read again otherwise', async () => {
+    it('stays pending, unapplied, when its comment cannot be fetched', async () => {
+      const kept = { ...base, commentId: 10, target: 2, createdAt: NOW - 60_000 };
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(1)] });
+      gh.on('GET', `${API}/issues/comments/10`, { status: 403, body: { message: 'Forbidden' } });
+      const r = await read(client, { ...CURSOR, pending: [kept] });
+      expect(r.world.commands).toEqual([]);
+      expect(r.held).toEqual([kept]);
+    });
+
+    it('is fetched by id when no read reaches back to it: dropped on a 404 or 410, read again otherwise', async () => {
       const gone = { ...base, commentId: 10, target: 2, createdAt: NOW - 60_000 };
+      const gone410 = { ...base, commentId: 9, target: 2, createdAt: NOW - 70_000 };
       const kept = { ...base, commentId: 11, target: 2, createdAt: NOW - 50_000 };
-      const r = await pendingRead([gone, kept], { prs: [rawPr(1)] }, {
+      const r = await pendingRead([gone410, gone, kept], { prs: [rawPr(1)] }, {
+        '/issues/comments/9': { status: 410, body: { message: 'Gone' } },
         '/issues/comments/10': { status: 404, body: { message: 'Not Found' } },
         '/issues/comments/11': { status: 200, body: rest(11, '/queue hold', NOW - 50_000) },
       });
       expect(r.commands.map((c) => c.commentId)).toEqual([11]);
+      expect(r.held).toEqual([]); // dropped, not held
     });
   });
 
   it.each([
-    ['after', [gql(5, '/queue approve-workflows'), null], true],
-    ['before', [null, gql(5, '/queue approve-workflows')], false],
-  ] as const)('flags the approval unread when a null comment comes %s the latest one', async (_, nodes, unread) => {
+    ['after an approval older than the last read', [gql(5, '/queue approve-workflows', READ_AT - 60_000), null], true],
+    ['after a recent approval, and REST lists nothing newer', [gql(5, '/queue approve-workflows'), null], false],
+    ['before the approval', [null, gql(5, '/queue approve-workflows')], false],
+  ] as const)('flags the approval unread for a null comment %s only when nothing accounts for it', async (_, nodes, unread) => {
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [...nodes] } })] }, { 1: [] });
     expect((await read(client)).world.prs[0].approvalUnread === true).toBe(unread);
   });
 
-  it('leaves the edit time unknown when GitHub gives none, so a decide counts as late', async () => {
+  it('leaves the edit time unknown when GitHub gives none, so a decide is judged at read time', async () => {
     const c = { ...rest(12, '/queue hold'), updated_at: 'not a time' };
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [c] });
     expect((await read(client)).world.commands[0].updatedAt).toBeUndefined();

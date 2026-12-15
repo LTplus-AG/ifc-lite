@@ -191,7 +191,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
       return { prepared: p, state: 'pending' };
     }),
   };
-  state.cursor = { ...advanceCursor(state.cursor, world.commands, deferred), heads: read.heads ?? state.cursor.heads, readAt: read.readAt ?? state.cursor.readAt };
+  state.cursor = { ...advanceCursor(state.cursor, [...world.commands, ...(read.held ?? [])], [...deferred, ...(read.held ?? []).map((c) => c.commentId)]), heads: read.heads ?? state.cursor.heads, readAt: read.readAt ?? state.cursor.readAt };
   state.journal = journal;
   await deps.storage.put({ journal, cursor: state.cursor });
   await finishJournal(state, journal, deps, report);

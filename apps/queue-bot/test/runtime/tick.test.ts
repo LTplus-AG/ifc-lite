@@ -393,6 +393,16 @@ describe('runTick', () => {
     expect((storage.data.get('cursor') as { pending: { body: string }[] }).pending[0].body).toHaveLength(500);
   });
 
+  it('keeps a pending command whose comment could not be read as pending, unapplied and unreported (#13768 review)', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const hold = { commentId: 97, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue hold', grokRun: null, createdAt: T0 };
+    const read = stubRead(() => ({ prs: [pr(42)] }));
+    const { report } = await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), held: [hold] })));
+    expect(storage.data.get('cursor')).toMatchObject({ seen: [], pending: [hold] });
+    expect(report.commands).toEqual([]);
+  });
+
   it('a failed read fails the tick with its message, moving no cursor and applying nothing', async () => {
     const storage = new MemoryStorage();
     seed(storage, memory());

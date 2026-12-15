@@ -83,6 +83,8 @@ test('#13791 rejects software, unknown and mismatched renderer adapters', () => 
   assert.equal(isHardwareColdAbAdapter(hardware), true);
   for (const candidate of [
     null, { ...hardware, fallback: null }, { ...hardware, fallback: true },
+    { ...hardware, vendor: 'unknown', architecture: 'unknown', renderer: { vendor: 'unknown', architecture: 'unknown' } },
+    { ...hardware, vendor: 'intel', architecture: ' ', renderer: { vendor: 'intel', architecture: ' ' } },
     { ...hardware, renderer: null }, { ...hardware, description: 'SwiftShader' },
     { ...hardware, renderer: { vendor: 'intel', architecture: 'gen-12' } },
   ]) assert.equal(isHardwareColdAbAdapter(candidate), false);
@@ -113,9 +115,9 @@ test('#13791 records GPU launch switches without including caller arguments or p
   const session = {
     async send(method) {
       assert.equal(method, 'Browser.getBrowserCommandLine');
-      return { arguments: ['chrome', '--user-data-dir=/private/profile', '--enable-gpu', '--use-angle=vulkan'] };
+      return { arguments: ['chrome', '--user-data-dir=/private/profile', '--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan,Other', '--use-vulkan', '--disable-gpu-vsync'] };
     },
   };
-  assert.deepEqual(await readColdAbGpuFlags(session), ['--enable-gpu', '--use-angle=vulkan']);
+  assert.deepEqual(await readColdAbGpuFlags(session), ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan', '--disable-gpu-vsync']);
   assert.equal(await readColdAbGpuFlags({ send: async () => { throw new Error('unsupported'); } }), null);
 });

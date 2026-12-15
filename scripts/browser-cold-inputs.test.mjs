@@ -155,3 +155,58 @@ test('#3978 JSONL/report path aliases fail before creating any evidence', async 
     assert.equal(existsSync(jsonl), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+for (const [fault, error, count] of [
+  ['software', /requires an identifiable hardware WebGPU adapter/, 2],
+  ['cleanup', /cleanup failed/, 1],
+  ['origin', /did not load the viewer from the harness distribution server/, 2],
+  ['index', /did not load the viewer from the harness distribution server/, 2],
+  ['unreadable', /could not read the fixture at the expected size/, 2],
+  ['none', null, 2],
+]) {
+  test(`#13791 CDP harness exercises ${fault} with simulated browser transport`, async () => {
+    const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
+    const { createServer } = await import('node:net');
+    const { relative } = await import('node:path');
+    const root = mkdtempSync(join(tmpdir(), 'cold-ab-cdp-'));
+    try {
+      const reservation = createServer();
+      await new Promise((done, reject) => reservation.once('error', reject).listen(0, done));
+      const { port } = reservation.address();
+      await new Promise((done) => reservation.close(done));
+      const fixture = join(root, 'test.ifc');
+      const corpus = join(root, 'corpus.json');
+      const jsonl = join(root, 'runs.jsonl');
+      writeFileSync(join(root, 'index.html'), '<!doctype html>');
+      writeFileSync(fixture, 'synthetic fixture');
+      writeFileSync(corpus, JSON.stringify([{ name: 'test.ifc', path: relative(process.cwd(), fixture) }]));
+      const revision = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+      const run = spawnSync(process.execPath, [
+        '--import', 'tsx', '--import', './scripts/test-support/cold-ab/register.mjs', 'scripts/perf/browser-cold-ab.mts',
+        '--cdp-url', 'http://browser.invalid:9222', '--dist-branch', root, '--branch-revision', revision,
+        '--corpus', corpus, '--port', String(port), '--iters', '1', '--timeout-ms', '1000',
+        '--results-dir', join(root, 'samples'), '--jsonl', jsonl,
+      ], {
+        encoding: 'utf8', timeout: 15_000,
+        env: { ...process.env, COLD_AB_CALLS: join(root, 'calls.jsonl'), COLD_AB_CDP_FAULT: fault, COLD_AB_FINALIZE: 'present' },
+      });
+      assert.ok(existsSync(jsonl), run.stderr || run.error?.message);
+      const rows = readFileSync(jsonl, 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(rows.length, count);
+      if (error) {
+        assert.equal(run.status, 1);
+        for (const row of rows) {
+          assert.equal(row.ok, false);
+          assert.match(row.error, error);
+        }
+      } else {
+        for (const row of rows) {
+          assert.equal(row.ok, true, row.error);
+          assert.equal(row.fixtureRead, 'direct');
+          assert.equal(row.browserGpuFlags, null);
+          assert.match(row.browserGpuFlagsReason, /did not expose/);
+        }
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}

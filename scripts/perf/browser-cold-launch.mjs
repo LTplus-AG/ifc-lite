@@ -56,8 +56,11 @@ export async function openColdAbContext(browser, timeout, race, closeContext) {
 export function isHardwareColdAbAdapter(adapter) {
   if (adapter?.fallback !== false || !isHardwareAdapter(adapter.renderer)) return false;
   // Confirm the renderer used the adapter identified by the post-load probe.
-  const { vendor, architecture } = adapter.renderer ?? {};
-  if (!vendor || !architecture || vendor !== adapter.vendor || architecture !== adapter.architecture) return false;
+  const vendor = adapter.renderer?.vendor?.trim();
+  const architecture = adapter.renderer?.architecture?.trim();
+  const identified = (value) => Boolean(value) && value.toLowerCase() !== 'unknown';
+  if (!identified(vendor) || !identified(architecture)
+      || vendor !== adapter.vendor?.trim() || architecture !== adapter.architecture?.trim()) return false;
   return !/swiftshader|llvmpipe|lavapipe|software|warp|basic render|0x(?:c0de|008c)\b/i.test(
     [vendor, architecture, adapter.device, adapter.description].join(' '),
   );
@@ -75,7 +78,12 @@ export async function setColdAbCdpFile(session, path) {
 export async function readColdAbGpuFlags(session) {
   try {
     const { arguments: args } = await session.send('Browser.getBrowserCommandLine');
-    return args.filter((arg) => /^--(?:enable-gpu|disable-gpu|enable-webgpu|enable-unsafe-webgpu|ignore-gpu-blocklist|disable-software-rasterizer|(?:use-angle|use-gl|use-webgpu-power-preference)=[\w-]+)$/.test(arg));
+    return args.flatMap((arg) => {
+      if (/^--(?:enable-gpu|disable-gpu|enable-webgpu|enable-unsafe-webgpu|ignore-gpu-blocklist|disable-software-rasterizer|disable-gpu-vsync|use-vulkan(?:=[\w-]+)?|(?:use-angle|use-gl|use-webgpu-power-preference)=[\w-]+)$/.test(arg)) return [arg];
+      const features = arg.startsWith('--enable-features=') ? arg.slice('--enable-features='.length).split(',') : [];
+      const vulkan = features.filter((feature) => /^[\w-]*vulkan[\w-]*$/i.test(feature));
+      return vulkan.length ? [`--enable-features=${vulkan.join(',')}`] : [];
+    });
   } catch {
     // Chromium exposes this command only when launched with enable-automation.
     return null;

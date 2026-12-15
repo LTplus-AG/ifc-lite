@@ -34,12 +34,13 @@
 
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { startStaticServer } from './browser-static-server.js';
+import { attachColdAbFixture, coldAbFixturePath } from './browser-cold-cdp-fixture.js';
 import { runColdSample } from './browser-cold-sample.js';
 import { browserFixtureKey, validateBrowserFixtures } from './browser-cold-fixtures.js';
 import { requireSpanSource } from './browser-span-source.mjs';
 import { prepareBrowserOutputs } from './browser-cold-outputs.js';
 import { closeBrowserWithTimeout, closeContextWithTimeout, raceWithTimeout } from './browser-cold-teardown.js';
-import { coldAbBrowserArgs, coldAbViewerOrigin, isHardwareColdAbAdapter, openColdAbBrowser, openColdAbContext, readColdAbGpuFlags, setColdAbCdpFile } from './browser-cold-launch.mjs';
+import { coldAbBrowserArgs, coldAbViewerOrigin, isHardwareColdAbAdapter, openColdAbBrowser, openColdAbContext, readColdAbGpuFlags } from './browser-cold-launch.mjs';
 import { existsSync, readFileSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -242,25 +243,14 @@ samples: for (let iter = 1; iter <= ITERS; iter++) {
           });
         }
 
-        const sizeMB = statSync(fixture.path).size / (1024 * 1024);
+        const fixtureBytes = statSync(fixture.path).size;
+        const sizeMB = fixtureBytes / (1024 * 1024);
         const timeoutMs = Math.max(TIMEOUT_MS, sizeMB > 200 ? 600000 : sizeMB > 50 ? 300000 : TIMEOUT_MS);
         const indexBeforeSetup = indexServed;
         const fileSession = cdpUrl
           ? await raceWithTimeout(context.newCDPSession(page), CLOSE_TIMEOUT_MS, 'file input CDP session') : null;
-        if (fileSession) {
-          record.browserGpuFlags = await raceWithTimeout(readColdAbGpuFlags(fileSession), CLOSE_TIMEOUT_MS, 'CDP browser flags')
-            .catch(() => /* swallow-ok: command-line metadata unavailable */ null);
-        }
-        const attachFile = fileSession ? async (path: string) => {
-          let browserPath = path;
-          if (process.platform === 'linux' && /Windows/i.test(String(record.userAgent))) {
-            const mapped = spawnSync('wslpath', ['-w', path], { encoding: 'utf8', timeout: CLOSE_TIMEOUT_MS });
-            if (mapped.status !== 0 || !mapped.stdout.trim()) throw new Error('Could not map the fixture path for Windows Chromium');
-            browserPath = mapped.stdout.trimEnd();
-          }
-          await raceWithTimeout(setColdAbCdpFile(fileSession, browserPath), timeoutMs, 'CDP file selection');
-          // The sample-owned context closes the page and session in finally.
-        } : undefined;
+        let browserPath = resolve(fixture.path);
+        const attachFile = fileSession ? () => attachColdAbFixture(fileSession, page!, browserPath, fixtureBytes, CLOSE_TIMEOUT_MS) : undefined;
         const metrics = await runColdSample(bp, { fixturePath: fixture.path, timeoutMs, attachFile, afterSetup: async () => {
           if (cdpUrl && (new URL(page!.url()).origin !== viewerOrigin || indexServed === indexBeforeSetup)) {
             throw new Error('Attached Chromium did not load the viewer from the harness distribution server');
@@ -273,6 +263,14 @@ samples: for (let iter = 1; iter <= ITERS; iter++) {
           record = { ...record, ...isolation };
           if (!isolation.crossOriginIsolated || !isolation.sharedArrayBufferAvailable) {
             throw new Error('Viewer is not cross-origin isolated; worker-pool sample invalid');
+          }
+          if (fileSession) {
+            const pathInfo = coldAbFixturePath(browserPath, isolation.userAgent, CLOSE_TIMEOUT_MS);
+            browserPath = pathInfo.path;
+            record.fixtureRead = pathInfo.fixtureRead;
+            record.browserGpuFlags = await raceWithTimeout(readColdAbGpuFlags(fileSession), CLOSE_TIMEOUT_MS, 'CDP browser flags')
+              .catch(() => /* swallow-ok: command-line metadata unavailable */ null);
+            if (record.browserGpuFlags === null) record.browserGpuFlagsReason = 'Chromium did not expose Browser.getBrowserCommandLine';
           }
         } });
         if (metrics.streamCompleteMs == null || !metrics.totalMeshes) {
@@ -320,7 +318,7 @@ samples: for (let iter = 1; iter <= ITERS; iter++) {
           console.warn(`browser-cold-ab: WARNING ${diagnostic}; timings are not qualified as real-GPU numbers. For a real GPU from WSL use a Windows Chrome launcher (see scripts/perf/frame-gpu-chrome.ts).`);
         }
         // Separate visual artifact, captured after the observed timing boundary.
-        await page.screenshot({ timeout: CLOSE_TIMEOUT_MS, path: join(RESULTS_DIR,
+        await page.screenshot({ ...(cdpUrl ? { timeout: CLOSE_TIMEOUT_MS } : {}), path: join(RESULTS_DIR,
           `${label}-${browserFixtureKey(fixture.name)}-r${iter}.png`) });
         writeFileSync(join(RESULTS_DIR, `${label}-${browserFixtureKey(fixture.name)}-r${iter}.console.log`), bp.getConsoleLogs().join('\n'));
       } catch (err) {

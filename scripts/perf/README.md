@@ -4705,7 +4705,7 @@ PR description.
 **DELIBERATELY MANUAL — NOT WIRED INTO CI.** `node scripts/check-test-wiring.mjs`
 does not require a `package.json`/workflow entry for anything under
 `scripts/perf/` (the same carve-out `ab.sh`/`probe.sh` already use); nothing
-here runs on a PR. It launches a real, dedicated Chromium process per sample
+here runs on a PR. By default it launches a dedicated Chromium process per sample
 and is meant to be pointed at private multi-hundred-MB models — neither
 belongs on a shared runner. `.github/workflows/benchmark.yml` is the separate,
 CI-wired, advisory-only sibling and is unaffected.
@@ -4722,6 +4722,8 @@ cp scripts/perf/browser-corpus.example.json scripts/perf/browser-corpus.local.js
 # edit browser-corpus.local.json with real absolute paths, then:
 scripts/perf/browser-cold-ab.sh --corpus scripts/perf/browser-corpus.local.json
 ```
+
+Set `IFC_GPU_CDP_URL` (exported by the GPU PC launcher) or pass `--cdp-url` to attach to an existing Chromium. The harness rejects `--browser-executable` and `--headed` in this mode. Each sample uses a fresh browser context. Use `--viewer-origin` for a reachable tunnel or proxy and stage the fixture at a path that Chromium can read. WSL paths are converted before timing, and `fixtureRead` records `9p` for UNC paths and `direct` otherwise. CDP launch flags require Chromium's `--enable-automation`. Reports explain when Chromium withholds the flags.
 
 **Span-only release boundary (#7005):** the migration shipped in v10.4.0;
 the follow-up package release at `7eeffbb960596669f1a4cb5e0d01e980999e20f6`

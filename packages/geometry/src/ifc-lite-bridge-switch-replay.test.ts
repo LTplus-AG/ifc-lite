@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const wasm = vi.hoisted(() => {
   const calls: Array<[handle: number, name: string, value: unknown]> = [];
-  const state = { legacy: false, handles: 0 };
+  const state = { legacy: false, handles: 0, freed: [] as number[] };
   const parseGridLines = vi.fn((_content: string): Float32Array => new Float32Array());
 
   class MockIfcAPI {
@@ -38,7 +38,7 @@ const wasm = vi.hoisted(() => {
     setSkipSmallCuts(on: boolean) { calls.push([this.handle, 'setSkipSmallCuts', on]); }
     setSkipVoids(on: boolean) { calls.push([this.handle, 'setSkipVoids', on]); }
     parseGridLines(content: string) { return parseGridLines(content); }
-    free() {}
+    free() { state.freed.push(this.handle); }
   }
 
   return { init: vi.fn(async () => undefined), calls, state, parseGridLines, MockIfcAPI };
@@ -97,6 +97,7 @@ describe('IfcLiteBridge engine switch replay', () => {
   beforeEach(() => {
     wasm.calls.length = 0;
     wasm.state.legacy = false;
+    wasm.state.freed.length = 0;
     wasm.parseGridLines.mockReset();
   });
 
@@ -190,5 +191,24 @@ describe('IfcLiteBridge engine switch replay', () => {
     await bridge.init();
     expect(bridge.handle()).toBe('own');
     bridge.dispose();
+  });
+
+  // A forwarding Proxy around the bridge must still reach and free the handle
+  // (a `#private` handle needs its brand on the receiver; #13790 review).
+  it('frees the handle of a bridge used through a transparent Proxy', async () => {
+    const bridge = new Proxy(new IfcLiteBridge(), {});
+    await bridge.init();
+    const first = wasm.state.handles;
+    bridge.parseGridLines('IFC');
+    expect(wasm.parseGridLines).toHaveBeenCalledWith('IFC');
+    bridge.dispose();
+    expect(wasm.state.freed).toEqual([first]);
+    expect(bridge.isInitialized()).toBe(false);
+
+    await bridge.init();
+    const second = wasm.state.handles;
+    expect(second).not.toBe(first);
+    bridge.dispose();
+    expect(wasm.state.freed).toEqual([first, second]);
   });
 });

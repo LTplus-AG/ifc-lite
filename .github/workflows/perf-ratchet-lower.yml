@@ -165,9 +165,8 @@ jobs:
       # ceiling check passed); the measurer re-admits the raw artifact and
       # stamps the sha that run measured. A failed, cancelled or absent latest
       # run lowers nothing in this family, so no stale measurement moves a
-      # ceiling. Scheduled only (#13694): a workflow_dispatch run may be a
-      # qualification, diagnostic or instance run with no `browser-frames`
-      # artifact, and must neither hide nor stand in for the nightly.
+      # ceiling. Scheduled only (#13694): a dispatched run may be a
+      # qualification or diagnostic run with no `browser-frames` artifact.
       - name: Measure perf-ratchet browser-frames family (latest admitted main run)
         env:
           GH_TOKEN: ${{ github.token }}

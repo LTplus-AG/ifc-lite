@@ -152,13 +152,6 @@ async function unchangedPlan(
  */
 export const SHORT_OPERATION_TIMEOUT_MS = 60_000;
 
-/**
- * A cancelled write stops feeding the helper, which then refuses the short
- * payload and removes its own partial file. One still running this long
- * after that is hung and is killed.
- */
-export const CANCEL_GRACE_MS = 5_000;
-
 interface RunOptions {
   readonly payload?: Uint8Array;
   readonly signal?: AbortSignal;
@@ -213,21 +206,19 @@ async function runChild<T>(
   const stderr: Buffer[] = [];
   child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-  // Killing a helper mid-swap could leave a partial or missing destination,
-  // so it is killed only when it is hung: past the timeout of a payload-free
-  // operation, or past the grace period after a cancelled write.
+  // A write is never killed: a kill mid-swap could leave a partial or missing
+  // destination. Cancelling drops the unsent payload instead, so the helper
+  // refuses the short body and removes its own file. Only a payload-free
+  // operation past its timeout is killed.
   let stopped: ToolExecutionError | undefined;
   let aborted = false;
-  let grace: NodeJS.Timeout | undefined;
   const stop = (reason: ToolExecutionError) => {
     stopped ??= reason;
     child.kill('SIGKILL');
   };
   const onAbort = () => {
     aborted = true;
-    // Unsent payload is dropped; the helper sees a short body and cleans up.
     child.stdin.destroy();
-    grace = setTimeout(() => stop(cancelled('and its helper was stopped')), CANCEL_GRACE_MS);
   };
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = timeoutMs === undefined ? undefined : setTimeout(() => stop(new ToolExecutionError({
@@ -251,7 +242,6 @@ async function runChild<T>(
   }).finally(() => {
     signal?.removeEventListener('abort', onAbort);
     if (timer) clearTimeout(timer);
-    if (grace) clearTimeout(grace);
   });
   let inputError: NodeJS.ErrnoException | undefined;
   child.stdin.on('error', (error: NodeJS.ErrnoException) => {
@@ -281,7 +271,11 @@ async function runChild<T>(
   if (diagnostics) process.stderr.write(`${diagnostics}\n`);
   // A cancel that arrived after the helper finished does not undo its work.
   if (response.ok) return response.result;
-  if (aborted) throw cancelled('before it finished; nothing was written');
+  // Only the short body the cancel caused becomes CANCELLED; any other refusal
+  // (a changed path) is reported as itself.
+  if (aborted && response.code === 'EINVAL' && response.message.startsWith('Incomplete safe-write request payload')) {
+    throw cancelled('before it finished; nothing was written');
+  }
   if (response.code === 'SAFE_PATH_CHANGED') {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,

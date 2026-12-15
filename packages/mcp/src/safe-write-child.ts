@@ -289,14 +289,17 @@ function reapStaleTemps(leaf) {
   const escaped = leaf.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
   const storeTemp = new RegExp('^' + escaped + '\\.\\d+\\.' + UUID + '\\.tmp$');
   const cutoff = Date.now() - STALE_TEMP_MS;
-  for (const name of fs.readdirSync('.')) {
-    if (!HELPER_TEMP.test(name) && !storeTemp.test(name)) continue;
-    // swallow-ok: best-effort cleanup must never fail the write it precedes.
-    try {
-      const entry = fs.lstatSync(name);
-      if (entry.isFile() && entry.mtimeMs < cutoff) fs.unlinkSync(name);
-    } catch { /* swallow-ok */ }
-  }
+  // swallow-ok: best-effort cleanup must never fail the write it precedes
+  // (a write-only drop-box directory cannot even be listed).
+  try {
+    for (const name of fs.readdirSync('.')) {
+      if (!HELPER_TEMP.test(name) && !storeTemp.test(name)) continue;
+      try {
+        const entry = fs.lstatSync(name);
+        if (entry.isFile() && entry.mtimeMs < cutoff) fs.unlinkSync(name);
+      } catch { /* swallow-ok */ }
+    }
+  } catch { /* swallow-ok */ }
 }
 
 async function main() {

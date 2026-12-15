@@ -4,8 +4,7 @@
 
 /** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +15,7 @@ vi.mock('./safe-write-child.js', async (original) => {
   return { get SAFE_WRITE_CHILD_SOURCE() { return child.source ?? actual.SAFE_WRITE_CHILD_SOURCE; } };
 });
 
-const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS, CANCEL_GRACE_MS } = await import('./safe-write.js');
+const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS } = await import('./safe-write.js');
 const { prepareSafeWritePath } = await import('./safe-path.js');
 const { SAFE_WRITE_CHILD_SOURCE } = await import('./safe-write-child.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
@@ -56,19 +55,6 @@ describe('safe write helper lifecycle (#13675)', () => {
     setTimeout(() => abort.abort(), 100);
     await expect(write).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('nothing was written') });
     expect(await readdir(scratch)).toEqual([]);
-  }, 10_000);
-
-  it('kills a helper that is still running after a cancelled write', async () => {
-    // Runs in the anchor (scratch); the marker shows the helper has started.
-    child.source = `require('node:fs').writeFileSync('started', ''); ${HUNG}`;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const abort = new AbortController();
-    const write = writeOutputFile(join(scratch, 'out.ifc'), 'x', ctx(abort.signal));
-    const settled = expect(write).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('helper was stopped') });
-    await vi.waitFor(() => expect(existsSync(join(scratch, 'started'))).toBe(true), { timeout: 5000 });
-    abort.abort();
-    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS + 1);
-    await settled;
   }, 10_000);
 
   it('stops a hung payload-free operation after its timeout', async () => {
@@ -136,6 +122,18 @@ describe('safe write helper lifecycle (#13675)', () => {
     await writeOutputFile(join(scratch, 'out.ifc'), 'new', ctx());
     expect((await readdir(scratch)).sort()).toEqual(
       [...kept, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp', 'out.ifc'].sort());
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('writes into a directory it may not list', async () => {
+    const dropBox = join(scratch, 'drop');
+    await mkdir(dropBox);
+    await chmod(dropBox, 0o333);
+    try {
+      await writeOutputFile(join(dropBox, 'out.ifc'), 'x', ctx());
+    } finally {
+      await chmod(dropBox, 0o755);
+    }
+    expect(await readFile(join(dropBox, 'out.ifc'), 'utf-8')).toBe('x');
   });
 
   it('keeps a checkpoint store working after the model that granted its root unloads', async () => {

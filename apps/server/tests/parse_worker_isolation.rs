@@ -256,6 +256,9 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
             ("IFC_MEM_BUDGET_MB", "4096"),
             ("IFC_MAX_CONCURRENT_PARSES", "1"),
             ("IFC_ADMISSION_QUEUE_DEPTH", "0"),
+            // About the drop, not the limit: a debug-build worker beside the
+            // other tests can pass 48x the model on Linux.
+            ("IFC_PARSE_MEM_FACTOR", "150"),
         ],
     );
     let model = walls(40_000);

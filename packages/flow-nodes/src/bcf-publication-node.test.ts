@@ -56,6 +56,26 @@ function run(gateway: FlowHost['bcfWrites'], transport: FetchTransport, title = 
   return runFlow(doc, { host: { bim: createFakeBim().bim, networkGrants: allowed, networkTransport: transport, bcfWrites: gateway },
     registry: createStandardRegistry(), features: headlessFeatures() });
 }
+/**
+ * Hold every fetch until `parties` have arrived. An arrival counts even when
+ * its fetch fails, so one host's network error cannot leave the other
+ * waiting until the test times out.
+ */
+function barrierTransport(transport: FetchTransport, parties = 2) {
+  let arrivals = 0;
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const fetch: FetchTransport = async (url, init) => {
+    try {
+      return await transport(url, init);
+    } finally {
+      if (++arrivals === parties) release();
+      await barrier;
+    }
+  };
+  return { fetch, arrivals: () => arrivals };
+}
+
 async function namespaceDir(dir: string) { return join(dir, (await readdir(dir))[0], 'v2'); }
 async function entryDir(dir: string, id: string) { return join(await namespaceDir(dir), id.slice(0, 2), id.slice(0, 64)); }
 async function disk(dir: string): Promise<string> {
@@ -582,18 +602,11 @@ describe('native durable BCF publication (#7374)', () => {
     } finally { fault.mockRestore(); }
     const restored = createNativeBcfWriteGateway({ directory: dir });
     const competing = createNativeBcfWriteGateway({ directory: dir });
-    let arrivals = 0;
-    let release!: () => void;
-    const barrier = new Promise<void>(resolve => { release = resolve; });
-    const simultaneous: FetchTransport = async (url, init) => {
-      const response = await transport(url, init);
-      if (++arrivals === 2) release();
-      await barrier; return response;
-    };
+    const simultaneous = barrierTransport(transport);
     const results = await Promise.allSettled([restored, competing].map(host => host.check(entry.id, {
-      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous,
+      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous.fetch,
     })));
-    expect(arrivals).toBe(4); // Two resumers each complete the populated and empty next page.
+    expect(simultaneous.arrivals()).toBe(4); // Two resumers each complete the populated and empty next page.
     expect(results.filter(result => result.status === 'fulfilled').length).toBe(1);
     expect(results.filter(result => result.status === 'rejected').length).toBe(1);
     const guid = [...peer.state.topics.keys()][0];
@@ -603,6 +616,18 @@ describe('native durable BCF publication (#7374)', () => {
     const first = join(await entryDir(dir, entry.id), `${entry.id}.epochs`, '1');
     expect(await readdir(first)).toContain(`${entry.id}.checked-16.json`);
     expect(await readdir(first)).not.toContain(`${entry.id}.check-17.json`);
+  }, 30000); // #9165: 16 durable recovery checks plus two fresh hosts, like its neighbours.
+
+  it('releases the two-host barrier when one fetch fails', async () => {
+    let calls = 0;
+    const flaky: FetchTransport = async () => {
+      if (++calls === 1) throw new TypeError('fetch failed');
+      return new Response('ok');
+    };
+    const { fetch } = barrierTransport(flaky);
+    const url = new URL('http://127.0.0.1/');
+    const settled = await Promise.allSettled([fetch(url, {}), fetch(url, {})]);
+    expect(settled.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 
   it('refuses generation257 before sending while all256 real-effect receipts remain readable (#7374)', async () => {

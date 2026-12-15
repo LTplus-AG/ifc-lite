@@ -22,7 +22,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { scanTree as scanEscapeHatches } from '../lib/ts-escape-hatches.mjs';
-import { scanTree as scanUiDrift } from '../lib/ui-drift.mjs';
+import { scanTree as scanUiDrift, sum } from '../lib/ui-drift.mjs';
 import { countLines, isExempt, LIMIT, parseAllowlist } from '../lib/module-size-ratchet.mjs';
 import { parseAllowlist as parseFloatSortAllowlist, runCheck as runFloatSortCheck } from '../check-float-sort-comparators.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
@@ -223,15 +223,9 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
       .slice(0, 10);
   }
 
-  const uiDriftLive = scanUiDrift(root);
   const uiDriftBaseline = readJson(join(root, 'scripts/ui-drift-baseline.json')).totals;
   if (!uiDriftBaseline || typeof uiDriftBaseline !== 'object') throw new Error('scripts/ui-drift-baseline.json: missing totals');
-  const uiDriftGrand = Object.values(uiDriftLive.totals).reduce((a, b) => a + b, 0);
-  const uiDriftTopFiles = Object.entries(uiDriftLive.files)
-    .map(([path, counts]) => ({ path, total: Object.values(counts).reduce((a, b) => a + b, 0), ...counts }))
-    .filter((r) => r.total > 0)
-    .sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path))
-    .slice(0, 15);
+  const uiDrift = uiDriftSummary(scanUiDrift(root), uiDriftBaseline);
 
   const lintAndEffects = runOxlintAndEffects(root);
   const unusedRel = 'scripts/unused-locals-baseline.json';
@@ -280,7 +274,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
       jsxA11y: lintAndEffects.jsxA11y,
       setStateInEffect: lintAndEffects.setStateInEffect,
     },
-    uiDrift: { live: uiDriftLive.totals, grandTotal: uiDriftGrand, baseline: uiDriftBaseline, topFiles: uiDriftTopFiles },
+    uiDrift,
     unusedLocals: {
       budget: {
         source: allowlistSourceLabel(unusedRaw, readCommitFile(root, fullCommit, unusedRel), 'baseline-json'),
@@ -317,6 +311,21 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   };
 }
 
+/** UI drift section of a `scanTree` result: counted drift is the score; #13381's preserved sites ride beside it. */
+export function uiDriftSummary(scan, baseline) {
+  const topFiles = Object.entries(scan.files).map(([path, counts]) => ({ path, total: sum(counts), ...counts }))
+    .filter((r) => r.total > 0).sort((a, b) => b.total - a.total || cmpAscii(a.path, b.path)).slice(0, 15);
+  const preserved = { totals: scan.preserved.totals, total: sum(scan.preserved.totals) };
+  return { live: scan.totals, grandTotal: sum(scan.totals), baseline, topFiles, preserved };
+}
+
+/** Names raw = preserved + counted so a reclassification never reads as progress. */
+export function formatUiDriftLine({ live: ud, grandTotal, preserved }) {
+  return `UI Drift (live):              ${grandTotal} total` +
+    ` (native=${ud['native-control']}, palette=${ud['palette-class']}, arb=${ud['arbitrary-value']}, hex=${ud['hex-literal']}, bw=${ud['bw-class']})` +
+    `; raw ${grandTotal + preserved.total} = ${preserved.total} preserved + ${grandTotal} counted`;
+}
+
 export function formatDirtyFlag(dirty) {
   if (dirty === null || dirty === undefined) return ' [git status unknown]';
   return dirty ? ' [DIRTY WORKTREE]' : ' [clean]';
@@ -349,11 +358,7 @@ function printHumanSummary(s) {
   );
   console.log(`jsx-a11y (live):              ${s.lintAndReact.jsxA11y.warnings} warnings / ${s.lintAndReact.jsxA11y.files} files`);
   console.log(`set-state-in-effect (live):   ${s.lintAndReact.setStateInEffect.warnings} warnings`);
-  const ud = s.uiDrift.live;
-  console.log(
-    `UI Drift (live):              ${s.uiDrift.grandTotal} total` +
-      ` (native=${ud['native-control']}, palette=${ud['palette-class']}, arb=${ud['arbitrary-value']}, hex=${ud['hex-literal']}, bw=${ud['bw-class']})`,
-  );
+  console.log(formatUiDriftLine(s.uiDrift));
   console.log(
     `Unused Locals (budget JSON):  ${s.unusedLocals.budget.total} across ${s.unusedLocals.budget.packagesNonZero}/${s.unusedLocals.budget.packagesMeasured} packages`,
   );

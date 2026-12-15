@@ -51,8 +51,9 @@ import {
   worldBox,
   type SceneView,
 } from './playground-scene-view';
+import { STAGE_NIGHT_HEX } from './use-mcp-page';
 
-const NIGHT = 0x0a0a0c;
+const NIGHT = STAGE_NIGHT_HEX;
 
 export function createScene(container: HTMLElement): SceneHandle {
   // ── Renderer ─────────────────────────────────────────────────────────────

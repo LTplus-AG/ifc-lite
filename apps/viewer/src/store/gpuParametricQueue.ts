@@ -119,20 +119,20 @@ export function markGpuParametricInFlight(
 ): void {
   if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
   if (expectedModelGeneration !== undefined && expectedModelGeneration !== gpuParametricModelGeneration(modelId)) return;
-  const next = (inFlightByModel.get(modelId) ?? 0) + delta;
-  if (next <= 0) {
-    inFlightByModel.delete(modelId);
-    // If a superseded drain just released the final in-flight count after recovery already restored this model,
-    // reconcile prior failures and notify observers now that the model is idle (#13182).
-    if (delta < 0 && reconcileFullReplayIfIdle(modelId)) {
-      pruneRetainedIfFullyReplaced(modelId);
-      modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
-      globalRevision++;
-      emit({ kind: 'drained', modelId });
-    }
-  } else {
-    inFlightByModel.set(modelId, next);
+  changeInFlightCount(modelId, delta);
+  // A superseded drain can release the final in-flight count after recovery restored the model.
+  if (delta < 0 && reconcileFullReplayIfIdle(modelId)) {
+    pruneRetainedIfFullyReplaced(modelId);
+    modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
+    globalRevision++;
+    emit({ kind: 'drained', modelId });
   }
+}
+
+function changeInFlightCount(modelId: string, delta: number): void {
+  const next = (inFlightByModel.get(modelId) ?? 0) + delta;
+  if (next <= 0) inFlightByModel.delete(modelId);
+  else inFlightByModel.set(modelId, next);
 }
 
 /** Drop retained IFGP blobs once a model has no pending blobs, no failed entities, and zero adopted GPU entities (e.g. 100% CPU-fallback remeshed). */
@@ -147,7 +147,10 @@ export function noteGpuParametricDrained(
   modelId: string,
   entityIds?: readonly number[],
   failedEntityIds?: readonly number[],
+  options?: { completeInFlight?: boolean },
 ): void {
+  // Settle the count and outcome together so replay cannot prune a newly adopted batch's retained blob.
+  if (options?.completeInFlight) changeInFlightCount(modelId, -1);
   if (entityIds && entityIds.length > 0) {
     let set = entityIdsByModel.get(modelId);
     if (!set) {

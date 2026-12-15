@@ -13,6 +13,8 @@ describe('gross geometry transport #8875', () => {
     postGeometryWorkerInit(worker, { skipVoids: true, gpuParametric: true }, null);
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'set-gpu-parametric', enabled: true });
     expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'set-skip-small-cuts', enabled: false, skipVoids: true });
+    postGeometryWorkerInit(worker, { gpuParametricClassMask: 1 << 3 }, null);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'set-gpu-parametric', enabled: 1 << 3 });
     postGeometryWorkerInit(worker, undefined, null);
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'set-gpu-parametric', enabled: false });
     expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'set-skip-small-cuts', enabled: false, skipVoids: false });

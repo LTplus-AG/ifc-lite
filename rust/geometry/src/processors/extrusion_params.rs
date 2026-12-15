@@ -12,7 +12,7 @@
 
 use crate::placement::Axis2Placement;
 use crate::{Error, Result, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
 /// The extrusion axis of an `IfcExtrudedAreaSolid` or a subtype.
@@ -43,7 +43,7 @@ impl ExtrusionParams {
         name: &str,
     ) -> Result<Self> {
         let direction_attr = entity
-            .get(2)
+            .attr(slot::IfcExtrudedAreaSolid::EXTRUDED_DIRECTION)
             .ok_or_else(|| Error::geometry(format!("{name} missing ExtrudedDirection")))?;
         let direction_id = direction_attr
             .as_entity_ref()
@@ -78,10 +78,10 @@ impl ExtrusionParams {
         let direction = Vector3::from(crate::math::v3::unoverflowed(ratios));
 
         let depth = entity
-            .get_float(3)
+            .real_at(slot::IfcExtrudedAreaSolid::DEPTH)
             .ok_or_else(|| Error::geometry(format!("{name} missing Depth")))?;
 
-        let position = match decoder.resolve_optional(entity, 1)? {
+        let position = match decoder.resolve_optional(entity, slot::IfcSweptAreaSolid::POSITION.index())? {
             Some(pos) => Some(Axis2Placement::read_3d(&pos, decoder)?.matrix()),
             None => None,
         };

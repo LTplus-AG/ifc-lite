@@ -165,6 +165,9 @@ mod parquet_optimized_tests;
 mod json_tests;
 
 #[cfg(test)]
+mod json_cache_version_tests;
+
+#[cfg(test)]
 mod cancellation_tests;
 
 #[cfg(test)]

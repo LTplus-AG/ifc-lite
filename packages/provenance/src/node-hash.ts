@@ -163,8 +163,13 @@ export type ResolvedNode =
 
 const U32_MAX = 0xffff_ffff;
 
+/** A `geometry-mesh` payload the Rust wire types cannot hold. */
+export class PayloadDomainError extends Error {
+  override name = 'PayloadDomainError';
+}
+
 function outOfDomain(what: string, detail: string): never {
-  throw new Error(
+  throw new PayloadDomainError(
     `@ifc-lite/provenance: geometry-mesh payload is out of domain: ${what} ${detail}. ` +
       'The encoding in spec §3.1 is a verbatim port of the Rust kernel wire format ' +
       '(rust/processing/src/determinism.rs), whose fields are u32 / u8 / f32 / f64. Values ' +
@@ -209,7 +214,7 @@ function assertF32Array(vals: ArrayLike<number>, what: string): void {
  * a gap no golden vector could ever pin, because it is about which payloads
  * are refused, not about how an accepted payload encodes.
  */
-function assertGeometryMeshDomain(payload: GeometryMeshPayload): void {
+export function assertGeometryMeshDomain(payload: GeometryMeshPayload): void {
   assertU32(payload.expressId, 'expressId');
   if (
     typeof payload.geometryClass !== 'number' ||
@@ -266,7 +271,7 @@ function computeGeometryMeshHash(payload: GeometryMeshPayload): string {
   return `fnv1a64:${hex64(top)}`;
 }
 
-function bytesToHex(bytes: Uint8Array): string {
+export function bytesToHex(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
   return out;

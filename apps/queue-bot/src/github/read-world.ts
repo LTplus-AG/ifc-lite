@@ -29,7 +29,9 @@
  */
 
 import { stagingPrefix } from '../core/plan.js';
+import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
+import { approvalMatters } from '../core/readiness.js';
 import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
@@ -38,39 +40,23 @@ import {
   CONTEXTS_PAGE_QUERY,
   buildContextsBatchQuery,
   buildWorldQuery,
-  grokMarker,
-  headAtComment,
-  isBotComment,
-  isQueueCommand,
   toPrState,
-  type RawComment,
   type RawContexts,
   type RawContextsBatchPage,
   type RawContextsPage,
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
-import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
-import { addPrNode, readableComments } from './null-nodes.js';
-import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
+import { LabelProvenance } from './label-provenance.js';
+import { addPrNode } from './null-nodes.js';
+import { collectCommands, commentFloor, READ_HORIZON_MS, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow } from './comment-read.js';
+import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
-import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
+import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
-/** Which `/queue` comments were already handed to a tick. */
-export interface CommandCursor {
-  /** Comments older than this are never commands (set at first boot: no replay of history). */
-  since: Millis;
-  /** Comment ids already processed at or after `since`. Bounded by the runtime. */
-  seen: number[];
-  /**
-   * When the reader first saw each read PR at its current head. An approval
-   * comment binds to a head only when written after this (`headAtComment`).
-   * Rebuilt each read from the PRs read; optional for older stored cursors.
-   */
-  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor; labelEvents?: LabelEventCache; review?: ReviewProgress }>;
-}
+export type { CommandCursor } from './comment-read.js';
 
 export interface PrMeta {
   title: string;
@@ -84,6 +70,8 @@ export interface ReadWorldOptions {
   memory: DoMemory;
   now: Millis;
   cursor: CommandCursor;
+  /** Told the policy as soon as it is read, so a read that fails later still names the control issue (#13724 review). */
+  onPolicy?: (policy: QueuePolicy) => void;
   pageSize?: number;
   maxPages?: number;
 }
@@ -98,6 +86,12 @@ export interface ReadWorldResult {
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
   heads?: CommandCursor['heads'];
+  /** `CommandCursor.readAt` once this read's commands are handed over (test doubles may omit it). */
+  readAt?: Millis;
+  /** `CommandCursor.floors` for the next read. */
+  floors?: Record<string, Millis>;
+  /** Pending commands whose comment could not be read: not applied, kept pending (#13768 review). */
+  held?: Command[];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -108,7 +102,6 @@ export class PolicyUnavailableError extends Error {
 }
 
 const RAW_ACCEPT = 'application/vnd.github.raw+json';
-const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
 export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult> {
   const { client, repo, memory, now } = opts;
@@ -117,11 +110,16 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
 
   const base = await readBase(client, api);
   const policy = await readPolicy(client, api, base.sha);
+  opts.onPolicy?.(policy);
 
   const batchPrs = new Set<number>();
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
+  const floorOf = (t: number | 'control') => commentFloor(opts.cursor, now, t);
+  const read = await readComments(client, api, raws.windows, floorOf, policy.controlIssue, now);
+  const ask = writeAccess(client, api);
+  const keepAnchor = new Set<number>();
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -138,16 +136,26 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await completeAllContexts(client, repo, eligiblePrs);
   const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
+    raw.comments = { nodes: [...read.fill(raw.number, raw.comments.nodes)] }; // a null the REST read accounts for blocks no approval (#13768 review)
     const state = toPrState(raw, seenAt(raw));
+    if (read.capped.has(raw.number)) state.readIncomplete = true; // too many comments to read: its commands wait (#13724 review)
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
+    // The approval comment is an approve command: it stands only while its maintainer author holds write. Unknown
+    // write keeps the anchor, as an unread null does (#13768 review).
+    const by = state.workflowApproval?.by;
+    const writes = by && approvalMatters(state, policy) && policy.maintainers.some((m) => m.toLowerCase() === by.toLowerCase()) ? await ask(by) : true;
+    if (writes !== true) state.workflowApproval = null;
+    if (writes === 'unread') keepAnchor.add(raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-  const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
+  const waits = (n: number) => readInPart(prs.find((x) => x.number === n), n, { prsIncomplete: raws.incomplete, closedPrs: raws.closed });
+  const held: Command[] = [];
+  const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits, held, ask);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -157,12 +165,20 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {
     const key = String(pr.number);
-    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    const prior = opts.cursor.heads?.[key]?.workflowApproval;
+    // A null comment may hide the approval: keep its anchor for the next read, approve nothing now (#13724 review).
+    const approval = pr.approvalUnread || keepAnchor.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
+  // A PR or the control issue read as null holds `readAt`; a PR with comments REST did not reach holds its own floor, as
+  // does one with a floor that was not read this tick (#13724 review). Only that PR waits, not the repo.
+  const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
+  // A PR gone from a full read for an hour is out of the queue, and its floor is past the horizon: it is dropped.
+  const notRead = Object.entries(opts.cursor.floors ?? {}).filter(([k, at]) => !read.comments.has(Number(k)) && (raws.incomplete || at > now - READ_HORIZON_MS)).map(([k]) => Number(k));
+  const floors = Object.fromEntries([...notRead, ...read.capped].map((n) => [String(n), floorOf(n)]));
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, floors, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {
@@ -193,8 +209,7 @@ interface QueriedPrs {
   prs: RawPr[];
   incomplete: boolean; // a PR node came back null
   closed: number[]; // batch PRs whose alias read as closed or merged
-  /** Every comment on the queried PRs, with its target (and the PR, for the head it was made on). */
-  comments: Array<{ target: number | 'control'; comment: RawComment; pr: RawPr | null }>;
+  windows: CommentWindow[]; // the comment windows read, a PR's once per copy
 }
 
 async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy, batchPrs: number[], opts: ReadWorldOptions): Promise<QueriedPrs> {
@@ -203,7 +218,7 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   const pageSize = opts.pageSize ?? 5;
   const maxPages = opts.maxPages ?? Math.ceil(200 / pageSize);
   const byNumber = new Map<number, RawPr>();
-  const comments: QueriedPrs['comments'] = [];
+  const windows: CommentWindow[] = [];
   let after: string | null = null;
   let incomplete = false;
   const closed: number[] = [];
@@ -219,15 +234,16 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
         const extra = r[`pr${n}`];
         if (extra?.state === 'OPEN') found.push(extra); else if (extra) closed.push(n); else if (extra === null) incomplete = true;
       }
-      for (const c of readableComments(r.control?.comments.nodes ?? [], `control issue #${policy.controlIssue}`)) comments.push({ target: 'control', comment: c, pr: null });
+      if (r.control) windows.push({ target: 'control', nodes: r.control.comments.nodes });
     }
     for (const pr of found) {
-      for (const c of addPrNode(byNumber, pr) ?? []) comments.push({ target: pr.number, comment: c, pr });
+      addPrNode(byNumber, pr);
+      windows.push({ target: pr.number, nodes: pr.comments.nodes });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, comments };
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, windows };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
@@ -322,41 +338,6 @@ async function forkRunsApproved(client: GitHubClient, api: string, headSha: stri
   } catch (error) {
     if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
     /* swallow-ok: an unreadable run list holds the fork PR, which is the safe answer */
-    return false;
-  }
-}
-
-async function collectCommands(client: GitHubClient, api: string, raws: QueriedPrs, cursor: CommandCursor, seenAt: (pr: RawPr) => Millis): Promise<Command[]> {
-  const seen = new Set(cursor.seen);
-  const permission = new Map<string, boolean>();
-  const out: Command[] = [];
-  for (const { target, comment, pr } of raws.comments) {
-    if (comment.databaseId === null || seen.has(comment.databaseId) || isBotComment(comment)) continue;
-    const createdAt = Date.parse(comment.createdAt);
-    if (!Number.isFinite(createdAt) || createdAt < cursor.since || !isQueueCommand(comment.body)) continue;
-    seen.add(comment.databaseId);
-    const author = comment.author?.login ?? '';
-    if (author && !permission.has(author)) permission.set(author, await canWrite(client, api, author));
-    out.push({
-      commentId: comment.databaseId,
-      target,
-      author,
-      authorCanWrite: permission.get(author) ?? false,
-      body: comment.body,
-      grokRun: grokMarker(comment.body),
-      createdAt,
-      prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
-    });
-  }
-  return out.sort((a, b) => a.createdAt - b.createdAt || a.commentId - b.commentId);
-}
-
-async function canWrite(client: GitHubClient, api: string, login: string): Promise<boolean> {
-  if (!/^[A-Za-z0-9-]{1,39}$/.test(login)) return false; // bots (`name[bot]`) never hold repo write through a comment
-  try {
-    const res = await client.get<{ permission: string }>(`${api}/collaborators/${login}/permission`);
-    return WRITE_PERMISSIONS.has(res.data.permission);
-  } catch {
     return false;
   }
 }

@@ -106,3 +106,42 @@ fn gpu_parametric_off_by_default_and_emits_ifgp_when_enabled() {
     assert_eq!(opening_meshes.len(), 1, "IfcOpeningStandardCase #34 stays on CPU");
     assert_eq!(opening_meshes.get(0).unwrap().express_id(), 34);
 }
+
+#[test]
+fn gpu_parametric_class_mask_keeps_a_mixed_product_wholly_on_cpu() {
+    let content = SAMPLE_IFC.replace(
+        "#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));",
+        "#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11,#48));
+#40=IFCCARTESIANPOINT((0.,0.));
+#41=IFCCARTESIANPOINT((4.,0.));
+#42=IFCCARTESIANPOINT((4.,2.));
+#43=IFCCARTESIANPOINT((0.,2.));
+#44=IFCPOLYLINE((#40,#41,#42,#43,#40));
+#47=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#44);
+#48=IFCEXTRUDEDAREASOLID(#47,#4,#2,2.);",
+    );
+    let jobs = jobs_for(&content, &[14]);
+    let api = IfcAPI::new();
+    let produce = |mask| {
+        api.set_gpu_parametric_class_mask(mask);
+        api.process_geometry_batch(
+            content.as_bytes(), &jobs, 1.0, 0.0, 0.0, 0.0, false,
+            &[], &[], &[], &[], &[], None, None, None, None,
+        )
+    };
+    let mut all = produce(3);
+    assert!(all.is_empty());
+    assert_eq!(u32::from_le_bytes(all.take_gpu_parametric()[8..12].try_into().unwrap()), 2);
+    let cpu = produce(0);
+    let mut analytic_only = produce(1);
+    assert!(analytic_only.take_gpu_parametric().is_empty());
+    assert_eq!(analytic_only.len(), cpu.len());
+    assert!(!cpu.is_empty());
+    assert_eq!(analytic_only.total_vertices(), cpu.total_vertices());
+    assert_eq!(analytic_only.total_triangles(), cpu.total_triangles());
+    for index in 0..cpu.len() {
+        let expected = cpu.get(index).unwrap();
+        let actual = analytic_only.get(index).unwrap();
+        assert_eq!(actual.express_id(), expected.express_id());
+    }
+}

@@ -12,6 +12,7 @@
       "@ifc-lite/geometry/compact": ["../../packages/geometry/src/compact"],
       "@ifc-lite/geometry/geometry-class": ["../../packages/geometry/src/geometry-class"],
       "@ifc-lite/renderer/core": ["../../packages/renderer/src/core"],
+      "@ifc-lite/renderer/gpu-tessellation": ["../../packages/renderer/src/gpu-tessellation/index.ts"],
       "@ifc-lite/renderer/unbounded": ["../../packages/renderer/src/unbounded"],
       "@ifc-lite/renderer": ["../../packages/renderer/src"],
       "@ifc-lite/query": ["../../packages/query/src"],

@@ -12,6 +12,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { recordRerunRefused } from '../src/core/memory.js';
+import { PlanContext } from '../src/core/plan-context.js';
+import { decisionVerdict } from '../src/core/plan-failure.js';
 import { step } from '../src/core/plan.js';
 import type { Action, Command, DoMemory, JobState, QueuePolicy, RunState, World } from '../src/core/world.js';
 import { REQUIRED, T0, admitted, batch, greenRun, job, memory, multiBatch, outcomes, policy, pr, run, world } from './helpers.js';
@@ -239,6 +241,13 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
   it('deadline passed: the default (pr) ejects', () => {
     const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: asked(), now: T0 + 300_000 }));
     expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
+  });
+
+  it('records the default it takes, so an answer first read later is settled (#13724)', () => {
+    const memory = asked();
+    const ctx = new PlanContext(world({ prs: [p1], runs: [red(unknownJob)], memory, now: T0 + 300_000 }), memory);
+    expect(decisionVerdict(ctx, memory.decisions[0].id)).toBe('pr');
+    expect(ctx.mem.decisions[0].answer).toBe('pr');
   });
 
   it('a classify_unknown policy with no deadline asks with no deadline', () => {

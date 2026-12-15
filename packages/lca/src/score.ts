@@ -75,7 +75,7 @@ function termCoverage(term: readonly string[], candidate: readonly string[]): nu
 }
 
 /** A candidate word holds the family every alternative shares: `Sperrholz` is wood. */
-const inFamily = (shared: string | undefined, candidate: readonly string[]): boolean => shared !== undefined && candidate.some((t) => within(t, shared));
+export const inFamily = (shared: string | undefined, candidate: readonly string[]): boolean => shared !== undefined && candidate.some((t) => within(t, shared));
 
 /**
  * Whether the candidate names a key, by every word of the key itself or of

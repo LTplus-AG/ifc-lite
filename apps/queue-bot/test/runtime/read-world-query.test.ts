@@ -18,6 +18,7 @@ import {
   workflowApproval,
   type RawPr,
 } from '../../src/github/read-world-query.js';
+import { byCreation } from '../../src/github/null-nodes.js';
 import { headCommit, rawPr } from './github-fixture.js';
 
 describe('PR mapping', () => {
@@ -162,6 +163,42 @@ describe('workflow approval and comment heads', () => {
     const approval = comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z');
     expect(workflowApproval(rawPr(4, { comments: { nodes: [approval] } }), 0)?.commentId).toBe(1);
     expect(workflowApproval(rawPr(4, { comments: { nodes: [approval, null] } }), 0)).toBeNull();
+  });
+
+  it('binds the latest approval when the only null comes before it, so a fresh approval clears a stuck null (#13724)', () => {
+    const approval = comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z');
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, approval] } }), 0)?.commentId).toBe(1);
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, approval, null] } }), 0)).toBeNull();
+  });
+
+  it('takes the latest approval by time then id, whatever order GitHub lists them in (#13768 review)', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const marked = comment(5, '/queue approve-workflows\n<!-- grok-bot-run: run-1 -->', at);
+    const nodes = [marked, comment(4, '/queue approve-workflows', at)];
+    expect(workflowApproval(rawPr(4, { comments: { nodes } }), 0)).toMatchObject({ commentId: 5, grokRun: 'run-1' });
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [marked, null, comment(4, '/queue approve-workflows', at)] } }), 0)).toBeNull();
+    // Out of creation order, a null listed before the latest approval may still be newer: nothing binds.
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, comment(5, '/queue approve-workflows', at), comment(4, 'chatter', at)] } }), 0)).toBeNull();
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, comment(4, 'chatter', at), comment(5, '/queue approve-workflows', at)] } }), 0)?.commentId).toBe(5);
+  });
+
+  it('binds no approval while a comment has no id: the latest one is unknown (#13768 review)', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const noId = { ...comment(9, '/queue approve-workflows\n<!-- grok-bot-run: run-1 -->', at), databaseId: null };
+    const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
+    expect([workflowApproval(pr, 0), toPrState(pr, 0).approvalUnread]).toEqual([null, true]);
+  });
+
+  it('lets a comment without an id that is no approval leave the approval alone, and sorts it first in a tie', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const noId = { ...comment(9, 'chatter', at), databaseId: null };
+    const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
+    expect(workflowApproval(pr, 0)?.commentId).toBe(4);
+    // An approval without an id, older by time than the latest one, cannot be the latest: it blocks nothing.
+    const older = { ...comment(8, '/queue approve-workflows', '2026-12-01T10:00:00Z'), databaseId: null };
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [older, comment(4, '/queue approve-workflows', at)] } }), 0)?.commentId).toBe(4);
+    const tied = [comment(5, 'b', at), noId, comment(3, 'c', at)].sort(byCreation);
+    expect(tied.map((c) => c.databaseId)).toEqual([null, 3, 5]);
   });
 
   it('ignores bot comments and the queue bot\'s own replies', () => {

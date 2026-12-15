@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MPL-2.0
+//! One merged export, split into what every model's pass reads
+//! ([`MergeSetup`]) and the state that runs from one model to the next
+//! ([`MergeRun`]). Moved out of `export_merged_models` so that function reads
+//! as setup, one pass per model, and the finish. Every step keeps its order, so
+//! the bytes written are unchanged.
+
+mod line;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use super::guid::{GuidMinter, GuidRecord, KeptApart, Origin};
+use super::plan::{build_plan, model_salt, ModelIndex, PlanCtx};
+use super::spatial::SpatialLookup;
+use super::units::{resolve_model_modes, ModelUnitMode};
+use super::{application, empty, first_model, orphan_shape, plan, single_parents, units, warnings};
+use super::{MergedModel, MergedOptions, MergedStats, UnitReconciliation};
+use crate::schema_detect::detect_schema;
+use crate::schema_enum::ConversionChecks;
+use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
+use crate::schema_unrepresented::UnrepresentedEntityError;
+use line::{ModelPass, Writes};
+
+/// What every model's pass reads and none writes: the inputs, the first
+/// model's facts, the unit verdicts, each model's source origin, and the
+/// empty-container plan.
+pub(super) struct MergeSetup<'s, 'a> {
+    models: &'s [MergedModel<'a>],
+    opts: &'s MergedOptions,
+    /// The FILE_SCHEMA label written; every model converts to it.
+    schema: &'s str,
+    canonical_project: Option<u32>,
+    first_infra: HashMap<&'static str, u32>,
+    spatial_lookup: SpatialLookup,
+    primary_scale: f64,
+    modes: Vec<ModelUnitMode>,
+    origins: Vec<Origin<'a>>,
+    pub(super) drop_plan: Option<empty::DropPlan>,
+}
+
+impl<'s, 'a> MergeSetup<'s, 'a> {
+    /// `models` must not be empty: the first one anchors the merge.
+    pub(super) fn new(models: &'s [MergedModel<'a>], opts: &'s MergedOptions, schema: &'s str) -> Self {
+        let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
+            first_model::FirstModelFacts::build(&models[0]);
+        let primary_scale = units::primary_scale(models);
+
+        // Unit verdicts for every model, resolved once: the empty-container pre-pass
+        // has to know which models unify before anything is written, and the emit
+        // loop must reach the same verdict — so both read this one answer.
+        let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
+        let origins = Origin::all(models, &modes, crate::schema_convert::canon(schema), opts.unit_reconciliation == UnitReconciliation::Normalize); // #12648, #12720
+        let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes, &origins);
+        Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, primary_scale, modes, origins, drop_plan }
+    }
+}
+
+/// The state that runs from one model to the next: the id offset, the
+/// GlobalIds written so far, and the conversion and finishing bookkeeping.
+pub(super) struct MergeRun<'r> {
+    /// Total `#<digits>` references above `u32::MAX` refused (issue #3421)
+    /// while resolving every model's reachable set. Surfaced in
+    /// `stats.warnings` once the loop finishes — see `resolve_included`'s doc
+    /// for why this is a diagnostic about the source file, not a completeness
+    /// gap in the merge (#3752).
+    refused_refs_total: usize,
+    upgrade: warnings::MergedUpgrade,
+    upgrade_omissions: HashSet<u32>,
+    /// #5116: a non-rooted type with no representation in the target schema
+    /// (e.g. `IfcCartesianPointList3D` downgraded to IFC2X3) cannot become an
+    /// `IFCPROXY` either, so `convert_step_line` errs instead of guessing.
+    /// `export_merged_models` has no fallible signature to propagate that
+    /// through today, and this is common enough real-world input (any IFC4
+    /// model with tessellated geometry) that panicking here would abort a
+    /// merge that the SINGLE-model path only ever silently mis-converted —
+    /// a regression, not an improvement. Counted here and kept as the prior
+    /// (pass-through-unchanged) behavior instead; see the fallback in
+    /// `MergeRun::emit_line`.
+    unrepresented_types_kept: BTreeSet<String>,
+    guid_to_final: HashMap<String, GuidRecord<'r>>,
+    emitted_guids: HashSet<String>,
+    minter: GuidMinter,
+    kept_apart: KeptApart, // #12648
+    applications: application::WrittenApplications, // UR1/UR2: one per identifier, name, version
+    dropped_shapes: HashSet<u32>, // #12738
+    offset: u32,
+    slot_fill: Ifc2x3SlotFill,
+    checks: ConversionChecks,
+    parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
+}
+
+impl<'r> MergeRun<'r> {
+    pub(super) fn new(schema: &str) -> Self {
+        let target = crate::schema_convert::canon(schema);
+        let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(target));
+        checks.structural.defer_varying = target == "IFC4";
+        checks.merged = true;
+        checks.forms.defer_temporal_values();
+        checks.typed_properties.enabled = true;
+        Self {
+            refused_refs_total: 0,
+            upgrade: warnings::MergedUpgrade::default(),
+            upgrade_omissions: HashSet::new(),
+            unrepresented_types_kept: BTreeSet::new(),
+            guid_to_final: HashMap::new(),
+            emitted_guids: HashSet::new(),
+            minter: GuidMinter::new(),
+            kept_apart: KeptApart::default(),
+            applications: application::WrittenApplications::new(),
+            dropped_shapes: HashSet::new(),
+            offset: 0,
+            slot_fill: Ifc2x3SlotFill::new(None),
+            checks,
+            parents: single_parents::ParentClaims::for_schema(schema),
+        }
+    }
+
+    /// Plan model `i` and write its lines. `Ok(false)` stops the merge before
+    /// this model; an `Err` is a refusal the whole export reports.
+    pub(super) fn merge_model(
+        &mut self,
+        setup: &'r MergeSetup<'_, '_>,
+        i: usize,
+        out: &mut String,
+        stats: &mut MergedStats,
+    ) -> Result<bool, UnrepresentedEntityError> {
+        let (models, schema, opts) = (setup.models, setup.schema, setup.opts);
+        let model = &models[i];
+        let is_first = i == 0;
+        let index = ModelIndex::build(model.content);
+        setup.origins[i].share(&index); // content keys read members through it (#12648)
+        let included = plan::resolve_included(&index, &model.included, Some(&mut self.refused_refs_total));
+        // Placing this model would push the merged EXPRESS-id space past u32::MAX,
+        // so stop here instead: the file emitted so far is valid, and the unmerged
+        // tail is reported for the caller to gate. `plan::next_offset` is the single
+        // home for that bound — the drop pre-pass stops at the same model.
+        let Some(next) = plan::next_offset(self.offset, &included) else {
+            warnings::unmerged_tail(stats, i, models.len());
+            return Ok(false);
+        };
+        let offset = self.offset;
+        // A repeated id writes only its last record (EXPORT-MERGE-18, #7683).
+        stats.warnings.extend(index.duplicates.iter().map(|&id| format!("Model {i}: {}", crate::step_index::RecordIndex::duplicate_warning(id))));
+
+        // Unit mode. Counted here, not where the verdicts are resolved, so an
+        // id-space break above still reports only the models actually merged.
+        let mode = &setup.modes[i];
+        let (compatible, effective_scale) = (mode.compatible, mode.scale);
+        stats.federated_model_count += usize::from(mode.federated);
+        stats.unit_rescale_required |= mode.rescale_required;
+
+        // Empty spatial containers this model must not write (#3643). The plan
+        // covers only the models that will actually be emitted, so a model past
+        // the id-space cut has no entry — `get` rather than index.
+        let dropped_containers =
+            setup.drop_plan.as_ref().and_then(|p| p.per_model.get(i)).filter(|d| !d.is_empty());
+
+        let salt = model_salt(model, i);
+        self.kept_apart.begin_model(offset, &salt);
+        let source_schema = detect_schema(model.content);
+        let mut plan = build_plan(&index, is_first, compatible, PlanCtx {
+            canonical_project: setup.canonical_project,
+            first_infra: &setup.first_infra,
+            spatial_lookup: &setup.spatial_lookup,
+            merge_sites: opts.merge_sites,
+            merge_buildings: opts.merge_buildings,
+            merge_storeys: opts.merge_storeys,
+            primary_scale: setup.primary_scale,
+            guid_to_final: &self.guid_to_final,
+            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(schema)),
+            origin: &setup.origins[i],
+            kept_apart: &self.kept_apart,
+            included: &included,
+            selected: model.included.as_deref(),
+        });
+        application::unify_applications(&index, &included, offset, &mut plan, &mut self.applications);
+
+        self.parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
+        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, offset, &mut self.dropped_shapes); }
+        self.kept_apart.note_container_diffs(&plan.container_diffs, &salt);
+
+        // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
+        if crate::schema_convert::targets_ifc2x3(schema) {
+            self.slot_fill.prefer(index.order.iter().copied().find(|&id| {
+                index.type_of.get(&id).is_some_and(|t| t == "IFCOWNERHISTORY")
+                    && included.contains(&id)
+                    && !plan.skip.contains(&id)
+            }).map(|id| id.saturating_add(offset)));
+        }
+
+        let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
+        let model_start = out.len();
+        let writes = Writes { included: &included, plan: &plan };
+        let mut pass = ModelPass {
+            i,
+            is_first,
+            compatible,
+            effective_scale,
+            index: &index,
+            plan: &plan,
+            writes,
+            dropped_containers,
+            salt: &salt,
+            source_schema: &source_schema,
+            converting,
+            upgrading: crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, schema),
+            preserve_latin1: crate::schema_typed_properties::applies_to_source(model.content, &source_schema, schema),
+            flatten: crate::schema_style_flatten::StyleFlatten::for_export(model.content, &source_schema, schema), // D57
+            reserved: None, // `plan::reserved_guids`, read at the first re-stamp (#12719)
+        };
+        pass.flatten.retain_grids(|id| writes.contains(id));
+        for &id in &index.order {
+            if writes.contains(id) {
+                self.emit_line(setup, &mut pass, id, out, stats)?;
+            }
+        }
+        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
+        self.checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
+        self.offset = next;
+        Ok(true)
+    }
+
+    /// Push the merge warnings and run the deferred passes over the whole
+    /// output, once every model is written.
+    pub(super) fn finish(mut self, schema: &str, mut out: String, mut stats: MergedStats, data: usize) -> (String, MergedStats) {
+        warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
+        let retyped = match warnings::finish_merged_output(&mut out, &mut stats, schema, &self.slot_fill, &mut self.checks, self.parents, &mut self.kept_apart, &self.upgrade, &self.dropped_shapes, self.offset, data) {
+            Ok(retyped) => retyped,
+            Err(error) => return stats.refused(error),
+        };
+        stats.warnings.extend(self.kept_apart.warnings(&out, &retyped)); // on the final records, as TypeScript reads them
+        (out, stats)
+    }
+}

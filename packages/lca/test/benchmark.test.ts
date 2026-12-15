@@ -235,7 +235,7 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     // The family every alternative shares names the key: Sperrholz is timber.
     expect(keysNamed(expandSynonyms('Timber Beton').concepts, indexedTokens('07.017'))).toBe(0.5);
     // A key with no word of its own is named by none.
-    expect(keysNamed([{ terms: [], words: [] }], epdm)).toBe(0);
+    expect(keysNamed([{ terms: [], key: '', words: [] }], epdm)).toBe(0);
     // A key's own words are tokens, so a candidate can name `beton mit bewehrung` (`mit` is no token).
     expect(expandSynonyms('Beton mit Bewehrung').concepts[0].words).toEqual(['beton', 'bewehrung']);
     // An unexplained word does not lift the guard (/code-review on 094ebc1c53).
@@ -279,14 +279,14 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
     // Two keys: part of the bitumen term covers the key but does not count it (0.75 / 2).
     expect(conceptCoverage(expandSynonyms('Bitumen EPDM').concepts, indexedTokens('09.004'))).toBe(0.375);
     // A key the candidate names by its words but no term covers adds no share.
-    expect(conceptCoverage([{ terms: [['aaaa']], words: ['beton'] }, { terms: [['zzzz']], words: ['zzzz'] }], ['hochbaubeton', 'zzzz'])).toBe(0.25);
+    expect(conceptCoverage([{ terms: [['aaaa']], key: 'beton', words: ['beton'] }, { terms: [['zzzz']], key: 'zzzz', words: ['zzzz'] }], ['hochbaubeton', 'zzzz'])).toBe(0.25);
     // A generic candidate word names no specific key: `platte` is no `gipsplatte`.
     expect(keysNamed(expandSynonyms('Gipsplatte').concepts, ['platte'])).toBe(0);
   });
 
   it('gives a generic candidate word no credit against a specific KBOB term', () => {
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['platte'])).toBe(0);
-    expect(conceptCoverage([{ terms: [['gipskartonplatte']], words: [] }], ['gipskartonplatte'])).toBe(1);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], key: '', words: [] }], ['platte'])).toBe(0);
+    expect(conceptCoverage([{ terms: [['gipskartonplatte']], key: '', words: [] }], ['gipskartonplatte'])).toBe(1);
   });
 });
 

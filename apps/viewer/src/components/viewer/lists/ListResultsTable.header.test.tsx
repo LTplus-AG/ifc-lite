@@ -140,7 +140,7 @@ describe('ListResultsTable — column header row', () => {
   });
 
   it('sorts and colours the clicked column when two columns share an id, and follows it when they swap (#13689)', () => {
-    // Imported list definitions accept a repeated column id; Storey and Type share one here.
+    // A ListResult built directly can still repeat a column id (loading a list renames repeats, #13776); Storey and Type share one here.
     const shared: ListResult = { ...result, columns: result.columns.map((col) => (col.id === 'type' ? { ...col, id: 'storey' } : col)) };
     const rerun = renderRerunnable(shared);
     showAllRows();

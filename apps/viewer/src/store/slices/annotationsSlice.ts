@@ -18,6 +18,7 @@
  */
 
 import { type StateCreator } from 'zustand';
+import type { CollabBridgeView } from './crossSliceViews.js';
 
 const STORAGE_KEY = 'ifc-lite:annotations:v1';
 const MAX_NOTE_LEN = 2000;
@@ -91,17 +92,6 @@ export interface AnnotationsSlice {
   removeRemoteAnnotation: (id: string) => void;
 }
 
-/**
- * Minimal cross-slice view of the collab slice: the (always-present) identity
- * for author attribution, and the annotation mirror hooks (no-ops without a
- * session). Accessed via a cast since the slice is typed in isolation.
- */
-interface CollabBridgeView {
-  collabIdentity?: { id: string; name: string; color: string };
-  mirrorAnnotationUpsert?: (a: Annotation) => void;
-  mirrorAnnotationDelete?: (id: string) => void;
-}
-
 function generateId(prefix: 'ann' | 'draft'): string {
   const rnd = Math.random().toString(36).slice(2, 9);
   return `${prefix}_${Date.now().toString(36)}_${rnd}`;
@@ -173,7 +163,7 @@ function saveToStorage(annotations: Map<string, Annotation>): void {
 
 // ── Slice ────────────────────────────────────────────────────────────
 
-export const createAnnotationsSlice: StateCreator<AnnotationsSlice, [], [], AnnotationsSlice> = (
+export const createAnnotationsSlice: StateCreator<AnnotationsSlice & CollabBridgeView, [], [], AnnotationsSlice> = (
   set,
   get,
 ) => ({
@@ -207,7 +197,7 @@ export const createAnnotationsSlice: StateCreator<AnnotationsSlice, [], [], Anno
     const now = Date.now();
     // Stamp author from the (always-present) collab identity so the pin carries
     // attribution whether or not we're currently in a room.
-    const identity = (get() as unknown as CollabBridgeView).collabIdentity;
+    const identity = get().collabIdentity;
     const annotation: Annotation = {
       id,
       position: draft.position,
@@ -231,7 +221,7 @@ export const createAnnotationsSlice: StateCreator<AnnotationsSlice, [], [], Anno
       };
     });
     // Mirror into the shared room (no-op when not in a session / no permission).
-    (get() as unknown as CollabBridgeView).mirrorAnnotationUpsert?.(annotation);
+    get().mirrorAnnotationUpsert?.(annotation);
     return id;
   },
 
@@ -261,7 +251,7 @@ export const createAnnotationsSlice: StateCreator<AnnotationsSlice, [], [], Anno
     // Mirror the edited pin to the room (works for your own and, with permission,
     // a peer's pin). No-op without a session.
     const updated = get().annotations.get(id);
-    if (updated) (get() as unknown as CollabBridgeView).mirrorAnnotationUpsert?.(updated);
+    if (updated) get().mirrorAnnotationUpsert?.(updated);
   },
 
   removeAnnotation: (id) => {
@@ -277,7 +267,7 @@ export const createAnnotationsSlice: StateCreator<AnnotationsSlice, [], [], Anno
       };
     });
     // Propagate the deletion to the room (gated by permission inside the mirror).
-    if (existed) (get() as unknown as CollabBridgeView).mirrorAnnotationDelete?.(id);
+    if (existed) get().mirrorAnnotationDelete?.(id);
   },
 
   selectAnnotation: (id) => {

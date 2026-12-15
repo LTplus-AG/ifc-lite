@@ -7,14 +7,14 @@
  * (default edition 2009/1:2022 v9.0) or a `--dataset` file.
  */
 
-import { existsSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { loadIfcFile } from '../loader.js';
 import { fatal, routeConsoleDiagnosticsToStderr, splitInlineValues, writeOutput } from '../output.js';
 import type { LcaDatasetOptions } from './lca-dataset.js';
 import { exactNumber } from './number-flags.js';
+import { isSameFile } from '../same-file.js';
 
 const USAGE =
   'Usage: ifc-lite lca <file.ifc> [--json|--csv|--format table|json|csv] [--mass-range min|mean|max] ' +
@@ -53,24 +53,6 @@ function parseAssign(value: string): [string, string] {
   const code = value.slice(at + 1).trim();
   if (at < 0 || name === '' || code === '') fatal(`--assign needs MATERIAL=CODE, got "${value}".\n${USAGE}`);
   return [name, code];
-}
-
-/**
- * True when `out` names the input file: the same resolved path, or the same
- * existing file by device + inode (following symlinks), so a symlink or hard
- * link to the input is refused. A missing path cannot be the input.
- */
-function isInputFile(out: string, input: string): boolean {
-  if (resolve(out) === resolve(input)) return true;
-  try {
-    // bigint: a 64-bit file id does not fit a JS number exactly.
-    const x = statSync(out, { bigint: true });
-    const y = statSync(input, { bigint: true });
-    return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino;
-  } catch {
-    // swallow-ok: a missing or unreadable path cannot be the input; loading the model or writing --out reports it
-    return false;
-  }
 }
 
 function readValue(args: readonly string[], index: number, flag: string): string {
@@ -144,10 +126,10 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
 
   // An empty or repeated --out is refused by checkOutFlag in index.ts before this runs.
   const filePath = positional[0];
-  if (outPath !== undefined && isInputFile(outPath, filePath)) {
+  if (outPath !== undefined && isSameFile(outPath, filePath)) {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
   }
-  if (outPath !== undefined && dataset.file !== undefined && isInputFile(outPath, dataset.file)) {
+  if (outPath !== undefined && dataset.file !== undefined && isSameFile(outPath, dataset.file)) {
     fatal(`--out ${outPath} is the --dataset file; pass a different output path.`);
   }
 

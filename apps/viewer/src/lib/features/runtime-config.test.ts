@@ -69,6 +69,8 @@ describe('the version 1 configuration shape', () => {
 
   it('accepts the smallest config', () => {
     assert.deepEqual(parseViewerRuntimeConfig({ version: 1 }), { version: 1 });
+    assert.deepEqual(parseViewerRuntimeConfig({ version: 1, gpuTessellation: false }), { version: 1, gpuTessellation: false });
+    assert.throws(() => parseViewerRuntimeConfig({ version: 1, gpuTessellation: true }), /gpuTessellation/);
   });
 
   const refused: Array<[string, unknown]> = [

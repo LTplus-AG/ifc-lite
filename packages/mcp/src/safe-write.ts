@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { CheckpointStore, FlowCheckpoint, StoredCheckpoint } from '@ifc-lite/flow/checkpoint';
 import type { ToolContext } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
-import { prepareSafeWritePath, type PathContext, type PathMode } from './safe-path.js';
+import { pinAllowedRoots, prepareSafeWritePath, type PathContext, type PathMode } from './safe-path.js';
 import { SAFE_WRITE_CHILD_SOURCE } from './safe-write-child.js';
 import type { SafeWritePlan } from './safe-write-plan.js';
 
@@ -51,7 +51,8 @@ export async function writeOutputFile(
   const payload: Uint8Array = typeof data === 'string'
     ? Buffer.from(data, options.encoding ?? 'utf-8')
     : data;
-  await runChild<null>({ ...plan, operation: 'write', mode: options.mode, exclusive: options.exclusive === true }, payload);
+  await runChild<null>({ ...plan, operation: 'write', mode: options.mode, exclusive: options.exclusive === true },
+    { payload, signal: ctx.signal });
 }
 
 /** Create and anchor-check missing output parents without touching the leaf. */
@@ -62,7 +63,7 @@ export async function prepareOutputDirectory(
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
   beforeDispatch?.();
-  await runChild<null>({ ...plan, operation: 'prepare' });
+  await runChild<null>({ ...plan, operation: 'prepare' }, { signal: ctx.signal });
 }
 
 /** Remove an approved output without following a replacement leaf link. */
@@ -73,15 +74,27 @@ export async function removeOutputFile(
 ): Promise<void> {
   const plan = await unchangedPlan(path, ctx);
   beforeDispatch?.();
-  await runChild<null>({ ...plan, operation: 'remove' });
+  await runChild<null>({ ...plan, operation: 'remove' }, { signal: ctx.signal });
 }
 
 /** MCP checkpoint storage whose lock, temporary, and destination paths share the anchored parent. */
 export class SafeCheckpointStore implements CheckpointStore {
+  /**
+   * Roots pinned when the store is built (read synchronously before the first
+   * await), so unloading a model cannot strand the checkpoint. Pinned without
+   * the tool call's signal: a flow writes its paused checkpoint after
+   * cancellation, so only the timeout may stop the helper.
+   */
+  private readonly pinned: Promise<PathContext>;
+
   constructor(
     readonly path: string,
-    private readonly ctx: ToolContext,
-  ) {}
+    ctx: ToolContext,
+  ) {
+    this.pinned = pinAllowedRoots({ config: ctx.config, registry: ctx.registry });
+    // Surfaced by the first call that awaits it.
+    this.pinned.catch(() => {});
+  }
 
   read(id: string): Promise<StoredCheckpoint | null> {
     return this.call<StoredCheckpoint | null>('read', [id]);
@@ -96,7 +109,7 @@ export class SafeCheckpointStore implements CheckpointStore {
   }
 
   private async call<T>(method: CheckpointMethod, args: readonly unknown[]): Promise<T> {
-    const plan = await unchangedPlan(this.path, this.ctx, method === 'write' ? 'write' : 'read');
+    const plan = await unchangedPlan(this.path, await this.pinned, method === 'write' ? 'write' : 'read');
     return runChild<T>({
       ...plan,
       operation: 'checkpoint',
@@ -131,10 +144,43 @@ async function unchangedPlan(
   return plan;
 }
 
+/**
+ * Operations with no payload (prepare, remove, checkpoint) finish in well
+ * under a second; one that runs this long is blocked, e.g. opening a FIFO
+ * swapped in after the regular-file check. Payload writes are bounded by the
+ * caller's signal instead, since a large export on a slow disk is legitimate.
+ */
+export const SHORT_OPERATION_TIMEOUT_MS = 60_000;
+
+interface RunOptions {
+  readonly payload?: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+function helperStartFailure(error: unknown): ToolExecutionError {
+  const code = (error as NodeJS.ErrnoException).code;
+  return new ToolExecutionError({
+    code: ToolErrorCode.INTERNAL_ERROR,
+    message: `The safe output helper could not start (${code ?? 'unknown error'}): it runs this server's Node binary at '${process.execPath}' as a child process.`,
+    hint: code === 'ENOENT'
+      ? 'The Node binary was removed or replaced (for example by a Node upgrade); restart the MCP server.'
+      : code === 'ERR_ACCESS_DENIED'
+        ? 'Under Node\'s permission model, allow child processes (--allow-child-process).'
+        : undefined,
+    details: { reason: 'helper-start', errno: code },
+  });
+}
+
 async function runChild<T>(
   config: SafeWritePlan & Record<string, unknown>,
-  payload: Uint8Array = new Uint8Array(0),
+  { payload = new Uint8Array(0), signal }: RunOptions = {},
 ): Promise<T> {
+  const timeoutMs = config.operation === 'write' ? undefined : SHORT_OPERATION_TIMEOUT_MS;
+  const cancelled = (detail: string) => new ToolExecutionError({
+    code: ToolErrorCode.CANCELLED,
+    message: `The ${String(config.operation)} of '${config.path}' was cancelled ${detail}.`,
+  });
+  if (signal?.aborted) throw cancelled('before it started');
   const header = Buffer.from(JSON.stringify({ ...config, payloadLength: payload.byteLength }), 'utf-8');
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(header.length);
@@ -144,28 +190,58 @@ async function runChild<T>(
   // plain Node, not launch the app. It has no effect under Node itself.
   const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.NODE_OPTIONS;
-  const child = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], {
-    cwd: config.anchor,
-    env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], {
+      cwd: config.anchor,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (error) {
+    // Node's permission model refuses the spawn synchronously.
+    throw helperStartFailure(error);
+  }
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+  // A write is never killed: a kill mid-swap could leave a partial or missing
+  // destination. Cancelling drops the unsent payload instead, so the helper
+  // refuses the short body and removes its own file. Only a payload-free
+  // operation past its timeout is killed.
+  let stopped: ToolExecutionError | undefined;
+  let aborted = false;
+  const stop = (reason: ToolExecutionError) => {
+    stopped ??= reason;
+    child.kill('SIGKILL');
+  };
+  const onAbort = () => {
+    aborted = true;
+    child.stdin.destroy();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => stop(new ToolExecutionError({
+    code: ToolErrorCode.TIMEOUT,
+    message: `The safe output helper did not finish within ${timeoutMs / 1000} s and was stopped.`,
+  })), timeoutMs);
   const completion = new Promise<void>((resolve, reject) => {
     child.once('error', (error: NodeJS.ErrnoException) => {
       // spawn reports a missing cwd and a missing executable both as ENOENT.
-      reject(error.code === 'ENOENT' && !existsSync(config.anchor)
-        ? new ToolExecutionError({
+      if (error.code === 'ENOENT' && !existsSync(config.anchor)) {
+        reject(new ToolExecutionError({
           code: ToolErrorCode.PERMISSION_DENIED,
           message: 'The allowed-root directory changed before the write.',
           details: { reason: 'path-changed' },
-        })
-        : error);
+        }));
+      } else {
+        reject(child.pid === undefined ? helperStartFailure(error) : error);
+      }
     });
     child.once('close', () => resolve());
+  }).finally(() => {
+    signal?.removeEventListener('abort', onAbort);
+    if (timer) clearTimeout(timer);
   });
   let inputError: NodeJS.ErrnoException | undefined;
   child.stdin.on('error', (error: NodeJS.ErrnoException) => {
@@ -177,7 +253,8 @@ async function runChild<T>(
   child.stdin.write(header);
   child.stdin.end(payload);
   await completion;
-  if (inputError) throw inputError;
+  if (stopped) throw stopped;
+  if (inputError && !aborted) throw inputError;
   let response: ChildFailure | ChildSuccess<T>;
   try {
     response = JSON.parse(Buffer.concat(stdout).toString('utf-8')) as ChildFailure | ChildSuccess<T>;
@@ -192,7 +269,13 @@ async function runChild<T>(
   // stderr they did when the store ran in-process.
   const diagnostics = Buffer.concat(stderr).toString('utf-8').trim();
   if (diagnostics) process.stderr.write(`${diagnostics}\n`);
+  // A cancel that arrived after the helper finished does not undo its work.
   if (response.ok) return response.result;
+  // Only the short body the cancel caused becomes CANCELLED; any other refusal
+  // (a changed path) is reported as itself.
+  if (aborted && response.code === 'EINVAL' && response.message.startsWith('Incomplete safe-write request payload')) {
+    throw cancelled('before it finished; nothing was written');
+  }
   if (response.code === 'SAFE_PATH_CHANGED') {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,

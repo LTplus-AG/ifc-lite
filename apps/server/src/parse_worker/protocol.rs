@@ -53,7 +53,7 @@ pub(crate) enum JobKind {
 pub(crate) enum Tag {
     /// One output of a finished job (see `jobs.rs` for each job's order).
     Blob = 1,
-    /// A non-batch stream event, JSON.
+    /// A non-batch stream event, CBOR (`to_cbor`).
     Event = 2,
     /// A batch of meshes, `mesh_codec`.
     Batch = 3,

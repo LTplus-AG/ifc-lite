@@ -20,6 +20,9 @@ pub(crate) struct DataModelFill {
     cache: Arc<DiskCache>,
     dm_key: String,
     in_flight: crate::in_flight::InFlightGuard,
+    /// The stream's admission, held until the write has resolved: the
+    /// data model is in memory until then (#7676, SERVER-8).
+    admission: Option<Arc<crate::admission::AdmissionGuard>>,
 }
 
 impl DataModelFill {
@@ -36,14 +39,20 @@ impl DataModelFill {
             cache: state.cache.clone(),
             dm_key,
             in_flight,
+            admission: None,
         }
     }
 
+    /// Hold `admission` until the write has resolved.
+    pub(crate) fn holding(self, admission: Option<Arc<crate::admission::AdmissionGuard>>) -> Self {
+        Self { admission, ..self }
+    }
+
     /// Write the worker's result, clearing the marker once it has resolved.
-    pub(crate) fn store(self, serialized: Result<Vec<u8>, DataModelParquetError>) {
+    pub(crate) fn store(self, serialized: Result<bytes::Bytes, DataModelParquetError>) {
         tokio::spawn(async move {
             cache_streamed_data_model(&self.cache, &self.dm_key, serialized).await;
-            drop(self.in_flight);
+            drop((self.in_flight, self.admission));
         });
     }
 }
@@ -54,7 +63,7 @@ impl DataModelFill {
 async fn cache_streamed_data_model(
     cache: &DiskCache,
     dm_key: &str,
-    serialized: Result<Vec<u8>, DataModelParquetError>,
+    serialized: Result<bytes::Bytes, DataModelParquetError>,
 ) {
     match serialized {
         Ok(parquet_data) => {

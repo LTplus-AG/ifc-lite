@@ -85,6 +85,7 @@ pub fn process_streaming(
     let (tx, mut rx) = mpsc::channel::<StreamEvent>(EVENT_BUFFER_EVENTS);
     let mode = mode.clone();
     let held = admission.clone();
+    let admission_for_fill = admission.clone();
     tokio::spawn(async move {
         let mut worker = match Worker::start(&mode, job, content, limit, silence, held).await {
             Ok(worker) => worker,
@@ -93,7 +94,7 @@ pub fn process_streaming(
                 return;
             }
         };
-        let mut data_model = data_model;
+        let mut data_model = data_model.map(|fill| fill.holding(admission_for_fill));
         // `None` once the response has ended: the client went away, or it has
         // its `Complete` and only the data model is still coming.
         let mut client = Some(tx);
@@ -173,7 +174,7 @@ fn read_frame(frame: Frame, data_model: &mut Option<DataModelFill>) -> Option<St
         }),
         Tag::DataModel => {
             if let Some(fill) = data_model.take() {
-                fill.store(Ok(Vec::from(frame.payload)));
+                fill.store(Ok(frame.payload));
             }
             None
         }
@@ -246,7 +247,7 @@ fn stream_geometry(
     content: &[u8],
     request: &ProcessingRequest,
     emit: &dyn Emit,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) {
     let mut sink = FrameSink {
         emit,
@@ -269,8 +270,15 @@ fn stream_geometry(
     if !started {
         event(emit, &StreamEvent::Start { total_estimate: 0 });
     }
-    // In the frame the batches above were baked in (#4706).
-    match extract_symbolic_data_with_provenance_in_frame(content, result.frame) {
+    // In the frame the batches above were baked in (#4706), stopped like the
+    // parse when the client leaves (#13611).
+    let symbolic = ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(cancel)), || {
+        extract_symbolic_data_with_provenance_in_frame(content, result.frame)
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    match symbolic {
         Ok(symbolic_data) => event(
             emit,
             &StreamEvent::Complete {

@@ -32,8 +32,8 @@ import { parseShapeParams, parseProfileSectionParams, AUTHORING_OUTLINE_WORK_LIM
 import { MAX_GRID_AXES } from '@/lib/commands/modeling/commands/grid-place-geometry';
 import { parseGridParams, parseGridColumnParams, parseGridBinding, parseGridStorey, type ReviewedGridOp } from './model-authoring-grid-fields';
 import { parseReachFields, type ReachFields } from './model-authoring-reach-fields';
-import { parseSplitSnapshot, parseSplitCut, type SplitCut } from './model-authoring-split-params';
-import type { SplitSnapshot } from './model-authoring-split-state';
+import { parseSplitCut, type SplitCut } from './model-authoring-split-params';
+import { parseSplitSnapshot, type SplitSnapshotPin } from './model-authoring-pins';
 import { parseSizeParams, type ExpectedSize } from './model-authoring-size-params';
 import { parseCurtainWallParams, curtainWallPartWork, CURTAIN_WALL_PART_LIMIT } from './model-authoring-curtain-wall-fields';
 import type { CurtainWallInStoreParams } from '@ifc-lite/create';
@@ -77,7 +77,7 @@ export type AuthoringOp =
   | { op: 'stair.create'; ref: string; storey: StoreyTarget; params: StairInStoreParams }
   | { op: 'railing.create'; ref: string; storey: StoreyTarget; params: RailingInStoreParams }
   | { op: 'element.create'; ref: string; ifcClass: AuthoringClass; storey: StoreyTarget; name: string; params: AxisParams | BoxParams | ShapeParams }
-  | { op: 'element.split'; target: ExistingElement; expected: SplitSnapshot; cut: SplitCut }
+  | { op: 'element.split'; target: ExistingElement; expected: SplitSnapshotPin; cut: SplitCut }
   | ({ op: 'element.copy'; target: ElementTarget; ref: string } & CopyFields)
   | ({ op: 'element.array'; target: ElementTarget; refs: string[] } & ArrayFields)
   | { op: 'hosted.edit'; target: ExistingElement; expected: ExpectedHostedEdit; edit: HostedElementEdit }

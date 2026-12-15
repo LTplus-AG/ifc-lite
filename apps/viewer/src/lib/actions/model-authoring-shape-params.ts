@@ -18,13 +18,28 @@ export const AUTHORING_VERTEX_LIMIT = 256;
 export const AUTHORING_OUTLINE_WORK_LIMIT = 262_144;
 const coordinate = { min: -10_000, max: 10_000, signed: true };
 
+const isProfileKind = (value: unknown): value is ProfileSectionType => PROFILE_KINDS.some(kind => kind === value);
+
+/** A native section Type with every required dimension as a number, and otherwise only optional fillet radii. */
+function isProfileSection(value: unknown): value is ProfileSection {
+  if (!record(value) || !isProfileKind(value.Type)) return false;
+  const required = PROFILE_FIELDS[value.Type].map(field => field.name);
+  return required.every(name => typeof value[name] === 'number') && Object.entries(value).every(([key, dimension]) =>
+    key === 'Type' || (required.includes(key) ? typeof dimension === 'number'
+      : key.endsWith('FilletRadius') && (dimension === undefined || typeof dimension === 'number')));
+}
+
+/** Scaling keeps every key of a typed section; the guard re-types the rebuilt
+ * record rather than asserting it, so its throw is unreachable for typed input. */
 export function profileInMetres(profile: ProfileSection, units: AuthoringUnits): ProfileSection {
-  return Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, key === 'Type' ? value : units === 'mm' ? Number(value) / 1000 : value])) as unknown as ProfileSection;
+  const scaled = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, key === 'Type' ? value : units === 'mm' ? Number(value) / 1000 : value]));
+  if (!isProfileSection(scaled)) throw new Error(`profile: ${profile.Type} section dimensions are not all numbers`);
+  return scaled;
 }
 
 export function parseProfileSectionParams(value: unknown, units: AuthoringUnits, at: string): ProfileSection {
-  if (!record(value) || !PROFILE_KINDS.includes(value.Type as ProfileSectionType)) throw new Error(`${at}: Profile must state an existing native Type (${PROFILE_KINDS.join(', ')})`);
-  const type = value.Type as ProfileSectionType;
+  if (!record(value) || !isProfileKind(value.Type)) throw new Error(`${at}: Profile must state an existing native Type (${PROFILE_KINDS.join(', ')})`);
+  const type = value.Type;
   const required = PROFILE_FIELDS[type].map((field) => field.name);
   const express = getAttributeNamesAcrossSchemas(profileSectionIfcClass({ Type: type } as ProfileSection));
   const result: Record<string, string | number> = { Type: type };
@@ -33,9 +48,9 @@ export function parseProfileSectionParams(value: unknown, units: AuthoringUnits,
     if (!required.includes(key) && !(express.includes(key) && key.endsWith('FilletRadius'))) throw new Error(`${at}: unsupported native Profile dimension ${key}`);
     result[key] = parseLength(dimension, units, { min: required.includes(key) ? .000001 : 0, max: 10 }, `${at} Profile.${key}`);
   }
-  const profile = result as unknown as ProfileSection;
-  validateProfileSection(profileInMetres(profile, units), at);
-  return profile;
+  if (!isProfileSection(result)) throw new Error(`${at}: a native ${type} Profile needs ${required.join(', ')}`);
+  validateProfileSection(profileInMetres(result, units), at);
+  return result;
 }
 
 /** Null means the existing rectangular contract applies. No polygon validation fork. */

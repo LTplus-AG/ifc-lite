@@ -103,9 +103,10 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// `ifc4` inside GUIDs, so many IFC2X3 models were cached as IFC4).
 /// v8 with #12726: `symbolic_data.fills[]` carries authored `style`
 /// (none/solid/hatch); v7 entries have no `style` and read back as outlines.
+/// v9 with #13749: space/zone mesh `properties` bounded ranges and references.
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-json-v8")
+    format!("{cache_key}-json-v9")
 }
 
 /// The flat Parquet geometry entry for a request cache key, under the LAYOUT

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { classifySource, loadPreserved, NO_PRESERVED, scanTree } from './lib/ui-drift.mjs';
+import { classifySource, loadPreserved, NO_PRESERVED, preservedCaps, scanTree, sum } from './lib/ui-drift.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK = join(REPO_ROOT, 'scripts/check-ui-drift.mjs');
@@ -82,7 +82,7 @@ describe('ui-drift preserved bucket', () => {
       const { counted, preserved } = classify(path, '<div className="bg-red-500 text-white" />');
       assert.equal(counted['palette-class'], 1, path);
       assert.equal(counted['bw-class'], 1, path);
-      assert.equal(Object.values(preserved).reduce((a, b) => a + b, 0), 0, path);
+      assert.equal(sum(preserved), 0, path);
     }
   });
 
@@ -93,17 +93,10 @@ describe('ui-drift preserved bucket', () => {
 
   it('classifies every committed snapshot site as preserved on this tree', () => {
     const snapshot = loadPreserved(REPO_ROOT);
-    const { preserved } = scanTree(REPO_ROOT, { preserved: snapshot });
-    for (const [path, cap] of Object.entries(snapshot.selects)) {
-      assert.equal(preserved.files[path]?.['native-control'], cap, path);
-    }
-    for (const [path, caps] of Object.entries(snapshot.draftingHex)) {
-      const cap = Object.values(caps).reduce((a, b) => a + b, 0);
-      assert.equal(preserved.files[path]?.['hex-literal'], cap, path);
-    }
+    const { totals, preserved } = scanTree(REPO_ROOT, { preserved: snapshot });
+    assert.deepEqual(preserved.files, preservedCaps(snapshot));
     // raw = preserved + counted, against a scan with no exceptions.
     const raw = scanTree(REPO_ROOT, { preserved: NO_PRESERVED }).totals;
-    const { totals } = scanTree(REPO_ROOT, { preserved: snapshot });
     for (const category of Object.keys(raw)) {
       assert.equal(raw[category], totals[category] + preserved.totals[category], category);
     }
@@ -120,7 +113,8 @@ describe('check-ui-drift gate', () => {
     mkdirSync(join(root, dirname(PANEL)), { recursive: true });
     mkdirSync(join(root, 'scripts'), { recursive: true });
     writeFileSync(join(root, PANEL), panelSource);
-    writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, ...SNAPSHOT }));
+    // Only Panel.tsx exists here, so only its row: a cap for a missing file is stale.
+    writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, selects: SNAPSHOT.selects, draftingHex: {} }));
     writeFileSync(join(root, 'scripts/ui-drift-baseline.json'), JSON.stringify({ version: 1, totals: {
       'arbitrary-value': 0, 'bw-class': 0, 'hex-literal': 0, 'native-control': 0, 'palette-class': 0,
     } }));
@@ -148,13 +142,21 @@ describe('check-ui-drift gate', () => {
     const result = run(fixture('export const P = () => <><select /><button /></>;\n'), '--report');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /native-control: 2 = 1 \+ 1/);
-    assert.match(result.stdout, /Grand total: 2 = 1 \+ 1 \(drift counts 1\)/);
+    assert.match(result.stdout, /Grand total: 2 = 1 \+ 1$/m);
   });
 
-  it('flags a snapshot cap the file no longer reaches', () => {
+  it('fails on a snapshot cap the file no longer reaches, so the slack cannot be reused', () => {
     const result = run(fixture('export const P = () => null;\n'));
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /lower the cap for .*Panel\.tsx/);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Panel\.tsx native-control: cap 1, preserved 0/);
+  });
+
+  it('fails when the snapshot file is missing instead of counting raw', () => {
+    const root = fixture('export const P = () => <select />;\n');
+    rmSync(join(root, 'scripts/ui-drift-preserved.json'));
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Missing scripts\/ui-drift-preserved\.json/);
   });
 
   it('rejects a malformed snapshot', () => {

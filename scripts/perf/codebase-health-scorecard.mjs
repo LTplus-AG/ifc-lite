@@ -22,7 +22,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { scanTree as scanEscapeHatches } from '../lib/ts-escape-hatches.mjs';
-import { scanTree as scanUiDrift } from '../lib/ui-drift.mjs';
+import { scanTree as scanUiDrift, sum } from '../lib/ui-drift.mjs';
 import { countLines, isExempt, LIMIT, parseAllowlist } from '../lib/module-size-ratchet.mjs';
 import { parseAllowlist as parseFloatSortAllowlist, runCheck as runFloatSortCheck } from '../check-float-sort-comparators.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
@@ -226,7 +226,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const uiDriftLive = scanUiDrift(root);
   const uiDriftBaseline = readJson(join(root, 'scripts/ui-drift-baseline.json')).totals;
   if (!uiDriftBaseline || typeof uiDriftBaseline !== 'object') throw new Error('scripts/ui-drift-baseline.json: missing totals');
-  const uiDriftGrand = Object.values(uiDriftLive.totals).reduce((a, b) => a + b, 0);
+  const uiDriftGrand = sum(uiDriftLive.totals);
   const uiDriftTopFiles = Object.entries(uiDriftLive.files)
     .map(([path, counts]) => ({ path, total: Object.values(counts).reduce((a, b) => a + b, 0), ...counts }))
     .filter((r) => r.total > 0)
@@ -280,7 +280,11 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
       jsxA11y: lintAndEffects.jsxA11y,
       setStateInEffect: lintAndEffects.setStateInEffect,
     },
-    uiDrift: { live: uiDriftLive.totals, grandTotal: uiDriftGrand, baseline: uiDriftBaseline, topFiles: uiDriftTopFiles },
+    uiDrift: {
+      live: uiDriftLive.totals, grandTotal: uiDriftGrand, baseline: uiDriftBaseline, topFiles: uiDriftTopFiles,
+      // #13381's snapshotted exceptions: reported, never part of grandTotal.
+      preserved: { totals: uiDriftLive.preserved.totals, total: sum(uiDriftLive.preserved.totals) },
+    },
     unusedLocals: {
       budget: {
         source: allowlistSourceLabel(unusedRaw, readCommitFile(root, fullCommit, unusedRel), 'baseline-json'),
@@ -352,7 +356,8 @@ function printHumanSummary(s) {
   const ud = s.uiDrift.live;
   console.log(
     `UI Drift (live):              ${s.uiDrift.grandTotal} total` +
-      ` (native=${ud['native-control']}, palette=${ud['palette-class']}, arb=${ud['arbitrary-value']}, hex=${ud['hex-literal']}, bw=${ud['bw-class']})`,
+      ` (native=${ud['native-control']}, palette=${ud['palette-class']}, arb=${ud['arbitrary-value']}, hex=${ud['hex-literal']}, bw=${ud['bw-class']})` +
+      `; raw ${s.uiDrift.grandTotal + s.uiDrift.preserved.total} = ${s.uiDrift.preserved.total} preserved + ${s.uiDrift.grandTotal} counted`,
   );
   console.log(
     `Unused Locals (budget JSON):  ${s.unusedLocals.budget.total} across ${s.unusedLocals.budget.packagesNonZero}/${s.unusedLocals.budget.packagesMeasured} packages`,

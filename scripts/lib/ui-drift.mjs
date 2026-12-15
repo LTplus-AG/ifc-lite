@@ -73,16 +73,20 @@ export const NO_PRESERVED = Object.freeze({ selects: {}, draftingHex: {} });
 
 const SELECT_TAG = '<select';
 
+/** Sum of an object's values. */
+export const sum = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
+
 /**
  * #13381's two explicit exceptions, read from {@link PRESERVED_PATH}. Both are
  * capped snapshots, never a rule: `selects` maps a file to how many native
  * `<select>` elements it had when the snapshot was taken, and `draftingHex`
- * maps a 2D drafting file to how many times each paper/ink value appeared.
- * Anything past a cap, in any other file, or of any other value still counts.
+ * maps a 2D drafting file to how many times each paper/ink value appeared
+ * (keys lowercased here). Anything past a cap, in any other file, or of any
+ * other value still counts.
  */
 export function loadPreserved(repoRoot) {
   const path = join(repoRoot, PRESERVED_PATH);
-  if (!existsSync(path)) return NO_PRESERVED;
+  if (!existsSync(path)) throw new Error(`Missing ${PRESERVED_PATH}; without it every preserved site would count as drift`);
   const data = JSON.parse(readFileSync(path, 'utf8'));
   const counts = (value) => value && typeof value === 'object' && !Array.isArray(value)
     && Object.values(value).every((n) => Number.isSafeInteger(n) && n > 0);
@@ -90,7 +94,17 @@ export function loadPreserved(repoRoot) {
     || !Object.values(data.draftingHex).every(counts)) {
     throw new Error(`Invalid ${PRESERVED_PATH} (expected version 1, selects {path: n}, draftingHex {path: {hex: n}})`);
   }
-  return { selects: data.selects, draftingHex: data.draftingHex };
+  const draftingHex = Object.fromEntries(Object.entries(data.draftingHex).map(([file, caps]) =>
+    [file, Object.fromEntries(Object.entries(caps).map(([hex, n]) => [hex.toLowerCase(), n]))]));
+  return { selects: data.selects, draftingHex };
+}
+
+/** Each snapshotted file's caps, as the per-category preserved counts a full file reaches. */
+export function preservedCaps(preserved) {
+  const caps = {};
+  for (const [path, n] of Object.entries(preserved.selects)) (caps[path] ??= emptyCounts())['native-control'] = n;
+  for (const [path, hex] of Object.entries(preserved.draftingHex)) (caps[path] ??= emptyCounts())['hex-literal'] = sum(hex);
+  return caps;
 }
 
 /**
@@ -108,21 +122,15 @@ export function classifySource(text, { path, preserved = NO_PRESERVED }) {
     if (category === 'native-control') {
       keep = Math.min(preserved.selects[path] ?? 0, matches.filter((tag) => tag === SELECT_TAG).length);
     } else if (category === 'hex-literal') {
-      const left = new Map(Object.entries(preserved.draftingHex[path] ?? {}).map(([hex, n]) => [hex.toLowerCase(), n]));
+      const left = { ...preserved.draftingHex[path] };
       for (const hex of matches.map((value) => value.toLowerCase())) {
-        const n = left.get(hex) ?? 0;
-        if (n > 0) { keep++; left.set(hex, n - 1); }
+        if (left[hex] > 0) { keep++; left[hex]--; }
       }
     }
     counted[category] = matches.length - keep;
     kept[category] = keep;
   }
   return { counted, preserved: kept };
-}
-
-/** Drift occurrences, including repeats, in one source file (preserved sites excluded). */
-export function scanSource(text, { path, preserved = NO_PRESERVED }) {
-  return classifySource(text, { path, preserved }).counted;
 }
 
 /**

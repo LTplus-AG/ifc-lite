@@ -74,11 +74,9 @@ export function useCopyToClipboard(): {
 
 /**
  * `--stage-night` (`stage.css`) for the consumers that cannot read CSS
- * variables: `<meta name="theme-color">` and the playground's WebGL clear
- * colour. Change both together, and the copies outside the Stage that must
- * stay out of this lazy chunk or are still awaiting the landing batch: the
- * route fallback in `App.tsx`, `ChunkErrorBoundary.tsx`, `hero-scene.ts`,
- * `HeroScene.tsx` and `McpLanding.tsx`.
+ * variables: `<meta name="theme-color">` and the Stage's WebGL clear
+ * colour. Change both together, and the route fallback copies in
+ * `App.tsx` and `ChunkErrorBoundary.tsx`, which stay out of this lazy chunk.
  */
 export const STAGE_NIGHT_HEX = '#0a0a0c';
 

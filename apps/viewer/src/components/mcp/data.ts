@@ -277,13 +277,13 @@ export const RECIPES: McpRecipe[] = [
   },
 ];
 
-export const FAMILY_ACCENT: Record<McpRecipe['family'], string> = {
-  audit: '#d6ff3f',
-  visualize: '#7aa2f7',
-  validate: '#73daca',
-  author: '#ff9e64',
-  compare: '#bb9af7',
-  discover: '#9ece6a',
+export const FAMILY_ACCENT_CHANNELS: Record<McpRecipe['family'], string> = {
+  audit: 'var(--stage-accent-rgb)',
+  visualize: 'var(--stage-visualize-rgb)',
+  validate: 'var(--stage-validate-rgb)',
+  author: 'var(--stage-author-rgb)',
+  compare: 'var(--stage-compare-rgb)',
+  discover: 'var(--stage-discover-rgb)',
 };
 
 // ── stats helpers ───────────────────────────────────────────────────────────

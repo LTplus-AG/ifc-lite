@@ -69,11 +69,6 @@ const FILE_ALLOWLIST = [
     reason: 'Inline `style="... var(--pass|--fail|--muted) ..."` attributes in the standalone IDS HTML report body; the same exported document declares these in the `:root {` block of IDS_REPORT_STYLES (apps/viewer/src/hooks/ids/idsReportAssets.ts), never in the live viewer page.',
   },
   {
-    file: 'apps/viewer/src/components/mcp/McpLanding.tsx',
-    names: ['--accent', '--paper', '--p'],
-    reason: "Set via inline style on the referencing (or an ancestor) element, e.g. `style={{ ['--accent' as never]: ACCENT }}`, immediately before the matching `var(--accent)` read — a runtime style-prop writer, not a CSS-defined token.",
-  },
-  {
     file: 'apps/viewer/src/components/viewer/properties/location-map-ink.ts',
     names: ['--map-pin-halo'],
     reason: '`mapInkStyle()` in this file writes `--map-pin-halo` as an inline style on the LocationMap container (pointing at `var(--color-scrim)` or `var(--color-scrim-foreground)` by the basemap actually showing), and `PICKED_PIN_SVG` in the same file reads it for the picked pin outline. A runtime style-prop writer, not a CSS-defined token.',

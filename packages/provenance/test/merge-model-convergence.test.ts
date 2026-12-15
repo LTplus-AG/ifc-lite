@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { GeometryMeshPayload, PropertyValue } from '../src/node-hash.js';
+import { PayloadDomainError, type GeometryMeshPayload, type PropertyValue } from '../src/node-hash.js';
 import { attemptBothOrders } from '../src/commutation-analysis.js';
 import { AmbiguousSetKeyError } from '../src/composite-encoding.js';
 import { canonicalStateBytes, hashModelState, type ModelState } from '../src/merge-model.js';
@@ -58,7 +58,7 @@ async function verdicts(a: ModelState, b: ModelState): Promise<{ bytes: Verdict;
       return (await f(a)) === (await f(b)) ? 'same' : 'different';
     } catch (err) {
       // Only the hash's own rejections count; any other throw is a bug.
-      if (err instanceof AmbiguousSetKeyError || /payload is out of domain/.test(String(err))) return 'rejected';
+      if (err instanceof AmbiguousSetKeyError || err instanceof PayloadDomainError) return 'rejected';
       throw err;
     }
   };
@@ -94,6 +94,15 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
     expect(attemptBothOrders(base, [write('a', NFC, 1)], [write('b', NFD, 1)]).status).toBe('converged');
   });
 
+  it('replay reports a merged state the hash rejects as apply-failed instead of throwing', () => {
+    const replace = (opId: string, positions: number[]) =>
+      ({ opId, type: 'geometry-replace', meshNodeId: 'mesh:a', payload: mesh(positions) }) as const;
+    const bad = [...POSITIONS];
+    bad[0] = NaN;
+    const outcome = attemptBothOrders(state({}), [replace('a', POSITIONS)], [replace('b', bad)]);
+    expect(outcome.status).toBe('apply-failed');
+  });
+
   it('storey order', async () => {
     const v = await verdicts(state({ storeyIds: ['S0', 'S1'] }), state({ storeyIds: ['S1', 'S0'] }));
     expect(v).toEqual({ bytes: 'same', hash: 'same' });
@@ -106,13 +115,15 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
     expect(v).toEqual({ bytes: 'different', hash: 'different' });
   });
 
-  it('mesh coordinates that differ only below f32 precision', async () => {
+  it('stays stricter than the hash for mesh coordinates that differ only below f32 precision', async () => {
     const wide = [...POSITIONS];
     wide[3] = 0.1;
     const narrow = [...POSITIONS];
     narrow[3] = Math.fround(0.1);
     const v = await verdicts(state({ positions: wide }), state({ positions: narrow }));
-    expect(v).toEqual({ bytes: 'same', hash: 'same' });
+    // Replicas with different f64 geometry have not converged, even though
+    // the f32 hash cannot tell them apart.
+    expect(v).toEqual({ bytes: 'different', hash: 'same' });
   });
 
   it('a mesh coordinate outside the hash domain', async () => {

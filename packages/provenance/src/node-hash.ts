@@ -163,8 +163,13 @@ export type ResolvedNode =
 
 const U32_MAX = 0xffff_ffff;
 
+/** A `geometry-mesh` payload the Rust wire types cannot hold. */
+export class PayloadDomainError extends Error {
+  override name = 'PayloadDomainError';
+}
+
 function outOfDomain(what: string, detail: string): never {
-  throw new Error(
+  throw new PayloadDomainError(
     `@ifc-lite/provenance: geometry-mesh payload is out of domain: ${what} ${detail}. ` +
       'The encoding in spec §3.1 is a verbatim port of the Rust kernel wire format ' +
       '(rust/processing/src/determinism.rs), whose fields are u32 / u8 / f32 / f64. Values ' +

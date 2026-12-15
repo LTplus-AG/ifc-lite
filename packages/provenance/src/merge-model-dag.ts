@@ -24,24 +24,23 @@ import type { EntityState, ModelState } from './merge-model.js';
 /* Canonical bytes ("the deterministic kernel model")                    */
 /* ------------------------------------------------------------------ */
 
-/** Keep the sign of -0, which `JSON.stringify` writes as `0`. */
-function signedNumbers(values: ArrayLike<number>, narrow?: (v: number) => number): (number | string)[] {
-  return Array.from(values, (v) => {
-    const n = narrow ? narrow(v) : v;
-    return Object.is(n, -0) ? '-0' : n;
-  });
+/** Keep the sign of -0: the `geometry-mesh` hash encodes raw float bits, so
+ *  -0 and 0 are different meshes there, while `JSON.stringify` writes both as
+ *  `0`. */
+function signedNumbers(values: ArrayLike<number>): (number | string)[] {
+  return Array.from(values, (v) => (Object.is(v, -0) ? '-0' : v));
 }
 
-/** A mesh in the form its `geometry-mesh` hash sees: same domain check,
- *  positions and normals narrowed to f32, and the sign of -0 kept, since the
- *  hash encodes raw float bits. */
+/** A mesh after the same domain check its `geometry-mesh` hash runs. Values
+ *  stay f64 on purpose: the hash narrows to f32, but an oracle that did too
+ *  would call replicas with different f64 geometry converged. */
 function canonicalMesh(payload: GeometryMeshPayload): unknown {
   assertGeometryMeshDomain(payload);
   return {
     expressId: payload.expressId,
     geometryClass: payload.geometryClass,
-    positions: signedNumbers(payload.positions, Math.fround),
-    normals: signedNumbers(payload.normals, Math.fround),
+    positions: signedNumbers(payload.positions),
+    normals: signedNumbers(payload.normals),
     indices: Array.from(payload.indices as ArrayLike<number>),
     origin: signedNumbers(payload.origin),
   };

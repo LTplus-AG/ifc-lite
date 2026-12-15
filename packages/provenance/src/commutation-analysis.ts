@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { AmbiguousSetKeyError } from './composite-encoding.js';
 import {
   conflictPredicate,
   unionAabb,
@@ -21,6 +22,7 @@ import {
   type MergeSemantics,
   type ModelState,
 } from './merge-model.js';
+import { PayloadDomainError } from './node-hash.js';
 import type { OpConflict, OpSetSummary } from './commutation.js';
 
 export interface CrossAnalysis {
@@ -96,7 +98,19 @@ export function attemptBothOrders(
     if (err instanceof OpApplicationError) return { status: 'apply-failed', order: 'ba', message: err.message };
     throw err;
   }
-  if (canonicalStateBytes(ab) !== canonicalStateBytes(ba)) return { status: 'diverged' };
+  const bytes: string[] = [];
+  for (const [order, state] of [['ab', ab], ['ba', ba]] as const) {
+    try {
+      bytes.push(canonicalStateBytes(state));
+    } catch (err) {
+      // A state the node hash rejects can never be committed, so the merge fails.
+      if (err instanceof AmbiguousSetKeyError || err instanceof PayloadDomainError) {
+        return { status: 'apply-failed', order, message: err.message };
+      }
+      throw err;
+    }
+  }
+  if (bytes[0] !== bytes[1]) return { status: 'diverged' };
   return { status: 'converged', merged: ab };
 }
 

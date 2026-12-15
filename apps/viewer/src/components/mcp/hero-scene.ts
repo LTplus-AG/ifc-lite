@@ -25,8 +25,7 @@ import { createHeroAnimationState, createStepController } from './hero-scene-ste
 import { projectPinFrame, type PinFrame } from './hero-pin-frame';
 import { setTransparent } from './material-transparency';
 import { releaseRenderer } from './release-renderer';
-
-const NIGHT = 0x0a0a0c;
+import { STAGE_NIGHT_HEX } from './use-mcp-page';
 
 export interface SceneHandle {
   update(step: number): void;
@@ -60,7 +59,7 @@ export function createScene(container: HTMLElement): SceneHandle {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.setClearColor(NIGHT, 0);
+  renderer.setClearColor(STAGE_NIGHT_HEX, 0);
   renderer.localClippingEnabled = true;
   container.appendChild(renderer.domElement);
   renderer.domElement.style.display = 'block';
@@ -69,7 +68,7 @@ export function createScene(container: HTMLElement): SceneHandle {
 
   // ── Scene + camera ───────────────────────────────────────────────────────
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(NIGHT, 18, 42);
+  scene.fog = new THREE.Fog(STAGE_NIGHT_HEX, 18, 42);
 
   const camera = new THREE.PerspectiveCamera(35, container.clientWidth / container.clientHeight, 0.1, 100);
   camera.position.set(11, 8, 13);

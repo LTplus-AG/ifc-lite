@@ -375,6 +375,40 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
   });
 
+  it('runs the canonical document it authorized, whatever key order the graph was written in', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    // An unused external request makes the run depend on a digest-bound grant.
+    const graph = (items: unknown[]) => ({
+      flowVersion: 1, id: 'doc-order', name: 'doc-order', capabilities: ['network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items } }], edges: [],
+    });
+    authorizeFlow(ctx, graph([{ a: 1, b: 2 }]));
+    const keys = async (items: unknown[]) => {
+      const summary = structured(await runFlow.handler({ flow: graph(items), model_id: 'sample' }, ctx)) as
+        { ok: boolean; outputs: Array<{ key: string; data: unknown }> };
+      expect(summary.ok).toBe(true);
+      const data = summary.outputs.find((output) => output.key === 'list.items')?.data as Array<Record<string, unknown>>;
+      return Object.keys(data[0]);
+    };
+    expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
+    // Same digest, so the same grant: the run must also be the same.
+    expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
+  });
+
+  it('describe_flow reports a non-exact programmatic grant as invalid instead of throwing', async () => {
+    if (!describeFlow) throw new Error('describe_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'w', name: 'w', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    const digest = authorizeFlow(ctx, doc);
+    ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
+    const result = structured(await describeFlow.handler({ flow: doc }, ctx));
+    expect(result.ok).toBe(false);
+    expect(result.grantError).toMatch(/non-exact Flow grants/);
+  });
+
   it('describe_flow reports a secret available only when the host granted it for this exact graph', async () => {
     if (!describeFlow) throw new Error('describe_flow not registered');
     const ctx = await contextWithModel();

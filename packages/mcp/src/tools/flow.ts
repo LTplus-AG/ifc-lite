@@ -65,7 +65,7 @@ import {
   type RunResult,
   type Table,
 } from '@ifc-lite/flow';
-import { parseCapabilities } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
@@ -130,8 +130,8 @@ const describeFlow: Tool = {
   name: 'describe_flow', title: 'Describe flow', annotations: READ_ONLY,
   description:
     'Describe a .flow.json graph\'s typed interface: declared inputs (name, kind, default) and outputs ' +
-    '(node/port, value kind, access), plus registry-aware validation diagnostics. Never throws for an ' +
-    'invalid graph — check `ok` and `diagnostics` in the result.',
+    '(node/port, value kind, access), plus registry-aware validation diagnostics. Never throws for a ' +
+    'bad graph or grant: check `ok`, `diagnostics`, `grantError`.',
   scope: 'read',
   inputSchema: { type: 'object', properties: flowInputSchema, additionalProperties: false },
   async handler(input, ctx) {
@@ -153,17 +153,27 @@ const describeFlow: Tool = {
     const io = describeFlowIO(doc, registry);
     // Grants are bound to the graph plus Player inputs; describe_flow has no
     // inputs, so it reports what a run_flow without inputs would see.
+    // A malformed or non-exact host grant is reported, not thrown, so the
+    // description's "never throws" holds for a hand-built ServerConfig too.
     const declared = parseCapabilities(doc.capabilities);
-    const { grants } = declared.ok && declared.value.some(isExternalCapability)
-      ? configuredFlowGrants(doc, {}, registry, ctx) : { grants: [] };
+    let grants: readonly Capability[] = [];
+    let grantError: string | undefined;
+    if (declared.ok && declared.value.some(isExternalCapability)) {
+      try {
+        ({ grants } = configuredFlowGrants(doc, {}, registry, ctx));
+      } catch (err) {
+        if (!(err instanceof ToolExecutionError)) throw err;
+        grantError = err.message;
+      }
+    }
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
-    const ok = diagnostics.length === 0 && unavailable.length === 0;
+    const ok = diagnostics.length === 0 && unavailable.length === 0 && grantError === undefined;
     return okResult(
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
-        : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s).`,
-      { ok, ...io, diagnostics, availability },
+        : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s)${grantError ? '; the host grant is invalid' : ''}.`,
+      { ok, ...io, diagnostics, availability, ...(grantError ? { grantError } : {}) },
     );
   },
 };

@@ -132,7 +132,18 @@ fn multipart(path: &str, model: &str) -> (String, Vec<u8>) {
 
 /// `walls` extruded walls, about 400 bytes each.
 fn walls(walls: usize) -> String {
-    let mut ifc = String::from(
+    extruded(walls, "IFCRECTANGLEPROFILEDEF(.AREA.,$,#9,1.0,0.2)", "IFCWALL")
+}
+
+/// Round columns: curved solids, whose parse peaks at a far larger multiple
+/// of the model than flat walls.
+fn columns(columns: usize) -> String {
+    extruded(columns, "IFCCIRCLEPROFILEDEF(.AREA.,$,#9,0.2)", "IFCCOLUMN")
+}
+
+/// `count` `entity`s, each a `profile` extruded 3 m.
+fn extruded(count: usize, profile: &str, entity: &str) -> String {
+    let mut ifc = format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('worker isolation'),'2;1');\n\
          FILE_NAME('walls.ifc','2026-12-14T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
          #1=IFCPROJECT('0$ScRe4drECQ4DMSqUjd6e',$,'P',$,$,$,$,(#2),#3);\n\
@@ -140,15 +151,15 @@ fn walls(walls: usize) -> String {
          #4=IFCCARTESIANPOINT((0.,0.,0.));\n#5=IFCAXIS2PLACEMENT3D(#4,$,$);\n\
          #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n\
          #8=IFCCARTESIANPOINT((0.,0.));\n#9=IFCAXIS2PLACEMENT2D(#8,$);\n\
-         #10=IFCRECTANGLEPROFILEDEF(.AREA.,$,#9,1.0,0.2);\n#11=IFCDIRECTION((0.,0.,1.));\n",
+         #10={profile};\n#11=IFCDIRECTION((0.,0.,1.));\n",
     );
-    for i in 0..walls {
+    for i in 0..count {
         let b = 100 + i * 10;
         ifc.push_str(&format!(
             "#{b}=IFCCARTESIANPOINT(({x}.,0.,0.));\n#{a}=IFCAXIS2PLACEMENT3D(#{b},$,$);\n\
              #{l}=IFCLOCALPLACEMENT($,#{a});\n#{s}=IFCEXTRUDEDAREASOLID(#10,#{a},#11,3.0);\n\
              #{r}=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#{s}));\n#{d}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{r}));\n\
-             #{w}=IFCWALL('Wall{i:017}',$,'W{i}',$,$,#{l},#{d},$,$);\n",
+             #{w}={entity}('Elem{i:017}',$,'E{i}',$,$,#{l},#{d},$,$);\n",
             x = i * 5,
             a = b + 1,
             l = b + 2,
@@ -256,9 +267,6 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
             ("IFC_MEM_BUDGET_MB", "4096"),
             ("IFC_MAX_CONCURRENT_PARSES", "1"),
             ("IFC_ADMISSION_QUEUE_DEPTH", "0"),
-            // About the drop, not the limit: a debug-build worker beside the
-            // other tests can pass 48x the model on Linux.
-            ("IFC_PARSE_MEM_FACTOR", "150"),
         ],
     );
     let model = walls(40_000);
@@ -296,4 +304,19 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_still_serving(&mut server, "a dropped request");
+}
+
+/// #13710 review (Astra): a parse's peak depends on its geometry. Round
+/// columns peak past 100x the model, so a worker held to a fixed multiple of
+/// it refused valid models; under the defaults it is held to what the budget
+/// leaves beside the model, and they parse.
+#[test]
+fn curved_geometry_parses_under_the_default_charge() {
+    let mut server = start_with("curved", &[("IFC_MEM_BUDGET_MB", "4096")]);
+    let model = columns(20_000);
+    for route in ["/api/v1/parse", "/api/v1/parse/parquet"] {
+        let (status, body) = post_model(&server, route, &model);
+        assert_eq!(status, 200, "{route}: {}", &body[..body.len().min(300)]);
+    }
+    assert_still_serving(&mut server, "curved geometry");
 }

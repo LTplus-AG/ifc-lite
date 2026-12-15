@@ -82,22 +82,26 @@ async fn oversized_request_is_clamped_to_run_alone() {
     let _g2 = a.acquire(1024 * 1024).await.expect("budget released");
 }
 
-/// A parse worker's limit: `factor` times the model, at least the floor, at
-/// most what the budget has left beside the model. A model the budget cannot
-/// hold at all is refused.
+/// A parse's charge: `factor` times the model, at least the floor, at most
+/// what the budget has left beside the model. Its worker's cap: all of that.
+/// A model the budget cannot hold at all is refused.
 #[test]
-fn parse_limit_is_the_factor_bounded_by_the_floor_and_the_budget() {
+fn parse_limit_charges_the_factor_and_caps_at_the_budgets_room() {
     const MIB: u64 = 1024 * 1024;
+    let limit = |charge, cap| ParseLimit { charge, cap };
     let a = Admission::new(cfg(1, 2150, 0));
-    assert_eq!(a.parse_limit(10 * MIB, 40, 256 * MIB).unwrap(), 400 * MIB);
+    assert_eq!(
+        a.parse_limit(10 * MIB, 40, 256 * MIB).unwrap(),
+        limit(400 * MIB, 2140 * MIB)
+    );
     assert_eq!(
         a.parse_limit(MIB, 40, 256 * MIB).unwrap(),
-        256 * MIB,
+        limit(256 * MIB, 2149 * MIB),
         "the floor"
     );
     assert_eq!(
         a.parse_limit(177 * MIB, 40, 256 * MIB).unwrap(),
-        (2150 - 177) * MIB,
+        limit((2150 - 177) * MIB, (2150 - 177) * MIB),
         "the budget's room"
     );
     assert!(matches!(
@@ -106,14 +110,14 @@ fn parse_limit_is_the_factor_bounded_by_the_floor_and_the_budget() {
     ));
     assert_eq!(
         Admission::new(cfg(1, 32, 0)).parse_limit(MIB, 40, 64 * MIB).unwrap(),
-        31 * MIB,
+        limit(31 * MIB, 31 * MIB),
         "a budget below the floor still parses, held to what is left"
     );
     assert_eq!(
         Admission::new(cfg(1, 0, 0))
             .parse_limit(177 * MIB, 40, 256 * MIB)
             .unwrap(),
-        0,
+        limit(0, 0),
         "no gate, no limit"
     );
 }

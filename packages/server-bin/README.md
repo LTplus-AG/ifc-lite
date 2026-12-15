@@ -63,8 +63,8 @@ npx @ifc-lite/server-bin
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 × WORKER_THREADS` | Requests that may wait for an admission slot before rejection |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits for a slot |
 | `IFC_MEM_SHED_PCT` | `85` | Shed new parse jobs above this RSS share of the memory budget |
-| `IFC_PARSE_MEM_FACTOR` | `48` | A parse worker's memory limit, as a multiple of the model size (at least `IFC_PARSE_MEM_MIN_MB`, at most what the budget has left). A parse that needs more fails with `413 PARSE_MEMORY_LIMIT`; the server keeps running |
-| `IFC_PARSE_MEM_MIN_MB` | `256` | The smallest parse worker memory limit |
+| `IFC_PARSE_MEM_FACTOR` | `48` | What admission charges a parse, as a multiple of the model size (at least `IFC_PARSE_MEM_MIN_MB`, at most what the budget has left); it decides how many parses run at once. The worker itself is held to what the budget leaves beside the model; a parse that needs more fails with `413 PARSE_MEMORY_LIMIT` and the server keeps running |
+| `IFC_PARSE_MEM_MIN_MB` | `256` | The smallest parse charge beside the model |
 | `IFC_METRICS_ENABLED` | `false` | Expose `GET /api/v1/metrics` (behind the bearer token when one is set) |
 
 ## Programmatic usage

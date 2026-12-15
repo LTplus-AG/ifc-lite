@@ -39,33 +39,43 @@ second one.
 Every parse runs in a child process: the server binary started again with
 `--parse-worker`. The server sends it the model over stdin and reads frames
 back, so a parser that runs out of memory takes down its worker, not the
-server. The worker's heap is capped by its allocator at the parse limit:
+server. Two numbers govern it:
 
 ```
-limit = min(max(model x IFC_PARSE_MEM_FACTOR, IFC_PARSE_MEM_MIN_MB), budget - model)
+charge = model + min(max(model x IFC_PARSE_MEM_FACTOR, IFC_PARSE_MEM_MIN_MB), budget - model)
+cap    = budget - model
 ```
 
-On a budget too small for the floor beside the model the limit is what is
-left, so a small deployment still parses (a model that fills the whole budget
-is refused with `413 MEMORY_BUDGET_EXCEEDED`).
+The charge is what admission reserves, so it decides how many parses run at
+once. The cap is what the worker is held to. They differ because a parse's
+peak depends on its geometry, not only its size: a fixed multiple of the
+model that fits flat walls refuses valid models with curved solids. On a
+budget too small for the floor beside the model the charge is what is left,
+so a small deployment still parses (a model that fills the whole budget is
+refused with `413 MEMORY_BUDGET_EXCEEDED`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size (`/parse/metadata`, which builds no geometry, uses at most 4) |
-| `IFC_PARSE_MEM_MIN_MB` | `256` | Smallest parse limit, for small models with a large fixed cost |
+| `IFC_PARSE_MEM_FACTOR` | `48` | A parse's charge as a multiple of the model size (`/parse/metadata`, which builds no geometry, uses at most 4) |
+| `IFC_PARSE_MEM_MIN_MB` | `256` | Smallest charge, for small models with a large fixed cost |
 
-Measured heap peaks are 20-33x the upload (53.7 MiB model: `parquet-stream`
-22.5x, `parquet` 33x, `parse` 20x). The resident set the Linux worker is held
-to runs higher: 1249 MiB, about 37x, for `parquet` on a 35 MB model. The
-default factor of 48 leaves about 30% above that. A worker
-that passes its limit exits, and the request answers `413 PARSE_MEMORY_LIMIT`
+Measured resident peaks, which the Linux worker is held to: about 37x the
+model for `parquet` on a 35 MB model of mostly flat geometry, 43x on extruded
+walls, and 71x (`parquet`) to 102x (`parse`) on a 6.8 MB model of 20,000
+round columns. The default factor of 48 covers typical models; a parse
+above its charge still runs, up to the cap. Several such parses at once can
+pass the budget together: the RSS breaker (`IFC_MEM_SHED_PCT`), which counts
+the workers, sheds new work meanwhile, and on Linux the kernel kills a worker
+before the server (below). Raise the factor on a box whose models are mostly
+curved, to run fewer of them at once. A worker
+that passes its cap exits, and the request answers `413 PARSE_MEMORY_LIMIT`
 (a stream ends in an `error` event). A worker killed by a signal, the kernel
 OOM killer included, answers `503 PARSE_WORKER_DIED`. A stream's `error` event
 carries the same `code`.
 
 The allocator cap counts the Rust heap only. On Linux a thread in the worker
 also checks its anonymous resident set (thread stacks, mmaps, allocator
-overhead) every 20 ms against the same limit, and the worker sets its
+overhead) every 20 ms against the same cap, and the worker sets its
 `oom_score_adj` to 1000, so when the cgroup itself runs out the kernel kills
 the worker before the server. On macOS and Windows only the heap cap applies.
 With no budget (`IFC_MEM_BUDGET_MB=0`, or no memory limit detected, which is

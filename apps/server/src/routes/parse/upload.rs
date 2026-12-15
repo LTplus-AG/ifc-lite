@@ -51,8 +51,9 @@ const METADATA_PARSE_MEM_FACTOR: u64 = 4;
 /// return the worker's memory limit (`0`: none, the byte gate is off).
 ///
 /// The charge is the model, which the server holds while it hands it over,
-/// plus the limit the worker is held to (see `crate::parse_worker` for what
-/// it counts on each platform).
+/// plus the parse's share; the worker is held to all the budget leaves
+/// beside the model (`Admission::parse_limit`; see `crate::parse_worker` for
+/// what it counts on each platform).
 /// A smaller model gives back the rest of its upload reservation; a larger
 /// one waits for the extra like any waiter (`503` on timeout).
 pub(crate) async fn charge_parse(
@@ -74,11 +75,11 @@ pub(crate) async fn charge_parse(
         factor,
         config.parse_mem_floor_bytes,
     )?;
-    if limit > 0 {
-        admission.resize_to(model_bytes + limit).await?;
+    if limit.charge > 0 {
+        admission.resize_to(model_bytes + limit.charge).await?;
     }
-    tracing::debug!(model_bytes, limit, "Parse worker charged");
-    Ok(limit)
+    tracing::debug!(model_bytes, charge = limit.charge, cap = limit.cap, "Parse worker charged");
+    Ok(limit.cap)
 }
 
 /// [`request_cache_key`](super::cache_keys::request_cache_key) on the blocking pool, which is where every upload

@@ -83,6 +83,10 @@ pub struct AdmissionGuard {
     admission: Arc<Admission>,
 }
 
+/// A parse's charge beside its model, and its worker's cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseLimit { pub charge: u64, pub cap: u64 }
+
 /// The byte reservation of a finished job whose result is still in memory
 /// (#7676, SERVER-7): a response body a client has not drained yet. Holds no
 /// CPU slot, because draining computes nothing, but keeps the bytes charged
@@ -303,16 +307,16 @@ impl Admission {
         u32::try_from(permits).unwrap_or(u32::MAX)
     }
 
-    /// The memory limit of a parse worker for a `model_bytes` model:
-    /// `factor` times the model, at least `floor`, and at most what the budget
-    /// has left beside the model itself, which may be under the floor: the
-    /// clipped limit is still what the worker is held to and what it is
-    /// charged, and refusing it would refuse every upload on a budget at or
-    /// below the floor. Only a model that fills the budget is refused.
-    /// `0` (no limit) with the byte gate disabled.
-    pub fn parse_limit(&self, model_bytes: u64, factor: u64, floor: u64) -> Result<u64, ApiError> {
+    /// A `model_bytes` parse's charge beside its model (`factor` times it, at
+    /// least `floor`, at most the budget's room beside the model, which may
+    /// be under the floor) and its worker's cap: all of that room. A peak
+    /// depends on the geometry (curved solids pass 100x), so a fixed multiple
+    /// would refuse valid models; the RSS breaker sheds new work while
+    /// parses run past their charges. Only a model that fills the budget is
+    /// refused. Both `0` with the byte gate disabled.
+    pub fn parse_limit(&self, model_bytes: u64, factor: u64, floor: u64) -> Result<ParseLimit, ApiError> {
         if self.mem.is_none() {
-            return Ok(0);
+            return Ok(ParseLimit { charge: 0, cap: 0 });
         }
         let model = model_bytes.div_ceil(BYTES_PER_PERMIT).saturating_mul(BYTES_PER_PERMIT);
         let room = (self.cfg.mem_budget_bytes / BYTES_PER_PERMIT * BYTES_PER_PERMIT).saturating_sub(model);
@@ -322,7 +326,10 @@ impl Admission {
                 budget_mb: self.cfg.mem_budget_bytes / BYTES_PER_PERMIT,
             });
         }
-        Ok(model_bytes.saturating_mul(factor).max(floor).min(room))
+        Ok(ParseLimit {
+            charge: model_bytes.saturating_mul(factor).max(floor).min(room),
+            cap: room,
+        })
     }
 
     /// Current sampled resident set size in bytes (0 = unknown/not sampled):

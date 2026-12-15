@@ -4,9 +4,10 @@
 
 //! Server configuration loaded from environment variables.
 
-/// Default [`Config::parse_mem_factor`]. Measured heap peaks run 8-33x the
-/// model and resident peaks up to 37x (OPERATIONS.md), which is what the
-/// worker is held to on Linux; 48 leaves about 30% above the worst route.
+/// Default [`Config::parse_mem_factor`]: what a parse is charged, for
+/// scheduling. Resident peaks run about 37-43x the model on flat geometry
+/// and past 100x on curved solids (OPERATIONS.md), so the worker's cap is
+/// not this multiple but what the budget leaves beside the model.
 pub const DEFAULT_PARSE_MEM_FACTOR: u64 = 48;
 
 /// Default [`Config::parse_mem_floor_bytes`].
@@ -58,12 +59,13 @@ pub struct Config {
     /// RSS high-water percentage of the memory budget above which new parse
     /// jobs are shed (`IFC_MEM_SHED_PCT`, default 85).
     pub mem_shed_pct: u8,
-    /// A parse worker's memory limit as a multiple of the model's size
-    /// (`IFC_PARSE_MEM_FACTOR`, default 48), at most what is left of the
-    /// memory budget. The request is charged exactly this limit, and a parse
-    /// that needs more fails with `413 PARSE_MEMORY_LIMIT`.
+    /// What a parse is charged beside its model, as a multiple of the model's
+    /// size (`IFC_PARSE_MEM_FACTOR`, default 48), at most what is left of the
+    /// memory budget. It schedules concurrent parses; the worker itself is
+    /// held to all the budget leaves beside the model, and a parse that needs
+    /// more fails with `413 PARSE_MEMORY_LIMIT`.
     pub parse_mem_factor: u64,
-    /// The smallest parse worker limit, bytes (`IFC_PARSE_MEM_MIN_MB`,
+    /// The smallest parse charge beside the model, bytes (`IFC_PARSE_MEM_MIN_MB`,
     /// default 256): a tiny model still loads the pipeline's tables and
     /// thread pool.
     pub parse_mem_floor_bytes: u64,

@@ -939,9 +939,9 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `CORS_ORIGINS` | localhost dev origins | Allowed CORS origins (comma-separated, `*` for all) |
 | `IFC_SERVER_API_TOKEN` | unset | Optional bearer token for parse/cache routes (falls back to `API_TOKEN`) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs admitted at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Bytes admitted at once (models plus their parse limits); `0` disables the memory gate and the parse worker's cap |
-| `IFC_PARSE_MEM_FACTOR` | 48 | Parse worker memory limit as a multiple of the model size |
-| `IFC_PARSE_MEM_MIN_MB` | 256 | Smallest parse worker memory limit |
+| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Bytes admitted at once (models plus their parse charges); `0` disables the memory gate and the parse worker's cap |
+| `IFC_PARSE_MEM_FACTOR` | 48 | A parse's admission charge as a multiple of the model size; the worker is held to what the budget leaves beside the model |
+| `IFC_PARSE_MEM_MIN_MB` | 256 | Smallest parse charge beside the model |
 | `IFC_ADMISSION_QUEUE_DEPTH` | 2 x `WORKER_THREADS` | Requests allowed to queue for an admission permit |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | 5 | Longest a queued request waits for a permit |
 | `IFC_MEM_SHED_PCT` | 85 | RSS percentage of the budget above which new parses are shed |

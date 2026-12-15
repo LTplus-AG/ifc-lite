@@ -15,6 +15,9 @@
 # run opens or updates the scheduled-lane issue.
 
 name: Browser frames (deterministic rig)
+# A dispatched run names its mode, so perf-ratchet-lower.yml can tell a
+# measurement from a qualification, diagnostic or instance run (#13694).
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Browser frames (mode {0})', inputs.mode) || 'Browser frames (deterministic rig)' }}
 
 on:
   schedule:

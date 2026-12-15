@@ -4,7 +4,7 @@
 
 import { groupClashes, type Clash, type ClashGroup, type ClashResult, type ClashSortBy } from '@ifc-lite/clash';
 import { applyClashExclusions, type ClashExclusionRule } from '@/lib/clash/exclusions';
-import type { ClashSlice } from './clashSlice';
+import type { ClashSlice } from './clashSlice.types';
 
 /**
  * Off-tick precomputed projection for `setClashResult`, validated against the

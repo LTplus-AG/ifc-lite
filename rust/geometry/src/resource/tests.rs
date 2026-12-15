@@ -140,6 +140,24 @@ fn cumulative_overflow_is_typed_and_cancellation_survives_catching_it() {
     assert_eq!(cancelled.check(), Err(ProgramStop::Cancelled));
 }
 
+/// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f.
+#[test]
+fn request_cancellation_is_scoped_and_does_not_poison_later_work() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    with_cancellation(Some(Arc::clone(&cancel)), || {
+        assert!(!is_stopped());
+        cancel.store(true, Ordering::Release);
+        assert!(is_stopped());
+    });
+
+    assert!(!is_stopped());
+}
+
 #[test]
 fn strict_coverage_refuses_before_any_opaque_callback() {
     let account = ExecutionAccount::new(ExecutionPolicy::Strict(ResourceLimits::default()));

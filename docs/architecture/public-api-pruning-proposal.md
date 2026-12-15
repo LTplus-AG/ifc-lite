@@ -4,7 +4,7 @@ Charter: #13377 (Part 5/10). Baseline `scripts/api-surface.json` at `12131f40af`
 
 ## How to read this
 
-All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7905 hand-written pairs in the snapshot were checked three ways:
+All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7904 hand-written pairs in the snapshot were checked three ways:
 
 1. **Consumers by specifier.** Any scanned file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any scanned file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
@@ -44,7 +44,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/extensions` | 0.13.0 | minor | 330 | 16 | 3 | 26 | 1 | 88 | 19 | 5 |
 | `@ifc-lite/mcp` | 0.38.0 | minor | 173 | 2 | 6 | 29 | 4 | 59 | 14 | 6 |
 | `@ifc-lite/create` | 6.3.0 | major | 680 | 3 | 6 | 30 | 0 | 154 | 28 | 4 |
-| `@ifc-lite/collab-server` | 0.9.3 | minor | 134 | 5 | 0 | 29 | 2 | 67 | 15 | 0 |
+| `@ifc-lite/collab-server` | 0.9.3 | minor | 133 | 5 | 0 | 28 | 2 | 67 | 15 | 0 |
 | `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 22 | 3 | 139 | 59 | 9 |
 | `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 0 | 40 | 2 | 1 |
 | `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 3 | 17 | 79 | 12 | 54 |
@@ -99,9 +99,9 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
+| **All listed packages** | | | 7796 | 110 | 37 | 442 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7904 symbols = 147 A + 2104 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 
@@ -170,9 +170,9 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/collab-server`: `applyRetention` (function, own tests), `denyAll` (const), `encodeSignedFrame` (function, own tests), `planRetention` (function, own tests), `verifyWithReplayProtector` (function, own tests)
 
-**Tier B: de-export functions and constants (29)**
+**Tier B: de-export functions and constants (28)**
 
-- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createRoomTokenRegistryAuthorizer`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
+- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
 
 **Tier B: classes and enums, de-export only after a signature check (2)**
 
@@ -585,6 +585,47 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 2. Each accepted package becomes one PR (at most 1,500 changed lines) that updates `scripts/api-surface.json` with `pnpm api-surface:update`, adds a changeset with the bump above, and names the deprecation window if the maintainers want one.
 3. Tier B de-exports for a package ride in the same PR as its Tier A deletions so each package takes a single bump.
 4. Before any `>=1.0` removal, run a published-consumer check (npm dependents of the package) in addition to this in-repo scan, and re-run the scan on the PR head.
+
+## Part 5 closeout (2026-12-14)
+
+The internal half of #13377 is finished. This section records the final rescan and the knip findings that Part 5 leaves to other owners. The public-API proposal above is unchanged.
+
+**Stop conditions**
+
+| Condition | Result |
+|---|---|
+| `tsc --noUnusedLocals` debt 31 -> 0 | `node scripts/check-unused-locals.mjs`: 0 in all 88 measured packages, baseline locked at 0 (#13385). |
+| Internal knip liquidation with zero `scripts/api-surface.json` delta | 11 PRs (#13389, #13394, #13408, #13419, #13437, #13450, #13475, #13481, #13557, #13592, #13625) and the batch that closes this charter. `check-api-surface` matches the snapshot after every batch (72 packages, 15952 exports at the final head). |
+| Ranked public-API pruning proposal | This document (#13401). |
+
+**Knip totals** (`pnpm knip --reporter json`, run on a fully built tree; a tree without `dist/` reports extra unused files and exports because scripts import `../dist/...` paths):
+
+| Scope | Charter baseline `12131f40af` | `main` `f9da96e7ee` | After the closing batch |
+|---|---|---|---|
+| Whole repository | ~3449 | 2659 | 2468 |
+| `packages/*` | | 244 | 54 |
+
+**What is left, and who owns it**
+
+| Area | Findings | Why Part 5 stops here |
+|---|---|---|
+| `apps/viewer` | 930 exports, 569 types, 10 files, 3 duplicates, 1 devDependency | Under active decomposition by Parts 7 and 8, with a dozen open PRs on these files. De-exporting now would collide with them; the sweep belongs after they land. |
+| `scripts/` | 451 exports, 132 files, 7 binaries, 5 types, 2 unresolved | Part 4 owns `scripts/`. Most of the unused files are CLI entry points run by path (`node scripts/...` from workflows, `package.json` and other scripts), which `knip.json` does not declare as entries. |
+| `apps/queue-bot` | 51 exports, 9 types | Three open queue-bot PRs touch these files. |
+| `tests/`, `tools/` | 104 exports, 80 files, 7 types, 6 unlisted, 2 unresolved | Harnesses started by their own runners (Playwright, `node --test`, perf drivers) that knip has no entry for. Mostly false positives. |
+| `server/`, `api/`, `deploy/`, `middleware.js` | 17 exports, 3 files, 2 types | Vercel functions, resolved by file name. |
+| `rust/`, `native/` | 11 files, 3 exports, 1 unresolved | `.mjs` drivers for wasm and browser tests, started by cargo and browser harnesses (Part 10). |
+| Dependencies and binaries | 6 devDependencies, 1 dependency, 1 optional peer, 12 binaries | All verified false positives: `@posthog/cli` runs from `scripts/vercel-build.sh`, `@vercel/functions` is imported by `middleware.js`, `typescript-7` is driven by `scripts/tsc7.mjs`, `@mergifyio/vitest` is a reporter named in `vitest.config.*`, `@ifc-lite/sdk` loads `@ifc-lite/drawing-2d` by computed `import(name)`, `apache-arrow` is an intentional optional peer of `@ifc-lite/server-client`, and the binaries are system tools (`htpasswd`, `zot`, `oras`, `rustc`, `ldd` and so on). |
+
+**`packages/*` after the closing batch (54).** The batch also tightens `knip.json`: it ignores `packages/diff/test/oracle/**`, a frozen copy of the pre-Rust diff engine that tests compare against (89 findings), and declares the `mcp` esbuild entry (`src/apps/a2ui/app.ts`), test probes (`src/test/*.mjs`) and `release/build.mjs` as entries (6 findings). Every remaining entry is kept on purpose or was held by a PR:
+
+- **Test helpers (4).** `ids-authoring` `test/op-gen.ts` and `test/lint-helpers.ts`.
+- **Held by PRs open at this batch's base (14).** `geometry` `geometry-wasm-streaming.ts` (#13589, still open, 1). `parser` `on-demand-extractors.ts`, which also re-exports from `property-value-parser.ts` and `type-own-quantity-source.ts` (#13362, 8), and `create-ifc-lite` `config-fixers.ts` (#13663, 5): both PRs merged after this batch's base, so these 13 are free for the next rescan.
+- **Used where knip cannot see it (11).** `server-client` `ArrowColumnLike` (named in a kept export's declaration, TS4058 without it). `sandbox` `ScriptUi*` (generated `bim-globals.d.ts`). `create` `linkFaces` and `WallSplitGeometry` (named by `apps/viewer`). `export` `valueFormSlots` (`scripts/generate-value-forms.mjs`). Four are kept only for a harness and can go once it changes: `mcp` `provideHeadlessRoomGeometry` (loaded through an `argv` path by `src/test/room-factory-gc-probe.mjs`, which no test runs yet), `renderer` `computeOverlayClipStride` (a context line of the revert-oracle patch from the merged #13601, which the oracle file sweep removes), and `extensions` `migrateV1` and `MigrationEntry` (they keep `migrations/v1.ts` reachable although `v1` is not in the migration chain).
+- **Public aliases (3 duplicates).** `renderer` `MAX_GPU_POLY_VERTS`, `semantic` `parseProfileDocument` and `parser` `WORK_SCHEDULE_ATTR` are aliases on the public surface: Tier M above, removed only with sign-off.
+- **Package scripts, fixtures and dependencies (22).** 17 files that are run by hand or by test runners and have no `entry` in `knip.json`: `scripts/*.mjs` in `flood-check`, `ids-authoring`, `lca` and `site-context`, the lint-doc modules those `ids-authoring` scripts load, `a2ui/eval/`, `validate/parity/corpus/`, test fixtures and the `cli` test preloads. A per-workspace `entry` glob would clear them. Plus 5 dependency and binary entries (see the table).
+
+A later sweep of `apps/viewer`, `scripts/` or `apps/queue-bot` should keep the api-surface delta at zero and, in addition to step 4 above, `git grep` every removed symbol against the heads of all open PRs before opening.
 
 ## Reproducing the scan
 

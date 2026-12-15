@@ -58,6 +58,9 @@ function shellState() {
     rendererReady: Boolean(globalThis.__ifc_lite_render_stats__?.()?.adapter), countersOff: Boolean(globalThis.__benchCountersOff) };
 }
 
+/** waitShellQuiet's in-page cap: callers that bound the whole wait add their margin to it. */
+export const SHELL_QUIET_CAP_MS = 15000;
+
 /**
  * Wait until no long task ran for `quietMs`. Page clock = ms since navigation start.
  * The viewport's renderer (and its debug hooks) mounts with the first load, so
@@ -74,7 +77,7 @@ function shellState() {
  * which only lengthens the wait before the timer). Reported entries count too. Timer ticks leave idle periods
  * free, so idle-started boot work is not held off by the wait.
  */
-export async function waitShellQuiet(page, { quietMs = 1000, timeoutMs = 15000, tickMs = 16, maxGapMs = 45 } = {}) {
+export async function waitShellQuiet(page, { quietMs = 1000, timeoutMs = SHELL_QUIET_CAP_MS, tickMs = 16, maxGapMs = 45 } = {}) {
   const first = await page.evaluate(shellState);
   const w = await page.evaluate(watchQuietInPage, { quietMs, timeoutMs, tickMs, maxGapMs });
   const s = await page.evaluate(shellState);
@@ -152,6 +155,9 @@ function signalError(signal) {
   return new Error(`boot-settled arm: __ifc_lite_boot_settled__() returned ${signal.type}, not a boolean (unverifiable)`);
 }
 
+/** waitBootSettled's cap: callers that bound the whole arm add their margin to it. */
+export const BOOT_SETTLE_CAP_MS = 20000;
+
 /**
  * `boot-settled` arm (the `-settled` lanes): wait until the viewer reports its idle
  * boot work finished (`__ifc_lite_boot_settled__() === true`, e.g. a warm-up before
@@ -161,7 +167,7 @@ function signalError(signal) {
  * that does expose it fails too, a non-boolean answer fails, and a wait that
  * never settles is unverifiable. The default arm never calls this.
  */
-export async function waitBootSettled(page, { expectSignal = true, timeoutMs = 20000 } = {}) {
+export async function waitBootSettled(page, { expectSignal = true, timeoutMs = BOOT_SETTLE_CAP_MS } = {}) {
   const started = Date.now();
   for (;;) {
     const signal = await page.evaluate(readBootSignal);
@@ -183,9 +189,9 @@ export async function waitBootSettled(page, { expectSignal = true, timeoutMs = 2
  * during the quiet wait fails the sample). The signal wait is outside the timed
  * interval: the clock starts at the change event, as in the default lanes.
  */
-export async function armAfterBootSettled(page, { expectSignal = true, timeoutMs = 20000 } = {}) {
+export async function armAfterBootSettled(page, { expectSignal = true, timeoutMs = BOOT_SETTLE_CAP_MS, shellTimeoutMs = SHELL_QUIET_CAP_MS } = {}) {
   const settled = await waitBootSettled(page, { expectSignal, timeoutMs });
-  const quiet = await waitShellQuiet(page);
+  const quiet = await waitShellQuiet(page, { timeoutMs: shellTimeoutMs });
   let bootSettledAtArm = settled.bootSettled;
   if (expectSignal) {
     const signal = await page.evaluate(readBootSignal);

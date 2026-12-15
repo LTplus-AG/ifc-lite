@@ -20,13 +20,15 @@ import { applyRemeshConfig, remeshOnApi, styleWireOnApi, type RemeshConfig } fro
 import {
   meshTransferables, serialQueue, styleWireTransferables, type RemeshWorkerInbound, type RemeshWorkerOutbound,
 } from './remesh-protocol.js';
+import { postMessageFrom } from '../worker-post.js';
 
-const scope = self as unknown as Worker;
+// Captured once: this module answers on the realm it was loaded into.
+const scope = self;
 let config: RemeshConfig | null = null;
 let api: IfcAPI | null = null;
 
 function post(message: RemeshWorkerOutbound, transfer: Transferable[] = []): void {
-  scope.postMessage(message, transfer);
+  postMessageFrom(scope, message, transfer);
 }
 
 function errorMessage(error: unknown): string {

@@ -23,6 +23,7 @@ import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { useLayerAutomationReview, type LayerAutomationReview } from '@/lib/layers/automation-review';
 import { computeLayerId, setProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import type { MergeConflict } from '@ifc-lite/merge';
 import { LayerMergeSection } from './LayerMergeSection.js';
 
 function layer(intent: string): IfcxFile {
@@ -35,6 +36,17 @@ function layer(intent: string): IfcxFile {
     base: null, parents: [], scope_claim: [], identity_map: [], checks: [], merge: null, signatures: [],
   });
   return { ...withProvenance, header: { ...withProvenance.header, id: computeLayerId(withProvenance) } };
+}
+
+/** One conflict on `path`, in the shape the merge service returns (`MergeConflict`). */
+function conflictAt(path: string): MergeConflict {
+  return {
+    kind: 'concurrent-edit',
+    path,
+    componentKey: 'pset:x',
+    ours: { hash: 'h-ours', attributes: { A: 1 } },
+    theirs: { hash: 'h-theirs', attributes: { A: 2 } },
+  };
 }
 
 function review(id: string, candidateId: string, refName: string): LayerAutomationReview {
@@ -109,7 +121,7 @@ async function setup(options: SetupOptions = {}) {
   await select(a.header.id);
   await press(button('layersPanel.merge.previewButton'), 'the Preview button is rendered');
   const release = async () => {
-    held.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+    held.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
     await settle();
   };
   return { ui, a, b, merges, select, button, press, release, settle, listRefsCalls: () => listRefsCalls };
@@ -202,10 +214,10 @@ describe('LayerMergeSection: a late merge preview', () => {
     assert.equal(previewButton()?.hasAttribute('disabled'), false, 'a new pair is not held up by the abandoned preview');
     await t.press(previewButton(), 'Preview the new pair');
     assert.equal(t.merges.length, 2);
-    first.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+    first.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
     await t.settle();
     assert.equal(previewButton()?.hasAttribute('disabled'), true, 'the abandoned preview did not clear the newer one\'s busy');
-    second.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: '/fresh/slab', componentKey: 'pset:x' }] }));
+    second.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt('/fresh/slab')] }));
     await t.settle();
     assert.equal(previewButton()?.hasAttribute('disabled'), false, 'busy ends with the newest preview');
     assert.equal(t.ui.querySelector('[title="/fresh/slab"]') !== null, true, 'the new pair\'s own plan is shown');
@@ -214,7 +226,7 @@ describe('LayerMergeSection: a late merge preview', () => {
 
   it('an execute whose pair changed still reports and refreshes, but does not show its outcome', async () => {
     const execution = deferred<Response>();
-    const t = await setup({ merge: [Promise.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] })), execution.promise] });
+    const t = await setup({ merge: [Promise.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] })), execution.promise] });
     await t.settle();
     await resolveAndExecute(t);
     assert.equal(t.merges.filter((m) => m.body.preview !== true).length, 1, 'the merge was requested');
@@ -243,7 +255,7 @@ describe('LayerMergeSection: a late merge preview', () => {
     const t = await setup({ merge: [held.promise], onCommit: () => { onNextCommit?.(); } });
     onNextCommit = () => {
       onNextCommit = null;
-      held.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+      held.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
       yieldFrame();
     };
     g.IS_REACT_ACT_ENVIRONMENT = false;

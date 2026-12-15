@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Extracts bounded single-GLB planning and emission submodules from rust/export/src/gltf.rs; verifies unverified_instance_groups counts distinct rep identities rather than colour buckets in bounded_emit.rs against gltf_tests.rs.",
+  "key": "rust/export/src/gltf/bounded_emit.rs",
+  "mutation": "tests/evidence/cleanup-p02-export-gltf-bounded-plan/unverified-groups-count.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

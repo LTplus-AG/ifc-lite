@@ -10,12 +10,13 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { MergeSetup, MergeStoreAccess, SpatialLookup } from './merged-exporter-types.js';
+import { stepArgumentListOpen } from './step-record-frame.js';
 
 type SpatialStoreAccess = Pick<MergeStoreAccess, 'findEntitiesByType' | 'extractStepAttribute'>;
 
 /** Extract raw STEP attribute token at a 0-based index from a decoded STEP entity record. */
 export function parseStepAttributeToken(entityText: string, attrIndex: number): string | null {
-  const openParen = entityText.indexOf('(');
+  const openParen = stepArgumentListOpen(entityText);
   if (openParen === -1) return null;
 
   let depth = 0;

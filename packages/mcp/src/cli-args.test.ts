@@ -103,6 +103,34 @@ describe('--bridge (#9523)', () => {
 });
 
 describe('flag fixes (#11534)', () => {
+  it('binds repeatable Flow grants to one exact lowercase graph digest', () => {
+    const digest = 'a'.repeat(64);
+    const opts = parseArgs([
+      '--flow-grant', `${digest}=secret.read:API_TOKEN`,
+      '--flow-grant', `${digest}=network.fetch:api.example.com`,
+    ]);
+    expect(opts.flowGrants).toEqual({
+      [digest]: ['secret.read:API_TOKEN', 'network.fetch:api.example.com'],
+    });
+    expect(opts.errors).toEqual([]);
+    expect(parseArgs(['--flow-grant', `${'A'.repeat(64)}=secret.read:API_TOKEN`]).errors).toHaveLength(1);
+    expect(parseArgs(['--flow-grant', `${digest}=not-a-capability`]).errors).toHaveLength(1);
+    expect(parseArgs(['--flow-grant', `${digest}=model.read`]).errors).toHaveLength(1);
+    // A grant must never widen: glob and hostless network grants are refused.
+    for (const wider of ['network.fetch:*.example.com', 'network.fetch:api.*', 'network.fetch:api.example*', 'network.fetch:*', 'network.fetch']) {
+      expect(parseArgs(['--flow-grant', `${digest}=${wider}`]).errors).toHaveLength(1);
+    }
+  });
+
+  it('takes repeatable exact secret.read grants for bcf_publication_check (#13715)', () => {
+    const opts = parseArgs(['--bcf-grant', 'secret.read:BCF_TOKEN', '--bcf-grant', 'secret.read:OTHER', '--bcf-grant', 'secret.read:BCF_TOKEN']);
+    expect(opts.bcfPublicationGrants).toEqual(['secret.read:BCF_TOKEN', 'secret.read:OTHER']);
+    expect(opts.errors).toEqual([]);
+    for (const refused of ['secret.read:*', 'secret.read:BCF*', 'secret.read', 'network.fetch:bcf.example.com', 'model.read']) {
+      expect(parseArgs(['--bcf-grant', refused]).errors).toHaveLength(1);
+    }
+  });
+
   it('keeps every --token and --read-only-token, not only the last', () => {
     const opts = parseArgs(['--token', 'a', '--token', 'b', '--read-only-token', 'r1', '--read-only-token', 'r2']);
     expect(opts.tokens).toEqual(['a', 'b']);
@@ -117,7 +145,7 @@ describe('flag fixes (#11534)', () => {
   });
 
   it('does not take a known flag as a value, so --read-only is not lost', () => {
-    for (const flag of ['--token', '--read-only-token', '--allow', '--allow-origin', '--host', '--bsdd', '--transport']) {
+    for (const flag of ['--token', '--read-only-token', '--allow', '--allow-origin', '--flow-grant', '--host', '--bsdd', '--transport']) {
       const opts = parseArgs([flag, '--read-only', 'model.ifc']);
       expect(opts.readOnly, flag).toBe(true);
       expect(opts.files, flag).toEqual(['model.ifc']);

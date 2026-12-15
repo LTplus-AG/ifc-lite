@@ -85,7 +85,7 @@ By default the server binds `127.0.0.1`. Binding a non-loopback host requires ei
 | `--bridge` | Also serve a paired ifc-lite browser tab's tools, as `tab_*` (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
 | `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; when taken, the next nine ports and then any free one; an explicit port does not fall back; 0 = auto) |
 | `--bridge-viewer-url <url>` | Base of the pairing link (default `https://ifclite.com`). Its origin replaces the default in the allowlist |
-| `--allow-origin <origin>` | HTTP: let a browser origin read responses. Bridge: an extra origin that may connect (repeatable) |
+| `--allow-origin <origin>` | HTTP: let a browser origin make requests and read responses. Bridge: an extra origin that may connect (repeatable) |
 | `--channel` | With `--bridge` (stdio only; `--channel` without `--bridge` is a usage error): also push clicks on agent surfaces into a Claude Code session as channel messages. Claude Code must also be started with a channel flag naming this server (research preview; see [Interactive result surfaces](#interactive-result-surfaces) and the Claude Code setup below) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the usage text and exit |
 
@@ -434,6 +434,19 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     `truncated` flag. A failed node marks the whole run `ok: false`, and any
     output downstream of it comes back with no data rather than reporting the
     half-applied model as a success.
+
+    `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+    not grants. `run_flow` refuses them before reading the environment or
+    starting a request unless the MCP host was started with matching
+    `--flow-grant <digest>=<capability>` entries. Compute the digest yourself
+    from the graph file you reviewed, with the same Player inputs the run will
+    use: `ifc-lite flow digest graph.flow.json [--input nodeId.param=value]...`.
+    Do not copy a digest an MCP client reports back: the client can show you
+    one graph and send another. Changing the graph or an input invalidates the
+    configured grant. Repeat the flag for every approved external request.
+    `describe_flow` takes no inputs, so for a graph approved with Player
+    inputs it reports the secret nodes as unavailable even though `run_flow`
+    with those inputs is authorized.
 
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible
@@ -1073,7 +1086,9 @@ intent, state and any receipt. Recovery requires mutate permission:
 
 1. Call `bcf_publication_check` with `entry_id`, current `capabilities` such as
    `network.fetch:bcf.example.com`, and optional `token_env`. Reading that token
-   requires its exact `secret.read:<NAME>` capability. The check reads the
+   requires its exact `secret.read:<NAME>` capability in `capabilities`, which
+   is only a request: the server reads the variable only if it was started with
+   `--bcf-grant secret.read:<NAME>`. The check reads the
    original server target and durably records manual candidate GUIDs, including
    trim-equivalent free text. Rewritten or omitted payload fields make unmatched
    objects unavailable rather than proving absence. Revoked
@@ -1115,7 +1130,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

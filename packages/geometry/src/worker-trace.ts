@@ -2,18 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { createWorkerTraceHost, type MessageEndpoint } from '@ifc-lite/load-trace';
+import { createWorkerTraceHost } from '@ifc-lite/load-trace';
+import { postWorkerMessage, workerEndpoint } from './worker-post.js';
 
 // #6957: the worker's counter helpers, re-exported so geometry.worker.ts keeps one load-trace import.
 export { countCopy, meterTypedArrayArgs } from '@ifc-lite/load-trace';
-
-function workerEndpoint(): MessageEndpoint {
-  const target: unknown = self;
-  if (typeof target !== 'object' || target === null || typeof Reflect.get(target, 'postMessage') !== 'function') {
-    throw new Error('Geometry worker global scope has no postMessage endpoint');
-  }
-  return target as MessageEndpoint;
-}
 
 /**
  * Worker-side load-trace spans (#6956): which geometry-worker requests become
@@ -35,7 +28,7 @@ export const traceGeometryWorkerMessage = createWorkerTraceHost({
   },
   // Only the first chunk: one span per slice would cost a message per batch.
   onceTypes: ['stream-chunk'],
-  post: (message) => workerEndpoint().postMessage(message),
+  post: (message) => postWorkerMessage(message),
   endpoint: workerEndpoint,
 });
 
@@ -51,5 +44,5 @@ export function postPrepassEvent(event: unknown): void {
     traceGeometryWorkerMessage.flush('prepass.sharded');
     traceGeometryWorkerMessage.flush('prepass.sparse');
   }
-  workerEndpoint().postMessage({ type: 'prepass-stream', event });
+  postWorkerMessage({ type: 'prepass-stream', event });
 }

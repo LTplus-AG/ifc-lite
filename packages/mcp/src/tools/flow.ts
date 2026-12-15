@@ -35,15 +35,17 @@
  * `run_flow` is the OTHER caller (besides `ifc-lite flow run`) allowed to
  * read `process.env` for a flow graph (#5167 phase 3.5), following the same
  * shared `@ifc-lite/flow-nodes` `secrets.ts` pipeline the CLI uses:
- * `validateSecretReferences` runs before anything else touches the graph
+ * external capabilities declared by the graph are requests intersected with
+ * host grants keyed by the exact graph-and-Player-input digest;
+ * `validateSecretReferences` then runs before the environment is read
  * (an undeclared or unset `{{secret:NAME}}` is a `ToolExecutionError`, not a
  * silent empty string), `interpolateSecrets` substitutes into a throwaway
  * document, and `redactDeep` scrubs the whole tool result — outputs, logs,
  * errors — right before it crosses the MCP response boundary, so a secret
  * that comes back inside a response body a node fetched is still caught.
- * `networkGrants` is always the graph's own declared `network.fetch:<host>`
- * capabilities, independent of the (absent, here) general capability gate —
- * see `FlowHost.networkGrants`'s doc comment.
+ * `networkGrants` receives the requested capabilities only after that
+ * independent authorization succeeds, so the same document cannot select a
+ * host secret and authorize its own egress destination.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -63,11 +65,12 @@ import {
   type RunResult,
   type Table,
 } from '@ifc-lite/flow';
-import { parseCapabilities } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import {
   buildRedactionMap,
   createStandardRegistry,
   interpolateSecrets,
+  isExternalCapability,
   redactDeep,
   resolveSecretValues,
   validateSecretReferences,
@@ -86,6 +89,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import type { ToolContext } from '../context.js';
 import { EDIT_NETWORK, FLOW_RUN, READ_ONLY } from './annotations.js';
+import { authorizedExternalCapabilities, canonicalFlowValue, configuredFlowGrants } from './flow-authorization.js';
 
 const flowInputSchema = {
   flow: { description: 'Inline flow document (the parsed *.flow.json object). Provide this or flow_path.' },
@@ -126,8 +130,8 @@ const describeFlow: Tool = {
   name: 'describe_flow', title: 'Describe flow', annotations: READ_ONLY,
   description:
     'Describe a .flow.json graph\'s typed interface: declared inputs (name, kind, default) and outputs ' +
-    '(node/port, value kind, access), plus registry-aware validation diagnostics. Never throws for an ' +
-    'invalid graph — check `ok` and `diagnostics` in the result.',
+    '(node/port, value kind, access), plus registry-aware validation diagnostics. Never throws for a ' +
+    'bad graph or grant: check `ok`, `diagnostics`, `grantError`.',
   scope: 'read',
   inputSchema: { type: 'object', properties: flowInputSchema, additionalProperties: false },
   async handler(input, ctx) {
@@ -147,14 +151,30 @@ const describeFlow: Tool = {
     // validating clean and producing nothing at run time.
     const diagnostics = validateFlowWiring(doc, registry);
     const io = describeFlowIO(doc, registry);
-    const availability = checkAvailability(doc, registry, mcpFlowFeatures());
+    // Grants are bound to the graph plus Player inputs; describe_flow has no
+    // inputs, so it reports what a run_flow without inputs would see.
+    const declared = parseCapabilities(doc.capabilities);
+    let grants: readonly Capability[] = [];
+    let grantError: string | undefined;
+    if (declared.ok && declared.value.some(isExternalCapability)) {
+      try {
+        ({ grants } = configuredFlowGrants(doc, {}, registry, ctx));
+      } catch (err) {
+        if (!(err instanceof ToolExecutionError)) throw err;
+        // Not err.message: it names a digest the client chose (see run_flow's hint).
+        grantError = 'the host has malformed or non-exact Flow grants for this graph';
+      }
+    }
+    const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
-    const ok = diagnostics.length === 0 && unavailable.length === 0;
+    const ok = diagnostics.length === 0 && unavailable.length === 0 && grantError === undefined;
     return okResult(
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
-        : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s).`,
-      { ok, ...io, diagnostics, availability },
+        : grantError
+          ? `Flow '${io.name}' (${io.id}): ${grantError}.`
+          : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s).`,
+      { ok, ...io, diagnostics, availability, grantError },
     );
   },
 };
@@ -233,7 +253,11 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       });
     }
     const registry = createStandardRegistry().registerAll(aiNodes);
-    const doc = parsed.doc;
+    // A graph bound to a digest grant runs exactly what the digest names (see
+    // `canonicalFlowValue`); any other graph runs as authored, like the CLI.
+    const declared = parseCapabilities(parsed.doc.capabilities);
+    const bindsGrant = declared.ok && declared.value.some(isExternalCapability);
+    const doc = bindsGrant ? canonicalFlowValue(parsed.doc) : parsed.doc;
     const wiring = validateFlowWiring(doc, registry);
     if (wiring.length > 0) {
       throw new ToolExecutionError({
@@ -251,7 +275,8 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       })) throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'propose_flow accepts only native read/AI nodes with model.read and network.ai; use authorized run_flow for effects' });
     }
 
-    const rawInputs = (input.inputs as Record<string, unknown> | undefined) ?? {};
+    const suppliedInputs = (input.inputs as Record<string, unknown> | undefined) ?? {};
+    const rawInputs = bindsGrant ? canonicalFlowValue(suppliedInputs) : suppliedInputs;
     // The CLI bug this guards against: an `--input` key naming no declared
     // parameter (e.g. missing the node id) used to be dropped silently, so
     // the graph ran on its defaults and reported success anyway (#5167).
@@ -273,10 +298,11 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
         message: `the graph declares malformed capabilities: ${capsResult.errors.map((e) => e.message).join('; ')}`,
       });
     }
+    const hostGrants = authorizedExternalCapabilities(doc, rawInputs, registry, ctx, capsResult.value);
 
-    // Secrets: validated against the real environment BEFORE anything else
-    // touches the graph (see module doc above).
-    const secretErrors = validateSecretReferences(doc, process.env);
+    // Host authorization is established before this function can inspect the
+    // named environment entries (see module doc above).
+    const secretErrors = validateSecretReferences(doc, process.env, hostGrants);
     if (secretErrors.length > 0) {
       throw new ToolExecutionError({
         code: ToolErrorCode.INVALID_INPUT,
@@ -284,7 +310,7 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       });
     }
     const restored = await restoredMcpNodes(input, ctx, resuming);
-    const unavailable = checkAvailability(doc, registry, mcpFlowFeatures(), { inputs: rawInputs, restored })
+    const unavailable = checkAvailability(doc, registry, mcpFlowFeatures(hostGrants), { inputs: rawInputs, restored })
       .filter((node) => !restored.has(node.nodeId) && (node.status === 'unknown' || node.status === 'unavailable'));
     if (unavailable.length) throw new ToolExecutionError({
       code: ToolErrorCode.UNSUPPORTED_OPERATION,
@@ -294,15 +320,15 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
 
 
     const model = resolveModel(ctx, input.model_id as string | undefined);
-    const secretValues = new Map(resolveSecretValues(doc, process.env));
+    const secretValues = new Map(resolveSecretValues(doc, process.env, hostGrants));
     const aiConfig = flowAiConfig(process.env);
     if (aiConfig) secretValues.set('IFC_LITE_AI_API_KEY', aiConfig.apiKey);
     reviewCaptures(ctx).enrollCredentials([...secretValues.values()]);
     const redaction = buildRedactionMap(secretValues);
     const runDoc = interpolateSecrets(doc, secretValues);
     const review = await prepareMcpFlowReview(input, ctx, model, runDoc, registry, rawInputs, resuming, readOnly);
-    // `networkGrants` is the graph's own declared capabilities (module doc);
-    // `model.openFromSource` can switch the host to a model it opened.
+    // External requests reached this point only after digest-bound host
+    // authorization (module doc); `model.openFromSource` can switch models.
     const host = createMcpFlowHost(model, ctx.registry, capsResult.value, { ai: review.ai, grants: capsResult.value }, ctx,
       { namespace: mcpPublicationNamespace(ctx, doc.nodes.some(node => node.type === 'bcf.createTopic' || node.type === 'bcf.addComment')),
         secrets: [...secretValues.values()] });
@@ -313,7 +339,7 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       resume,
       registry,
       inputs: rawInputs,
-      features: mcpFlowFeatures(),
+      features: mcpFlowFeatures(hostGrants),
       modelRevisions: { [model.id]: 0 },
       tracking: new MemoryTrackingStore(),
       signal: ctx.signal,

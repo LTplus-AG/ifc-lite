@@ -176,5 +176,3 @@ class IDSTranslationServiceImpl implements TranslationService {
     );
   }
 }
-
-export { IDSTranslationServiceImpl };

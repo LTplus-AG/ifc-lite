@@ -13,8 +13,11 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EMPTY_HISTORY } from '@/lib/lca/override-history';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
-import { LCA_OVERLAY_LAYER_ID } from '@/lib/lca/impact-colours';
+import * as impactColours from '@/lib/lca/impact-colours';
 import { LcaPanel } from './LcaPanel.js';
+
+// Namespace reads, so a revert of #13657 fails an assertion rather than the import.
+const { LCA_OVERLAY_LAYER_ID, NOT_ASSESSED_COLOUR } = impactColours;
 
 // The wall is all concrete; the slab has concrete without a volume and some glulam.
 const read: ReadElementVolumes = (_store, entityId) => ({
@@ -31,15 +34,18 @@ const total = (c: HTMLElement) => c.querySelector('[data-testid="lca-total"]')?.
 const rowOf = (c: HTMLElement, material: string) => [...c.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td')?.textContent?.startsWith(material));
 const impactOf = (tr: Element) => parseLocaleNumber('en', tr.querySelectorAll('td')[2].firstChild?.textContent ?? '');
 
+// 12 is drawn but no element LCA assesses, like terrain.
+const geometryResult = { meshes: [10, 11, 12].map((expressId) => ({ expressId, color: [1, 1, 1, 1] })) };
+
 function mount(entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, type: 'IfcSlab' }]) {
-  useViewerStore.setState({ ...fixtureModels(fixtureModel('a', { idOffset: 0, entities })), mutationViews: new Map() });
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('a', { idOffset: 0, entities }), geometryResult } as never), mutationViews: new Map() });
   return render(<LcaPanel readVolumes={read} />);
 }
 
 describe('LcaPanel with volumes (#13356)', () => {
   beforeEach(() => {
     federationRegistry.clear();
-    useViewerStore.setState({ mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, lcaIndicator: 'gwp' });
+    useViewerStore.setState({ mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, lcaIndicator: 'gwp', geometryStreamingActive: false });
   });
   afterEach(() => {
     cleanup();
@@ -55,6 +61,14 @@ describe('LcaPanel with volumes (#13356)', () => {
     assert.deepEqual(impacts, [...impacts].sort((a, b) => Math.abs(b) - Math.abs(a)));
     assert.match(rowOf(c, 'Beton')?.textContent ?? '', /1 share not calculated/);
     assert.match(total(c), /kg CO2-eq$/);
+  });
+
+  it('keeps one number in the impact column and the quantity with the element count (#13657)', async () => {
+    const c = mount();
+    await waitFor(() => !!rowOf(c, 'Brettschichtholz') && impactOf(rowOf(c, 'Brettschichtholz')!) !== null, 'a priced glulam row');
+    const [material, , impact] = rowOf(c, 'Brettschichtholz')!.querySelectorAll('td');
+    assert.match(material.textContent ?? '', /1 element · [\d.,]+ \S+$/);
+    assert.match(impact.textContent ?? '', /^-?[\d.,]+$/);
   });
 
   it('recalculates with a what-if, shows its badge, and undoes it', async () => {
@@ -106,8 +120,23 @@ describe('LcaPanel with volumes (#13356)', () => {
     const legend = c.querySelector('ul[aria-label="Colour by impact"]')?.textContent ?? '';
     assert.match(legend, /up to .* UBP/);
     assert.match(legend, /Not fully calculated/);
+    assert.match(legend, /Not assessed/);
     const layer = useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID);
-    assert.equal(layer?.colorOverrides?.size, 2);
+    assert.equal(layer?.colorOverrides?.size, 3);
+    assert.deepEqual(layer?.colorOverrides?.get(12), NOT_ASSESSED_COLOUR);
+  });
+
+  it('greys nothing while a model streams, then greys once it is drawn (/code-review on f43c371e42)', async () => {
+    const c = mount();
+    act(() => useViewerStore.setState({ geometryStreamingActive: true }));
+    await waitFor(() => !!rowOf(c, 'Beton'), 'a concrete row');
+    click(c.querySelector('[data-panel-action="lca-colour"]')!);
+    const grey = () => useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID)?.colorOverrides?.get(12);
+    await waitFor(() => useViewerStore.getState().overlayLayers.has(LCA_OVERLAY_LAYER_ID), 'the colour layer');
+    assert.equal(grey(), undefined);
+    act(() => useViewerStore.setState({ geometryStreamingActive: false }));
+    await waitFor(() => grey() !== undefined, 'the grey after streaming');
+    assert.deepEqual(grey(), NOT_ASSESSED_COLOUR);
   });
 
   it('says so when the models have no physical elements', async () => {

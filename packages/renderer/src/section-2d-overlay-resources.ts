@@ -25,8 +25,8 @@ import {
 import type { SectionLinePipelineResources } from './section-2d-line-buffer.js';
 
 /** The clip slots after the caps' (#8767): the section-clipped line channels' planes, world and eye-relative. */
-export const OVERLAY_CLIP_SLOT_WORLD = 1 + SECTION_2D_MAX_EXTRA_CAPS;
-export const OVERLAY_CLIP_SLOT_EYE = OVERLAY_CLIP_SLOT_WORLD + 1;
+const OVERLAY_CLIP_SLOT_WORLD = 1 + SECTION_2D_MAX_EXTRA_CAPS;
+const OVERLAY_CLIP_SLOT_EYE = OVERLAY_CLIP_SLOT_WORLD + 1;
 
 export type Section2DLinePipelineDescriptor = GPURenderPipelineDescriptor & {
   readonly depthStencil: GPUDepthStencilState;

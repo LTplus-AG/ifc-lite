@@ -29,7 +29,7 @@ import {
 } from '@/lib/clash/persistence';
 import { deriveGroups } from './clash-result-projection';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
-import type { ClashSlice } from './clashSlice';
+import type { ClashSlice } from './clashSlice.types';
 
 type ClashRuleSetActions = Pick<ClashSlice,
   | 'setClashHostRules'

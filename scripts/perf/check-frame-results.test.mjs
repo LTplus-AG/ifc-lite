@@ -10,10 +10,12 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CRITERIA } from './frame-ratchet-evidence.mjs';
 
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
-const { drivenFrameRows, FRAME_BUDGET_MS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
+const { drivenFrameRows, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
+const { installFrameProbe, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
 function evidence() {
   // Stated invariant: every fixture/scenario contains the full statistics
@@ -216,4 +218,69 @@ test('#13350 the timeout distinguishes unjoined presentations from a silent view
   await driver.calibrate();
   await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 40 }),
     /settled=true, collectedSlots=40, collectedPresented=40, joined=0, presented=0/);
+});
+
+test('#13694 artifacts from before the upload split still admit', () => {
+  const result = evidence();
+  result.rows = result.rows.filter(row => !row.metric.startsWith('gpu_write_') || row.metric === 'gpu_write_kib')
+    .filter(row => row.metric !== 'gpu_texture_write_kib');
+  assert.equal(result.rows.length, 96);
+  assert.doesNotThrow(() => requireFrameEvidence(result));
+  const partial = evidence();
+  partial.rows = partial.rows.filter(row => row.metric !== 'gpu_write_calls' || row.fixture !== partial.rows[0].fixture);
+  assert.throws(() => requireFrameEvidence(partial), /partial upload split/);
+  // The evidence keeps the same rows out of the ratchet.
+  assert.deepEqual(CRITERIA.diagnostic.metrics, [...UPLOAD_BREAKDOWN_METRICS]);
+});
+
+test('#13694 the upload breakdown sums per destination across frames and keeps the largest write', () => {
+  const uploads = (vertex, uniform, texture, largest) => ({ vertex, index: 0, uniform, storage: 0, other: 0, texture, writes: 2, largest });
+  const frame = (writeBytes, page) => ({ mainThreadMs: 1, scriptMs: 0, skippedSlots: 0,
+    page: { presents: 1, cbMs: 1, submits: 0, outsideSubmits: 0, draws: 0, writeBytes, outsideWriteBytes: 0, ...page } });
+  const rows = drivenFrameRows('F', 'streaming-load', [
+    frame(3072, { uploads: uploads(2048, 1024, 512, 2048) }),
+    frame(2048, { uploads: uploads(1024, 1024, 4096, 4096) }),
+    { mainThreadMs: 1, scriptMs: 0, skippedSlots: 0, page: null },
+  ]);
+  const value = Object.fromEntries(rows.map((row) => [row.metric, row.value]));
+  assert.equal(value.gpu_write_kib, 5);
+  assert.deepEqual([value.gpu_write_vertex_kib, value.gpu_write_uniform_kib, value.gpu_texture_write_kib], [3, 2, 4.5]);
+  assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
+});
+
+test('#13694 the probe counts the bytes a write copies: TypedArray elements and texture extents', (t) => {
+  const names = ['window', 'document', 'requestAnimationFrame', 'GPUQueue', FRAME_PROBE_GLOBAL];
+  const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  t.after(() => {
+    for (const name of names) {
+      if (saved[name]) Object.defineProperty(globalThis, name, saved[name]);
+      else delete globalThis[name];
+    }
+  });
+  class GPUQueue { writeBuffer() {} writeTexture() {} }
+  const callbacks = [];
+  Object.assign(globalThis, {
+    GPUQueue,
+    window: { addEventListener() {} },
+    document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true },
+    requestAnimationFrame: (callback) => callbacks.push(callback),
+  });
+  installFrameProbe({ workDone: false });
+  const frame = (ts) => { requestAnimationFrame(() => {}); for (const callback of callbacks.splice(0)) callback(ts); };
+
+  const queue = new GPUQueue();
+  queue.writeBuffer({ usage: 0x80 }, 0, new Float32Array(16), 0, 8); // 8 elements = 32 bytes, storage
+  queue.writeBuffer({ usage: 0x80 }, 0, new Float32Array(16), 4); // from element 4 to the end = 48 bytes
+  queue.writeBuffer({ usage: 0x10 }, 0, new Uint16Array(32), 0, 6); // 6 indices = 12 bytes
+  queue.writeBuffer({ usage: 0x40 }, 0, new ArrayBuffer(64), 16); // ArrayBuffer offsets are bytes: 48
+  queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(4096), { bytesPerRow: 256 }, [1, 1]); // 1 texel
+  queue.writeTexture({ texture: { format: 'rgba16float' } }, new ArrayBuffer(4096), {}, { width: 2, height: 2 }); // 4 texels
+  queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
+  queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(16384), { bytesPerRow: 256 }, new Uint32Array([64, 64, 1])); // typed-array extent
+  frame(1);
+  frame(2);
+  const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
+
+  assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
+  assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });
 });

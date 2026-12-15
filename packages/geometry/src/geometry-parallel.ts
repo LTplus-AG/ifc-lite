@@ -38,17 +38,15 @@ import { globalInstancingApplies, readBatchSizingOverride, readOutOfCoreOptOut, 
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
-import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
+import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
-import type { FileShardBlockPiece } from './shard-stitch-index.js';
+import { ShardedPrepass, type ShardedPrepassHost } from './sharded-prepass.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
-import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from './shard-style-merge.js';
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
-import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
 import { resolveRtcFrame } from './rtc-frame.js';
@@ -70,11 +68,7 @@ export {
   PREPASS_CLASS_REL_ASSOCIATES_MATERIAL, PREPASS_CLASS_REL_VOIDS, PREPASS_CLASS_REL_FILLS, PREPASS_CLASS_REL_AGGREGATES,
   extractPrepassSpanLists, planAffinityRouting,
 } from './prepass-routing.js';
-import {
-  PREPASS_CLASS_STYLED_ITEM, PREPASS_CLASS_INDEXED_COLOUR_MAP, PREPASS_CLASS_MATERIAL_DEF_REPR,
-  PREPASS_CLASS_REL_ASSOCIATES_MATERIAL, PREPASS_CLASS_REL_VOIDS, PREPASS_CLASS_REL_FILLS, PREPASS_CLASS_REL_AGGREGATES,
-  extractPrepassSpanLists, planAffinityRouting,
-} from './prepass-routing.js';
+import { planAffinityRouting } from './prepass-routing.js';
 
 /**
  * Terminate a pool worker on a teardown path that is already unwinding.
@@ -247,34 +241,12 @@ export async function* processParallel(
     const finish = () => { if (unsupported && sparse?.ready === false) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
     if (unsupported && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
-  const shardResults: (ShardColumns | null)[] = [];
-  const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
   let pendingPrepassColumnsBroadcast: (() => void) | null = null;
   const sabHungReadSource = (sab: SharedArrayBuffer): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
     size: sab.byteLength,
     read: (offset, length) => new Uint8Array(sab, offset, length),
   });
   let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = sharedBuffer ? sabHungReadSource(sharedBuffer) : null;
-  let shardResultsRemaining = 0;
-  let shardScanDispatchedAt = -1, shardScanSpan = -1;
-  // #4902: settles once, normally or via the bounded-wait timeout below.
-  let shardScanSettled = false;
-  let stylesSlicesSettled = false;
-  let finalizeSettled = false;
-  // Shard-resolved styled-item slices (see onAllStyleSlicesReceived).
-  const stylesSliceResults: (StylesSlice | null)[] = [];
-  let stylesSlicesRemaining = 0;
-  // Support spans extracted from the shard classes (sharded mode only).
-  let supportSpans: {
-    colourMapSpans: Uint32Array; materialDefSpans: Uint32Array;
-    relMaterialSpans: Uint32Array; voidSpans: Uint32Array;
-    fillsSpans: Uint32Array; aggregateSpans: Uint32Array;
-  } | null = null;
-  // Deferred finalize: needs BOTH the merged style slices and the meta event's
-  // planeAngleToRadians (finalize seeds its decoder with it, exactly like the
-  // serial styles block).
-  let mergedStylesForFinalize: MergedShardStyles | null = null;
-  let finalizeDispatched = false;
   // Forward ref: assigned at the pre-pass dispatch site (which executes during
   // synchronous setup, long before any shard result can arrive).
   let startPrepass: (
@@ -308,21 +280,13 @@ export async function* processParallel(
         return;
       }
       if (msg.type === 'shard-result') {
-        if (shardScanSettled) return;
-        const si = msg.shardIndex as number;
-        const unpacked = unpackShardResultMessage(msg);
-        shardResults[si] = unpacked.columns;
-        fileBlockPieces[si] = unpacked.blockPiece;
-        if (trace.enabled) trace.span('geometry.shardScanReceived', () => {}, { worker: workerIndex, shard: si }, shardScanSpan);
-        shardResultsRemaining--;
-        console.log(`[stream][shard] worker[${workerIndex}] shard ${si} done @ ${elapsed()}ms (${(msg.ids as Uint32Array | undefined)?.length ?? 'no window'} entities, remaining=${shardResultsRemaining})`);
-        if (shardResultsRemaining === 0) onAllShardsReceived();
+        shardPrepass.onShardResult(msg, workerIndex);
         return;
       }
       if (msg.type === 'styles-final') {
         // A late reply after the #4902 finalize bound already drained with
         // default colours must not reopen that gate.
-        if (finalizeSettled) return;
+        if (shardPrepass.finalizeSettled) return;
         // Finalized styles payload from worker 0 — feed it through the SAME
         // prepass styles-event path (gates, logging, distribution) by
         // synthesizing a prepass-stream message. The handler is a plain
@@ -333,20 +297,7 @@ export async function* processParallel(
         return;
       }
       if (msg.type === 'styles-shard-result') {
-        const si = msg.sliceIndex as number;
-        stylesSliceResults[si] = {
-          orphanIds: msg.orphanIds as Uint32Array,
-          orphanColors: msg.orphanColors as Float32Array,
-          geomIds: msg.geomIds as Uint32Array,
-          geomColors: msg.geomColors as Float32Array,
-          geomFinishes: msg.geomFinishes as Float32Array | undefined, // #5582
-          error: msg.error as string | undefined,
-        };
-        stylesSlicesRemaining--;
-        console.log(`[stream][shard] worker[${workerIndex}] style slice ${si} done @ ${elapsed()}ms (${(msg.geomIds as Uint32Array).length} geometry styles, remaining=${stylesSlicesRemaining})`);
-        if (stylesSlicesRemaining === 0) {
-          onAllStyleSlicesReceived();
-        }
+        shardPrepass.onStyleSlice(msg, workerIndex);
         return;
       }
       if (msg.type === 'sparse-stats') { sparse?.stats.push(msg.stats); return; }
@@ -486,6 +437,24 @@ export async function* processParallel(
     if (prepareWholeFileFallback(workers, setupLog, sourceTotalBytes, plan, (w) => terminateWorkerQuietly(w, 'process worker (whole-file fallback)'))) trace.setAttrs({ workerCount: workers.length }); };
 
   const workers: Worker[] = [];
+  const shardPrepass = new ShardedPrepass({
+    workers, sourceSessionId, fileSizeMB, fromFile: Boolean(fileSource),
+    trace, gateTracker, phaseBoundTimers,
+    elapsed: () => elapsed(),
+    onStitched: (stitched, pieces) => onStitched(stitched, pieces),
+    poolSpan: () => poolSpan,
+    sharedBuffer: () => sharedBuffer,
+    meta: () => prepassMeta,
+    replaceWorker: replacePreWorkerPhaseWorker,
+    noteFailure(reason) {
+      diagnostics = mergeGeometryDiagnostics(diagnostics, preWorkerPhaseFailureDiagnostics(reason));
+    },
+    startSerialPrepass: () => startPrepass(false),
+    replayEmptyStyles() {
+      (prepassWorker.onmessage as (e: MessageEvent) => void)({ data: emptyStylesPrepassEvent() } as MessageEvent);
+    },
+  });
+
   const hungJobTimeoutMs = Math.max(0, options?.hungJobTimeoutMs ?? 0);
   const ledger = new WorkerJobLedger(workerCount, performance.now(), hungJobTimeoutMs > 0);
   const setupLog = new PoolSetupBroadcast(workers, holdsPoolUntilPrepassEnds(sourceTotalBytes, workerCount, sparse !== null));
@@ -845,14 +814,6 @@ export async function* processParallel(
     console.log(`[stream] load-time visibility filter: disabledTypes=[${visibilityFilter.disabledTypes?.join(',') ?? ''}] skipTypeGeometry=${visibilityFilter.skipTypeGeometry === true}`);
   }
 
-  /**
-   * All shards are in — stitch, deliver the index early, fan the styled-item
-   * slices out for parallel style resolution, and start the SHARDED pre-pass
-   * (its start was deferred; it receives the stitched index so it skips its
-   * own index build, resolves meta against the full index, and leaves styles
-   * to the shards; out of core it resolves them itself). On a stitch miss (rare handoff-not-found), fall back to
-   * the serial pre-pass path — identical to flag-off behaviour.
-   */
   const ensureSharedBuffer = (onReady: (sab: SharedArrayBuffer) => void, updateSparse = true) => {
     runWithMaterializedSab(fileSource, sharedBuffer, (sab) => {
       if (aborted) return;
@@ -866,26 +827,9 @@ export async function* processParallel(
       onReady(sab);
     }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } }, (sab) => { if (!aborted) options?.onBlockedSource?.(sab, undefined); }, () => aborted);
   };
-  const onAllShardsReceived = () => {
-    // A late straggler shard result may land after the #4902 bound already fell back.
-    if (shardScanSettled) return;
-    shardScanSettled = true;
-    gateTracker.markShardScanDone();
-    trace.end(shardScanSpan);
-    const shards = shardResults.every(Boolean) ? shardResults as ShardColumns[] : null; // null: a window refused
-    const pieces = fileSource && fileBlockPieces.length === shardResults.length && fileBlockPieces.every(Boolean)
-      ? fileBlockPieces.slice() as FileShardBlockPiece[]
-      : null;
-    const stitched = shards && trace.span('shard.stitch', () => stitchShards(shards), undefined, poolSpan);
-    // Release per-shard raw arrays & compressed pieces (~200-600 MiB on 1 GB+ files) before meshing.
-    shardResults.length = 0;
-    fileBlockPieces.length = 0;
-    if (!stitched || stitched.ids.length === 0) {
-      console.warn(`[stream][shard] stitch fallback (${stitched ? 'no entities' : shards ? 'handoff not found' : 'unconfirmed window'}) — serial pre-pass`);
-      startPrepass(false);
-      return;
-    }
-    console.log(`[stream][shard] stitched ${stitched.ids.length} entities @ ${elapsed()}ms (shard scan started @ ${shardScanDispatchedAt}ms)`);
+  // A sparse launch needs the pool's source and index gates. Otherwise deliver
+  // the index early and fan out styles before starting the sharded pre-pass.
+  const onStitched: ShardedPrepassHost['onStitched'] = (stitched, pieces) => {
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
@@ -908,98 +852,9 @@ export async function* processParallel(
     deliverEntityIndex(ids, starts, lengths, 'sharded', oversizedIdCount, malformedRecordCount, stitched.typeIndices, stitched.typeStrings);
     if (sparse) return startPrepass(true, { ids, starts, lengths, classes: stitched.classes });
     ensureSharedBuffer((sab) => {
-      const classes = stitched.classes;
-      const spanLists = extractPrepassSpanLists(classes, ids, starts, lengths);
-      supportSpans = {
-        colourMapSpans: spanLists.get(PREPASS_CLASS_INDEXED_COLOUR_MAP)!,
-        materialDefSpans: spanLists.get(PREPASS_CLASS_MATERIAL_DEF_REPR)!,
-        relMaterialSpans: spanLists.get(PREPASS_CLASS_REL_ASSOCIATES_MATERIAL)!,
-        voidSpans: spanLists.get(PREPASS_CLASS_REL_VOIDS)!,
-        fillsSpans: spanLists.get(PREPASS_CLASS_REL_FILLS)!,
-        aggregateSpans: spanLists.get(PREPASS_CLASS_REL_AGGREGATES)!,
-      };
-      const styledSpans = spanLists.get(PREPASS_CLASS_STYLED_ITEM)!;
-      const styledCount = styledSpans.length / 3;
-      const sliceCount = workers.length * 2;
-      console.log(`[stream][shard] ${styledCount} styled items -> ${sliceCount} style slices @ ${elapsed()}ms`);
-      stylesSliceResults.length = sliceCount;
-      stylesSlicesRemaining = sliceCount;
-      for (let i = 0; i < sliceCount; i++) {
-        const from = Math.floor((i * styledCount) / sliceCount) * 3;
-        const to = i + 1 === sliceCount ? styledCount * 3 : Math.floor(((i + 1) * styledCount) / sliceCount) * 3;
-        const slice = styledSpans.slice(from, to);
-        workers[i % workers.length].postMessage(
-          { type: 'resolve-styles-shard' as const, sourceSessionId, sharedBuffer: sab, sliceIndex: i, spans: slice },
-          [slice.buffer],
-        );
-      }
-      phaseBoundTimers.arm(fileSizeMB, () => stylesSlicesSettled, () => {
-        console.warn(`[stream][shard] ${stylesSlicesRemaining}/${sliceCount} style slice(s) silent — proceeding with the slices that answered (#4902)`);
-        diagnostics = mergeGeometryDiagnostics(diagnostics, preWorkerPhaseFailureDiagnostics('style-slice-timeout'));
-        const hungWorkers = new Set<number>();
-        for (let i = 0; i < sliceCount; i++) if (!stylesSliceResults[i]) hungWorkers.add(i % workers.length);
-        for (const idx of hungWorkers) replacePreWorkerPhaseWorker(idx, 'style-slice-timeout');
-        stylesSlicesRemaining = 0;
-        onAllStyleSlicesReceived();
-      });
-      startPrepass(true, { ids, starts, lengths, classes });
+      shardPrepass.fanOutStyleSlices(sab, stitched);
+      startPrepass(true, { ids, starts, lengths, classes: stitched.classes });
     }, false);
-  };
-
-  /**
-   * Merge the shard-resolved style maps IN SLICE ORDER with first-wins per id
-   * (reproducing the serial resolver's file-order precedence) and queue the
-   * finalize call on the pre-pass worker. FIFO on that worker guarantees the
-   * stash from the sharded pre-pass call is present when finalize runs; the
-   * canonical flatten emits the styles event through the same channel.
-   */
-  const onAllStyleSlicesReceived = () => {
-    // A late straggler slice may land after the #4902 bound already merged.
-    if (stylesSlicesSettled) return;
-    stylesSlicesSettled = true;
-    mergedStylesForFinalize = mergeShardStyleSlices(stylesSliceResults);
-    console.log(`[stream][shard] styles merged: ${mergedStylesForFinalize.geomIds.length} geometry + ${mergedStylesForFinalize.orphanIds.length} orphan @ ${elapsed()}ms`);
-    maybeDispatchFinalize();
-  };
-
-  /**
-   * Dispatch the styles finalize to geometry worker 0 once BOTH the merged
-   * style slices and the meta event (for planeAngleToRadians) are in. Worker 0
-   * already holds the entity index (set-entity-index preceded the style
-   * slices, FIFO), and is idle until the first jobs drain — which itself
-   * waits on the styles event this call produces.
-   */
-  const maybeDispatchFinalize = () => {
-    if (finalizeDispatched || !mergedStylesForFinalize || !supportSpans || !prepassMeta) return;
-    finalizeDispatched = true;
-    const m = mergedStylesForFinalize;
-    workers[0].postMessage(
-      {
-        type: 'finalize-styles' as const, sourceSessionId,
-        sharedBuffer: sharedBuffer!,
-        orphanIds: m.orphanIds,
-        orphanColors: m.orphanColors,
-        geomIds: m.geomIds,
-        geomColors: m.geomColors,
-        geomFinishes: m.geomFinishes,
-        ...supportSpans,
-        planeAngleToRadians: prepassMeta.planeAngleToRadians ?? 1,
-      },
-      [m.orphanIds.buffer, m.orphanColors.buffer, m.geomIds.buffer, m.geomColors.buffer, m.geomFinishes.buffer],
-    );
-    console.log(`[stream][shard] styles finalize dispatched to worker[0] @ ${elapsed()}ms`);
-    // #4902 bound: replay the empty-styles event (stall-phase.ts) so every
-    // held chunk drains with default colours instead of never draining.
-    phaseBoundTimers.arm(fileSizeMB, () => finalizeSettled, () => {
-      finalizeSettled = true;
-      console.warn('[stream][shard] styles finalize silent — draining with default colours (#4902)');
-      diagnostics = mergeGeometryDiagnostics(diagnostics, preWorkerPhaseFailureDiagnostics('styles-finalize-timeout'));
-      // worker[0] is the sole target of `finalize-styles`; replace it before
-      // the fallback drains chunks, or its still-wedged FIFO queue would
-      // never consume the `stream-chunk`/`stream-end` the drain sends it.
-      replacePreWorkerPhaseWorker(0, 'styles-finalize-timeout');
-      (prepassWorker.onmessage as (e: MessageEvent) => void)({ data: emptyStylesPrepassEvent() } as MessageEvent);
-    });
   };
 
   // SPIKE: kick off the shard scans on the idle workers NOW (before the pre-pass
@@ -1011,31 +866,8 @@ export async function* processParallel(
     && sourceTotalBytes >= SHARD_MIN_BYTES
     && workers.length >= 2;
   if (shardActive) {
-    const len = sourceTotalBytes;
-    shardScanDispatchedAt = elapsed();
-    const dispatched = dispatchWorkerShardScans(workers, len, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId);
-    shardResults.length = dispatched;
-    fileBlockPieces.length = dispatched;
-    fileBlockPieces.fill(null);
-    shardResultsRemaining = dispatched;
-    shardScanSpan = trace.begin('geometry.shardScan', { shards: dispatched }, poolSpan);
-    gateTracker.markShardScanStarted();
-    console.log(`[stream][shard] dispatching ${dispatched} ${fileSource ? 'file-' : ''}shard scans over ${(len / (1024 * 1024)).toFixed(1)}MB @ ${shardScanDispatchedAt}ms`);
-    // #4902 bound: falls back to the serial pre-pass, same as an unresolved
-    // stitch (`onAllShardsReceived`'s `!stitched` branch) — see stall-phase.ts.
-    phaseBoundTimers.arm(fileSizeMB, () => shardScanSettled, () => {
-      shardScanSettled = true;
-      gateTracker.markShardScanDone();
-      console.warn(`[stream][shard] ${shardResultsRemaining}/${dispatched} shard scan(s) silent — falling back to the serial pre-pass (#4902)`);
-      trace.end(shardScanSpan, { fallback: true });
-      diagnostics = mergeGeometryDiagnostics(diagnostics, preWorkerPhaseFailureDiagnostics('shard-scan-timeout'));
-      for (let i = 0; i < dispatched; i++) {
-        if (shardResults[i] === undefined) replacePreWorkerPhaseWorker(i, 'shard-scan-timeout'); // null: a refused window answered
-      }
-      shardResults.length = 0;
-      fileBlockPieces.length = 0;
-      startPrepass(false);
-    });
+    shardPrepass.start(sourceTotalBytes, () =>
+      dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
 
   const prepassWorker = makePrepassWorker();
@@ -1052,9 +884,7 @@ export async function* processParallel(
   let aborted = false;
   const onAbort = () => {
     aborted = true;
-    shardScanSettled = true;
-    shardResults.length = 0;
-    fileBlockPieces.length = 0;
+    shardPrepass.abort();
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)');
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker (abort)');
     wake();
@@ -1120,7 +950,7 @@ export async function* processParallel(
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
-        maybeDispatchFinalize();
+        shardPrepass.maybeDispatchFinalize();
         sendStreamStartIfReady();
         wake();
       } else if (evt.type === 'jobs') {
@@ -1196,7 +1026,7 @@ export async function* processParallel(
         });
 
         stylesReceived = true;
-        finalizeSettled = true; // reached via the real path — the #4902 bound is moot now
+        shardPrepass.markStylesReceived();
         gateTracker.markStylesReceived();
         // Drain only when ALL gates are open (entity-index too). The
         // worker's tail-promise serialiser ensures any set-* runs
@@ -1437,7 +1267,7 @@ export async function* processParallel(
     }
   };
   // Sharded mode DEFERS the pre-pass start until the stitched index is ready
-  // (onAllShardsReceived) — racing the serial scan against N shard scans of
+  // (onStitched) — racing the serial scan against N shard scans of
   // the same bytes just contends for memory bandwidth and slows BOTH (measured
   // +2.7s on meta for an 883MB model).
   if (!shardActive) {

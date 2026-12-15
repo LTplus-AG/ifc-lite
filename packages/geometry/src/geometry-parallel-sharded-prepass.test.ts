@@ -36,6 +36,7 @@ interface Script {
   silentSlice?: number;
   /** Worker 0 never answers `finalize-styles`. */
   silentFinalize?: boolean;
+  abortOnScan?: AbortController;
 }
 
 const ids = (v: unknown) => Array.from(v as ArrayLike<number>);
@@ -67,25 +68,24 @@ class FakeWorker {
 }
 
 let transcript: string[];
-let originalWorker: unknown;
+
 
 beforeEach(() => {
   transcript = [];
-  originalWorker = (globalThis as Record<string, unknown>).Worker;
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
 afterEach(() => {
-  (globalThis as Record<string, unknown>).Worker = originalWorker;
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 function installWorkers(script: Script): void {
   let created = 0;
-  (globalThis as Record<string, unknown>).Worker = vi.fn().mockImplementation(function () {
+  vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
     const index = created++;
     const worker = new FakeWorker(index, (self, msg) => {
       transcript.push(summarize(index, msg));
@@ -94,6 +94,7 @@ function installWorkers(script: Script): void {
       switch (msg.type) {
         case 'scan-shard': {
           const i = msg.shardIndex as number;
+          if (script.abortOnScan) { queueMicrotask(() => script.abortOnScan?.abort()); return; }
           if (i === script.silentShard) return;
           const s = SHARDS[i] ?? { ids: [], starts: [], classes: [], handoff: -1 };
           later({
@@ -155,7 +156,7 @@ function installWorkers(script: Script): void {
       }
     });
     return worker;
-  }) as unknown as typeof Worker;
+  }));
 }
 
 async function load(sourceMB: number, script: Script = {}): Promise<{ events: StreamingGeometryEvent[]; failure: unknown }> {
@@ -166,15 +167,17 @@ async function load(sourceMB: number, script: Script = {}): Promise<{ events: St
   const drain = (async () => {
     try {
       for await (const event of processParallel(new Uint8Array(shared), new CoordinateHandler(), undefined, shared, {
-        workerCountOverride: 2,
+        workerCountOverride: 2, signal: script.abortOnScan?.signal,
       })) events.push(event);
     } catch (err) {
       failure = err;
     }
   })();
-  // Past every #4902 bound (15 s floor + 30 ms/MB), so a silent phase falls back.
-  await vi.advanceTimersByTimeAsync(60_000);
-  await Promise.race([drain, new Promise((resolve) => setTimeout(resolve, 0))]);
+  // Stop immediately after the relevant bound so another phase's leaked timer cannot expire unnoticed.
+  const timeout = script.silentShard !== undefined || script.silentSlice !== undefined || script.silentFinalize;
+  await vi.advanceTimersByTimeAsync(timeout ? 16_000 : 0);
+  await drain;
+  expect(vi.getTimerCount()).toBe(0);
   return { events, failure };
 }
 
@@ -227,6 +230,15 @@ describe('processParallel sharded pre-pass orchestration', () => {
       'w0:stream-chunk [1]', 'w1:stream-chunk [2]',
       'w0:stream-end', 'w0:terminate', 'w1:stream-end', 'w1:terminate', 'w0:terminate', 'w1:terminate', 'w2:terminate',
     ]);
+  });
+
+  it('tears down pending shard scans on abort without starting the serial fallback', async () => {
+    const { events, failure } = await load(8, { abortOnScan: new AbortController() });
+    expect(failure).toBeUndefined();
+    expect(events.map(event => event.type)).toEqual(['start', 'model-open']);
+    expect(transcript).toContain('w0:scan-shard #0');
+    expect(transcript).not.toContain('w2:prepass-streaming');
+    expect(transcript.slice(-3)).toEqual(['w0:terminate', 'w1:terminate', 'w2:terminate']);
   });
 
   it('falls back to the serial pre-pass when a shard scan stays silent (#4902), replacing the silent worker', async () => {

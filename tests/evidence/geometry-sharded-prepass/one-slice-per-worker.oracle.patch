@@ -1,0 +1,11 @@
+--- a/packages/geometry/src/sharded-prepass.ts
++++ b/packages/geometry/src/sharded-prepass.ts
+@@ -199,7 +199,7 @@
+     const styledSpans = spanLists.get(PREPASS_CLASS_STYLED_ITEM)!;
+     const styledCount = styledSpans.length / 3;
+     const workers = host.workers;
+-    const sliceCount = workers.length;
++    const sliceCount = workers.length * 2;
+     console.log(`[stream][shard] ${styledCount} styled items -> ${sliceCount} style slices @ ${host.elapsed()}ms`);
+     this.stylesSliceResults.length = sliceCount;
+     this.stylesSlicesRemaining = sliceCount;

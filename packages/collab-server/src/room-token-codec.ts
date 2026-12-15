@@ -5,11 +5,12 @@
 /**
  * The HS256 room-token codec: claims, signing and verification. Split out of
  * `room-token.ts`, which keeps the websocket authenticator, the reserved
- * auth rooms and the HTTP mint route, and re-exports everything here.
+ * auth rooms and the HTTP mint route, and re-exports the public codec API.
  */
 
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Role } from './auth.js';
+
 export const VALID_ROLES: ReadonlySet<string> = new Set([
   'viewer',
   'commenter',

@@ -13,10 +13,10 @@
  * identity (handle / color) travels separately over awareness — the token
  * collects no PII.
  *
- * HS256 is implemented directly on `node:crypto` so the reference server
- * needs no JWT dependency. `kid` supports key rotation ("revoke all links"
- * rotates the active key); `jti` supports single-link revocation via an
- * `isRevoked` deny-list.
+ * HS256 is implemented directly on `node:crypto` (room-token-codec.ts) so the
+ * reference server needs no JWT dependency. `kid` supports key rotation
+ * ("revoke all links" rotates the active key); `jti` supports single-link
+ * revocation via an `isRevoked` deny-list.
  */
 
 import { randomUUID } from 'node:crypto';

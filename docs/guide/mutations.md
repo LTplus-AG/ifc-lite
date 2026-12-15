@@ -288,6 +288,10 @@ const asyncStats = await connector.importAsync(csvString, mapping, (progress) =>
 });
 ```
 
+`parse` reads RFC 4180 CSV: a quoted cell may hold the delimiter, a doubled quote or a line break, and a quote that never closes throws. A repeated header becomes `Name_2`, and a cell past the header width is kept as `col<N>`.
+
+A `targetPset` may hold a `{Class}` token, resolved per element: `Pset_{Class}Common` writes `Pset_WallCommon` on a wall (or wall type) and `Pset_DoorCommon` on a door. `connector.autoDetectMappings(headers)` maps common columns such as `Fire Rating` this way. An element with no known class is skipped with a warning.
+
 The importer writes straight to the view. `stats.mutations` lists every write that landed, including those applied before an error ended the import (`stats.errors`), so a host with undo history can revert them. `onApplied` lets it record that history batch by batch as the import goes.
 
 ## Viewer Integration

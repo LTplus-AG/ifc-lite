@@ -4,7 +4,7 @@
 
 /** Cleanup of authored material names: case and accent folding, authoring-tool noise, `:` wrappers. */
 
-import { ABBREVIATIONS } from './synonyms.js';
+import { ABBREVIATIONS, IMITATION_WORDS, IMITATIONS, STONE_WORDS } from './synonyms.js';
 
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 function fold(text: string): string {
@@ -120,6 +120,23 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
 }
 
 /**
+ * An authored name as every matching step reads it: trademark signs dropped (`MDF™`, not NFKC's `MDFTM`), NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
+ * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`, `−`), a modifier apostrophe an apostrophe (`dʼ`).
+ */
+const nfkcDashed = (name: string) => name.replace(/[™℠©]/gu, ' ').normalize('NFKC').replace(/\p{Dash}/gu, '-');
+export const normalized = (name: string) =>
+  nfkcDashed(name).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
+/**
+ * Characters a name may hold for a decisive pick, after NFKC with every dash a hyphen: printable ASCII, the letters of German,
+ * French, Italian, Spanish, Danish, Norwegian and Swedish, `λ` and `µ`, common quotes and
+ * apostrophes, and the unit and tolerance signs `°×·±®≤≥⁄`. Anything else, an
+ * invisible or format character, a combining mark, a symbol or another script, may hide a key or another material.
+ */
+const OUTSIDE = /[^\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×·±®≤≥⁄]/u;
+/** Whether an authored name holds a character outside {@link OUTSIDE}'s closed set (`бетон`, `M̶D̶F̶`, `🅟🅤`, `Bew\ufff9ehrung`). */
+export const outsideCharset = (name: string) => OUTSIDE.test(nfkcDashed(name));
+
+/**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
  * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
@@ -155,4 +172,32 @@ export function cleaning(name: string): Cleaned {
   if (kept !== -1) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
   return { text: q || name, parts, kept };
+}
+
+const LOOK_WORD = new RegExp(String.raw`(?<!\p{L})(?:${IMITATION_WORDS.join('|')})`, 'u');
+const IMITATION = new RegExp(IMITATIONS.join('|'), 'u');
+/** A negation keyword and the one word after it, spaces only between: `ohne, Dekor` ends the negation at the comma. */
+const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\p{L}+`, 'gu');
+
+/**
+ * A cleaned stone-look product (`Ceramic tiles granite`, `Arbeitsplatte Granit Dekor`)
+ * without the stone it imitates; any other name as it is. A negated look is
+ * none: `Natursteinplatte ohne Dekor` is the stone.
+ */
+export function withoutImitatedStone(cleaned: string): string {
+  // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
+  const flat = folded(cleaned).replace(NEGATED_WORD, ' ').replace(/[^\p{L}]+/gu, ' ');
+  const look = IMITATION.test(flat) || LOOK_WORD.test(flat);
+  return look ? cleaned.replace(STONE_WORDS, ' ').replace(/\s+/g, ' ').trim() : cleaned;
+}
+
+/** The name as the lexical matcher reads it: cleaned, a stone look without its stone. */
+export const lexicalName = (name: string) => withoutImitatedStone(cleanMaterialName(name));
+
+/** Whether `name` qualifies binder `word`, every time, as one of `entryNames` does (`colle UF` of KBOB's MDF, not a bare `MDF colle`). */
+export function qualifiedAlike(name: string, word: string, entryNames: readonly string[]): boolean {
+  const uses = [...folded(name).matchAll(new RegExp(`(?<!\\p{L})${word}(?!\\p{L})(?:[^\\p{L}]+(\\p{L}+))?`, 'gu'))];
+  const alike = (next: string | undefined) => next !== undefined &&
+    entryNames.some((n) => new RegExp(`(?<!\\p{L})${word}[^\\p{L}]+${next}(?!\\p{L})`, 'u').test(folded(n)));
+  return uses.length > 0 && uses.every((u) => alike(u[1]));
 }

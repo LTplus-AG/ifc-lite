@@ -58,9 +58,9 @@ export function collectSpanEntityBounds(
 /**
  * Wrap a non-empty `GpuTessellationResult` directly as a renderer `BatchedMesh` with ZERO CPU copies.
  * Rejects empty batches or cross-2^24-page federated entity IDs. Await `handle.ready` (must be `null`)
- * before adopting into `Scene` so an async GPU error cannot destroy buffers already scheduled to draw.
- * `Scene.addGpuTessellatedBatch` assigns the authoritative `batch.id`. Pass `dispatchHandle` so its
- * unused fallback flag buffer is destroyed and nulled out atomically before any later `readbackBatchAsMeshData`.
+ * before adopting into `Scene`. Check the dispatch's per-solid fallback flags and retain only
+ * accepted entities before passing the result here. `Scene.addGpuTessellatedBatch` assigns the
+ * authoritative `batch.id`. Pass `dispatchHandle` to release the consumed fallback flag buffer.
  */
 export function createGpuTessellatedBatchedMesh(
   result: GpuTessellationResult,

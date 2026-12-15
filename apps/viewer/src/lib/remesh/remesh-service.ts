@@ -244,6 +244,7 @@ function groupByGlobalId<T>(globalIds: ReadonlySet<number>, meshes: readonly Mes
 
 /** Requests still in flight per loaded model, by what they ask for and the edit state they asked it of. */
 const inFlight = new WeakMap<object, Map<string, Promise<RemeshOutcome>>>();
+type MeshRequestCause = RemeshCause | 'gpu-fallback';
 
 /**
  * Re-mesh `expressIds` (model-local) of `modelId` after an edit, and send each
@@ -256,7 +257,7 @@ const inFlight = new WeakMap<object, Map<string, Promise<RemeshOutcome>>>();
  * an identical request made before any further edit shares the pending one.
  */
 export function requestRemesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: RemeshCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const ids = [...expressIds].sort((a, b) => a - b);
   const store = get().models.get(modelId)?.ifcDataStore;
@@ -275,7 +276,7 @@ export function requestRemesh(
 
 /** Panels wait for the edit's geometry, up to the settle cap (#10535). */
 async function remesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: RemeshCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const release = holdSettledState();
   try {
@@ -286,7 +287,7 @@ async function remesh(
 }
 
 async function remeshHeld(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: RemeshCause,
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const start = performance.now();
   const state = get();
@@ -297,7 +298,12 @@ async function remeshHeld(
   const frame = loadRtcFrame(model);
   if (!frame) return refuse(modelId, 'noFrame');
   const view = state.mutationViews.get(modelId) ?? null;
-  const targets = expandAffectedSet(store, view, expressIds, cause);
+  const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
+  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : cause);
+  if (fallbackIds) {
+    // There was no edit. Only replace the products diverted from CPU meshing at load time.
+    for (const id of targets) if (!fallbackIds.has(id)) targets.delete(id);
+  }
   if (targets.size === 0) return { status: 'stale' };
   const mergedGlobalIds = colourMergedAmong(model, new Set([...targets].map((id) => toGlobalIdFromModels(state.models, modelId, id))));
   const merged = [...targets].filter((id) => mergedGlobalIds.has(toGlobalIdFromModels(state.models, modelId, id)));
@@ -328,6 +334,7 @@ async function remeshHeld(
       buffer: sub.bytes,
       targets: Uint32Array.from(targets),
       frame,
+      ...(cause === 'gpu-fallback' ? { geometryEvidence: 'with-meshes' as const } : {}),
       ...withAuthoredStyles(filterStyleWire(wire.styleIds, wire.styleColors, sub.ids), view, sub.ids),
       materialElementIds: wire.materialElementIds,
       materialColorCounts: wire.materialColorCounts,
@@ -339,6 +346,9 @@ async function remeshHeld(
     const framed = await toRenderFrame(result.meshes, current, store, get().georefMutations.get(modelId));
     if (!framed.ok) return refuse(modelId, 'alignment');
     if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
+    const live = get().models.get(modelId);
+    if (cause === 'gpu-fallback' && (live?.federationAlignmentStatus !== current.federationAlignmentStatus
+      || live?.alignmentReference !== current.alignmentReference)) return { status: 'stale' };
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)

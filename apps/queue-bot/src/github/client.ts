@@ -140,6 +140,11 @@ export class GitHubClient {
 
   /** GET every page of a response-wrapped endpoint (e.g. `{ workflow_runs }`), following `Link: rel="next"`. */
   async paginatePages<P>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<P[]> {
+    return (await this.paginateChecked<P>(path, options, maxPages)).pages;
+  }
+
+  /** `paginatePages`, saying whether a `next` page was left unread after `maxPages`. */
+  async paginateChecked<P>(path: string, options: Omit<RequestOptions, 'body'>, maxPages: number): Promise<{ pages: P[]; truncated: boolean }> {
     const out: P[] = [];
     let next: string | undefined = path;
     let query: RequestOptions['query'] = { per_page: 100, ...options.query };
@@ -149,7 +154,7 @@ export class GitHubClient {
       next = nextLink(res.headers.get('link'), this.apiBase);
       query = undefined; // the next link carries its own query
     }
-    return out;
+    return { pages: out, truncated: next !== undefined };
   }
 
   /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */

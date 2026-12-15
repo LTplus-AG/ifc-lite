@@ -8,12 +8,15 @@
  */
 
 import type { DecodedGpuParametricBucket, GpuDispatchHandle } from '@ifc-lite/renderer/gpu-tessellation';
+import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { loadRtcFrame } from '@/lib/remesh/render-frame';
+import { modelIndices } from '@/lib/model-placement/model-indices';
 import {
   clearGpuParametricFailed,
   getGpuParametricCpuReplacedEntityIds,
+  getGpuParametricEntityIds,
   getGpuParametricFailedEntityIds,
   gpuParametricGeneration,
   gpuParametricModelGeneration,
@@ -21,6 +24,7 @@ import {
   markGpuParametricInFlight,
   noteGpuParametricDrained,
   noteGpuParametricFailed,
+  subscribeGpuParametricBlobs,
   takePendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
 import { extractIfgpLocalEntityIds } from './gpu-parametric-dispatch.js';
@@ -93,22 +97,27 @@ export function dropPendingGpuParametricTerminal(reason: string): void {
   console.warn(`[useGpuParametricDrain] dropping ${dropped.length} pending blob(s): ${reason}`);
   const gen = gpuParametricGeneration();
   const models = useViewerStore.getState().models;
-  const byModel = new Map<string, { modelGen: number; localIds: number[]; globalIds: number[] }>();
+  const byModel = new Map<string, { modelGen: number; localByGlobal: Map<number, number> }>();
   for (const b of dropped) {
     if (b.modelGeneration !== gpuParametricModelGeneration(b.modelId)) continue;
     let entry = byModel.get(b.modelId);
-    if (!entry) { entry = { modelGen: b.modelGeneration, localIds: [], globalIds: [] }; byModel.set(b.modelId, entry); }
+    if (!entry) {
+      entry = { modelGen: b.modelGeneration, localByGlobal: new Map() };
+      byModel.set(b.modelId, entry);
+    }
+    const replaced = getGpuParametricCpuReplacedEntityIds(b.modelId);
     for (const localId of extractIfgpLocalEntityIds(b.bytes)) {
-      entry.localIds.push(localId);
-      entry.globalIds.push(toGlobalIdFromModels(models, b.modelId, localId));
+      const globalId = toGlobalIdFromModels(models, b.modelId, localId);
+      if (!replaced?.has(globalId)) entry.localByGlobal.set(globalId, localId);
     }
   }
   for (const [modelId, entry] of byModel) {
-    if (entry.globalIds.length > 0) {
-      noteGpuParametricFailed(modelId, entry.globalIds);
-      triggerCpuFallbackRemesh(modelId, entry.globalIds, gen, entry.modelGen, entry.localIds);
+    const globalIds = [...entry.localByGlobal.keys()];
+    if (globalIds.length > 0) {
+      noteGpuParametricFailed(modelId, globalIds);
+      triggerCpuFallbackRemesh(modelId, globalIds, gen, entry.modelGen, [...entry.localByGlobal.values()]);
     }
-    noteGpuParametricDrained(modelId, [], entry.globalIds);
+    noteGpuParametricDrained(modelId, [], globalIds);
   }
 }
 
@@ -118,10 +127,38 @@ interface PendingFallbackQueue {
   running: boolean;
   /** Map of global entity ID -> optional pre-resolved local express ID. */
   targets: Map<number, number | undefined>;
+  active?: ReadonlyMap<number, number | undefined>;
 }
 
 const fallbackQueues = new Map<string, PendingFallbackQueue>();
 const MAX_STALE_RETRIES = 2;
+
+/** Only an outstanding CPU attempt claims ownership. A failed attempt may be retried on the next GPU device. */
+export function pendingGpuParametricCpuIds(modelId: string): ReadonlySet<number> | undefined {
+  const queue = fallbackQueues.get(modelId);
+  if (!queue?.running || queue.gen !== gpuParametricGeneration() || queue.modelGen !== gpuParametricModelGeneration(modelId)) return undefined;
+  return new Set([...queue.targets.keys(), ...(queue.active?.keys() ?? [])]);
+}
+
+/** Tessellated positions are in the source frame. Rebuild that model's GPU products after alignment commits. */
+export function remeshAlignedGpuParametricModels(renderer: Renderer | null): void {
+  if (!renderer) return;
+  const scene = renderer.getScene();
+  if (!scene.hasGpuTessellatedBatches?.()) return;
+  const { models } = useViewerStore.getState();
+  const indices = modelIndices(models);
+  for (const [modelId, model] of models) {
+    if (model.federationAlignmentStatus !== 'same-crs' && model.federationAlignmentStatus !== 'reprojected') continue;
+    const ids = getGpuParametricEntityIds(modelId);
+    const modelIndex = indices.get(modelId);
+    if (!ids?.size || modelIndex === undefined || !scene.removeGpuTessellatedModel?.(modelIndex)) continue;
+    const rejected = [...ids];
+    noteGpuParametricFailed(modelId, rejected);
+    triggerCpuFallbackRemesh(modelId, rejected, gpuParametricGeneration(), gpuParametricModelGeneration(modelId));
+    noteGpuParametricDrained(modelId, [], rejected);
+    renderer.requestRender();
+  }
+}
 
 /** Lazily re-mesh GPU-rejected/failed entities on the CPU worker, serialized per model generation so overlapping blobs never strand entities (#13182). */
 export function triggerCpuFallbackRemesh(
@@ -129,7 +166,7 @@ export function triggerCpuFallbackRemesh(
   globalIds: readonly number[],
   genAtStart: number,
   modelGenAtStart: number,
-  preResolvedLocalIds?: readonly number[],
+  preResolvedLocalIds?: readonly (number | undefined)[],
 ): void {
   if (globalIds.length === 0) return;
   const isStillCurrent = () => genAtStart === gpuParametricGeneration() && modelGenAtStart === gpuParametricModelGeneration(modelId);
@@ -150,7 +187,13 @@ export function triggerCpuFallbackRemesh(
 
   const isRemeshReady = (s: ReturnType<typeof useViewerStore.getState>) => {
     const m = s.models.get(modelId);
-    return Boolean(m?.ifcDataStore && loadRtcFrame(m));
+    // The early spatial store and a streamed RTC frame can precede the full entity index.
+    return Boolean(m?.ifcDataStore && (!m.loadState || m.loadState === 'complete') && loadRtcFrame(m));
+  };
+  const isStillLoading = (s: ReturnType<typeof useViewerStore.getState>) => {
+    const loadState = s.models.get(modelId)?.loadState;
+    return loadState === 'pending' || loadState === 'streaming-geometry' || loadState === 'hydrating-metadata'
+      || s.loading || s.geometryStreamingActive;
   };
 
   markGpuParametricInFlight(modelId, 1, genAtStart, modelGenAtStart);
@@ -159,19 +202,25 @@ export function triggerCpuFallbackRemesh(
     try {
       while (isStillCurrent() && queue.targets.size > 0) {
         const state = useViewerStore.getState();
-        if (!isRemeshReady(state) && (state.loading || state.geometryStreamingActive)) {
+        if (!isRemeshReady(state) && isStillLoading(state)) {
           await new Promise<void>((resolve) => {
-            const finish = () => { unsub(); resolve(); };
-            const unsub = useViewerStore.subscribe((next) => {
-              if (!isStillCurrent() || isRemeshReady(next) || (!next.loading && !next.geometryStreamingActive)) finish();
+            const check = (next: ReturnType<typeof useViewerStore.getState>) => {
+              if (isStillCurrent() && !isRemeshReady(next) && isStillLoading(next)) return;
+              unsubscribeStore();
+              unsubscribeQueue();
+              resolve();
+            };
+            const unsubscribeStore = useViewerStore.subscribe(check);
+            const unsubscribeQueue = subscribeGpuParametricBlobs((event) => {
+              if (event.kind === 'discarded') check(useViewerStore.getState());
             });
-            const cur = useViewerStore.getState();
-            if (!isStillCurrent() || isRemeshReady(cur) || (!cur.loading && !cur.geometryStreamingActive)) finish();
+            check(useViewerStore.getState());
           });
         }
         if (!isStillCurrent()) return;
         const batch = new Map(queue.targets);
         queue.targets.clear();
+        queue.active = batch;
         const replaced = getGpuParametricCpuReplacedEntityIds(modelId);
         const curState = useViewerStore.getState();
         const localIds: number[] = [];
@@ -191,10 +240,11 @@ export function triggerCpuFallbackRemesh(
             localIds.push(localId);
           }
         }
-        if (localIds.length === 0) continue;
+        if (localIds.length === 0) { queue.active = undefined; continue; }
         const { requestRemesh } = await import('@/lib/remesh/remesh-service');
         if (!isStillCurrent()) return;
-        const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'shape');
+        const outcome = await requestRemesh(useViewerStore.getState, modelId, localIds, 'gpu-fallback');
+        queue.active = undefined;
         if (!isStillCurrent()) return;
         if (outcome.status === 'applied') {
           staleRetries = 0;
@@ -220,7 +270,9 @@ export function triggerCpuFallbackRemesh(
       console.warn('[useGpuParametricDrain] CPU fallback remesh failed:', err);
     } finally {
       queue.running = false;
-      if (fallbackQueues.get(modelId) === queue && queue.targets.size === 0) fallbackQueues.delete(modelId);
+      queue.active = undefined;
+      // A failed runner releases even the targets that arrived while its request was pending.
+      if (fallbackQueues.get(modelId) === queue) fallbackQueues.delete(modelId);
       markGpuParametricInFlight(modelId, -1, genAtStart, modelGenAtStart);
       if (isStillCurrent()) noteGpuParametricDrained(modelId);
     }

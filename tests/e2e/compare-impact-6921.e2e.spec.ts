@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { test, expect, type Page } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { GPU_STRICT, watchGpuDeviceLoss } from './gpu-device-loss';
 import { classifyViewportWitness } from './viewport-witness';
 import { clickPanelAction, panelHeader } from './panel-header.helpers';
+import { test as gpuBrowserTest } from './gpu-browser';
 
 // #6921: the committed demo revision pair (SketchUp base + derived rev B)
 // loaded through "Try with demo data", compared, clash-checked natively, and
@@ -20,14 +22,63 @@ test.use({ viewport: { width: 1440, height: 1500 } });
 
 type StoreState = {
   models: Map<string, unknown>; loading: boolean; geometryStreamingActive: boolean;
-  compareResult: { diff: { counts: Record<string, number> } } | null; compareRunning: boolean;
+  compareResult: { diff: { counts: Record<string, number> }; geometryUnavailable: boolean } | null; compareRunning: boolean;
   clashResult: { clashes: unknown[] } | null; clashRunning: boolean;
   openPanelInHome(panel: string): void; setClashTolerance(value: number): void;
+  setCompareBaseModelId(id: string): void; setCompareHeadModelId(id: string): void;
 };
 const state = <T>(page: Page, read: (s: StoreState) => T) => page.evaluate((fn) => {
   const s = (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } }).__ifc_lite_viewer_store__.getState();
   return (new Function('s', `return (${fn})(s)`))(s) as T;
 }, read.toString());
+
+gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU load of the same IFC (#13182)', async ({ page }) => {
+  const fixture = 'tests/models/ara3d/ISSUE_034_HouseZ.ifc';
+  test.skip(!existsSync(fixture), 'Run pnpm fixtures');
+  const buffer = await readFile(fixture);
+  await page.addInitScript(() => {
+    const host = Object.assign(globalThis, { tessellatedDraws: 0, tessellationDispatches: 0 });
+    if (typeof GPUDevice === 'undefined' || typeof GPURenderPassEncoder === 'undefined') return;
+    const createEncoder = GPUDevice.prototype.createCommandEncoder;
+    GPUDevice.prototype.createCommandEncoder = function (this: GPUDevice, descriptor?: GPUCommandEncoderDescriptor) {
+      if (descriptor?.label?.startsWith('gpu-tess-')) host.tessellationDispatches++;
+      return createEncoder.call(this, descriptor);
+    };
+    const original = GPURenderPassEncoder.prototype.setVertexBuffer;
+    GPURenderPassEncoder.prototype.setVertexBuffer = function (this: GPURenderPassEncoder, ...args: Parameters<typeof original>) {
+      original.apply(this, args);
+      if (args[1]?.label === 'gpu-tess-vertices') host.tessellatedDraws++;
+    };
+  });
+  await new ViewerBenchmarkPage(page).setup({ query: '?perfTrace=1&perf.gpuTessellation=1&perf.opfsCache=0&meshCache=0' });
+  await page.locator('#file-input-open').setInputFiles({ name: 'HouseZ GPU.ifc', mimeType: 'application/octet-stream', buffer });
+  const settled = () => page.evaluate(() => (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__?.() ?? false);
+  await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(1);
+  await expect.poll(settled, { timeout: 120_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => (globalThis as { tessellatedDraws?: number }).tessellatedDraws ?? 0)).toBeGreaterThan(0);
+  const dispatches = () => page.evaluate(() => (globalThis as { tessellationDispatches?: number }).tessellationDispatches ?? 0);
+  const gpuDispatches = await dispatches();
+  expect(gpuDispatches).toBeGreaterThan(0);
+
+  await page.evaluate(() => { (globalThis as { __IFC_LITE_GPU_TESSELLATION?: number }).__IFC_LITE_GPU_TESSELLATION = 0; });
+  await page.locator('#file-input-add').setInputFiles({ name: 'HouseZ CPU.ifc', mimeType: 'application/octet-stream', buffer });
+  await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(2);
+  await expect.poll(settled, { timeout: 120_000 }).toBe(true);
+  expect(await dispatches()).toBe(gpuDispatches);
+  await state(page, (s) => {
+    const [gpu, cpu] = [...s.models.keys()];
+    if (!gpu || !cpu) throw new Error('Expected both versions of HouseZ');
+    s.setCompareBaseModelId(gpu);
+    s.setCompareHeadModelId(cpu);
+    s.openPanelInHome('compare');
+  });
+  await page.getByRole('button', { name: 'Run comparison', exact: true }).click();
+  await expect.poll(() => state(page, (s) => s.compareResult !== null && !s.compareRunning), { timeout: 120_000 }).toBe(true);
+  const comparison = await state(page, (s) => s.compareResult);
+  expect(comparison?.geometryUnavailable).toBe(false);
+  expect(comparison?.diff.counts).toMatchObject({ added: 0, deleted: 0, modified: 0 });
+  expect(comparison?.diff.counts.unchanged).toBeGreaterThan(0);
+});
 
 async function runClash(page: Page) {
   await state(page, s => s.openPanelInHome('clash'));

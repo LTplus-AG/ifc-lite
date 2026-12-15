@@ -77,16 +77,32 @@ pub(crate) enum GpuParametricKind {
 }
 
 /// Accumulates compact `IFGP` v1 binary records for one batch.
-#[derive(Default)]
 pub struct GpuParametricWriter {
     buf: Vec<u8>,
     item_count: u32,
     finish: Option<[f32; 2]>,
+    class_mask: u32,
+}
+
+impl Default for GpuParametricWriter {
+    fn default() -> Self {
+        Self::with_class_mask(Self::ALL_CLASSES)
+    }
 }
 
 impl GpuParametricWriter {
+    pub const ALL_CLASSES: u32 = (1 << (IFGP_KIND_SURFACE_SWEEP + 1)) - 1;
+
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_class_mask(class_mask: u32) -> Self {
+        Self { buf: Vec::new(), item_count: 0, finish: None, class_mask }
+    }
+
+    pub(crate) fn allows(&self, kind: u32) -> bool {
+        self.class_mask & (1 << kind) != 0
     }
 
     #[inline]

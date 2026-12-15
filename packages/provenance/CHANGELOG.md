@@ -1,5 +1,13 @@
 # @ifc-lite/provenance
 
+## 0.2.1
+
+### Patch Changes
+
+- [#13625](https://github.com/LTplus-AG/ifc-lite/pull/13625) [`ef5d9a9`](https://github.com/LTplus-AG/ifc-lite/commit/ef5d9a9dc3be07abe5d0c5fcbc3f4d6eebf6bde4) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete drawing-2d helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13735](https://github.com/LTplus-AG/ifc-lite/pull/13735) [`c9a8ed0`](https://github.com/LTplus-AG/ifc-lite/commit/c9a8ed0cd22bbdc61cc459cecbb82d9f37b5b510) Thanks [@louistrue](https://github.com/louistrue)! - Move the merge model's canonical state bytes and Merkle DAG (`canonicalStateBytes`, `buildStateDag`, `hashModelState`, `MERGE_MODEL_ROOT_NODE_ID`) out of `merge-model.ts` into an internal `merge-model-dag.ts`. `merge-model.ts` re-exports them, so the package's exports, the canonical bytes and the root hashes are unchanged.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -602,20 +602,34 @@ test('RELATIONSHIPS UNDER-READ: an unrelated `*_TYPES` Set (not `*_REL_TYPES`) d
 // bounded-single-region shape existed for these two concepts too, unguarded,
 // until this hardening. Reproduces the identical silent-pass on each. --
 
-test('SPATIAL TYPES UNDER-READ: RED when a sibling `is_X_spatial_type` closure appears alongside `is_spatial_type` on the Rust side', () => {
-  const rust = replaceOnce(
-    real.RUST_SPATIAL,
-    'let is_spatial_type = |type_name: &str| {',
-    'let is_new_kind_spatial_type = |type_name: &str| {\n' +
+for (const [shape, sibling] of [
+  [
+    'fn',
+    'fn is_new_kind_spatial_type(type_name: &str) -> bool {\n' +
+      '    matches!(type_name.to_uppercase().as_str(), "IFCNEWSPATIALKIND")\n' +
+      '}\n\n',
+  ],
+  [
+    'closure',
+    'const _: () = {\n' +
+      '    let is_new_kind_spatial_type = |type_name: &str| {\n' +
       '        matches!(type_name.to_uppercase().as_str(), "IFCNEWSPATIALKIND")\n' +
       '    };\n' +
-      '    let is_spatial_type = |type_name: &str| {',
-  );
-  const { status, out } = runOn({ RUST_SPATIAL: rust });
-  assert.equal(status, 1, out);
-  assert.match(out, /rustSpatialTypes: found a binding `is_new_kind_spatial_type`/);
-  assert.match(out, /extractor may be under-reading; update it/);
-});
+      '};\n\n',
+  ],
+]) {
+  test(`SPATIAL TYPES UNDER-READ: RED when a sibling \`is_X_spatial_type\` ${shape} appears alongside \`is_spatial_type\` on the Rust side`, () => {
+    const rust = replaceOnce(
+      real.RUST_SPATIAL,
+      'fn is_spatial_type(type_name: &str) -> bool {',
+      sibling + 'fn is_spatial_type(type_name: &str) -> bool {',
+    );
+    const { status, out } = runOn({ RUST_SPATIAL: rust });
+    assert.equal(status, 1, out);
+    assert.match(out, /rustSpatialTypes: found a binding `is_new_kind_spatial_type`/);
+    assert.match(out, /extractor may be under-reading; update it/);
+  });
+}
 
 test('SPATIAL TYPES UNDER-READ: RED when a 5th `*_TYPE_ENUMS` array appears on the TS side alongside the recognized four', () => {
   const ts = replaceOnce(

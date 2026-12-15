@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it, afterEach } from 'node:test';
+import { describe, it, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MutableRefObject, RefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
@@ -43,8 +43,34 @@ import {
 } from './gpuParametricQueue.js';
 
 describe('gpuParametricQueue', () => {
+  let nav: PropertyDescriptor | undefined;
+  let flag: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    flag = Object.getOwnPropertyDescriptor(globalThis, '__IFC_LITE_GPU_TESSELLATION');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu: {} } });
+    Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', { configurable: true, value: 1 });
+  });
   afterEach(() => {
     discardGpuParametricBlobs();
+    if (nav) Object.defineProperty(globalThis, 'navigator', nav);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+    if (flag) Object.defineProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION', flag);
+    else Reflect.deleteProperty(globalThis, '__IFC_LITE_GPU_TESSELLATION');
+  });
+
+  it('keeps the final recovered batch available for a second device loss (#13182)', () => {
+    const blob = new ArrayBuffer(16);
+    enqueueGpuParametricBlobs('model', [blob], gpuParametricGeneration());
+    takePendingGpuParametricBlobs();
+    noteGpuParametricDrained('model', [11]);
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['model'])), 1);
+    takePendingGpuParametricBlobs();
+    markGpuParametricInFlight('model', 1);
+    noteGpuParametricDrained('model', [11], [], { completeInFlight: true });
+    assert.equal(hasPendingGpuParametricBlobs('model'), false);
+    assert.equal(replayRetainedGpuParametricBlobs(new Set(['model'])), 1);
+    assert.equal(takePendingGpuParametricBlobs()[0]?.bytes, blob);
   });
 
   it('enqueues, drains, tracks in-flight/revisions/entityIds, and fences stale generations on reset', () => {
@@ -328,7 +354,7 @@ describe('gpuParametricQueue', () => {
                 indexBuffer: { destroy() {} } as unknown as GPUBuffer,
                 vertexCount: 0, indexCount: 0, spans: [], fallbackIndices: [], gpuTimeMs: null, destroy() {},
               },
-              fallbackBuffer: null, ready: m1Ready, gpuTimePromise: Promise.resolve(null),
+              fallbackBuffer: null, fallbackFlags: Promise.resolve(new Uint32Array()), ready: m1Ready, gpuTimePromise: Promise.resolve(null),
             };
           }
           return {
@@ -342,7 +368,7 @@ describe('gpuParametricQueue', () => {
               }],
               fallbackIndices: [], gpuTimeMs: null, destroy() {},
             },
-            fallbackBuffer: null, ready: Promise.resolve(null), gpuTimePromise: Promise.resolve(null),
+            fallbackBuffer: null, fallbackFlags: Promise.resolve(Uint32Array.of(0)), ready: Promise.resolve(null), gpuTimePromise: Promise.resolve(null),
           };
         },
       };
@@ -713,6 +739,7 @@ describe('gpuParametricQueue', () => {
           destroy() {},
         },
         fallbackBuffer: null,
+        fallbackFlags: Promise.resolve(Uint32Array.of(0)),
         ready: Promise.resolve(null),
         gpuTimePromise: Promise.resolve(null),
       }),
@@ -823,6 +850,7 @@ describe('gpuParametricQueue', () => {
             destroy() {},
           },
           fallbackBuffer: null,
+          fallbackFlags: Promise.resolve(Uint32Array.of(0)),
           ready: isFirst ? firstReady : Promise.resolve(null),
           gpuTimePromise: Promise.resolve(null),
         };
@@ -1009,7 +1037,7 @@ describe('gpuParametricQueue', () => {
         }],
         fallbackIndices: [], gpuTimeMs: null, destroy() {},
       },
-      fallbackBuffer: null, ready, gpuTimePromise: Promise.resolve(null),
+      fallbackBuffer: null, fallbackFlags: Promise.resolve(Uint32Array.of(0)), ready, gpuTimePromise: Promise.resolve(null),
     });
     const fakeDev = {
       limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024 },

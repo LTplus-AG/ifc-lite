@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{normalize_optional_string, EntityJob};
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
@@ -36,7 +36,9 @@ fn is_space_or_zone_type(ifc_type: &IfcType) -> bool {
 
 pub(super) fn collect_property_set_definition(property_set: &DecodedEntity) -> Option<PropertySetDefinition> {
     let property_ids = property_set
-        .get_list(4)
+        .get_list(slot::IfcPropertySet::HAS_PROPERTIES.index())
+        // Positional fallback of undetermined origin (no bundled schema puts a
+        // list at IfcPropertySet attr 2); kept as-is, like the rel fallbacks below.
         .or_else(|| property_set.get_list(2))
         .map(|items| {
             items
@@ -50,8 +52,8 @@ pub(super) fn collect_property_set_definition(property_set: &DecodedEntity) -> O
         return None;
     }
 
-    let name = normalize_optional_string(property_set.get_string(2))
-        .or_else(|| normalize_optional_string(property_set.get_string(0)));
+    let name = normalize_optional_string(property_set.get_string(slot::IfcPropertySet::NAME.index()))
+        .or_else(|| normalize_optional_string(property_set.get_string(slot::IfcPropertySet::GLOBAL_ID.index())));
 
     Some(PropertySetDefinition { name, property_ids })
 }
@@ -68,10 +70,10 @@ pub(super) fn collect_rel_defines_by_properties_link(
     // (index 3 isn't RelatingPropertyDefinition in any bundled schema, no
     // fixture exercises them) — preserved conservatively on both branches.
     let property_set_ids = rel_defines
-        .get_refs(5)
+        .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())
         .or_else(|| rel_defines.get_refs(3))?;
     let related_object_ids = rel_defines
-        .get_list(4)
+        .get_list(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index())
         .or_else(|| rel_defines.get_list(2))
         .map(|items| {
             items
@@ -117,34 +119,41 @@ fn attribute_value_to_string(value: &AttributeValue) -> Option<String> {
     }
 }
 
-pub(super) fn extract_property_name_and_value(property_entity: &DecodedEntity) -> Option<(String, String)> {
-    let property_name = normalize_ifc_property_name(property_entity.get_string(0))
+pub(super) fn extract_property_name_and_value(
+    property_entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<(String, String)> {
+    let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))
+        // Positional fallback of undetermined origin: attr 2 is NominalValue,
+        // EnumerationValues, UsageName, ... depending on the subtype. Kept as-is.
         .or_else(|| normalize_ifc_property_name(property_entity.get_string(2)))?;
-
     let property_type = property_entity.ifc_type.name();
     let value = match property_type {
-        "IfcPropertySingleValue" => property_entity.get(2).and_then(attribute_value_to_string),
-        "IfcPropertyEnumeratedValue" => property_entity.get(2).and_then(attribute_value_to_string),
-        "IfcPropertyListValue" => property_entity.get(2).and_then(attribute_value_to_string),
+        "IfcPropertySingleValue" => property_entity.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index()).and_then(attribute_value_to_string),
+        "IfcPropertyEnumeratedValue" => property_entity.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_VALUES.index()).and_then(attribute_value_to_string),
+        "IfcPropertyListValue" => property_entity.get(slot::IfcPropertyListValue::LIST_VALUES.index()).and_then(attribute_value_to_string),
+        // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue (IFC4+)]:
+        // lower bound first, the order of the `[lo – hi]` range both twins write.
         "IfcPropertyBoundedValue" => {
-            let lower = property_entity.get(2).and_then(attribute_value_to_string);
-            let upper = property_entity.get(3).and_then(attribute_value_to_string);
+            let upper = property_entity.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index()).and_then(attribute_value_to_string);
+            let lower = property_entity.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index()).and_then(attribute_value_to_string);
             match (lower, upper) {
                 (Some(lo), Some(hi)) => Some(format!("{lo}..{hi}")),
-                (Some(lo), None) => Some(lo),
-                (None, Some(hi)) => Some(hi),
-                (None, None) => None,
+                (lo, hi) => lo.or(hi),
             }
         }
-        "IfcPropertyReferenceValue" => property_entity.get(2).and_then(attribute_value_to_string),
+        // [Name, Description, UsageName, PropertyReference]: the referenced
+        // object's label (slot 3 in IFC2X3, IFC4 and IFC4X3), as both twins read it.
+        "IfcPropertyReferenceValue" => property_entity
+            .get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index())
+            .and_then(AttributeValue::as_entity_ref)
+            .map(|id| crate::data_model::property_reference_label(decoder, id)),
         _ => None,
     }?;
-
     let normalized_value = value.trim();
     if normalized_value.is_empty() || normalized_value == "$" {
         return None;
     }
-
     Some((property_name, normalized_value.to_string()))
 }
 
@@ -366,7 +375,8 @@ pub(super) fn resolve_space_zone_properties_lazy(
                     continue;
                 }
                 if let Ok(property_entity) = decoder.decode_by_id_lossless(property_id) { // #7678
-                    if let Some((name, value)) = extract_property_name_and_value(&property_entity)
+                    if let Some((name, value)) =
+                        extract_property_name_and_value(&property_entity, decoder)
                     {
                         property_values_by_id.insert(property_id, (name, value));
                     }

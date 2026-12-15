@@ -1,0 +1,10 @@
+--- a/scripts/coverage-ledger-sources.mjs
++++ b/scripts/coverage-ledger-sources.mjs
+@@ -29,6 +29,7 @@
+ // placeholders, so only the invocation is read.
+ export function extractGeometryTypes(src) {
+   const start = src.indexOf('processor_families! {');
++  if (start === -1) throw new Error('coverage-ledger: `processor_families! {` invocation not found in processor_registry.rs');
+   const close = src.indexOf('\n}', start);
+   if (close === -1) throw new Error('coverage-ledger: could not bound the processor_families! invocation');
+   const body = src.slice(start, close).replace(/\/\/[^\n]*/g, '');

@@ -16,6 +16,9 @@ import type { Renderer } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { anyInstancedShards, hasInstancedShards } from '@/store/instancedShardModels';
 import { hasPendingInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import {
+  hasFailedGpuParametricEntities, hasPendingGpuParametricBlobs, hasRetainedGpuParametricBlobs, subscribeGpuParametricBlobs,
+} from '@/store/gpuParametricQueue';
 import { subscribeGlobalRenderer } from '@/hooks/useBCF';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 
@@ -32,15 +35,16 @@ type PresenceState = Pick<ViewerState, 'models'>;
 interface InstancedPresence { queued: boolean; present: boolean }
 
 function presence(state: PresenceState, renderer: Pick<Renderer, 'getScene'> | null): InstancedPresence {
-  const scene = renderer ? renderer.getScene().getInstancedEntityCount() > 0 : false;
+  const contents = renderer?.getScene();
+  const scene = Boolean(contents && (contents.getInstancedEntityCount() > 0 || contents.hasGpuTessellatedBatches?.()));
   // Legacy single-model mode registers no model: any queued or uploaded shard is its own.
   if (state.models.size === 0) {
-    const queued = hasPendingInstancedShards();
-    return { queued, present: queued || scene };
+    const queued = hasPendingInstancedShards() || hasPendingGpuParametricBlobs();
+    return { queued, present: queued || scene || hasRetainedGpuParametricBlobs() };
   }
   const visible = [...state.models].filter(([, model]) => model.visible).map(([id]) => id);
-  const queued = visible.some((id) => hasPendingInstancedShards(id));
-  return { queued, present: queued || scene || visible.some((id) => hasInstancedShards(id)) };
+  const queued = visible.some((id) => hasPendingInstancedShards(id) || hasPendingGpuParametricBlobs(id));
+  return { queued, present: queued || scene || visible.some((id) => hasInstancedShards(id) || hasRetainedGpuParametricBlobs(id)) };
 }
 
 /** Flat meshes or instanced geometry: anything a drawing of these models could cut. */
@@ -63,6 +67,9 @@ export function assertInstancedReady(state: PresenceState, renderer: Pick<Render
   if (!renderer && (present || legacyHadShards)) throw new GeometryUnavailableError('Instanced geometry cannot be drawn before the viewport renderer exists');
   // Queued, or enqueued AND drained since the cut began (`sinceEpoch`): the cut may have missed it.
   if (queued || (sinceEpoch !== undefined && instancedEpoch() !== sinceEpoch)) throw new DrawingGeometryPendingError();
+  const failedGpu = state.models.size === 0 ? hasFailedGpuParametricEntities()
+    : [...state.models].some(([id, model]) => model.visible && hasFailedGpuParametricEntities(id));
+  if (failedGpu) throw new GeometryUnavailableError('Some GPU-tessellated entities have no geometry available for this drawing');
 }
 
 /** How long a waiting drawing tolerates shards still queued with no shard activity at all. */
@@ -79,12 +86,13 @@ export function instancedDrainSettled(isCurrent: () => boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const poll = Math.min(100, instancedStall.ms / 4);
     let seen = instancedEpoch(), quiet = 0;
-    const stop = () => { clearInterval(timer); stopShards(); stopRenderer(); };
+    const stop = () => { clearInterval(timer); stopShards(); stopTessellation(); stopRenderer(); };
     const done = () => { stop(); resolve(); };
     const stopShards = subscribeInstancedShards((event) => { if (event.kind !== 'enqueued') done(); });
+    const stopTessellation = subscribeGpuParametricBlobs((event) => { if (event.kind !== 'enqueued') done(); });
     const stopRenderer = subscribeGlobalRenderer(done);
     const timer = setInterval(() => {
-      if (!isCurrent() || !hasPendingInstancedShards()) return done();
+      if (!isCurrent() || (!hasPendingInstancedShards() && !hasPendingGpuParametricBlobs())) return done();
       if (instancedEpoch() !== seen) { seen = instancedEpoch(); quiet = 0; return; }
       if ((quiet += poll) < instancedStall.ms) return;
       stop(); reject(new GeometryUnavailableError('Instanced geometry did not reach the scene; regenerate to retry'));
@@ -99,6 +107,7 @@ export function instancedEpoch(): number {
   if (!watching) {
     watching = true;
     subscribeInstancedShards(() => { epoch++; });
+    subscribeGpuParametricBlobs(() => { epoch++; });
     subscribeGlobalRenderer(() => { epoch++; });
   }
   return epoch;
@@ -110,8 +119,9 @@ export function useInstancedDrawingRevision(): number {
   useEffect(() => {
     const bump = () => setRevision((value) => value + 1);
     const stopShards = subscribeInstancedShards((event) => { if (event.kind !== 'enqueued') bump(); });
+    const stopTessellation = subscribeGpuParametricBlobs((event) => { if (event.kind !== 'enqueued') bump(); });
     const stopRenderer = subscribeGlobalRenderer(bump);
-    return () => { stopShards(); stopRenderer(); };
+    return () => { stopShards(); stopTessellation(); stopRenderer(); };
   }, []);
   return revision;
 }

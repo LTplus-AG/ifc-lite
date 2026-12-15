@@ -4,7 +4,7 @@
 
 import { useChanged } from '@/hooks/useChanged';
 import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, GitMerge, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -61,8 +61,8 @@ export function LayerMergeSection() {
   const { t } = useTranslation();
   const { loadFederatedIfcx } = useIfc();
   const layerStack = useViewerStore((s) => s.layerStack);
-  // Authenticated deployments guard /api/v1 with the same bearer token as
-  // the websocket; an unbound client would 401 on every registry call.
+  // Sent as the registry bearer. A room token never authorizes /api/v1 on
+  // a server with access control; only an embedder's own registry policy can.
   const collabToken = useViewerStore((s) => s.collabSelfToken);
 
   const [candidates, setCandidates] = useState<Array<{ id: string; label: string }>>([]);
@@ -82,6 +82,7 @@ export function LayerMergeSection() {
   }), []);
 
   const registryClient = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
+  const warnedRegistryClient = useRef<LayerRegistryClient | null>(null);
 
   const refresh = useCallback(() => getBrowserLayerStore().then(async store => {
     const refs = Object.keys(store.listRefs());
@@ -91,7 +92,13 @@ export function LayerMergeSection() {
       try {
         const remote = await registryClient.listRefs();
         setRegistryRefs(Object.keys(remote.refs));
-      } catch {
+      } catch (error) {
+        // On an access-controlled server this is a 401: room tokens never
+        // authorize the registry. Refresh runs on every layer edit; warn once.
+        if (warnedRegistryClient.current !== registryClient) {
+          warnedRegistryClient.current = registryClient;
+          console.warn('[layer merge] Registry refs unavailable', error);
+        }
         setRegistryRefs([]);
       }
     }

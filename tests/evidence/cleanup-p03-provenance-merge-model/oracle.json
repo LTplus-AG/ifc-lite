@@ -1,6 +1,6 @@
 {
   "issue": 7955,
-  "why": "Moving the canonical bytes out of merge-model.ts must keep them order-insensitive; two replicas that applied the same attr-sets in either order must produce the same bytes, so dropping the by-name property sort (here sortByName(p.properties) -> p.properties) must fail the convergence pin.",
+  "why": "Moving the canonical bytes out of merge-model.ts must keep them order-insensitive; two replicas that applied the same attr-sets in either order must produce the same bytes, so serializing a pset raw instead of through its node-hash encoding (canonicalPset, which sorts properties by name) must fail the convergence pin.",
   "key": "packages/provenance/src/merge-model-dag.ts",
   "mutation": "tests/evidence/cleanup-p03-provenance-merge-model/unsorted-properties.oracle.patch",
   "test": "packages/provenance/test/merge-model.test.ts"

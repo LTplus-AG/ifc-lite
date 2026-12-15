@@ -1286,3 +1286,24 @@ use super::outline::trim_polyline;
             );
         }
     }
+
+    #[test]
+    fn asymmetric_bottom_flange_follows_the_declared_schema_13373() {
+        for schema in ["IFC2X3", "IFC4X1", "IFC4X3"] {
+            let data = format!(
+                "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+                 #1=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,8.,12.,$,150.,18.,$);\n\
+                 #2=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,8.,12.,$,150.,$,$);\n\
+                 ENDSEC;\nEND-ISO-10303-21;"
+            );
+            for (id, upper_inset) in [(1, 132.), (2, 138.)] {
+                let profile = process_content(&data, id);
+                let points = &profile.outer;
+                assert_eq!(points.len(), 12, "{schema} #{id}");
+                assert_eq!(points[0], Point2::new(-100., -150.));
+                assert_eq!(points[2], Point2::new(100., -138.));
+                assert_eq!(points[4], Point2::new(4., upper_inset));
+                assert_eq!(points[6], Point2::new(75., 150.));
+            }
+        }
+    }

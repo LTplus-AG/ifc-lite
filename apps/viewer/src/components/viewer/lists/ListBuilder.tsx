@@ -207,9 +207,9 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
     setMaterialLayers(next);
   };
 
-  // Edit a column's definition IN PLACE — same array position, same id, so the
-  // column order and the results table's per-id width / index-based sort survive
-  // (issue #1591 follow-up). The list is re-run from the existing Run action.
+  // Edit a column's definition IN PLACE — same array position, same id, so the column order and
+  // the results table's width, sort and colour-by survive (issue #1591 follow-up). Ids are unique
+  // once a list is loaded (#13776). The list is re-run from the existing Run action.
   const updateColumn = useCallback((id: string, next: ColumnDefinition) => {
     setColumns(prev => updateColumnInPlace(prev, id, next));
   }, []);

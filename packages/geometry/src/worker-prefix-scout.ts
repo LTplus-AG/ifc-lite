@@ -13,6 +13,7 @@ import { ownedWasmBuffer } from './wasm-owned-buffer.js';
 import { readSpecularMaterial } from './mesh-specular.js';
 import { applyWorkerGpuParametric, suppressWorkerGpuParametric } from './worker-gpu-parametric.js';
 import { applyStyleFinishes, forgetAppliedFinishes } from './style-finishes.js';
+import { postWorkerMessage } from './worker-post.js';
 
 export interface GeometryWorkerWarmupInlineMessage { type: 'warmup-inline'; }
 export interface GeometryWorkerPrefixScoutMessage {
@@ -192,10 +193,6 @@ export function runInlineWarmup(api: IfcAPI): void {
   catch (err) { console.warn('[Worker] inline warmup skipped:', err); }
 }
 
-function postScoutMessage(msg: GeometryWorkerScoutResultMessage, transfer?: Transferable[]): void {
-  Reflect.apply(self.postMessage, self, transfer ? [msg, transfer] : [msg]);
-}
-
 export async function handlePrefixScout(api: IfcAPI, msg: GeometryWorkerPrefixScoutMessage): Promise<void> {
   const startedAt = performance.now();
   try {
@@ -205,7 +202,7 @@ export async function handlePrefixScout(api: IfcAPI, msg: GeometryWorkerPrefixSc
       return { raw, cut };
     };
     const first = await readSlice(msg.prefixBytes);
-    if (!hasStepPrefix(first.raw)) { postScoutMessage({ type: 'scout-result', meshes: [], elapsedMs: performance.now() - startedAt }); return; }
+    if (!hasStepPrefix(first.raw)) { postWorkerMessage({ type: 'scout-result', meshes: [], elapsedMs: performance.now() - startedAt } satisfies GeometryWorkerScoutResultMessage); return; }
     const wasm = api as ScoutWasmApi;
     wasm.setMergeLayers?.(msg.mergeLayers);
     wasm.setSkipSmallCuts?.(msg.skipSmallCuts);
@@ -216,9 +213,9 @@ export async function handlePrefixScout(api: IfcAPI, msg: GeometryWorkerPrefixSc
       const wider = await readSlice(fallbackBytes);
       result = runScoutBatch(wasm, wider.cut ? trimToStepRecord(wider.raw) : wider.raw, msg.maxJobs, SCOUT_DISABLED_TYPES);
     }
-    postScoutMessage({ type: 'scout-result', meshes: result.meshes, meta: result.meta, coordinateInfo: result.coordinateInfo, elapsedMs: performance.now() - startedAt }, result.transfers);
+    postWorkerMessage({ type: 'scout-result', meshes: result.meshes, meta: result.meta, coordinateInfo: result.coordinateInfo, elapsedMs: performance.now() - startedAt } satisfies GeometryWorkerScoutResultMessage, result.transfers);
   } catch (err) {
     console.warn('[Worker] prefix scout failed (authoritative stream unaffected):', err);
-    postScoutMessage({ type: 'scout-result', meshes: [], elapsedMs: performance.now() - startedAt });
+    postWorkerMessage({ type: 'scout-result', meshes: [], elapsedMs: performance.now() - startedAt } satisfies GeometryWorkerScoutResultMessage);
   }
 }

@@ -8,7 +8,7 @@ use crate::types::response::{
 };
 use ifc_lite_core::limits::LARGE_COORD_THRESHOLD_METERS;
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{keyword_eq, optional_text, parse_step_real, IfcType, IFC_TYPES};
+use ifc_lite_core::{keyword_eq, optional_text, parse_step_real, slot, IfcType, IFC_TYPES};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -93,7 +93,7 @@ pub(super) use crate::discovery::ref_items;
 /// `$`, or blank.
 pub(super) fn extract_name(record: Option<&StepRecord<'_>>, fallback: &str) -> String {
     record
-        .and_then(|record| record.string_at(2))
+        .and_then(|record| record.string_at(slot::IfcRoot::NAME.index()))
         .and_then(|name| optional_text(Some(&name)).map(str::to_owned))
         .unwrap_or_else(|| fallback.to_string())
 }

@@ -74,6 +74,7 @@ import { usePanelControls } from '@/hooks/usePanelControls';
 import { useMobileLayoutMode } from '@/hooks/useMobileLayoutMode';
 import { useThemeDocumentClass } from './useThemeDocumentClass';
 import { EVENT_OPEN_COMMAND_PALETTE } from '@/lib/tours/events';
+import { PRODUCT_NAME } from './BrandMark';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 
 /** Technical query flag rendered as code by the localized safe-mode notice. */
@@ -233,16 +234,6 @@ export function ViewerLayout() {
       <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
         <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
-        {safeMode && (
-          <div className="flex items-center gap-2 border-b border-warn-border bg-warn-surface px-3 py-1 text-2xs text-warn">
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              {styleInterpolatedValues(t, 'shellChrome.layout.safeModeNotice', [
-                ['flag', <code key="flag" className="font-mono">{SAFE_MODE_QUERY_FLAG}</code>],
-              ])}
-            </span>
-          </div>
-        )}
         {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (
           <Dialog open={shortcutsDialog.open} onOpenChange={open => { if (!open) shortcutsDialog.close(); }}>
             <DialogContent aria-describedby={undefined}>
@@ -258,7 +249,6 @@ export function ViewerLayout() {
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
         <ConfirmDialogHost />
         <EntityContextMenuHost />
-        <HoverTooltip />
         <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
@@ -271,12 +261,25 @@ export function ViewerLayout() {
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
         <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
+        <header>
+        {safeMode && (
+          <div className="flex items-center gap-2 border-b border-warn-border bg-warn-surface px-3 py-1 text-2xs text-warn">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {styleInterpolatedValues(t, 'shellChrome.layout.safeModeNotice', [
+                ['flag', <code key="flag" className="font-mono">{SAFE_MODE_QUERY_FLAG}</code>],
+              ])}
+            </span>
+          </div>
+        )}
         {isMobile
           ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
           : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
-        <WorkspaceMigrationNotice />
+        <WorkspaceMigrationNotice /></header>
 
-        {/* Main Content Area - Desktop Layout */}
+        {/* Main content, both form factors: the one <main> landmark and <h1>. */}
+        <main className="flex-1 min-h-0 flex flex-col"><h1 className="sr-only">{PRODUCT_NAME}</h1>
+        <HoverTooltip />
         {!isMobile && (
           <div ref={containerRef} className="flex-1 min-h-0 flex flex-col relative">
             {/* Top: hierarchy | viewport split, with the unified sidebar (#1208)
@@ -374,7 +377,6 @@ export function ViewerLayout() {
 
         {/* Main Content Area - Mobile Layout: the viewport with the commands and panels placed by the form factor (#9718). */}
         {isMobile && <Suspense fallback={null}><MobileShell analysisExtension={activeAnalysisExtension ?? null} /></Suspense>}
-
         {/* Extension dock.bottom slot — collapses to nothing when no
             extension contributes here. */}
         {!isMobile && (
@@ -382,6 +384,7 @@ export function ViewerLayout() {
             <DeferredExtensionDockHost slot="dock.bottom" />
           </div>
         )}
+        </main>
 
         {/* Status Bar — hidden on mobile to maximize viewport space */}
         {!isMobile && <StatusBar />}

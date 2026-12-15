@@ -72,6 +72,16 @@ export function useCopyToClipboard(): {
   };
 }
 
+/**
+ * `--stage-night` (`stage.css`) for the consumers that cannot read CSS
+ * variables: `<meta name="theme-color">` and the playground's WebGL clear
+ * colour. Change both together, and the copies outside the Stage that must
+ * stay out of this lazy chunk or are still awaiting the landing batch: the
+ * route fallback in `App.tsx`, `ChunkErrorBoundary.tsx`, `hero-scene.ts`,
+ * `HeroScene.tsx` and `McpLanding.tsx`.
+ */
+export const STAGE_NIGHT_HEX = '#0a0a0c';
+
 /** Set <title> + theme-color while mounted; restore on unmount. */
 export function useDocumentMeta(title: string, themeColor?: string): void {
   useEffect(() => {

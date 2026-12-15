@@ -78,64 +78,17 @@ pub fn try_export_collada_from_meshes(
         &*scrubbed.colors,
         &*scrubbed.origins,
     );
-    // Concatenated Z-up vertex buffers (one shared POSITION + NORMAL source) and,
-    // per material, the triangle indices into that shared buffer. Positions are
-    // accumulated in f64 so `world = origin + position` and the subsequent AABB
-    // re-centering keep full precision at georef scale; the buffer is downcast to
-    // f32 only once, after centering, just before serialisation.
-    let mut pos: Vec<f64> = Vec::new();
-    let mut nrm: Vec<f32> = Vec::new();
-    let mut mat_colors: Vec<[f32; 4]> = Vec::new();
-    let mut mat_tris: Vec<Vec<u32>> = Vec::new();
-    let mut mat_map: HashMap<(i32, i32, i32, i32), usize> = HashMap::new();
-    // Global vertex dedup: quantised (position, normal) → index into pos/nrm. Merges
-    // identical vertices within and across meshes so a non-indexed IFC mesh (per-face
-    // vertices) doesn't blow past Google Earth's render limits.
-    let mut dedup: HashMap<[i64; 6], u32> = HashMap::new();
+    let flat = FlatMeshes { positions, normals, indices, vertex_counts, index_counts };
+    let mut buffers = ColladaBuffers::default();
 
-    let n = vertex_counts.len();
     let mut vbase = 0usize; // running vertex offset into the flat input
     let mut ibase = 0usize; // running index offset into the flat input
-    for i in 0..n {
-        let vc = vertex_counts[i] as usize;
-        // A missing `index_counts` slot or a count running past its buffer is
-        // a caller bug, and the GLB twin refuses both; reading the slot as 0
-        // or stopping here instead shipped a document with that mesh (or
-        // every later one) missing as success.
-        let Some(&ic) = index_counts.get(i) else {
-            return Err(ExportError::MalformedMeshInput {
-                detail: format!(
-                    "`index_counts` has {} entries but `vertex_counts` declares {n} meshes",
-                    index_counts.len()
-                ),
-            });
-        };
-        let ic = ic as usize;
-        // `u64` like the GLB twin: on wasm32 an absurd u32 count times 3 wraps
-        // `usize` past this check and the slices below.
-        if (vbase as u64 + vc as u64) * 3 > positions.len() as u64
-            || ibase as u64 + ic as u64 > indices.len() as u64
-        {
-            return Err(ExportError::MalformedMeshInput {
-                detail: format!(
-                    "mesh {i} declares {vc} vertices and {ic} indices but `positions` has {} \
-                     floats and `indices` has {} entries at offsets {vbase}/{ibase}",
-                    positions.len(),
-                    indices.len()
-                ),
-            });
-        }
-        let pslice = &positions[vbase * 3..(vbase + vc) * 3];
-        let nslice: &[f32] = if normals.len() >= (vbase + vc) * 3 {
-            &normals[vbase * 3..(vbase + vc) * 3]
-        } else {
-            &[]
-        };
-        let islice = &indices[ibase..ibase + ic];
+    for i in 0..vertex_counts.len() {
+        let (mesh, vc, ic) = flat.mesh_at(i, vbase, ibase)?;
         // The GLB twin refuses a partial triangle and an index outside its mesh
         // through the same predicate; dropping them here shipped the document
         // with those faces missing as success.
-        crate::mesh_input::check_index_block(i, islice, vertex_counts[i])?;
+        crate::mesh_input::check_index_block(i, mesh.indices, vertex_counts[i])?;
         let color = crate::color_space::rgba_at(colors, i);
         let origin = [
             origins.get(i * 3).copied().unwrap_or(0.0),
@@ -144,12 +97,116 @@ pub fn try_export_collada_from_meshes(
         ];
 
         // Skip degenerate meshes (mirrors the glTF `view_ok` guard).
-        if islice.is_empty() || pslice.len() < 9 || !pslice.len().is_multiple_of(3) {
-            vbase += vc;
-            ibase += ic;
-            continue;
+        let p = mesh.positions;
+        if !(mesh.indices.is_empty() || p.len() < 9 || !p.len().is_multiple_of(3)) {
+            buffers.add_mesh(&mesh, vc, color, origin);
         }
 
+        vbase += vc;
+        ibase += ic;
+    }
+
+    // Read AFTER every drop rule above has run: a degenerate-only mesh registers
+    // its material and then loses its triangle, so the material count cannot
+    // see this.
+    crate::error::require_render_geometry(buffers.mat_tris.iter().filter(|t| !t.is_empty()).count())?;
+
+    center_on_horizontal_aabb(&mut buffers.pos);
+
+    // Downcast the centered (small, origin-local) coordinates to f32 only now — the
+    // accumulation + AABB centering above ran in f64 to survive georef magnitudes.
+    let pos_f32: Vec<f32> = buffers.pos.iter().map(|&c| c as f32).collect();
+    Ok(write_dae(&pos_f32, &buffers.nrm, &buffers.mat_colors, &buffers.mat_tris))
+}
+
+/// The flattened parallel input arrays, as `try_export_collada_from_meshes`
+/// receives them (after the non-finite scrub).
+struct FlatMeshes<'a> {
+    positions: &'a [f32],
+    normals: &'a [f32],
+    indices: &'a [u32],
+    vertex_counts: &'a [u32],
+    index_counts: &'a [u32],
+}
+
+/// One mesh's slices of the flat input.
+struct MeshSlices<'a> {
+    positions: &'a [f32],
+    /// Empty when the caller sent fewer normals than this mesh needs.
+    normals: &'a [f32],
+    indices: &'a [u32],
+}
+
+impl<'a> FlatMeshes<'a> {
+    /// Mesh `i`'s slices, with its vertex and index counts, starting at the
+    /// running offsets `vbase` / `ibase`.
+    fn mesh_at(&self, i: usize, vbase: usize, ibase: usize) -> Result<(MeshSlices<'a>, usize, usize), ExportError> {
+        let n = self.vertex_counts.len();
+        let vc = self.vertex_counts[i] as usize;
+        // A missing `index_counts` slot or a count running past its buffer is
+        // a caller bug, and the GLB twin refuses both; reading the slot as 0
+        // or stopping here instead shipped a document with that mesh (or
+        // every later one) missing as success.
+        let Some(&ic) = self.index_counts.get(i) else {
+            return Err(ExportError::MalformedMeshInput {
+                detail: format!(
+                    "`index_counts` has {} entries but `vertex_counts` declares {n} meshes",
+                    self.index_counts.len()
+                ),
+            });
+        };
+        let ic = ic as usize;
+        // `u64` like the GLB twin: on wasm32 an absurd u32 count times 3 wraps
+        // `usize` past this check and the slices below.
+        if (vbase as u64 + vc as u64) * 3 > self.positions.len() as u64
+            || ibase as u64 + ic as u64 > self.indices.len() as u64
+        {
+            return Err(ExportError::MalformedMeshInput {
+                detail: format!(
+                    "mesh {i} declares {vc} vertices and {ic} indices but `positions` has {} \
+                     floats and `indices` has {} entries at offsets {vbase}/{ibase}",
+                    self.positions.len(),
+                    self.indices.len()
+                ),
+            });
+        }
+        let normals: &[f32] = if self.normals.len() >= (vbase + vc) * 3 {
+            &self.normals[vbase * 3..(vbase + vc) * 3]
+        } else {
+            &[]
+        };
+        let mesh = MeshSlices {
+            positions: &self.positions[vbase * 3..(vbase + vc) * 3],
+            normals,
+            indices: &self.indices[ibase..ibase + ic],
+        };
+        Ok((mesh, vc, ic))
+    }
+}
+
+/// Concatenated Z-up vertex buffers (one shared POSITION + NORMAL source) and,
+/// per material, the triangle indices into that shared buffer. Positions are
+/// accumulated in f64 so `world = origin + position` and the subsequent AABB
+/// re-centering keep full precision at georef scale; the buffer is downcast to
+/// f32 only once, after centering, just before serialisation.
+#[derive(Default)]
+struct ColladaBuffers {
+    pos: Vec<f64>,
+    nrm: Vec<f32>,
+    mat_colors: Vec<[f32; 4]>,
+    mat_tris: Vec<Vec<u32>>,
+    mat_map: HashMap<(i32, i32, i32, i32), usize>,
+    /// Global vertex dedup: quantised (position, normal) → index into pos/nrm. Merges
+    /// identical vertices within and across meshes so a non-indexed IFC mesh (per-face
+    /// vertices) doesn't blow past Google Earth's render limits.
+    dedup: HashMap<[i64; 6], u32>,
+}
+
+impl ColladaBuffers {
+    /// Add one non-degenerate mesh whose index block `check_index_block` accepted.
+    #[allow(clippy::needless_range_loop)]
+    fn add_mesh(&mut self, mesh: &MeshSlices<'_>, vc: usize, color: [f32; 4], origin: [f64; 3]) {
+        let (pslice, nslice) = (mesh.positions, mesh.normals);
         // Bake world = origin + position into Z-up, deduplicating by (position,
         // normal). The world position is accumulated in f64 so a large-georef
         // coordinate is not quantised by an f32 downcast before centering. `l2g`
@@ -173,7 +230,8 @@ pub fn try_export_collada_from_meshes(
             } else {
                 [0.0, 0.0, 1.0]
             };
-            l2g[vi] = *dedup.entry(vert_key(zp, zn)).or_insert_with(|| {
+            let (pos, nrm) = (&mut self.pos, &mut self.nrm);
+            l2g[vi] = *self.dedup.entry(vert_key(zp, zn)).or_insert_with(|| {
                 let g = (pos.len() / 3) as u32;
                 pos.extend_from_slice(&zp);
                 nrm.extend_from_slice(&zn);
@@ -181,7 +239,8 @@ pub fn try_export_collada_from_meshes(
             });
         }
 
-        let mi = *mat_map.entry(color_key(color)).or_insert_with(|| {
+        let (mat_colors, mat_tris) = (&mut self.mat_colors, &mut self.mat_tris);
+        let mi = *self.mat_map.entry(color_key(color)).or_insert_with(|| {
             mat_colors.push(color);
             mat_tris.push(Vec::new());
             mat_colors.len() - 1
@@ -189,53 +248,43 @@ pub fn try_export_collada_from_meshes(
         // `check_index_block` established whole, in-range triangles. Remap each to
         // its deduped global index, dropping any triangle that dedup collapsed to
         // zero area (two corners merged).
-        for tri in islice.chunks_exact(3) {
+        for tri in mesh.indices.chunks_exact(3) {
             let (a, b, c) = (l2g[tri[0] as usize], l2g[tri[1] as usize], l2g[tri[2] as usize]);
             if a != b && b != c && a != c {
-                mat_tris[mi].extend_from_slice(&[a, b, c]);
+                self.mat_tris[mi].extend_from_slice(&[a, b, c]);
             }
         }
-
-        vbase += vc;
-        ibase += ic;
     }
+}
 
-    // Read AFTER every drop rule above has run: a degenerate-only mesh registers
-    // its material and then loses its triangle, so the material count cannot
-    // see this.
-    crate::error::require_render_geometry(mat_tris.iter().filter(|t| !t.is_empty()).count())?;
-
-    // Center the model on its horizontal (X,Y) AABB centre so the .dae origin
-    // coincides with the geometry centre. The KMZ <Model> pins the .dae origin to
-    // <Location>, and that lat/lon is computed for the geometry's AABB centre (the
-    // viewer's reproject adds the model centre to the MapConversion eastings/northings).
-    // Without this the model lands offset by however far its geometry sits from the
-    // local/survey origin — e.g. a CH1903+/LV95 model whose structure is 200 m from
-    // the project origin appeared ~250 m away in Google Earth (#1427). Z is left alone
-    // so clampToGround rests project-zero on the terrain (foundations below, frame above).
-    if pos.len() >= 3 {
-        let mut min_x = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-        for v in pos.chunks_exact(3) {
-            min_x = min_x.min(v[0]);
-            max_x = max_x.max(v[0]);
-            min_y = min_y.min(v[1]);
-            max_y = max_y.max(v[1]);
-        }
-        let cx = (min_x + max_x) * 0.5;
-        let cy = (min_y + max_y) * 0.5;
-        for v in pos.chunks_exact_mut(3) {
-            v[0] -= cx;
-            v[1] -= cy;
-        }
+/// Center the model on its horizontal (X,Y) AABB centre so the .dae origin
+/// coincides with the geometry centre. The KMZ <Model> pins the .dae origin to
+/// <Location>, and that lat/lon is computed for the geometry's AABB centre (the
+/// viewer's reproject adds the model centre to the MapConversion eastings/northings).
+/// Without this the model lands offset by however far its geometry sits from the
+/// local/survey origin — e.g. a CH1903+/LV95 model whose structure is 200 m from
+/// the project origin appeared ~250 m away in Google Earth (#1427). Z is left alone
+/// so clampToGround rests project-zero on the terrain (foundations below, frame above).
+fn center_on_horizontal_aabb(pos: &mut [f64]) {
+    if pos.len() < 3 {
+        return;
     }
-
-    // Downcast the centered (small, origin-local) coordinates to f32 only now — the
-    // accumulation + AABB centering above ran in f64 to survive georef magnitudes.
-    let pos_f32: Vec<f32> = pos.iter().map(|&c| c as f32).collect();
-    Ok(write_dae(&pos_f32, &nrm, &mat_colors, &mat_tris))
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for v in pos.chunks_exact(3) {
+        min_x = min_x.min(v[0]);
+        max_x = max_x.max(v[0]);
+        min_y = min_y.min(v[1]);
+        max_y = max_y.max(v[1]);
+    }
+    let cx = (min_x + max_x) * 0.5;
+    let cy = (min_y + max_y) * 0.5;
+    for v in pos.chunks_exact_mut(3) {
+        v[0] -= cx;
+        v[1] -= cy;
+    }
 }
 
 #[cfg(test)]

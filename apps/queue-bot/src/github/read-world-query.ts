@@ -18,13 +18,13 @@
  *   verifies the remaining pages at the same head. A truncated file list is completed by REST in the reader.
  */
 
+import { commandVerb } from '../core/commands.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
-import { labelNames, readIncomplete } from './null-nodes.js';
+import { approvalUnread, labelNames, latestApproval, readIncomplete } from './null-nodes.js';
 
-// Check-run folding lives in check-run-fold.ts; re-exported for existing callers.
-export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js';
+export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js'; // re-exported for existing callers
 export type { RawContext } from './check-run-fold.js';
 
 /** The `Review posted` check: the reviewer's verdict reached the current head. */
@@ -36,11 +36,12 @@ const GROK_MARKER = /<!--\s*grok-bot-run:\s*([A-Za-z0-9._:-]{1,128})\s*-->/;
 const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 /** Optional `Grok-Bot-Finding: <what it fixes>` trailer. */
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
-/** `/queue approve-workflows` on a line of its own. */
-const APPROVE_WORKFLOWS = /^\s*\/queue\s+approve-workflows\s*$/im;
+/** A comment that runs as `/queue approve-workflows`: its first `/queue` line, as `parseCommand` reads it (#13768 review). */
+const isApproval = (c: RawComment): boolean => !isBotComment(c) && commandVerb(c.body) === 'approve-workflows';
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 
+export const PR_COMMENT_WINDOW = 30, CONTROL_COMMENT_WINDOW = 50; // comment-read.ts reads past them by REST (#13724)
 const PR_FIELDS = `
 fragment QueuePr on PullRequest {
   number
@@ -79,12 +80,13 @@ fragment QueuePr on PullRequest {
       }
     } } } }
   }
-  comments(last: 30) { nodes { ...QueueComment } }
+  comments(last: ${PR_COMMENT_WINDOW}) { nodes { ...QueueComment } }
 }
 fragment QueueComment on IssueComment {
   databaseId
   body
   createdAt
+  updatedAt
   author { login __typename }
 }`;
 
@@ -113,7 +115,7 @@ export function buildWorldQuery(opts: { labels: readonly string[]; extraPrs: rea
       parts.push(`    pr${n}: pullRequest(number: ${n}) { ...QueuePr }`);
     }
     if (opts.controlIssue > 0) {
-      parts.push(`    control: issue(number: ${Math.trunc(opts.controlIssue)}) { comments(last: 50) { nodes { ...QueueComment } } }`);
+      parts.push(`    control: issue(number: ${Math.trunc(opts.controlIssue)}) { comments(last: ${CONTROL_COMMENT_WINDOW}) { nodes { ...QueueComment } } }`);
     }
   }
   parts.push(`  }`, `}`, PR_FIELDS);
@@ -128,6 +130,7 @@ export interface RawComment {
   databaseId: number | null;
   body: string;
   createdAt: string;
+  updatedAt?: string;
   author: { login: string; __typename?: string } | null;
 }
 
@@ -309,6 +312,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     // A null context may be a failing duplicate of a green check, so it counts as unread.
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     ...(readIncomplete(pr) ? { readIncomplete: true } : {}),
+    ...(approvalUnread(pr.comments.nodes, isApproval) ? { approvalUnread: true } : {}),
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
@@ -385,13 +389,7 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  let latest: { c: RawComment; at: Millis } | null = null;
-  for (const c of pr.comments.nodes) {
-    if (!c) return null; // unreachable: readWorld stops the tick on a null comment (null-nodes.ts); kept for the type
-    if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
-    const at = Date.parse(c.createdAt);
-    if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
-  }
-  if (!latest) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
+  const latest = pr.comments.nodes[latestApproval(pr.comments.nodes, isApproval)];
+  if (!latest || approvalUnread(pr.comments.nodes, isApproval)) return null;
+  return { by: latest.author?.login ?? '', atHeadSha: headAtComment(pr, Date.parse(latest.createdAt), headSeenAt) ?? '', grokRun: grokMarker(latest.body), commentId: latest.databaseId };
 }

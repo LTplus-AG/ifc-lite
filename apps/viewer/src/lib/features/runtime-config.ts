@@ -3,13 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The configuration a host hands the stock viewer at start, and the one fetch
- * that gets it when the build names a URL (`VITE_VIEWER_CONFIG_URL`).
- *
- * Loading FAILS CLOSED. A host that restricts features must never end up
- * with a viewer that shows everything because its config endpoint was down,
- * so every failure here (wrong origin, network, status, body, shape) throws a
- * `ViewerConfigError` and the entry shows an error instead of mounting.
+ * Host configuration from `VITE_VIEWER_CONFIG_URL` or a custom entry.
+ * Loading fails closed: the entry shows a ViewerConfigError instead of mounting.
  */
 
 import { normalizeProcessedModelHash } from '@ifc-lite/server-client/processed-model';
@@ -24,6 +19,8 @@ export interface ViewerRuntimeConfig {
   version: 1;
   /** Which features are on. Unknown ids are ignored, so old viewers and new configs mix. */
   features?: FeatureSelection;
+  /** Host override that disables WebGPU compute tessellation for this page. */
+  gpuTessellation?: false;
   /** BCP 47 tag the host prefers. A language the user chose in Settings still wins. */
   locale?: string;
   /** The processing server for server-processed models: a path on this origin or an http(s) URL. Replaces `VITE_IFC_SERVER_URL`. */
@@ -305,6 +302,10 @@ export function parseViewerRuntimeConfig(
   if (value.version !== 1) invalid(`unsupported version ${JSON.stringify(value.version)}; this viewer reads version 1`);
   const config: ViewerRuntimeConfig = { version: 1 };
   if (value.features !== undefined) config.features = parseFeatures(value.features);
+  if (value.gpuTessellation !== undefined) {
+    if (value.gpuTessellation !== false) invalid('gpuTessellation must be false when present');
+    config.gpuTessellation = false;
+  }
   if (value.locale !== undefined) {
     if (typeof value.locale !== 'string' || value.locale.trim() === '') invalid('locale must be a non-empty string');
     config.locale = value.locale;

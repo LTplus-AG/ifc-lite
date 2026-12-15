@@ -250,7 +250,7 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
   const d = mem.decisions.find((x) => x.id === e.admitDecisionId);
   if (!d) return hp.default;
   if (d.answer !== null) return d.answer;
-  if (d.deadline !== null && world.now >= d.deadline) return d.default;
+  if (d.deadline !== null && world.now >= d.deadline) return (d.answer = d.default); // recorded: a later answer is late (#13724)
   return null;
 }
 

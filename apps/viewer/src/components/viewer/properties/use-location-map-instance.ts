@@ -18,11 +18,9 @@ import {
   mapConstructionAttemptsLeft,
   markMapWebglUnsupported,
   probeMapWebglSupport,
-  reconstructMapInitFailure,
   recordMapConstructionFailure,
   takeMapLoadFailureReportSlot,
   takeMapWebglReportSlot,
-  watchContextCreationStatus,
   type MapWebglFailureReason,
 } from '@/lib/geo/map-webgl-support';
 import { computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
@@ -205,10 +203,6 @@ export function useLocationMapInstance({
       // *unhandled rejection* — which is exactly how this reached error
       // tracking as an uncaught error.
       const container = containerRef.current;
-      // Must be listening BEFORE the constructor runs: the canvas it asks for a
-      // context is created inside that call, and the driver's explanation
-      // arrives as a DOM event on it. See `watchContextCreationStatus`.
-      const contextStatus = watchContextCreationStatus(container);
       appliedDarkRef.current = darkBasemapRef.current;
       const built = constructMap(maplibregl, {
         container,
@@ -224,7 +218,6 @@ export function useLocationMapInstance({
         // in our div. `mapRef` was never assigned, so the unmount cleanup cannot
         // reach them — purge here, before the fallback renders, so no frame
         // shows a dead canvas.
-        contextStatus.stop();
         const err = built.error;
         // Only MapLibre's own context refusal is a device verdict, and only its
         // own class says so: a message or name that merely looks like it is a
@@ -248,76 +241,49 @@ export function useLocationMapInstance({
       }
       const map = built.map;
 
-      // v6 stopped THROWING this failure, so the error path above no longer
-      // sees it. `_setupPainter` now asks for `webgl2`, and on refusal fires an
-      // `error` event carrying a `GPUInitializationError` and returns, leaving
-      // `painter` undefined. The event goes out from inside the constructor,
-      // before any `map.on('error')` of ours could be attached; `Evented.fire`
-      // console.errors it for us (verified in the browser, not assumed), but
-      // console output is not a control-flow signal we can act on. Without this
-      // check the map object looks fine until the first call that touches the
-      // painter throws somewhere unrelated.
-      //
-      // `painter` is on the public class surface, so testing it is a supported
-      // read rather than a reach into internals.
-      if (!map.painter) {
-        // No painter means nothing will ever render, but the constructor still
-        // built the canvas and control containers into our div. Same cleanup as
-        // the throwing path, for the same reason.
-        //
-        // `remove()` can only ever run PARTWAY here, and deliberately so: it
-        // reaches `this.painter.destroy()` fifth and throws on the undefined
-        // painter, so the hash, the controls, the frame request and the render
-        // queue are released while `_handlers.destroy()`, `setStyle(null)`, the
-        // window `online` listener, the image-queue handle, the ResizeObserver
-        // and the canvas listeners are not. There is no public API that gets
-        // further on a painter-less map, and partial teardown beats none, so
-        // this stays: `disposeMap` contains the throw, and the warning it logs
-        // on this path is expected rather than a symptom to chase.
-        queueMicrotask(() => disposeMap(map));
+      // A built map has its painter: since 6.7, MapLibre throws `GPUInitializationError`
+      // from the constructor when the context is refused, handled above.
+      try {
+        // A lost context would otherwise be restored by MapLibre calling
+        // `_setupPainter()` again from inside a DOM listener — where a throw is
+        // beyond any try/catch of ours. Tear down deterministically instead:
+        // `remove()` detaches both the lost and restored listeners, so that
+        // un-catchable path can never run. Deferred out of MapLibre's own stack.
+        map.on('webglcontextlost', () => {
+          if (mapRef.current !== map) return;
+          mapRef.current = null;
+          markerRef.current = null;
+          queueMicrotask(() => disposeMap(map));
+          degradeMap('context_lost', new Error('Failed to initialize WebGL (context lost)'));
+        });
+
+        // Without a listener MapLibre logs style/tile fetch failures straight to
+        // console.error. These are transient network problems, not map failures,
+        // so keep a breadcrumb and leave the map running.
+        map.on('error', e => {
+          console.warn('[location-map] maplibre error:', e?.error ?? e);
+        });
+
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+        map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
+
+        // Teal marker is the declared origin, independent of geometry bounds.
+        const marker = updateOriginMarker(maplibregl, map, null, latLon, locationKind === 'origin');
+
+        // Map click to place pin (only in edit mode)
+        map.on('click', handleMapClick);
+
+        mapRef.current = map;
+        markerRef.current = marker;
+      } catch (err) {
+        // Built but not yet in `mapRef`, so the unmount cleanup cannot reach it.
+        // Counted first and released like a failed construction, then the
+        // backstop degrades and reports (#13713).
+        recordMapConstructionFailure();
+        releaseFailedMap(map, container);
         purgeMapContainer(container);
-        // Rebuilt from the DOM event rather than invented, so this path reports
-        // the driver's own words. A bare `new Error(...)` here would have made
-        // `describeMapInitFailure` return nothing and collapsed every v6 map
-        // failure into one bucket with no `webgl_status`.
-        const failure = reconstructMapInitFailure(contextStatus.statusMessage());
-        contextStatus.stop();
-        degradeMap('map_construction_failed', failure);
-        return;
+        throw err;
       }
-      contextStatus.stop();
-
-      // A lost context would otherwise be restored by MapLibre calling
-      // `_setupPainter()` again from inside a DOM listener — where a throw is
-      // beyond any try/catch of ours. Tear down deterministically instead:
-      // `remove()` detaches both the lost and restored listeners, so that
-      // un-catchable path can never run. Deferred out of MapLibre's own stack.
-      map.on('webglcontextlost', () => {
-        if (mapRef.current !== map) return;
-        mapRef.current = null;
-        markerRef.current = null;
-        queueMicrotask(() => disposeMap(map));
-        degradeMap('context_lost', new Error('Failed to initialize WebGL (context lost)'));
-      });
-
-      // Without a listener MapLibre logs style/tile fetch failures straight to
-      // console.error. These are transient network problems, not map failures,
-      // so keep a breadcrumb and leave the map running.
-      map.on('error', e => {
-        console.warn('[location-map] maplibre error:', e?.error ?? e);
-      });
-
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-      map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
-
-      // Teal marker is the declared origin, independent of geometry bounds.
-      const marker = updateOriginMarker(maplibregl, map, null, latLon, locationKind === 'origin');
-
-      // Map click to place pin (only in edit mode)
-      map.on('click', handleMapClick);
-
-      mapRef.current = map;
-      markerRef.current = marker;
 
       // If footprint was already computed before the map was created, add it now
       if (footprintRef.current) {

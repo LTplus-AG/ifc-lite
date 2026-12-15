@@ -35,6 +35,31 @@ export function rebuildGrouping(
   return { ...previous, columnId: columnIds[0] ?? '', columnIds, sumColumnIds };
 }
 
+/** A column as the table remembers it: its position and definition, so it is followed when the columns change. */
+export interface ColumnRef { index: number; column: ColumnDefinition }
+
+/** Same authored column; `quantityType` / `dataType` are re-derived on every run, so they don't count. */
+const sameColumn = (a: ColumnDefinition, b: ColumnDefinition) => a.id === b.id && a.source === b.source
+  && a.psetName === b.psetName && a.propertyName === b.propertyName && a.label === b.label;
+
+/**
+ * Where `ref`'s column is in `columns` now: its position while the same column
+ * is still there, else the one column like it (a reorder), else the one column
+ * with its id (an in-place edit). Null when it is unset, gone, or ambiguous
+ * (#13689).
+ */
+export function columnIndexOf(columns: readonly ColumnDefinition[], ref: ColumnRef | null | undefined): number | null {
+  if (!ref) return null;
+  const at = columns[ref.index];
+  // First, so an identical copy of the column elsewhere can't make it ambiguous.
+  if (at && sameColumn(at, ref.column)) return ref.index;
+  const only = (match: (col: ColumnDefinition) => boolean) => {
+    const found = columns.flatMap((col, index) => (match(col) ? [index] : []));
+    return found.length === 1 ? (found[0] ?? null) : null;
+  };
+  return only((col) => sameColumn(col, ref.column)) ?? only((col) => col.id === ref.column.id);
+}
+
 export function formatCellValue(value: CellValue): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';

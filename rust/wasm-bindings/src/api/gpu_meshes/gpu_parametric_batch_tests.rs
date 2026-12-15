@@ -221,3 +221,43 @@ fn gpu_parametric_element_style_finish_follows_cpu_precedence() {
         }
     }
 }
+
+#[test]
+fn gpu_parametric_class_mask_keeps_a_mixed_product_wholly_on_cpu() {
+    let content = SAMPLE_IFC.replace(
+        "#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));",
+        "#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11,#48));
+#40=IFCCARTESIANPOINT((0.,0.));
+#41=IFCCARTESIANPOINT((4.,0.));
+#42=IFCCARTESIANPOINT((4.,2.));
+#43=IFCCARTESIANPOINT((0.,2.));
+#44=IFCPOLYLINE((#40,#41,#42,#43,#40));
+#47=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#44);
+#48=IFCEXTRUDEDAREASOLID(#47,#4,#2,2.);",
+    );
+    let jobs = jobs_for(&content, &[14]);
+    let api = IfcAPI::new();
+    let produce = |mask| {
+        api.set_gpu_parametric_class_mask(mask);
+        api.process_geometry_batch(
+            content.as_bytes(), &jobs, 1.0, 0.0, 0.0, 0.0, false,
+            &[], &[], &[], &[], &[], None, None, None, None,
+        )
+    };
+    let cpu = produce(0);
+    assert!(!cpu.is_empty());
+    // #13658 keeps products with several solids on the CPU even with both
+    // classes enabled. A narrower mask must still return the whole product.
+    for mask in [3, 1] {
+        let mut fallback = produce(mask);
+        assert!(fallback.take_gpu_parametric().is_empty());
+        assert_eq!(fallback.len(), cpu.len());
+        assert_eq!(fallback.total_vertices(), cpu.total_vertices());
+        assert_eq!(fallback.total_triangles(), cpu.total_triangles());
+        for index in 0..cpu.len() {
+            let expected = cpu.get(index).unwrap();
+            let actual = fallback.get(index).unwrap();
+            assert_eq!(actual.express_id(), expected.express_id());
+        }
+    }
+}

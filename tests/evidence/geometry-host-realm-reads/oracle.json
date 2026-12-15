@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/host-event-target.ts",
+  "mutation": "tests/evidence/geometry-host-realm-reads/require-custom-event.oracle.patch",
+  "test": "packages/geometry/src/realm-host-events.test.ts",
+  "why": "The last five as-unknown-as casts in packages/geometry are replaced by checked reads and real types: the two identical globalThis dispatcher casts become one hostEventTarget() helper that establishes dispatchEvent and CustomEvent with typeof reads, the worker posts go through one postWorkerMessage helper that calls self.postMessage with self as receiver, and flat-batch-pack clears a packed mesh through a PackedMesh type that admits the cleared arrays. The mutation drops the CustomEvent check, so a realm with dispatchEvent but no CustomEvent would attempt the broadcast, fail constructing the event and warn, which the witness observes."
+}

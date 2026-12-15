@@ -566,6 +566,21 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?
     type: 'AbortError',
     value: 'PostHog request timed out',
   },
+  {
+    label: 'gecko chunk load from a local copy (#13718)',
+    type: 'TypeError',
+    value: 'error loading dynamically imported module: http://localhost:8123/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+  },
+  {
+    label: 'chromium chunk load from a loopback address (#13719)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: http://127.0.0.1:8123/assets/BLweBx53.js',
+  },
+  {
+    label: 'chunk load from an IPv6 loopback address (#13719)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: http://[::1]:8123/assets/BLweBx53.js',
+  },
 ];
 
 // The mirror of the list above: values that LOOK like registered noise and must
@@ -633,6 +648,22 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string; type
     label: 'non-posthog AbortError timeout (#12971)',
     type: 'AbortError',
     value: 'Request timed out after 3000ms',
+  },
+  {
+    // The production failure this arm must never hide (#2566, #10684).
+    label: 'chunk load from production (#13718)',
+    type: 'TypeError',
+    value: 'error loading dynamically imported module: https://www.ifclite.com/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+  },
+  {
+    label: 'chunk load from a host that only starts with localhost (#13718)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: https://localhost.example.com/assets/F6qrZo1V.js',
+  },
+  {
+    label: 'chunk load with localhost only in the path (#13718)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: https://www.ifclite.com/localhost/F6qrZo1V.js',
   },
 ];
 
@@ -705,6 +736,15 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     }
   });
 
+  it('drops a handled loopback chunk report and keeps the handled production one (#13718)', () => {
+    const handled = (value: string): CaptureEvent => ({
+      event: '$exception',
+      properties: { $exception_list: [{ type: 'TypeError', value, mechanism: { handled: true } }] },
+    });
+    assert.equal(scrubEvent(handled('Failed to fetch dynamically imported module: http://localhost:8123/assets/X.js')), null);
+    assert.notEqual(scrubEvent(handled('Failed to fetch dynamically imported module: https://www.ifclite.com/assets/X.js')), null);
+  });
+
   it('KEEPS the reported repro verbatim (#2402)', () => {
     // "Verbatim" is the claim in the name, so the message itself is asserted,
     // not just the event's survival and labels: a scrubber that rewrote
@@ -743,7 +783,7 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // survives AND arrives classified, downgraded and fingerprinted, which is
     // the outcome #2354 chose over deleting it.
     const out = scrubEvent(autocaptured(
-      'WebGL2 is required to display this map. The map could not start: MapLibre built no painter.',
+      'WebGL2 is required to display this map. We are sorry, but it seems that your browser does not support WebGL2.',
     ));
     assert.notEqual(out, null);
     assert.equal(out?.properties?.error_kind, 'webgl_unavailable');
@@ -1581,9 +1621,9 @@ describe('scrubEvent — handled WebGL degradation (#2354)', () => {
   it('collapses the whole family onto ONE fingerprint', () => {
     const probe = scrubEvent(minimapReport(PROBE, 'probe_no_context'));
     const lost = scrubEvent(minimapReport(CONTEXT_LOST, 'context_lost'));
-    // MapLibre v6's wording, from the reconstructed no-painter failure.
+    // MapLibre v6's wording, as its `GPUInitializationError` carries it.
     const v6 = scrubEvent(minimapReport(
-      'WebGL2 is required to display this map. The map could not start: MapLibre built no painter.',
+      'WebGL2 is required to display this map. We are sorry, but it seems that your browser does not support WebGL2.',
       'map_construction_failed',
     ));
     assert.equal(probe?.properties?.$exception_fingerprint, 'ifc-lite:webgl_unavailable');

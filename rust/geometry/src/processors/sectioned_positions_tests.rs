@@ -91,3 +91,35 @@ fn a_linear_placement_direction_whose_squared_length_overflows_keeps_its_directi
     assert!(tiny.is_err());
     assert_eq!(refused, 0);
 }
+
+/// #13373. The same station is expressed as a distance in IFC4X1 and as a
+/// parameter on a line in IFC4X3. Lateral offsets have opposite conventions.
+#[test]
+fn section_positions_match_across_schema_conventions_13373() {
+    let read = |schema: &str, records: &str| {
+        let data = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+             #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCDIRECTION((1.,0.,0.));\n\
+             #3=IFCVECTOR(#2,5.);\n#4=IFCLINE(#1,#3);\n{records}\nENDSEC;\nEND-ISO-10303-21;"
+        );
+        let mut decoder = EntityDecoder::new(&data);
+        let section = decoder.decode_by_id(6).unwrap();
+        let line = decoder.decode_by_id(4).unwrap();
+        PositionAlongDirectrix::parse(&section, &mut decoder, &line).unwrap()
+    };
+    let old = read("IFC4X1", "#6=IFCDISTANCEEXPRESSION(15.,2.,4.,7.,.F.);");
+    let linear = read(
+        "IFC4X3",
+        "#5=IFCPOINTBYDISTANCEEXPRESSION(IFCPARAMETERVALUE(3.),-2.,4.,7.,#4);\n\
+         #6=IFCAXIS2PLACEMENTLINEAR(#5,$,#2);",
+    );
+    for station in [old, linear] {
+        assert_eq!(station.distance_along, 15.);
+        assert_eq!(station.offset_lateral, 2.);
+        assert_eq!(station.offset_vertical, 4.);
+        assert_eq!(station.offset_longitudinal, 7.);
+        assert!(!station.along_horizontal);
+    }
+    assert_eq!(linear.ref_direction, Some(Vector3::x()));
+    assert_eq!(old.ref_direction, None);
+}

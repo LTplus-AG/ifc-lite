@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the replace flag when withStoreChurnCounters forwards setState (now typed without as-unknown-as), so store.setState(state, true) merges instead of replacing, failing perf-churn.test.ts.",
+  "key": "apps/viewer/src/store/slices/crossSliceViews.ts",
+  "mutation": "tests/evidence/viewer-store-cross-slice-views/forward-replace.oracle.patch",
+  "test": "apps/viewer/src/store/perf-churn.test.ts"
+}

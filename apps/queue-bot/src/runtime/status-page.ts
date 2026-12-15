@@ -37,7 +37,7 @@ export interface StatusBody {
   configured: boolean;
   queueEnabled: boolean | null;
   pause: StatusSnapshot['pause'] | null;
-  lastTick: { at: Millis; ageSeconds: number; ok: boolean; error: string | null; requests: number; actions: number; shadowed: number } | null;
+  lastTick: { at: Millis; ageSeconds: number; ok: boolean; error: string | null; failingSince: Millis | null; requests: number; actions: number; shadowed: number } | null;
   baseSha: string | null;
   batches: StatusSnapshot['batches'];
   prs: Array<{ pr: number; status: string; title: string }>;
@@ -64,7 +64,7 @@ export function statusBody(input: StatusInput): StatusBody {
     queueEnabled: s?.switches?.queueEnabled ?? null,
     pause: s?.pause ?? null,
     lastTick: s
-      ? { at: s.at, ageSeconds: Math.max(0, Math.round((now - s.at) / 1000)), ok: s.ok, error: s.error, requests: s.requests, actions: s.actions, shadowed: s.shadowed }
+      ? { at: s.at, ageSeconds: Math.max(0, Math.round((now - s.at) / 1000)), ok: s.ok, error: s.error, failingSince: s.failingSince ?? null, requests: s.requests, actions: s.actions, shadowed: s.shadowed }
       : null,
     baseSha: s?.baseSha ?? null,
     batches: s?.batches ?? [],
@@ -97,7 +97,7 @@ function renderHtml(b: StatusBody): string {
   const e = escapeHtml;
   const row = (k: string, v: string) => `<tr><th>${e(k)}</th><td>${v}</td></tr>`;
   const tick = b.lastTick
-    ? `${b.lastTick.ok ? 'ok' : `failed: ${e(b.lastTick.error ?? '')}`}, ${b.lastTick.ageSeconds}s ago, ${b.lastTick.requests} requests, ${b.lastTick.actions} actions (${b.lastTick.shadowed} shadowed)`
+    ? `${b.lastTick.ok ? 'ok' : `failed${b.lastTick.failingSince === null ? '' : ` (every tick since ${new Date(b.lastTick.failingSince).toISOString()})`}: ${e(b.lastTick.error ?? '')}`}, ${b.lastTick.ageSeconds}s ago, ${b.lastTick.requests} requests, ${b.lastTick.actions} actions (${b.lastTick.shadowed} shadowed)`
     : 'none yet';
   const batches = b.batches.length
     ? b.batches.map((x) => `<li><code>${e(x.ref)}</code> ${e(x.status)}: #${x.prs.join(', #')}</li>`).join('')

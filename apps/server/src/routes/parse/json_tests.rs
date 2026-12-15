@@ -252,7 +252,7 @@ async fn parse_metadata_reports_nothing_on_an_intact_file() {
 const RESPONSE_ENCODED: &str = "JSON parse response encoded";
 
 /// POST `content` to `/api/v1/parse`; returns the content type and the body.
-async fn parse_full_json(state: &AppState, content: &str) -> (String, Value) {
+pub(super) async fn parse_full_json(state: &AppState, content: &str) -> (String, Value) {
     let (content_type, body) = multipart_body(content.as_bytes());
     let request = Request::builder()
         .method("POST")

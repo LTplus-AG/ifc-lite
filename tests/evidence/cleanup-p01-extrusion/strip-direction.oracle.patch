@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/processors/surface/profile_curve.rs b/rust/geometry/src/processors/surface/profile_curve.rs
+--- a/rust/geometry/src/processors/surface/profile_curve.rs
++++ b/rust/geometry/src/processors/surface/profile_curve.rs
+@@ -191,3 +191,3 @@
+             let same_sense = segment
+-                .logical_at(slot::IfcCompositeCurveSegment::TRANSITION.index())
++                .logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
+                 .unwrap_or(true);

@@ -393,9 +393,12 @@ test("the check's own config being outside its own trigger is itself a failure",
   // The very defect the check detects, aimed at the check: drop `scripts/**`
   // from the filter, and the check must name its own files.
   withTree({ filters: "            frontend:\n              - 'src/**'" }, (root) => {
+    // #13376: --root audits this path while the CLI loads its real module from HERE.
+    writeFileSync(join(root, 'scripts/lib/ci-path-coverage-workflows.mjs'), '');
     const { status, out } = run(root);
     assert.equal(status, 1);
     assert.match(out, /scripts\/ci-path-coverage-allowlist\.txt is this check.s own config/);
+    assert.match(out, /scripts\/lib\/ci-path-coverage-workflows\.mjs is this check.s own config/);
   });
 });
 

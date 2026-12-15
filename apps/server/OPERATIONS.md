@@ -116,8 +116,8 @@ limit keeps about 102 MiB). The worker cuts geometry into frames of at most
 8 MiB; only a single mesh can make a larger one, and one past a quarter of
 the reserve (at least 8 MiB; about 25 MiB on a 1 GiB limit) is refused with
 `413 PARSE_MEMORY_LIMIT`. The parquet stream's geometry cache fill also lives
-in the server; past the request's charge it is dropped and that model is not
-cached, and the stream goes on.
+in the server and shares that reserve: past it the fill is dropped, that
+model is not cached, and the stream goes on.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

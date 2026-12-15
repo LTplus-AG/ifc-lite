@@ -66,8 +66,9 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
 }
 
 /// #13710 round 10 (Opus): the geometry cache fill lives in the server,
-/// outside the worker's limit, and grows with the model. Past the request's
-/// charge it is dropped; the client still gets every batch.
+/// outside the worker's limit, and grows with the model. Past what the
+/// request's charge keeps back from the worker it is dropped; the client
+/// still gets every batch.
 #[tokio::test]
 async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
     // Varied, so the tables do not compress away.

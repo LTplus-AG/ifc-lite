@@ -75,13 +75,14 @@ pub(crate) fn encode_batches(
         let before = out.len();
         encode_mesh(&mut out, mesh, finish_of);
         if count > 0 && out.len() > bound {
-            // This mesh would carry the batch past the bound: send it without.
-            let mesh = out.split_off(before);
+            // This mesh would carry the batch past the bound: send it without,
+            // and write it again into the next (no second copy of it is held).
+            out.truncate(before);
             if !send(finish(&mut out, count_at, count)) {
                 return;
             }
             count_at = start(&mut out, number);
-            out.extend_from_slice(&mesh);
+            encode_mesh(&mut out, mesh, finish_of);
             count = 0;
         }
         count += 1;

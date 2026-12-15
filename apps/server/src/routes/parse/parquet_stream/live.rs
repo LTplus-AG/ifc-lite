@@ -195,8 +195,12 @@ impl LiveStreamState {
                 baked_basis.as_ref(),
                 self.planner.as_mut(),
                 &self.cache_writer,
-                // No budget, no charge: then nothing caps the fill.
-                Some(self.admission.reserved()).filter(|&charge| charge > 0).unwrap_or(u64::MAX),
+                // The fill sits in the server beside the worker: it gets what
+                // the worker is not held to. No budget, no cap.
+                match self.admission.reserved() {
+                    0 => u64::MAX,
+                    charge => charge - crate::parse_worker::stream_limits(charge).0,
+                },
             )
         });
 

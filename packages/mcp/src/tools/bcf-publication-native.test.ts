@@ -19,9 +19,10 @@ type Entry = { id: string; state: string; intent: unknown; receipt?: { remoteGui
 type Probe = { result?: { structuredContent?: { ok?: boolean; entries?: Entry[]; nextCursor?: string; entry?: Entry; outputs?: { key: string; data: unknown }[] } }; error?: { code?: string; message: string } };
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
-async function probe(directory: string, baseUrl: string, tool: string, input: Record<string, unknown>, principal?: string, remoteUnidentified = false, disconnectBeforeWrite = false, token = LOCAL_BCF_TOKEN): Promise<Probe> {
+async function probe(directory: string, baseUrl: string, tool: string, input: Record<string, unknown>, principal?: string, remoteUnidentified = false, disconnectBeforeWrite = false, token = LOCAL_BCF_TOKEN,
+  bcfGrants = ['secret.read:BCF_TEST_TOKEN']): Promise<Probe> {
   return new Promise((resolveResult, reject) => {
-    const config = { baseUrl, tool, input, principal, remoteUnidentified, disconnectBeforeWrite, model: resolve('../../apps/viewer/public/samples/building-architecture.ifc') };
+    const config = { baseUrl, tool, input, principal, remoteUnidentified, disconnectBeforeWrite, bcfGrants, model: resolve('../../apps/viewer/public/samples/building-architecture.ifc') };
     const child = spawn(process.execPath, ['--import', 'tsx', BCF_PUBLICATION_PROBE_PATH, JSON.stringify(config)],
       { env: { ...process.env, IFCLITE_BCF_OUTBOX_DIR: directory, BCF_TEST_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
     const timeout = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Native BCF probe exceeded 20 seconds')); }, 20_000);
@@ -136,9 +137,11 @@ it('authorizes a short token_env through actual recovery GETs without exposing o
   const input = { entry_id: entry.id, capabilities: ['network.fetch:bcf-peer.test'], token_env: 'BCF_TEST_TOKEN' };
   const denied = await probe(directory, peer.baseUrl, 'bcf_publication_check', input, undefined, false, false, token);
   expect(denied.error?.code).toBe('PERMISSION_DENIED');
-  const checked = await probe(directory, peer.baseUrl, 'bcf_publication_check', {
-    ...input, capabilities: [...input.capabilities, 'secret.read:BCF_TEST_TOKEN'],
-  }, undefined, false, false, token);
+  const requested = { ...input, capabilities: [...input.capabilities, 'secret.read:BCF_TEST_TOKEN'] };
+  // #13715: the caller's secret.read is a request; without the host grant it is refused.
+  const ungranted = await probe(directory, peer.baseUrl, 'bcf_publication_check', requested, undefined, false, false, token, []);
+  expect(ungranted.error?.code).toBe('PERMISSION_DENIED');
+  const checked = await probe(directory, peer.baseUrl, 'bcf_publication_check', requested, undefined, false, false, token);
   const original = [...peer.state.topics.values()][0].topic.guid;
   expect(checked.result?.structuredContent?.entry?.check?.candidates).toEqual([{ guid: original }]);
   expect(JSON.stringify(checked)).not.toContain(token);

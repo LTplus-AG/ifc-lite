@@ -11,7 +11,7 @@
 //! are not yet implemented.
 
 use crate::{BoolFailure, Error, Mesh, Result, TessellationQuality, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use nalgebra::Point3;
 
 use super::boolean::BooleanClippingProcessor;
@@ -131,7 +131,7 @@ pub(crate) fn resolve_tree_root(
     decoder: &mut EntityDecoder,
 ) -> Result<DecodedEntity> {
     let root_attr = entity
-        .get(0)
+        .attr(slot::IfcCsgSolid::TREE_ROOT_EXPRESSION)
         .ok_or_else(|| Error::geometry("IfcCsgSolid missing TreeRootExpression".to_string()))?;
     let root = decoder
         .resolve_ref(root_attr)?

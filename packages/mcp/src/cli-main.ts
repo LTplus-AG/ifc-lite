@@ -72,6 +72,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
                             with: npx @ifc-lite/cli flow digest <graph>
                             [--input k=v]... (values parse as JSON). Never
                             copy the digest a run_flow refusal reports.
+    --bcf-grant <cap>       Let bcf_publication_check read token_env NAME
+                            from the environment: secret.read:NAME
+                            (repeatable).
     --allow-origin <origin> Permit a browser Origin to make HTTP requests and
                             read responses cross-origin (repeatable). Default:
                             none — visited web pages cannot invoke tools.
@@ -175,6 +178,7 @@ function baseConfig(opts: CliOptions) {
     allowedPaths: opts.allowedPaths,
     samplingEnabled: false,
     flowGrants: opts.flowGrants,
+    bcfPublicationGrants: opts.bcfPublicationGrants,
   };
 }
 

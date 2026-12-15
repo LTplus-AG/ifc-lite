@@ -26,7 +26,7 @@ globalThis.fetch = async (input, init) => {
 const registry = new InMemoryModelRegistry();
 registry.add(await loadIfcModel(config.model, { modelId: 'sample' }));
 const scope = { ...fullScope(), ...(config.principal ? { user: config.principal } : {}) };
-const serverConfig = { ...DEFAULT_CONFIG };
+const serverConfig = { ...DEFAULT_CONFIG, bcfPublicationGrants: config.bcfGrants ?? [] };
 if ((config.tool ?? 'run_flow') === 'run_flow' && config.input.flow) {
   const digest = graphDigest(
     config.input.flow,

@@ -29,6 +29,7 @@ import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { SectionPlane, SectionPlaneAxis } from '../types.js';
 import { DEFAULT_SECTION_ZOOM, type SectionZoomSpec } from '@/lib/section/section-zoom-spec';
 import type { SectionSlice } from './sectionSlice.js';
+import type { SectionVisibilityView } from './crossSliceViews.js';
 import {
   FIRST_SECTION_PLANE_NAME,
   MAX_SECTION_PLANES,
@@ -104,13 +105,10 @@ export interface SectionPlaneSetSlice {
   installSectionPlanes: (planes: readonly SectionPlane[], activeIndex: number) => void;
 }
 
-type SetFn = Parameters<StateCreator<SectionSlice, [], [], SectionPlaneSetSlice>>[0];
-type GetFn = Parameters<StateCreator<SectionSlice, [], [], SectionPlaneSetSlice>>[1];
-
-export const createSectionPlaneSetSlice: StateCreator<SectionSlice, [], [], SectionPlaneSetSlice> = (set: SetFn, get: GetFn) => {
+export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisibilityView, [], [], SectionPlaneSetSlice> = (set, get) => {
   /** The hide toggle must follow every action that puts a cut on screen (#5893): see `enableSectionPlane`. */
   const reveal = (): void => {
-    (get() as unknown as { setSectionVisible?: (visible: boolean) => void }).setSectionVisible?.(true);
+    get().setSectionVisible?.(true);
   };
 
   const namesOf = (state: SectionSlice, except?: string): string[] =>

@@ -312,9 +312,9 @@ export function MaterialTotalsPanel({ materialId, modelId }: { materialId: numbe
             <Layers className="h-5 w-5 text-muted-foreground" />
           </div>
           <div className="flex-1 min-w-0 pt-0.5">
-            <h3 className="font-bold text-sm truncate uppercase tracking-tight text-foreground min-w-0">
+            <h2 className="font-bold text-sm truncate uppercase tracking-tight text-foreground min-w-0">
               {display.name}
-            </h3>
+            </h2>
             <p className="text-xs font-mono text-muted-foreground">{display.type}</p>
           </div>
         </div>

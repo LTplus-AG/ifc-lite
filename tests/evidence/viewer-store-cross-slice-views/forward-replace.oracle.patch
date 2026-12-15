@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/store/perf-churn.ts
++++ b/apps/viewer/src/store/perf-churn.ts
+@@ -27,7 +27,7 @@
+     // arguments untouched rather than re-picking an overload.
+     const countedSet: typeof set = (...args: unknown[]) => {
+       perfCount('store.setState');
+-      Reflect.apply(set, undefined, args.slice(0, 1));
++      Reflect.apply(set, undefined, args);
+     };
+     api.setState = countedSet;
+     const subscribe = api.subscribe;

@@ -51,7 +51,7 @@ export function checkServerArgs(argv: string[], host: HostEnv): { args: string[]
   if (roots.length > 0 && host.platform === 'win32') {
     throw new InstallError('On Windows the server cannot match --allow roots yet, so every model would be refused; drop --allow.');
   }
-  const outside = roots.length > 0 && parsed.files.find((f) => !roots.some((r) => f === r || f.startsWith(r + '/')));
+  const outside = roots.length > 0 && parsed.files.find((f) => !roots.some((r) => f === r || f.startsWith(r.endsWith('/') ? r : r + '/')));
   if (outside) throw new InstallError(`${outside} is outside every --allow root; the server would refuse it.`);
   if (!parsed.bridge && (parsed.insecure || parsed.allowedOrigins)) {
     throw new InstallError('--insecure and --allow-origin only act with --bridge here; for HTTP, give the client the server URL.');

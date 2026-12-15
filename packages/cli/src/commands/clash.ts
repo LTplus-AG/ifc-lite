@@ -14,7 +14,7 @@
  */
 
 import { writeFile } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { basename } from 'node:path';
 import { createHeadlessContext } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
 import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
@@ -35,6 +35,7 @@ import { createBCFFromClashResult } from '@ifc-lite/clash/bcf';
 import { writeBCF } from '@ifc-lite/bcf';
 import { writeClashCsv } from './clash-csv.js';
 import { buildRules, parseGroupBy, parseMode, parseNumberFlag } from './clash-args.js';
+import { isSameFile } from '../same-file.js';
 
 /** Maximum number of clashes embedded in --json output before truncation. */
 const JSON_CLASH_CAP = 1000;
@@ -245,9 +246,9 @@ export async function clashCommand(args: string[]): Promise<void> {
   const csvPath = getFlag(args, '--csv');
   // `ifc-lite clash m.ifc --csv m.ifc` names the input as an output, and a
   // successful run would replace the IFC with CSV bytes. Refuse any output that
-  // resolves to the input.
+  // is the input file, by path or through a link.
   for (const [flag, out] of [['--csv', csvPath], ['--bcf', bcfPath]] as const) {
-    if (out && resolve(out) === resolve(filePath)) {
+    if (out && isSameFile(out, filePath)) {
       fatal(`${flag} ${out} is the input model; pass a different output path (did you forget <file.ifc>?)`);
     }
   }

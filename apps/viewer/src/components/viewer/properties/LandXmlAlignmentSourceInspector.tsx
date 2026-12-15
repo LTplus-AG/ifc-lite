@@ -122,7 +122,7 @@ export function LandXmlAlignmentSourceInspector({ modelId, sourceFile, record, o
   return <div className="h-full overflow-auto border-l-2 border-border bg-card" data-landxml-source-inspector>
     <div className="space-y-2 border-b-2 border-border bg-muted p-4">
       <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlAlignment.heading')}</p>
-      <h3 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+      <h2 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
       <p className="break-all font-mono text-xs text-muted-foreground">{alignment.sourceId}</p>
     </div>
     <div className="divide-y divide-border py-2">{items.map((item) => <button key={item.sourceId} type="button" className="block w-full px-4 py-2 text-left text-xs text-muted-foreground" onClick={() => onSelect({ modelId, sourceId: item.sourceId })}>{item.label}</button>)}</div>

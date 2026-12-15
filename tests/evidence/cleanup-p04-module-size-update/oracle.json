@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving check-module-size --update into scripts/lib/module-size-update.mjs must keep it writing the re-recorded allowlist; without the write it reports lowered and removed rows it never recorded.",
+  "key": "scripts/lib/module-size-update.mjs",
+  "mutation": "tests/evidence/cleanup-p04-module-size-update/update-writes-the-allowlist.oracle.patch",
+  "test": "scripts/check-module-size.test.mjs"
+}

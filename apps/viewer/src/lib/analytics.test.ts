@@ -783,7 +783,7 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // survives AND arrives classified, downgraded and fingerprinted, which is
     // the outcome #2354 chose over deleting it.
     const out = scrubEvent(autocaptured(
-      'WebGL2 is required to display this map. The map could not start: MapLibre built no painter.',
+      'WebGL2 is required to display this map. We are sorry, but it seems that your browser does not support WebGL2.',
     ));
     assert.notEqual(out, null);
     assert.equal(out?.properties?.error_kind, 'webgl_unavailable');
@@ -1621,9 +1621,9 @@ describe('scrubEvent — handled WebGL degradation (#2354)', () => {
   it('collapses the whole family onto ONE fingerprint', () => {
     const probe = scrubEvent(minimapReport(PROBE, 'probe_no_context'));
     const lost = scrubEvent(minimapReport(CONTEXT_LOST, 'context_lost'));
-    // MapLibre v6's wording, from the reconstructed no-painter failure.
+    // MapLibre v6's wording, as its `GPUInitializationError` carries it.
     const v6 = scrubEvent(minimapReport(
-      'WebGL2 is required to display this map. The map could not start: MapLibre built no painter.',
+      'WebGL2 is required to display this map. We are sorry, but it seems that your browser does not support WebGL2.',
       'map_construction_failed',
     ));
     assert.equal(probe?.properties?.$exception_fingerprint, 'ifc-lite:webgl_unavailable');

@@ -18,7 +18,7 @@ import { isPanelAvailable } from '../lib/panels/availability.js';
 import { viewerTeardown } from './teardown-registry.js';
 import { forgetLiveMarkup } from './slices/drawing2DSlice.markupTransition.js';
 import { DEFAULT_CONTROLS_MODE } from './slices/cameraSlice.js';
-import { endClashScenePresentation, type ClashSceneTeardown } from '@/lib/clash/visibility-ownership';
+import { endClashScenePresentation } from '@/lib/clash/visibility-ownership';
 
 import { readCurrentSymbolicParseCensus, type SymbolicParseCensus } from './symbolic-parse-observer.js';
 
@@ -139,7 +139,7 @@ export const createViewerActions: StateCreator<ViewerState, [], [], ViewerAction
     // visibility channels are cleared outright and the clash RESULT goes with
     // them — which is what `clearClash()` did here before, unchanged. Presets +
     // settings survive (workspace prefs), as everywhere else.
-    endClashScenePresentation(() => get() as unknown as ClashSceneTeardown, 'federation-cleared');
+    endClashScenePresentation(get, 'federation-cleared');
   },
 
   openWorkspacePanel: (panel, surface) => {

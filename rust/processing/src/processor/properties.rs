@@ -119,40 +119,41 @@ fn attribute_value_to_string(value: &AttributeValue) -> Option<String> {
     }
 }
 
-pub(super) fn extract_property_name_and_value(property_entity: &DecodedEntity) -> Option<(String, String)> {
+pub(super) fn extract_property_name_and_value(
+    property_entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<(String, String)> {
     let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))
         // Positional fallback of undetermined origin: attr 2 is NominalValue,
         // EnumerationValues, UsageName, ... depending on the subtype. Kept as-is.
         .or_else(|| normalize_ifc_property_name(property_entity.get_string(2)))?;
-
     let property_type = property_entity.ifc_type.name();
     let value = match property_type {
         "IfcPropertySingleValue" => property_entity.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index()).and_then(attribute_value_to_string),
         "IfcPropertyEnumeratedValue" => property_entity.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_VALUES.index()).and_then(attribute_value_to_string),
         "IfcPropertyListValue" => property_entity.get(slot::IfcPropertyListValue::LIST_VALUES.index()).and_then(attribute_value_to_string),
+        // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue (IFC4+)]:
+        // lower bound first, the order of the `[lo – hi]` range both twins write.
         "IfcPropertyBoundedValue" => {
-            // Position 2 is UpperBoundValue and 3 LowerBoundValue. This path
-            // has always written them as `{2}..{3}`, i.e. `upper..lower`;
-            // the order is kept here (a naming-only change) and reported
-            // separately rather than flipped in a refactor.
             let upper = property_entity.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index()).and_then(attribute_value_to_string);
             let lower = property_entity.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index()).and_then(attribute_value_to_string);
-            match (upper, lower) {
-                (Some(hi), Some(lo)) => Some(format!("{hi}..{lo}")),
-                (Some(hi), None) => Some(hi),
-                (None, Some(lo)) => Some(lo),
-                (None, None) => None,
+            match (lower, upper) {
+                (Some(lo), Some(hi)) => Some(format!("{lo}..{hi}")),
+                (lo, hi) => lo.or(hi),
             }
         }
-        "IfcPropertyReferenceValue" => property_entity.get(slot::IfcPropertyReferenceValue::USAGE_NAME.index()).and_then(attribute_value_to_string),
+        // [Name, Description, UsageName, PropertyReference]: the referenced
+        // object's label (slot 3 in IFC2X3, IFC4 and IFC4X3), as both twins read it.
+        "IfcPropertyReferenceValue" => property_entity
+            .get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index())
+            .and_then(AttributeValue::as_entity_ref)
+            .map(|id| crate::data_model::property_reference_label(decoder, id)),
         _ => None,
     }?;
-
     let normalized_value = value.trim();
     if normalized_value.is_empty() || normalized_value == "$" {
         return None;
     }
-
     Some((property_name, normalized_value.to_string()))
 }
 
@@ -374,7 +375,8 @@ pub(super) fn resolve_space_zone_properties_lazy(
                     continue;
                 }
                 if let Ok(property_entity) = decoder.decode_by_id_lossless(property_id) { // #7678
-                    if let Some((name, value)) = extract_property_name_and_value(&property_entity)
+                    if let Some((name, value)) =
+                        extract_property_name_and_value(&property_entity, decoder)
                     {
                         property_values_by_id.insert(property_id, (name, value));
                     }

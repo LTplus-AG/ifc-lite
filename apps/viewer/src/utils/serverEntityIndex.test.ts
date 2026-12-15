@@ -16,6 +16,8 @@ import {
   type DataModel,
   type EntityMetadata,
 } from '@ifc-lite/server-client';
+import { StringTable } from '@ifc-lite/data';
+import { buildEntityTable } from './serverEntityTable.js';
 
 // Compile-time guarantee: DataModel.entities IS a ServerEntityIndex (a plain
 // Map<number, EntityMetadata> no longer typechecks as DataModel['entities']).
@@ -147,5 +149,32 @@ describe('ServerEntityIndex', () => {
       predefined_type: undefined,
       has_geometry: false,
     });
+  });
+});
+
+describe('buildEntityTable HAS_GEOMETRY flag (#13755)', () => {
+  it('sets HAS_GEOMETRY only on rows whose has_geometry is true', () => {
+    const dataModel: DataModel = {
+      entities: ServerEntityIndex.fromRows(ROWS),
+      propertySets: new Map(),
+      quantitySets: new Map(),
+      relationships: [],
+      classifications: [],
+      materials: [],
+      documents: [],
+      spatialHierarchy: {
+        nodes: [],
+        project_id: 5,
+        element_to_storey: new Map(),
+        element_to_building: new Map(),
+        element_to_site: new Map(),
+        element_to_space: new Map(),
+      },
+    };
+    const { entities } = buildEntityTable(dataModel, new StringTable());
+    assert.deepEqual(
+      ROWS.map((r) => entities.hasGeometry(r.entity_id)),
+      [false, true, true],
+    );
   });
 });

@@ -181,7 +181,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v8` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v9` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -832,7 +832,7 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v8             # POST /parse JSON response
+{SHA256}-{filter}-json-v9             # POST /parse JSON response
 {SHA256}-{filter}-parquet-v8          # Geometry (default layout)
 {SHA256}-{filter}-parquet-v9          # Geometry (parquet_layout=shared-shapes)
 {SHA256}-{filter}-parquet-metadata-v6 # Metadata header
@@ -1340,7 +1340,8 @@ try {
 - [Architecture](../architecture/overview.md) - System design details
 
 Symbolic sidecars are cached under `-symbolic-v5` and full JSON responses under
-`-json-v8`, which carry direct fill provenance and each fill's authored `style`. Existing Parquet geometry keys stay valid;
+`-json-v9`, which carry direct fill provenance, each fill's authored `style` and lower-first
+space/zone bounded ranges with labelled reference values (#13749). Existing Parquet geometry keys stay valid;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
 

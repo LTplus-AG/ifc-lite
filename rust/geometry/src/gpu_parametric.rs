@@ -20,7 +20,8 @@ use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
-    GpuParametricKind, GpuParametricWriter, GPU_MAX_POLY_VERTS,
+    GpuParametricKind, GpuParametricWriter, GPU_MAX_POLY_VERTS, IFGP_KIND_ARBITRARY_EXTRUSION,
+    IFGP_KIND_PARAMETRIC_EXTRUSION, IFGP_KIND_REVOLVED, IFGP_KIND_SURFACE_SWEEP, IFGP_KIND_SWEPT_DISK,
 };
 use crate::processors::extrusion::{extrusion_local_transform, plan::ExtrusionPlan};
 use crate::processors::extrusion_params::ExtrusionParams;
@@ -39,14 +40,15 @@ use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};
 
-fn is_supported_gpu_item(ifc_type: &IfcType) -> bool {
-    matches!(
-        ifc_type,
-        IfcType::IfcExtrudedAreaSolid
-            | IfcType::IfcSweptDiskSolid
-            | IfcType::IfcRevolvedAreaSolid
-            | IfcType::IfcSurfaceCurveSweptAreaSolid
-    )
+fn is_supported_gpu_item(ifc_type: &IfcType, writer: &GpuParametricWriter) -> bool {
+    match ifc_type {
+        IfcType::IfcExtrudedAreaSolid => writer.allows(IFGP_KIND_PARAMETRIC_EXTRUSION)
+            || writer.allows(IFGP_KIND_ARBITRARY_EXTRUSION),
+        IfcType::IfcSweptDiskSolid => writer.allows(IFGP_KIND_SWEPT_DISK),
+        IfcType::IfcRevolvedAreaSolid => writer.allows(IFGP_KIND_REVOLVED),
+        IfcType::IfcSurfaceCurveSweptAreaSolid => writer.allows(IFGP_KIND_SURFACE_SWEEP),
+        _ => false,
+    }
 }
 
 #[inline(never)]
@@ -72,6 +74,10 @@ fn emit_extrusion(
         return false;
     }
     if let Some(spec) = extract_parametric_spec(&profile, decoder, quality) {
+        // Classes follow the profile type; the arbitrary fall-through below also needs its own class.
+        if !writer.allows(IFGP_KIND_PARAMETRIC_EXTRUSION) {
+            return false;
+        }
         let Ok(ExtrusionParams { direction, depth, position }) =
             ExtrusionParams::decode(item, decoder, "ExtrudedAreaSolid")
         else {
@@ -118,6 +124,9 @@ fn emit_extrusion(
         }
         // A compact analytic record can be too imprecise while its sampled CPU
         // contour still survives rebasing and rounding in the arbitrary tier.
+    }
+    if !writer.allows(IFGP_KIND_ARBITRARY_EXTRUSION) {
+        return false;
     }
     let proc = ExtrudedAreaSolidProcessor::new(router.schema().clone());
     let Ok(ExtrusionPlan::Regions { regions, direction, depth, position, .. }) = proc.lower(item, decoder, quality) else {
@@ -236,7 +245,7 @@ impl GeometryRouter {
         let mut total_items = 0usize;
         for (_, items) in &admitted.representations {
             for item in items {
-                if !is_supported_gpu_item(&item.ifc_type) || is_item_blocked(item.id) {
+                if !is_supported_gpu_item(&item.ifc_type, writer) || is_item_blocked(item.id) {
                     return false;
                 }
                 total_items += 1;

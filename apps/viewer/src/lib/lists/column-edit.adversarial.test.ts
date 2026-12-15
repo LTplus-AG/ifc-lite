@@ -168,9 +168,9 @@ describe('duplicate handling in edit mode', () => {
   });
 
   it('EDGE: duplicate ids in an imported definition make one edit rewrite BOTH slots', () => {
-    // importListDefinition never validates column-id uniqueness, so a
-    // hand-authored .list.json can carry two columns with the same id. The
-    // in-place edit maps over ALL matches.
+    // Loading a list gives repeated column ids fresh ones (#13776), so this
+    // only pins updateColumnInPlace itself: given two columns with the same
+    // id, the in-place edit maps over ALL matches.
     const dupA = { ...fire };
     const dupB = { ...fire, propertyName: 'LoadBearing', label: 'LoadBearing' };
     const edited = columnFromDraft({ source: 'property', setName: 'Pset_X', propName: 'Y' }, fire.id);

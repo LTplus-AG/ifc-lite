@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/profiles/shapes/i_section.rs b/rust/geometry/src/profiles/shapes/i_section.rs
+--- a/rust/geometry/src/profiles/shapes/i_section.rs
++++ b/rust/geometry/src/profiles/shapes/i_section.rs
+@@ -84,5 +84,5 @@
+         // Choose the name by schema before reading the value, even when it is absent.
+         let bottom_width = decoder
+-            .slot(Asymmetric::BOTTOM_FLANGE_THICKNESS)
++            .slot(Asymmetric::BOTTOM_FLANGE_WIDTH)
+             .or_else(|| decoder.slot(Asymmetric::OVERALL_WIDTH))
+             .and_then(|width| profile.real_at(width))

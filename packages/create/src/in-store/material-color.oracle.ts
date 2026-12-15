@@ -11,7 +11,9 @@ export async function open(bytes: Uint8Array) {
   const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'model');
   const editor = new StoreEditor(store, view);
-  const save = () => new StepExporter(store, view).export({ schema: store.schemaVersion, applyMutations: true }).content;
+  // Pinned header time: tests compare two saves byte for byte, and the wall clock can tick between them.
+  const save = () => new StepExporter(store, view)
+    .export({ schema: store.schemaVersion, applyMutations: true, timeStamp: '2026-01-01T00:00:00' }).content;
   return { store, view, editor, save };
 }
 

@@ -41,7 +41,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="border-b border-border">
       <div className="p-3 bg-muted">
-        <h4 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h4>
+        <h3 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h3>
       </div>
       <div className="divide-y divide-border">{children}</div>
     </div>
@@ -64,7 +64,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
             <Camera className="h-5 w-5 text-primary" />
           </div>
           <div className="flex-1 min-w-0 pt-0.5">
-            <h3 className="font-bold text-sm truncate uppercase tracking-tight text-foreground">{model.name}</h3>
+            <h2 className="font-bold text-sm truncate uppercase tracking-tight text-foreground">{model.name}</h2>
             <p className="text-xs font-mono text-muted-foreground">{t('gaussianCapture.kind')}</p>
           </div>
         </div>

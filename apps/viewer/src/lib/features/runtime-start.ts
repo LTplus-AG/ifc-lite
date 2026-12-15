@@ -16,6 +16,7 @@
 import { startAnalytics } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { enforcePanelAvailability } from '@/store/panel-availability-sync';
+import { setGpuTessellationHostDisabled } from '@/utils/gpuTessellationConfig';
 import { applyFeatureSelection } from './index';
 import { parseViewerRuntimeConfig, type ViewerRuntimeConfig } from './runtime-config';
 
@@ -28,6 +29,7 @@ import { parseViewerRuntimeConfig, type ViewerRuntimeConfig } from './runtime-co
 export function applyRuntimeConfig(config?: unknown): ViewerRuntimeConfig | undefined {
   const checked = config === undefined ? undefined : parseViewerRuntimeConfig(config);
   applyFeatureSelection(checked?.features);
+  setGpuTessellationHostDisabled(checked?.gpuTessellation === false);
   // The store never holds a panel the host switched off, whatever opened it.
   enforcePanelAvailability(useViewerStore);
   // The host's clash rules (a round's matrix), offered in the clash panel for this page.

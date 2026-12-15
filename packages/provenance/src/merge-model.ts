@@ -607,8 +607,8 @@ export function applyOp(
       }
       const [, entity] = owner;
       const old = entity.psets.get(op.psetNodeId) as PropertySetPayload;
-      const properties = old.properties.filter((p) => p.name !== op.property);
-      properties.push({ name: op.property, value: op.value });
+      const properties = old.properties.filter((p) => p.name.normalize('NFC') !== op.property.normalize('NFC'));
+      properties.push({ name: op.property.normalize('NFC'), value: op.value });
       entity.psets.set(op.psetNodeId, { name: old.name, properties });
       return next;
     }

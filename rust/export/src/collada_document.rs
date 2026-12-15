@@ -14,6 +14,24 @@ use std::fmt::Write as _;
 
 use crate::collada_fmt::append_floats;
 
+/// Two independent caps per chunk, both of which Google Earth enforces and which a
+/// strict XML parser also implies:
+///  - MAX_VERTS: keeps a geometry under Google Earth's ~64K-vertex-per-model limit
+///    AND keeps each <float_array> a small XML text node (strict parsers reject a
+///    text node over ~10 MB, so one giant array makes the model load-but-invisible).
+///  - MAX_TRIS: keeps each <triangles> under Google Earth's 16-bit index ceiling of
+///    21,845 triangles (65535/3); above it the mesh silently fails to draw.
+const MAX_VERTS: usize = 60_000;
+const MAX_TRIS: usize = 20_000;
+
+/// One self-contained `<geometry>`: its own POSITION/NORMAL sources and, per
+/// material, chunk-local triangle indices.
+struct Chunk {
+    pos: Vec<f32>,
+    nrm: Vec<f32>,
+    tris: Vec<Vec<u32>>, // per material → chunk-local triangle indices
+}
+
 /// Serialise the collected geometry + materials into a COLLADA 1.4.1 document.
 ///
 /// The geometry is split into multiple `<geometry>` chunks so that no single
@@ -28,24 +46,38 @@ pub(crate) fn write_dae(
     mat_colors: &[[f32; 4]],
     mat_tris: &[Vec<u32>],
 ) -> Vec<u8> {
-    // Two independent caps per chunk, both of which Google Earth enforces and which a
-    // strict XML parser also implies:
-    //  - MAX_VERTS: keeps a geometry under Google Earth's ~64K-vertex-per-model limit
-    //    AND keeps each <float_array> a small XML text node (strict parsers reject a
-    //    text node over ~10 MB, so one giant array makes the model load-but-invisible).
-    //  - MAX_TRIS: keeps each <triangles> under Google Earth's 16-bit index ceiling of
-    //    21,845 triangles (65535/3); above it the mesh silently fails to draw.
-    const MAX_VERTS: usize = 60_000;
-    const MAX_TRIS: usize = 20_000;
+    let chunks = split_into_chunks(pos, nrm, mat_colors.len(), mat_tris);
 
-    struct Chunk {
-        pos: Vec<f32>,
-        nrm: Vec<f32>,
-        tris: Vec<Vec<u32>>, // per material → chunk-local triangle indices
-    }
+    let mut s = String::with_capacity(pos.len() * 7 + nrm.len() * 7 + 4096);
 
+    // `<created>`/`<modified>` are REQUIRED by the COLLADA 1.4.1 schema; a fixed
+    // epoch keeps the document deterministic and wasm-safe (no wall clock).
+    s.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <contributor><authoring_tool>IFC-Lite</authoring_tool></contributor>
+    <created>1970-01-01T00:00:00Z</created>
+    <modified>1970-01-01T00:00:00Z</modified>
+    <unit name="meter" meter="1"/>
+    <up_axis>Z_UP</up_axis>
+  </asset>
+"#);
+
+    write_effects(&mut s, mat_colors);
+    write_materials(&mut s, mat_colors.len());
+    write_geometries(&mut s, &chunks);
+    write_visual_scene(&mut s, &chunks);
+
+    s.push_str("  <scene><instance_visual_scene url=\"#scene\"/></scene>\n</COLLADA>\n");
+
+    s.into_bytes()
+}
+
+/// Split the shared buffers into chunks under [`MAX_VERTS`] / [`MAX_TRIS`],
+/// walking the materials and their triangles in order.
+fn split_into_chunks(pos: &[f32], nrm: &[f32], materials: usize, mat_tris: &[Vec<u32>]) -> Vec<Chunk> {
     let mut chunks: Vec<Chunk> = Vec::new();
-    let mut cur = Chunk { pos: Vec::new(), nrm: Vec::new(), tris: vec![Vec::new(); mat_colors.len()] };
+    let mut cur = Chunk { pos: Vec::new(), nrm: Vec::new(), tris: vec![Vec::new(); materials] };
     let mut cur_tris = 0usize;
     let mut remap: HashMap<u32, u32> = HashMap::new();
     for (m, tris) in mat_tris.iter().enumerate() {
@@ -56,7 +88,7 @@ pub(crate) fn write_dae(
             {
                 chunks.push(std::mem::replace(
                     &mut cur,
-                    Chunk { pos: Vec::new(), nrm: Vec::new(), tris: vec![Vec::new(); mat_colors.len()] },
+                    Chunk { pos: Vec::new(), nrm: Vec::new(), tris: vec![Vec::new(); materials] },
                 ));
                 cur_tris = 0;
                 remap.clear();
@@ -83,22 +115,11 @@ pub(crate) fn write_dae(
         chunks.push(cur);
     }
 
-    let mut s = String::with_capacity(pos.len() * 7 + nrm.len() * 7 + 4096);
+    chunks
+}
 
-    // `<created>`/`<modified>` are REQUIRED by the COLLADA 1.4.1 schema; a fixed
-    // epoch keeps the document deterministic and wasm-safe (no wall clock).
-    s.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>
-<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
-  <asset>
-    <contributor><authoring_tool>IFC-Lite</authoring_tool></contributor>
-    <created>1970-01-01T00:00:00Z</created>
-    <modified>1970-01-01T00:00:00Z</modified>
-    <unit name="meter" meter="1"/>
-    <up_axis>Z_UP</up_axis>
-  </asset>
-"#);
-
-    // ── Effects: emission = colour (Google Earth glow) + double_sided ───────────
+/// `<library_effects>`: emission = colour (the Google Earth glow) + double_sided.
+fn write_effects(s: &mut String, mat_colors: &[[f32; 4]]) {
     s.push_str("  <library_effects>\n");
     for (k, c) in mat_colors.iter().enumerate() {
         // emission = colour is the brightness lever (no ambient/IBL in Google Earth);
@@ -145,9 +166,12 @@ pub(crate) fn write_dae(
     }
     s.push_str("  </library_effects>\n");
 
-    // ── Materials ───────────────────────────────────────────────────────────────
+}
+
+/// `<library_materials>`: one material per colour, bound to its effect.
+fn write_materials(s: &mut String, materials: usize) {
     s.push_str("  <library_materials>\n");
-    for k in 0..mat_colors.len() {
+    for k in 0..materials {
         let _ = writeln!(
             s,
             "    <material id=\"mat{k}\" name=\"mat{k}\"><instance_effect url=\"#eff{k}\"/></material>",
@@ -156,18 +180,21 @@ pub(crate) fn write_dae(
     }
     s.push_str("  </library_materials>\n");
 
-    // ── Geometry: one <geometry> per chunk, each with bounded float_arrays ──────
+}
+
+/// `<library_geometries>`: one `<geometry>` per chunk, each with bounded float_arrays.
+fn write_geometries(s: &mut String, chunks: &[Chunk]) {
     s.push_str("  <library_geometries>\n");
     for (ci, ch) in chunks.iter().enumerate() {
         let vc = ch.pos.len() / 3;
         let _ = write!(s, "    <geometry id=\"geo{ci}\" name=\"geo{ci}\">\n      <mesh>\n");
         // POSITION source.
         let _ = write!(s, "        <source id=\"geo{ci}-pos\">\n          <float_array id=\"geo{ci}-pos-arr\" count=\"{}\">", ch.pos.len());
-        append_floats(&mut s, &ch.pos);
+        append_floats(s, &ch.pos);
         let _ = write!(s, "</float_array>\n          <technique_common>\n            <accessor source=\"#geo{ci}-pos-arr\" count=\"{vc}\" stride=\"3\">\n              <param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/>\n            </accessor>\n          </technique_common>\n        </source>\n");
         // NORMAL source.
         let _ = write!(s, "        <source id=\"geo{ci}-nrm\">\n          <float_array id=\"geo{ci}-nrm-arr\" count=\"{}\">", ch.nrm.len());
-        append_floats(&mut s, &ch.nrm);
+        append_floats(s, &ch.nrm);
         let _ = write!(s, "</float_array>\n          <technique_common>\n            <accessor source=\"#geo{ci}-nrm-arr\" count=\"{}\" stride=\"3\">\n              <param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/>\n            </accessor>\n          </technique_common>\n        </source>\n", ch.nrm.len() / 3);
         // Shared vertices referencing POSITION.
         let _ = write!(s, "        <vertices id=\"geo{ci}-vtx\">\n          <input semantic=\"POSITION\" source=\"#geo{ci}-pos\"/>\n        </vertices>\n");
@@ -190,7 +217,10 @@ pub(crate) fn write_dae(
     }
     s.push_str("  </library_geometries>\n");
 
-    // ── Visual scene: one node per chunk, each binding the materials it uses ────
+}
+
+/// `<library_visual_scenes>`: one node per chunk, each binding the materials it uses.
+fn write_visual_scene(s: &mut String, chunks: &[Chunk]) {
     s.push_str("  <library_visual_scenes>\n    <visual_scene id=\"scene\">\n");
     for (ci, ch) in chunks.iter().enumerate() {
         let _ = write!(s, "      <node id=\"n{ci}\" name=\"n{ci}\">\n        <instance_geometry url=\"#geo{ci}\">\n          <bind_material>\n            <technique_common>\n");
@@ -204,7 +234,4 @@ pub(crate) fn write_dae(
     }
     s.push_str("    </visual_scene>\n  </library_visual_scenes>\n");
 
-    s.push_str("  <scene><instance_visual_scene url=\"#scene\"/></scene>\n</COLLADA>\n");
-
-    s.into_bytes()
 }

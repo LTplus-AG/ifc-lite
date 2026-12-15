@@ -203,7 +203,7 @@ impl ProfileProcessor {
             IfcType::IfcCircleHollowProfileDef => self.process_circle_hollow(profile),
             IfcType::IfcRectangleHollowProfileDef => self.process_rectangle_hollow(profile),
             IfcType::IfcIShapeProfileDef => self.process_i_shape(profile),
-            IfcType::IfcAsymmetricIShapeProfileDef => self.process_asymmetric_i_shape(profile),
+            IfcType::IfcAsymmetricIShapeProfileDef => self.process_asymmetric_i_shape(profile, decoder),
             IfcType::IfcLShapeProfileDef => self.process_l_shape(profile),
             IfcType::IfcUShapeProfileDef => self.process_u_shape(profile),
             IfcType::IfcTShapeProfileDef => self.process_t_shape(profile),

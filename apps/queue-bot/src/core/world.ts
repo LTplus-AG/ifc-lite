@@ -45,8 +45,8 @@ export interface PrState {
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
-  /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
-  checksIncomplete?: boolean;
+  checksIncomplete?: boolean; // The GitHub layer could not read every check context on the head: an unread one may be red.
+  approvalUnread?: boolean; // A comment after the latest approve-workflows read as null, or an approval without an id: a newer one may block (#13724, #13768).
   unresolvedThreads: number;
   reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
@@ -119,6 +119,7 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
+  updatedAt?: Millis; // last edit; a decision answer counts when this is before the deadline (#13724)
   /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
    * the approval binds to that head. Null or missing for the control issue or when unknown. */
   prHeadSha?: string | null;

@@ -40,6 +40,7 @@ packages/export/src/step-map-unit.ts
 packages/export/src/step-property-set-readers.ts
 packages/export/src/step-georeferencing.ts
 packages/export/src/style-closure.ts
+packages/export/src/visible-entity-ids.ts
 packages/ids/src/bridge/classifications.ts
 packages/ids/src/bridge/data-accessor.ts
 packages/ids/src/bridge/properties.ts
@@ -62,6 +63,7 @@ packages/parser/src/exact-relationship-edges.ts
 packages/parser/src/identity-hints.ts
 packages/parser/src/material-resolver.ts
 packages/parser/src/on-demand-extractors.ts
+packages/parser/src/on-demand-relationships.ts
 packages/parser/src/owning-project.ts
 packages/parser/src/property-unit.ts
 packages/parser/src/property-value-parser.ts

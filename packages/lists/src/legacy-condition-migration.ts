@@ -14,6 +14,7 @@ import {
 } from '@ifc-lite/rules';
 import { isNamePattern } from './name-pattern.js';
 import { COLUMN_SOURCES, type ListDefinition, type PropertyCondition, type UnreadableListCondition } from './types.js';
+import { withUniqueColumnIds } from './unique-column-ids.js';
 
 type MigrationResult = { groups: FilterGroup[]; unreadableConditions: UnreadableListCondition[] };
 type Converted = { rule: FilterRule } | { unreadable: UnreadableListCondition };
@@ -133,8 +134,15 @@ function readGroups(raw: readonly unknown[]): MigrationResult {
   return { groups, unreadableConditions };
 }
 
+/** The column ids a definition's grouping and sort name; read loosely, as saved JSON is unchecked here. */
+function referencedColumnIds({ grouping, sortBy }: Partial<Pick<ListDefinition, 'grouping' | 'sortBy'>>): string[] {
+  const ids: unknown[] = [grouping?.columnId, ...(grouping?.columnIds ?? []), ...(grouping?.sumColumnIds ?? []), sortBy?.columnId];
+  return ids.filter((id): id is string => typeof id === 'string');
+}
+
 /** Normalize a saved definition before it enters the public Lists API:
- * v1 `conditions` and earlier provider-only rows become Rules, idempotently. */
+ * v1 `conditions` and earlier provider-only rows become Rules, and a repeated
+ * column id gets a fresh one (`withUniqueColumnIds`), idempotently. */
 export function migrateLegacyListDefinition(definition: unknown): ListDefinition {
   if (!isSavedListShape(definition)) throw new Error('Invalid saved list definition');
   const { conditions, groups: rawGroups, unreadableConditions: saved, ...rest } = definition as Omit<ListDefinition, 'groups'> & {
@@ -156,7 +164,7 @@ export function migrateLegacyListDefinition(definition: unknown): ListDefinition
     else unreadable.push(converted.unreadable);
   }
   return {
-    ...rest, groups: conjoin(read.groups, rules),
+    ...rest, columns: withUniqueColumnIds(rest.columns, referencedColumnIds(rest)), groups: conjoin(read.groups, rules),
     ...(unreadable.length > 0 || saved !== undefined ? { unreadableConditions: unreadable } : {}),
   } as ListDefinition;
 }

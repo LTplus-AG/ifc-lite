@@ -30,7 +30,7 @@ const ROOT = join(SCRIPTS, '..');
 const GENERATOR = join(SCRIPTS, 'generate-coverage-ledger.mjs');
 const HELPER = join(SCRIPTS, 'lib/entity-table.mjs');
 const SCHEMA_NAMES_HELPER = join(SCRIPTS, 'lib/rust-schema-names.mjs');
-const CREATABLE_HELPER = join(SCRIPTS, 'coverage-ledger-creatable.mjs');
+const LEDGER_SIBLINGS = ['coverage-ledger-creatable.mjs', 'coverage-ledger-fixtures.mjs', 'coverage-ledger-sources.mjs'];
 
 const CREATOR_SOURCE_RELS = readdirSync(join(ROOT, 'packages/create/src'))
   .filter((file) => /^ifc-creator(?:-[a-z0-9-]+)?\.ts$/.test(file) && !file.endsWith('.test.ts') && !file.endsWith('.d.ts'))
@@ -148,7 +148,7 @@ function runOn(overrides = {}, generatorSrc = realGeneratorSrc, nodeArgs = []) {
       join(dir, 'scripts', 'lib/rust-schema-names.mjs'),
       readFileSync(SCHEMA_NAMES_HELPER, 'utf8'),
     );
-    writeFileSync(join(dir, 'scripts', 'coverage-ledger-creatable.mjs'), readFileSync(CREATABLE_HELPER, 'utf8'));
+    for (const sibling of LEDGER_SIBLINGS) writeFileSync(join(dir, 'scripts', sibling), readFileSync(join(SCRIPTS, sibling), 'utf8'));
     writeFileSync(join(dir, 'scripts', 'generate-coverage-ledger.mjs'), generatorSrc);
 
     const r = spawnSync(

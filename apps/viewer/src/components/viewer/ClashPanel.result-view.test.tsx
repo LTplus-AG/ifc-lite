@@ -10,6 +10,7 @@
  *     change drops that select-all but keeps individual picks;
  *   - the BCF archive export is scoped to the selected / filtered / all
  *     findings, pinned when the dialog opens.
+ * Also pins the "On select" focus-mode buttons (#13703 follow-up, #13380).
  */
 
 import '@/test/setup-dom.js';
@@ -19,6 +20,7 @@ import { act } from 'react';
 import type { Clash, ClashResult, ClashRuleCoverage, ClashSeverity } from '@ifc-lite/clash';
 import { clashReviewKey } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
+import { CLASH_FOCUS_MODES } from '@/store/slices/clashSlice.types';
 import { cleanup, click, render } from '@/test/render.js';
 import { ClashPanel } from './ClashPanel.js';
 
@@ -206,5 +208,20 @@ describe('Clash BCF archive scope (U02, #6925)', () => {
     await act(async () => { useViewerStore.getState().toggleClashStatusFilter('resolved'); });
     await act(async () => { radio('filtered').click(); });
     assert.equal(previewClashes(), 2, 'the filtered scope was pinned when the dialog opened');
+  });
+});
+
+describe('Clash panel on-select focus mode (#13703 follow-up)', () => {
+  // That a new mode gets a label is a compile-time check in `clash/focus-mode.ts`;
+  // this guards that each mode renders, in the slice order, and selects itself.
+  it('offers one button per focus mode in the slice order, and a press selects only that mode', async () => {
+    const ui = await mount(result([clash('c1', 'IfcWall', 'major')]));
+    const buttons = () => [...ui.querySelectorAll<HTMLButtonElement>('[data-tour="clash-focus-mode"] button')];
+    assert.deepEqual(buttons().map((b) => text(b).trim()), ['Highlight', 'Isolate', 'Ghost'], 'one button per mode, in CLASH_FOCUS_MODES order');
+    for (const [index, mode] of CLASH_FOCUS_MODES.entries()) {
+      await act(async () => { click(buttons()[index]); });
+      assert.equal(useViewerStore.getState().clashFocusMode, mode, `button ${index} selects ${mode}`);
+      assert.deepEqual(buttons().map((b) => b.getAttribute('aria-pressed')), CLASH_FOCUS_MODES.map((m) => String(m === mode)), `only ${mode} is pressed`);
+    }
   });
 });

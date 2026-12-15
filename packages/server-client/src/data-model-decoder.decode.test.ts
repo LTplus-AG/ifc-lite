@@ -120,15 +120,17 @@ function section(bytes: Uint8Array): Uint8Array[] {
   return [u32le(bytes.length), bytes];
 }
 
-function entitiesTable(rows: { id: number; type: string; globalId: string; name: string }[]) {
+function entitiesTable(
+  rows: { id: number; type: string; globalId: string; name: string; hasGeometry?: boolean }[],
+) {
   return new arrow.Table({
     entity_id: arrow.vectorFromArray(rows.map((r) => r.id), new arrow.Uint32()),
     type_name: arrow.vectorFromArray(rows.map((r) => r.type), new arrow.Utf8()),
     global_id: arrow.vectorFromArray(rows.map((r) => r.globalId), new arrow.Utf8()),
     name: arrow.vectorFromArray(rows.map((r) => r.name), new arrow.Utf8()),
     has_geometry: arrow.vectorFromArray(
-      rows.map(() => 1),
-      new arrow.Uint8()
+      rows.map((r) => r.hasGeometry ?? true),
+      new arrow.Bool()
     ),
   });
 }
@@ -475,6 +477,52 @@ describe('decodeDataModel — bounding controls (well-formed buffers still decod
     expect(model.classifications).toEqual([]);
     expect(model.materials).toEqual([]);
     expect(model.documents).toEqual([]);
+  });
+
+  describe('has_geometry flag column (#13755)', () => {
+    const decodeFlags = async (hasGeometry: unknown, maxRowGroupSize?: number) => {
+      const ids = [1, 2, 3, 4];
+      const text = (prefix: string) => arrow.vectorFromArray(ids.map((id) => `${prefix}${id}`), new arrow.Utf8());
+      const table = nullableTable({
+        entity_id: arrow.vectorFromArray(ids, new arrow.Uint32()),
+        type_name: text('IfcWall'),
+        global_id: text('GUID-'),
+        name: text('E'),
+        ...(hasGeometry ? { has_geometry: hasGeometry } : {}),
+      });
+      const model = await decodeDataModel(
+        buildDataModelBuffer({ entitiesBytes: toParquetBytes(table, maxRowGroupSize) }),
+      );
+      return {
+        rows: ids.map((id) => model.entities.get(id)?.has_geometry),
+        column: Array.from(model.entities.columns.hasGeometry),
+      };
+    };
+
+    it('reads a Boolean column, the server writer type, per row', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([true, false, false, true], new arrow.Bool()));
+      expect(r.rows).toEqual([true, false, false, true]);
+      expect(r.column).toEqual([1, 0, 0, 1]);
+    });
+
+    it('keeps row alignment across row groups', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([false, true, true, false], new arrow.Bool()), 1);
+      expect(r.rows).toEqual([false, true, true, false]);
+    });
+
+    it('reads a null Boolean slot as false', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([true, null, false, true], new arrow.Bool()));
+      expect(r.rows).toEqual([true, false, false, true]);
+    });
+
+    it('reads a Uint8 0/1 column the same way', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([0, 1, 1, 0], new arrow.Uint8()));
+      expect(r.rows).toEqual([false, true, true, false]);
+    });
+
+    it('rejects a table with no has_geometry column instead of defaulting it', async () => {
+      await expect(decodeFlags(undefined)).rejects.toThrow(/missing has_geometry column/);
+    });
   });
 
   it('round-trips the relationships `rel_id` column when the server sends it (v6 payload)', async () => {

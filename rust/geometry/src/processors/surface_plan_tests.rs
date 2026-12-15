@@ -82,3 +82,39 @@ fn a_missing_extruded_direction_is_refused_and_counted() {
     let (result, _) = run("$");
     assert!(result.unwrap_err().to_string().contains("missing ExtrudedDirection"));
 }
+
+#[test]
+fn extrusions_preserve_segment_direction_and_distinct_depths_13373() {
+    use crate::processors::extrusion_params::ExtrusionParams;
+
+    let data = "\
+        #1=IFCCARTESIANPOINT((0.,0.));\
+        #2=IFCCARTESIANPOINT((2.,0.));\
+        #3=IFCCARTESIANPOINT((2.,1.));\
+        #4=IFCPOLYLINE((#1,#2));\
+        #5=IFCPOLYLINE((#3,#2));\
+        #6=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#4);\
+        #7=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.F.,#5);\
+        #8=IFCCOMPOSITECURVE((#6,#7),.F.);\
+        #9=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#8);\
+        #10=IFCDIRECTION((0.,0.,3.));\
+        #11=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,1.);\
+        #12=IFCEXTRUDEDAREASOLIDTAPERED(#11,$,#10,5.,#11);\
+        #900=IFCSURFACEOFLINEAREXTRUSION(#9,$,#10,4.);";
+    let strip = lower(data, None).unwrap().evaluate();
+    assert_eq!(strip.indices.len(), 12);
+    assert_eq!(
+        strip.positions,
+        [
+            0., 0., 0., 2., 0., 0., 2., 1., 0.,
+            0., 0., 4., 2., 0., 4., 2., 1., 4.,
+        ]
+    );
+
+    let mut decoder = EntityDecoder::new(data);
+    let solid = decoder.decode_by_id(12).unwrap();
+    let params = ExtrusionParams::decode(&solid, &mut decoder, "ExtrudedAreaSolidTapered").unwrap();
+    assert_eq!(params.depth, 5.);
+    assert_eq!(params.direction, crate::Vector3::new(0., 0., 3.));
+    assert!(params.position.is_none());
+}

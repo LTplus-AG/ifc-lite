@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Writing one model's planned lines: container pruning, style flattening,
+//! id remapping, schema conversion, single-parent claims, and GlobalId
+//! reconciliation, in that order. Moved verbatim out of `export_merged_models`.
+
+use std::collections::HashSet;
+
+use super::super::guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidRecord};
+use super::super::line_edit::{self, rewrite_refs, LineDecision};
+use super::super::plan::{self, ModelIndex, ModelPlan};
+use super::super::MergedStats;
+use super::{MergeRun, MergeSetup};
+use crate::schema_style_flatten::{Flat, StyleFlatten};
+use crate::schema_unrepresented::UnrepresentedEntityError;
+use crate::schema_unrooted_upgrade::Upgrade;
+
+/// Whether a line of this model is written at all: it is in the visible
+/// closure and the plan does not skip it.
+#[derive(Clone, Copy)]
+pub(super) struct Writes<'p> {
+    pub(super) included: &'p HashSet<u32>,
+    pub(super) plan: &'p ModelPlan,
+}
+
+impl Writes<'_> {
+    pub(super) fn contains(self, id: u32) -> bool {
+        self.included.contains(&id) && !self.plan.skip.contains(&id)
+    }
+}
+
+/// One model's planned pass, as each of its written lines reads it.
+pub(super) struct ModelPass<'p, 'c> {
+    pub(super) i: usize,
+    pub(super) is_first: bool,
+    pub(super) compatible: bool,
+    pub(super) effective_scale: f64,
+    pub(super) index: &'p ModelIndex<'c>,
+    pub(super) plan: &'p ModelPlan,
+    pub(super) writes: Writes<'p>,
+    pub(super) dropped_containers: Option<&'p HashSet<u32>>,
+    pub(super) salt: &'p str,
+    pub(super) source_schema: &'p str,
+    pub(super) converting: bool,
+    pub(super) upgrading: Option<Upgrade>,
+    pub(super) preserve_latin1: bool,
+    pub(super) flatten: StyleFlatten,
+    pub(super) reserved: Option<HashSet<String>>,
+}
+
+impl<'r> MergeRun<'r> {
+    /// Write line `id` of the model `pass` covers, unless pruning, flattening
+    /// or conversion leaves nothing to write.
+    pub(super) fn emit_line(
+        &mut self,
+        setup: &'r MergeSetup<'_, '_>,
+        pass: &mut ModelPass<'_, 'r>,
+        id: u32,
+        out: &mut String,
+        stats: &mut MergedStats,
+    ) -> Result<(), UnrepresentedEntityError> {
+        let (schema, offset, index) = (setup.schema, self.offset, pass.index);
+        let Some(bytes) = index.line_bytes(id) else { return Ok(()) };
+        let source_text = pass.preserve_latin1.then(|| crate::schema_typed_properties::source_text(bytes, true));
+        let bytes = source_text.as_deref().map_or(bytes, str::as_bytes);
+        // A dropped container is never written, and any line naming one is
+        // rewritten without it (or dropped with it), so the merge emits no
+        // reference to a line it did not write — no clean-up pass needed.
+        let mut pruned: Option<String> = None;
+        if let Some(dropped) = pass.dropped_containers {
+            if dropped.contains(&id) {
+                return Ok(());
+            }
+            match line_edit::decide_line(&String::from_utf8_lossy(bytes), dropped) {
+                LineDecision::Skip => return Ok(()),
+                LineDecision::Rewrite(text) => pruned = Some(text),
+                LineDecision::Keep => {}
+            }
+        }
+        if pass.flatten.drops(id) {
+            return Ok(());
+        }
+        match pass.flatten.bytes(pass.source_schema, pruned.as_deref().map_or(bytes, str::as_bytes)) {
+            Flat::Drop => return Ok(()),
+            Flat::Write(text) => pruned = Some(text),
+            Flat::Keep => {}
+        }
+        let bytes: &[u8] = pruned.as_deref().map_or(bytes, str::as_bytes);
+        let plan = pass.plan;
+        let remapped = if offset == 0 && plan.shared_remap.is_empty() {
+            String::from_utf8_lossy(bytes).into_owned()
+        } else {
+            rewrite_refs(bytes, offset, &|n| plan.shared_remap.get(&n).copied())
+        };
+        let final_text = if pass.converting {
+            // Pass the remapped id so a proxy that needs a generated GlobalId
+            // has a distinct seed even when two models share the same local id.
+            //
+            // Falls back to the UNCONVERTED line for unknown types: the
+            // merged API has no fallible signature (a separate, deliberate
+            // change; the TS twin documents the same scope, #5114), and a
+            // non-rooted type with no target representation is COMMON input
+            // (any IFC4 model with tessellated geometry), so panicking would
+            // abort a merge the single-model path only mis-converted before
+            // #5116, and wasm cannot unwind. Reported in `stats.warnings`.
+            match crate::schema_convert::convert_step_line(
+                &remapped,
+                pass.source_schema,
+                schema,
+                id.saturating_add(offset),
+                &mut self.slot_fill,
+                Some(&mut self.checks),
+            ) {
+                Ok(text) => text,
+                Err(e) if e.reason.is_some() => return Err(e),
+                Err(e) => {
+                    self.unrepresented_types_kept.insert(e.entity_type);
+                    remapped
+                }
+            }
+        } else {
+            remapped
+        };
+
+        if final_text.is_empty() && self.checks.boundaries.left_out(id.saturating_add(offset)) { self.upgrade.omitted.insert(id.saturating_add(offset)); }
+        let ty = index.type_of.get(&id).map_or("", String::as_str);
+        let Some(final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| self.parents.claim(ty, t, !pass.is_first && pass.compatible)) else { return Ok(()) }; // empty: not written (#10763)
+        let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
+
+        self.upgrade.note(pass.upgrading, schema, ty, id.saturating_add(offset), &final_text);
+        out.push_str(&final_text);
+        out.push('\n');
+        stats.written += 1;
+        Ok(())
+    }
+
+    /// Record the GlobalId `final_text` is written under, re-stamping the line
+    /// when an earlier model already emitted that GlobalId.
+    fn reconcile_guid(
+        &mut self,
+        setup: &'r MergeSetup<'_, '_>,
+        pass: &mut ModelPass<'_, 'r>,
+        id: u32,
+        ty: &str,
+        mut final_text: String,
+    ) -> String {
+        let offset = self.offset;
+        let has_guid_slot = pass.plan.local_guids.contains_key(&id) || (pass.converting && is_rooted_entity_type(ty));
+        let Some(mut emitted) = has_guid_slot.then(|| read_leading_guid(&final_text)).flatten() else { return final_text };
+        // A schema-conversion placeholder (an alignment/linear entity
+        // downgraded to IFCPROXY) is minted at emit time, AFTER GlobalId
+        // reconciliation, so it can still collide with a rooted GlobalId an
+        // earlier model already emitted. Reconciliation never saw it —
+        // re-stamp it here so the merged file keeps no duplicate GlobalIds
+        // (Greptile P1 #2952).
+        if self.emitted_guids.contains(&emitted) {
+            let (index, plan, writes, dropped_containers) = (pass.index, pass.plan, pass.writes, pass.dropped_containers);
+            let emitted_guids = &self.emitted_guids;
+            let reserved = pass.reserved.get_or_insert_with(|| plan::reserved_guids(plan.local_guids.iter()
+                .filter(|(id, _)| writes.contains(**id) && !dropped_containers.is_some_and(|d| d.contains(id)))
+                .map(|(id, g)| (index.type_of.get(id).map_or("", String::as_str), g.as_str())), emitted_guids));
+            let minted = self.minter.mint(&emitted, pass.salt, &self.emitted_guids, reserved);
+            if plan.kept_apart.contains(&id) { self.kept_apart.note(&emitted, &minted, id.saturating_add(offset)); }
+            final_text = replace_global_id(&final_text, &minted);
+            emitted = minted;
+        }
+        self.guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: pass.effective_scale,
+            can_unify: can_unify_by_global_id(ty, pass.converting.then_some(&final_text)), source: setup.origins[pass.i].record(pass.index.line_bytes(id)) });
+        self.emitted_guids.insert(emitted);
+        final_text
+    }
+}

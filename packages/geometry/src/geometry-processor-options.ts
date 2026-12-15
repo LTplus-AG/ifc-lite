@@ -16,8 +16,10 @@ export interface GeometryProcessorOptions {
    * keep all geometry on the flat path or its opaque repeated occurrences are dropped.
    */
   enableInstancing?: boolean;
-  /** Emit compact `IFGP` binary GPU parametric descriptors for standalone extrusions & sweeps (off by default). */
+  /** Emit IFGP descriptors. With no class mask, true opts in to all classes. */
   gpuParametric?: boolean;
+  /** IFGP kind bits. A nonzero mask opts in unless gpuParametric is false. */
+  gpuParametricClassMask?: number;
   /**
    * Tessellation detail level for curved geometry (issue #976):
    * `'lowest' | 'low' | 'medium' | 'high' | 'highest'`. Unset/`'medium'`

@@ -18,24 +18,22 @@
  * only while counters are on.
  */
 
-import type { StateCreator, StoreMutatorIdentifier } from 'zustand';
+import type { StateCreator } from 'zustand';
 import { perfCount, perfCounters } from '@ifc-lite/load-trace';
 
-export function withStoreChurnCounters<
-  T,
-  Mps extends [StoreMutatorIdentifier, unknown][] = [],
-  Mcs extends [StoreMutatorIdentifier, unknown][] = [],
->(creator: StateCreator<T, Mps, Mcs>): StateCreator<T, Mps, Mcs> {
-  return ((set: (...a: unknown[]) => void, get: unknown, api: { setState: unknown; subscribe: (l: (...a: unknown[]) => void) => () => void }) => {
-    const countedSet = (...args: unknown[]) => {
+export function withStoreChurnCounters<T>(creator: StateCreator<T>): StateCreator<T> {
+  return (set, get, api) => {
+    // zustand's setState is overloaded on `replace`; forward the caller's
+    // arguments untouched rather than re-picking an overload.
+    const countedSet: typeof set = (...args: unknown[]) => {
       perfCount('store.setState');
-      set(...args);
+      Reflect.apply(set, undefined, args);
     };
     api.setState = countedSet;
     const subscribe = api.subscribe;
     api.subscribe = (listener) => subscribe(perfCounters.enabled
-      ? (...args: unknown[]) => { perfCount('store.notifications'); listener(...args); }
+      ? (state, previous) => { perfCount('store.notifications'); listener(state, previous); }
       : listener);
-    return (creator as unknown as (...a: unknown[]) => T)(countedSet, get, api);
-  }) as unknown as StateCreator<T, Mps, Mcs>;
+    return creator(countedSet, get, api);
+  };
 }

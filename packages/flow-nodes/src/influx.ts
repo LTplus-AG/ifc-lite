@@ -5,7 +5,7 @@
 /** Pure InfluxDB 2 adapters shared by the headless recipe and viewer (#8090).
  * No Flow execution, DOM, storage or environment access. */
 import type { Row, Table } from '@ifc-lite/flow';
-import { parseCsvText } from './csv-parse.js';
+import { parseCsvText } from '@ifc-lite/data';
 import { queryRequest, type InfluxSelection } from './influx-query.js';
 import { dataTable, latestPerSeries } from './influx-table.js';
 export { queryRequest, dataTable, latestPerSeries };

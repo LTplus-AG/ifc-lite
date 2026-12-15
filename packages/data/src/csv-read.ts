@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A minimal RFC 4180 CSV text parser, split out of `csv-nodes.ts` so that
- * module stays small. This is a READER, not the CWE-1236 escaper — writing
- * goes through `@ifc-lite/export`'s `tableToCsv`/`escapeCsvCell`, the one
- * canonical implementation `scripts/check-csv-escaper-copies.mjs` gates.
+ * The RFC 4180 CSV text reader shared by `@ifc-lite/flow-nodes` (CSV and
+ * Influx nodes) and `@ifc-lite/mutations` (`CsvConnector`). It lives here
+ * because mutations cannot depend on flow-nodes, and both depend on this package.
+ * This is a READER, not the CWE-1236 escaper — writing goes through
+ * `@ifc-lite/export`'s `tableToCsv`/`escapeCsvCell`, the one canonical
+ * implementation `scripts/check-csv-escaper-copies.mjs` gates.
  *
  * Handles quoted fields (`"a,b"`), doubled-quote escaping (`"a""b"` → `a"b`),
  * and both `\n` and `\r\n` line endings. A field is never dropped: a row with
@@ -15,7 +17,7 @@
  * silently truncating or padding.
  */
 
-interface CsvParseRow {
+export interface CsvParseRow {
   readonly fields: readonly string[];
   /** True when this row's field count does not match the header's. */
   readonly fieldCountMismatch: boolean;
@@ -65,7 +67,9 @@ function splitRows(text: string, delimiter: string, strict: boolean): string[][]
     }
     if (strict && afterQuote && ch !== delimiter && ch !== '\r' && ch !== '\n') throw new Error('Malformed CSV quoting');
     if (strict && ch === '"' && field.length > 0) throw new Error('Malformed CSV quoting');
-    if (ch === '"' && field.length === 0) {
+    // Lenient mode also opens a quote after spaces (`a, "b,c"`), as hand-written CSV has them.
+    if (ch === '"' && (field.length === 0 || (!strict && field.trim() === ''))) {
+      field = '';
       inQuotes = true;
       i += 1;
       continue;
@@ -88,7 +92,8 @@ function splitRows(text: string, delimiter: string, strict: boolean): string[][]
     field += ch;
     i += 1;
   }
-  if (strict && inQuotes) throw new Error('Unclosed CSV quote');
+  // Never lenient: an unclosed quote would read the rest of the file into one cell.
+  if (inQuotes) throw new Error('Unclosed CSV quote');
   // A trailing field/row with no terminating newline is still real content.
   if (field.length > 0 || row.length > 0) pushRow();
   return rows;

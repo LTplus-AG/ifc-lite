@@ -40,7 +40,7 @@ export {
   type BulkQueryPreview,
   type BulkQueryResult,
 } from './bulk-query-engine.js';
-export { BULK_WRITABLE_ATTRIBUTES } from './bulk-attribute-action.js';
+export { BULK_WRITABLE_ATTRIBUTES, effectiveClass } from './bulk-attribute-action.js';
 export {
   CsvConnector,
   type CsvRow,
@@ -54,6 +54,7 @@ export {
 } from './csv-connector.js';
 export { buildMatchContext, matchRowAgainstContext } from './csv-match.js';
 export { parseValue, PARSE_INVALID } from './csv-parse-value.js';
+export { parseCsv, resolveTargetPset } from './csv-text.js';
 export {
   changeSetToOps,
   deriveEntityIdentity,

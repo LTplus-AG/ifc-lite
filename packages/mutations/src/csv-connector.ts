@@ -15,8 +15,9 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import type { Mutation } from './types.js';
 import { checkMutationGuard, type MutationGuard } from './mutation-guard.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
+import { effectiveClass } from './bulk-attribute-action.js';
 import { buildMatchContext, matchRowAgainstContext, type CsvRow, type MatchStrategy, type MatchResult } from './csv-match.js';
-import { autoDetectCsvMappings, parseCsv, type CsvParseOptions, type PropertyMapping } from './csv-text.js';
+import { autoDetectCsvMappings, parseCsv, resolveTargetPset, type CsvParseOptions, type PropertyMapping } from './csv-text.js';
 
 // The indexed matching engine (csv-match.ts, #5167 task 3.1) and CSV text
 // parsing with header auto-mapping (csv-text.ts) live in sibling modules so
@@ -140,9 +141,19 @@ export class CsvConnector {
       if (match.matchedEntityIds.length === 0) continue;
 
       for (const entityId of match.matchedEntityIds) {
+        const ifcClass = effectiveClass(this.entities, this.mutationView, entityId);
         for (const propMapping of mapping.propertyMappings) {
           const rawValue = match.row[propMapping.sourceColumn];
           if (rawValue === undefined || rawValue === '') continue;
+
+          const targetPset = resolveTargetPset(propMapping.targetPset, ifcClass);
+          if (targetPset === null) {
+            warnings?.push(
+              `Row ${match.rowIndex}: entity #${entityId} has no known IFC class for ` +
+                `${propMapping.targetPset}.${propMapping.targetProperty} — skipped`
+            );
+            continue;
+          }
 
           const value = propMapping.transform
             ? propMapping.transform(rawValue)
@@ -152,14 +163,14 @@ export class CsvConnector {
             warnings?.push(
               `Row ${match.rowIndex}: could not parse "${rawValue}" in column ` +
                 `"${propMapping.sourceColumn}" as ${PropertyValueType[propMapping.valueType]} ` +
-                `for ${propMapping.targetPset}.${propMapping.targetProperty} — skipped`
+                `for ${targetPset}.${propMapping.targetProperty} — skipped`
             );
             continue;
           }
 
           applied.push(this.mutationView.setProperty(
             entityId,
-            propMapping.targetPset,
+            targetPset,
             propMapping.targetProperty,
             value,
             propMapping.valueType

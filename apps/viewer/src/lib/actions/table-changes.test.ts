@@ -76,6 +76,15 @@ test('Name keys refuse the wall whose type carries the same Name; Tag keys resol
   assert.deepEqual(byTag.batches[0].changes.map((c) => c.target.globalId), [W.left]);
 });
 
+test('a Pset_{Class}Common column names each element\'s own common set (#13761)', async () => {
+  await installSampleModel();
+  const conversion = tableToModelChanges(useViewerStore.getState(), { modelId: 'sample', rows: [{ GlobalId: W.rightBack, Fire: 'EI90' }],
+    mapping: mapping({ columns: [{ column: 'Fire', target: 'property', pset: 'Pset_{Class}Common', name: 'FireRating', valueType: 'text' }] }) });
+  assert.deepEqual(conversion.issues, []);
+  assert.deepEqual(conversion.batches.flatMap((batch) => batch.changes).map((c) => c.op === 'property.set' ? [c.pset, c.name, c.value] : c.op),
+    [['Pset_WallCommon', 'FireRating', 'EI90']]);
+});
+
 test('a unit that does not fit the target and an existing value are reported, not written', async () => {
   await installSampleModel();
   const conversion = tableToModelChanges(useViewerStore.getState(), { modelId: 'sample',

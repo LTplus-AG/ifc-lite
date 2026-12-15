@@ -7,8 +7,7 @@
  * connector (issue #5167 phase 3.2): a mapping spreadsheet in, typed
  * `Table` rows out, and back.
  *
- * Reading is `csv-parse.ts`'s own RFC 4180 parser (there is no existing
- * reusable one — `CsvConnector`'s is private). Writing goes through
+ * Reading is `@ifc-lite/data`'s shared RFC 4180 reader (`parseCsvText`). Writing goes through
  * `@ifc-lite/export`'s `tableToCsv`, which is itself built on the ONE
  * canonical CWE-1236 escaper (`escapeCsvCell`) — this module never touches
  * formula-injection guarding directly, so `scripts/check-csv-escaper-copies.mjs`
@@ -21,7 +20,7 @@ import type { Cell, Column, ColumnType, Table } from '@ifc-lite/flow';
 import { COLUMN_TYPES } from '@ifc-lite/flow';
 import { SCALAR_ITEM, SCALAR_LIST, TABLE_ITEM, type FlowNodeDef } from './host.js';
 import { VALUE_TYPE_BY_COLUMN_TYPE, tableOf } from './table-nodes.js';
-import { parseCsvText } from './csv-parse.js';
+import { parseCsvText } from '@ifc-lite/data';
 
 interface ColumnSpec {
   readonly name: string;

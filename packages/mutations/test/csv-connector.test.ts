@@ -123,8 +123,8 @@ describe('CsvConnector.autoDetectMappings', () => {
     const mappings = connector.autoDetectMappings(['GlobalId', 'Fire Rating', 'loadbearing', 'Manufacturer', ' Cost (CHF) ', 'id']);
 
     expect(mappings).toEqual([
-      { sourceColumn: 'Fire Rating', targetPset: 'Pset_WallCommon', targetProperty: 'FireRating', valueType: PropertyValueType.String },
-      { sourceColumn: 'loadbearing', targetPset: 'Pset_WallCommon', targetProperty: 'LoadBearing', valueType: PropertyValueType.Boolean },
+      { sourceColumn: 'Fire Rating', targetPset: 'Pset_{Class}Common', targetProperty: 'FireRating', valueType: PropertyValueType.String },
+      { sourceColumn: 'loadbearing', targetPset: 'Pset_{Class}Common', targetProperty: 'LoadBearing', valueType: PropertyValueType.Boolean },
       { sourceColumn: 'Manufacturer', targetPset: 'Pset_ManufacturerTypeInformation', targetProperty: 'Manufacturer', valueType: PropertyValueType.String },
       { sourceColumn: ' Cost (CHF) ', targetPset: 'Pset_Custom', targetProperty: 'Cost_CHF', valueType: PropertyValueType.String },
     ]);
@@ -843,6 +843,113 @@ describe('CsvConnector.generateMutations: boolean columns', () => {
     // IFC LOGICAL's UNKNOWN has no boolean to land on; `false` would be a
     // fact the sheet did not state (#5427).
     expect(importCell('UNKNOWN', PropertyValueType.Logical)).toBeUndefined();
+  });
+});
+
+describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
+  it('1: keeps a quoted line break inside its cell instead of splitting the row', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,Description\nG1,"Line one\nLine two"\nG2,x')).toEqual([
+      { GlobalId: 'G1', Description: 'Line one\nLine two' },
+      { GlobalId: 'G2', Description: 'x' },
+    ]);
+  });
+
+  it('2: reads a stray quote inside an unquoted cell as a literal, without merging columns', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A,B,C\nabc,Pipe 2" steel,EI60')).toEqual([{ A: 'abc', B: 'Pipe 2" steel', C: 'EI60' }]);
+  });
+
+  it('3: keeps an empty first cell in place with a tab delimiter', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A\tB\n\tx', { delimiter: '\t' })).toEqual([{ A: '', B: 'x' }]);
+  });
+
+  it('4: skips blank lines before the header', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('\n\nGlobalId,FireRating\nabc,EI60')).toEqual([{ GlobalId: 'abc', FireRating: 'EI60' }]);
+  });
+
+  it('5: keeps cells under a repeated header and past the header width', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,Note,Note\nabc,first,second,extra')).toEqual([
+      { GlobalId: 'abc', Note: 'first', Note_2: 'second', col4: 'extra' },
+    ]);
+  });
+
+  it('1b: opens a quoted cell after spaces, as hand-written CSV puts them', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId, Description\nG1, "Wall, external"')).toEqual([{ GlobalId: 'G1', Description: 'Wall, external' }]);
+  });
+
+  it('1c: refuses a quote that never closes instead of reading the rest of the file into one cell', () => {
+    const { connector } = makeConnector([]);
+
+    expect(() => connector.parse('GlobalId,Note\nG1,"oops\nG2,ok\nG3,ok')).toThrow(/quote/i);
+  });
+
+  it('5b: an overflow cell never overwrites a header already named col<N>', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,col3\nG1,EI60,extra')).toEqual([{ GlobalId: 'G1', col3: 'EI60', col3_2: 'extra' }]);
+  });
+
+  it('6: never auto-maps to an empty or shared property name', () => {
+    const { connector } = makeConnector([]);
+
+    const names = connector.autoDetectMappings(['(%)', 'Cost (CHF)', 'Cost CHF']).map((m) => m.targetProperty);
+
+    expect(names).toEqual(['Column_1', 'Cost_CHF', 'Cost_CHF_2']);
+  });
+
+  it('7: writes an auto-mapped common property to each element\'s own Pset_<Class>Common', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall', name: 'Wall' },
+      { expressId: 2, globalId: 'guid-door', name: 'Door' },
+      { expressId: 3, globalId: 'guid-wsc', name: 'Wall standard case' },
+      { expressId: 4, globalId: 'guid-wtype', name: 'Wall type' },
+    ]);
+    const classes: Record<number, string> = { 1: 'IfcWall', 2: 'IfcDoor', 3: 'IfcWallStandardCase', 4: 'IfcWallType' };
+    entities.getTypeName = (id: number) => classes[id] ?? 'Unknown';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings);
+    const content = 'GlobalId,Fire Rating\nguid-wall,EI30\nguid-door,EI60\nguid-wsc,EI90\nguid-wtype,EI120';
+    const [header] = connector.parse(content).map((row) => Object.keys(row));
+
+    const stats = connector['import'](content, {
+      matchStrategy: { type: 'globalId', column: 'GlobalId' },
+      propertyMappings: connector.autoDetectMappings(header),
+    });
+
+    expect(stats.errors).toEqual([]);
+    expect(view.getPropertyValue(1, 'Pset_WallCommon', 'FireRating')).toBe('EI30');
+    expect(view.getPropertyValue(2, 'Pset_DoorCommon', 'FireRating')).toBe('EI60');
+    expect(view.getPropertyValue(2, 'Pset_WallCommon', 'FireRating')).toBeNull();
+    expect(view.getPropertyValue(3, 'Pset_WallCommon', 'FireRating')).toBe('EI90');
+    expect(view.getPropertyValue(4, 'Pset_WallCommon', 'FireRating')).toBe('EI120');
+  });
+
+  it('7b: names the resolved set, not the template, when a cell cannot be parsed', () => {
+    const { entities, strings } = makeEntities([{ expressId: 2, globalId: 'guid-door', name: 'Door' }]);
+    entities.getTypeName = () => 'IfcDoor';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings);
+    const content = 'GlobalId,Load Bearing\nguid-door,maybe';
+
+    const stats = connector['import'](content, {
+      matchStrategy: { type: 'globalId', column: 'GlobalId' },
+      propertyMappings: connector.autoDetectMappings(['GlobalId', 'Load Bearing']),
+    });
+
+    expect(stats.warnings?.join('\n')).toContain('Pset_DoorCommon.LoadBearing');
   });
 });
 

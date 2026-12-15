@@ -11,6 +11,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { disabled, invalidInput, stale, unavailable } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
+import { checkGeorefEditFields, type GeorefEditInput } from './georef-edit-fields';
 
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
@@ -29,7 +30,6 @@ function refuseForeignPreview(c: OperationContext) {
   if (useViewerStore.getState().modelPlacement.preview?.modelIds.some(id => id !== c.model.id)) throw unavailable('Finish or cancel the reposition preview of another model first.');
 }
 function expected(value: number) { if (useViewerStore.getState().modelPlacement.revision !== value) throw stale('The placement revision changed. Inspect again.'); }
-type GeorefEditInput = { entity: 'mapConversion' | 'projectedCRS'; fields: Array<{ field: string; value: string | number; oldValue: string | number | null }> };
 export const placementOperations = [
   operation({ ...meta('placement.read', 'Read native whole-model placements and the current numerical preview. Engineering coordinates are IFC Z-up metres; rotations are radians.'), effects: ['read'], capability: 'read' }, emptySchema, () => out(inspect())),
   operation<{ delta: [number, number, number]; model_ids?: string[] | null; placement_revision: number }>(meta('placement.translation.preview', 'Start an explicit native reposition session for the selected model or an explicit model_ids set and preview a numerical engineering Z-up metre translation. Refuses an existing interactive preview.'), {
@@ -72,16 +72,9 @@ export const placementOperations = [
     const effective = getEffectiveGeoreference(c.model.store, useViewerStore.getState().models.get(c.model.id)?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id));
     // Read-only by the file's own reading, as the panel judges it: the merged one drops `operation` once edited.
     if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || isReadOnlyCoordinateOperation(extractGeoreferencingOnDemand(c.model.store))) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
-    const value = effective?.[i.entity];
-    const allowed = i.entity === 'mapConversion' ? ['eastings', 'northings', 'orthogonalHeight', 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] : ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'];
-    for (const field of i.fields) {
-      if (!allowed.includes(field.field)) throw invalidInput('invalid-value', 'Unsupported native georeference field.');
-      const type = i.entity === 'mapConversion' ? 'number' : 'string';
-      if (typeof field.value !== type || (field.oldValue !== null && typeof field.oldValue !== type)) throw invalidInput('invalid-value', 'Wrong georeference field value type.');
-      if (typeof field.value === 'number' && (!Number.isFinite(field.value) || (['scale', 'factorX', 'factorY', 'factorZ'].includes(field.field) && field.value <= 0))) throw invalidInput('invalid-value', 'Invalid georeference numeric value.');
-    }
-    // Every input error first, so a caller who re-inspects after a stale refusal is not refused again for its input.
-    for (const field of i.fields) if (((value as unknown as Record<string, unknown> | undefined)?.[field.field] ?? null) !== field.oldValue) throw stale('The georeference value changed.');
+    const refusal = checkGeorefEditFields(i, effective);
+    if (refusal?.kind === 'invalid') throw invalidInput('invalid-value', refusal.message);
+    if (refusal?.kind === 'stale') throw stale(refusal.message);
     return out(c.commit(() => { const permission = mutationPermission(useViewerStore.getState(), c.model.id); if (!permission.allowed) throw mutationRefusal(permission.reason, c.model.id);
       useViewerStore.getState().setGeorefFields(c.model.id, i.entity, i.fields.map(field => ({ ...field, oldValue: field.oldValue ?? undefined }))); return { changed: i.fields.length }; }));
   }),

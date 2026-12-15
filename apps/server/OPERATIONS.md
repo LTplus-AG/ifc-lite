@@ -48,9 +48,11 @@ limit = min(max(model x IFC_PARSE_MEM_FACTOR, IFC_PARSE_MEM_MIN_MB), budget - mo
 The request is charged its model plus this limit, so the limits of the
 parses running at once never add up past the budget. On a budget too small
 for the floor beside the model the limit is what is left, below the floor,
-so a small deployment still parses (a 100 MB model on a 200 MB budget gets
-100 MB); a model that fills the whole budget is refused with `413
-MEMORY_BUDGET_EXCEEDED`.
+so a small deployment still parses on the full routes (a 100 MB model on a
+200 MB budget gets 100 MB); a model that fills the whole budget is refused
+with `413 MEMORY_BUDGET_EXCEEDED`. A stream's worker always gets that limit
+less the server's reserve (see below), so on any budget a model a full route
+parses can end a stream in a `PARSE_MEMORY_LIMIT` error.
 
 | Variable | Default | Meaning |
 |---|---|---|

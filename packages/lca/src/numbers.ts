@@ -43,30 +43,43 @@ export function numbers(text: string): NameNumber[] {
   return scanAffirmed(affirmed(text)).found.map(nameNumber);
 }
 
-const THICKNESS_LABEL = /(?:^|[^a-z])(?:(?:thickness|dicke|staerke|epaisseur|ep\.?)\s*[:=]?|d\s*=)\s*$/u;
-const TRAILING_THICKNESS_LABEL = /^\s+(?:thick|dick|epais|epaisse)(?![a-z0-9])/u;
-const OTHER_DIMENSION_LABEL = /(?:^|[^a-z])(?:width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur)\s*[:=]?\s*$/u;
+const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
+const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN}|ep\.?)\s*[:=]?|d\s*=)\s*$`, 'u');
+const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse)(?![a-z0-9])`, 'u');
+const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
+const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*$`, 'u');
+const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION})(?![a-z0-9])`, 'u');
+const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?\s*(${UNITS})(?![a-z0-9²³])`, 'gu');
 
-/** An explicit thickness, or a lone measurement that could be the thickness. An unlabelled dimension chain provides no such evidence. */
-export function slabThicknesses(parts: readonly string[]): string[] {
+function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
-  const { read, found } = scanAffirmed(parts.map(affirmed).join(':'));
-  const thicknesses = found.filter((m, i) => {
-    if (!m[2]) return false;
+  const text = parts.map(affirmed).join(':');
+  // Compare the nominal dimension in `30 ± 1 mm` or `3 cm ± 1 mm`.
+  const { read, found } = scanAffirmed(text.replace(TOLERANCE, (_, nominal: string, unit: string | undefined, sharedUnit: string) =>
+    `${nominal} ${unit ?? sharedUnit}`));
+  const explicit = found.flatMap((m, i) => {
+    const { mm } = nameNumber(m);
+    if (mm === undefined) return [];
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
     const end = m.index + m[0].length;
-    return THICKNESS_LABEL.test(read.slice(start, m.index)) ||
+    const labelled = THICKNESS_LABEL.test(read.slice(start, m.index)) ||
       TRAILING_THICKNESS_LABEL.test(read.slice(end, found[i + 1]?.index));
+    return labelled ? [mm] : [];
   });
-  if (thicknesses.length === 0 && found.length === 1 && found[0][2] &&
-    !OTHER_DIMENSION_LABEL.test(read.slice(0, found[0].index))) {
-    thicknesses.push(found[0]);
-  }
-  return thicknesses.flatMap((m) => {
-    const { mm } = nameNumber(m);
-    return mm === undefined ? [] : [mm];
-  });
+  const [only] = found;
+  const mm = found.length === 1 ? nameNumber(only).mm : undefined;
+  const inferred = mm !== undefined &&
+    !OTHER_DIMENSION_LABEL.test(read.slice(0, only.index)) &&
+    !TRAILING_OTHER_DIMENSION.test(read.slice(only.index + only[0].length)) ? [mm] : [];
+  return { explicit, inferred };
+}
+
+/** Explicit thickness takes precedence across translations. A lone unlabelled length can also be the slab thickness. */
+export function slabThicknesses(...names: (readonly string[])[]): string[] {
+  const measurements = names.map(readSlabThicknesses);
+  const explicit = measurements.flatMap((m) => m.explicit);
+  return explicit.length ? explicit : measurements.flatMap((m) => m.inferred);
 }
 
 /** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */

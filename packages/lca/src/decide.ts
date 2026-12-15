@@ -128,10 +128,15 @@ export function undecided(
   const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
-  // The area factor describes the stated thickness of the slab. Keep it as a suggestion when the authored measurement disagrees.
+  // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
   if (e.material.unit === 'm2' && e.lengths.size > 0 &&
-    (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w))) &&
-    slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part)).some((mm) => !e.lengths.has(mm))) return true;
+    (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {
+    const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
+    if (requested.length > 0) {
+      const reference = slabThicknesses(e.material.name.de.split(':'), e.material.name.fr.split(':'));
+      if (requested.some((mm) => !reference.includes(mm))) return true;
+    }
+  }
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));

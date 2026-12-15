@@ -67,6 +67,28 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Granitplatte Breite:60 cm'])).toEqual({ 'Granitplatte Breite:60 cm': '11.015' });
   });
 
+  it('reads a trailing thickness noun and a nominal thickness with tolerance (#13751)', async () => {
+    const conflicts = ['Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granite slab 2 m x 3 m, 15 mm thickness', 'Granitplatte 15 ± 1 mm', 'Granitplatte 1,5 cm ± 1 mm'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('compares a slab measurement with the dataset thickness only (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granite slab 600 mm', 'Granite slab 1200 mm', 'Granite slab 15 mm'];
+    for (const fr of ['Dalle en pierre naturelle, 600 mm de largeur', 'Dalle en pierre naturelle, 600 mm']) {
+      const mixed = parseDataset({
+        ...dataset,
+        materials: [{ ...slab, name: { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr } }],
+      });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, mixed, names))).toEqual({
+        'Granite slab 600 mm': null, 'Granite slab 1200 mm': null, 'Granite slab 15 mm': '11.015',
+      });
+    }
+  });
+
   it('leaves a worktop paired with a roof or ceiling unassigned regardless of the candidate (#13751)', async () => {
     const conflicts = ['Naturstein Arbeitsplatte Dach', 'Natursteinarbeitsplatte Decke'];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
@@ -416,7 +438,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Mutations on 95a7fde020: a rough finish beside MDF or sand-lime, a plural category wrapper.
       'Sand lime brick rau': '02.002', 'MDF Platte strukturiert': '07.012', 'Floors:Granite slab': '11.015', 'Roofs:Sand lime brick': '02.002',
       // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
-      'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
+      'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
       'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
       'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };

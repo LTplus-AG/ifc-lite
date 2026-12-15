@@ -137,7 +137,7 @@ export function undecided(
   if (deciding.length === 0) return true;
   // A character outside the closed set may hide another key or material (`M̶D̶F̶ Holz`, `🅟🅤 MDF Platte`, `MDF Holz: ρU`).
   if (outsideCharset(materialName)) return true;
-  // KBOB's MDF is UF-bonded; a formaldehyde-free board is another product, said either way (`formaldehydfrei`, `ohne Formaldehyd`).
+  // KBOB's MDF is UF-bonded; a formaldehyde-free board is another product. `formaldehydfrei` is an unknown word anyway; a negation would drop it.
   if (/formald[eé]hyd/iu.test(read)) return true;
   // `plan de travail` split by marks or digits is no worktop phrase (`plan;de;travail`, `plan;;de`, `plan 2 de`), though the synonyms read it as one.
   if (/(?<!\p{L})plans?\P{L}*[^\p{L}\s-]\P{L}*de(?!\p{L})|(?<!\p{L})de\P{L}*[^\p{L}\s-]\P{L}*travail(?!\p{L})/iu.test(read)) return true;

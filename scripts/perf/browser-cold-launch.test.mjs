@@ -70,6 +70,8 @@ test('#13791 cleans up a context that arrives after the setup deadline', async (
 test('#13791 resolves a browser-visible origin independently of the listen port', () => {
   const coldAbViewerOrigin = operation('coldAbViewerOrigin');
   assert.equal(coldAbViewerOrigin(3000, null), 'http://localhost:3000');
+  assert.equal(coldAbViewerOrigin(80, null), 'http://localhost');
+  assert.equal(coldAbViewerOrigin(3000, 'http://viewer.invalid:80/'), 'http://viewer.invalid');
   assert.equal(coldAbViewerOrigin(3000, 'https://viewer.invalid:8443/'), 'https://viewer.invalid:8443');
   for (const input of ['file:///foo', 'https://viewer.invalid/dist', 'https://a:b@viewer.invalid', 'https://viewer.invalid/?a=1']) {
     assert.throws(() => coldAbViewerOrigin(3000, input), /HTTP\(S\) origin/);

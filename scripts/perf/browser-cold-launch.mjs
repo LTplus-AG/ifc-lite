@@ -24,7 +24,7 @@ export function coldAbBrowserArgs(env) {
 
 /** Resolve the URL as seen by Chromium (including through an existing tunnel). */
 export function coldAbViewerOrigin(port, override) {
-  if (override == null) return `http://localhost:${port}`;
+  if (override == null) return new URL(`http://localhost:${port}`).origin;
   const url = new URL(override);
   if (!['http:', 'https:'].includes(url.protocol) || url.href !== url.origin + '/') {
     throw new Error('--viewer-origin must be an HTTP(S) origin without credentials, path, query or fragment');

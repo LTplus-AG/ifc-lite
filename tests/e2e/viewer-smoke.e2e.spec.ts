@@ -96,6 +96,12 @@ async function waitForMeshCount(getConsoleLogs: () => string[], page: Page, time
   throw new Error(`geometry stream did not complete within ${timeoutMs}ms`);
 }
 
+test('#13814 MCP playground loads directly in a fresh browser context', async ({ page }) => {
+  // Visiting the viewer first can initialize the shared schema chunk and hide the cycle.
+  await page.goto('/mcp/playground');
+  await expect(page.getByRole('heading', { name: 'Playground.', exact: true })).toBeVisible();
+});
+
 test('serves the Subsoil package handoff discovery document directly', async ({ request }) => {
   const response = await request.get('/.well-known/appspecific/dev.subsoil.handoff.json', { maxRedirects: 0 });
 

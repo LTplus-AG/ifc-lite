@@ -110,7 +110,7 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|mk|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Sand-lime formats, known beside Kalksandstein only. */
@@ -122,7 +122,9 @@ const FORMAT = /^(?:nf|df|ks|xl)$/i;
 const LONE_LETTER = /(?<!\p{L}|\p{N})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|['’]|\s*=)/iu;
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
-const UNIT_LETTER = /(\d)\s*[mltg](?!\p{L})/giu;
+const UNIT_LETTER = /(\d)\s*[mltgwnkhsv](?!\p{L})/giu;
+/** A French elision (`l'extérieur`, `d'outre-mer`). */
+const ELISION = /(?<!\p{L})[cdjlmnst]['’](?=\p{L})/giu;
 const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})/giu;
 const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 /** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
@@ -130,7 +132,7 @@ const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u
 const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
-  if (LETTER_PAIR.test(affirmed.replace(ABBREVIATION, ' '))) return false;
+  if (LETTER_PAIR.test(affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1'))) return false;
   if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1').replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
@@ -153,8 +155,8 @@ export function allowedChange(authored: string, main: string | null, now: string
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
   // A letter outside the scripts KBOB's languages use, or `plan de travail` split by marks, decides nothing.
-  if (/[^\P{L}a-zA-ZäöüßÄÖÜàâçéèêëîïôûùÀÂÇÉÈÊËÎÏÔÛÙ]/u.test(name.replace(/[µμ]/gu, ''))) return false;
-  if (/plans?\s*[;:,/.]\s*de|de\s*[;:,/.]\s*travail/iu.test(name)) return false;
+  if (/[^\P{L}a-zA-ZäöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλµμΩρδ]/u.test(name.replace(/[\u02b9\u02bc]/gu, ''))) return false;
+  if (/(?<!\p{L})plans?\s*[^\p{L}\p{N}\s-]\s*de(?!\p{L})|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail(?!\p{L})/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;

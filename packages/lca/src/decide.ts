@@ -18,22 +18,32 @@ import { tokens } from './words.js';
 /** Abbreviations that name no material (`z.B.`, `o.ä.`). */
 const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
 /**
- * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`); two in a row always are (`Typ P U`, `p=u`, `60 P.U.`).
- * One alone is known only as French `à`, German `u.`, an elision (`d'outre-mer`), a unit after a number (`2 m`), a dimension `x`
- * (`60 cm x 60`), a type (`Typ A`, `KS-L`), a symbol before `=` (`d=30`) or a fire class (`B-s1, d0`).
+ * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
+ * elision (`l'extérieur`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). Of the rest, two in a row
+ * are a code (`Typ P U`, `p=u`, `60 P.U.`); one alone is known as `à`, German `u.`, a type (`Typ A`, `KS-L`), a symbol before `=`
+ * (`d=30`) or a fire class (`B-s1, d0`).
  */
 const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
 const KNOWN_BEFORE = /(?:typ|type|variante|klasse|class|ks)\W*$/;
-const KNOWN_AFTER = /^(?:['’]|\s*=|\W*s\d)/;
+const KNOWN_AFTER = /^(?:\s*=|\W*s\d)/;
 const LETTER_PAIR = /(?<![a-z0-9])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
+const plain = (text: string) => (l: string, at: number) => {
+  const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
+  const elision = /[cdjlmnst]/.test(l) && /^['’][a-z]/.test(after);
+  const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
+  const unit = /[mltgwnkhsv]/.test(l) && /\d$/.test(before);
+  return elision || dimension || unit;
+};
 const lonelyLetter = (flat: string) => {
   const text = flat.replace(ABBREVIATED, ' ');
-  const lone = [...text.matchAll(LONE)];
-  return LETTER_PAIR.test(text) || lone.some(({ 0: l, index: at }) => {
+  const isPlain = plain(text);
+  const rest = [...text.matchAll(LONE)].filter(({ 0: l, index: at }) => !isPlain(l, at));
+  // The plain letters out of the way, a pair left is a spelled code (`à l'extérieur` and `2 m x 3 m` are none).
+  let others = text;
+  for (const { index: at } of [...text.matchAll(LONE)].filter(({ 0: l, index: at }) => isPlain(l, at))) others = `${others.slice(0, at)}0${others.slice(at + 1)}`;
+  return LETTER_PAIR.test(others) || rest.some(({ 0: l, index: at }) => {
     const before = text.slice(0, at).trimEnd(), after = text.slice(at + 1);
-    const dimension = l === 'x' && /(?:\d|mm|cm|m)$/.test(before) && /^\s*\d/.test(after);
-    const unit = /[mltg]/.test(l) && /\d$/.test(before);
-    return l !== 'a' && l !== 'u' && !dimension && !unit && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
+    return l !== 'a' && l !== 'u' && !KNOWN_BEFORE.test(before) && !KNOWN_AFTER.test(after);
   });
 };
 /**
@@ -79,8 +89,6 @@ export function undecided(
   const read = normalized(materialName);
   // A letter no step can read may hide a key or another material (`МDF Holz PVC`, `Granite tiles + ᴘ.ᴠ.ᴄ.`).
   if (unreadable(read)) return true;
-  // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`), though the synonyms read it as one.
-  if (/plans?\s*[^\p{L}\p{N}\s-]\s*de|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail/iu.test(read)) return true;
   const name = decidedName(read);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
   if (withoutImitatedStone(name) !== name) return true;
@@ -109,6 +117,8 @@ export function undecided(
   // Only the keys that name this entry decide it; another key's words are then unknown (`MDF Granitplatte`, `Granite worktop` without the worktop entry).
   const deciding = byStem ? stems : units.filter((c) => keysNamed([c], e.nameTokens) > 0);
   if (deciding.length === 0) return true;
+  // `plan de travail` split by marks is no worktop phrase (`plan;de;travail`), though the synonyms read it as one.
+  if (/(?<!\p{L})plans?\s*[^\p{L}\p{N}\s-]\s*de(?!\p{L})|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail(?!\p{L})/iu.test(read)) return true;
   // The micro sign is a unit (`80 µm`).
   const flat = folded(name.replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;

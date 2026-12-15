@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +16,8 @@ vi.mock('./safe-write-child.js', async (original) => {
 });
 
 const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS } = await import('./safe-write.js');
+const { prepareSafeWritePath } = await import('./safe-path.js');
+const { SAFE_WRITE_CHILD_SOURCE } = await import('./safe-write-child.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
 const { fullScope } = await import('./auth/scope.js');
 
@@ -70,6 +73,30 @@ describe('safe write helper lifecycle (#13675)', () => {
       process.execPath = execPath;
     }
   });
+
+  it('streams the payload to disk instead of buffering it whole', async () => {
+    const target = join(scratch, 'big.ifc');
+    const half = Buffer.alloc(4 * 1024 * 1024, 0x61);
+    const plan = await prepareSafeWritePath(target, ctx());
+    const header = Buffer.from(JSON.stringify({ ...plan, operation: 'write', payloadLength: half.length * 2 }));
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(header.length);
+    const helper = spawn(process.execPath, ['--eval', SAFE_WRITE_CHILD_SOURCE], { cwd: plan.anchor });
+    const output: Buffer[] = [];
+    helper.stdout.on('data', (chunk: Buffer) => output.push(chunk));
+    const closed = new Promise((resolve) => helper.once('close', resolve));
+    helper.stdin.write(Buffer.concat([length, header, half]));
+    // With half the body sent and stdin still open, the temp file already holds it.
+    await vi.waitFor(async () => {
+      const temp = (await readdir(scratch)).find((name) => name.endsWith('.tmp'));
+      expect(temp && (await stat(join(scratch, temp))).size).toBe(half.length);
+    }, { timeout: 5000 });
+    helper.stdin.end(half);
+    await closed;
+    expect(JSON.parse(Buffer.concat(output).toString('utf-8'))).toEqual({ ok: true, result: null });
+    expect((await readFile(target)).length).toBe(half.length * 2);
+    expect((await readdir(scratch)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  }, 10_000);
 
   it('keeps a checkpoint store working after the model that granted its root unloads', async () => {
     // No --allow: roots are cwd, the temp dir, and loaded models' folders.

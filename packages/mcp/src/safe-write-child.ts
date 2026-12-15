@@ -102,10 +102,11 @@ const CREATE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants
   (fs.constants.O_NOFOLLOW || 0);
 
 /**
- * Create a new file (never following or reusing an entry) and fill it.
+ * Create a new file (never following or reusing an entry) and stream the
+ * payload into it, so the helper never holds the whole body in memory.
  * exact: apply mode without umask, to carry over a replaced file's mode.
  */
-function writeNew(name, payload, mode, exact) {
+async function writeNew(name, payload, mode, exact) {
   const fd = fs.openSync(name, CREATE_FLAGS, mode);
   // Complete only once the data is written and the descriptor closed; a
   // failed close (EIO on a network share) removes the file too.
@@ -113,7 +114,14 @@ function writeNew(name, payload, mode, exact) {
   try {
     try {
       if (exact) fs.fchmodSync(fd, mode);
-      fs.writeFileSync(fd, payload);
+      let written = 0;
+      for await (const chunk of payload.chunks) {
+        written += chunk.length;
+        if (written > payload.length) break;
+        for (let offset = 0; offset < chunk.length;) offset += fs.writeSync(fd, chunk, offset);
+      }
+      // A host that dies mid-request closes stdin early: never keep a short payload.
+      if (written !== payload.length) failure('EINVAL', 'Incomplete safe-write request payload.');
     } finally {
       fs.closeSync(fd);
     }
@@ -127,13 +135,13 @@ function writeNew(name, payload, mode, exact) {
 }
 
 /** flag 'wx': refuse any existing entry, including a dangling link. */
-function createExclusive(config, payload) {
+async function createExclusive(config, payload) {
   const current = lstatIfPresent(config.leaf);
   if (current && current.isSymbolicLink()) {
     failure('SAFE_PATH_CHANGED', 'The output destination became a symbolic link.');
   }
   if (current) failure('EEXIST', 'The output destination already exists.');
-  writeNew(config.leaf, payload, config.mode == null ? 0o666 : config.mode);
+  await writeNew(config.leaf, payload, config.mode == null ? 0o666 : config.mode);
 }
 
 /**
@@ -151,7 +159,7 @@ function replaceableDestination(config) {
   return previous;
 }
 
-function replaceFile(config, payload) {
+async function replaceFile(config, payload) {
   if (config.exclusive) return createExclusive(config, payload);
   const previous = replaceableDestination(config);
   const mode = config.mode == null
@@ -163,8 +171,10 @@ function replaceFile(config, payload) {
   // exclusive open must leave the existing entry alone.
   let created = false;
   try {
-    writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
+    await writeNew(temp, payload, mode, Boolean(previous) && config.mode == null);
     created = true;
+    // Streaming takes time: recheck the destination before replacing it.
+    replaceableDestination(config);
     try {
       fs.renameSync(temp, config.leaf);
     } catch (error) {
@@ -237,17 +247,36 @@ function missingParent(config) {
   failure('ENOENT', 'The output parent directory does not exist.');
 }
 
+/**
+ * Read the length-prefixed header, then hand back the rest of stdin as a
+ * stream: only a write consumes it, straight into its temporary file.
+ */
+async function readRequest() {
+  const input = process.stdin[Symbol.asyncIterator]();
+  let head = Buffer.alloc(0);
+  const fill = async (size, message) => {
+    while (head.length < size) {
+      const next = await input.next();
+      if (next.done) failure('EINVAL', message);
+      head = Buffer.concat([head, next.value]);
+    }
+  };
+  await fill(4, 'Missing safe-write request header.');
+  const headerLength = head.readUInt32BE(0);
+  await fill(4 + headerLength, 'Invalid safe-write request header.');
+  const config = JSON.parse(head.subarray(4, 4 + headerLength).toString('utf8'));
+  const rest = head.subarray(4 + headerLength);
+  head = undefined;
+  async function* chunks() {
+    if (rest.length > 0) yield rest;
+    for (let next = await input.next(); !next.done; next = await input.next()) yield next.value;
+  }
+  return { config, payload: { length: config.payloadLength, chunks: chunks() } };
+}
+
 async function main() {
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  const input = Buffer.concat(chunks);
-  if (input.length < 4) failure('EINVAL', 'Missing safe-write request header.');
-  const headerLength = input.readUInt32BE(0);
-  if (headerLength > input.length - 4) failure('EINVAL', 'Invalid safe-write request header.');
-  const config = JSON.parse(input.subarray(4, 4 + headerLength).toString('utf8'));
-  const payload = input.subarray(4 + headerLength);
-  // A host that dies mid-request closes stdin early: never write a short payload.
-  if (payload.length !== config.payloadLength) failure('EINVAL', 'Incomplete safe-write request payload.');
+  const { config, payload } = await readRequest();
+  if (config.operation !== 'write' && payload.length !== 0) failure('EINVAL', 'Only a write carries a payload.');
   const createMissing = config.operation === 'prepare' || config.operation === 'write';
   let result = null;
   if (!enterParent(config, createMissing)) result = missingParent(config);
@@ -258,7 +287,7 @@ async function main() {
     fs.accessSync('.', fs.constants.W_OK);
     replaceableDestination(config);
   }
-  else if (config.operation === 'write') replaceFile(config, payload);
+  else if (config.operation === 'write') await replaceFile(config, payload);
   else if (config.operation === 'remove') removeFile(config);
   else if (config.operation === 'checkpoint') result = await checkpoint(config);
   else failure('EINVAL', 'Unknown safe-write operation.');

@@ -913,12 +913,60 @@ describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
     const { connector } = makeConnector([]);
 
     expect(connector.parse('H\nx\n""', { skipEmpty: false })).toEqual([{ H: 'x' }, { H: '' }]);
-    expect(connector.parse('\nA,B', { hasHeader: false, skipEmpty: false })).toEqual([{ col1: '', col2: '' }, { col1: 'A', col2: 'B' }]);
+    expect(connector.parse('H\nx\n\n', { skipEmpty: false })).toEqual([{ H: 'x' }, { H: '' }]);
+    expect(connector.parse('H\nx\n', { skipEmpty: false })).toEqual([{ H: 'x' }]);
+    expect(connector.parse('\nA,B', { hasHeader: false, skipEmpty: false })).toEqual([{ col1: '' }, { col1: 'A', col2: 'B' }]);
     expect(connector.parse(',\nA,B\nC,D', { hasHeader: false, skipEmpty: false })).toEqual([
       { col1: '', col2: '' },
       { col1: 'A', col2: 'B' },
       { col1: 'C', col2: 'D' },
     ]);
+  });
+
+  it('5e: one wide record adds keys to that record only', () => {
+    const { connector } = makeConnector([]);
+
+    const rows = connector.parse(`A,B\n${Array.from({ length: 1000 }, (_, i) => i).join(',')}\na,b\nc,d`);
+
+    expect(Object.keys(rows[0])).toHaveLength(1000);
+    expect(rows.slice(1)).toEqual([{ A: 'a', B: 'b' }, { A: 'c', B: 'd' }]);
+    // Headerless, a skipped blank record of delimiters adds no columns either.
+    expect(connector.parse('A,B\nC,D\n,,,,,\n', { hasHeader: false })).toEqual([
+      { col1: 'A', col2: 'B' },
+      { col1: 'C', col2: 'D' },
+    ]);
+    expect(connector.parse(',,,,\nA,B', { hasHeader: false })).toEqual([{ col1: 'A', col2: 'B' }]);
+  });
+
+  it('5f: reads a header record of empty cells as a header, not as a blank line', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse(', \nx,y\nz,w')).toEqual([{ col1: 'x', col2: 'y' }, { col1: 'z', col2: 'w' }]);
+    expect(connector.parse('\n  \nA\nx')).toEqual([{ A: 'x' }]);
+  });
+
+  it('5g: names thousands of repeated headers in linear work', () => {
+    const { connector } = makeConnector([]);
+    const has = vi.spyOn(Set.prototype, 'has');
+    try {
+      const rows = connector.parse(`${Array(4000).fill('Note').join(',')}\n${Array(4000).fill('v').join(',')}`);
+
+      expect(Object.keys(rows[0])).toHaveLength(4000);
+      expect(rows[0].Note_4000).toBe('v');
+      expect(has.mock.calls.length).toBeLessThan(40_000);
+    } finally {
+      has.mockRestore();
+    }
+  });
+
+  it('5h: keeps a __proto__ header as a plain column', () => {
+    const { connector } = makeConnector([]);
+
+    const [row] = connector.parse('__proto__,B\nv,w');
+
+    expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('v');
+    expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+    expect(row.B).toBe('w');
   });
 
   it('6: never auto-maps to an empty or shared property name', () => {

@@ -28,29 +28,55 @@ export interface CsvParseResult {
   readonly rows: readonly CsvParseRow[];
 }
 
-/** Split raw CSV text into fields per physical row, honouring quoting. */
-function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuote: UnclosedQuote): string[][] {
+/**
+ * How `parseCsvText` reads. `delimiter` defaults to `,`. `strict` rejects
+ * malformed quoting. `unclosedQuote`: `'lenient'` (the default) reads the rest
+ * of the text into that cell, `'error'` throws; strict mode always throws.
+ * A blank line is one unquoted cell holding only whitespace:
+ * `skipLeadingBlankLines` drops those before the header, and
+ * `keepBlankLastLine` keeps a blank last line as an empty record instead of
+ * dropping it like a stray final newline.
+ */
+interface CsvReadOptions {
+  readonly delimiter?: string;
+  readonly strict?: boolean;
+  readonly unclosedQuote?: 'lenient' | 'error';
+  readonly skipLeadingBlankLines?: boolean;
+  readonly keepBlankLastLine?: boolean;
+}
+
+/** Fields per physical row, honouring quoting, and whether each row is a blank line. */
+function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuote: 'lenient' | 'error'): { rows: string[][]; blank: boolean[] } {
   const rows: string[][] = [];
+  const blank: boolean[] = [];
   let field = '';
+  // Whether `field` is still only whitespace, kept as it grows so a quote
+  // never re-scans the cell it may open.
+  let fieldBlank = true;
   let row: string[] = [];
   let inQuotes = false;
   let afterQuote = false;
-  // Whether the row being read, and the last row pushed, opened a quote: an
-  // explicitly quoted empty record (`""`) is content, not a blank line.
+  // Whether the row being read opened a quote: an explicitly quoted empty
+  // record (`""`) is content, not a blank line.
   let rowQuoted = false;
-  let lastRowQuoted = false;
   let i = 0;
   const n = text.length;
+  const append = (s: string) => {
+    field += s;
+    if (fieldBlank && /\S/.test(s)) fieldBlank = false;
+  };
   const pushField = () => {
     row.push(field);
     field = '';
+    fieldBlank = true;
     afterQuote = false;
   };
   const pushRow = () => {
+    const blankLine = row.length === 0 && fieldBlank && !rowQuoted;
     pushField();
     rows.push(row);
+    blank.push(blankLine);
     row = [];
-    lastRowQuoted = rowQuoted;
     rowQuoted = false;
   };
   while (i < n) {
@@ -58,7 +84,7 @@ function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuo
     if (inQuotes) {
       if (ch === '"') {
         if (text[i + 1] === '"') {
-          field += '"';
+          append('"');
           i += 2;
           continue;
         }
@@ -67,14 +93,14 @@ function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuo
         i += 1;
         continue;
       }
-      field += ch;
+      append(ch);
       i += 1;
       continue;
     }
     if (strict && afterQuote && ch !== delimiter && ch !== '\r' && ch !== '\n') throw new Error('Malformed CSV quoting');
     if (strict && ch === '"' && field.length > 0) throw new Error('Malformed CSV quoting');
     // Lenient mode also opens a quote after spaces (`a, "b,c"`), as hand-written CSV has them.
-    if (ch === '"' && (field.length === 0 || (!strict && field.trim() === ''))) {
+    if (ch === '"' && (field.length === 0 || (!strict && fieldBlank))) {
       field = '';
       inQuotes = true;
       rowQuoted = true;
@@ -96,36 +122,32 @@ function splitRows(text: string, delimiter: string, strict: boolean, unclosedQuo
       i += 1;
       continue;
     }
-    field += ch;
+    append(ch);
     i += 1;
   }
   if (inQuotes && (strict || unclosedQuote === 'error')) throw new Error('Unclosed CSV quote');
   // A trailing field/row with no terminating newline is still real content.
-  if (field.length > 0 || row.length > 0 || rowQuoted) pushRow();
-  // The blank line a final newline leaves is not a record.
-  const last = rows[rows.length - 1];
-  if (last && last.length === 1 && last[0] === '' && !lastRowQuoted) rows.pop();
-  return rows;
+  // A quote still open at the end with nothing after it is no record.
+  if (field.length > 0 || row.length > 0 || (rowQuoted && !inQuotes)) pushRow();
+  return { rows, blank };
 }
 
-/**
- * What a quote that never closes does: `'lenient'` (the default) reads the rest
- * of the text into that cell, `'error'` throws. Strict mode always throws.
- */
-export type UnclosedQuote = 'lenient' | 'error';
-
-/** Parse CSV text into a header row and data rows. A blank trailing row (a
- *  file ending in a newline) is dropped, but a quoted empty one (`""`) is
- *  kept; a genuinely blank line elsewhere is kept as a one-empty-field row
- *  and reported like any other mismatch. */
-export function parseCsvText(text: string, delimiter = ',', strict = false, unclosedQuote: UnclosedQuote = 'lenient'): CsvParseResult {
+/** Parse CSV text into a header row and data rows. A blank last line (a
+ *  file ending in an extra newline) is dropped unless `keepBlankLastLine`,
+ *  but a quoted empty one (`""`) is always kept; a blank line elsewhere is
+ *  kept as a one-empty-field row and reported like any other mismatch. */
+export function parseCsvText(text: string, options: CsvReadOptions = {}): CsvParseResult {
   // Excel's "CSV UTF-8" export starts with a byte-order mark. Left in, it
   // becomes part of the first header ("\uFEFFGlobalId"), so the default
   // GlobalId key is not found — and a quoted first header keeps its quotes.
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  const all = splitRows(text, delimiter, strict, unclosedQuote);
-  if (all.length === 0) return { header: [], rows: [] };
-  const [header, ...dataRows] = all;
+  const { rows: all, blank } = splitRows(text, options.delimiter ?? ',', options.strict ?? false, options.unclosedQuote ?? 'lenient');
+  let first = 0;
+  if (options.skipLeadingBlankLines) while (first < all.length && blank[first]) first++;
+  let end = all.length;
+  if (!options.keepBlankLastLine && end > first && blank[end - 1] && all[end - 1][0] === '') end--;
+  if (end === first) return { header: [], rows: [] };
+  const [header, ...dataRows] = all.slice(first, end);
   const width = header.length;
   const rows: CsvParseRow[] = dataRows.map((fields) => ({ fields, fieldCountMismatch: fields.length !== width }));
   return { header, rows };

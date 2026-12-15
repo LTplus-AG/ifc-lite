@@ -56,44 +56,60 @@ export function parseCsv(content: string, options: CsvParseOptions = {}): CsvRow
   const hasHeader = options.hasHeader !== false;
   const skipEmpty = options.skipEmpty !== false;
 
-  const parsed = parseCsvText(content, delimiter, false, 'error');
+  // Blank lines before a header are skipped; a header of empty cells (`,`) is still a header.
+  // With `skipEmpty` off, a blank last line is an empty record too.
+  const parsed = parseCsvText(content, {
+    delimiter,
+    unclosedQuote: 'error',
+    skipLeadingBlankLines: hasHeader,
+    keepBlankLastLine: !skipEmpty,
+  });
+  if (parsed.header.length === 0) return [];
   const lines = [parsed.header, ...parsed.rows.map((row) => row.fields)].map((fields) => fields.map((cell) => cell.trim()));
   const isBlank = (fields: readonly string[]) => fields.every((cell) => cell === '');
-  // Leading blank lines are skipped to find the header, or when empty records are skipped anyway.
-  const first = hasHeader || skipEmpty ? lines.findIndex((fields) => !isBlank(fields)) : 0;
-  if (first < 0 || parsed.header.length === 0) return [];
 
   // An empty header cell is named like an overflow cell; every literal name is
   // reserved first, so a repeat's suffix never takes a real header's name.
-  // Headerless, every line is data, so the column count is the widest line's.
-  const width = hasHeader ? lines[first].length : lines.reduce((max, fields) => Math.max(max, fields.length), 0);
-  const names = hasHeader ? lines[first] : Array.from({ length: width }, () => '');
-  const seen = new Set(names.filter(Boolean));
+  // Headerless, there are no header names: every row is named by its own width below.
+  const names = hasHeader ? lines[0] : [];
+  const pool = new UniqueNames(names.filter(Boolean));
   const used = new Set<string>();
   const headers = names.map((name, i) => {
-    if (!name) return claimUnique(seen, `col${i + 1}`);
-    const unique = used.has(name) ? claimUnique(seen, name) : name;
+    if (!name) return pool.claim(`col${i + 1}`);
+    const unique = used.has(name) ? pool.claim(name) : name;
     used.add(unique);
     return unique;
   });
+  const width = headers.length;
   const rows: CsvRow[] = [];
-  for (const values of lines.slice(hasHeader ? first + 1 : first)) {
+  for (const values of lines.slice(hasHeader ? 1 : 0)) {
     if (skipEmpty && isBlank(values)) continue;
-    // A cell past the header width gets a name of its own, the same in every row.
-    while (headers.length < values.length) headers.push(claimUnique(seen, `col${headers.length + 1}`));
-    const row: CsvRow = {};
-    for (let j = 0; j < headers.length; j++) row[headers[j]] = values[j] ?? '';
-    rows.push(row);
+    // A cell past the header width gets a name of its own, the same in every
+    // row, but only the rows that have such a cell carry it.
+    while (headers.length < values.length) headers.push(pool.claim(`col${headers.length + 1}`));
+    // `Object.fromEntries` defines plain own properties, so a `__proto__` header is a column like any other.
+    rows.push(Object.fromEntries(headers.slice(0, Math.max(width, values.length)).map((header, j) => [header, values[j] ?? ''])));
   }
   return rows;
 }
 
-/** `base`, or `base_2`, `base_3` … when taken; the result is added to `taken`. */
-function claimUnique(taken: Set<string>, base: string): string {
-  let unique = base;
-  for (let n = 2; taken.has(unique); n++) unique = `${base}_${n}`;
-  taken.add(unique);
-  return unique;
+/** Hands out `base`, or `base_2`, `base_3` … when taken, remembering each base's next suffix so repeats stay linear. */
+class UniqueNames {
+  private readonly taken: Set<string>;
+  private readonly next = new Map<string, number>();
+
+  constructor(reserved: Iterable<string> = []) {
+    this.taken = new Set(reserved);
+  }
+
+  claim(base: string): string {
+    let unique = base;
+    let n = this.next.get(base) ?? 2;
+    while (this.taken.has(unique)) unique = `${base}_${n++}`;
+    this.next.set(base, n);
+    this.taken.add(unique);
+    return unique;
+  }
 }
 
 /**
@@ -140,7 +156,7 @@ export function autoDetectCsvMappings(headers: string[]): PropertyMapping[] {
     { pattern: /^article\s*number$/i, pset: 'Pset_ManufacturerTypeInformation', prop: 'ArticleNumber', type: PropertyValueType.String },
   ];
 
-  const customNames = new Set<string>();
+  const customNames = new UniqueNames();
   for (const [index, header] of headers.entries()) {
     // Skip common ID columns
     if (/^(global\s*id|express\s*id|id|guid)$/i.test(header)) {
@@ -165,7 +181,7 @@ export function autoDetectCsvMappings(headers: string[]): PropertyMapping[] {
     // Default: use as custom property
     if (!matched) {
       // Never an empty name, and never two columns writing one property (#13761).
-      const targetProperty = claimUnique(customNames, cleanPropertyName(header) || `Column_${index + 1}`);
+      const targetProperty = customNames.claim(cleanPropertyName(header) || `Column_${index + 1}`);
       mappings.push({
         sourceColumn: header,
         targetPset: 'Pset_Custom',

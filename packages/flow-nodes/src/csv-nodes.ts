@@ -64,7 +64,7 @@ export const csvNodes: FlowNodeDef[] = [
     run: (_ctx, i, p) => {
       const text = String(i.text ?? '');
       const delimiter = typeof p.delimiter === 'string' && p.delimiter.length > 0 ? p.delimiter : ',';
-      const parsed = parseCsvText(text, delimiter, false, 'error');
+      const parsed = parseCsvText(text, { delimiter, unclosedQuote: 'error' });
       const declared = specColumns(p.columns);
       const header = declared ? declared.map((c) => c.name) : parsed.header;
       const columns: Column[] = header.map((name, idx) => ({ name, type: columnType(declared?.[idx]) }));

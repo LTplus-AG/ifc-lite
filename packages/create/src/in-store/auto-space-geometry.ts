@@ -17,7 +17,7 @@ export interface Segment {
 export const AUTO_SPACE_EPS = 1e-9;
 
 /** Intersection of the two infinite lines through `a1→b1` and `a2→b2`; null if (near-)parallel. */
-export function lineIntersection(a1: Vec2, b1: Vec2, a2: Vec2, b2: Vec2): Vec2 | null {
+function lineIntersection(a1: Vec2, b1: Vec2, a2: Vec2, b2: Vec2): Vec2 | null {
   const d1x = b1[0] - a1[0], d1y = b1[1] - a1[1];
   const d2x = b2[0] - a2[0], d2y = b2[1] - a2[1];
   const denom = d1x * d2y - d1y * d2x;

@@ -38,11 +38,8 @@ import { runXsdAudit } from './xsd/index.js';
 import { acceptIds11SchemaLocation, runIds11PreviewAudit } from '../preview/audit.js';
 
 export type {
-  IDSAuditCode,
-  IDSAuditIssue,
   IDSAuditOptions,
   IDSAuditReport,
-  IDSAuditSeverity,
 } from './types.js';
 
 /**

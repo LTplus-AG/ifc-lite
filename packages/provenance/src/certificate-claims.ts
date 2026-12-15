@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { compareUtf8 } from './composite-encoding.js';
 import { hashResolvedNode, type ResolvedNode } from './node-hash.js';
 import type {
   Claim,
@@ -42,10 +43,9 @@ function extractMetric(resolved: ResolvedNode, claim: ScalarDeltaClaim): number 
       ? claim.property
       : METRIC_PROPERTY_NAME[claim.metric];
   if (!propertyName) return undefined;
-  // Names compare under NFC, as the pset hash keys them and attr-set stores
-  // them (#13756). Two NFC-equal names are ambiguous, so neither resolves.
-  const name = propertyName.normalize('NFC');
-  const matches = resolved.payload.properties.filter((p) => p.name.normalize('NFC') === name);
+  // Names compare as the pset hash keys them (NFC, #13756). Two equal names
+  // are ambiguous, so neither resolves.
+  const matches = resolved.payload.properties.filter((p) => compareUtf8(p.name, propertyName) === 0);
   const prop = matches.length === 1 ? matches[0] : undefined;
   // Non-finite resolved values are rejected the same way as non-numeric ones:
   // a NaN metric would make every |actual - expected| comparison false.

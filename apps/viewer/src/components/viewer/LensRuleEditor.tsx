@@ -80,7 +80,7 @@ export function LensRuleEditor({
           aria-label={onMove ? t('lensPanel.ruleEditor.reorderAriaLabel') : undefined}
           title={onMove ? t('lensPanel.ruleEditor.reorderTooltip') : undefined}
           className={cn('flex-shrink-0 -ml-1 rounded-sm', onMove
-            ? 'cursor-grab active:cursor-grabbing text-zinc-400 focus-visible:ring-1 focus-visible:ring-primary'
+            ? 'cursor-grab active:cursor-grabbing text-muted-foreground focus-visible:ring-1 focus-visible:ring-primary'
             : 'invisible')}
         >
           <GripVertical className="h-3.5 w-3.5" />
@@ -97,13 +97,13 @@ export function LensRuleEditor({
           value={rule.name}
           onChange={(event) => onChange({ name: event.target.value })}
           aria-label={t('lensPanel.ruleEditor.nameAriaLabel')}
-          className="flex-1 min-w-0 text-xs px-1.5 py-1 bg-white border border-zinc-300 dark:border-zinc-600 rounded-sm"
+          className="flex-1 min-w-0 text-xs px-1.5 py-1 bg-background border border-input rounded-sm"
         />
         <select
           value={rule.action}
           onChange={(event) => onChange({ action: event.target.value as LensRule['action'] })}
           aria-label={t('lensPanel.ruleEditor.actionAriaLabel')}
-          className="text-xs px-1.5 py-1 bg-white border border-zinc-300 dark:border-zinc-600 rounded-sm"
+          className="text-xs px-1.5 py-1 bg-background border border-input rounded-sm"
         >
           <option value="colorize">{t('lensPanel.action.colorize')}</option>
           <option value="transparent">{t('lensPanel.action.transparent')}</option>
@@ -117,7 +117,7 @@ export function LensRuleEditor({
         </button>
       </div>
       {rule.unreadableLegacy ? (
-        <div role="alert" className="pl-7 text-xs text-amber-700 dark:text-amber-300">
+        <div role="alert" className="pl-7 text-xs text-warn">
           <p>{t('lensPanel.ruleEditor.unreadableCondition', { reason: rule.unreadableLegacy.reason })}</p>
           <button type="button" className="underline" onClick={() => changeGroups(() => ({ groups: [emptyFilterGroup()], activeGroup: 0 }))}>
             {t('lensPanel.ruleEditor.replaceCondition')}

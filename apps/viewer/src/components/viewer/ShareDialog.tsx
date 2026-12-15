@@ -354,7 +354,7 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
                   .map((peer) => (
                     <PeerChip
                       key={peer.user.id}
-                      color={peer.user.color ?? '#888'}
+                      color={peer.user.color ?? 'var(--ifl-ink-3)'}
                       name={peer.user.name ?? t('shareDialog.guestName')}
                     />
                   ))}

@@ -165,7 +165,7 @@ export function IDSPanelResults({
         </Select>
 
         <Select value={isolationScope} onValueChange={(v) => setIsolationScope(v as 'ids' | 'spec')}>
-          <SelectTrigger className="h-8 w-[112px]" aria-label={t('idsPanel.isolateScope')}>
+          <SelectTrigger className="h-8 w-28" aria-label={t('idsPanel.isolateScope')}>
             <Layers className="h-3 w-3 mr-1" />
             <SelectValue />
           </SelectTrigger>

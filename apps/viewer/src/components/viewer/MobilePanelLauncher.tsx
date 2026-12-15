@@ -100,7 +100,7 @@ export function MobilePanelLauncher() {
                 return (
                   <li key={id} className={divider ? 'border-t border-border/70' : undefined}>
                     <button
-                      className="flex w-full items-center gap-3 px-4 min-h-[44px] text-sm text-left active:bg-muted touch-manipulation"
+                      className="flex w-full items-center gap-3 px-4 min-h-11 text-sm text-left active:bg-muted touch-manipulation"
                       onClick={() => openMobilePanel(id)}
                     >
                       <def.Icon className="h-4 w-4 shrink-0 text-muted-foreground" />

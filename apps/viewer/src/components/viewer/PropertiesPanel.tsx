@@ -1064,7 +1064,7 @@ export function PropertiesPanel() {
     }
     // Multi-model or no model loaded: show empty state
     return (
-      <div className="h-full flex flex-col border-l-2 border-border bg-zinc-50">
+      <div className="h-full flex flex-col border-l-2 border-border bg-muted">
         <div className="p-3 border-b-2 border-border bg-card">
           <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
         </div>
@@ -1684,7 +1684,7 @@ function EntityDataSection({
   return (
     <div className="bg-card">
       {/* Entity Header with model name */}
-      <div className="p-3 bg-zinc-50 dark:bg-zinc-900/50 space-y-2">
+      <div className="p-3 bg-muted space-y-2">
         {showModelName && model && (
           <ModelBadge modelId={model.id} className="gap-2 text-2xs max-w-full" />
         )}
@@ -1719,7 +1719,7 @@ function EntityDataSection({
                 <div key={attr.name} className="group/copyrow grid grid-cols-[minmax(60px,1fr)_minmax(0,2fr)] gap-2 px-3 py-1.5 text-xs">
                   <span className="text-muted-foreground truncate" title={attr.name}>{attr.name}</span>
                   <div className="flex items-center gap-1 min-w-0">
-                    <div className="flex-1 overflow-x-auto scrollbar-thin scrollbar-thumb-zinc-300 dark:scrollbar-thumb-zinc-700 min-w-0">
+                    <div className="flex-1 overflow-x-auto scrollbar-thin min-w-0">
                       <span className="font-medium whitespace-nowrap">{attr.value}</span>
                     </div>
                     <CopyValueButton name={attr.name} value={String(attr.value)} />

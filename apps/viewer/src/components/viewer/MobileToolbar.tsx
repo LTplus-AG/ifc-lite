@@ -132,7 +132,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   };
 
   return (
-    <div data-command-surface="mobile" data-command-placement={placement} style={style} className={cn(BAR_CLASS[placement], 'bg-white border-border relative z-50')}>
+    <div data-command-surface="mobile" data-command-placement={placement} style={style} className={cn(BAR_CLASS[placement], 'bg-panel border-border relative z-50')}>
       {fileCommands.fileInputs}
 
       {/* Open File */}

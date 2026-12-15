@@ -202,7 +202,7 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
         ))}
         {hasModelChips && (
           <>
-            <span className="mx-2 h-4 w-px bg-zinc-300 dark:bg-zinc-700" />
+            <span className="mx-2 h-4 w-px bg-border" />
             <span className="mr-1 text-muted-foreground">{t('searchModal.text.modelsLabel')}</span>
             {availableModelIds.map((id) => {
               const included = searchModelFilter === null || searchModelFilter.has(id);
@@ -307,7 +307,7 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
                   }}
                   className={cn(
                     'flex items-center gap-2 border-b border-border px-4 text-xs',
-                    isHighlighted && 'bg-zinc-100 dark:bg-zinc-800',
+                    isHighlighted && 'bg-active-surface',
                   )}
                   onMouseEnter={() => setSearchHighlightIndex(vRow.index)}
                 >

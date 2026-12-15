@@ -17,6 +17,8 @@ import { affirmed, tokens } from './words.js';
 
 const ENDING = '(?:e|en|er|es|em)?$';
 const WITHOUT_ENDING = new RegExp(`(?:frei|los)${ENDING}`);
+/** A German present participle (`schallabsorbierender`, `feuchtesperrender`), not a binder compound. */
+const PRESENT_PARTICIPLE = new RegExp(`end${ENDING}`);
 const PARTICIPLES = BINDER_STEMS.map((b) => new RegExp(`${b}t${ENDING}`));
 /**
  * A binder word or a compound it ends (`thinbedmortar`, plural too), a German binder head (`klebemoertel`),
@@ -24,7 +26,7 @@ const PARTICIPLES = BINDER_STEMS.map((b) => new RegExp(`${b}t${ENDING}`));
  * `schallabsorbierender`, `collee` (a laid slab), `moertelfrei` or `vermoertelt`.
  */
 export const isBinder = (t: string) =>
-  BINDER_WORDS.includes(t) || BINDERS.some((b) => t.endsWith(b) || t.endsWith(`${b}s`)) && !t.endsWith('ierender') && !t.endsWith('ierenden') || BINDER_HEADS.some((b) => headedBy(t, b)) ||
+  BINDER_WORDS.includes(t) || BINDERS.some((b) => t === b || t === `${b}s` || (t.endsWith(b) || t.endsWith(`${b}s`)) && !PRESENT_PARTICIPLE.test(t)) || BINDER_HEADS.some((b) => headedBy(t, b)) ||
   BINDER_STEMS.some((b, i) => within(t, b) && !WITHOUT_ENDING.test(t) && !PARTICIPLES[i].test(t));
 /** `free`, `frei`, `less` or `los` after a binder makes it privative across a dash (`mortar-free`). */
 const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);

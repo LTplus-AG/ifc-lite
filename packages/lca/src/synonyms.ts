@@ -85,7 +85,7 @@ export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
 export const QUALIFIERS = new Set([
-  'facade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
+  'facade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', 'floor',
   // Finish
   'polished', 'poliert', 'poli', 'polie', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
   'sandblasted', 'gestrahlt', 'sawn', 'gesaegt', 'scie', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
@@ -108,26 +108,31 @@ export const QUALIFIERS = new Set([
 
 /** The form words a decisive key's own family may stand beside: a sand-lime unit, a stone slab or worktop, an MDF board. */
 const MASONRY_FORMS = new Set([
-  'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry', 'wall', 'walls',
-  'mauerwerk', 'mauer', 'wand', 'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie', 'mur', 'murs',
+  'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry',
+  'mauerwerk', 'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
 ]);
-const STONE_FORMS = new Set([
-  'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten',
-  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'worktop',
-  'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail', 'kitchen', 'kueche', 'cuisine',
+const SLAB_FORMS = new Set([
+  'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',
+  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
+]);
+const WORKTOP_FORMS = new Set([
+  'stone', 'stones', 'stein', 'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail',
+  'kitchen', 'kueche', 'cuisine',
 ]);
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',
-  'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard', 'mitteldichte', 'medium', 'density', 'densite', 'moyenne',
+  'cladding', 'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard', 'mitteldichte', 'medium', 'density', 'densite', 'moyenne',
 ]);
 /** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
 export function formsOf(key: string): ReadonlySet<string> {
   if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
-  if (key in STONE_SLABS || key in STONE_WORKTOPS) return STONE_FORMS;
+  if (key in STONE_SLABS) return SLAB_FORMS;
+  if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return BOARD_FORMS;
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'nf', 'df', 'ks', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'of', 'in', 'on', 'im', 'am', 'zu', 'to']);
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+  'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 
 /**
  * The German word a foreign key's material family shares, excluded with the
@@ -172,7 +177,7 @@ export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
   ['bewehrt', 'armiert', 'stahlbewehrt', 'stahlarmiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
 );
 
-const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'fibreglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
+const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'cladding', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'fibreglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
 
 /**
  * A word before an {@link IMPLIED_BY_WORD} word that cancels it: a denial

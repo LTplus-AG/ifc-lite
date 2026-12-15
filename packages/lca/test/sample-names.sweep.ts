@@ -64,7 +64,7 @@ const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
 const KNOWN = [
-  'fa[cç]ade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
+  'fa[cç]ade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'walls?', 'wand', 'mauer', 'murs?', 'floor',
   'polished', 'poliert', 'polie?', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
   'gestrahlt', 'sawn', 'gesägt', 'scié', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
   'glossy', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt',
@@ -85,15 +85,15 @@ const KNOWN = [
  */
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
-    'masonry(?:work)?', 'stones?', 'units?', 'walls?', 'mauerwerk', 'mauer', 'wand', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', 'murs?'],
+    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie'],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
     'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?'],
   '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail',
     'kitchen', 'küche', 'cuisine'],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
-    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)'],
+    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|nf|df|ks|de|en|la|le|et|du|au|of|in|on|im|am|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */

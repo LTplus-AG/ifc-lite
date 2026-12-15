@@ -160,7 +160,7 @@ describe('sample material names (#13669, #13691)', () => {
       'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'fuge', 'fugen', 'feinspachtel', 'grundierfarbe', 'impraegnat', 'impraegnieroel', 'fugenband', 'fugendicht', 'fugensand', 'kitt', 'lasur', 'impraegnierlasur', 'impraegniergrund', 'impraegnierfarbe', 'abdichtband', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
     expect(binders.filter((w) => !isBinder!(w))).toEqual([]);
-    const notBinders = ['mortarboard', 'rendering', 'moertelfrei', 'fugenlose', 'beschichtet', 'melaminbeschichtet', 'grundiert', 'impraegniert', 'gespachtelt', 'hydrofuge', 'dehnfuge', 'kreuzfuge', 'fugenbild', 'refuge'];
+    const notBinders = ['mortarboard', 'rendering', 'moertelfrei', 'fugenlose', 'beschichtet', 'melaminbeschichtet', 'grundiert', 'impraegniert', 'gespachtelt', 'hydrofuge', 'dehnfuge', 'kreuzfuge', 'fugenbild', 'refuge', 'feuchtesperrender', 'fuehrender'];
     expect(notBinders.filter((w) => isBinder!(w))).toEqual([]);
     // `hpl` only whole, not inside `Dachplatte`; any dash joins `natural stone` (Astra on f3d4c3b564).
     expect(['Natursteinplatte als Dachplatte', 'Ceramic natural\u2011stone tiles'].map((n) => lexicalName!(n))).toEqual(['Natursteinplatte als Dachplatte', 'Ceramic tiles']);
@@ -217,6 +217,8 @@ describe('sample material names (#13669, #13691)', () => {
       // /code-review on 15b402f2c4: a second key, another family's form, a French entry word, a two-letter material code, a binder compound.
       'MDF Granitplatte', 'Granitplatte MDFplatte', 'MDF Stein', 'MDF stone', 'Granitplatte PU', 'MDF PE', 'Sand lime brick PS',
       'Backstein Thinbedmortar',
+      // /code-review on c985c42afa: a slab key beside a worktop word and back.
+      'Granitplatte Arbeitsplatte', 'Granite worktop tiles',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -226,6 +228,10 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Granitplatte poliert grau 30 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
       'Granitplatte poliert grau 30 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
     });
+    // /code-review on c985c42afa: a wall is a place for every family, and abbreviations and articles are no material codes.
+    const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 3 cm': '11.015',
+      'Dalle de granit, ép. 3 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
+    expect(await assigned(Object.keys(placed))).toEqual(placed);
   });
 
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {

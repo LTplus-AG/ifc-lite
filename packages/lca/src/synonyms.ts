@@ -167,7 +167,7 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
 export const WRAPPER_WORDS = new Set(['basic', 'casework', 'furniture', 'systems', 'curtain', 'panel', 'panels', 'compound', 'model', 'models', 'specialty', 'equipment', 'millwork', 'moebel', 'innenausbau', 'ausbau', 'schreiner',
   'schreinerarbeiten', 'waende', 'mobilier', 'meuble', 'meubles', 'menuiserie', 'agencement']);
 /** A `:` part that is an id or a level (`123456`, `EG`, `1.OG`, `Level 2`, `Étage B`), folded. */
-export const ID_OR_LEVEL = /^[^a-z]*$|^\W*(?:\d+\W*)?(?:eg|og|ug|dg|kg|level|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\W*[a-z0-9]{1,3})?\W*$/;
+export const ID_OR_LEVEL = /^[^a-z]*$|^\W*(?:\d+\W*)?(?:eg|og|ug|dg|kg|level|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\W*(?:\d{1,3}[a-z]?|[a-z]))?\W*$/;
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
 export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);

@@ -156,10 +156,10 @@ const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
 const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ä(?:\.|$))/giu;
 /** A `:` wrapper part: an id, a level, or Revit categories, trades and known words only, typed here apart from the matcher. */
-const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\P{L}*[\p{L}\d]{1,3})?\P{L}*$/iu;
+const ID_LEVEL = /^[^\p{L}]*$|^\P{L}*(?:\d+\P{L}*)?(?:eg|og|ug|dg|kg|level|étage|etage|geschoss|niveau|storey|stockwerk|ebene)(?:\P{L}*(?:\d{1,3}\p{L}?|\p{L}))?\P{L}*$/iu;
 const CATEGORY = /^(?:basic|casework|furniture|systems|curtain|panels?|compound|models?|specialty|equipment|millwork|möbel|innenausbau|ausbau|schreiner(?:arbeiten)?|wände|mobilier|meubles?|menuiserie|agencement|floors|roofs|ceilings)$/iu;
 const KNOWN_WORD = new RegExp(`^(?:${KNOWN.join('|')})$`, 'iu');
-const wrapper = (part: string) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 2).every((w) => KNOWN_WORD.test(w) || CATEGORY.test(w));
+const wrapper = (part: string) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : KNOWN_WORD.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (text: string, now: string) => {

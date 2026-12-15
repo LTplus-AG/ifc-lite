@@ -278,6 +278,7 @@ describe('sample material names (#13669, #13691)', () => {
       // CodeRabbit on 5442a61500: a privative across a `:` part.
       'Sand lime brick mortar: free',
       // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
+      'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
       'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
       'Granite slab:Oak', 'MDF board: PU', 'Floors:Granite worktop', 'Granitplatte rau', 'Granite slab sandblasted', 'Granite slab textured',
       'Granite worktop sandblasted', 'Granite worktop textured', 'Granite slab + EP 20 m²', 'Granite slab + EP 20 m³',
@@ -323,7 +324,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Mutation on f5af88d345: units after a number besides m, l, t, g.
       'MDF Platte 500 N': '07.012', 'Sand lime brick 230 V': '02.002',
       // Astra on 5442a61500: level and category wrappers, units glued to a number, a symbol before `≤`.
-      'EG:MDF Platte:123456': '07.012', 'Étage B:MDF board:123456': '07.012', 'Level 2:Sand lime brick 175': '02.002', '1.OG:Granitplatte': '11.015',
+      'EG:MDF Platte:123456': '07.012', 'Étage B:MDF board:123456': '07.012', 'Level 2:Sand lime brick 175': '02.002', '1.OG:Granitplatte': '11.015', 'Level 2a:MDF Platte': '07.012',
       'Curtain Panel:Granite cladding': '11.015', 'Generic Models:MDF board': '07.012', 'MDF board 18mmx1220mmx2440mm': '07.012',
       'MDF board 20°C': '07.012', 'MDF board 2kg/m': '07.012', 'MDF board d≤20 mm': '07.012',
       // Mutations on 95a7fde020: a rough finish beside MDF or sand-lime, a plural category wrapper.
@@ -341,6 +342,7 @@ describe('sample material names (#13669, #13691)', () => {
 
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {
     const wrong: [string, string][] = [
+      ['EG PVC:MDF Platte', '07.012'], ['Granite slab:PU', '11.015'],
       ['Granite tiles without resin, ceramic', '11.015'], ['Granite tiles sealant', '11.015'], ['Granite tiles', '21.007'],
       ['Granite worktop', '11.015'], ['Granitplatte Fuge', '11.015'], ['Granite tiles mastic', '11.015'], ['Granite tiles Fugenversiegelung', '11.015'],
       ['Granitplatte Dichtmasse', '11.015'], ['Bonding agent for granite tiles', '11.015'], ['Artificial granite worktop', '21.007'],

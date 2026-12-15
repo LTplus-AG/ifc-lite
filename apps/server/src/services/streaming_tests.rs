@@ -251,3 +251,37 @@ fn meshes_sharing_a_texture_are_cut_by_what_they_encode_to() {
     let largest = sizes.iter().max().unwrap();
     assert!(*largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
 }
+
+/// #13710 round 10 (Opus): once a frame fails to go out the client is gone,
+/// and the rest of the batch is not encoded for nobody.
+#[test]
+fn a_cut_batch_stops_at_the_first_frame_that_does_not_go_out() {
+    use std::sync::atomic::AtomicUsize;
+    struct Gone(AtomicUsize);
+    impl Emit for Gone {
+        fn frame(&self, tag: Tag, _: &[u8]) -> std::io::Result<()> {
+            if tag == Tag::Batch {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        }
+    }
+    let surface = |id| {
+        ifc_lite_processing::MeshData::new(id, "IfcSlab".into(), vec![0.5; 3 * 20_000], vec![0.0; 3 * 20_000], (0..20_000).collect(), [0.5; 4])
+    };
+    let meshes: Vec<_> = (0..400).map(surface).collect();
+    let emit = Gone(AtomicUsize::new(0));
+    let mut sink = FrameSink {
+        emit: &emit,
+        finishes: Vec::new(),
+        baked_basis: None,
+        started: false,
+        batch_number: 0,
+        last_type: String::new(),
+        broken: false,
+    };
+    sink.on_batch(&meshes, 400, 400);
+    assert!(sink.broken);
+    assert_eq!(emit.0.load(Ordering::Relaxed), 1, "frames went on after the client left");
+}

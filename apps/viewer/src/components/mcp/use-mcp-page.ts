@@ -73,11 +73,11 @@ export function useCopyToClipboard(): {
 }
 
 /**
- * The browser-chrome colour for the /mcp pages. `<meta name="theme-color">`
- * cannot read CSS variables, so this mirrors `--stage-night` in `stage.css`;
- * change both together.
+ * `--stage-night` (`stage.css`) for the consumers that cannot read CSS
+ * variables: `<meta name="theme-color">` and the playground's WebGL clear
+ * colour. Change both together.
  */
-export const STAGE_THEME_COLOR = '#0a0a0c';
+export const STAGE_NIGHT_HEX = '#0a0a0c';
 
 /** Set <title> + theme-color while mounted; restore on unmount. */
 export function useDocumentMeta(title: string, themeColor?: string): void {

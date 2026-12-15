@@ -283,7 +283,7 @@ export function PlaygroundChat({
           setDragOver(false);
           if (e.dataTransfer.files.length > 0) void attachFiles(e.dataTransfer.files);
         }}
-        className={cn('relative border-t p-3 transition-colors', dragOver ? 'border-stage-accent/60 bg-stage-accent/5' : 'border-stage-fg/10')}
+        className={cn('relative border-t p-3 transition-colors', dragOver ? 'border-stage-accent/60 bg-stage-accent/5' : 'border-stage-light/10')}
       >
         {/* Pending attachment chips */}
         {pendingAttachments.length > 0 && (
@@ -291,19 +291,19 @@ export function PlaygroundChat({
             {pendingAttachments.map((f) => (
               <span
                 key={f.name}
-                className="inline-flex items-center gap-1.5 rounded-full border border-stage-accent/30 bg-stage-accent/10 px-2 py-1 text-2xs"
-                style={{ fontFamily: '"JetBrains Mono", monospace', color: 'var(--stage-accent)' }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-stage-accent/30 bg-stage-accent/10 px-2 py-1 text-2xs text-stage-accent"
+                style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
                 <Paperclip size={11} />
                 <span className="max-w-45 truncate" title={f.name}>{f.name}</span>
-                <span className="text-stage-fg/40">{formatFileBytes(f.size)}</span>
+                <span className="text-stage-light/40">{formatFileBytes(f.size)}</span>
                 <button
                   type="button"
                   onClick={() => {
                     playgroundUploads.remove(f.name);
                     setPendingNames((prev) => prev.filter((n) => n !== f.name));
                   }}
-                  className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-stage-fg/50 hover:bg-stage-fg/10 hover:text-stage-fg"
+                  className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-stage-light/50 hover:bg-stage-light/10 hover:text-stage-light"
                   aria-label={t('mcp.playgroundChat.removeFile', { name: f.name })}
                 >
                   <X size={10} />
@@ -313,12 +313,12 @@ export function PlaygroundChat({
           </div>
         )}
 
-        <div className="flex items-end gap-2 rounded-md border border-stage-fg/15 bg-stage-fg/3 px-2.5 py-2">
+        <div className="flex items-end gap-2 rounded-md border border-stage-light/15 bg-stage-light/3 px-2.5 py-2">
           {/* Attach */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-stage-fg/55 hover:bg-stage-fg/5 hover:text-stage-fg"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-stage-light/55 hover:bg-stage-light/5 hover:text-stage-light"
             title={t('mcp.playgroundChat.attachFileTitle')}
           >
             <Paperclip size={14} />
@@ -356,7 +356,7 @@ export function PlaygroundChat({
             }
             disabled={!model || isStreaming}
             rows={1}
-            className="min-h-7 max-h-32 flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-stage-fg/30"
+            className="min-h-7 max-h-32 flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-stage-light/30"
             style={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif' }}
           />
           <button
@@ -369,7 +369,7 @@ export function PlaygroundChat({
             {canStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={14} />}
           </button>
         </div>
-        <p className="mt-1.5 text-2xs text-stage-fg/40">
+        <p className="mt-1.5 text-2xs text-stage-light/40">
           {!isStreaming && dispatching
             ? t('mcp.playgroundChat.finishingTool')
             : uploads.length > 0

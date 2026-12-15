@@ -15,7 +15,7 @@ import { ArrowLeft, Upload, AlertTriangle, Trash2 } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
-import { STAGE_THEME_COLOR, useDocumentMeta, useFonts } from './use-mcp-page';
+import { STAGE_NIGHT_HEX, useDocumentMeta, useFonts } from './use-mcp-page';
 import {
   parsePlaygroundModel,
   supportedToolNames,
@@ -26,17 +26,9 @@ import { PlaygroundChat } from './PlaygroundChat';
 import { ModelSummary } from './playground-model-summary';
 import type { ViewerController } from './playground-viewer-types';
 import { formatBytes as formatFileBytes } from './playground-files';
-import { PlaygroundDownloadsPanel, PlaygroundViewerPanel, type PlaygroundThemeStyles } from './PlaygroundPanels';
-
-const NIGHT = 'var(--stage-night)';
-const PANEL = 'var(--stage-panel)';
-const PAPER = 'var(--stage-paper)';
-const PAPER_DIM = 'var(--stage-paper-muted)';
-const ACCENT = 'var(--stage-accent)';
+import { PlaygroundDownloadsPanel, PlaygroundViewerPanel } from './PlaygroundPanels';
 
 const stage: CSSProperties = {
-  background: NIGHT,
-  color: PAPER,
   fontFamily: '"Bricolage Grotesque", system-ui, sans-serif',
 };
 const display: CSSProperties = {
@@ -45,13 +37,6 @@ const display: CSSProperties = {
 };
 const mono: CSSProperties = {
   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-};
-const PLAYGROUND_THEME: PlaygroundThemeStyles = {
-  night: NIGHT,
-  paper: PAPER,
-  paperDim: PAPER_DIM,
-  accent: ACCENT,
-  mono,
 };
 
 interface SampleEntry {
@@ -73,7 +58,7 @@ export function McpPlayground(): ReactNode {
   useFonts(
     'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Bricolage+Grotesque:opsz,wght@12..96,300;12..96,400;12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&display=swap',
   );
-  useDocumentMeta(t('mcp.mcpPlayground.documentTitle'), STAGE_THEME_COLOR);
+  useDocumentMeta(t('mcp.mcpPlayground.documentTitle'), STAGE_NIGHT_HEX);
 
   const [model, setModel] = useState<LoadedPlaygroundModel | null>(null);
   const [modelRevision, setModelRevision] = useState(0);
@@ -127,14 +112,13 @@ export function McpPlayground(): ReactNode {
   }, []);
 
   return (
-    <main style={stage} className="mcp-stage flex h-screen min-h-screen flex-col antialiased">
+    <main style={stage} className="mcp-stage bg-stage-night text-stage-paper flex h-screen min-h-screen flex-col antialiased">
       <TopBar onClose={() => setModel(null)} hasModel={!!model} />
 
       <div className="grid flex-1 min-h-0 grid-cols-1 md:grid-cols-[340px_1fr]">
         {/* Sidebar */}
         <aside
-          className="flex flex-col gap-4 overflow-y-auto border-b border-stage-fg/10 px-5 py-5 md:border-b-0 md:border-r"
-          style={{ background: PANEL }}
+          className="flex flex-col gap-4 overflow-y-auto border-b border-stage-light/10 px-5 py-5 md:border-b-0 md:border-r bg-stage-panel"
         >
           <div>
             <h2
@@ -143,7 +127,7 @@ export function McpPlayground(): ReactNode {
             >
               {t('mcp.mcpPlayground.title')}
             </h2>
-            <p className="mt-1.5 text-xs leading-snug" style={{ color: PAPER_DIM }}>
+            <p className="mt-1.5 text-xs leading-snug text-stage-paper-muted">
               {t('mcp.mcpPlayground.subtitle', { count: supportedToolNames().length })}
             </p>
           </div>
@@ -161,7 +145,7 @@ export function McpPlayground(): ReactNode {
 
           {model && <ModelSummary model={model} revision={modelRevision} />}
 
-          <PlaygroundDownloadsPanel theme={PLAYGROUND_THEME} />
+          <PlaygroundDownloadsPanel />
 
           <FooterLinks />
         </aside>
@@ -172,7 +156,6 @@ export function McpPlayground(): ReactNode {
             `viewerOpen` so the agent can request the panel programmatically. */}
         <section className="flex min-h-0 flex-col">
           <PlaygroundViewerPanel
-            theme={PLAYGROUND_THEME}
             model={model}
             revision={modelRevision}
             open={viewerOpen}
@@ -191,27 +174,27 @@ export function McpPlayground(): ReactNode {
 function TopBar({ onClose, hasModel }: { onClose: () => void; hasModel: boolean }): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between border-b border-stage-fg/10 px-5 py-3">
-      <a href="/mcp" className="flex items-center gap-2 text-sm text-stage-fg/70 hover:text-stage-fg">
+    <div className="flex items-center justify-between border-b border-stage-light/10 px-5 py-3">
+      <a href="/mcp" className="flex items-center gap-2 text-sm text-stage-light/70 hover:text-stage-light">
         <ArrowLeft size={14} />
         <span>{t('mcp.mcpPlayground.backToMcp')}</span>
       </a>
       <div className="flex items-center gap-3">
         <a
           href="/"
-          className="hidden items-center gap-1 text-2xs uppercase tracking-stage-caps text-stage-fg/40 hover:text-stage-fg sm:inline-flex"
+          className="hidden items-center gap-1 text-2xs uppercase tracking-stage-caps-22 text-stage-light/40 hover:text-stage-light sm:inline-flex"
           style={mono}
         >
           {t('mcp.mcpPlayground.topBarViewerLink')}
         </a>
-        <span style={{ ...mono, color: PAPER_DIM }} className="text-2xs uppercase tracking-stage-caps">
+        <span style={mono} className="text-2xs uppercase tracking-stage-caps-22 text-stage-paper-muted">
           {t('mcp.mcpPlayground.playgroundPath')}
         </span>
         {hasModel && (
           <button
             onClick={onClose}
-            className="inline-flex items-center gap-1 rounded border border-stage-fg/15 px-2 py-1 text-2xs hover:bg-stage-fg/5"
-            style={{ ...mono, color: PAPER_DIM }}
+            className="inline-flex items-center gap-1 rounded border border-stage-light/15 px-2 py-1 text-2xs hover:bg-stage-light/5 text-stage-paper-muted"
+            style={mono}
           >
             <Trash2 size={11} /> {t('mcp.mcpPlayground.unload')}
           </button>
@@ -235,7 +218,7 @@ function SampleList({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-2">
-      <span style={{ ...mono, color: PAPER_DIM }} className="text-2xs uppercase tracking-stage-caps">
+      <span style={mono} className="text-2xs uppercase tracking-stage-caps-22 text-stage-paper-muted">
         {t('mcp.mcpPlayground.sampleModels')}
       </span>
       <ul className="flex flex-col gap-1.5">
@@ -251,22 +234,22 @@ function SampleList({
                   'group flex w-full items-start justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors',
                   isActive
                     ? 'border-stage-accent/60 bg-stage-accent/10'
-                    : 'border-stage-fg/10 hover:bg-stage-fg/5',
+                    : 'border-stage-light/10 hover:bg-stage-light/5',
                   loadingId !== null && !isLoading && 'opacity-50',
                 )}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium" style={{ color: PAPER }}>
+                    <span className="text-sm font-medium text-stage-paper">
                       {s.label}
                     </span>
-                    {isLoading && <Spinner size="xs" style={{ color: ACCENT }} />}
+                    {isLoading && <Spinner size="xs" style={{ color: 'var(--stage-accent)' }} />}
                   </div>
-                  <p className="mt-0.5 text-2xs" style={{ color: PAPER_DIM }}>
+                  <p className="mt-0.5 text-2xs text-stage-paper-muted">
                     {s.blurb}
                   </p>
                 </div>
-                <span style={{ ...mono, color: PAPER_DIM }} className="shrink-0 text-2xs">
+                <span style={mono} className="shrink-0 text-2xs text-stage-paper-muted">
                   {formatFileBytes(s.approxBytes)}
                 </span>
               </button>
@@ -306,10 +289,10 @@ function DropZone({
       <label
         className={cn(
           'flex cursor-pointer flex-col items-center gap-1 rounded-md border-2 border-dashed px-3 py-4 text-center transition-colors',
-          hover ? 'border-stage-accent/60 bg-stage-accent/10' : 'border-stage-fg/15 hover:border-stage-fg/25',
+          hover ? 'border-stage-accent/60 bg-stage-accent/10' : 'border-stage-light/15 hover:border-stage-light/25',
+          'text-stage-paper-muted',
           disabled && 'pointer-events-none opacity-40',
         )}
-        style={{ color: PAPER_DIM }}
       >
         <Upload size={14} />
         <span className="text-xs">{t('mcp.mcpPlayground.dropHint')}</span>
@@ -332,11 +315,11 @@ function DropZone({
 function FooterLinks(): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className="mt-auto flex items-center justify-between gap-2 border-t border-stage-fg/10 pt-3 text-2xs" style={{ ...mono, color: PAPER_DIM }}>
-      <a href="/mcp" className="hover:text-stage-fg">{t('mcp.mcpPlayground.footerTools')}</a>
-      <a href="https://github.com/LTplus-AG/ifc-lite" className="hover:text-stage-fg">{t('mcp.mcpPlayground.footerGithub')}</a>
-      <a href="https://www.npmjs.com/package/@ifc-lite/mcp" className="hover:text-stage-fg">{t('mcp.mcpPlayground.footerNpm')}</a>
-      <a href="/" className="hover:text-stage-fg">{t('mcp.mcpPlayground.footerViewer')}</a>
+    <div className="mt-auto flex items-center justify-between gap-2 border-t border-stage-light/10 pt-3 text-2xs text-stage-paper-muted" style={mono}>
+      <a href="/mcp" className="hover:text-stage-light">{t('mcp.mcpPlayground.footerTools')}</a>
+      <a href="https://github.com/LTplus-AG/ifc-lite" className="hover:text-stage-light">{t('mcp.mcpPlayground.footerGithub')}</a>
+      <a href="https://www.npmjs.com/package/@ifc-lite/mcp" className="hover:text-stage-light">{t('mcp.mcpPlayground.footerNpm')}</a>
+      <a href="/" className="hover:text-stage-light">{t('mcp.mcpPlayground.footerViewer')}</a>
     </div>
   );
 }

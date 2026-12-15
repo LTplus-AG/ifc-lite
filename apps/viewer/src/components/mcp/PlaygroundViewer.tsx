@@ -275,6 +275,7 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
           geometry processing actually landed even when the canvas is dark */}
       {!unavailable && phase === 'ready' && (
         <div
+          className="tracking-stage-caps-18"
           style={{
             position: 'absolute',
             top: 8,
@@ -282,7 +283,6 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
             color: 'var(--stage-accent)',
             fontFamily: '"JetBrains Mono", monospace',
             fontSize: 10,
-            letterSpacing: '0.18em',
             textTransform: 'uppercase',
             pointerEvents: 'none',
             opacity: 0.7,

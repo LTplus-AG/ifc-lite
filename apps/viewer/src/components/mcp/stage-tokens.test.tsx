@@ -20,10 +20,12 @@ import { ToolCallView } from './PlaygroundMessageViews';
 import { PlaygroundHeader } from './playground-chat-header';
 import type { ChatToolCall } from './playground-conversation';
 
-const RAW_STAGE_CLASS = /(?<![\w-])(?:[\w&>[\]-]+:)*(?:bg|text|border|placeholder:text)-(?:white|black|red-\d{3}|orange-\d{3}|\[#[0-9a-f]{3,8}\])(?![\w-])/i;
+/** A raw colour the drift scanner counts: white/black, any palette step, or an arbitrary hex. */
+const RAW_COLOUR_CLASS = /(?<![\w-])(?:bg|text|border|ring|fill|stroke|outline|divide|placeholder)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}|\[#[0-9a-f]{3,8}\])(?![\w-])/i;
 
-function classesUnder(root: ParentNode): string[] {
-  return [...root.querySelectorAll('[class]')].map((el) => el.getAttribute('class') ?? '');
+function assertNoRawColours(root: ParentNode) {
+  const raw = [...root.querySelectorAll('[class]')].map((el) => el.getAttribute('class') ?? '').filter((c) => RAW_COLOUR_CLASS.test(c));
+  assert.deepEqual(raw, []);
 }
 
 function assertTokens(el: Element | null | undefined, ...tokens: string[]) {
@@ -48,18 +50,18 @@ afterEach(() => cleanup());
 describe('mcp playground Stage tokens (#13381)', () => {
   it('a finished tool call is framed in the Stage hairline and tagged in the accent; opening it shows Stage wells', () => {
     const root = render(<ToolCallView call={toolCall(false)} showDownload={false} />);
-    assertTokens(root.firstElementChild, 'border-stage-fg/10', 'bg-stage-fg/2.5');
-    assertTokens([...root.querySelectorAll('span')].find((s) => s.textContent === 'ok'), 'bg-stage-accent/15', 'text-stage-accent', 'tracking-stage-caps-close');
+    assertTokens(root.firstElementChild, 'border-stage-light/10', 'bg-stage-light/2.5');
+    assertTokens([...root.querySelectorAll('span')].find((s) => s.textContent === 'ok'), 'bg-stage-accent/15', 'text-stage-accent', 'tracking-stage-caps-15');
     click(root.querySelector('button')!);
-    assert.ok(root.querySelector('pre.bg-stage-shade\\/40, .bg-stage-shade\\/40'), 'expanded arguments sit in a Stage shade well');
-    assert.deepEqual(classesUnder(root).filter((c) => RAW_STAGE_CLASS.test(c)), []);
+    assert.ok(root.querySelector('.bg-stage-shade\\/40'), 'expanded arguments sit in a Stage shade well');
+    assertNoRawColours(root);
   });
 
   it('a failed tool call reads in the Stage danger ramp', () => {
     const root = render(<ToolCallView call={toolCall(true)} showDownload={false} />);
     assertTokens(root.firstElementChild, 'border-stage-danger/40', 'bg-stage-danger/4');
     assertTokens([...root.querySelectorAll('span')].find((s) => s.textContent === 'E_TEST'), 'bg-stage-danger/15', 'text-stage-danger-300');
-    assert.deepEqual(classesUnder(root).filter((c) => RAW_STAGE_CLASS.test(c)), []);
+    assertNoRawColours(root);
   });
 
   it('the key pill is accent with a key and Stage warn without one; it still opens the key modal', () => {
@@ -83,6 +85,6 @@ describe('mcp playground Stage tokens (#13381)', () => {
     cleanup();
     const noKey = render(header(false));
     assertTokens(noKey.querySelector('button[aria-label]'), 'border-stage-warn/40', 'text-stage-warn-300');
-    assert.deepEqual(classesUnder(noKey).filter((c) => RAW_STAGE_CLASS.test(c)), []);
+    assertNoRawColours(noKey);
   });
 });

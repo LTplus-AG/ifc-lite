@@ -20,8 +20,8 @@ export const MARKDOWN_COMPONENTS: Components = {
   ul: (props) => <ul className="my-1.5 ml-4 list-disc space-y-0.5" {...props} />,
   ol: (props) => <ol className="my-1.5 ml-4 list-decimal space-y-0.5" {...props} />,
   li: (props) => <li className="leading-snug" {...props} />,
-  strong: (props) => <strong className="font-semibold text-stage-fg" {...props} />,
-  em: (props) => <em className="italic text-stage-fg/95" {...props} />,
+  strong: (props) => <strong className="font-semibold text-stage-light" {...props} />,
+  em: (props) => <em className="italic text-stage-light/95" {...props} />,
   a: ({ children, ...props }) => (
     <a className="text-stage-accent underline-offset-2 hover:underline" target="_blank" rel="noreferrer" {...props}>{children}</a>
   ),
@@ -46,7 +46,7 @@ export const MARKDOWN_COMPONENTS: Components = {
     return (
       <code
         className={cn(
-          'rounded bg-stage-fg/10 px-1 py-0.5 text-xs text-stage-accent',
+          'rounded bg-stage-light/10 px-1 py-0.5 text-xs text-stage-accent',
           cls,
         )}
         style={{ fontFamily: '"JetBrains Mono", monospace' }}
@@ -59,13 +59,13 @@ export const MARKDOWN_COMPONENTS: Components = {
   pre: (props) => (
     <pre className="my-2 overflow-x-auto rounded bg-stage-shade/40 p-3 text-xs leading-snug" style={{ fontFamily: '"JetBrains Mono", monospace' }} {...props} />
   ),
-  table: (props) => <div className="my-2 overflow-x-auto rounded border border-stage-fg/10">
+  table: (props) => <div className="my-2 overflow-x-auto rounded border border-stage-light/10">
     <table className="w-full border-collapse text-xs" {...props} />
   </div>,
-  thead: (props) => <thead className="bg-stage-fg/4" {...props} />,
-  th: (props) => <th className="border-b border-stage-fg/10 px-2.5 py-1.5 text-left text-2xs uppercase tracking-stage-caps-snug text-stage-fg/70"
+  thead: (props) => <thead className="bg-stage-light/4" {...props} />,
+  th: (props) => <th className="border-b border-stage-light/10 px-2.5 py-1.5 text-left text-2xs uppercase tracking-stage-caps-18 text-stage-light/70"
     style={{ fontFamily: '"JetBrains Mono", monospace' }} {...props} />,
-  td: (props) => <td className="border-b border-stage-fg/5 px-2.5 py-1.5 align-top" {...props} />,
-  blockquote: (props) => <blockquote className="my-2 border-l-2 border-stage-fg/20 pl-3 italic text-stage-fg/70" {...props} />,
-  hr: (props) => <hr className="my-3 border-stage-fg/10" {...props} />,
+  td: (props) => <td className="border-b border-stage-light/5 px-2.5 py-1.5 align-top" {...props} />,
+  blockquote: (props) => <blockquote className="my-2 border-l-2 border-stage-light/20 pl-3 italic text-stage-light/70" {...props} />,
+  hr: (props) => <hr className="my-3 border-stage-light/10" {...props} />,
 };

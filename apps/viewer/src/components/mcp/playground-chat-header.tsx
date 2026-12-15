@@ -25,14 +25,14 @@ export function PlaygroundHeader({
   onChangeModel: (modelId: string) => void;
 }): ReactNode {
   const { t } = useTranslation(); return (
-    <div className="flex items-center justify-between gap-2 border-b border-stage-fg/10 px-4 py-2.5">
+    <div className="flex items-center justify-between gap-2 border-b border-stage-light/10 px-4 py-2.5">
       <div className="flex items-center gap-2">
         <span
           className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-stage-accent"
           aria-hidden
         />
         <span
-          className="text-2xs uppercase tracking-stage-caps text-stage-fg/60"
+          className="text-2xs uppercase tracking-stage-caps-22 text-stage-light/60"
           style={{ fontFamily: '"JetBrains Mono", monospace' }}
         >
           {t('mcp.playgroundChat.brand')}
@@ -44,15 +44,15 @@ export function PlaygroundHeader({
             Anthropic's native tools API. The dropdown's styling mirrors the
             key-status pill so the two affordances read as a single cluster. */}
         <label
-          className="inline-flex items-center gap-1 rounded border border-stage-fg/15 bg-stage-fg/3 px-1.5 py-1 text-2xs text-stage-fg/70"
+          className="inline-flex items-center gap-1 rounded border border-stage-light/15 bg-stage-light/3 px-1.5 py-1 text-2xs text-stage-light/70"
           style={{ fontFamily: '"JetBrains Mono", monospace' }}
           title={t('mcp.playgroundChat.modelTooltip')}
         >
-          <span className="text-stage-fg/40">{t('mcp.playgroundChat.modelLabel')}</span>
+          <span className="text-stage-light/40">{t('mcp.playgroundChat.modelLabel')}</span>
           <select
             value={selectedModel}
             onChange={(e) => onChangeModel(e.target.value)}
-            className="bg-transparent text-2xs outline-none [&>option]:bg-stage-night [&>option]:text-stage-fg"
+            className="bg-transparent text-2xs outline-none [&>option]:bg-stage-night [&>option]:text-stage-light"
             style={{ fontFamily: '"JetBrains Mono", monospace' }}
             aria-label={t('mcp.playgroundChat.selectModelAria')}
           >

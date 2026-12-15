@@ -4,14 +4,14 @@
 
 /* ═══════════════════════════════════════════════════════════════════════════
    /mcp "STAGE" TOKENS (#13381)
-   The /mcp landing and playground keep their own fixed dark identity, apart
-   from the viewer's paper/ink shell. The values live here and nowhere else.
-   They sit on the `.mcp-stage` subtree root, which carries no `.dark` or
-   `[data-theme]` rule, so they never follow the user's light/dark theme. The
-   `@theme inline` entries only lend them Tailwind names
-   (`bg-stage-accent/10`, `text-stage-fg/40`, `tracking-stage-caps`), and those
-   resolve only inside a `.mcp-stage` root. Each value matches the literal it
-   replaced, so the page renders pixel for pixel as before.
+   The /mcp pages keep their own fixed dark identity, apart from the viewer's
+   paper/ink shell. Their colours sit on the `.mcp-stage` subtree root, which
+   no `.dark` or `[data-theme]` rule touches, so they never follow the user's
+   light/dark theme. The `@theme inline` entries only lend them Tailwind names
+   (`bg-stage-accent/10`, `text-stage-light/40`), which resolve inside a
+   `.mcp-stage` root. Each value is the literal it replaced, so the pages render
+   pixel for pixel as before. `STAGE_NIGHT_HEX` (use-mcp-page.ts) mirrors
+   `--stage-night` for the meta theme-color and WebGL, which cannot read CSS.
    ═══════════════════════════════════════════════════════════════════════════ */
 .mcp-stage {
   /* Surfaces, darkest first. */
@@ -19,60 +19,51 @@
   --stage-canvas: #0e0e12;
   --stage-well: #0f0f12;
   --stage-panel: #101014;
-  --stage-night-2: #121215;
-  /* Warm paper ink and its hairline. */
+  /* Warm paper ink. */
   --stage-paper: #ede4d3;
-  --stage-paper-dim: #9c9486;
   --stage-paper-muted: rgba(237, 228, 211, 0.55);
-  --stage-rule: rgba(237, 228, 211, 0.1);
-  /* Pure white and black, washed with opacity modifiers (`/40`, `/10`). */
-  --stage-fg: #fff;
+  /* Pure white and black. The Stage washes them with opacity modifiers for its
+     hairlines (`border-stage-light/10`), hover fills (`bg-stage-light/5`),
+     secondary text (`text-stage-light/40`) and code wells (`bg-stage-shade/40`). */
+  --stage-light: #fff;
   --stage-shade: #000;
-  /* Hi-vis chartreuse, its hover, and the magenta second accent. */
+  /* Hi-vis chartreuse and its hover. */
   --stage-accent: #d6ff3f;
   --stage-accent-hover: #e6ff66;
-  --stage-accent-2: #ff5cdc;
-  /* Errors: Tailwind's red ramp, fixed here so it cannot drift with the theme. */
+  /* Errors and warnings: Tailwind's red and orange steps the Stage used, held
+     here so the Stage reads its own names rather than the shell palette. */
   --stage-danger: oklch(63.7% 0.237 25.331);
   --stage-danger-400: oklch(70.4% 0.191 22.216);
   --stage-danger-300: oklch(80.8% 0.114 19.571);
   --stage-danger-200: oklch(88.5% 0.062 18.334);
   --stage-danger-text: #ff8d8d;
-  /* Warnings (the missing-key pill): Tailwind's orange, fixed the same way. */
   --stage-warn: oklch(75% 0.183 55.934);
   --stage-warn-300: oklch(83.7% 0.128 66.29);
 }
 
 @theme inline {
   --color-stage-night: var(--stage-night);
-  --color-stage-canvas: var(--stage-canvas);
   --color-stage-well: var(--stage-well);
   --color-stage-panel: var(--stage-panel);
-  --color-stage-night-2: var(--stage-night-2);
   --color-stage-paper: var(--stage-paper);
-  --color-stage-paper-dim: var(--stage-paper-dim);
   --color-stage-paper-muted: var(--stage-paper-muted);
-  --color-stage-rule: var(--stage-rule);
-  --color-stage-fg: var(--stage-fg);
+  --color-stage-light: var(--stage-light);
   --color-stage-shade: var(--stage-shade);
   --color-stage-accent: var(--stage-accent);
   --color-stage-accent-hover: var(--stage-accent-hover);
-  --color-stage-accent-2: var(--stage-accent-2);
   --color-stage-danger: var(--stage-danger);
   --color-stage-danger-400: var(--stage-danger-400);
   --color-stage-danger-300: var(--stage-danger-300);
   --color-stage-danger-200: var(--stage-danger-200);
-  --color-stage-danger-text: var(--stage-danger-text);
   --color-stage-warn: var(--stage-warn);
   --color-stage-warn-300: var(--stage-warn-300);
 }
 
-/* Letter-spacing: the mono small caps that label every Stage section. They are
-   not colours and never flip, so they are plain theme values. */
+/* Letter-spacing of the Stage's mono small caps, named by their em value. They
+   are not colours and never flip, so they are plain theme values. */
 @theme {
-  --tracking-stage-caps-loose: 0.24em;
-  --tracking-stage-caps: 0.22em;
-  --tracking-stage-caps-tight: 0.2em;
-  --tracking-stage-caps-snug: 0.18em;
-  --tracking-stage-caps-close: 0.15em;
+  --tracking-stage-caps-22: 0.22em;
+  --tracking-stage-caps-20: 0.2em;
+  --tracking-stage-caps-18: 0.18em;
+  --tracking-stage-caps-15: 0.15em;
 }

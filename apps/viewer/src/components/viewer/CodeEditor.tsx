@@ -23,10 +23,15 @@ import type { ScriptEditorSelection, ScriptEditorTextChange } from '@/lib/llm/ty
 import { planScriptEditorChanges } from '@/lib/llm/script-editor-changes';
 import { posthog } from '@/lib/analytics';
 
-/** Shared structural styles (mode-agnostic) */
+/**
+ * Shared styles. Colours come from the semantic `--color-*` tokens (and
+ * `--ifl-ink-3`, whose `@theme inline` alias is not emitted), which flip with
+ * the theme, so only the translucent fills differ between the two themes below.
+ */
 const baseTheme = EditorView.theme({
   '&': {
     backgroundColor: 'transparent',
+    color: 'var(--color-foreground)',
     fontSize: '13px',
     height: '100%',
   },
@@ -37,67 +42,49 @@ const baseTheme = EditorView.theme({
   },
   '.cm-content': {
     padding: '8px 0',
+    caretColor: 'var(--color-foreground)',
   },
   '.cm-gutters': {
     backgroundColor: 'transparent',
+    color: 'var(--ifl-ink-3)',
     border: 'none',
     paddingRight: '4px',
   },
   '.cm-activeLineGutter': {
     backgroundColor: 'transparent',
   },
+  '.cm-cursor': { borderLeftColor: 'var(--color-foreground)' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--color-popover)',
+    color: 'var(--color-foreground)',
+    border: '1px solid var(--color-line-strong)',
+    borderRadius: '6px',
+  },
   '.cm-completionIcon': {
     display: 'none',
   },
 });
 
-/** Shell ink and paper (`--ifl-*`, which flip with the theme), so the editor matches the panels around it. */
-const INK = 'var(--ifl-ink)';
-const INK_MUTED = 'var(--ifl-ink-2)';
-const INK_FAINT = 'var(--ifl-ink-3)';
-const PAPER = 'var(--ifl-paper)';
-const LINE = 'var(--ifl-line)';
-
-/** Dark mode colors */
+/** Dark mode fills */
 const darkTheme = EditorView.theme({
-  '&': { color: INK },
-  '.cm-content': { caretColor: INK },
-  '.cm-gutters': { color: INK_FAINT },
-  '.cm-activeLineGutter': { color: INK },
+  '.cm-activeLineGutter': { color: 'var(--color-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(255,255,255,0.1)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.3)',
-  },
-  '.cm-cursor': { borderLeftColor: INK },
-  '.cm-tooltip': {
-    backgroundColor: PAPER,
-    color: INK,
-    border: `1px solid ${LINE}`,
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.2)' },
   },
 }, { dark: true });
 
-/** Light mode colors */
+/** Light mode fills */
 const lightTheme = EditorView.theme({
-  '&': { color: INK },
-  '.cm-content': { caretColor: INK },
-  '.cm-gutters': { color: INK_FAINT },
-  '.cm-activeLineGutter': { color: INK_MUTED },
+  '.cm-activeLineGutter': { color: 'var(--color-muted-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(0,0,0,0.03)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(99,102,241,0.15)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.2)',
-  },
-  '.cm-cursor': { borderLeftColor: INK },
-  '.cm-tooltip': {
-    backgroundColor: PAPER,
-    color: INK,
-    border: `1px solid ${LINE}`,
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.12)' },

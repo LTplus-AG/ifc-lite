@@ -17,11 +17,19 @@ import { cleanup, click, render } from '@/test/render';
 import { setLocale } from '@/i18n';
 import type { ManualReportBlock } from '@/lib/document/manual-report-types';
 import type { IdsReportBlock } from '@/lib/document/types';
+import { CodeEditor } from './CodeEditor';
 import { AutoColorRow, RuleRow } from './LensLegendRows';
+import { PropertyBooleanChoices } from './PropertyBooleanChoices';
+import { SearchableSelect } from './SearchableSelect';
 import { IdsReportPreview } from './document/IdsReportPreview';
 import { ManualReportPreview } from './document/ManualReportPreview';
 
 const RAW_PALETTE_OR_BW_CLASS = /\b(?:bg|text|border|ring|hover:bg|hover:text|dark:text|dark:bg|dark:border|dark:hover:bg|dark:ring)-(?:zinc|neutral|emerald|rose|sky|amber|cyan|green|yellow|red|violet|white|black)(?:-\d{2,3})?(?:\/\d{1,3})?\b/;
+
+function assertTokens(el: Element | null | undefined, ...tokens: string[]) {
+  assert.ok(el, 'element rendered');
+  for (const token of tokens) assert.ok(el.classList.contains(token), `${token} in "${el.getAttribute('class')}"`);
+}
 
 function collectClassNames(root: HTMLElement): string[] {
   const classes: string[] = [];
@@ -213,5 +221,47 @@ describe('viewer ui-drift semantic tokens & primitives (W1-16b)', () => {
     const emptyNotice = ui.querySelector<HTMLElement>('[data-block-ids-report] .border-dashed');
     assert.ok(emptyNotice?.className.includes('border-input') && emptyNotice.className.includes('document-preview-muted'), 'empty IDS placeholder uses border-input and document-preview-muted');
     assert.equal(RAW_PALETTE_OR_BW_CLASS.test(idsJoined), false, `unexpected raw palette/bw class in IdsReportPreview: ${idsJoined}`);
+  });
+});
+
+// Drift batch b (#13381): top-level viewer controls take #13276's mapping too.
+describe('viewer control tokens (#13381 drift batch b)', () => {
+  it('boolean choices: unselected chips use input border, muted ink and muted hover; a click still chooses', () => {
+    const chosen: string[] = [];
+    const root = render(<PropertyBooleanChoices value="true" onChange={(v) => chosen.push(v)} />);
+    const labels = [...root.querySelectorAll('label')];
+    assert.equal(labels.length, 3);
+    const unselected = labels.filter((label) => !label.classList.contains('bg-overlay-accent'));
+    assert.equal(unselected.length, 2);
+    for (const label of unselected) assertTokens(label, 'bg-card', 'text-muted-foreground', 'border-input', 'hover:bg-muted');
+    assert.deepEqual(collectClassNames(root).filter((c) => RAW_PALETTE_OR_BW_CLASS.test(c)), []);
+    click(unselected[1].querySelector('input')!);
+    assert.deepEqual(chosen, ['false']);
+  });
+
+  it('searchable select: input-bordered trigger, primitive popover frame, muted option hover; picking still changes', () => {
+    const picked: string[] = [];
+    const root = render(<SearchableSelect value="" options={['IfcWall', 'IfcSlab']} onChange={(v) => picked.push(v)} />);
+    const trigger = root.querySelector('button')!;
+    assertTokens(trigger, 'bg-card', 'border-input');
+    click(trigger);
+    const option = [...document.querySelectorAll('button')].find((b) => b.textContent === 'IfcSlab');
+    assertTokens(option, 'hover:bg-muted');
+    // The popover keeps PopoverContent's floating-surface frame instead of overriding it.
+    assertTokens(option!.closest('.bg-popover'), 'border-line-strong');
+    assert.deepEqual(collectClassNames(document.body).filter((c) => RAW_PALETTE_OR_BW_CLASS.test(c)), []);
+    click(option!);
+    assert.deepEqual(picked, ['IfcSlab']);
+  });
+
+  it('script editor: its CodeMirror theme reads the semantic colour variables', () => {
+    render(<CodeEditor value="console.log(1)" onChange={() => {}} />);
+    const css = [
+      ...[...document.querySelectorAll('style')].map((s) => s.textContent ?? ''),
+      ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
+    ].join('\n');
+    assert.match(css, /var\(--color-foreground\)/, 'editor text and caret follow the foreground token');
+    assert.match(css, /var\(--color-popover\)/, 'tooltips sit on the popover token');
+    assert.match(css, /var\(--color-line-strong\)/, 'tooltips take the floating-surface edge');
   });
 });

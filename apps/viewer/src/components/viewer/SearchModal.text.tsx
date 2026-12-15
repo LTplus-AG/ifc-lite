@@ -307,7 +307,7 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
                   }}
                   className={cn(
                     'flex items-center gap-2 border-b border-border px-4 text-xs',
-                    isHighlighted && 'bg-muted',
+                    isHighlighted && 'bg-active-surface',
                   )}
                   onMouseEnter={() => setSearchHighlightIndex(vRow.index)}
                 >

@@ -243,7 +243,7 @@ export function FederationSetupControls({
                   key={match.slotIndex}
                   className="flex items-center gap-2 px-2 py-1.5 border border-border rounded text-sm"
                 >
-                  {match.slot.anchor && <Anchor className="h-3.5 w-3.5 text-active shrink-0" />}
+                  {match.slot.anchor && <Anchor className="h-3.5 w-3.5 text-ink-3 shrink-0" />}
                   <span className="truncate flex-1">{match.slot.name}</span>
                   <span className={`inline-flex items-center gap-1 text-xs ${badge.tone}`}>
                     <Icon className="h-3.5 w-3.5" />

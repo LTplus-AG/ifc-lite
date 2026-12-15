@@ -124,7 +124,7 @@ export function SearchableSelect({
             width: 'var(--radix-popper-anchor-width)',
             maxHeight: `min(${SEARCHABLE_SELECT_POPUP_MAX_HEIGHT}px, var(--radix-popper-available-height))`,
           }}
-          className="z-[120] p-0 bg-popover border border-border rounded-sm shadow-lg flex flex-col"
+          className="z-[120] p-0 flex flex-col"
         >
           {options.length > 8 && (
             <div className="flex items-center gap-1 px-1.5 py-1 border-b border-border">

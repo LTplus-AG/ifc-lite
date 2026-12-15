@@ -151,9 +151,7 @@ export function SearchPopoverBody({
           onClick={(e) => onSelect(r, i, e.shiftKey)}
           className={cn(
             'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors',
-            i === highlightIndex
-              ? 'bg-muted'
-              : 'hover:bg-muted',
+            i === highlightIndex ? 'bg-active-surface' : 'hover:bg-muted',
           )}
         >
           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">

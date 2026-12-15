@@ -375,7 +375,7 @@ function BasepointToggleButton() {
           className={cn(
             'h-6 w-6 inline-flex items-center justify-center border transition-colors',
             showModelBasepoints
-              ? 'border-foreground bg-muted text-foreground'
+              ? 'border-active-border bg-active-surface text-active'
               : 'border-border bg-popover/80 text-muted-foreground hover:bg-muted',
           )}
           aria-pressed={showModelBasepoints}

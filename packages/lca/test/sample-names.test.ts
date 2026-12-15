@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
+import { lexicalMatch } from '../src/match.js';
 import { readJson } from './helpers.js';
 import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
@@ -68,6 +69,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Pierre naturelle steel', 'Pierre naturelle façade', 'Sand lime paint', 'Sandlime sand steel', 'Sandlime pavers jointing sand',
     ];
     expect(await assigned(none)).toEqual(all(none, null));
+    // Not even as a suggestion: the ranking offers no entry (mutation on 742d76a3af).
+    expect(['Sandlime sand steel', 'Granit Stein', 'Natural stone Stein', 'Granit Küche'].flatMap((name) => lexicalMatch({ name }, dataset, 3))).toEqual([]);
     const reversed = ['brick sand lime', 'block Calcium silicate', 'Silico-calcaire brique', 'Calcium silicate Mauerwerk', 'maçonnerie Silico-calcaire'];
     expect(await assigned(reversed)).toEqual(all(reversed, '02.002'));
   });
@@ -247,7 +250,7 @@ describe('sample material names (#13669, #13691)', () => {
     // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
     const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012', 'Granitplatte gestockt': '11.015',
       'Granite worktop leathered': '21.007', 'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
-      'MDF Platte 25 kg': '07.012', 'Granitplatte poliert o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012' };
+      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte poliert o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012' };
     expect(await assigned(Object.keys(said))).toEqual(said);
     // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
     const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });

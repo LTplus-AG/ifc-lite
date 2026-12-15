@@ -68,7 +68,10 @@ describe('sample material names (#13669, #13691)', () => {
   });
 
   it('reads a trailing thickness noun and a nominal thickness with tolerance (#13751)', async () => {
-    const conflicts = ['Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm'];
+    const conflicts = [
+      'Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm',
+      'Granite slab 30 mm thickness, thickness 15 mm',
+    ];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
     const compatible = ['Granite slab 2 m x 3 m, 15 mm thickness', 'Granitplatte 15 ± 1 mm', 'Granitplatte 1,5 cm ± 1 mm'];
     expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
@@ -78,10 +81,15 @@ describe('sample material names (#13669, #13691)', () => {
     const slab = dataset.materials.find((entry) => entry.code === '11.015');
     if (!slab) throw new Error('Expected synthetic natural stone slab');
     const names = ['Granite slab 600 mm', 'Granite slab 1200 mm', 'Granite slab 15 mm'];
-    for (const fr of ['Dalle en pierre naturelle, 600 mm de largeur', 'Dalle en pierre naturelle, 600 mm']) {
+    const labels = [
+      { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm de largeur' },
+      { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm' },
+      { de: 'Natursteinplatte, Breite 600 mm Dicke 15 mm', fr: 'Dalle en pierre naturelle, épaisseur 15 mm' },
+    ];
+    for (const name of labels) {
       const mixed = parseDataset({
         ...dataset,
-        materials: [{ ...slab, name: { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr } }],
+        materials: [{ ...slab, name }],
       });
       expect(Object.fromEntries(await assignedAll(matchMaterials, mixed, names))).toEqual({
         'Granite slab 600 mm': null, 'Granite slab 1200 mm': null, 'Granite slab 15 mm': '11.015',

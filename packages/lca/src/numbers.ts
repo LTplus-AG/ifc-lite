@@ -62,10 +62,16 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     if (mm === undefined) return [];
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
+    if (THICKNESS_LABEL.test(read.slice(start, m.index))) return [mm];
+
     const end = m.index + m[0].length;
-    const labelled = THICKNESS_LABEL.test(read.slice(start, m.index)) ||
-      TRAILING_THICKNESS_LABEL.test(read.slice(end, found[i + 1]?.index));
-    return labelled ? [mm] : [];
+    const next = found[i + 1];
+    const gap = read.slice(end, next?.index);
+    const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
+    if (!trailing) return [];
+    // In `600 mm Dicke 15 mm`, Dicke belongs to the following length.
+    const nextPrefix = next?.[2] ? THICKNESS_LABEL.exec(gap) : null;
+    return nextPrefix && nextPrefix.index < trailing[0].length ? [] : [mm];
   });
   const [only] = found;
   const mm = found.length === 1 ? nameNumber(only).mm : undefined;

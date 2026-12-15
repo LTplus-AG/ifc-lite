@@ -100,6 +100,35 @@ describe('CsvConnector.parse (parseCsvLine)', () => {
 
     expect(rows).toEqual([{ A: '1,2', B: '3,4' }]);
   });
+
+  it('names columns col1..colN without a header, honours the delimiter, and skips blank lines', () => {
+    const { connector } = makeConnector([]);
+
+    const rows = connector.parse('a;b\r\n\r\nc;"d;e"', { delimiter: ';', hasHeader: false });
+
+    expect(rows).toEqual([{ col1: 'a', col2: 'b' }, { col1: 'c', col2: 'd;e' }]);
+  });
+
+  it('keeps blank lines as empty rows when skipEmpty is false', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A\n\nx', { skipEmpty: false })).toEqual([{ A: '' }, { A: 'x' }]);
+  });
+});
+
+describe('CsvConnector.autoDetectMappings', () => {
+  it('maps known headers, skips id columns, and sends the rest to Pset_Custom', () => {
+    const { connector } = makeConnector([]);
+
+    const mappings = connector.autoDetectMappings(['GlobalId', 'Fire Rating', 'loadbearing', 'Manufacturer', ' Cost (CHF) ', 'id']);
+
+    expect(mappings).toEqual([
+      { sourceColumn: 'Fire Rating', targetPset: 'Pset_WallCommon', targetProperty: 'FireRating', valueType: PropertyValueType.String },
+      { sourceColumn: 'loadbearing', targetPset: 'Pset_WallCommon', targetProperty: 'LoadBearing', valueType: PropertyValueType.Boolean },
+      { sourceColumn: 'Manufacturer', targetPset: 'Pset_ManufacturerTypeInformation', targetProperty: 'Manufacturer', valueType: PropertyValueType.String },
+      { sourceColumn: ' Cost (CHF) ', targetPset: 'Pset_Custom', targetProperty: 'Cost_CHF', valueType: PropertyValueType.String },
+    ]);
+  });
 });
 
 describe('CsvConnector.match (matchRow)', () => {

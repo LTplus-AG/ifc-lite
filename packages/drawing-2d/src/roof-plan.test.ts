@@ -163,7 +163,7 @@ describe('a roof plan shows the roof', () => {
 
   it('keeps ridge, hips, valley, and boundary eaves on an open roof shell whose first index is a ridge vertex', async () => {
     // Open shell (no underside triangles): a valley roof with ridge vertex 0 (y = 4.5, above the
-    // area-averaged height 3.75) at indices[0], which makes `windingSign` negative on an open shell.
+    // area-averaged height 3.75) at indices[0], which makes `meshWindingSign` negative on an open shell.
     const valleyV: P3[] = [
       [0, 4.5, 0], [4, 3, 0], [8, 4.5, 0],
       [0, 4.5, 6], [4, 3, 6], [8, 4.5, 6],

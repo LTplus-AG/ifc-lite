@@ -37,11 +37,10 @@ export {
   FILE_SHARD_ALIGN_BYTES,
   FILE_SHARD_BLOCK_SIZE,
   alignFileShardRanges,
-  mergeSubWindowShards,
 };
 
 /** 16 MiB sub-window caps peak WASM linear memory per worker during shard scan. */
-export const FILE_SHARD_SUB_WINDOW_BYTES = 16 * 1024 * 1024;
+const FILE_SHARD_SUB_WINDOW_BYTES = 16 * 1024 * 1024;
 /** Maximum file size whose record start offsets fit in `Uint32Array` (exact 4 GiB has max offset `0xffff_ffff`). */
 const MAX_U32_INDEXED_FILE_BYTES = 0x1_0000_0000;
 

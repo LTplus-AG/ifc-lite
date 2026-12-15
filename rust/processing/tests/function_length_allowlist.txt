@@ -12,8 +12,6 @@
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
    260 rust/export/src/merged/mod.rs export_merged_models
-   231 rust/geometry/src/instancing/group.rs collate_refs_impl
-   166 rust/geometry/src/instancing/wire.rs encode_refs_with_finishes
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict
    181 rust/geometry/src/processors/tessellated/triangulate.rs PolygonalFaceSetProcessor::triangulate_polygon
    182 rust/geometry/src/profiles/simplify.rs simplify_smooth_curve_polyline

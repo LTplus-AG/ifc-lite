@@ -19,9 +19,10 @@
  *
  * Policy-bearing refs cannot be moved by PUT — only the merge endpoint
  * moves them, which is where required checks and approval rules run.
- * Authentication mirrors the blob route: the websocket `authenticate`
- * hook is adapted into an authorizer, so one token scheme covers sync,
- * blobs, and the registry.
+ * Authorization comes from the server's `authorizeRegistry`. Unless an
+ * embedder overrides it, the websocket `authenticate` hook is asked about the
+ * `__layer_registry__` pseudo-room. Room-link tokens (`createAccessControl`)
+ * never authorize the registry.
  *
  * v1 visibility: any authenticated principal reads ALL layers and refs
  * (team-scoped registry); per-ref/per-layer visibility is the

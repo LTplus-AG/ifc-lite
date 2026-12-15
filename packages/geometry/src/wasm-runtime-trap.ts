@@ -42,6 +42,8 @@
  * the page on its own — same division of labour as `wasm-asset-error.ts`.
  */
 
+import { hostEventTarget } from './host-event-target.js';
+
 /**
  * Stable marker in the message of the error thrown when the engine cannot be
  * initialized after a trap. Kept in the message (not only in a field) so it
@@ -114,17 +116,6 @@ export function wasmRuntimeUnrecoverableError(cause: unknown, operation: string)
   );
 }
 
-interface DomDispatcher {
-  dispatchEvent: (event: Event) => boolean;
-}
-
-function domDispatcher(): DomDispatcher | null {
-  const g = globalThis as unknown as Partial<DomDispatcher> & { CustomEvent?: unknown };
-  return typeof g.dispatchEvent === 'function' && typeof g.CustomEvent === 'function'
-    ? (g as DomDispatcher)
-    : null;
-}
-
 /**
  * Broadcast {@link WASM_RUNTIME_UNRECOVERABLE_EVENT} on `globalThis` so an
  * opted-in host can tell the user the engine is gone and offer a reload.
@@ -132,14 +123,14 @@ function domDispatcher(): DomDispatcher | null {
  * whole story.
  */
 export function notifyWasmRuntimeUnrecoverable(err: unknown): void {
-  const target = domDispatcher();
+  const target = hostEventTarget();
   if (!target) return;
   try {
     target.dispatchEvent(
       new CustomEvent(WASM_RUNTIME_UNRECOVERABLE_EVENT, { detail: { message: messageOf(err) } }),
     );
   } catch (dispatchErr) {
-    // `domDispatcher()` already established that `CustomEvent` and
+    // `hostEventTarget()` already established that `CustomEvent` and
     // `dispatchEvent` exist. Best effort — but the host now has no way to learn
     // the engine is gone, so do not stay quiet about it.
     console.warn(

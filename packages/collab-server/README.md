@@ -41,6 +41,13 @@ Environment variables:
 | `COLLAB_REGISTRY_WEBHOOK_URL` | off | POST registry events (layer pushed, ref moved/merged, review opened/updated/commented) to this URL |
 | `COLLAB_REGISTRY_WEBHOOK_SECRET` | none | HMAC-SHA256 signing secret for webhook payloads (`x-ifclite-signature`) |
 
+With both `COLLAB_TOKEN_SECRET` and `COLLAB_LAYER_REGISTRY` set, the CLI mounts
+the registry but rejects its requests: a room-link token proves access to one
+room, not membership in the server-wide project registry. Programmatic
+deployments can spread their `accessControl.serverOptions` first and then pass
+`authorizeRegistry` backed by a separate trusted identity or membership
+provider. Do not remove a room token's room binding for this use.
+
 ## Programmatic use
 
 ```ts

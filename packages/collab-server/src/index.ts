@@ -115,7 +115,6 @@ export {
   signRoomToken,
   verifyRoomToken,
   createRoomTokenAuthenticator,
-  createRoomTokenRegistryAuthorizer,
   handleTokenMintRequest,
   type RoomTokenClaims,
   type SecretResolver,

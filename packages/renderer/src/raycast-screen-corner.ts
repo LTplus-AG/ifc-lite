@@ -11,7 +11,7 @@ import type { CursorHit, VisibilityProbe } from './snap-corner-occlusion.js';
 import { SnapType, type SnapDetector, type SnapOptions, type MagneticSnapResult } from './snap-detector.js';
 import type { PickClipState, PickOptions } from './types.js';
 import type { ScreenCornerIndex } from './snap-screen-corners.js';
-import { releasedEdgeLock } from './raycast-point-cloud-query.js';
+import { releasedEdgeLock } from './snap-magnetic.js';
 
 /** What the engine lends the corner step for one pick. */
 export interface ScreenCornerContext {

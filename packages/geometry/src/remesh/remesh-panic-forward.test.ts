@@ -259,3 +259,55 @@ describe('remesh panic attribution (#6555)', () => {
     }
   });
 });
+
+// Sibling of the realm checks in ../realm-host-events.test.ts (#13378); it lives here for this harness,
+// whose successful style-wire reply carries real buffers on its transfer list.
+describe('remesh worker posts', () => {
+  it('hands each post and its transfer list to self.postMessage, with self as receiver', async () => {
+    faults.request = false;
+    const h = await harness();
+    const postMessage = vi.spyOn(h.workerRealm, 'postMessage');
+    const client = await h.start();
+    try {
+      await client.styleWire(new Uint8Array(8));
+      const calls: unknown[][] = postMessage.mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[0]).toEqual([{ type: 'ready' }, []]);
+      const reply = h.sent[1];
+      if (reply?.type !== 'style-wire') throw new Error(`expected a style-wire reply, got ${reply?.type}`);
+      const { styleIds, styleColors, materialElementIds, materialColorCounts, materialColors } = reply.wire;
+      const expected = [styleIds, styleColors, materialElementIds, materialColorCounts, materialColors].map((view) => view.buffer);
+      const [message, transfer] = calls[1];
+      expect(message).toBe(reply);
+      if (!Array.isArray(transfer)) throw new Error('style-wire reply posted without a transfer list');
+      expect(transfer).toHaveLength(expected.length);
+      expected.forEach((buffer, i) => expect(transfer[i]).toBe(buffer));
+      for (const receiver of postMessage.mock.contexts) expect(receiver).toBe(h.workerRealm);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it('answers on the realm it was loaded into, after a second worker realm takes over self', async () => {
+    const realm = () => {
+      const posted: unknown[] = [];
+      return {
+        posted,
+        onmessage: null as ((event: MessageEvent<RemeshWorkerInbound>) => void) | null,
+        postMessage(message: unknown) { posted.push(message); },
+      };
+    };
+    const first = realm();
+    vi.stubGlobal('self', first);
+    await import('./remesh.worker.js');
+    const second = realm();
+    vi.stubGlobal('self', second);
+    vi.resetModules();
+    await import('./remesh.worker.js');
+
+    first.onmessage?.({ data: { type: 'init', config: CONFIG } } as MessageEvent<RemeshWorkerInbound>);
+    await vi.waitFor(() => expect(first.posted.length + second.posted.length).toBe(1));
+    expect(first.posted).toEqual([{ type: 'ready' }]);
+    expect(second.posted).toEqual([]);
+  });
+});

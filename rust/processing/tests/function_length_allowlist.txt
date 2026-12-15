@@ -9,8 +9,6 @@
 # Keys: 'fn', 'Type::fn', 'Type@Trait::fn', 'outer::inner'; a repeated key gets #2, #3.
 # Seeded by G4 (#7697). Re-seed aid: see the module docs of function_length_ratchet.rs.
 
-   299 rust/processing/src/data_model/spatial.rs build_spatial_hierarchy
-   259 rust/processing/src/data_model/rows/mod.rs stream_rows
    231 rust/geometry/src/instancing/group.rs collate_refs_impl
    166 rust/geometry/src/instancing/wire.rs encode_refs_with_finishes
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict

@@ -44,7 +44,6 @@
 2 rust/processing/src/appearance/evaluated.rs
 8 rust/processing/src/appearance/source.rs
 5 rust/processing/src/appearance/texture_budget.rs
-9 rust/processing/src/data_model/materials.rs
 5 rust/processing/src/element/element_color.rs
 2 rust/processing/src/prepass_styled.rs
 2 rust/processing/src/prepass_type_material.rs

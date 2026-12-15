@@ -49,8 +49,8 @@ afterEach(() => {
 /**
  * A map that builds fully, with a painter-like object holding a stand-in
  * WebGL2 context, and then fails when we add its first control. Counts the
- * maps built, the contexts released and the painters destroyed; `painterDestroyThrows` makes
- * `remove()` stop at the painter.
+ * maps built, the contexts released and the painters destroyed;
+ * `painterDestroyThrows` makes the painter's `destroy()` throw.
  */
 function buildThenFailOnControls(error: Error, { painterDestroyThrows = false } = {}) {
   const counts = { constructed: 0, released: 0, paintersDestroyed: 0 };
@@ -59,7 +59,13 @@ function buildThenFailOnControls(error: Error, { painterDestroyThrows = false } 
     if (kind !== 'webgl2') return null;
     if (!this.classList.contains('maplibregl-canvas')) return probeContext;
     let lost = false;
-    const loseContext = { loseContext: () => { counts.released += 1; lost = true; } };
+    // Like a browser, the loss is announced asynchronously on the canvas, so a
+    // listener still attached then would re-enter the map's teardown.
+    const loseContext = { loseContext: () => {
+      counts.released += 1;
+      lost = true;
+      setTimeout(() => this.dispatchEvent(new Event('webglcontextlost', { cancelable: true })), 0);
+    } };
     return { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? loseContext : null), isContextLost: () => lost };
   });
   mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
@@ -118,14 +124,16 @@ it('a map that fails after it is built is released: its context, painter and lis
   assert.deepEqual(uncaught, [], 'the release throws nothing from a DOM handler');
 });
 
-it('a built map whose teardown stops partway still hands back its context (#13713)', async () => {
+it('a built map whose painter teardown throws is still fully released (#13713)', async () => {
   const counts = buildThenFailOnControls(new TypeError('control failed'), { painterDestroyThrows: true });
   mock.method(posthog, 'captureException', () => undefined);
+  const live = trackMapListeners();
 
   const ui = await mountUntilFallback();
 
-  assert.equal(counts.paintersDestroyed, 1, 'its teardown reached the painter and stopped there');
-  assert.equal(counts.released, 1, 'its WebGL context is still handed back');
+  assert.equal(counts.paintersDestroyed, 1, 'its teardown reached the painter, which threw');
+  assert.equal(counts.released, 1, 'its WebGL context is still handed back, once');
+  assert.deepEqual(live(), { online: 0, blur: 0, mousemove: 0, mouseup: 0, restart: 0 }, 'and the rest of the teardown still runs: no MapLibre listener is left');
   assert.equal(ui.querySelector('.maplibregl-canvas'), null, 'its canvas is gone from the container');
   assert.deepEqual(uncaught, [], 'nothing throws from a DOM handler');
 });

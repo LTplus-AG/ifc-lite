@@ -145,6 +145,23 @@ function deferRelease(release: () => void) {
 }
 
 /**
+ * Make a failed map's `painter.destroy()` log instead of throw. `remove()`
+ * destroys the painter before it detaches the map's input handlers, worker-pool
+ * `restart` listener, style and window `online` listener, so a throw there
+ * would keep all of them and the map with them (#13713).
+ */
+function containPainterTeardown(painter: MapInstance['painter']) {
+  const destroy = painter.destroy.bind(painter);
+  painter.destroy = () => {
+    try {
+      destroy();
+    } catch (err) {
+      console.warn('[location-map] failed map painter teardown threw; finishing the release:', err);
+    }
+  };
+}
+
+/**
  * Release what a map whose constructor threw still holds, or a built map our
  * setup failed on before it reached `mapRef` (#13713). Only needed where
  * the failure does NOT latch the session gate (#13645): the next mount
@@ -154,16 +171,18 @@ function deferRelease(release: () => void) {
  *
  * - With a painter, `remove()` releases everything, its context included.
  *   Its ResizeObserver is cut at once, so a deferred release cannot see the
- *   purged container resize and re-run the step that threw. If `remove()`
- *   stops partway (the constructor threw before building its input handlers,
- *   or the painter's own teardown threw), MapLibre's context-lost listener is
- *   detached first and the context lost only then: losing it under that
- *   listener re-enters the teardown that just threw. If the listener cannot be
- *   detached, the context is left for the browser to collect. What
- *   `remove()` releases after the step that threw stays: up to the input
- *   handlers' window and document listeners, the window `online` listener,
- *   the image throttle and the worker-pool `restart` listener. The session
- *   cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds how many such maps there can be.
+ *   purged container resize and re-run the step that threw. A throw from the
+ *   painter's own teardown is contained (`containPainterTeardown`), so
+ *   `remove()` still goes on to the listeners, the style and the context. If
+ *   `remove()` stops partway anyway (the constructor threw before building its
+ *   input handlers), MapLibre's context-lost listener is detached first and
+ *   the context lost only then: losing it under that listener re-enters the
+ *   teardown that just threw. If the listener cannot be detached, the context
+ *   is left for the browser to collect. What `remove()` releases after the
+ *   step that threw stays: the image throttle and the worker-pool `restart`
+ *   listener (the window `online` listener comes after the input handlers, so
+ *   it was never added). The session cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds
+ *   how many such maps there can be.
  * - Without one, `remove()` throws at once, so the context is all there is to
  *   release, and only a canvas MapLibre took back out itself has one: its
  *   `_setupPainter` asked for the context and then threw, and MapLibre's own
@@ -177,6 +196,7 @@ export function releaseFailedMap(map: MapInstance | undefined, container: HTMLEl
   if (map.painter) {
     map._resizeObserver?.disconnect();
     deferRelease(() => {
+      containPainterTeardown(map.painter);
       try {
         map.remove();
         return;

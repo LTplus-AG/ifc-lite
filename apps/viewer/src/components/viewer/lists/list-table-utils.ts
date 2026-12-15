@@ -35,7 +35,7 @@ export function rebuildGrouping(
   return { ...previous, columnId: columnIds[0] ?? '', columnIds, sumColumnIds };
 }
 
-/** A column as the table remembers it: its position and definition, since an imported list may repeat an id. */
+/** A column as the table remembers it: its position and definition, so it is followed when the columns change. */
 export interface ColumnRef { index: number; column: ColumnDefinition }
 
 /** Same authored column; `quantityType` / `dataType` are re-derived on every run, so they don't count. */

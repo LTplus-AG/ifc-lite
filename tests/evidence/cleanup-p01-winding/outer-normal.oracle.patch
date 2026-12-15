@@ -2,7 +2,7 @@
 diff --git a/rust/geometry/src/processors/tessellated/triangulate/winding.rs b/rust/geometry/src/processors/tessellated/triangulate/winding.rs
 --- a/rust/geometry/src/processors/tessellated/triangulate/winding.rs
 +++ b/rust/geometry/src/processors/tessellated/triangulate/winding.rs
-@@ -42,5 +42,5 @@
+@@ -43,5 +43,5 @@
                  + (z * u - x * w) * normal[1]
                  + (x * v - y * u) * normal[2];
 -            if dot > 0.0 {

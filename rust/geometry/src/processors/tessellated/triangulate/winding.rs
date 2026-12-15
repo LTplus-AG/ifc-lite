@@ -29,6 +29,7 @@ impl Positions<'_> {
 
     pub(super) fn emit(&self, [a, b, c]: [u32; 3], normal: [f64; 3], output: &mut Vec<u32>) {
         // The caller already rejected any ring with an invalid corner.
+        debug_assert!(a != 0 && b != 0 && c != 0, "IFC corner indices start at 1");
         let mut tri = [a - 1, b - 1, c - 1];
         if normal[0].abs() + normal[1].abs() + normal[2].abs() > 1e-12 {
             let (Some(p), Some(q), Some(r)) = (self.get(a), self.get(b), self.get(c)) else {

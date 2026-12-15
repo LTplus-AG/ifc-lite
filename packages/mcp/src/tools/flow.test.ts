@@ -345,6 +345,44 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED', hint: expect.stringContaining('ifc-lite flow digest') });
   });
 
+  // describe_flow must report the authorization verdict run_flow applies (#13745).
+  it('describe_flow reports a malformed capability as not ok, like run_flow', async () => {
+    if (!runFlow || !describeFlow) throw new Error('flow tools not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'm', name: 'm', capabilities: ['model.read:'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(structured(await describeFlow.handler({ flow: doc }, ctx)))
+      .toMatchObject({ ok: false, grantError: expect.stringMatching(/malformed capabilities/) });
+  });
+
+  it('describe_flow reports an ungranted external request as not ok, naming it but not the digest', async () => {
+    if (!runFlow || !describeFlow) throw new Error('flow tools not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'u', name: 'u', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    const described = structured(await describeFlow.handler({ flow: doc }, ctx));
+    expect(described).toMatchObject({ ok: false, grantError: expect.stringContaining('network.fetch:api.example.com') });
+    const digest = graphDigest(parseFlowDocument(JSON.stringify(doc)), {}, createStandardRegistry().registerAll(aiNodes));
+    expect(described.grantError).not.toContain(digest);
+    authorizeFlow(ctx, doc);
+    expect(structured(await describeFlow.handler({ flow: doc }, ctx))).toMatchObject({ ok: true, grantError: undefined });
+  });
+
+  it('describe_flow keeps the diagnostic and availability counts in its summary when a grant fails', async () => {
+    if (!describeFlow) throw new Error('describe_flow not registered');
+    const ctx = await contextWithModel();
+    const doc = { flowVersion: 1, id: 'c', name: 'c', capabilities: ['network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'missing', label: 'Missing' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
+    const result = await describeFlow.handler({ flow: doc }, ctx);
+    const text = (result.content[0] as { text: string }).text;
+    expect(structured(result).grantError).toBeDefined();
+    expect(text).toMatch(/1 wiring problem\(s\) and 0 unavailable node\(s\)/);
+    expect(text).toContain('network.fetch:api.example.com');
+  });
+
   it('a grant for one graph does not authorize the same graph with a smuggled "__proto__" param', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();

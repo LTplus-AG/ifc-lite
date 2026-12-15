@@ -21,7 +21,7 @@ export function canonicalFlowValue<T>(value: T): T {
 }
 
 /** The host's grants for the exact document and Player inputs, without checking what the graph requests. */
-export function configuredFlowGrants(
+function configuredFlowGrants(
   doc: FlowDocument,
   inputs: Readonly<Record<string, unknown>>,
   registry: NodeRegistry<FlowHost>,
@@ -41,7 +41,7 @@ export function configuredFlowGrants(
 }
 
 /** Resolve grants for the exact document and Player inputs, refusing every unapproved external request. */
-export function authorizedExternalCapabilities(
+function authorizedExternalCapabilities(
   doc: FlowDocument,
   inputs: Readonly<Record<string, unknown>>,
   registry: NodeRegistry<FlowHost>,
@@ -61,4 +61,26 @@ export function authorizedExternalCapabilities(
     });
   }
   return grants;
+}
+
+/**
+ * Parse the graph's declared capabilities and authorize its external requests:
+ * the verdict `run_flow` applies before it runs, and `describe_flow` reports.
+ */
+export function authorizeFlowCapabilities(
+  doc: FlowDocument,
+  inputs: Readonly<Record<string, unknown>>,
+  registry: NodeRegistry<FlowHost>,
+  ctx: ToolContext,
+): { readonly requested: readonly Capability[]; readonly grants: readonly Capability[] } {
+  // Capabilities first, so a malformed one is reported as itself rather
+  // than as every secret being undeclared (#5446 review).
+  const parsed = parseCapabilities(doc.capabilities);
+  if (!parsed.ok) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.INVALID_INPUT,
+      message: `the graph declares malformed capabilities: ${parsed.errors.map((e) => e.message).join('; ')}`,
+    });
+  }
+  return { requested: parsed.value, grants: authorizedExternalCapabilities(doc, inputs, registry, ctx, parsed.value) };
 }

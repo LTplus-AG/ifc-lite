@@ -89,7 +89,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import type { ToolContext } from '../context.js';
 import { EDIT_NETWORK, FLOW_RUN, READ_ONLY } from './annotations.js';
-import { authorizedExternalCapabilities, canonicalFlowValue, configuredFlowGrants } from './flow-authorization.js';
+import { authorizeFlowCapabilities, canonicalFlowValue } from './flow-authorization.js';
 
 const flowInputSchema = {
   flow: { description: 'Inline flow document (the parsed *.flow.json object). Provide this or flow_path.' },
@@ -126,6 +126,19 @@ function parseGraphValue(value: unknown): { ok: true; doc: FlowDocument } | { ok
   return { ok: true, doc: migrated as FlowDocument };
 }
 
+/**
+ * describe_flow's text for a run_flow authorization refusal. Never the error's
+ * own message when it names a digest: the client chose what it sent.
+ */
+function describeGrantError(err: unknown): string {
+  if (err instanceof ToolExecutionError && err.code === ToolErrorCode.INVALID_INPUT) return err.message;
+  const missing = err instanceof ToolExecutionError && err.code === ToolErrorCode.PERMISSION_DENIED
+    ? err.details?.missing_capabilities : undefined;
+  if (Array.isArray(missing)) return `the host did not grant this graph's external requests: ${missing.join(', ')}`;
+  if (err instanceof ToolExecutionError) return 'the host has malformed or non-exact Flow grants for this graph';
+  return 'the host could not authorize this graph';
+}
+
 const describeFlow: Tool = {
   name: 'describe_flow', title: 'Describe flow', annotations: READ_ONLY,
   description:
@@ -152,18 +165,13 @@ const describeFlow: Tool = {
     const diagnostics = validateFlowWiring(doc, registry);
     const io = describeFlowIO(doc, registry);
     // Grants are bound to the graph plus Player inputs; describe_flow has no
-    // inputs, so it reports what a run_flow without inputs would see.
-    const declared = parseCapabilities(doc.capabilities);
+    // inputs, so it reports the verdict a run_flow without inputs would get.
     let grants: readonly Capability[] = [];
     let grantError: string | undefined;
-    if (declared.ok && declared.value.some(isExternalCapability)) {
-      try {
-        ({ grants } = configuredFlowGrants(doc, {}, registry, ctx));
-      } catch (err) {
-        if (!(err instanceof ToolExecutionError)) throw err;
-        // Not err.message: it names a digest the client chose (see run_flow's hint).
-        grantError = 'the host has malformed or non-exact Flow grants for this graph';
-      }
+    try {
+      ({ grants } = authorizeFlowCapabilities(doc, {}, registry, ctx));
+    } catch (err) {
+      grantError = describeGrantError(err);
     }
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
     const unavailable = availability.filter((node) => node.status === 'unknown' || node.status === 'unavailable');
@@ -171,9 +179,8 @@ const describeFlow: Tool = {
     return okResult(
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
-        : grantError
-          ? `Flow '${io.name}' (${io.id}): ${grantError}.`
-          : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s).`,
+        : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s)`
+          + (grantError ? `; ${grantError}.` : '.'),
       { ok, ...io, diagnostics, availability, grantError },
     );
   },
@@ -289,16 +296,7 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
       });
     }
 
-    // Capabilities first, so a malformed one is reported as itself rather
-    // than as every secret being undeclared (#5446 review).
-    const capsResult = parseCapabilities(doc.capabilities);
-    if (!capsResult.ok) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.INVALID_INPUT,
-        message: `the graph declares malformed capabilities: ${capsResult.errors.map((e) => e.message).join('; ')}`,
-      });
-    }
-    const hostGrants = authorizedExternalCapabilities(doc, rawInputs, registry, ctx, capsResult.value);
+    const { requested, grants: hostGrants } = authorizeFlowCapabilities(doc, rawInputs, registry, ctx);
 
     // Host authorization is established before this function can inspect the
     // named environment entries (see module doc above).
@@ -329,7 +327,7 @@ async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, res
     const review = await prepareMcpFlowReview(input, ctx, model, runDoc, registry, rawInputs, resuming, readOnly);
     // External requests reached this point only after digest-bound host
     // authorization (module doc); `model.openFromSource` can switch models.
-    const host = createMcpFlowHost(model, ctx.registry, capsResult.value, { ai: review.ai, grants: capsResult.value }, ctx,
+    const host = createMcpFlowHost(model, ctx.registry, requested, { ai: review.ai, grants: requested }, ctx,
       { namespace: mcpPublicationNamespace(ctx, doc.nodes.some(node => node.type === 'bcf.createTopic' || node.type === 'bcf.addComment')),
         secrets: [...secretValues.values()] });
     const resume = await review.claim();

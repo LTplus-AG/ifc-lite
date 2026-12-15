@@ -13,11 +13,11 @@ import { cleanMaterialName, qualifiedAlike, withoutImitatedStone } from './clean
 import type { MatchCandidate } from './match.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_STEMS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, OTHER_MATERIALS, PHRASE_FAMILY } from './synonyms.js';
+import { BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, OTHER_MATERIALS, PHRASE_FAMILY } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard`, `rendering` or `moertelfrei`. */
-export const isBinder = (t: string) => BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)(?:e|en|er|es|em)?$/.test(t));
+export const isBinder = (t: string) => BINDER_WORDS.includes(t) || BINDERS.some((b) => headedBy(t, b)) || BINDER_STEMS.some((b) => within(t, b) && !/(?:frei|los)(?:e|en|er|es|em)?$/.test(t));
 
 /** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);

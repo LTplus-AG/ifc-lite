@@ -66,18 +66,24 @@ export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik'
 /** Look words too short to find inside a compound (`Dachplatte`), so only whole. */
 export const IMITATION_WORDS = ['hpl'];
 /** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'spachtel', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
 /** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`), not one without it (`moertelfrei`). */
 export const BINDER_STEMS = [
   'moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'dichtmittel', 'silikon', 'fugenmasse', 'fugenfuell', 'anstrich',
   // Nouns only: a treated unit (`beschichtet`, `grundiert`, `gespachtelt`) is still the unit.
-  'impraegnierung', 'impraegniermittel', 'grundierung', 'grundiermittel', 'beschichtung', 'abdichtung', 'spachtelmasse', 'spachtelung',
+  'impraegnierung', 'impraegniermittel', 'impraegnat', 'impraegnieroel', 'grundierung', 'grundiermittel', 'grundierfarbe', 'beschichtung', 'abdichtung',
+  'spachtelmasse', 'spachtelung', 'fugendicht',
 ];
+/** Binders only as a whole word: `Fuge` is the filler, `Dehnfuge` or `Fugenbild` the layout. */
+export const BINDER_WORDS = ['fuge', 'fugen'];
 /**
  * Folded materials that score only as a compound part, too weakly to read as
  * another entry on their own, but are one beside a unit (`Sand lime brick Porenbeton`).
  */
-export const OTHER_MATERIALS = ['kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen'];
+export const OTHER_MATERIALS = [
+  'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen',
+  'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyr', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork', 'terracotta', 'tuile',
+];
 
 /**
  * The German word a foreign key's material family shares, excluded with the

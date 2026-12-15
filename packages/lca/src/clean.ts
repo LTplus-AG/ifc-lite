@@ -168,7 +168,7 @@ const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\
  */
 export function withoutImitatedStone(cleaned: string): string {
   // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
-  const flat = folded(cleaned).replace(NEGATED_WORD, ' ');
+  const flat = folded(cleaned).replace(NEGATED_WORD, ' ').replace(/[^\p{L}]+/gu, ' ');
   const look = IMITATIONS.some((i) => flat.includes(i)) || LOOK_WORD.test(flat);
   return look ? cleaned.replace(STONE_WORDS, ' ').replace(/\s+/g, ' ').trim() : cleaned;
 }

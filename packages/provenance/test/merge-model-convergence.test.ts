@@ -11,6 +11,8 @@
 
 import { describe, expect, it } from 'vitest';
 import type { GeometryMeshPayload, PropertyValue } from '../src/node-hash.js';
+import { attemptBothOrders } from '../src/commutation-analysis.js';
+import { AmbiguousSetKeyError } from '../src/composite-encoding.js';
 import { canonicalStateBytes, hashModelState, type ModelState } from '../src/merge-model.js';
 
 function mesh(positions: number[]): GeometryMeshPayload {
@@ -54,8 +56,10 @@ async function verdicts(a: ModelState, b: ModelState): Promise<{ bytes: Verdict;
   const outcome = async (f: (s: ModelState) => unknown): Promise<Verdict> => {
     try {
       return (await f(a)) === (await f(b)) ? 'same' : 'different';
-    } catch {
-      return 'rejected';
+    } catch (err) {
+      // Only the hash's own rejections count; any other throw is a bug.
+      if (err instanceof AmbiguousSetKeyError || /payload is out of domain/.test(String(err))) return 'rejected';
+      throw err;
     }
   };
   return { bytes: await outcome(canonicalStateBytes), hash: await outcome(hashModelState) };
@@ -80,6 +84,14 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
       state({ properties: [{ name: 'A', value: 2 }, { name: 'A', value: 1 }] }),
     );
     expect(v).toEqual({ bytes: 'rejected', hash: 'rejected' });
+  });
+
+  it('attr-sets that spell one property name in NFC and NFD replace each other, so replay never hits a duplicate', () => {
+    const base = state({ properties: [] });
+    const write = (opId: string, property: string, value: PropertyValue) =>
+      ({ opId, type: 'attr-set', psetNodeId: 'pset:a', property, value }) as const;
+    expect(attemptBothOrders(base, [write('a', NFC, 1)], [write('b', NFD, 2)]).status).toBe('diverged');
+    expect(attemptBothOrders(base, [write('a', NFC, 1)], [write('b', NFD, 1)]).status).toBe('converged');
   });
 
   it('storey order', async () => {

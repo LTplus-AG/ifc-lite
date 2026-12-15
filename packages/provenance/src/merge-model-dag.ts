@@ -73,8 +73,9 @@ export function canonicalStateBytes(state: ModelState): string {
     const meshIds = [...entity.meshes.keys()].sort();
     return {
       id,
-      key: entity.key,
-      ifcType: entity.ifcType,
+      // NFC, as the element hash encodes them.
+      key: entity.key.normalize('NFC'),
+      ifcType: entity.ifcType.normalize('NFC'),
       storeyId: entity.storeyId,
       // Hosting is part of the logical state (an opening cut into a different
       // wall is a different model), so the convergence oracle sees it.

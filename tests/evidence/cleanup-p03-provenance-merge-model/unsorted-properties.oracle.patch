@@ -1,6 +1,6 @@
 --- a/packages/provenance/src/merge-model-dag.ts
 +++ b/packages/provenance/src/merge-model-dag.ts
-@@ -73,7 +73,7 @@
+@@ -80,7 +80,7 @@
        // Hosting is part of the logical state (an opening cut into a different
        // wall is a different model), so the convergence oracle sees it.
        hostId: entity.hostId ?? null,

@@ -11,6 +11,8 @@ import { step } from '../../src/core/plan.js';
 import { readWorld } from '../../src/github/read-world.js';
 import { advanceCursor, PENDING_MAX } from '../../src/runtime/state.js';
 import type { RawComment } from '../../src/github/read-world-query.js';
+import { parsePolicy } from '../../src/core/policy.js';
+import { needsWorkflowApproval } from '../../src/core/readiness.js';
 import { POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness } from '../github/fake-github.js';
 import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
@@ -297,7 +299,8 @@ describe('how a workflow approval binds (#13768 review)', () => {
     gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(5, APPROVE, NOW - 60_000, 'User', 'drive-by')] });
     gh.on('GET', `${API}/collaborators/drive-by/permission`, { status: 200, body: { permission: 'read' } });
     const { world } = await read(client, HEADS);
-    expect(world.prs[0].workflowApproval).toBeNull(); // the latest approval comment, not authorized
+    expect(world.prs[0].workflowApproval?.by).toBe('drive-by'); // the latest approval comment decides
+    expect(needsWorkflowApproval(world.prs[0], parsePolicy(POLICY_TEXT))).toBe(true); // and it is no maintainer's
     const replies = step(world).actions.flatMap((a) => (a.kind === 'comment' && a.inReplyTo === 4 ? [a.body] : []));
     expect(replies).toEqual([expect.stringMatching(/^Not approved: a newer `\/queue approve-workflows` comment on this PR decides/)]);
   });
@@ -333,11 +336,43 @@ describe('how a workflow approval binds (#13768 review)', () => {
     expect(r.floors).toEqual({ '1': READ_AT - 60_000 });
   });
 
-  it('clamps a kept floor to an hour back, and drops it once the PR reads in full', async () => {
-    const { gh, client } = harness();
-    scriptRepo(gh, { prs: [] });
-    expect((await read(client, { ...CURSOR, floors: { '1': NOW - 7_200_000 } })).floors).toEqual({ '1': NOW - 3_600_000 });
+  it('clamps a kept floor to an hour back, drops it an hour after its PR left a full read, and once the PR reads in full', async () => {
+    for (const [prs, kept] of [[[null], { '1': NOW - 3_600_000 }], [[], {}]] as const) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [...prs] });
+      expect((await read(client, { ...CURSOR, floors: { '1': NOW - 7_200_000 } })).floors).toEqual(kept);
+    }
     const full = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [] });
     expect((await read(full.client, { ...CURSOR, floors: { '1': READ_AT - 60_000 } })).floors).toEqual({});
+  });
+
+  it('keeps the anchor and approves nothing when the maintainer\'s write cannot be read', async () => {
+    const anchor = { commentId: 5, atHeadSha: rawPr(1).headRefOid };
+    for (const [status, kept] of [[502, anchor], [404, undefined]] as const) {
+      const { gh, client } = harness();
+      gh.on('GET', `${API}/collaborators/louistrue/permission`, { status, body: { message: 'x' } });
+      scriptRepo(gh, { prs: [wfPr([louis(5)])], writers: [] });
+      const r = await read(client, { ...HEADS, heads: { '1': { ...HEADS.heads['1'], workflowApproval: anchor } } });
+      expect(r.world.prs[0].workflowApproval).toBeNull();
+      expect(r.heads?.['1'].workflowApproval).toEqual(kept);
+    }
+  });
+
+  it('counts each REST comment for one null at most', async () => {
+    const { gh, client } = harness();
+    // One REST comment in the same second as the readable comment between the two nulls: it can fill only one.
+    scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, NOW - 120_000), null, gql(7, 'chatter', NOW - 90_000), null])] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(6, 'chatter', NOW - 90_000)] });
+    expect((await read(client, HEADS)).world.prs[0].approvalUnread).toBe(true);
+  });
+
+  it('binds no approval that newer comments pushed out of the window, though REST read it', async () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => gql(100 + i, `chatter ${i}`, NOW - 30_000 + i));
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr(thirty)] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(99, APPROVE, NOW - 120_000, 'User', 'louistrue')] });
+    const { world } = await read(client, HEADS);
+    expect(world.prs[0].workflowApproval).toBeNull();
+    expect(world.commands.map((c) => c.commentId)).toEqual([99]); // its command is still read, and refused with a reply
   });
 });

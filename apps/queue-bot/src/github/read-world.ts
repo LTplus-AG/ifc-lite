@@ -49,7 +49,7 @@ import {
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
 import { addPrNode } from './null-nodes.js';
-import { collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow } from './comment-read.js';
+import { collectCommands, commentFloor, READ_HORIZON_MS, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow } from './comment-read.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
@@ -119,6 +119,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const floorOf = (t: number | 'control') => commentFloor(opts.cursor, now, t);
   const read = await readComments(client, api, raws.windows, floorOf, policy.controlIssue, now);
   const ask = writeAccess(client, api);
+  const keepAnchor = new Set<number>();
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -141,8 +142,12 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
-    // The approval comment is an approve command: it stands only while its author holds write (#13768 review).
-    if (state.workflowApproval && approvalMatters(state, policy) && !(await ask(state.workflowApproval.by))) state.workflowApproval = null;
+    // The approval comment is an approve command: it stands only while its maintainer author holds write. Unknown
+    // write keeps the anchor, as an unread null does (#13768 review).
+    const by = state.workflowApproval?.by;
+    const writes = by && approvalMatters(state, policy) && policy.maintainers.some((m) => m.toLowerCase() === by.toLowerCase()) ? await ask(by) : true;
+    if (writes !== true) state.workflowApproval = null;
+    if (writes === 'unread') keepAnchor.add(raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
@@ -162,7 +167,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const key = String(pr.number);
     const prior = opts.cursor.heads?.[key]?.workflowApproval;
     // A null comment may hide the approval: keep its anchor for the next read, approve nothing now (#13724 review).
-    const approval = pr.approvalUnread ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
+    const approval = pr.approvalUnread || keepAnchor.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
@@ -170,7 +175,8 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   // A PR or the control issue read as null holds `readAt`; a PR with comments REST did not reach holds its own floor, as
   // does one with a floor that was not read this tick (#13724 review). Only that PR waits, not the repo.
   const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
-  const notRead = Object.keys(opts.cursor.floors ?? {}).map(Number).filter((n) => !read.comments.has(n));
+  // A PR gone from a full read for an hour is out of the queue, and its floor is past the horizon: it is dropped.
+  const notRead = Object.entries(opts.cursor.floors ?? {}).filter(([k, at]) => !read.comments.has(Number(k)) && (raws.incomplete || at > now - READ_HORIZON_MS)).map(([k]) => Number(k));
   const floors = Object.fromEntries([...notRead, ...read.capped].map((n) => [String(n), floorOf(n)]));
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, floors, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
 }

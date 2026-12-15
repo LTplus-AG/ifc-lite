@@ -136,7 +136,9 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
     const cut = nodes.filter(beforeTick);
     const merged = comments.get(target) ?? [];
-    return viaRest.has(target) && nullsListed(cut, merged, floorOf(target), now) ? merged : cut;
+    const first = cut.find((c): c is RawComment => c !== null);
+    // Approvals read only the window: one that newer comments pushed out of it no longer binds (README).
+    return first && viaRest.has(target) && nullsListed(cut, merged, floorOf(target), now) ? merged.filter((c) => Date.parse(c.createdAt) >= Date.parse(first.createdAt)) : cut;
   };
   return { comments, covered, capped, fill };
 }
@@ -148,7 +150,8 @@ export async function readComments(client: GitHubClient, api: string, windows: r
  */
 function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly RawComment[], floor: Millis, now: Millis): boolean {
   const inWindow = new Set(nodes.map((c) => c?.databaseId));
-  const extra = merged.filter((c) => !inWindow.has(c.databaseId)).map((c) => Date.parse(c.createdAt));
+  const extra = merged.filter((c) => !inWindow.has(c.databaseId)).map((c) => Date.parse(c.createdAt)).sort((a, b) => a - b);
+  let k = 0; // each REST comment accounts for one null at most
   for (let i = 0; i < nodes.length; i++) {
     if (nodes[i] !== null) continue;
     let j = i;
@@ -156,7 +159,9 @@ function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly R
     if (i === 0) return false; // nothing dates a leading null
     const lo = Date.parse((nodes[i - 1] as RawComment).createdAt);
     const hi = j < nodes.length ? Date.parse((nodes[j] as RawComment).createdAt) : now;
-    if (lo < floor || extra.filter((t) => t >= lo && t <= hi).length < j - i) return false;
+    if (lo < floor) return false;
+    while (k < extra.length && extra[k] < lo) k++;
+    for (let need = j - i; need > 0; need--, k++) if (!(k < extra.length && extra[k] <= hi)) return false;
     i = j;
   }
   return true;
@@ -166,12 +171,12 @@ function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly R
  * A pending command about to apply, as its comment reads now: edited, deleted or no longer a command, it changes or
  * goes (#13724 review). Its author's write permission and the head it was made on are read again.
  */
-async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: (login: string) => Promise<boolean>): Promise<Command | null | 'unread'> {
+async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: WriteAccess): Promise<Command | null | 'unread'> {
   let now: RawComment | null | 'unread' | undefined = read.comments.get(c.target)?.find((x) => x.databaseId === c.commentId);
   if (!now && !read.covered(c.target, c.createdAt)) now = await commentById(client, api, c.commentId);
   if (now === 'unread') return now;
   if (!now || isBotComment(now) || !isQueueCommand(now.body)) return null;
-  return { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now), authorCanWrite: await ask(c.author) };
+  return { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now), authorCanWrite: (await ask(c.author)) === true };
 }
 
 /** The comment now; null when GitHub says it is gone; `unread` on any other error, so it waits (#13768 review). */
@@ -206,7 +211,7 @@ export async function collectCommands(
   seenAt: (pr: RawPr) => Millis,
   waits: (target: number) => boolean,
   held: Command[],
-  ask: (login: string) => Promise<boolean>,
+  ask: WriteAccess,
 ): Promise<Command[]> {
   const stored = cursor.pending ?? [];
   const seen = new Set([...cursor.seen, ...stored.map((c) => c.commentId)]);
@@ -229,7 +234,7 @@ export async function collectCommands(
       commentId: comment.databaseId,
       target,
       author,
-      authorCanWrite: author ? await ask(author) : false,
+      authorCanWrite: author ? (await ask(author)) === true : false,
       body: comment.body,
       grokRun: grokMarker(comment.body),
       createdAt,
@@ -242,9 +247,12 @@ export async function collectCommands(
 
 const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
-/** Whether a login holds write on the repo, asked once per login per tick: for commands and the approval a PR reads. */
-export function writeAccess(client: GitHubClient, api: string): (login: string) => Promise<boolean> {
-  const permission = new Map<string, Promise<boolean>>();
+/** Write access, asked once per login per tick, for commands and the approval a PR reads. */
+export type WriteAccess = (login: string) => Promise<boolean | 'unread'>;
+
+/** Whether a login holds write on the repo; `unread` when GitHub did not say (a command takes that as no). */
+export function writeAccess(client: GitHubClient, api: string): WriteAccess {
+  const permission = new Map<string, Promise<boolean | 'unread'>>();
   return (login) => {
     let p = permission.get(login);
     if (!p) permission.set(login, (p = canWrite(client, api, login)));
@@ -252,13 +260,13 @@ export function writeAccess(client: GitHubClient, api: string): (login: string) 
   };
 }
 
-async function canWrite(client: GitHubClient, api: string, login: string): Promise<boolean> {
+async function canWrite(client: GitHubClient, api: string, login: string): Promise<boolean | 'unread'> {
   if (!/^[A-Za-z0-9-]{1,39}$/.test(login)) return false; // bots (`name[bot]`) never hold repo write through a comment
   try {
     const res = await client.get<{ permission: string }>(`${api}/collaborators/${login}/permission`);
     return WRITE_PERMISSIONS.has(res.data.permission);
-  } catch {
-    /* swallow-ok: an unreadable permission is no permission; the command is refused with a reply */
-    return false;
+  } catch (error) {
+    /* swallow-ok: a command is refused with a reply; an approval keeps its anchor and approves nothing (#13768 review) */
+    return error instanceof GitHubApiError && error.status === 404 ? false : 'unread';
   }
 }

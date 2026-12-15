@@ -197,8 +197,6 @@ export class UnboundedSessionCoordinator {
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount } = result;
     const scanMs = performance.now() - started;
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree));
-    this.indexProbe?.(tiles);
-    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
@@ -207,6 +205,8 @@ export class UnboundedSessionCoordinator {
       layer, meshers, cache: opfs, signal: this.demand.signal, onWarning: cb.onWarning,
       onUpload: () => this.renderer.requestRender(),
     });
+    this.indexProbe?.(tiles, tile => demand.setProbeTile(tile));
+    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     layer.setOnCameraFrame((eye, _fov, height) => {
       const camera = this.renderer.getCamera();
       const p = camera.getPosition(), t = camera.getTarget();

@@ -45,6 +45,29 @@ describe('sparse tile reads (#13165)', () => {
     assert.throws(() => sparseReads(index, Uint32Array.of(1), budget), /read budget/);
   });
 
+  it('visits overlapping blocks once for a batch of high express IDs (#13165)', () => {
+    // The Holter fixture has wide ranges followed by thousands of narrower
+    // ranges. A prefix scan for each requested ID exhausts the lookup budget.
+    const rows: [number, number, number, number][] = [[1, 90_000, base, 20]];
+    for (let i = 2; i < 4096; i++) rows.push([i, i, base + 100 * i, 20]);
+    rows.push([70_000, 71_000, base + MiB, 20], [70_100, 70_200, base + MiB + 100_000, 20]);
+    const index = EntityBlockIndex.fromSerialized(blocks(rows).serialize());
+    const ids = Uint32Array.from({ length: 201 }, (_, i) => 70_000 + i);
+    const budget = { bytes: 60, probes: { remaining: 128 } };
+
+    assert.deepEqual(sparseReads(index, ids, budget), [
+      { start: base, byteLength: 20 },
+      { start: base + MiB, byteLength: 20 },
+      { start: base + MiB + 100_000, byteLength: 20 },
+    ]);
+    assert.equal(budget.bytes, 0);
+    assert.deepEqual(index.findSpansForId(70_050), [
+      { start: base + MiB, byteLength: 20 },
+      { start: base, byteLength: 20 },
+    ]);
+    assert.deepEqual(index.findSpansForId(90_001), []);
+  });
+
   it('does not detach the scout index or confuse a material selection with its association', async () => {
     const lookup = scoutLookup({
       typeKeys: Uint32Array.of(24, 11), typeVals: Uint32Array.of(60, 61),

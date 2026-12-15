@@ -682,6 +682,14 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(evaluateLateOffsetPick({ id: 320000010, type: 'IfcWall', byteOffset: 1, propSetCount: 1, quantitySetCount: 0 }, { targetId: 320000010, targetByteOffset: null }).ok, true, 'exact targetId match passes without manifest byte offset');
       const mockNoHookPage = { evaluate: async () => false };
       assert.equal((await runLateOffsetPickCheck(mockNoHookPage, [320000010], { requireSamples: true }))?.ok, false, 'late-offset pick check must fail when focusEntityForPick hook is absent and samples were requested');
+      const failedFocus = { evaluate: async (_fn, id) => {
+        if (id === undefined) return true;
+        throw new Error('Streaming tile 1289 did not become resident for product ' + id);
+      } };
+      assert.deepEqual(await runLateOffsetPickCheck(failedFocus, [34021133], { requireSamples: true }), {
+        ok: false, targetId: 34021133, targetByteOffset: null,
+        reason: 'Streaming tile 1289 did not become resident for product 34021133',
+      });
       // runLateOffsetPickCheck must resolve the first model's store before state.ifcDataStore (matching VERIFY_PROPERTIES_ASYNC).
       const prevViewerStore = globalThis.__ifc_lite_viewer_store__;
       const prevUnbounded = globalThis.__ifc_lite_unbounded__;

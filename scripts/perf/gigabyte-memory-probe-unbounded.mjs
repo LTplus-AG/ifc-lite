@@ -66,8 +66,7 @@ export function evaluateLateOffsetPick(picked, { targetId, targetByteOffset = nu
 }
 
 /**
- * Focus the camera on a late-offset manifest sample entity via
- * `focusEntityForPick`, perform a real canvas mouse click at its projected
+ * Focus on the manifest sample tile and perform a real canvas click at its projected
  * screen center, and verify a real GPU pick + hydrated properties in the
  * focused late region.
  */
@@ -83,8 +82,9 @@ export async function runLateOffsetPickCheck(page, sampleIds, {
   }
   const targetId = targetSample?.expressId ?? sampleIds[sampleIds.length - 1];
   const targetByteOffset = Number.isFinite(targetSample?.byteOffset) ? targetSample.byteOffset : null;
-  const focused = await page.evaluate((id) => globalThis.__ifc_lite_unbounded__.focusEntityForPick(id), targetId).catch(() => null);
-  if (!focused) return { ok: false, targetId, targetByteOffset, reason: 'focusEntityForPick returned null' };
+  const focused = await page.evaluate((id) => globalThis.__ifc_lite_unbounded__.focusEntityForPick(id), targetId)
+    .catch(error => ({ error: String(error?.message ?? error).split('\n')[0].slice(0, 500) }));
+  if (!focused || focused.error) return { ok: false, targetId, targetByteOffset, reason: focused?.error ?? 'Streaming pick focus cancelled' };
   const box = await page.locator('canvas').first().boundingBox({ timeout: 5000 }).catch(() => null);
   if (!box) return { ok: false, targetId, targetByteOffset, reason: 'canvas not visible' };
   const offsets = [[0, 0], [0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]];

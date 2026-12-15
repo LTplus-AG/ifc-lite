@@ -28,13 +28,16 @@ it('focuses only the indexed product tile and releases the probe on session repl
     assert.equal(setup(cold), undefined);
     host.__hgProbe = {};
     const index = setup(cold)!;
-    index([{ tileId: 37, min: [1, 1, 1], max: [8, 8, 8], sampleProductId: 1, productCount: 2, rgba8: 0 }]);
+    const priorities: Array<number | undefined> = [];
+    index([{ tileId: 37, min: [1, 1, 1], max: [8, 8, 8], sampleProductId: 1, productCount: 2, rgba8: 0 }],
+      tile => priorities.push(tile?.tileId));
     const probe = host.__ifc_lite_unbounded__!;
     assert.equal(probe.getStats().tileCount, 1);
-    assert.equal(await probe.focusEntityForPick(1), null);
+    await assert.rejects(probe.focusEntityForPick(1), /product 1 has no indexed tile/);
     assert.deepEqual(frames, []);
     assert.equal((await probe.focusEntityForPick(0x80000001))?.tileId, 37);
     assert.deepEqual(frames, [1, 2]);
+    assert.deepEqual(priorities, [37, undefined]);
     setup(warm);
     cold.abort();
     assert.equal(host.__ifc_lite_unbounded__?.getStats().warmHit, true);

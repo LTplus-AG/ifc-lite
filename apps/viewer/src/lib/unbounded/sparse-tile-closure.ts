@@ -48,14 +48,12 @@ export function scoutLookup(columns: SideData): LookupSides {
 /** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   const unique = new Map<number, EntityBlockSpan>();
-  for (const id of ids) {
-    for (const block of index.findSpansForId(id, budget.probes)) {
-      if (block.byteLength > MAX_INSTALL) throw new RangeError('IFC record span exceeds 4 MiB');
-      if (unique.has(block.start)) continue;
-      budget.bytes -= block.byteLength;
-      if (budget.bytes < 0) throw new RangeError('IFC tile read budget exceeded');
-      unique.set(block.start, block);
-    }
+  for (const block of index.findSpansForSortedIds(ids, budget.probes)) {
+    if (block.byteLength > MAX_INSTALL) throw new RangeError('IFC record span exceeds 4 MiB');
+    if (unique.has(block.start)) continue;
+    budget.bytes -= block.byteLength;
+    if (budget.bytes < 0) throw new RangeError('IFC tile read budget exceeded');
+    unique.set(block.start, block);
   }
   const reads: EntityBlockSpan[] = [];
   for (const block of [...unique.values()].sort((a, b) => a.start - b.start)) {

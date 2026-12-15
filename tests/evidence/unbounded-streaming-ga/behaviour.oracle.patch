@@ -8,5 +8,5 @@ diff --git a/apps/viewer/src/lib/unbounded/unbounded-probe.ts b/apps/viewer/src/
 -      const tileId = hint?.tileId;
 +      const tileId = await opfs.findTileForProduct(id, hint?.tileId);
        const tile = tiles.find(t => t.tileId === tileId);
-       if (!tile || signal.aborted) return null;
-       const camera = renderer.getCamera();
+       if (signal.aborted) return null;
+       if (!tile) {

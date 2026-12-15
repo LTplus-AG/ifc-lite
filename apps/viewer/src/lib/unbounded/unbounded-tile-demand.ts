@@ -37,7 +37,9 @@ export class TileDemand {
   private readonly resident = new Set<number>();
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
+  private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
+  private probeTile?: UnboundedTileMeta;
   private last?: { eye: Point; height: number; forward?: Point };
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
@@ -68,10 +70,25 @@ export class TileDemand {
     this.lastRefresh = now;
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    this.targets = selectDemandTiles({
+    this.cameraTargets = selectDemandTiles({
       tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES, hasTile: () => false, isInFlight: () => false,
     });
+    this.refreshTargets();
+  }
+
+  /** Keep a requested probe tile first under the same read and residency budgets. */
+  setProbeTile(tile?: UnboundedTileMeta): void {
+    if (this.probeTile === tile || this.options.signal.aborted) return;
+    this.probeTile = tile;
+    this.refreshTargets();
+  }
+
+  private refreshTargets(): void {
+    const probe = this.probeTile;
+    this.targets = probe
+      ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
+      : this.cameraTargets;
     this.attempted.clear();
     this.pump();
   }

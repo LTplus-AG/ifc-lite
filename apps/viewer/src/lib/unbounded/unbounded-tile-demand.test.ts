@@ -107,6 +107,33 @@ describe('streaming demand (#13165)', () => {
     assert.deepEqual(s.warnings, []);
   });
 
+  it('takes a probe tile next without opening a third read slot (#13165)', async () => {
+    const target = meta(4, 1_000_000);
+    const started: number[] = [];
+    const resume: Array<() => void> = [];
+    const s = setup([meta(1, 1), meta(2, 2), meta(3, 3), target], id => {
+      started.push(id);
+      return new Promise(resolve => resume.push(() => resolve(encoded(id))));
+    });
+    try {
+      s.demand.update([0, 0, 0], 800, 0);
+      s.demand.setProbeTile(target);
+      assert.deepEqual(started, [1, 2]);
+      resume[0]!();
+      await setImmediate();
+      assert.deepEqual(started, [1, 2, 4]);
+      s.demand.setProbeTile();
+      resume[2]!();
+      await setImmediate();
+      assert.ok(!s.visible.has(4), 'an abandoned probe result may not upload');
+      assert.deepEqual(started, [1, 2, 4, 3]);
+    } finally {
+      s.controller.abort();
+      for (const unblock of resume) unblock();
+      await setImmediate();
+    }
+  });
+
   it('rejects a wrong-ID cache entry and never persists incomplete geometry', async () => {
     for (const missing of [0, 1]) {
       const s = setup([meta(1, 0)], async () => encoded(2), missing);

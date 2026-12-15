@@ -30,6 +30,7 @@ import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
+import { normalizeOrigin } from '../bridge/guards.js';
 import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
 import { eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
@@ -64,10 +65,13 @@ export interface HttpTransportOptions extends SessionCapacityOptions {
   /** Maximum request body bytes. */
   maxBodyBytes?: number;
   /**
-   * Browser Origins allowed to read JSON-RPC responses cross-origin. Empty /
-   * undefined (the default) means NO browser cross-origin access — a page the
-   * user visits cannot read responses or invoke tools. Operators who genuinely
-   * need browser access opt in explicitly (CLI `--allow-origin`).
+   * Browser Origins allowed to make JSON-RPC requests and read responses
+   * cross-origin. Empty / undefined (the default) means NO browser cross-origin
+   * access — a page the user visits cannot invoke tools. Operators who
+   * genuinely need browser access opt in explicitly (CLI `--allow-origin`).
+   * Each entry must be a bare http(s) origin (`scheme://host[:port]`); it is
+   * normalized to the form browsers send, and the constructor throws on an
+   * entry with a path, query or credentials, since it could never match.
    */
   allowedOrigins?: string[];
 }
@@ -76,7 +80,7 @@ export class HttpTransport {
   private server: Server;
   private sessions: SessionTable;
   private opts: HttpTransportOptions;
-  /** Browser Origins permitted to read responses (empty = none). */
+  /** Browser Origins permitted to make requests and read responses (empty = none). */
   private allowedOrigins: Set<string>;
   /** Host header values accepted, to defeat DNS rebinding. */
   private allowedHosts: Set<string>;
@@ -91,7 +95,7 @@ export class HttpTransport {
   constructor(opts: HttpTransportOptions) {
     assertSessionLimits(opts);
     this.opts = opts;
-    this.allowedOrigins = new Set(opts.allowedOrigins ?? []);
+    this.allowedOrigins = new Set((opts.allowedOrigins ?? []).map(normalizeAllowedOrigin));
     // A wildcard bind has no single hostname to allowlist — real clients send
     // the machine IP / DNS name, never `0.0.0.0`/`::`.
     const isWildcardBind = opts.host === '0.0.0.0' || opts.host === '::' || opts.host === '';
@@ -142,7 +146,8 @@ export class HttpTransport {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // DNS-rebinding defense: a malicious page can point a hostname it controls
     // at our loopback IP, but the browser still sends that hostname in Host.
-    // Reject any Host that isn't the expected bind host / loopback alias.
+    // Reject any Host that isn't the expected bind host / loopback alias. This
+    // runs before the Origin check, so a bad Host wins with 421.
     const host = parseHostHeader(req.headers.host);
     if (this.enforceHostCheck && host && !this.allowedHosts.has(host)) {
       res.statusCode = 421; // Misdirected Request
@@ -150,9 +155,21 @@ export class HttpTransport {
       return;
     }
 
-    // Reflect CORS only for an explicitly allowlisted Origin — never `*` — so a
-    // visited web page cannot read JSON-RPC responses or invoke tools by default.
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    // A browser does not need to read a response for a request to consume a
+    // session or invoke a tool. Reject every present, malformed or untrusted
+    // Origin before authentication, body reads and session work. Origin-less
+    // native clients remain valid; browser access is an explicit opt-in.
+    const originHeader = req.headers.origin;
+    if (originHeader !== undefined && (
+      typeof originHeader !== 'string' ||
+      originHeader.length === 0 ||
+      !this.allowedOrigins.has(originHeader)
+    )) {
+      res.statusCode = 403;
+      res.end('Forbidden');
+      return;
+    }
+    const origin = typeof originHeader === 'string' ? originHeader : undefined;
     setCors(res, origin, this.allowedOrigins);
     if (req.method === 'OPTIONS') { res.statusCode = 204; res.end(); return; }
 
@@ -358,4 +375,18 @@ export class BearerTokenAuth implements HttpAuthenticator {
 export class AllowAllAuth implements HttpAuthenticator {
   constructor(private scope: AuthScope) {}
   authenticate(): AuthScope { return this.scope; }
+}
+
+/**
+ * Browsers send an Origin in serialized form (`scheme://host[:port]`,
+ * lowercase host, default port dropped), so allowlist entries are compared in
+ * that form. Anything that is not a bare http(s) origin is a configuration error.
+ */
+function normalizeAllowedOrigin(entry: string): string {
+  const origin = normalizeOrigin(entry);
+  // `href` keeps credentials, a path and an empty `?` or `#`; `origin` does not.
+  if (origin === null || new URL(entry).href !== `${origin}/`) {
+    throw new Error(`Invalid allowed origin "${entry}": expected http(s)://host[:port] with no path, query or credentials`);
+  }
+  return origin;
 }

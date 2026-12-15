@@ -225,25 +225,25 @@ export function tsRelationshipTypes(src, { repoRoot = REPO_ROOT, hierarchySource
  * concepts, so only is_spatial_type is compared here.
  *
  * Same silent-pass shape as `rustRelationshipTypes` above: is_spatial_type is
- * ONE bounded region, so a later patch recognizing a new spatial type only
- * via a SIBLING closure (a 4th `let is_X_spatial_type = |type_name: &str| {
- * matches!(...) }` alongside the three named/recognized ones) would never be
- * read by this regex. Guarded the same way. */
+ * ONE bounded region, so a later patch recognizing a new spatial type only via a
+ * SIBLING predicate (a 4th `fn is_X_spatial_type(type_name: &str) -> bool`, or
+ * the older `let is_X_spatial_type = |type_name: &str|` closure, beside the three
+ * recognized ones) would never be read by this regex. Guarded the same way. */
 export function rustSpatialTypes(src) {
   const code = stripComments(src);
+  // fn or closure predicate (see above); group 1 = name, group 2 = matches! arms.
+  const predicatePattern =
+    /(?:fn|let)\s+(\w+)\s*(?:\(\s*type_name:\s*&str\s*\)\s*->\s*bool|=\s*\|type_name:\s*&str\|)\s*\{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\}/g;
   assertNoUnrecognizedSiblingBindings(code, {
-    bindingPattern:
-      /let\s+(\w+)\s*=\s*\|type_name: &str\|\s*\{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\};/g,
+    bindingPattern: predicatePattern,
     valuePattern: /"[A-Z][A-Z0-9]{3,}"/,
     nameFilter: /spatial_type/i,
     recognizedNames: ['is_spatial_type', 'is_building_like_spatial_type', 'is_space_like_spatial_type'],
     label: 'rustSpatialTypes',
   });
-  const m = /let is_spatial_type = \|type_name: &str\| \{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\};/.exec(
-    code,
-  );
+  const m = [...code.matchAll(predicatePattern)].find(([, name]) => name === 'is_spatial_type');
   if (!m) return new Set();
-  return new Set([...m[1].matchAll(/"([A-Z0-9]+)"/g)].map((x) => x[1]));
+  return new Set([...m[2].matchAll(/"([A-Z0-9]+)"/g)].map((x) => x[1]));
 }
 
 /** The TS canonical spatial-type list is ENUM-based

@@ -13,6 +13,7 @@ use super::super::entity_index::{IndexBuilder, ProcessingIndex};
 use super::{is_boring_leaf, is_texture_map_keyword};
 use ifc_lite_core::EntityScanner;
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const PARALLEL_MIN_BYTES: usize = 8 * 1024 * 1024;
 const MIN_CHUNK_BYTES: usize = 2 * 1024 * 1024;
@@ -51,7 +52,17 @@ fn shard_offset(i: usize, n_chunks: usize, len: usize) -> usize {
     }
 }
 
-fn scan_shard(content: &[u8], i: usize, n_chunks: usize, need_index: bool) -> ShardResult<'_> {
+fn cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
+fn scan_shard<'a>(
+    content: &'a [u8],
+    i: usize,
+    n_chunks: usize,
+    need_index: bool,
+    cancel: Option<&AtomicBool>,
+) -> ShardResult<'a> {
     let range_start = shard_offset(i, n_chunks, content.len());
     let end = shard_offset(i + 1, n_chunks, content.len());
     let mut scanner = if range_start == 0 {
@@ -65,7 +76,10 @@ fn scan_shard(content: &[u8], i: usize, n_chunks: usize, need_index: bool) -> Sh
     let mut events = Vec::new();
     let mut handoff = None;
     let mut budget_exceeded = false;
-    while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
+    while !cancelled(cancel) {
+        let Some((id, type_name, start, entity_end)) = scanner.next_entity() else {
+            break;
+        };
         if start >= end {
             handoff = Some(start);
             break;
@@ -94,7 +108,11 @@ fn scan_shard(content: &[u8], i: usize, n_chunks: usize, need_index: bool) -> Sh
 /// Returns `None` when the `#3921` row budget (`content.len() / 50`) is exceeded
 /// so the caller falls back to the serial `IndexBuilder` hash path.
 #[inline(never)]
-pub(super) fn scan_shards(content: &[u8], need_index: bool) -> Option<ParallelScanBatch<'_>> {
+pub(super) fn scan_shards<'a>(
+    content: &'a [u8],
+    need_index: bool,
+    cancel: Option<&AtomicBool>,
+) -> Option<ParallelScanBatch<'a>> {
     let n_chunks = rayon::current_num_threads()
         .min((content.len() / MIN_CHUNK_BYTES).max(1))
         .max(1);
@@ -102,7 +120,7 @@ pub(super) fn scan_shards(content: &[u8], need_index: bool) -> Option<ParallelSc
     let max_rows = len / 50;
     let shards: Vec<ShardResult<'_>> = (0..n_chunks)
         .into_par_iter()
-        .map(|i| scan_shard(content, i, n_chunks, need_index))
+        .map(|i| scan_shard(content, i, n_chunks, need_index, cancel))
         .collect();
 
     let total_cap: usize = shards.iter().map(|s| s.records.len()).sum();
@@ -139,6 +157,9 @@ pub(super) fn scan_shards(content: &[u8], need_index: bool) -> Option<ParallelSc
     drop(first);
 
     for (i, shard) in iter {
+        if cancelled(cancel) {
+            break;
+        }
         let Some(target) = expected_start else { break };
         let end = shard_offset(i + 1, n_chunks, len);
         match shard.records.binary_search_by_key(&target, |r| r.1 as usize) {
@@ -163,7 +184,10 @@ pub(super) fn scan_shards(content: &[u8], need_index: bool) -> Option<ParallelSc
             Err(_) => {
                 let mut scanner = EntityScanner::new_at(content, target);
                 let mut next_handoff = None;
-                while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
+                while !cancelled(cancel) {
+                    let Some((id, type_name, start, entity_end)) = scanner.next_entity() else {
+                        break;
+                    };
                     if start >= end {
                         next_handoff = Some(start);
                         break;

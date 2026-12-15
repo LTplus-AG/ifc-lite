@@ -330,13 +330,16 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
   });
 
   it('refuses a programmatic --flow-grant entry that is not exact, and points the operator at flow digest', async () => {
-    if (!runFlow) throw new Error('run_flow not registered');
+    if (!runFlow || !describeFlow) throw new Error('flow tools not registered');
     const ctx = await contextWithModel();
     const doc = { flowVersion: 1, id: 'w', name: 'w', capabilities: ['network.fetch:api.example.com'], inputs: [], outputs: [],
       nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [] };
     const digest = authorizeFlow(ctx, doc);
     ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
     await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    // describe_flow never throws: it reports the bad grant instead (#13732).
+    expect(structured(await describeFlow.handler({ flow: doc }, ctx)))
+      .toMatchObject({ ok: false, grantError: expect.stringMatching(/non-exact Flow grants/) });
     ctx.config = { ...ctx.config, flowGrants: {} };
     await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx)))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED', hint: expect.stringContaining('ifc-lite flow digest') });
@@ -352,6 +355,16 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     await expect(Promise.resolve(runFlow.handler({ flow: smuggled, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   });
 
+  /** The key order of the first `list.items` row a successful run returns. */
+  async function firstItemKeys(ctx: ToolContext, request: Record<string, unknown>): Promise<string[]> {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const summary = structured(await runFlow.handler({ model_id: 'sample', ...request }, ctx)) as
+      { ok: boolean; outputs: Array<{ key: string; data: unknown }> };
+    expect(summary.ok).toBe(true);
+    const data = summary.outputs.find((output) => output.key === 'list.items')?.data as Array<Record<string, unknown>>;
+    return Object.keys(data[0]);
+  }
+
   it('runs the canonical Player inputs it authorized, whatever key order the caller sent', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();
@@ -363,13 +376,23 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
       nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }], edges: [],
     };
     authorizeFlow(ctx, doc, { 'list.items': [{ a: 1, b: 2 }] });
-    const keys = async (items: unknown[]) => {
-      const summary = structured(await runFlow.handler({ flow: doc, model_id: 'sample', inputs: { 'list.items': items } }, ctx)) as
-        { ok: boolean; outputs: Array<{ key: string; data: unknown }> };
-      expect(summary.ok).toBe(true);
-      const data = summary.outputs.find((output) => output.key === 'list.items')?.data as Array<Record<string, unknown>>;
-      return Object.keys(data[0]);
-    };
+    const keys = (items: unknown[]) => firstItemKeys(ctx, { flow: doc, inputs: { 'list.items': items } });
+    expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
+    // Same digest, so the same grant: the run must also be the same.
+    expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
+  });
+
+  it('runs the canonical document it authorized, whatever key order the graph was written in (#13732)', async () => {
+    if (!runFlow) throw new Error('run_flow not registered');
+    const ctx = await contextWithModel();
+    // An unused external request makes the run depend on a digest-bound grant.
+    const graph = (items: unknown[]) => ({
+      flowVersion: 1, id: 'doc-order', name: 'doc-order', capabilities: ['network.fetch:api.example.com'], inputs: [],
+      outputs: [{ nodeId: 'list', port: 'items', label: 'Items' }],
+      nodes: [{ id: 'list', type: 'core.list', params: { items } }], edges: [],
+    });
+    authorizeFlow(ctx, graph([{ a: 1, b: 2 }]));
+    const keys = (items: unknown[]) => firstItemKeys(ctx, { flow: graph(items) });
     expect(await keys([{ a: 1, b: 2 }])).toEqual(['a', 'b']);
     // Same digest, so the same grant: the run must also be the same.
     expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);

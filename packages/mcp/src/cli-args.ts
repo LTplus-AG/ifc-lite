@@ -72,7 +72,7 @@ export interface CliOptions {
   flowGrants: Record<string, string[]>;
   /** `--bcf-grant`: exact secret.read capabilities `bcf_publication_check` may read for `token_env`. */
   bcfPublicationGrants: string[];
-  /** Browser Origins allowed to read HTTP responses cross-origin. Empty = none. */
+  /** Browser Origins allowed to make HTTP requests and read responses cross-origin. Empty = none. */
   allowedOrigins?: string[];
   autoViewer: boolean;
   viewerPort: number;

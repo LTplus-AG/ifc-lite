@@ -75,9 +75,9 @@ export function mcpHelpText({ command }: McpCliIdentity, platform: NodeJS.Platfo
     --bcf-grant <cap>       Let bcf_publication_check read token_env NAME
                             from the environment: secret.read:NAME
                             (repeatable).
-    --allow-origin <origin> Permit a browser Origin to read HTTP responses
-                            cross-origin (repeatable). Default: none — visited
-                            web pages cannot read responses or invoke tools.
+    --allow-origin <origin> Permit a browser Origin to make HTTP requests and
+                            read responses cross-origin (repeatable). Default:
+                            none — visited web pages cannot invoke tools.
                             With --bridge: an extra Origin that may connect.
     --viewer                Auto-open the in-process WebGL viewer at startup.
     --viewer-port <n>       Preferred viewer port (0 = auto).

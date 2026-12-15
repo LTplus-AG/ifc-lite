@@ -133,9 +133,17 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     if ifc_lite_geometry::resource::ambient_scope_active() {
         ctx.foreign_resource_scope.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
-        mesh_job(job, ctx, points, decoder)
-    })
+    let run = || {
+        with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
+            mesh_job(job, ctx, points, decoder)
+        })
+    };
+    // Request cancellation reaches the worker explicitly: a job not yet started
+    // is skipped, and one already meshing stops at its product's resource checkpoints.
+    if ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
+        return Vec::new();
+    }
+    ifc_lite_geometry::resource::with_cancellation(ctx.cancel.clone(), run)
 }
 
 fn with_worker_caches<'c, T>(

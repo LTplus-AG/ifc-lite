@@ -11,12 +11,13 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName } from './clean.js';
+import { cleanMaterialName, lexicalName, normalized } from './clean.js';
+import { isFamilyKey, undecided } from './decide.js';
 import { hintedGroups } from './hints.js';
-import { expandSynonyms, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
+import { expandSynonyms, lackedTerms, MIN_CONTAINED, type SynonymConcept, nameAffirms, nameImplies, nameNegations, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
-import { ABBREVIATIONS } from './synonyms.js';
-import { conceptCoverage, coverage, edge, keysNamed, WEIGHTS } from './score.js';
+import { ABBREVIATIONS, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS } from './synonyms.js';
+import { conceptCoverage, coverage, edge, inFamily, keysNamed, WEIGHTS } from './score.js';
 import { tokens } from './words.js';
 
 export interface MatchQuery {
@@ -116,6 +117,19 @@ function holdsSame(keys: Iterable<string>, key: string): boolean {
   return false;
 }
 
+const outrightByWord = new WeakMap<LcaDataset, Map<string, MatchCandidate | undefined>>();
+
+/** The entry one word names with a synonym's confidence or better; memoised, since the same qualifiers recur. */
+function outright(word: string, dataset: LcaDataset): MatchCandidate | undefined {
+  let byWord = outrightByWord.get(dataset);
+  if (!byWord) outrightByWord.set(dataset, (byWord = new Map()));
+  if (!byWord.has(word)) {
+    const [best] = lexicalMatch({ name: word }, dataset, 1);
+    byWord.set(word, best && best.score >= WEIGHTS.synonym ? best : undefined);
+  }
+  return byWord.get(word);
+}
+
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -143,16 +157,36 @@ function indexed(dataset: LcaDataset): Indexed[] {
 
 /** Dataset entries a name's negations leave: `Beton ohne Bewehrung` drops Stahlbeton. */
 export function admissible(name: string, dataset: LcaDataset): LcaMaterial[] {
-  const excludedWords = termWords(nameNegations(name).excluded);
+  const excludedWords = termWords(nameNegations(normalized(name)).excluded);
   return indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => e.material);
 }
 
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
-  const cleaned = cleanMaterialName(query.name);
-  const { excluded, swallowed } = nameNegations(query.name);
-  const direct = [...tokens(cleaned), ...swallowed];
-  const synonyms = expandSynonyms(cleaned);
+  const authoredName = normalized(query.name);
+  const cleaned = lexicalName(authoredName);
+  const { excluded, swallowed } = nameNegations(authoredName);
+  const expanded = expandSynonyms(cleaned);
+  // A key with no entry (`granite`) admits only entries of its material's family (Natursteinplatte),
+  // and its own words name none, so the other words cannot pick a product (`Granite façade`, `Pierre naturelle steel`).
+  // A word that names another entry outright must be in the entry's name whole: `sand` in Kalksandstein
+  // is no `Sandlime sand steel`, while `grey` or `115` in `Sand lime grey masonry` names nothing.
+  const noEntry = expanded.concepts.filter((c) => c.terms.length === 0);
+  const families = noEntry.map((c) => NO_ENTRY_FAMILY[c.key]);
+  const stemWords = new Set(noEntry.flatMap((c) => c.words));
+  // Beside a stem, only words that name an entry and are no qualifier count (`plancher` may not pick a worktop by resembling `plan`;
+  // `Sand lime white masonry` is no swissporLAMBDA White),
+  // unless the name names the family itself and ranks as main does (`Naturstein - Granit grau`).
+  const words = tokens(cleaned);
+  const glossed = families.every((f) => words.some((w) => w.includes(f)));
+  const authored = words.filter((w) => !stemWords.has(w) && (glossed || !QUALIFIERS.has(w) && outright(w, dataset) !== undefined));
+  const ofFamilies = (e: Indexed) => families.every((f) => inFamily(f, e.nameTokens)) &&
+    (glossed || authored.every((w) => e.nameTokens.includes(w) || outright(w, dataset)?.code === e.material.code));
+  const direct = [...authored, ...swallowed];
+  // A key's family adds nothing beside it: MDF is wood, so `MDF Platte Holz` is MDF (but `MDF plywood` names two boards).
+  const subsumed = expanded.concepts.map((c) => PHRASE_FAMILY[c.key]).filter((f) => f !== undefined);
+  const kept = (c: SynonymConcept) => c.terms.length > 0 && !isFamilyKey(c.key, subsumed);
+  const synonyms = { ...expanded, concepts: expanded.concepts.filter(kept) };
   if (direct.length === 0 && synonyms.concepts.length === 0) return [];
 
   const inHinted = hintedGroups(query.ifcType);
@@ -163,7 +197,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
   const excludedWords = termWords(excluded);
-  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
+  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords) && ofFamilies(e)).map((e) => {
     const viaSynonyms = conceptCoverage(synonyms.concepts, e.nameTokens);
     // A fully explained generic name ("Stahl", "Glas") ranks what it implies
     // first, so a niche entry that merely repeats the word does not win; the
@@ -264,8 +298,9 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * it clears `minScore`. A name whose negation may have swallowed an affirmed
  * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
  * the matcher, and so is one whose best candidate conflicts with its numbers
- * (`EPS 100` for `EPS 200`) or lacks a word the name affirms: unresolved beats
- * a wrong factor. Results keep first-seen name order.
+ * (`EPS 100` for `EPS 200`), lacks a word the name affirms, or is the lexical matcher's
+ * pick left {@link undecided} (a unit beside a binder or another material): unresolved beats a
+ * wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(
   shares: readonly MaterialQuantity[],
@@ -308,10 +343,13 @@ export async function matchMaterials(
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
   // Exclusions and unclear negations hold for every matcher, not only the lexical one.
-  const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
+  const entries = indexed(dataset);
+  const byCode = new Map(entries.map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
-    const { excluded, unclear } = nameNegations(m.materialName);
+    // Every check reads the name as ranking did (`Stahl\u00adbeton`, `EPS ２００`).
+    const read = normalized(m.materialName);
+    const { excluded, unclear } = nameNegations(read);
     const excludedWords = termWords(excluded);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
@@ -321,8 +359,9 @@ export async function matchMaterials(
     const top = best && byCode.get(best.code);
     if (
       top && !unclear && best.score >= minScore &&
-      !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
-      !lacksAffirmed(top, nameAffirms(m.materialName))
+      !conflicts(top, valueGroups(cleanMaterialName(read))) &&
+      !lacksAffirmed(top, nameAffirms(read)) &&
+      (matcher !== lexicalMatcher || !undecided(m.materialName, top))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

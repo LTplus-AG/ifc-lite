@@ -35,7 +35,7 @@ use async_stream::stream;
 use bytes::Bytes;
 use futures::Stream;
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, Batching, FrameEvent, MeshData,
+    process, Batching, FrameEvent, MeshData,
     ProcessingRequest, ProcessingSink,
 };
 use std::pin::Pin;
@@ -85,7 +85,7 @@ pub fn process_streaming(
     let (tx, mut rx) = mpsc::channel::<StreamEvent>(EVENT_BUFFER_EVENTS);
     let mode = mode.clone();
     let held = admission.clone();
-    let admission_for_fill = admission.clone();
+    let data_model = data_model.map(|fill| fill.holding(admission.clone()));
     tokio::spawn(async move {
         let mut worker = match Worker::start(&mode, job, content, limit, silence, held).await {
             Ok(worker) => worker,
@@ -94,7 +94,7 @@ pub fn process_streaming(
                 return;
             }
         };
-        let mut data_model = data_model.map(|fill| fill.holding(admission_for_fill));
+        let mut data_model = data_model;
         // `None` once the response has ended: the client went away, or it has
         // its `Complete` and only the data model is still coming.
         let mut client = Some(tx);
@@ -272,9 +272,7 @@ fn stream_geometry(
     }
     // In the frame the batches above were baked in (#4706), stopped like the
     // parse when the client leaves (#13611).
-    let symbolic = ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(cancel)), || {
-        extract_symbolic_data_with_provenance_in_frame(content, result.frame)
-    });
+    let symbolic = crate::routes::parse::jobs::symbolic_in_frame(content, result.frame, cancel);
     if cancel.load(Ordering::Relaxed) {
         return;
     }

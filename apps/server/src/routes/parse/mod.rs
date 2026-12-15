@@ -13,7 +13,7 @@ pub(crate) mod stream_data_model;
 mod stream_event;
 mod stream_progress;
 mod fetch;
-mod jobs;
+pub(crate) mod jobs;
 mod json;
 mod parquet;
 mod parquet_jobs;

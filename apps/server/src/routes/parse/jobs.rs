@@ -105,14 +105,14 @@ fn json(
 /// The 2D symbol stream in the frame the parse selected (#4706), stopped by
 /// `cancel` like the parse (#13611). In a worker process the request's end
 /// kills the worker; this is what stops a job run inline.
-pub(super) fn symbolic_in_frame(
+pub(crate) fn symbolic_in_frame(
     content: &[u8],
     frame: ifc_lite_processing::MeshFrame,
     cancel: &Arc<AtomicBool>,
-) -> Result<SymbolicDataWithProvenance, ApiError> {
-    Ok(ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(cancel)), || {
+) -> Result<SymbolicDataWithProvenance, ifc_lite_geometry::resource::ProgramStop> {
+    ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(cancel)), || {
         ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(content, frame)
-    })?)
+    })
 }
 
 /// The symbolic sidecar for `cache_key`, encoded here in the worker so the

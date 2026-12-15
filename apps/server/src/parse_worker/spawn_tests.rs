@@ -65,18 +65,39 @@ async fn a_frame_is_refused_past_the_limit_and_a_cut_header_is_not_the_end() {
 
     let mut written = Vec::new();
     write_frame(&mut written, Tag::Event, b"{}").unwrap();
-    let frame = read_frame(&mut written.as_slice(), MIB, None).await.unwrap().unwrap();
+    let frame = read_frame(&mut written.as_slice(), MIB, 0, None).await.unwrap().unwrap();
     assert_eq!((frame.tag, &frame.payload[..]), (Tag::Event, &b"{}"[..]));
-    assert!(read_frame(&mut &[][..], MIB, None).await.unwrap().is_none(), "the end");
+    assert!(read_frame(&mut &[][..], MIB, 0, None).await.unwrap().is_none(), "the end");
     assert!(
-        read_frame(&mut &written[..4], MIB, None).await.is_err(),
+        read_frame(&mut &written[..4], MIB, 0, None).await.is_err(),
         "a worker that died mid-header"
     );
     write_frame(&mut written, Tag::Blob, &[0; 64]).unwrap();
     assert!(
-        read_frame(&mut &written[written.len() - 74..], 32, None).await.is_err(),
+        read_frame(&mut &written[written.len() - 74..], 32, 0, None).await.is_err(),
         "a frame past the limit is refused before it is read"
     );
+}
+
+/// #13710 round 10 (Astra): a stream's charge keeps a reserve for the
+/// server's copies of a frame, and a batch frame past a quarter of it (one
+/// mesh too large to cut) is refused with `413` before it is read; any other
+/// frame is held to the worker's limit.
+#[tokio::test]
+async fn a_batch_frame_past_the_server_reserve_is_refused() {
+    use crate::parse_worker::stream_reserve;
+    assert_eq!(stream_reserve(0), 0, "no budget, no reserve");
+    assert_eq!(stream_reserve(1 << 30), (1 << 30) / 10);
+    assert_eq!(stream_reserve(100 * MIB), 32 * MIB);
+    assert_eq!(stream_reserve(40 * MIB), 20 * MIB, "at most half the limit");
+    let mut frames = Vec::new();
+    write_frame(&mut frames, Tag::Batch, &[0; 64]).unwrap();
+    write_frame(&mut frames, Tag::Event, &[0; 64]).unwrap();
+    let mut out = frames.as_slice();
+    let refused = read_frame(&mut out, MIB, 32, None).await;
+    assert!(matches!(refused, Err(ApiError::ParseMemoryLimit { .. })), "{refused:?}");
+    let mut event = &frames[74..];
+    assert!(read_frame(&mut event, MIB, 32, None).await.unwrap().is_some(), "an event is held to the limit");
 }
 
 /// #13710 review: a stalled worker must not outlive its request.
@@ -544,9 +565,9 @@ async fn a_frame_that_keeps_arriving_is_not_stalled() {
         tokio::time::sleep(Duration::from_secs(10)).await;
     });
     let silence = Some(Duration::from_millis(500));
-    let read = read_frame(&mut server, MIB, silence).await.unwrap().unwrap();
+    let read = read_frame(&mut server, MIB, 0, silence).await.unwrap().unwrap();
     assert_eq!(read.payload.len(), 1000);
-    let stalled = read_frame(&mut server, MIB, silence).await;
+    let stalled = read_frame(&mut server, MIB, 0, silence).await;
     assert!(
         matches!(&stalled, Err(ApiError::ParseWorkerDied(m)) if m.contains("stalled")),
         "{stalled:?}"

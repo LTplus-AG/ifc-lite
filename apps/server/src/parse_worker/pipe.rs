@@ -6,7 +6,7 @@
 
 use super::protocol::parse_header;
 use super::spawn::{io_error, within};
-use super::Frame;
+use super::{Frame, Tag};
 use crate::error::ApiError;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +30,7 @@ pub(super) type Frames = mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>;
 pub(super) fn read_frames(
     out: ChildStdout,
     limit: u64,
+    batch_limit: u64,
     silence: Option<Duration>,
 ) -> (Frames, FrameCredit) {
     let (tx, rx) = mpsc::channel(1);
@@ -41,7 +42,7 @@ pub(super) fn read_frames(
             let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
                 return;
             };
-            let frame = read_frame(&mut out, limit, silence)
+            let frame = read_frame(&mut out, limit, batch_limit, silence)
                 .await
                 .transpose()
                 .map(|frame| frame.map(|frame| (frame, FrameCredit(Some(permit)))));
@@ -55,11 +56,13 @@ pub(super) fn read_frames(
     (rx, fed)
 }
 
-/// One frame, or `None` at the end. Each read gets `silence`, so a frame
-/// that keeps arriving, however slowly, is not taken as stalled.
+/// One frame, or `None` at the end; a batch frame is held to `batch_limit`
+/// (`0`: to `limit`). Each read gets `silence`, so a frame that keeps
+/// arriving, however slowly, is not taken as stalled.
 pub(super) async fn read_frame(
     out: &mut (impl AsyncRead + Unpin),
     limit: u64,
+    batch_limit: u64,
     silence: Option<Duration>,
 ) -> Result<Option<Frame>, ApiError> {
     let mut header = [0u8; 10];
@@ -68,6 +71,10 @@ pub(super) async fn read_frame(
     }
     fill(out, &mut header[1..], silence).await?;
     let (tag, len) = parse_header(&header).map_err(io_error)?;
+    let limit = match tag {
+        Tag::Batch if batch_limit > 0 => batch_limit,
+        _ => limit,
+    };
     let mut payload = vec![0u8; frame_len(len, limit)?];
     fill(out, &mut payload, silence).await?;
     Ok(Some(Frame {

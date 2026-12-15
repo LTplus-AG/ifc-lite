@@ -44,9 +44,9 @@ pub(crate) fn encode_batch(
     out
 }
 
-/// Encode `meshes` as batches, each handed to `send` once what it holds
-/// reaches `bound` bytes, so a batch passes the bound by at most its last
-/// mesh. Each takes the next `number`. Stops when `send` returns `false`.
+/// Encode `meshes` as batches of at most `bound` bytes, each handed to
+/// `send`; only a single mesh larger than `bound` makes a larger batch, alone.
+/// Each takes the next `number`. Stops when `send` returns `false`.
 pub(crate) fn encode_batches(
     number: &mut usize,
     baked_basis: Option<&[f64; 16]>,
@@ -56,23 +56,39 @@ pub(crate) fn encode_batches(
     mut send: impl FnMut(Vec<u8>) -> bool,
 ) {
     let (mut out, mut count_at, mut count) = (Vec::new(), 0, 0u64);
+    let start = |out: &mut Vec<u8>, number: &mut usize| {
+        *number += 1;
+        put_u64(out, *number as u64);
+        put_opt(out, baked_basis, |out, basis| basis.iter().for_each(|v| put_f64(out, *v)));
+        put_u64(out, 0);
+        out.len() - 8
+    };
+    let finish = |out: &mut Vec<u8>, at: usize, count: u64| {
+        out[at..at + 8].copy_from_slice(&count.to_le_bytes());
+        std::mem::take(out)
+    };
     for (i, mesh) in meshes.iter().enumerate() {
+        let finish_of = finishes.get(i).copied().flatten().unwrap_or_default();
         if count == 0 {
-            *number += 1;
-            put_u64(&mut out, *number as u64);
-            put_opt(&mut out, baked_basis, |out, basis| {
-                basis.iter().for_each(|v| put_f64(out, *v))
-            });
-            count_at = out.len();
-            put_u64(&mut out, 0);
+            count_at = start(&mut out, number);
         }
-        let finish = finishes.get(i).copied().flatten().unwrap_or_default();
-        encode_mesh(&mut out, mesh, finish);
+        let before = out.len();
+        encode_mesh(&mut out, mesh, finish_of);
+        if count > 0 && out.len() > bound {
+            // This mesh would carry the batch past the bound: send it without.
+            out.truncate(before);
+            if !send(finish(&mut out, count_at, count)) {
+                return;
+            }
+            count_at = start(&mut out, number);
+            encode_mesh(&mut out, mesh, finish_of);
+            count = 0;
+        }
         count += 1;
         if out.len() >= bound || i + 1 == meshes.len() {
-            out[count_at..count_at + 8].copy_from_slice(&count.to_le_bytes());
+            let batch = finish(&mut out, count_at, count);
             count = 0;
-            if !send(std::mem::take(&mut out)) {
+            if !send(batch) {
                 return;
             }
         }

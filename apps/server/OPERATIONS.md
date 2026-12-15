@@ -106,12 +106,18 @@ A stream reads its worker's output one frame at a time, as its client takes
 it, so a client that stops reading parks the worker at its pipe. A paused or
 trickling client so holds its slot, its charge and its worker until the
 connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
-default; `0` leaves it unbounded). The worker sends a geometry batch once
-it reaches 8 MiB, so a frame passes that by at most its last mesh. While
-the server turns a frame into an event it holds a few copies of it (the
-decoded meshes, the JSON, the SSE line), which are not charged: a few tens
-of MiB per stream, more for a single mesh larger than 8 MiB, which is never
-cut.
+default; `0` leaves it unbounded).
+
+While the server turns a frame into an event it holds a few copies of it
+(the decoded meshes, the JSON, the SSE line). A stream's charge keeps a
+reserve for them: the worker is held to its limit less the reserve, which is
+a tenth of the limit, at least 32 MiB and at most half the limit (a 1 GiB
+limit keeps about 102 MiB). The worker cuts geometry into frames of at most
+8 MiB; only a single mesh can make a larger one, and one past a quarter of
+the reserve (at least 8 MiB; about 25 MiB on a 1 GiB limit) is refused with
+`413 PARSE_MEMORY_LIMIT`. The parquet stream's geometry cache fill also lives
+in the server; past the request's charge it is dropped and that model is not
+cached, and the stream goes on.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

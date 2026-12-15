@@ -148,7 +148,7 @@ async fn issue_7782_d66_stream_option_reaches_router() {
 
 /// #13710 round 9 (Astra): the server holds a few uncharged copies of each
 /// frame, so a batch is cut into frames of at most about
-/// [`BATCH_FRAME_BYTES`] plus one mesh. Here one surface instanced 400 times, about 96 MiB
+/// [`BATCH_FRAME_BYTES`]. Here one surface instanced 400 times, about 96 MiB
 /// in one batch, the shape that took a 1 GiB box down.
 #[test]
 fn an_instanced_surface_batch_is_cut_into_small_frames() {
@@ -186,9 +186,8 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     let frames = emit.0.into_inner().unwrap();
     let batches: Vec<_> = frames.iter().filter(|(tag, _)| *tag == Tag::Batch).collect();
     assert!(batches.len() > 1, "the batch went out whole");
-    let one = crate::parse_worker::mesh_codec::encode_batch(1, None, &meshes[..1], &[]).len();
     let largest = batches.iter().map(|(_, b)| b.len()).max().unwrap();
-    assert!(largest < BATCH_FRAME_BYTES + one, "a {largest}-byte frame");
+    assert!(largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
     let ids: Vec<u32> = batches
         .iter()
         .flat_map(|(_, b)| decode_batch(b).unwrap().2)
@@ -197,10 +196,10 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     assert_eq!(ids, (0..400).collect::<Vec<_>>(), "every mesh, in order");
 }
 
-/// A batch goes out once it reaches the bound, so it passes it by at most
-/// its last mesh; a mesh past the bound is a batch of its own.
+/// A batch never passes the bound, unless it is a single mesh past it,
+/// which goes alone.
 #[test]
-fn a_batch_passes_the_bound_by_at_most_its_last_mesh() {
+fn a_batch_passes_the_bound_only_as_a_single_mesh() {
     use crate::parse_worker::mesh_codec::encode_batches;
     let mesh = |vertices: usize| {
         ifc_lite_processing::MeshData::new(1, "IfcSlab".into(), vec![0.0; vertices * 3], vec![], vec![], [0.0; 4])
@@ -213,7 +212,7 @@ fn a_batch_passes_the_bound_by_at_most_its_last_mesh() {
         });
         (number, counts)
     };
-    assert_eq!(counts(&[mesh(3), mesh(10_000), mesh(3)], 1000), (2, vec![2, 1]));
+    assert_eq!(counts(&[mesh(3), mesh(10_000), mesh(3)], 1000), (3, vec![1, 1, 1]));
     assert_eq!(counts(&[mesh(10_000), mesh(3), mesh(3)], 1000), (2, vec![1, 2]));
     assert_eq!(counts(&[mesh(3), mesh(3)], 1 << 20), (1, vec![2]));
     assert_eq!(counts(&[], 1000), (0, vec![]));
@@ -243,7 +242,6 @@ fn meshes_sharing_a_texture_are_cut_by_what_they_encode_to() {
             mesh
         })
         .collect();
-    let one = crate::parse_worker::mesh_codec::encode_batch(1, None, &meshes[..1], &[]).len();
     let mut sizes = Vec::new();
     encode_batches(&mut 0, None, &meshes, &[], BATCH_FRAME_BYTES, |batch| {
         sizes.push(batch.len());
@@ -251,5 +249,5 @@ fn meshes_sharing_a_texture_are_cut_by_what_they_encode_to() {
     });
     assert!(sizes.len() > 1, "100 copies of the image in one frame");
     let largest = sizes.iter().max().unwrap();
-    assert!(*largest < BATCH_FRAME_BYTES + one, "a {largest}-byte frame");
+    assert!(*largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
 }

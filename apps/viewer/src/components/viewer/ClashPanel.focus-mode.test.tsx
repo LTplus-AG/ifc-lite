@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The Clash panel's "On select" control offers one button per focus mode in
- * the slice's `CLASH_FOCUS_MODES`, in that order, and a press selects that
- * mode. A mode added to the list must get a button rather than be dropped.
+ * Pins the Clash panel's "On select" control (#13703 follow-up, #13380): one
+ * button per focus mode in the slice's `CLASH_FOCUS_MODES`, in that order, and
+ * a press selects that mode. That a new mode gets a label is a compile-time
+ * check in `clash/focus-mode.ts`; this file guards the rendering of it.
  */
 
 import '@/test/setup-dom.js';

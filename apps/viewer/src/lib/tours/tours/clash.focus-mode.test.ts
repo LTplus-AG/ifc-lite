@@ -5,7 +5,8 @@
 /**
  * The clash tour's "See it in context" step completes when the on-select focus
  * mode changes from the one it started on. A start mode outside the known list
- * must not be read as Highlight: switching from it to Highlight is a change.
+ * must not be read as Highlight: switching from it to Highlight is a change
+ * (#13703 follow-up, #13380).
  */
 
 import { describe, it } from 'node:test';

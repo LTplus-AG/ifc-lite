@@ -33,10 +33,11 @@ import init, { IfcAPI } from '@ifc-lite/wasm';
 const log = createLogger('Geometry');
 
 export abstract class IfcLiteBridgeEngine {
-  private handle: IfcAPI | null = null;
+  /** An ES private field, so the name can never collide with a member of a consumer subclass. */
+  #handle: IfcAPI | null = null;
   /** The live handle, or `null` before `init()`, after `dispose()` and after a trap. */
   protected get ifcApi(): IfcAPI | null {
-    return this.handle;
+    return this.#handle;
   }
   /** Single-flight, generation-checked init (audit P6; contract on `createLifetime`). */
   private readonly lifetime = createLifetime<void>({
@@ -147,14 +148,14 @@ export abstract class IfcLiteBridgeEngine {
       // dispose() landed while the engine loaded: build no handle; the lifetime
       // rejects this attempt as superseded instead of resurrecting the bridge.
       if (!attempt.isCurrent()) return;
-      this.handle = new IfcAPI();
+      this.#handle = new IfcAPI();
       // Replay every cached switch so a setter called BEFORE `init()`
       // (or before a trap rebuilt the handle) takes effect on this IfcAPI.
-      applyMergeLayers(this.handle, this.mergeLayers);
-      applyComputeGeometryHashes(this.handle, this.geometryHashTolerance);
-      applyTessellationQuality(this.handle, this.tessellationQuality);
-      applySkipSmallCuts(this.handle, this.skipSmallCuts);
-      applySkipVoids(this.handle, this.skipVoids);
+      applyMergeLayers(this.#handle, this.mergeLayers);
+      applyComputeGeometryHashes(this.#handle, this.geometryHashTolerance);
+      applyTessellationQuality(this.#handle, this.tessellationQuality);
+      applySkipSmallCuts(this.#handle, this.skipSmallCuts);
+      applySkipVoids(this.#handle, this.skipVoids);
       log.info('WASM geometry engine initialized');
     } catch (error) {
       log.error('Failed to initialize WASM geometry engine', error, {
@@ -189,7 +190,7 @@ export abstract class IfcLiteBridgeEngine {
    */
   reset(): void {
     this.lifetime.reset();
-    this.handle = null;
+    this.#handle = null;
   }
 
   /** Lazily load `@ifc-lite/wasm/extras`, even before `init()`. No-op after `dispose()`. */
@@ -221,7 +222,7 @@ export abstract class IfcLiteBridgeEngine {
   private releaseEngine(): void {
     this.lifetime.dispose();
     // reset() even if free() throws, so the next init() rebuilds.
-    try { this.handle?.free(); } finally { this.reset(); }
+    try { this.#handle?.free(); } finally { this.reset(); }
   }
 
   /**
@@ -236,10 +237,10 @@ export abstract class IfcLiteBridgeEngine {
    * Get IFC-Lite API instance
    */
   getApi(): IfcAPI {
-    if (!this.handle) {
+    if (!this.#handle) {
       throw new Error('IFC-Lite not initialized. Call init() first.');
     }
-    return this.handle;
+    return this.#handle;
   }
 
   /**
@@ -253,7 +254,7 @@ export abstract class IfcLiteBridgeEngine {
    * Get version
    */
   getVersion(): string {
-    return this.handle?.version ?? 'unknown';
+    return this.#handle?.version ?? 'unknown';
   }
 
   /**
@@ -263,8 +264,8 @@ export abstract class IfcLiteBridgeEngine {
    */
   setMergeLayers(enabled: boolean): void {
     this.mergeLayers = enabled;
-    if (!this.handle) return; // init() will apply on the new IfcAPI
-    applyMergeLayers(this.handle, this.mergeLayers);
+    if (!this.#handle) return; // init() will apply on the new IfcAPI
+    applyMergeLayers(this.#handle, this.mergeLayers);
   }
 
   /** Read back the merge-layers flag for UI surfaces. */
@@ -280,8 +281,8 @@ export abstract class IfcLiteBridgeEngine {
    */
   setComputeGeometryHashes(tolerance: number | null): void {
     this.geometryHashTolerance = tolerance != null && tolerance > 0 ? tolerance : null;
-    if (!this.handle) return; // init() will apply on the new IfcAPI
-    applyComputeGeometryHashes(this.handle, this.geometryHashTolerance);
+    if (!this.#handle) return; // init() will apply on the new IfcAPI
+    applyComputeGeometryHashes(this.#handle, this.geometryHashTolerance);
   }
 
   /** Read back the active geometry-hash tolerance (null = disabled). */
@@ -298,8 +299,8 @@ export abstract class IfcLiteBridgeEngine {
    */
   setTessellationQuality(level: TessellationQuality | null): void {
     this.tessellationQuality = level;
-    if (!this.handle) return; // init() will apply on the new IfcAPI
-    applyTessellationQuality(this.handle, this.tessellationQuality);
+    if (!this.#handle) return; // init() will apply on the new IfcAPI
+    applyTessellationQuality(this.#handle, this.tessellationQuality);
   }
 
   /** Read back the active tessellation quality (null = engine default). */
@@ -310,7 +311,7 @@ export abstract class IfcLiteBridgeEngine {
   /** Skip only relationship-based host cuts (#8875). Applied again after engine recovery. */
   setSkipVoids(on: boolean): void {
     this.skipVoids = on;
-    if (this.handle) applySkipVoids(this.handle, on);
+    if (this.#handle) applySkipVoids(this.#handle, on);
   }
 
   /**
@@ -320,8 +321,8 @@ export abstract class IfcLiteBridgeEngine {
    */
   setSkipSmallCuts(on: boolean): void {
     this.skipSmallCuts = on;
-    if (!this.handle) return; // init() will apply on the new IfcAPI
-    applySkipSmallCuts(this.handle, this.skipSmallCuts);
+    if (!this.#handle) return; // init() will apply on the new IfcAPI
+    applySkipSmallCuts(this.#handle, this.skipSmallCuts);
   }
 
   /** Read back the active small-cut skip flag. */

@@ -52,26 +52,45 @@ vi.mock('@ifc-lite/wasm', () => ({
 
 import { IfcLiteBridge } from './ifc-lite-bridge.js';
 
-/** The calls `configure` makes a fresh handle receive, in replay order. */
-const REPLAYED: Array<[string, unknown]> = [
-  ['setMergeLayers', true],
-  ['setComputeGeometryHashes', 0.002],
-  ['setTessellationQuality', 'high'],
-  ['setSkipSmallCuts', true],
-  ['setSkipVoids', true],
+interface Switches {
+  mergeLayers: boolean;
+  tolerance: number;
+  quality: 'low' | 'high';
+  skipSmallCuts: boolean;
+  skipVoids: boolean;
+}
+
+/**
+ * Every pair of boolean switches differs in at least one config, and the other
+ * values change between configs, so a value replayed onto the wrong switch shows.
+ */
+const CONFIGS: Switches[] = [
+  { mergeLayers: true, tolerance: 0.002, quality: 'high', skipSmallCuts: false, skipVoids: true },
+  { mergeLayers: false, tolerance: 0.01, quality: 'low', skipSmallCuts: true, skipVoids: false },
+  { mergeLayers: true, tolerance: 0.05, quality: 'high', skipSmallCuts: true, skipVoids: false },
 ];
-const SWITCH_ORDER = REPLAYED.map(([name]) => name);
+
+/** The calls a fresh handle receives for `s`, in replay order. */
+function replayed(s: Switches): Array<[string, unknown]> {
+  return [
+    ['setMergeLayers', s.mergeLayers],
+    ['setComputeGeometryHashes', s.tolerance],
+    ['setTessellationQuality', s.quality],
+    ['setSkipSmallCuts', s.skipSmallCuts],
+    ['setSkipVoids', s.skipVoids],
+  ];
+}
 
 function callsOn(handle: number): Array<[string, unknown]> {
   return wasm.calls.filter(([h]) => h === handle).map(([, name, value]) => [name, value]);
 }
 
-function configure(bridge: IfcLiteBridge): void {
-  bridge.setMergeLayers(true);
-  bridge.setComputeGeometryHashes(0.002);
-  bridge.setTessellationQuality('high');
-  bridge.setSkipSmallCuts(true);
-  bridge.setSkipVoids(true);
+function configure(bridge: IfcLiteBridge, s: Switches): void {
+  bridge.setMergeLayers(s.mergeLayers);
+  bridge.setComputeGeometryHashes(s.tolerance);
+  bridge.setTessellationQuality(s.quality);
+  bridge.setSkipSmallCuts(s.skipSmallCuts);
+  bridge.setSkipVoids(s.skipVoids);
 }
 
 describe('IfcLiteBridge engine switch replay', () => {
@@ -81,23 +100,31 @@ describe('IfcLiteBridge engine switch replay', () => {
     wasm.parseGridLines.mockReset();
   });
 
-  it('replays every switch set before init, in order, each with its own value', async () => {
+  it.each(CONFIGS)('replays every switch set before init, in order, each with its own value (%o)', async (s) => {
     const bridge = new IfcLiteBridge();
-    configure(bridge);
+    configure(bridge, s);
     expect(wasm.calls).toEqual([]);
 
     await bridge.init();
     const handle = wasm.state.handles;
-    expect(callsOn(handle)).toEqual(REPLAYED);
+    expect(callsOn(handle)).toEqual(replayed(s));
     bridge.dispose();
   });
 
-  it('replays the same values onto the fresh handle built after an operation traps', async () => {
+  it.each(CONFIGS)('replays the same values onto the fresh handle built after an operation traps (%o)', async (s) => {
     const bridge = new IfcLiteBridge();
     await bridge.init();
-    configure(bridge);
     const first = wasm.state.handles;
-    expect(callsOn(first).map(([name]) => name)).toEqual([...SWITCH_ORDER, ...SWITCH_ORDER]);
+    const defaults: Array<[string, unknown]> = [
+      ['setMergeLayers', false],
+      ['setComputeGeometryHashes', null],
+      ['setTessellationQuality', null],
+      ['setSkipSmallCuts', false],
+      ['setSkipVoids', false],
+    ];
+    expect(callsOn(first)).toEqual(defaults);
+    configure(bridge, s);
+    expect(callsOn(first)).toEqual([...defaults, ...replayed(s)]);
 
     wasm.parseGridLines.mockImplementationOnce(() => {
       throw new WebAssembly.RuntimeError('unreachable');
@@ -113,7 +140,7 @@ describe('IfcLiteBridge engine switch replay', () => {
     await bridge.init();
     const second = wasm.state.handles;
     expect(second).not.toBe(first);
-    expect(callsOn(second)).toEqual(REPLAYED);
+    expect(callsOn(second)).toEqual(replayed(s));
     bridge.dispose();
   });
 
@@ -143,12 +170,25 @@ describe('IfcLiteBridge engine switch replay', () => {
       expect(warnedFor(/setMergeLayers/)).toBe(1);
       expect(warnedFor(OPTIONAL)).toBe(0);
 
-      expect(() => configure(bridge)).not.toThrow();
+      // Request every optional switch (three warnings) and skip voids (the one binding this bundle has).
+      expect(() => configure(bridge, { ...CONFIGS[0], skipSmallCuts: true })).not.toThrow();
       expect(warnedFor(OPTIONAL)).toBe(3);
       expect(callsOn(wasm.state.handles)).toEqual([['setSkipVoids', false], ['setSkipVoids', true]]);
       bridge.dispose();
     } finally {
       warn.mockRestore();
     }
+  });
+
+  // #13790 review: a TypeScript-private `handle` on the base would take this name from subclasses.
+  it('lets a subclass declare its own handle member', async () => {
+    class Tagged extends IfcLiteBridge {
+      handle(): string { return 'own'; }
+    }
+    const bridge = new Tagged();
+    expect(bridge.handle()).toBe('own');
+    await bridge.init();
+    expect(bridge.handle()).toBe('own');
+    bridge.dispose();
   });
 });

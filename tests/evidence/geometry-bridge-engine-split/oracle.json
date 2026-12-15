@@ -1,7 +1,7 @@
 {
   "issue": 7955,
   "key": "packages/geometry/src/ifc-lite-bridge-engine.ts",
-  "mutation": "tests/evidence/geometry-bridge-engine-split/drop-small-cuts-replay.oracle.patch",
+  "mutation": "tests/evidence/geometry-bridge-engine-split/cross-wire-small-cuts-replay.oracle.patch",
   "test": "packages/geometry/src/ifc-lite-bridge-switch-replay.test.ts",
-  "why": "ifc-lite-bridge.ts is split into ifc-lite-bridge-engine.ts (the IfcAPI handle lifecycle, trap recovery and cached engine switches, as the IfcLiteBridgeEngine base) and engine-config-replay.ts (forwarding each switch to a handle, tolerating older bundles), with IfcLiteBridge keeping its parse and export operations unchanged on top; the mutation drops the small-cut switch from the replay onto a freshly built handle, so a bridge rebuilt after init or after a trap would cut every small detail again."
+  "why": "ifc-lite-bridge.ts is split into ifc-lite-bridge-engine.ts (the IfcAPI handle lifecycle, trap recovery and cached engine switches, as the IfcLiteBridgeEngine base) and engine-config-replay.ts (forwarding each switch to a handle, tolerating older bundles), with IfcLiteBridge keeping its parse and export operations unchanged on top; the mutation replays the merge-layers value into the small-cut switch on a freshly built handle, so a bridge rebuilt after init or after a trap would skip or keep small cuts according to the wrong setting."
 }

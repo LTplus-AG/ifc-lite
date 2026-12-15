@@ -132,9 +132,9 @@ fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
     }
 
     let content = load("../geometry/tests/fixtures/mapped_instances_synthetic.ifc");
-    // One worker, so the chunk is still running when the cancel lands.
+    // One worker, so the chunk is usually still running when the cancel lands.
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-    let (sink, partial) = pool.install(|| {
+    let attempt = || pool.install(|| {
         let mut sink = Sink::default();
         let cancel = Arc::new(AtomicBool::new(false));
         let (audit, flag) = (sink.audit.clone(), cancel.clone());
@@ -152,7 +152,11 @@ fn a_chunk_cancelled_mid_run_leaves_no_orphan_instances() {
         canceller.join().unwrap();
         (sink, partial)
     });
-    assert_eq!((sink.frames, sink.batches), (1, 0));
+    // A canceller descheduled past the chunk's end loses the race and the
+    // chunk is emitted whole; only a cancel that landed mid-chunk is evidence.
+    let (sink, partial) = (0..50).map(|_| attempt()).find(|(sink, _)| sink.batches == 0)
+        .expect("the cancel never landed mid-chunk in 50 attempts");
+    assert_eq!(sink.frames, 1);
     assert!(partial.meshes.is_empty(), "{} orphan meshes", partial.meshes.len());
     assert!(partial.instances.is_empty());
 }

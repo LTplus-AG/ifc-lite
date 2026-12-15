@@ -179,8 +179,8 @@ impl<'c> PassContext<'c> {
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
         #[cfg(not(target_arch = "wasm32"))]
-        let cut_cache = ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
-            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)));
+        let cut_cache = (!req.is_cancelled()).then(|| ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
+            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)))).flatten(); // none once cancelled
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
             void_index: Arc::new(void_index),
             geometry_style_index: Arc::clone(&geometry_style_index),

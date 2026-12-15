@@ -1,5 +1,13 @@
 # @ifc-lite/host-protocol
 
+## 2.1.1
+
+### Patch Changes
+
+- [#13557](https://github.com/LTplus-AG/ifc-lite/pull/13557) [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#13649](https://github.com/LTplus-AG/ifc-lite/pull/13649) [`71d7953`](https://github.com/LTplus-AG/ifc-lite/commit/71d7953d17f21b9178d7ac4e2cb0a871ae27a382) Thanks [@louistrue](https://github.com/louistrue)! - Replace avoidable `as unknown as` casts and an unannotated promise swallow with typed guards and explicit decoders. Public signatures are unchanged. Stored BCF publication records now decode to fresh records, and fields that must be strings (`state`, failure `code`, receipt `evidence`, check `result`) are no longer accepted as single-element arrays. `parseTagRules` and `parseCheckJobs` in `@ifc-lite/flow-nodes` now return fresh objects with only their declared fields: undeclared keys on rules, jobs and sources are dropped, including `filename` on an embedded source and `name` on a slot source, which `ResourceSource` does not declare for those kinds. Validation is unchanged, so the same inputs are accepted and refused as before.
+
 ## 2.1.0
 
 ### Minor Changes

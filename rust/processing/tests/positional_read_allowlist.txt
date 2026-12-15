@@ -39,13 +39,5 @@
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
 1 rust/geometry/src/void_index.rs
-5 rust/processing/src/element/element_color.rs
-2 rust/processing/src/prepass_styled.rs
-2 rust/processing/src/prepass_type_material.rs
-3 rust/processing/src/processor/color_layer.rs
-1 rust/processing/src/processor/jobs.rs
-3 rust/processing/src/processor/job.rs
-3 rust/processing/src/processor/opening_filter.rs
-16 rust/processing/src/processor/properties.rs
-1 rust/processing/src/processor/quick_metadata.rs
+4 rust/processing/src/processor/properties.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

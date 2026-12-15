@@ -28,7 +28,7 @@ export interface ShardColumns {
   typeStrings?: string[];
 }
 
-export interface ShardStyles {
+interface ShardStyles {
   orphanIds: Uint32Array;
   orphanColors: Float32Array;
   geomIds: Uint32Array;

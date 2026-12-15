@@ -4,7 +4,7 @@
 
 use super::normalize_optional_string;
 use crate::style::GeometryStyleInfo;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_representation_ids};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -12,11 +12,11 @@ pub(super) fn collect_presentation_layer_assignments(
     layer_by_assigned_representation: &mut FxHashMap<u32, String>,
     layer_assignment: &DecodedEntity,
 ) {
-    let Some(layer_name) = normalize_optional_string(layer_assignment.get_string(0)) else {
+    let Some(layer_name) = normalize_optional_string(layer_assignment.get_string(slot::IfcPresentationLayerAssignment::NAME.index())) else {
         return;
     };
 
-    let Some(assigned_items) = layer_assignment.get_refs(2) else {
+    let Some(assigned_items) = layer_assignment.get_refs(slot::IfcPresentationLayerAssignment::ASSIGNED_ITEMS.index()) else {
         return;
     };
 
@@ -194,7 +194,7 @@ fn resolve_presentation_layer_name(
                 let Ok(representation) = decoder.decode_by_id(representation_id) else {
                     continue;
                 };
-                let Some(items) = representation.get_refs(3) else {
+                let Some(items) = representation.get_refs(slot::IfcShapeRepresentation::ITEMS.index()) else {
                     continue;
                 };
                 for item_id in items.into_iter().rev() {

@@ -50,7 +50,7 @@ const MAX_ENTITIES = 500_000;
 const GROUP_CODE_RE = /^-?\d+$/;
 
 /** Split an ASCII DXF file into (code, value) pairs. */
-export function readDxfPairs(text: string): DxfPair[] {
+function readDxfPairs(text: string): DxfPair[] {
   if (text.startsWith(BINARY_DXF_SENTINEL)) {
     throw new Error('Binary DXF files are not supported; re-save as ASCII DXF.');
   }

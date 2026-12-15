@@ -16,8 +16,6 @@ import {
 } from '@ifc-lite/data';
 import { getAllConcreteRelationshipTypes } from './relationship-schema-slots.js';
 
-export type { SpatialIndex } from '@ifc-lite/data';
-
 /**
  * Entity-by-ID lookup interface. Supports both Map<number, EntityRef> (legacy)
  * and CompactEntityIndex (memory-optimized typed arrays with LRU cache).

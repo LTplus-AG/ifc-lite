@@ -104,7 +104,7 @@ describe('safe write helper lifecycle (#13675)', () => {
     // With half the body sent and stdin still open, a file on disk already holds it.
     await vi.waitFor(async () => {
       const sizes = await Promise.all((await readdir(scratch)).map(async (name) => (await stat(join(scratch, name))).size));
-      expect(sizes).toContain(half.length);
+      expect(Math.max(0, ...sizes)).toBe(half.length);
     }, { timeout: 5000 });
     return { helper, half, output, closed };
   }

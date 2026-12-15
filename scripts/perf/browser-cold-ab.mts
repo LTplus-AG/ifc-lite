@@ -34,7 +34,7 @@
 
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { startStaticServer } from './browser-static-server.js';
-import { attachColdAbFixture, coldAbFixturePath } from './browser-cold-cdp-fixture.js';
+import { coldAbFixturePath, prepareColdAbFixture } from './browser-cold-cdp-fixture.js';
 import { runColdSample } from './browser-cold-sample.js';
 import { browserFixtureKey, validateBrowserFixtures } from './browser-cold-fixtures.js';
 import { requireSpanSource } from './browser-span-source.mjs';
@@ -249,9 +249,7 @@ samples: for (let iter = 1; iter <= ITERS; iter++) {
         const indexBeforeSetup = indexServed;
         const fileSession = cdpUrl
           ? await raceWithTimeout(context.newCDPSession(page), CLOSE_TIMEOUT_MS, 'file input CDP session') : null;
-        let browserPath = resolve(fixture.path);
-        const attachFile = fileSession ? () => attachColdAbFixture(fileSession, page!, browserPath, fixtureBytes, CLOSE_TIMEOUT_MS) : undefined;
-        const metrics = await runColdSample(bp, { fixturePath: fixture.path, timeoutMs, attachFile, afterSetup: async () => {
+        const metrics = await runColdSample(bp, { fixturePath: fixture.path, timeoutMs, afterSetup: async () => {
           if (cdpUrl && (new URL(page!.url()).origin !== viewerOrigin || indexServed === indexBeforeSetup)) {
             throw new Error('Attached Chromium did not load the viewer from the harness distribution server');
           }
@@ -265,12 +263,12 @@ samples: for (let iter = 1; iter <= ITERS; iter++) {
             throw new Error('Viewer is not cross-origin isolated; worker-pool sample invalid');
           }
           if (fileSession) {
-            const pathInfo = coldAbFixturePath(browserPath, isolation.userAgent, CLOSE_TIMEOUT_MS);
-            browserPath = pathInfo.path;
+            const pathInfo = coldAbFixturePath(resolve(fixture.path), isolation.userAgent, CLOSE_TIMEOUT_MS);
             record.fixtureRead = pathInfo.fixtureRead;
             record.browserGpuFlags = await raceWithTimeout(readColdAbGpuFlags(fileSession), CLOSE_TIMEOUT_MS, 'CDP browser flags')
               .catch(() => /* swallow-ok: command-line metadata unavailable */ null);
             if (record.browserGpuFlags === null) record.browserGpuFlagsReason = 'Chromium did not expose Browser.getBrowserCommandLine';
+            return prepareColdAbFixture(fileSession, page!, pathInfo.path, fixtureBytes, CLOSE_TIMEOUT_MS);
           }
         } });
         if (metrics.streamCompleteMs == null || !metrics.totalMeshes) {

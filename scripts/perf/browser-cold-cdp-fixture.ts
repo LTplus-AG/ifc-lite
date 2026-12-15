@@ -24,33 +24,49 @@ export function coldAbFixturePath(path: string, userAgent: string, timeoutMs: nu
   return { path: browserPath, fixtureRead: browserPath.startsWith('\\\\') ? '9p' : 'direct' };
 }
 
-export async function attachColdAbFixture(session: CDPSession, page: Page, path: string, bytes: number, timeoutMs: number) {
-  try {
-    // The viewer clears the input in its change handler. Capture the selected
-    // File as the event enters the document, before the handler sees it.
-    const capture = await raceWithTimeout(page.evaluateHandle(() => {
-      const input = document.querySelector<HTMLInputElement>('input[type="file"]');
-      let file: File | undefined;
-      const listener = (event: Event) => {
-        if (event.target !== input) return;
-        file = input?.files?.[0];
-        document.removeEventListener('change', listener, true);
-      };
-      document.addEventListener('change', listener, true);
-      return {
-        async readable(size: number) {
-          document.removeEventListener('change', listener, true);
-          return file?.size === size && (await file.slice(0, 1).arrayBuffer()).byteLength === 1;
-        },
-      };
-    }), timeoutMs, 'CDP fixture capture');
-    await raceWithTimeout(setColdAbCdpFile(session, path), timeoutMs, 'CDP file selection');
+// Playwright evaluates this source in Chromium. Keep it independent of helpers
+// injected by the TypeScript loader in the Node process.
+const CAPTURE_SOURCE = `(() => {
+  const input = document.querySelector('input[type="file"]');
+  if (!input) throw new Error('Viewer file input is unavailable');
+  let file;
+  const listener = (event) => {
+    if (event.target !== input) return;
+    file = input.files[0];
+    document.removeEventListener('change', listener, true);
+  };
+  document.addEventListener('change', listener, true);
+  return {
+    async readable(size) {
+      document.removeEventListener('change', listener, true);
+      if (!file || file.size !== size) return false;
+      try {
+        return (await file.slice(0, 1).arrayBuffer()).byteLength === 1;
+      } catch (error) {
+        if (error instanceof DOMException && (error.name === 'NotReadableError' || error.name === 'NotFoundError')) {
+          return false;
+        }
+        throw error;
+      }
+    },
+  };
+})()`;
+
+export async function prepareColdAbFixture(session: CDPSession, page: Page, path: string, bytes: number, timeoutMs: number) {
+  const capture = await raceWithTimeout(page.evaluateHandle<{ readable(size: number): Promise<boolean> }>(CAPTURE_SOURCE),
+    timeoutMs, 'CDP fixture capture setup');
+  return async () => {
+    try {
+      await raceWithTimeout(setColdAbCdpFile(session, path), timeoutMs, 'CDP file selection');
+    } catch {
+      // CDP selection errors can contain private paths.
+      throw new Error('CDP could not select the fixture on the browser host');
+    }
     const readable = await raceWithTimeout(capture.evaluate((selection, size) => selection.readable(size), bytes),
       timeoutMs, 'CDP fixture readability');
     // The sample-owned context releases the handle, including on timeouts.
-    if (readable) return;
-  } catch {
-    // Browser file errors may include the private fixture path.
-  }
-  throw new Error('Attached Chromium could not read the fixture at the expected size. Use a path visible to both hosts.');
+    if (!readable) {
+      throw new Error('Attached Chromium could not read the fixture at the expected size. Use a path visible to both hosts.');
+    }
+  };
 }

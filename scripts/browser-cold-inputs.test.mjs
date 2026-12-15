@@ -161,6 +161,8 @@ for (const [fault, error, count] of [
   ['cleanup', /cleanup failed/, 1],
   ['origin', /did not load the viewer from the harness distribution server/, 2],
   ['index', /did not load the viewer from the harness distribution server/, 2],
+  ['capture-script', /fixture capture script failed/, 2],
+  ['read-script', /fixture readability script failed/, 2],
   ['unreadable', /could not read the fixture at the expected size/, 2],
   ['none', null, 2],
   ['reset', null, 2],

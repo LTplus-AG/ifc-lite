@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { statSync, writeFileSync } from 'node:fs';
 
 // Only the browser transport is replaced. The CLI, benchmark page, tracing
@@ -49,8 +50,11 @@ function page(attached) {
     waitForLoadState: async () => {},
     waitForTimeout: async () => { await new Promise(resolve => setTimeout(resolve, 1)); },
     evaluate: async (fn, arg) => fn(arg),
-    evaluateHandle: async (fn) => {
-      const value = fn();
+    evaluateHandle: async (source) => {
+      assert.equal(globalThis.__COLD_AB_LOAD_STARTED__, false, 'capture setup precedes the load clock');
+      assert.equal(typeof source, 'string', 'browser capture must ship as standalone source');
+      if (fault === 'capture-script') throw new ReferenceError('fixture capture script failed');
+      const value = runInNewContext(source, { document, DOMException });
       return { evaluate: async (evaluate, arg) => evaluate(value, arg) };
     },
     screenshot: async ({ path }) => { writeFileSync(path, 'test transport'); },
@@ -64,7 +68,8 @@ function page(attached) {
       file = {
         size: statSync(path).size,
         slice: () => ({ arrayBuffer: async () => {
-          if (fault === 'unreadable') throw new Error('fixture unreadable');
+          if (fault === 'read-script') throw new ReferenceError('fixture readability script failed');
+          if (fault === 'unreadable') throw new DOMException('fixture unreadable', 'NotReadableError');
           return new ArrayBuffer(1);
         } }),
       };

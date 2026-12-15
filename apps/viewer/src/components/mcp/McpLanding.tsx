@@ -62,7 +62,8 @@ import type { CatalogTool, McpClient, McpClientId, ToolCategory } from './types'
 import { scrollToAnchor, STAGE_NIGHT_HEX, useCopyToClipboard, useDocumentMeta, useFonts } from './use-mcp-page';
 
 function stageWash(color: string, alpha: number): string {
-  return `rgb(from ${color} r g b / calc(${alpha} / 255))`;
+  // Mix with transparent in sRGB to preserve the original channels on Chrome 111–118.
+  return `color-mix(in srgb, ${color} ${(alpha / 255) * 100}%, transparent)`;
 }
 
 const stage: CSSProperties = {
@@ -316,7 +317,7 @@ function WireframeStage(): ReactNode {
          Both sit on a thin glass strip so the building stays the hero. */}
       <div
         className="absolute inset-x-0 bottom-0 z-30 border-t"
-        style={{ borderColor: 'var(--stage-rule)', background: 'rgb(from var(--stage-night) r g b / 0.82)', backdropFilter: 'blur(10px)' }}
+        style={{ borderColor: 'var(--stage-rule)', background: 'color-mix(in srgb, var(--stage-night) 82%, transparent)', backdropFilter: 'blur(10px)' }}
       >
         <div className="flex items-end gap-4 px-5 py-3">
           <div className="min-w-0 flex-1">
@@ -372,7 +373,7 @@ function HeroOverlay({
     'absolute z-20 rounded-md border px-3 py-2.5 backdrop-blur-md pointer-events-none';
   const chromeStyle: CSSProperties = {
     borderColor: 'var(--stage-rule)',
-    background: 'rgb(from var(--stage-raised) r g b / 0.82)',
+    background: 'color-mix(in srgb, var(--stage-raised) 82%, transparent)',
     color: 'var(--stage-paper)',
     ...mono,
   };
@@ -476,7 +477,7 @@ function HeroOverlay({
               <div key={psetName} className="border-b last:border-b-0" style={{ borderColor: 'var(--stage-rule)' }}>
                 <div
                   className="px-3 py-1.5 text-2xs uppercase tracking-stage-caps-18"
-                  style={{ color: 'var(--stage-accent)', background: 'rgb(from var(--stage-light) r g b / 0.02)' }}
+                  style={{ color: 'var(--stage-accent)', background: 'color-mix(in srgb, var(--stage-light) 2%, transparent)' }}
                 >
                   {psetName}
                 </div>

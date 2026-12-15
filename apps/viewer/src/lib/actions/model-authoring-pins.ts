@@ -7,7 +7,7 @@
  * parser admits bounded JSON and types only the fields it checked; the whole
  * pin is compared with the current native read (sameSplitSnapshot) before any
  * edit, and the review summary reads just those checked fields before then
- * (a linear pin's optional profile is only checked to be a record, shown as text).
+ * (a linear pin's optional profile is a record of displayable scalars).
  * The pin types pick their fields from the producers' snapshot types, so a
  * renamed native field stops compiling here instead of refusing every pin.
  */
@@ -16,10 +16,12 @@ import { record } from './model-authoring-fields';
 import type { NativeReplacementExpected } from './model-authoring-replacement';
 import type { SplitSnapshot } from './model-authoring-split-state';
 
+type DisplayScalar = string | number | boolean | null;
+
 type ChainOf<K extends SplitSnapshot['kind']> = Extract<SplitSnapshot, { kind: K }>['chain'];
 export type SplitSnapshotPin = { ok: true; placement: object; storeyId: number } & (
   | { kind: 'wall'; chain: Pick<ChainOf<'wall'>, 'startCoordinates' | 'wallLength' | 'height' | 'thickness'> }
-  | { kind: 'linear'; chain: Pick<ChainOf<'linear'>, 'startCoordinates' | 'depth' | 'profileWidth' | 'profileHeight'> & { profile?: object | null } }
+  | { kind: 'linear'; chain: Pick<ChainOf<'linear'>, 'startCoordinates' | 'depth' | 'profileWidth' | 'profileHeight'> & { profile?: Record<string, DisplayScalar> | null } }
   | { kind: 'slab'; chain: Pick<ChainOf<'slab'>, 'footprint' | 'thickness'> });
 
 export type NativeReplacementPin = Pick<NativeReplacementExpected, 'record' | 'revision' | 'storeyId'> & {
@@ -28,10 +30,15 @@ export type NativeReplacementPin = Pick<NativeReplacementExpected, 'record' | 'r
 };
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isDisplayScalar = (value: unknown): value is DisplayScalar =>
+  value === null || typeof value === 'string' || typeof value === 'boolean' || finite(value);
+
 const isPair = (point: unknown): point is [number, number] => Array.isArray(point) && point.length === 2 && point.every(finite);
 const isPoint3 = (point: unknown): point is Point3 => Array.isArray(point) && point.length === 3 && point.every(finite);
 const isTypePin = (item: unknown): item is NativeReplacementPin['types'][number] =>
-  record(item) && record(item.record) && Array.isArray(item.record.attributes);
+  record(item) && record(item.record) && Array.isArray(item.record.attributes)
+  // The review joins the IfcTypeObject Name values. An omitted Name is fine.
+  && (item.record.attributes[2] === undefined || isDisplayScalar(item.record.attributes[2]));
 
 /** The canonical top level, and the kind's summary fields as finite numbers. */
 function isSplitSnapshotPin(value: unknown): value is SplitSnapshotPin {
@@ -41,7 +48,8 @@ function isSplitSnapshotPin(value: unknown): value is SplitSnapshotPin {
   if ((value.kind !== 'wall' && value.kind !== 'linear') || !isPoint3(chain.startCoordinates)) return false;
   return value.kind === 'wall' ? finite(chain.wallLength) && finite(chain.height) && finite(chain.thickness)
     : finite(chain.depth) && finite(chain.profileWidth) && finite(chain.profileHeight)
-      && (chain.profile === undefined || chain.profile === null || record(chain.profile));
+      && (chain.profile === undefined || chain.profile === null
+        || (record(chain.profile) && Object.values(chain.profile).every(isDisplayScalar)));
 }
 
 export function parseSplitSnapshot(value: unknown, at: string): SplitSnapshotPin {

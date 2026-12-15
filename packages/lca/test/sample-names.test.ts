@@ -225,7 +225,7 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite tiles + ＰＵ', 'Granite tiles + бетон', 'Colle UF pour MDF brut', 'MDF + Timbercrete',
       // Opus on 8f0b696101: a stem beside its family word and a third word, a code after a negation.
       'Natursteinmörtel Granit', 'Granit Natursteinkleber', 'Sand lime Kalksandstein Beton', 'Calcium silicate Kalksandstein insulation',
-      'Kalksandstein sand lime Holz', 'Sand lime brick ohne Mörtel PU',
+      'Kalksandstein sand lime Holz', 'Sand lime brick ohne Mörtel PU', 'Granit gestockt', 'Naturstein Granit poliert',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));

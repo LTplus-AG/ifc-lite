@@ -82,11 +82,10 @@ const KNOWN = [
   'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
+  'gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen',
+  'cut', 'coupée?', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'geschnitten', 'rectifiée?',
   'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'silber', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben', 'graphit',
 ];
-/** Stone finishes, beside a slab or worktop only. */
-const FINISHES = ['gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen',
-  'cut', 'coupée?', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'geschnitten', 'rectifiée?'];
 /**
  * The words a decisive pick may stand beside, typed out here rather than read
  * from the matcher, per target: its own names and forms, then {@link KNOWN}
@@ -97,9 +96,9 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
     'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie'],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
-    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?', ...FINISHES],
+    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?'],
   '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail',
-    'kitchen', 'küche', 'cuisine', ...FINISHES],
+    'kitchen', 'küche', 'cuisine'],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };

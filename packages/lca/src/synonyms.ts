@@ -103,6 +103,9 @@ export const QUALIFIERS = new Set([
   'porteur', 'porteuse', 'interior', 'exterior', 'internal', 'external', 'innen', 'aussen', 'interieur', 'interieure', 'exterieur',
   'exterieure', 'standard', 'format', 'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low',
   'heavy', 'schwer', 'leicht', 'lightweight',
+  // Stone finishes; qualifiers, never the form a stem must name (Opus on 8f0b696101)
+  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen', 'cut', 'coupe',
+  'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'geschnitten', 'rectifie', 'rectifiee',
   // Status, type, dimension nouns and places (Opus on 8f0b696101)
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
   'staerke', 'epaisseur', 'thickness', 'breite', 'hoehe', 'laenge', 'grossformat', 'stk', 'stueck', 'innenwand', 'aussenwand', 'trennwand',
@@ -116,18 +119,13 @@ const MASONRY_FORMS = new Set([
   'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry',
   'mauerwerk', 'stein', 'steine', 'planstein', 'kalksandstein', 'kalksandsteine', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
 ]);
-/** Stone finishes (Opus on 8f0b696101). */
-const STONE_FINISHES = [
-  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen', 'cut', 'coupe',
-  'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'geschnitten', 'rectifie', 'rectifiee',
-];
 const SLAB_FORMS = new Set([
   'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',
-  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', ...STONE_FINISHES,
+  'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves',
 ]);
 const WORKTOP_FORMS = new Set([
   'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', 'plan', 'plans', 'travail',
-  'kitchen', 'kueche', 'cuisine', ...STONE_FINISHES,
+  'kitchen', 'kueche', 'cuisine',
 ]);
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',

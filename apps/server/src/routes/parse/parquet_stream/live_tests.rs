@@ -71,10 +71,11 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
 /// still gets every batch.
 #[tokio::test]
 async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
-    // Varied, so the tables do not compress away.
-    let floats = || (0..3 * 20_000).map(|i| (i as f32 * 0.37).sin()).collect::<Vec<_>>();
-    let surface = |id| MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..60_000).rev().collect(), [0.5; 4]);
-    for (charge, cached) in [(64 << 10, false), (1 << 30, true)] {
+    // Varied, so the tables do not compress away: about 28 MiB in all.
+    let floats = || (0..3 * 400_000).map(|i| (i as f32 * 0.37).sin()).collect::<Vec<_>>();
+    let surface = |id| MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..1_200_000).rev().collect(), [0.5; 4]);
+    // Under a 40 MiB charge, but past the 20 MiB it keeps from the worker.
+    for (charge, cached) in [(40 << 20, false), (1 << 30, true)] {
         let key = format!("live-cache-cap-{charge}");
         let mut state = crate::parity_tests::test_state(&key).await;
         state.admission = Arc::new(crate::admission::Admission::new(crate::admission::AdmissionCfg {
@@ -92,7 +93,7 @@ async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
             state.data_model_in_flight.begin(format!("{key}-symbolic")),
             Arc::new(state.admission.acquire(charge).await.unwrap()),
         );
-        for batch_number in 1..=3 {
+        for batch_number in 1..=2 {
             let batch = StreamEvent::Batch {
                 meshes: vec![surface(batch_number as u32)],
                 batch_number,

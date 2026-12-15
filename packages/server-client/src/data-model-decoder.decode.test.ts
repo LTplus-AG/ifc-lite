@@ -479,24 +479,50 @@ describe('decodeDataModel — bounding controls (well-formed buffers still decod
     expect(model.documents).toEqual([]);
   });
 
-  it('decodes a false has_geometry Boolean as false (#13755)', async () => {
-    const entitiesBytes = toParquetBytes(entitiesTable([
-      { id: 1, type: 'IfcWall', globalId: 'GUID-1', name: 'Wall', hasGeometry: true },
-      { id: 2, type: 'IfcSpace', globalId: 'GUID-2', name: 'Space', hasGeometry: false },
-    ]));
-    const model = await decodeDataModel(buildDataModelBuffer({ entitiesBytes }));
-    expect(model.entities.get(1)?.has_geometry).toBe(true);
-    expect(model.entities.get(2)?.has_geometry).toBe(false);
-    expect(Array.from(model.entities.columns.hasGeometry)).toEqual([1, 0]);
-  });
+  describe('has_geometry flag column (#13755)', () => {
+    const decodeFlags = async (hasGeometry: unknown, maxRowGroupSize?: number) => {
+      const ids = [1, 2, 3, 4];
+      const text = (prefix: string) => arrow.vectorFromArray(ids.map((id) => `${prefix}${id}`), new arrow.Utf8());
+      const table = nullableTable({
+        entity_id: arrow.vectorFromArray(ids, new arrow.Uint32()),
+        type_name: text('IfcWall'),
+        global_id: text('GUID-'),
+        name: text('E'),
+        ...(hasGeometry ? { has_geometry: hasGeometry } : {}),
+      });
+      const model = await decodeDataModel(
+        buildDataModelBuffer({ entitiesBytes: toParquetBytes(table, maxRowGroupSize) }),
+      );
+      return {
+        rows: ids.map((id) => model.entities.get(id)?.has_geometry),
+        column: Array.from(model.entities.columns.hasGeometry),
+      };
+    };
 
-  it('rejects an entities table with no has_geometry column instead of defaulting it', async () => {
-    const entitiesBytes = toParquetBytes(new arrow.Table({
-      entity_id: arrow.vectorFromArray([1], new arrow.Uint32()),
-      type_name: arrow.vectorFromArray(['IfcWall'], new arrow.Utf8()),
-    }));
-    await expect(decodeDataModel(buildDataModelBuffer({ entitiesBytes })))
-      .rejects.toThrow(/has no has_geometry column/);
+    it('reads a Boolean column, the server writer type, per row', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([true, false, false, true], new arrow.Bool()));
+      expect(r.rows).toEqual([true, false, false, true]);
+      expect(r.column).toEqual([1, 0, 0, 1]);
+    });
+
+    it('keeps row alignment across row groups', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([false, true, true, false], new arrow.Bool()), 1);
+      expect(r.rows).toEqual([false, true, true, false]);
+    });
+
+    it('reads a null Boolean slot as false', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([true, null, false, true], new arrow.Bool()));
+      expect(r.rows).toEqual([true, false, false, true]);
+    });
+
+    it('reads a Uint8 0/1 column the same way', async () => {
+      const r = await decodeFlags(arrow.vectorFromArray([0, 1, 1, 0], new arrow.Uint8()));
+      expect(r.rows).toEqual([false, true, true, false]);
+    });
+
+    it('rejects a table with no has_geometry column instead of defaulting it', async () => {
+      await expect(decodeFlags(undefined)).rejects.toThrow(/missing has_geometry column/);
+    });
   });
 
   it('round-trips the relationships `rel_id` column when the server sends it (v6 payload)', async () => {

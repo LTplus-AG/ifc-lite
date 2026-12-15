@@ -7,7 +7,7 @@
  */
 
 import { ensureParquetInit } from './parquet-decoder.js';
-import { nullableFloat64Column } from './parquet-nullable.js';
+import { flagColumn, nullableFloat64Column } from './parquet-nullable.js';
 import { decodeMaterialAssociations } from './material-association-decoder.js';
 import { readParquetToArrow } from './parquet-row-groups.js';
 
@@ -475,14 +475,7 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // This is MUCH faster than calling .get(i) millions of times
   // toArray() decodes all strings in one pass vs per-element offset lookup + UTF-8 decode
   const entityIds = entitiesArrow.getChild('entity_id')?.toArray() as Uint32Array;
-  // The server writes has_geometry as an Arrow Boolean, whose toArray() yields
-  // booleans, so `false !== 0` read every row as true (#13755). Fill 0/1 in
-  // one pass over the chunks instead.
-  const hasGeometryCol = entitiesArrow.getChild('has_geometry');
-  if (!hasGeometryCol) throw new Error('Malformed data model: entities table has no has_geometry column');
-  const hasGeometry = new Uint8Array(hasGeometryCol.length);
-  let geomRow = 0;
-  for (const v of hasGeometryCol) hasGeometry[geomRow++] = v ? 1 : 0;
+  const hasGeometry = flagColumn(entitiesArrow, 'has_geometry');
   const typeNames = entitiesArrow.getChild('type_name')?.toArray() as string[];
   const globalIds = entitiesArrow.getChild('global_id')?.toArray() as (string | null)[];
   const names = entitiesArrow.getChild('name')?.toArray() as (string | null)[];

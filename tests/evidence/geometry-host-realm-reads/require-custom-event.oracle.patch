@@ -1,0 +1,11 @@
+--- a/packages/geometry/src/host-event-target.ts
++++ b/packages/geometry/src/host-event-target.ts
+@@ -11,7 +11,7 @@
+  * two `typeof` reads are what establish them here.
+  */
+ export function hostEventTarget(): Pick<typeof globalThis, 'dispatchEvent'> | null {
+-  return typeof globalThis.dispatchEvent === 'function'
++  return typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function'
+     ? globalThis
+     : null;
+ }

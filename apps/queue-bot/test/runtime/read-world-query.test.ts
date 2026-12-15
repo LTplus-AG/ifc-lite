@@ -176,6 +176,9 @@ describe('workflow approval and comment heads', () => {
     const nodes = [marked, comment(4, '/queue approve-workflows', at)];
     expect(workflowApproval(rawPr(4, { comments: { nodes } }), 0)).toMatchObject({ commentId: 5, grokRun: 'run-1' });
     expect(workflowApproval(rawPr(4, { comments: { nodes: [marked, null, comment(4, '/queue approve-workflows', at)] } }), 0)).toBeNull();
+    // Out of creation order, a null listed before the latest approval may still be newer: nothing binds.
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, comment(5, '/queue approve-workflows', at), comment(4, 'chatter', at)] } }), 0)).toBeNull();
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, comment(4, 'chatter', at), comment(5, '/queue approve-workflows', at)] } }), 0)?.commentId).toBe(5);
   });
 
   it('ignores bot comments and the queue bot\'s own replies', () => {

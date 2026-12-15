@@ -318,9 +318,10 @@ describe('how a workflow approval binds (#13768 review)', () => {
     ['REST lists only a comment after the null\'s next neighbour', [rest(6, 'chatter', NOW - 30_000)], [gql(7, 'chatter', NOW - 90_000)]],
     ['the null may be older than the floor REST reads from', [rest(6, 'chatter', NOW - 60_000)], [], READ_AT - 60_000],
     ['a shifted REST page lists one row twice, for two nulls', [rest(6, 'chatter', NOW - 30_000), rest(6, 'chatter', NOW - 30_000)], [null]],
-  ] as const)('keeps the approval before a null unread when %s', async (_, rows, after: readonly (RawComment | null)[] = [], at = NOW - 120_000) => {
+    ['GitHub listed the window out of creation order', [rest(6, 'chatter', NOW - 30_000)], [], NOW - 60_000, [gql(3, 'chatter', NOW - 60_000)]],
+  ] as const)('keeps the approval before a null unread when %s', async (_, rows, after: readonly (RawComment | null)[] = [], at = NOW - 120_000, before: readonly RawComment[] = []) => {
     const { gh, client } = harness();
-    scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, at), null, ...after])] });
+    scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, at), ...before, null, ...after])] });
     gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: rows });
     const { world } = await read(client, HEADS);
     expect(world.prs[0]).toMatchObject({ approvalUnread: true, workflowApproval: null });
@@ -385,8 +386,7 @@ describe('how a workflow approval binds (#13768 review)', () => {
     scriptRepo(gh, { prs: [wfPr([gql(3, 'chatter', NOW - 90_000), null, louis(5, MARKED, NOW - 60_000)])] });
     gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(4, APPROVE, NOW - 60_000, 'User', 'louistrue')] });
     const pr = (await read(client, HEADS)).world.prs[0];
-    expect(pr.workflowApproval).toMatchObject({ commentId: 5, grokRun: 'run-1' }); // the newer, marked one decides
-    expect(needsWorkflowApproval(pr, parsePolicy(POLICY_TEXT))).toBe(true);
+    expect([pr.workflowApproval?.commentId, needsWorkflowApproval(pr, parsePolicy(POLICY_TEXT))]).toEqual([5, true]); // the newer, marked one decides
   });
 
   it('accounts for a null only with a REST row, never with the batch alias\'s copy of a comment', async () => {

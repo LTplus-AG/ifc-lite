@@ -20,9 +20,18 @@ export function latestApproval(nodes: readonly (RawComment | null)[], isApproval
   return last;
 }
 
-/** A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot (#13724). */
+/** True when the readable comments are listed in `byCreation` order, so a null's place dates it. */
+export function inOrder(nodes: readonly (RawComment | null)[]): boolean {
+  const read = nodes.filter((c): c is RawComment => c !== null);
+  return read.every((c, i) => i === 0 || byCreation(read[i - 1], c) < 0);
+}
+
+/**
+ * A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot
+ * (#13724). In a list out of creation order a null's place dates nothing, so any null counts (#13768 review).
+ */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
-  return nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null);
+  return nodes.includes(null) && (!inOrder(nodes) || nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null));
 }
 
 /** Readable label names. */

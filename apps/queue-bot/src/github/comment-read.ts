@@ -19,7 +19,7 @@ import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
-import { byCreation } from './null-nodes.js';
+import { byCreation, inOrder } from './null-nodes.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
 import type { WorkflowApprovalAnchor } from './workflow-approval.js';
@@ -156,6 +156,7 @@ export async function readComments(client: GitHubClient, api: string, windows: r
  */
 function nullsListed(nodes: ReadonlyArray<RawComment | null>, rest: readonly RawComment[], floor: Millis): boolean {
   const inWindow = new Set(nodes.map((c) => c?.databaseId));
+  if (!inOrder(nodes)) return false; // a null's neighbours date it only in creation order
   const extra = rest.filter((c) => !inWindow.has(c.databaseId)).sort(byCreation);
   let k = 0;
   for (let i = 0; i < nodes.length; i++) {

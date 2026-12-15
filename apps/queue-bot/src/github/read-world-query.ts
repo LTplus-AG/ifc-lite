@@ -389,7 +389,7 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  const i = latestApproval(pr.comments.nodes, isApproval), latest = pr.comments.nodes[i];
-  if (!latest || pr.comments.nodes.slice(i + 1).includes(null)) return null; // as `approvalUnread`
+  const latest = pr.comments.nodes[latestApproval(pr.comments.nodes, isApproval)];
+  if (!latest || approvalUnread(pr.comments.nodes, isApproval)) return null;
   return { by: latest.author?.login ?? '', atHeadSha: headAtComment(pr, Date.parse(latest.createdAt), headSeenAt) ?? '', grokRun: grokMarker(latest.body), commentId: latest.databaseId };
 }

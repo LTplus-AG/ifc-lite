@@ -110,10 +110,25 @@ describe('sample material names (#13669, #13691)', () => {
     ];
     expect(await assigned(names(30))).toEqual(all(names(30), null));
     expect(await assigned(names(15))).toEqual(all(names(15), '11.015'));
+    // Neither the unlabeled chain nor the mixed-unit chain with a unitless Dicke value establishes
+    // a usable thickness, so both intentionally retain the generic slab assignment.
     const ambiguous = ['Granitplatte 30 x 600 x 600 mm', 'Granitplatte Dicke 30 x 600 cm x 600 mm'];
     expect(await assigned(ambiguous)).toEqual(all(ambiguous, '11.015'));
     const steel = ['Granitplatte 15 mm 2 St 37', 'Granitplatte 30 mm 2 St 37'];
     expect(await assigned(steel)).toEqual(all(steel, null));
+  });
+
+  it('keeps a lone slab thickness alongside unrelated quantities (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm 25 kg`,
+      `Granitplatte 2,5kg ${thickness} mm`,
+      `Granitplatte ${thickness} mm, 5 kN`,
+      `Granitplatte ${thickness} mm 2 m²`,
+      `Granitplatte ${thickness} mm 25 kg/m2`,
+    ];
+    expect(await assigned([...names(30), ...names(15)])).toEqual({ ...all(names(30), null), ...all(names(15), '11.015') });
+    const chain = 'Granitplatte 30 x 600 x 600 mm 25 kg';
+    expect(await assigned([chain])).toEqual(all([chain], '11.015'));
   });
 
   it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {
@@ -132,16 +147,25 @@ describe('sample material names (#13669, #13691)', () => {
     });
   });
 
-  it('leaves requested slab thickness for review when reference dimensions have no units (#13751)', async () => {
+  it('leaves requested slab thickness for review when the reference gives no comparable measurement (#13751)', async () => {
     const slab = dataset.materials.find((entry) => entry.code === '11.015');
     if (!slab) throw new Error('Expected synthetic natural stone slab');
-    const reference = parseDataset({
-      ...dataset,
-      materials: [{ ...slab, name: { de: 'Natursteinplatte 30 x 600 x 1200', fr: 'Dalle en pierre naturelle 30 x 600 x 1200' } }],
-    });
     const names = ['Granitplatte Dicke 30 mm', 'Granitplatte Dicke 15 mm', 'Granite slab'];
-    expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
-      'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': null, 'Granite slab': '11.015',
+    for (const name of [
+      { de: 'Natursteinplatte 30 x 600 x 1200', fr: 'Dalle en pierre naturelle 30 x 600 x 1200' },
+      { de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15' },
+      { de: 'Natursteinplatte', fr: 'Dalle en pierre naturelle' },
+    ]) {
+      const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
+        'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': null, 'Granite slab': '11.015',
+      });
+    }
+    const comparable = parseDataset({ ...dataset, materials: [{ ...slab, name: {
+      de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15 mm',
+    } }] });
+    expect(Object.fromEntries(await assignedAll(matchMaterials, comparable, names))).toEqual({
+      'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': '11.015', 'Granite slab': '11.015',
     });
   });
 

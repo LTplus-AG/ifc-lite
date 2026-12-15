@@ -63,13 +63,10 @@ const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
 export const STUECK_SUFFIX = String.raw`st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`;
 /** Whole piece counts. Leave a number in a dimension chain or a steel grade for the normal scanner. */
 const PIECE_COUNT = new RegExp(String.raw`(?<![\p{L}\p{N}.,+-]|\d\s*[x×]\s*)\d+(?:\s+(?:stueck|stk)\.?(?![\p{L}\d])|\s*${STUECK_SUFFIX})`, 'gu');
+/** Mass, load and volume or area quantities do not supply thickness dimensions. */
+const OTHER_QUANTITY = new RegExp(String.raw`(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|(?:${UNITS})[23²³])(?![\p{L}\p{N}])`, 'gu');
 /** A chain whose only unit follows its final dimension, such as `x 600 x 600 mm`. */
 const SHARED_CHAIN_TAIL = new RegExp(String.raw`^(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+\s*(${UNITS})(?![a-z0-9²³]|\s*[x×]\s*\d)`, 'u');
-const UNITLESS_CHAIN = /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+(?![\p{L}\p{N}]|[.,]\d)/u;
-
-/** A dataset label can list dimensions without stating either their unit or their roles. */
-export const hasUnitlessDimensionChain = (name: string): boolean => UNITLESS_CHAIN.test(affirmed(name));
-
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
   const text = parts.map((part) => {
@@ -78,8 +75,10 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
       MARK_MEASUREMENT.test(part.slice(offset + mark.length)) ? mark : ' ');
     return affirmed(withoutMarks);
   }).join(':').replace(FIRE_CLASS, ' ').replace(TYPE_NUMBER, ' ').replace(PIECE_COUNT, ' ');
+  // Leave a clause separator so a label or chain cannot span an unrelated quantity.
+  const dimensions = text.replace(OTHER_QUANTITY, ';');
   // Compare the nominal dimension whether the unit appears before or after the tolerance.
-  const { read, found } = scanAffirmed(text.replace(TOLERANCE, (measurement, nominal: string, nominalUnit?: string, toleranceUnit?: string) => {
+  const { read, found } = scanAffirmed(dimensions.replace(TOLERANCE, (measurement, nominal: string, nominalUnit?: string, toleranceUnit?: string) => {
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));

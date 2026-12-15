@@ -11,7 +11,7 @@
 import type { LcaMaterial } from './dataset.js';
 import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { STUECK_SUFFIX, hasUnitlessDimensionChain, slabThicknesses } from './numbers.js';
+import { STUECK_SUFFIX, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
@@ -102,7 +102,7 @@ const STONE_SLAB_NAMES = new Set(SYNONYMS.naturstein.flatMap(tokens));
  */
 export function undecided(
   materialName: string,
-  e: { material: LcaMaterial; nameTokens: readonly string[]; lengths: ReadonlySet<string> },
+  e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
   // A Revit metric family prefix in any part (`Doors:M_Single-Flush`); oak veneer is a veneer (`Eiche furniert`) (Astra and Opus on 03964789a0).
   const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ').replace(/(?<=^|:)(\s*)M_(?=\p{L})/gu, '$1')
@@ -120,12 +120,11 @@ export function undecided(
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) &&
     (authoredWords.some((word) => STONE_SLAB_NAMES.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
-  // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
+  // A requested slab thickness needs a comparable reference, including when its name supplies no units.
   if (e.material.unit === 'm2') {
     const names = [e.material.name.de, e.material.name.fr];
-    if ((e.lengths.size > 0 || names.some(hasUnitlessDimensionChain)) &&
-      (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
-        names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))))) {
+    if (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
+      names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key)))) {
       const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
       if (requested.length > 0) {
         const reference = slabThicknesses(...names.map((name) => name.split(':')));

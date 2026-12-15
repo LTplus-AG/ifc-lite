@@ -129,7 +129,7 @@ test('a stale origin/main is replaced by the fetched tip, so the diff is the mer
 });
 
 test('a mirror-style +refs/*:refs/* refspec does not let the fetch rewrite local main', (t) => {
-  const { dir, up, stale, mergeBase, tip, head } = staleClone(t);
+  const { dir, up, mergeBase, tip, head } = staleClone(t);
   const mirror = join(dir, 'mirror.git');
   const work = join(dir, 'work');
   git(dir, 'clone', '-q', '--mirror', up, mirror);
@@ -193,18 +193,21 @@ test('a fetch whose ref then fails to resolve falls back with the reason', (t) =
   assert.equal(leftovers(clone), '');
 });
 
-test('a fetch that hangs is killed at the timeout and falls back with a WARN', (t) => {
+// #13800 review: a fetch stuck on a prompt must not hang the handoff.
+test('a fetch that hangs is killed at the timeout and falls back with a WARN', { skip: process.platform === 'win32' && 'POSIX shell shim' }, (t) => {
   assert.equal(typeof preHandoff.nonInteractiveGit, 'function', 'nonInteractiveGit is exported');
   const { dir, clone, stale } = staleClone(t);
-  // A git whose fetch never returns; every other command is the real git.
+  // A `git` whose fetch never returns, used for the fetch alone (its
+  // core.sshCommand probe just reports nothing configured).
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exec sleep 30; done\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
-  const hanging = preHandoff.nonInteractiveGit(clone, { timeout: 1000, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` } });
-
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exec sleep 30; done\nexit 1\n', { mode: 0o755 });
   const started = Date.now();
-  const { code, calls, rows } = runMain(clone, hanging);
+  const hang = preHandoff.nonInteractiveGit(clone, { timeout: 1000, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` } });
+  const real = preHandoff.nonInteractiveGit(clone);
+  const hangingFetch = (args) => (args.includes('fetch') ? hang : real)(args);
+
+  const { code, calls, rows } = runMain(clone, hangingFetch);
   assert.ok(Date.now() - started < 20000, 'the hung fetch outlived its timeout');
   assert.deepEqual(calls, [{ base: stale, tip: stale }]);
   const base = rows.find((row) => row.gate === 'base');

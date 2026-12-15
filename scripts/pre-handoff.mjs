@@ -135,8 +135,9 @@ export function oraclePrerequisites(root, oracle, base, contrastBrowser = probeC
  * The environment for git calls that must fail rather than wait for a human.
  * An empty GIT_ASKPASS beats core.askPass and SSH_ASKPASS in git's own lookup.
  * SSH gets BatchMode only when nobody configured it (no GIT_SSH_COMMAND,
- * core.sshCommand or GIT_SSH); a configured command is passed through as is,
- * and the timeout bounds any prompt it still shows.
+ * core.sshCommand or GIT_SSH). A configured command is passed through as is:
+ * if it prompts, the timeout kills git and the run falls back with a WARN.
+ * The ssh it started can outlive git; that prompt is the user's own setup.
  */
 export function nonInteractiveGitEnv(root, env = process.env) {
   const sshConfigured = env.GIT_SSH_COMMAND !== undefined || env.GIT_SSH !== undefined
@@ -164,9 +165,9 @@ export function nonInteractiveGit(root, { timeout = 60000, env = process.env } =
  * Both refs are fully qualified: a bare `main` fetch source resolves a tag
  * named `main` before the branch, and a bare `origin/main` resolves a local
  * branch named `origin/main` before the remote-tracking ref.
- * The fetch is bounded and never prompts, so an unreachable remote falls back
- * to the local ref instead of hanging the handoff; `stale` then carries the
- * reason for the results table.
+ * The fetch is bounded and asks for no credentials (see nonInteractiveGitEnv),
+ * so an unreachable remote falls back to the local ref instead of hanging the
+ * handoff; `stale` then carries the reason for the results table.
  * Returns the merge base (diff-scoped gates, oracle) and the base tip
  * (silent-revert merges against the tip), or null when either is unresolvable.
  */

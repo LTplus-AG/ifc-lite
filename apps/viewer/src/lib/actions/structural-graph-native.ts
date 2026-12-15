@@ -14,6 +14,7 @@ import { structuralRef, type StructuralProposal, type StructuralRef } from './st
 import { uniqueSplitGuid } from './model-authoring-split';
 import { nativeLengthUnitAvailable } from './model-authoring-read-target';
 import { loadedStructuralWrites } from '@/sdk/adapters/store-adapter-structural';
+import { structuralCurveMemberParams, structuralLoadGroupParams, structuralPointConnectionParams } from './graph-builder-params';
 export interface StructuralWriteRow { index: number; expressId: number }
 const types = { 'structural.analysis.create': 'IfcStructuralAnalysisModel', 'structural.member.create': 'IfcStructuralCurveMember', 'structural.connection.create': 'IfcStructuralPointConnection', 'structural.group.create': 'IfcStructuralLoadGroup', 'structural.pointAction.create': 'IfcStructuralPointAction', 'structural.linearAction.create': 'IfcStructuralLinearAction' } as const;
 export function writeStructuralOperations(_state: Pick<ViewerState, 'models' | 'mutationViews'>, target: ModelEditTarget, draft: StoreEditor,
@@ -58,9 +59,9 @@ export function writeStructuralOperations(_state: Pick<ViewerState, 'models' | '
     // JSON is bounded/typed; canonical native factories remain the sole serializers and geometry/relationship owners.
     switch (operation.op) {
       case 'structural.analysis.create': id = write.addStructuralAnalysisModel(modelId, params).expressId; break;
-      case 'structural.member.create': id = write.addStructuralCurveMember(modelId, storey(operation.storey!), params as unknown as Parameters<typeof write.addStructuralCurveMember>[2]).expressId; break;
-      case 'structural.connection.create': id = write.addStructuralPointConnection(modelId, storey(operation.storey!), params as unknown as Parameters<typeof write.addStructuralPointConnection>[2]).expressId; break;
-      case 'structural.group.create': id = write.addStructuralLoadGroup(modelId, params as unknown as Parameters<typeof write.addStructuralLoadGroup>[1]).expressId; break;
+      case 'structural.member.create': id = write.addStructuralCurveMember(modelId, storey(operation.storey!), structuralCurveMemberParams(params)).expressId; break;
+      case 'structural.connection.create': id = write.addStructuralPointConnection(modelId, storey(operation.storey!), structuralPointConnectionParams(params)).expressId; break;
+      case 'structural.group.create': id = write.addStructuralLoadGroup(modelId, structuralLoadGroupParams(params)).expressId; break;
       case 'structural.pointAction.create': id = write.addStructuralPointAction(modelId, params).expressId; break;
       case 'structural.linearAction.create': id = write.addStructuralLinearAction(modelId, params).expressId; break;
       case 'structural.member.connect': id = write.connectStructuralMemberToConnection(modelId, resolve(operation.target!, 'IfcStructuralMember'), resolve(operation.related![0], 'IfcStructuralConnection')).expressId; break;

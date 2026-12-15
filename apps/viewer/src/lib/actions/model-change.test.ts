@@ -105,6 +105,8 @@ test('approved rows commit as one native undo step with a receipt, and export th
   const wall = exported.entities.getExpressIdByGlobalId(W1)!;
   assert.equal(exported.entities.getName(wall), 'Wall 1', 'export/reparse carries the reviewed attribute');
   assert.equal(decodeModelChangeReceipt(JSON.parse(JSON.stringify(receipt)))?.digest, receipt.digest, 'receipts survive serialization');
+  // #13379: known historical statuses survive reload, but an unknown status is not a receipt.
+  assert.equal(decodeModelChangeReceipt({ ...receipt, skipped: [{ index: 2, status: 'unknown' }] }), null);
 
   state.undo('A');
   assert.equal(views.get('A')!.getPropertyValue(101, 'Pset_WallCommon', 'FireRating'), null, 'one Ctrl+Z reverts every applied change');

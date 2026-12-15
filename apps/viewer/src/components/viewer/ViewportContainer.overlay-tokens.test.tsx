@@ -12,7 +12,9 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { afterEach, describe, it } from 'node:test';
-import { cleanup, render, waitFor } from '@/test/render';
+import { cleanup, click, render, waitFor } from '@/test/render';
+import { resolve } from '@/i18n/registry';
+import { formFactorState } from '@/test/form-factor-state';
 import { useViewerStore } from '@/store';
 import { getWebGPUStatus } from '@/hooks/useWebGPU';
 import { ViewportContainer } from './ViewportContainer';
@@ -56,6 +58,7 @@ function layerOf(root: Element, el: Element | null): Element | null {
 describe('ViewportContainer overlay tokens', () => {
   it('paints the empty state on paper/ink tokens and stacks the banner and content on the z scale', async () => {
     setGpu(undefined);
+    useViewerStore.setState(formFactorState(true));
     const host = render(<ViewportContainer />);
 
     const root = host.querySelector('[data-viewport]');
@@ -64,9 +67,21 @@ describe('ViewportContainer overlay tokens', () => {
     assertClass(root, 'text-foreground');
 
     // The unsupported-WebGPU banner shows once the probe settles.
-    await waitFor(() => root.querySelector('h3') !== null, 'the WebGPU banner renders');
-    const banner = layerOf(root, root.querySelector('h3'));
+    const bannerTitle = () => [...root.querySelectorAll('h2')]
+      .find((heading) => heading.textContent?.trim() === resolve('viewportLighting.container.emptyState.webgpuBanner.heading'));
+    await waitFor(() => Boolean(bannerTitle()), 'the mobile WebGPU banner has an h2');
+    const banner = layerOf(root, bannerTitle() ?? null);
     assertClass(banner, 'z-(--z-float)');
+
+    const troubleshooting = [...banner!.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === resolve('viewportLighting.container.emptyState.webgpuBanner.showTroubleshooting'),
+    );
+    assert.ok(troubleshooting, 'the banner offers troubleshooting');
+    click(troubleshooting);
+    assert.deepEqual([...banner!.querySelectorAll('h3')].map((heading) => heading.textContent?.trim()), [
+      resolve('webgpuTroubleshooting.noApi.heading'),
+      resolve('webgpuTroubleshooting.restOfToolkit.heading'),
+    ]);
 
     const content = layerOf(root, root.querySelector('[data-tour="empty-state-card"]'));
     assertClass(content, 'z-(--z-scene)');

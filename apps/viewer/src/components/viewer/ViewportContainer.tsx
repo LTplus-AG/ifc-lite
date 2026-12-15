@@ -713,9 +713,9 @@ function ViewportContainerLive() {
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <h3 className="font-black text-lg uppercase tracking-wider text-destructive mb-1">
+                  <h2 className="font-black text-lg uppercase tracking-wider text-destructive mb-1">
                     {t('viewportLighting.container.emptyState.webgpuBanner.heading')}
-                  </h3>
+                  </h2>
                   <p className="font-mono text-sm text-foreground/80 leading-relaxed">
                     {webGpuBannerBlurb(webgpu.category, t)}
                     {webgpu.reason && (

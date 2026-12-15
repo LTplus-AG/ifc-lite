@@ -13,7 +13,7 @@ export function BCFAuthorDialog({ value, onChange, onCancel, onSave }: {
   return (
     <div className="absolute inset-0 bg-background/90 flex items-center justify-center p-4">
       <div className="bg-card border rounded-lg p-4 w-full max-w-xs">
-        <h4 className="font-medium mb-3">{t('bcf.panel.setAuthorHeading')}</h4>
+        <h3 className="font-medium mb-3">{t('bcf.panel.setAuthorHeading')}</h3>
         <Input aria-label={t('bcf.panel.authorEmailLabel')}
           value={value}
           onChange={e => onChange(e.target.value)}

@@ -39,11 +39,12 @@ pub(crate) fn moving<K>(entity: &'static str, attribute: &'static str, slot: Sch
 
 const RENAMES: &str = include_str!("../../../packages/codegen/schemas/attribute-renames.json");
 
-/// The committed rename table, read independently of the generator.
+/// The committed rename table, read independently of the generator: its
+/// same-position `renames` and its `moves` (#13678) alike name other
+/// spellings of one attribute.
 struct Renames {
     /// (canonical, aliases, entities)
     rows: Vec<(String, Vec<String>, Vec<String>)>,
-    omit: HashSet<(String, String)>,
 }
 
 fn renames() -> Renames {
@@ -51,19 +52,15 @@ fn renames() -> Renames {
     let strings = |v: &serde_json::Value| -> Vec<String> {
         v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()
     };
+    let moves = json["moves"].as_array().into_iter().flatten();
     let rows = json["renames"]
         .as_array()
-        .unwrap()
+        .expect("a renames section")
         .iter()
+        .chain(moves)
         .map(|r| (r["name"].as_str().unwrap().to_string(), strings(&r["aliases"]), strings(&r["entities"])))
         .collect();
-    let omit = json["omit"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| (r["entity"].as_str().unwrap().to_string(), r["attribute"].as_str().unwrap().to_string()))
-        .collect();
-    Renames { rows, omit }
+    Renames { rows }
 }
 
 impl Renames {
@@ -88,7 +85,7 @@ fn names_in(schema: SchemaVersion, entity: &str) -> Option<&'static [&'static st
 
 /// Re-derive the classification of every generated slot from the five
 /// registries' `attribute_names`, without the generator's code: each position
-/// a slot claims must hold the attribute (or a listed same-position rename),
+/// a slot claims must hold the attribute (or a listed older spelling),
 /// and a slot may only claim "absent" where no spelling of it is declared.
 #[test]
 fn every_slot_matches_every_schemas_attribute_names() {
@@ -176,9 +173,6 @@ fn every_declared_attribute_has_a_slot_at_its_position() {
             };
             for (index, name) in names_in(schema, entity).unwrap().iter().enumerate() {
                 let express = slots[0].entity;
-                if renames.omit.contains(&(express.to_string(), name.to_string())) {
-                    continue;
-                }
                 let covering = slots
                     .iter()
                     .filter(|row| {
@@ -272,6 +266,29 @@ fn the_positions_the_campaign_depends_on() {
     // A same-position rename shares one slot: IfcSurfaceTexture.Mode was TextureType.
     assert_eq!(slot::IfcImageTexture::MODE.index(), 2);
     assert_eq!(slot::IfcPerson::IDENTIFICATION.index(), 0);
+}
+
+/// #13678: IFC4 inserted `Parameter` before `URLReference`, so an IFC2X3
+/// `IfcImageTexture` holds its URL at 4, not 5. The generated slot must say so
+/// per schema; read as a plain `Slot(5)` the IFC2X3 URL is past the record.
+#[test]
+fn image_texture_url_reference_reads_per_schema() {
+    let url = table()
+        .into_iter()
+        .find(|row| (row.entity, row.attribute) == ("IfcImageTexture", "URLReference"))
+        .expect("an IfcImageTexture.URLReference slot");
+    let at = |ordinal: usize| match url.shape {
+        Shape::Fixed(index) => index,
+        Shape::Moving(by, _) => by[ordinal] as usize,
+    };
+    for (ordinal, schema) in ALL_SCHEMAS.into_iter().enumerate() {
+        let record = if schema == SchemaVersion::Ifc2x3 {
+            "#1=IFCIMAGETEXTURE(.T.,.F.,.NOTDEFINED.,$,'oak.png');"
+        } else {
+            "#1=IFCIMAGETEXTURE(.T.,.F.,'MODULATE',$,$,'oak.png');"
+        };
+        assert_eq!(entity(record, 1).string_at(at(ordinal)), Some("oak.png"), "{schema:?}");
+    }
 }
 
 fn entity(content: &str, id: u32) -> DecodedEntity {

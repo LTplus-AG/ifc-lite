@@ -267,34 +267,32 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
             ("IFC_MEM_BUDGET_MB", "4096"),
             ("IFC_MAX_CONCURRENT_PARSES", "1"),
             ("IFC_ADMISSION_QUEUE_DEPTH", "0"),
+            ("IFC_STREAM_IDLE_TIMEOUT_SECS", "120"),
         ],
     );
-    let model = walls(40_000);
-    let started = Instant::now();
-    let (status, body) = post_model(&server, "/api/v1/parse/parquet", &model);
-    assert_eq!(status, 200, "{body}");
-    let full_parse = started.elapsed();
-
-    // Upload, let the parse get going, then hang up.
+    // A stream whose client reads nothing: its worker parks at its pipe once
+    // the socket buffers are full (one frame in flight), so the parse holds
+    // its slot until the client hangs up. That is the sync point; no timing.
     let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-    // One wall more: a different model, so not a cache hit.
-    let (head, upload) = multipart("/api/v1/parse/parquet", &walls(40_001));
+    let (head, upload) = multipart("/api/v1/parse/stream", &walls(40_000));
     stream.write_all(head.as_bytes()).unwrap();
+    // The server reads the body only once it has admitted the upload.
     stream.write_all(&upload).unwrap();
-    std::thread::sleep(full_parse / 4);
-    // With one slot and no queue, a parse is refused (503) while the slot is
-    // held. Checked before the hang-up, while the parse is a quarter in:
-    // after it, a fast cleanup may free the slot before any probe lands.
+    // With one slot and no queue, a parse is refused (503) while it is held.
     let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
     assert_eq!(status, 503, "the upload never held the slot: {body}");
+    std::thread::sleep(Duration::from_millis(500));
+    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
+    assert_eq!(status, 503, "a parked stream gave its slot up: {body}");
     drop(stream);
     let dropped = Instant::now();
 
+    // Freed at once, not at the 120 s idle timeout.
     loop {
         let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
         assert!(
-            dropped.elapsed() < full_parse / 2,
-            "the dropped parse held its slot for {:?}; a whole parse takes {full_parse:?}",
+            dropped.elapsed() < Duration::from_secs(10),
+            "the dropped parse held its slot for {:?}",
             dropped.elapsed()
         );
         if status == 200 {

@@ -59,12 +59,12 @@ npx @ifc-lite/server-bin
 | `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) | unset | Bearer token required on the parse and cache routes; unset leaves them open and logs a warning. Health stays open |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress this long (`0` disables) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs allowed to run at once |
-| `IFC_MEM_BUDGET_MB` | 70% of the tighter of the cgroup memory limit and physical RAM; `0` (off) only when neither is readable | Total MB admitted at once: each parse is charged its model plus `IFC_PARSE_MEM_FACTOR` times it. An explicit `0` turns memory admission off (parses still run in a worker, without a limit) |
+| `IFC_MEM_BUDGET_MB` | 70% of the tighter of the cgroup memory limit and physical RAM; `0` (off) only when neither is readable | Total MB admitted at once: each parse is charged its model plus its worker's memory limit. An explicit `0` turns memory admission off (parses still run in a worker, without a limit) |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 × WORKER_THREADS` | Requests that may wait for an admission slot before rejection |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits for a slot |
 | `IFC_MEM_SHED_PCT` | `85` | Shed new parse jobs above this RSS share of the memory budget |
-| `IFC_PARSE_MEM_FACTOR` | `48` | What admission charges a parse, as a multiple of the model size (at least `IFC_PARSE_MEM_MIN_MB`, at most what the budget has left); it decides how many parses run at once. The worker itself is held to what the budget leaves beside the model; a parse that needs more fails with `413 PARSE_MEMORY_LIMIT` and the server keeps running |
-| `IFC_PARSE_MEM_MIN_MB` | `256` | The smallest parse charge beside the model |
+| `IFC_PARSE_MEM_FACTOR` | `128` | A parse worker's memory limit: the model size times this, at least `IFC_PARSE_MEM_MIN_MB`, at most what the budget has left beside the model (which can be below the floor). The request is charged its model plus that limit. A parse that needs more fails with `413 PARSE_MEMORY_LIMIT`; the server keeps running |
+| `IFC_PARSE_MEM_MIN_MB` | `1024` | The smallest parse worker memory limit, unless the budget has less left |
 | `IFC_METRICS_ENABLED` | `false` | Expose `GET /api/v1/metrics` (behind the bearer token when one is set) |
 
 ## Programmatic usage

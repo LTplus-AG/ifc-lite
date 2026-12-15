@@ -4,14 +4,13 @@
 
 //! Server configuration loaded from environment variables.
 
-/// Default [`Config::parse_mem_factor`]: what a parse is charged, for
-/// scheduling. Resident peaks run about 37-43x the model on flat geometry
-/// and past 100x on curved solids (OPERATIONS.md), so the worker's cap is
-/// not this multiple but what the budget leaves beside the model.
-pub const DEFAULT_PARSE_MEM_FACTOR: u64 = 48;
+/// Default [`Config::parse_mem_factor`]. Resident peaks, which the Linux
+/// worker is held to, run about 37-43x the model on flat geometry and up to
+/// 102x on curved solids (OPERATIONS.md); 128 leaves about 25% above that.
+pub const DEFAULT_PARSE_MEM_FACTOR: u64 = 128;
 
 /// Default [`Config::parse_mem_floor_bytes`].
-pub const MIN_PARSE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+pub const MIN_PARSE_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Server configuration.
 ///
@@ -59,15 +58,15 @@ pub struct Config {
     /// RSS high-water percentage of the memory budget above which new parse
     /// jobs are shed (`IFC_MEM_SHED_PCT`, default 85).
     pub mem_shed_pct: u8,
-    /// What a parse is charged beside its model, as a multiple of the model's
-    /// size (`IFC_PARSE_MEM_FACTOR`, default 48), at most what is left of the
-    /// memory budget. It schedules concurrent parses; the worker itself is
-    /// held to all the budget leaves beside the model, and a parse that needs
-    /// more fails with `413 PARSE_MEMORY_LIMIT`.
+    /// A parse worker's memory limit as a multiple of the model's size
+    /// (`IFC_PARSE_MEM_FACTOR`, default 128), at most what is left of the
+    /// memory budget. The request is charged exactly this limit, and a parse
+    /// that needs more fails with `413 PARSE_MEMORY_LIMIT`.
     pub parse_mem_factor: u64,
-    /// The smallest parse charge beside the model, bytes (`IFC_PARSE_MEM_MIN_MB`,
-    /// default 256): a tiny model still loads the pipeline's tables and
-    /// thread pool.
+    /// The smallest parse worker limit, bytes (`IFC_PARSE_MEM_MIN_MB`,
+    /// default 1024; at most 256 for `/parse/metadata`): a tiny model still
+    /// loads the pipeline's tables and thread pool, and a small curved one
+    /// can pass 100x itself.
     pub parse_mem_floor_bytes: u64,
     /// How parses run: in a worker process (see `crate::parse_worker`).
     pub(crate) parse_worker: crate::parse_worker::Mode,

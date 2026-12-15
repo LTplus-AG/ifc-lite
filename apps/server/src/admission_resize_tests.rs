@@ -102,3 +102,26 @@ async fn grow_to_is_clamped_to_the_budget_and_inert_without_a_byte_gate() {
     assert_eq!(guard.grow_to(100 * MIB).await.unwrap(), 0);
     assert_eq!(guard.reserved(), 0);
 }
+
+/// #13710 review: a worker is held to what its parse was charged, so two
+/// parses near their caps never hold more than the budget together. The
+/// second waits for the first, and gets its charge once that is released.
+#[tokio::test]
+async fn two_parses_near_their_caps_never_pass_the_budget_together() {
+    let a = Arc::new(Admission::new(cfg(1000)));
+    let model = 4 * MIB;
+    let limit = a.parse_limit(model, 128, 256 * MIB).unwrap();
+    assert_eq!(limit, 512 * MIB);
+    let mut first = a.acquire(MIB).await.unwrap();
+    first.resize_to(model + limit).await.unwrap();
+    let mut second = a.acquire(MIB).await.unwrap();
+    assert!(
+        second.resize_to(model + limit).await.is_err(),
+        "two caps of {} MiB were admitted on a 1000 MiB budget",
+        (model + limit) / MIB
+    );
+    drop(first);
+    let mut third = a.acquire(MIB).await.unwrap();
+    third.resize_to(model + limit).await.unwrap();
+    assert_eq!(third.reserved(), model + limit);
+}

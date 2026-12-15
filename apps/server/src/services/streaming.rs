@@ -25,7 +25,7 @@ use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
 use crate::parse_worker::mesh_codec::{decode_batch, encode_batch};
 use crate::parse_worker::protocol::{from_cbor, to_cbor};
-use crate::parse_worker::{Emit, Frame, Job, JobKind, Mode, Tag, Worker};
+use crate::parse_worker::{Emit, Frame, FrameCredit, Job, JobKind, Mode, Tag, Worker};
 use crate::routes::parse::{DataModelFill, ParseQuery};
 use crate::services::parquet_data_model::DataModelParquetError;
 use crate::services::{extract_data_model_with, serialize_data_model_to_parquet, DataModelOptions};
@@ -44,31 +44,25 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// How many events the worker may run ahead of the response stream before it
-/// waits for the client.
-///
-/// The channel is the only place the parse's emit rate meets the client's
-/// read rate. A client that stops reading keeps its connection until the
-/// write-idle timeout closes it (`IFC_STREAM_IDLE_TIMEOUT_SECS`, see
-/// `write_timeout.rs`); until then only this bound stops the server from
-/// queuing every batch of the model. A full channel stops the reader of the
-/// worker's output, the pipe between them fills, and the worker parks in its
-/// write: a stalled reader stalls its own parse instead of growing a process.
-///
-/// Four events is two batches: the pipeline emits each batch as a `Batch`
-/// frame followed by its `Progress` frame, so the consumer always has one
-/// batch to serialise and one queued behind it while the worker meshes the
-/// next. Nothing is dropped: the worker waits for capacity.
+/// How many events may wait for the response stream. A worker process's
+/// frames are also read one at a time ([`FrameCredit`]): a client that stops
+/// reading parks the worker in its pipe write instead of the server queuing
+/// the model. A client that reads nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS`
+/// is closed (`write_timeout.rs`). Nothing is dropped: the worker waits.
 pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a
-/// worker held to `limit`, killed if it sends nothing for `silence` (once the
-/// `200` is out, the request timeout no longer covers it).
+/// worker limited to `limit` bytes, killed if it sends nothing for `silence`
+/// (once the `200` is out, the request timeout no longer covers it). One
+/// frame is in flight at a time: a client that stops reading stops the
+/// worker, which counts toward `silence`.
 ///
-/// The admission is held until every holder is done (an Arc'd guard each):
-/// the worker (until it has exited), the response stream (its channel can
-/// outlive the worker), the data-model cache write, and the caller's own
-/// background writes (the parquet stream's geometry and symbolic cache).
+/// The admission is held until every holder is done: the worker (it keeps its
+/// memory until it has exited), the response stream (the channel can still
+/// hold emitted events after the worker exits), the data-model cache write,
+/// and the caller's own background writes (the parquet stream's geometry and
+/// symbolic cache). An Arc'd guard held by each releases on whichever
+/// finishes last.
 ///
 /// A client that goes away ends the worker's stdin: the worker stops meshing
 /// between chunks and skips `Complete`, but still finishes the data model for
@@ -77,12 +71,12 @@ pub fn process_streaming(
     mode: &Mode,
     job: Job,
     content: Bytes,
-    limit: crate::admission::ParseLimit,
+    limit: u64,
     silence: Option<Duration>,
     admission: Option<Arc<AdmissionGuard>>,
     data_model: Option<DataModelFill>,
 ) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send>> {
-    let (tx, mut rx) = mpsc::channel::<StreamEvent>(EVENT_BUFFER_EVENTS);
+    let (tx, mut rx) = mpsc::channel::<(StreamEvent, FrameCredit)>(EVENT_BUFFER_EVENTS);
     let mode = mode.clone();
     let held = admission.clone();
     let data_model = data_model.map(|fill| fill.holding(admission.clone()));
@@ -102,7 +96,7 @@ pub fn process_streaming(
         let mut worker = match started {
             Ok(worker) => worker,
             Err(e) => {
-                let _ = tx.send(StreamEvent::failed(&e)).await;
+                let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
                 return;
             }
         };
@@ -128,20 +122,22 @@ pub fn process_streaming(
                 }
                 continue;
             };
-            let frame = match next {
-                Ok(Some(frame)) => frame,
+            // The credit goes out with the frame's event, so the worker's
+            // next frame is read only once this one has reached the client.
+            let (frame, credit) = match next {
+                Ok(Some(next)) => next,
                 Ok(None) => break,
                 Err(e) => {
                     let error = worker.stop().await.unwrap_or(e);
                     if let Some(tx) = &client {
-                        let _ = tx.send(StreamEvent::failed(&error)).await;
+                        let _ = tx.send((StreamEvent::failed(&error), FrameCredit::default())).await;
                     }
                     return;
                 }
             };
             if let (Some(event), Some(tx)) = (read_frame(frame, &mut data_model), &client) {
                 let complete = matches!(event, StreamEvent::Complete { .. });
-                if tx.send(event).await.is_err() {
+                if tx.send((event, credit)).await.is_err() {
                     client = None;
                     worker.close_input();
                 } else if complete {
@@ -155,14 +151,16 @@ pub fn process_streaming(
         }
         let ended = worker.finish().await;
         if let (Err(e), Some(tx)) = (ended, &client) {
-            let _ = tx.send(StreamEvent::failed(&e)).await;
+            let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
         }
     });
 
     Box::pin(stream! {
         let _admission = admission;
-        while let Some(event) = rx.recv().await {
+        while let Some((event, credit)) = rx.recv().await {
             yield event;
+            // Polled again: the consumer has taken the event on.
+            drop(credit);
         }
     })
 }
@@ -392,7 +390,7 @@ pub(crate) fn test_stream(
         initial_batch_size,
         max_batch_size,
     };
-    process_streaming(&Mode::Inline, job, content, Default::default(), None, None, None)
+    process_streaming(&Mode::Inline, job, content, 0, None, None, None)
 }
 
 #[cfg(test)]

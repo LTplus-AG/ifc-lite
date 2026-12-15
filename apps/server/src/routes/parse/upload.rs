@@ -44,16 +44,16 @@ pub(crate) async fn admit_upload(
     Ok((admission, file))
 }
 
-/// Parse charge factor for `POST /parse/metadata`.
+/// Parse limit factor and floor for `POST /parse/metadata`.
 const METADATA_PARSE_MEM_FACTOR: u64 = 4;
+const METADATA_PARSE_MEM_FLOOR: u64 = 256 * 1024 * 1024;
 
 /// Charge `admission` for parsing a `model_bytes` model in a worker, and
-/// return the charge and the worker's cap (both `0`: the byte gate is off).
+/// return the worker's memory limit (`0`: none, the byte gate is off).
 ///
 /// The charge is the model, which the server holds while it hands it over,
-/// plus the parse's share; the worker is held to all the budget leaves
-/// beside the model (`Admission::parse_limit`; see `crate::parse_worker` for
-/// what it counts on each platform).
+/// plus the limit the worker is held to (see `crate::parse_worker` for what
+/// it counts on each platform).
 /// A smaller model gives back the rest of its upload reservation; a larger
 /// one waits for the extra like any waiter (`503` on timeout).
 pub(crate) async fn charge_parse(
@@ -61,29 +61,23 @@ pub(crate) async fn charge_parse(
     admission: &mut AdmissionGuard,
     kind: crate::parse_worker::JobKind,
     model_bytes: u64,
-) -> Result<crate::admission::ParseLimit, ApiError> {
+) -> Result<u64, ApiError> {
     let config = &state.config;
     // A metadata scan builds no geometry: its worker peaks at about 1.1-1.4x
-    // the model (177 MB and 35 MB models, Linux release). A lower setting
-    // still applies.
-    let factor = match kind {
-        crate::parse_worker::JobKind::Metadata => config.parse_mem_factor.min(METADATA_PARSE_MEM_FACTOR),
-        _ => config.parse_mem_factor,
+    // the model (177 MB and 35 MB models, Linux release). Lower settings
+    // still apply.
+    let (factor, floor) = match kind {
+        crate::parse_worker::JobKind::Metadata => (
+            config.parse_mem_factor.min(METADATA_PARSE_MEM_FACTOR),
+            config.parse_mem_floor_bytes.min(METADATA_PARSE_MEM_FLOOR),
+        ),
+        _ => (config.parse_mem_factor, config.parse_mem_floor_bytes),
     };
-    let limit = state.admission.parse_limit(
-        model_bytes,
-        factor,
-        config.parse_mem_floor_bytes,
-    )?;
-    if limit.charge > 0 {
-        admission.resize_to(model_bytes + limit.charge).await?;
+    let limit = state.admission.parse_limit(model_bytes, factor, floor)?;
+    if limit > 0 {
+        admission.resize_to(model_bytes + limit).await?;
     }
-    tracing::debug!(
-        model_bytes,
-        charge = limit.charge,
-        cap = limit.cap,
-        "Parse worker charged"
-    );
+    tracing::debug!(model_bytes, limit, "Parse worker charged");
     Ok(limit)
 }
 

@@ -212,34 +212,34 @@ fn a_non_finite_float_crosses_in_an_event() {
     assert!(site[0].is_nan() && site[1] == f64::INFINITY && site[2] == 1.5, "{site:?}");
 }
 
-/// A worker that never reads its input: `sleep` under the worker flag.
-/// Written once per test binary, and run once before any test uses it: an
-/// exec while a concurrently forked child still holds the write fd fails
-/// with "Text file busy" on Linux.
+/// An executable shell script at a path named for `name`, run as a worker
+/// only under the worker flag (a run without it exits at once). Probed
+/// before use: an exec while a concurrently forked child still holds the
+/// write fd fails with "Text file busy" on Linux.
+#[cfg(unix)]
+fn stand_in(name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}-{name}", std::process::id()));
+    let script = format!("#!/bin/sh\n[ \"$1\" = \"--parse-worker\" ] || exit 0\n{body}\n");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..100 {
+        match std::process::Command::new(&path).status() {
+            Ok(_) => return path,
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("stand-in worker: {e}"),
+        }
+    }
+    panic!("stand-in worker stayed busy");
+}
+
+/// A worker that never reads its input.
 #[cfg(unix)]
 fn stand_in_worker() -> Mode {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    let path = PATH.get_or_init(|| {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}", std::process::id()));
-        std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for _ in 0..100 {
-            match std::process::Command::new(&path).spawn() {
-                Ok(mut probe) => {
-                    let _ = probe.kill();
-                    let _ = probe.wait();
-                    return path;
-                }
-                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(e) => panic!("stand-in worker: {e}"),
-            }
-        }
-        panic!("stand-in worker stayed busy");
-    });
-    Mode::Process(path.clone())
+    Mode::Process(PATH.get_or_init(|| stand_in("sleep", "exec sleep 30")).clone())
 }
 
 #[cfg(unix)]
@@ -272,7 +272,7 @@ async fn a_worker_that_never_reads_its_input_is_stalled_and_then_releases() {
             &stand_in_worker(),
             stream_job(JobKind::Stream),
             big_model(),
-            Default::default(),
+            0,
             Some(Duration::from_millis(200)),
             held,
         ),
@@ -303,7 +303,7 @@ async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
         &stand_in_worker(),
         stream_job(JobKind::Stream),
         big_model(),
-        Default::default(),
+        0,
         None,
         Some(guard),
         None,
@@ -319,8 +319,9 @@ async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
         &stand_in_worker(),
         stream_job(JobKind::StreamWithDataModel),
         big_model(),
-        Default::default(),
-        Some(Duration::from_millis(600)),
+        0,
+        // Far longer than the check below takes, even on a loaded runner.
+        Some(Duration::from_secs(3)),
         Some(guard),
         Some(fill),
     );
@@ -328,5 +329,65 @@ async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
     drop(stream);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(weak.upgrade().is_some(), "the data model was given up with the client");
-    assert!(released(&weak, Duration::from_secs(5)).await, "the stalled worker kept its slot");
+    assert!(released(&weak, Duration::from_secs(15)).await, "the stalled worker kept its slot");
+}
+
+/// #13710 review (Astra): a client that stops reading must stop the worker,
+/// not let the server read the worker's output into memory. A stand-in
+/// writes 20 frames, each larger than a pipe, noting each one it finishes;
+/// the consumer takes one event and pauses. One frame is in flight at a
+/// time, so the worker gets no further than the next.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_paused_client_holds_the_worker_at_its_pipe() {
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+    let dir = std::env::temp_dir().join(format!("ifc-lite-slow-reader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (frame, progress) = (dir.join("frame"), dir.join("progress"));
+    let mesh = ifc_lite_processing::MeshData::new(
+        1,
+        "IfcWall".into(),
+        vec![0.5; 3 * 40_000],
+        vec![0.0; 3 * 40_000],
+        (0..40_000).collect(),
+        [0.5, 0.5, 0.5, 1.0],
+    );
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Batch, &encode_batch(1, None, &[mesh], &[None])).unwrap();
+    assert!(bytes.len() > 1 << 20, "a frame must not fit in a pipe");
+    std::fs::write(&frame, bytes).unwrap();
+    let _ = std::fs::remove_file(&progress);
+    let worker = stand_in(
+        "frames",
+        &format!(
+            "i=0; while [ $i -lt 20 ]; do cat '{}'; i=$((i+1)); echo $i > '{}'; done",
+            frame.display(),
+            progress.display()
+        ),
+    );
+
+    let mut stream = process_streaming(
+        &Mode::Process(worker),
+        stream_job(JobKind::Stream),
+        Bytes::from_static(b"x"),
+        0,
+        None,
+        None,
+        None,
+    );
+    let first = stream.next().await.expect("a first event");
+    assert!(matches!(first, StreamEvent::Batch { .. }), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let written: u32 = std::fs::read_to_string(&progress)
+        .map_or(0, |s| s.trim().parse().unwrap());
+    assert!(
+        written <= 2,
+        "the worker wrote {written} frames while the client read one: the server read ahead"
+    );
+
+    let rest = stream.collect::<Vec<_>>().await;
+    let batches = rest.iter().filter(|e| matches!(e, StreamEvent::Batch { .. })).count();
+    assert_eq!(batches + 1, 20, "every frame still arrives once the client reads");
 }

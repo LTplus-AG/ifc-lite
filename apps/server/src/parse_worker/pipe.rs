@@ -9,18 +9,29 @@ use super::spawn::io_error;
 use super::Frame;
 use crate::error::ApiError;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+use std::sync::Arc;
 use tokio::process::ChildStdout;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
-/// Read the worker's frames off `out` on a task of its own, at most two
-/// frames ahead of the consumer (one queued, one waiting to be).
+/// Read the worker's frames off `out` on a task of its own, one at a time:
+/// the next is read only once the last one's [`FrameCredit`] has dropped,
+/// i.e. once its event has gone out to the client. A slow reader so holds
+/// the worker at its pipe instead of piling frames up in the server.
 /// The output ends only on a frame boundary: a header cut short is a worker
 /// that died mid-write.
-pub(super) fn read_frames(out: ChildStdout, limit: u64) -> mpsc::Receiver<Result<Frame, ApiError>> {
+pub(super) fn read_frames(
+    out: ChildStdout,
+    limit: u64,
+    credit: Arc<Semaphore>,
+) -> mpsc::Receiver<Result<Frame, ApiError>> {
     let (tx, rx) = mpsc::channel(1);
     tokio::spawn(async move {
         let mut out = BufReader::with_capacity(1 << 20, out);
         loop {
+            match credit.acquire().await {
+                Ok(permit) => permit.forget(),
+                Err(_) => return,
+            }
             let frame = read_frame(&mut out, limit).await.transpose();
             let Some(frame) = frame else { return };
             let failed = frame.is_err();
@@ -50,11 +61,26 @@ pub(super) async fn read_frame(
     }))
 }
 
-/// A frame's declared length, refused past `limit`: what the server reserved
-/// to read it (a stream's charge).
+/// Lets the worker's next frame be read once dropped: hold it until the
+/// frame's event has been handed to the client. Inert for an inline job.
+#[derive(Default)]
+pub(crate) struct FrameCredit(pub(super) Option<Arc<Semaphore>>);
+
+impl Drop for FrameCredit {
+    fn drop(&mut self) {
+        if let Some(credit) = &self.0 {
+            credit.add_permits(1);
+        }
+    }
+}
+
+/// A frame's declared length, refused past what the worker could have held:
+/// a frame is written from the worker's heap, so it is at most its limit.
 pub(super) fn frame_len(len: u64, limit: u64) -> Result<usize, ApiError> {
     usize::try_from(len)
         .ok()
         .filter(|_| limit == 0 || len <= limit)
-        .ok_or_else(|| ApiError::Internal(format!("parse worker declared a {len} byte frame")))
+        .ok_or(ApiError::ParseMemoryLimit {
+            limit_mb: limit.div_ceil(1024 * 1024),
+        })
 }

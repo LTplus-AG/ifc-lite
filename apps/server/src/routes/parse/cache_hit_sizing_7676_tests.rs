@@ -55,8 +55,8 @@ async fn pad(state: &AppState, key: &str, extra: u64, fill: u8) {
 /// whose budget is `14 MiB` with `MAX_FILE_SIZE_MB` at 4, so the upload's
 /// own charge (one permit) says nothing about what a hit holds. The budget
 /// holds the largest hit (the JSON route decodes three copies of a 4 MiB+
-/// entry), so no hit is clamped to it. A parse is charged its model plus
-/// 1 MiB.
+/// entry), so no hit is clamped to it. A parse is charged its model plus a
+/// 1 MiB worker limit.
 async fn big_entries(label: &str) -> (AppState, String) {
     let mut state = test_state(label).await;
     let (_, key) = warm_everything(&state).await;

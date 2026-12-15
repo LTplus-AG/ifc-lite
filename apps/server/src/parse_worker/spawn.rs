@@ -5,7 +5,7 @@
 //! The parent side: start a worker, feed it, read its frames, and turn the way
 //! it ended into the request's answer.
 
-use super::pipe::read_frames;
+use super::pipe::{read_frames, FrameCredit};
 use super::protocol::{input_head, Job, WireError};
 use super::{run_reporting, Emit, Frame, Mode, Tag, WriteEmit, LIMIT_ENV, WORKER_FLAG};
 use crate::admission::AdmissionGuard;
@@ -35,6 +35,8 @@ pub(crate) struct Worker<H: Send + 'static> {
     /// the next frame can be dropped without losing one half read. `None`
     /// for full jobs in a process: they write to a spool file.
     frames: Option<mpsc::Receiver<Result<Frame, ApiError>>>,
+    /// Pipe frames only: one is read at a time (see [`read_frames`]).
+    credit: Option<Arc<tokio::sync::Semaphore>>,
     input: Option<Input>,
     run: Option<Run>,
     limit: u64,
@@ -58,28 +60,28 @@ enum Run {
 }
 
 impl<H: Send + 'static> Worker<H> {
-    /// Start `job` on `content`, its frames on a pipe (streaming jobs), the
-    /// worker held to `limit.cap`. A frame is refused past `limit.charge`,
-    /// which is all the server reserved to read it. A worker that sends
-    /// nothing for `silence` is killed as stalled.
+    /// Start `job` on `content`, its frames on a pipe (streaming jobs). A
+    /// worker that sends nothing for `silence` is killed as stalled.
     pub(crate) async fn start(
         mode: &Mode,
         job: Job,
         content: Bytes,
-        limit: crate::admission::ParseLimit,
+        limit: u64,
         silence: Option<Duration>,
         held: H,
     ) -> Result<Self, ApiError> {
         match mode {
-            Mode::Inline => Ok(Self::inline(job, content, limit.cap, silence, held)),
+            Mode::Inline => Ok(Self::inline(job, content, limit, silence, held)),
             Mode::Process(path) => {
-                let mut child = spawn(path, limit.cap, Stdio::piped())?;
+                let mut child = spawn(path, limit, Stdio::piped())?;
                 let stdout = child.stdout.take().expect("piped stdout");
+                let credit = Arc::new(tokio::sync::Semaphore::new(1));
                 let mut worker = Self {
-                    frames: Some(read_frames(stdout, limit.charge)),
+                    frames: Some(read_frames(stdout, limit, Arc::clone(&credit))),
+                    credit: Some(credit),
                     input: None,
                     run: Some(Run::Process(child)),
-                    limit: limit.cap,
+                    limit,
                     silence,
                     stopped: false,
                     held: Some(held),
@@ -101,6 +103,7 @@ impl<H: Send + 'static> Worker<H> {
         });
         Self {
             frames: Some(rx),
+            credit: None,
             input: Some(Input::Flag(cancel)),
             run: Some(Run::Inline(handle)),
             limit,
@@ -133,13 +136,16 @@ impl<H: Send + 'static> Worker<H> {
         written
     }
 
-    /// The next frame, or `None` once the worker has written its last.
-    /// Cancel-safe: a frame not yet received is still there next call.
-    pub(crate) async fn next_frame(&mut self) -> Result<Option<Frame>, ApiError> {
+    /// The next frame, or `None` once the worker has written its last, with
+    /// the credit that lets the one after it be read: hold it until the
+    /// frame's event has reached the client. Cancel-safe: a frame not yet
+    /// received is still there next call.
+    pub(crate) async fn next_frame(&mut self) -> Result<Option<(Frame, FrameCredit)>, ApiError> {
         let Some(rx) = self.frames.as_mut() else {
             return Ok(None);
         };
-        within(self.silence, rx.recv()).await?.transpose()
+        let frame = within(self.silence, rx.recv()).await?.transpose()?;
+        Ok(frame.map(|frame| (frame, FrameCredit(self.credit.clone()))))
     }
 
     /// Ask a streaming job to stop: its stdin ends.
@@ -232,7 +238,7 @@ impl<H: Send + 'static> Drop for Worker<H> {
 ///
 /// The worker writes to a spool file rather than a pipe, read only once it
 /// has exited: a result read while the worker still held it would sit in
-/// both processes at once, uncharged in one of them. Afterwards the
+/// both processes at once, twice what the request was charged. Afterwards the
 /// reservation is cut to the result's size, which is what stays resident.
 ///
 /// The spool goes under `spool_dir` (the cache directory: writable, and on
@@ -268,6 +274,7 @@ pub(crate) async fn run_full(
             spool.unlink_while_open();
             let mut worker = Worker {
                 frames: None,
+                credit: None,
                 input: None,
                 run: Some(Run::Process(child)),
                 limit,

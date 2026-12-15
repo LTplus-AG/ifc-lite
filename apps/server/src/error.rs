@@ -54,11 +54,11 @@ pub enum ApiError {
     #[error("Upload too slow: {0}")]
     UploadTimeout(String),
 
-    /// The parse passed its worker's memory limit, what the memory budget
-    /// leaves beside the model. The worker died; the server did not.
+    /// The parse passed its worker's memory limit, the share of the memory
+    /// budget it was charged. The worker died; the server did not.
     #[error(
         "Parsing this model needs more than the {limit_mb} MB this server allows one parse \
-         (the memory budget, less the model)"
+         (IFC_PARSE_MEM_FACTOR times the model size, at most the memory budget)"
     )]
     ParseMemoryLimit { limit_mb: u64 },
 

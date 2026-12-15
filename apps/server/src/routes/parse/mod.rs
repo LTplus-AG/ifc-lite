@@ -139,7 +139,7 @@ impl ParseQuery {
 }
 
 /// Charge `admission` for this request's parse and build its worker job,
-/// with its charge and its worker's cap (see [`charge_parse`]). `raw_query` is
+/// with the limit the charge paid for (see [`charge_parse`]). `raw_query` is
 /// the request's query string, which the worker parses as the route did.
 async fn charged_job(
     state: &AppState,
@@ -148,7 +148,7 @@ async fn charged_job(
     raw_query: Option<String>,
     cache_key: &str,
     model_bytes: u64,
-) -> Result<(Job, crate::admission::ParseLimit), ApiError> {
+) -> Result<(Job, u64), ApiError> {
     let limit = charge_parse(state, admission, kind, model_bytes).await?;
     let job = Job {
         kind,
@@ -181,7 +181,7 @@ async fn parse_in_worker<const N: usize>(
         job,
         data,
         admission,
-        limit.cap,
+        limit,
     )
     .await?;
     let outputs = <[Bytes; N]>::try_from(blobs)

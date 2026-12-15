@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// Linux (`/proc/self/statm`) covers every production target (Docker,
 /// Railway, the three release binaries). Other platforms return 0, which
 /// leaves the RSS breaker inert on dev machines - the admission semaphores
-/// still bound admissions there, not parses past their charges. Kept behind this helper so the source can be
+/// still bound memory there. Kept behind this helper so the source can be
 /// swapped (e.g. for jemalloc stats) without touching call sites; the
 /// allocator swap itself was deliberately skipped because the release matrix
 /// includes a musl target where jemalloc is a known build risk.

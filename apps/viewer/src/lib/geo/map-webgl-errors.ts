@@ -15,21 +15,18 @@
  */
 const MAP_GPU_INIT_ERROR_NAME = 'GPUInitializationError';
 
-/**
- * v6's wording. Kept as a second key in case a subclass renames itself, and
- * used verbatim by `reconstructMapInitFailure` to rebuild the error v6 drops.
- */
+/** v6's wording. Kept as a second key in case a subclass renames itself. */
 const MAP_WEBGL2_REQUIRED_MESSAGE = 'WebGL2 is required to display this map';
 
 /**
  * The same wording as a matcher, anchored to the START rather than tested as a
  * substring, for the reason spelled out on `MAP_WEBGL_INIT_REPORT` below.
  *
- * It cannot be anchored at both ends: `reconstructMapInitFailure` appends a
- * sentence of our own to this exact phrase, while MapLibre's own message is the
- * phrase alone. A prefix anchor admits both and still rejects the phrase quoted
- * inside someone else's sentence — "TileCache: WebGL2 is required to display
- * this map, so …" — which a bare `includes` accepted (#2354).
+ * It cannot be anchored at both ends: MapLibre's own message continues past
+ * this phrase ("… this map. We are sorry, …"). A prefix anchor admits that and
+ * still rejects the phrase quoted inside someone else's sentence — "TileCache:
+ * WebGL2 is required to display this map, so …" — which a bare `includes`
+ * accepted (#2354).
  *
  * Built from the constant above so the wording has ONE home and cannot drift.
  * Safe to interpolate: the phrase is letters and spaces, no regex metacharacter.
@@ -133,59 +130,6 @@ function isMapV5FailurePayload(message: string): boolean {
  */
 export function isMapWebglInitFailureMessage(message: string): boolean {
   return MAP_WEBGL_INIT_REPORT.test(message) || isMapV5FailurePayload(message);
-}
-
-/**
- * Watch a container for the driver's explanation of a refused context.
- *
- * MapLibre v6 does not hand us its `GPUInitializationError`: `_setupPainter`
- * fires it as an `error` event from inside the `Map` constructor, before any
- * `map.on('error')` of ours could be attached, so the object itself is only
- * ever console.errored by `Evented.fire` and then dropped. The diagnostic it
- * carries (`statusMessage`, the difference between "this GPU lacks an
- * extension" and "the GPU process lost a race") would go with it, leaving every
- * map failure in one unactionable bucket in error tracking.
- *
- * The source of that string is a DOM event on the canvas, and the canvas is
- * built into OUR container during the same constructor, so we can be listening
- * before it exists. The capture phase is load-bearing and not a style choice:
- * `webglcontextcreationerror` does not bubble, so an ancestor only ever sees it
- * on the way DOWN to the target.
- *
- * Call `stop()` on every path. The listener is on a container React owns.
- */
-export function watchContextCreationStatus(container: {
-  addEventListener(type: string, listener: (ev: Event) => void, capture: boolean): void;
-  removeEventListener(type: string, listener: (ev: Event) => void, capture: boolean): void;
-}): { statusMessage(): string | null; stop(): void } {
-  let status: string | null = null;
-  const onCreationError = (ev: Event) => {
-    const { statusMessage } = ev as Event & { statusMessage?: unknown };
-    if (typeof statusMessage === 'string' && statusMessage) status = statusMessage;
-  };
-  container.addEventListener(CONTEXT_CREATION_ERROR_EVENT, onCreationError, true);
-  return {
-    statusMessage: () => status,
-    stop: () => container.removeEventListener(CONTEXT_CREATION_ERROR_EVENT, onCreationError, true),
-  };
-}
-
-/**
- * Rebuild the error MapLibre v6 created and then threw away.
- *
- * Reconstruction rather than capture, because the original object is
- * unreachable: it is fired into an `error` event with no listeners and
- * garbage-collected. This carries the same three fields the rest of this module
- * reads (`name`, the v6 wording, `statusMessage`), so a construction that
- * failed without throwing reports exactly like one that threw.
- */
-export function reconstructMapInitFailure(statusMessage: string | null): Error {
-  const err = new Error(
-    `${MAP_WEBGL2_REQUIRED_MESSAGE}. The map could not start: MapLibre built no painter.`,
-  ) as Error & { statusMessage: string | null };
-  err.name = MAP_GPU_INIT_ERROR_NAME;
-  err.statusMessage = statusMessage;
-  return err;
 }
 
 /**

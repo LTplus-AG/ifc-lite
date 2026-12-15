@@ -182,7 +182,5 @@ export {
   describeMapInitFailure,
   isMapWebglInitFailureMessage,
   isWebglContextCreationError,
-  reconstructMapInitFailure,
-  watchContextCreationStatus,
   type MapInitFailureDetail,
 } from './map-webgl-errors';

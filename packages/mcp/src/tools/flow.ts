@@ -161,7 +161,8 @@ const describeFlow: Tool = {
         ({ grants } = configuredFlowGrants(doc, {}, registry, ctx));
       } catch (err) {
         if (!(err instanceof ToolExecutionError)) throw err;
-        grantError = err.message;
+        // Not err.message: it names a digest the client chose (see run_flow's hint).
+        grantError = 'the host has malformed or non-exact Flow grants for this graph';
       }
     }
     const availability = checkAvailability(doc, registry, mcpFlowFeatures(grants));
@@ -170,7 +171,9 @@ const describeFlow: Tool = {
     return okResult(
       ok
         ? `Flow '${io.name}' (${io.id}): ${io.inputs.length} input(s), ${io.outputs.length} output(s).`
-        : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s)${grantError ? '; the host grant is invalid' : ''}.`,
+        : grantError
+          ? `Flow '${io.name}' (${io.id}): ${grantError}.`
+          : `Flow '${io.name}' (${io.id}) has ${diagnostics.length} wiring problem(s) and ${unavailable.length} unavailable node(s).`,
       { ok, ...io, diagnostics, availability, grantError },
     );
   },

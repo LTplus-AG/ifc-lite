@@ -337,7 +337,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     const digest = authorizeFlow(ctx, doc);
     ctx.config = { ...ctx.config, flowGrants: { [digest]: ['network.fetch:*'] } };
     await expect(Promise.resolve(runFlow.handler({ flow: doc, model_id: 'sample' }, ctx))).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
-    // describe_flow never throws: it reports the bad grant instead.
+    // describe_flow never throws: it reports the bad grant instead (#13732).
     expect(structured(await describeFlow.handler({ flow: doc }, ctx)))
       .toMatchObject({ ok: false, grantError: expect.stringMatching(/non-exact Flow grants/) });
     ctx.config = { ...ctx.config, flowGrants: {} };
@@ -382,7 +382,7 @@ describe('run_flow — secrets (#5167 phase 3.5)', () => {
     expect(await keys([{ b: 2, a: 1 }])).toEqual(['a', 'b']);
   });
 
-  it('runs the canonical document it authorized, whatever key order the graph was written in', async () => {
+  it('runs the canonical document it authorized, whatever key order the graph was written in (#13732)', async () => {
     if (!runFlow) throw new Error('run_flow not registered');
     const ctx = await contextWithModel();
     // An unused external request makes the run depend on a digest-bound grant.

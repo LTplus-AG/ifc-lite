@@ -165,7 +165,7 @@ describe('ifc-lite flow', () => {
     expect((c.json() as { capabilityErrors: string[] }).capabilityErrors).toHaveLength(1);
   });
 
-  it('validate fails on a malformed capability when the graph has no other problem', async () => {
+  it('validate fails on a malformed capability when the graph has no other problem (#13732)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
     const graph = join(dir, 'only-malformed.flow.json');
     await writeFile(graph, JSON.stringify({

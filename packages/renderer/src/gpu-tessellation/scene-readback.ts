@@ -97,6 +97,7 @@ export async function readbackGpuBatchesAsMeshData(
           normals: new Float32Array(nrm),
           indices: new Uint32Array(tri),
           color,
+          ...(batch.finish ? { material: batch.finish } : {}),
           ...(origin ? { origin } : {}),
         });
       }

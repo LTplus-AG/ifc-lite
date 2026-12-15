@@ -924,8 +924,9 @@ describe('gpuParametricQueue', () => {
 
     // Recovery filter skips CPU-replaced 102 while preserving GPU 101 and still-failed 103 for recovery.
     const filtered = filterCpuReplacedBuckets([{
-      colorKey: '255_255_255_255',
+      colorKey: '255_255_255_255_0.5_0.25',
       color: [1, 1, 1, 1],
+      finish: { metallic: 0.5, roughness: 0.25 },
       parametric: [101, 102, 103].map((entityId) => ({
         entityId, kind: 0, depth: 1,
         params: [1, 1, 0, 0, 0, 0, 0, 0] as [number, number, number, number, number, number, number, number],
@@ -934,6 +935,7 @@ describe('gpuParametricQueue', () => {
       arbitrary: [], sweptDisk: [], revolved: [], surfaceSweep: [],
     }], getGpuParametricCpuReplacedEntityIds('m1'));
     assert.deepEqual(filtered[0]!.parametric.map((p) => p.entityId), [101, 103]);
+    assert.deepEqual(filtered[0]!.finish, { metallic: 0.5, roughness: 0.25 }, 'filtering keeps the bucket finish');
 
     // Full replay: adopting one piece of 103 in blob 1 must NOT clear failure while blob 2 is still in flight or fails 103.
     assert.equal(replayRetainedGpuParametricBlobs(new Set(['m1'])), 2);

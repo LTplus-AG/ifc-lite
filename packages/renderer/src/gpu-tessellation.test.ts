@@ -660,8 +660,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /COPY_DST/ });
       // Once flags have been checked, adoption can release the flag buffer.
       const destroyedFallback = handle.fallbackBuffer!;
-      const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });
+      const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], finish: { metallic: 0.25 }, device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });
       assert.equal(handle.fallbackBuffer, null);
+      assert.deepEqual(batch.finish, { metallic: 0.25 });
       assert.deepEqual(batch.bounds, { min: [9, 19, 30], max: [11, 21, 34] });
       copiedSources.length = 0;
       const rbAfterAdopt = await tess.readback(handle.result, handle.fallbackBuffer);
@@ -1082,7 +1083,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const hdv = new DataView(header);
     hdv.setUint32(0, 0x5047_4649, true); // literal "IFGP"
     hdv.setUint32(4, 1, true); // literal IFGP v1
-    hdv.setUint32(8, 7, true);
+    hdv.setUint32(8, 10, true);
     chunks.push(header);
     const pushItem = (kind: number, entityId: number, color: [number, number, number, number], tr: readonly number[], payload: ArrayBuffer) => {
       const ih = new ArrayBuffer(124);
@@ -1133,6 +1134,17 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     pushItem(4, 14, [0.8, 0.2, 0.1, 1], idTr, p4);
     // Unknown kind 99 with distinct color must NOT create an empty bucket
     pushItem(99, 15, [0.1, 0.9, 0.1, 1], idTr, new ArrayBuffer(4));
+    const finishPayload = (metallic: number, roughness: number) => {
+      const payload = new Uint8Array(p0.byteLength + 8);
+      const values = new DataView(payload.buffer);
+      values.setFloat32(0, metallic, true);
+      values.setFloat32(4, roughness, true);
+      payload.set(new Uint8Array(p0), 8);
+      return payload.buffer;
+    };
+    pushItem(0x8000_0000, 16, [0.8, 0.2, 0.1, 1], idTr, finishPayload(NaN, 0.5));
+    pushItem(0x8000_0000, 17, [0.8, 0.2, 0.1, 1], idTr, finishPayload(0.25, 0.5));
+    pushItem(0x8000_0000, 18, [0.8, 0.2, 0.1, 1], idTr, finishPayload(Infinity, 0.5));
 
     const totalLen = chunks.reduce((s, c) => s + c.byteLength, 0);
     const blob = new Uint8Array(totalLen);
@@ -1140,7 +1152,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     for (const c of chunks) { blob.set(new Uint8Array(c), pos); pos += c.byteLength; }
 
     const decoded = gpuTess.decodeGpuParametricBlob(blob, { entityIdBias: 100 });
-    assert.equal(decoded.length, 2, 'distinct 2^24 lane pages split into separate buckets; unknown kind creates no bucket');
+    assert.equal(decoded.length, 4, 'lane pages and finishes split buckets; invalid records create no bucket');
     assert.equal(decoded[0]!.parametric[0]!.entityId, 110);
     // Z-up (1,2,5) -> Y-up (1, 5, -2) without pre-packing lift distortion.
     assert.deepEqual([decoded[0]!.parametric[0]!.transform[3], decoded[0]!.parametric[0]!.transform[7], decoded[0]!.parametric[0]!.transform[11]], [1, 5, -2]);
@@ -1154,6 +1166,13 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(decoded[0]!.surfaceSweep[0]!.holes?.length, 1);
     assert.equal(decoded[0]!.surfaceSweep[0]!.uAxes?.length, 6);
     assert.equal(decoded[1]!.parametric[0]!.entityId, (1 << 24) + 105);
+    assert.deepEqual(decoded[2]!.finish, { roughness: 0.5 });
+    assert.deepEqual(decoded[3]!.finish, { metallic: 0.25, roughness: 0.5 });
+    assert.deepEqual(decoded[0]!.color, decoded[2]!.color);
+    assert.equal(new Set([0, 2, 3].map(i => decoded[i]!.colorKey)).size, 3, 'a finish keeps its own batch key');
+    assert.equal(decoded[2]!.parametric[0]!.depth, 3);
+    assert.deepEqual(decoded.flatMap(bucket => bucket.parametric.map(item => item.entityId)),
+      [110, (1 << 24) + 105, 116, 117]);
     assert.deepEqual(gpuTess.decodeGpuParametricBlob(new Uint8Array(4)), []);
 
     // Verify Scene.clearFlatGeometry preserves GPU batches (P0 reshape safety), while removeGpuTessellatedModel & clear() tear them down;
@@ -1264,6 +1283,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       } as unknown as GPUDevice;
       const rbBatch = {
         id: 1, colorKey: 'k', color: [0.5, 0.6, 0.7, 1] as [number, number, number, number],
+        finish: { roughness: 0.5 },
         vertexBuffer: vGpu, indexBuffer: iGpu, indexCount: 6, expressIds: [10], modelIndices: [2],
         origin: [5, 6, 7] as [number, number, number], bindGroup: {} as GPUBindGroup,
       };
@@ -1272,6 +1292,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.equal(meshes.length, 1);
       assert.equal(meshes[0]!.expressId, 10);
       assert.equal(meshes[0]!.modelIndex, 2);
+      assert.deepEqual(meshes[0]!.material, { roughness: 0.5 });
       assert.deepEqual(Array.from(meshes[0]!.indices), [0, 1, 2], 'dead vertex compacted and degenerate triangle stripped');
       assert.deepEqual(Array.from(meshes[0]!.positions), [0, 0, 0, 1, 0, 0, 0, 0, 1], 'live vertex positions copied in compacted order');
       assert.deepEqual(Array.from(meshes[0]!.normals), [0, 1, 0, 0, 1, 0, 0, 1, 0], 'live vertex normals copied in compacted order');

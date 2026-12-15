@@ -128,6 +128,7 @@ export async function adoptGpuParametricBatches(
         colorKey: entry.bucket.colorKey, color: entry.bucket.color,
         device: options.device, pipeline: options.pipeline, modelIndex: options.modelIndex,
         dispatchHandle: entry.handle,
+        ...(entry.bucket.finish ? { finish: entry.bucket.finish } : {}),
       });
     }
     for (const entry of pending) {

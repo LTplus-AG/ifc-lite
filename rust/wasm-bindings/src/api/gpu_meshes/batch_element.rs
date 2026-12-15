@@ -183,10 +183,16 @@ impl IfcAPI {
                 IfcType::IfcAlignment | IfcType::IfcWindow | IfcType::IfcDoor
             )
             || setup.router.is_material_layer_sliceable(id)
-            || setup.element_material_colors.contains_key(&id)
         {
             return false;
         }
+        let material_colors = match setup.element_material_colors.get(&id).map(Vec::as_slice) {
+            None => None,
+            Some(colors @ [_]) => Some(colors),
+            // The CPU advances its material cursor per emitted submesh. A
+            // descriptor can cover several submeshes, so keep that choice on CPU.
+            Some(_) => return false,
+        };
         let has_openings = setup.void_index.get(&id).is_some_and(|openings| {
             openings
                 .iter()
@@ -198,33 +204,27 @@ impl IfcAPI {
         let fallback_color = element_color
             .unwrap_or_else(|| ifc_lite_processing::style::default_color_for_type(ifc_type.clone()).to_array());
         let style_info = &setup.style_maps.1;
-        let has_finishes = batch_finishes.has_finishes();
         let textures = &setup.texture_index;
         let indexed_colors = &setup.indexed_colour_full;
-        let emitted = setup.router.try_extract_gpu_parametric_element(
+        let emitted = setup.router.try_extract_gpu_parametric_element_styled(
             entity,
             &mut setup.decoder,
             &|item_id| {
                 let mut idx = 0usize;
                 let direct = style_info.get(&item_id).map(|info| info.color);
-                ifc_lite_processing::style::resolve_submesh_color(direct, None, &mut idx, fallback_color)
+                let color = ifc_lite_processing::style::resolve_submesh_color(direct, material_colors, &mut idx, fallback_color);
+                let source = if direct.is_some() {
+                    StyleSource::Style(item_id)
+                } else if material_colors.is_some() {
+                    StyleSource::Unstyled
+                } else {
+                    element_source
+                };
+                let finish = batch_finishes.for_source(source)
+                    .map(|f| [f.metallic.unwrap_or(f32::NAN), f.roughness.unwrap_or(f32::NAN)]);
+                (color, finish)
             },
-            &|item_id| {
-                if textures.contains_key(&item_id) || indexed_colors.contains_key(&item_id) {
-                    return true;
-                }
-                if has_finishes {
-                    let src = if style_info.contains_key(&item_id) {
-                        StyleSource::Style(item_id)
-                    } else {
-                        element_source
-                    };
-                    if batch_finishes.for_source(src).is_some() {
-                        return true;
-                    }
-                }
-                false
-            },
+            &|item_id| textures.contains_key(&item_id) || indexed_colors.contains_key(&item_id),
             &mut state.gpu_parametric,
         );
         if emitted {

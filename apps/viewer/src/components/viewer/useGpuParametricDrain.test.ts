@@ -27,22 +27,29 @@ const coordinateInfo: CoordinateInfo = {
   wasmRtcFrame: { ...BOX.min, needsShift: false },
 };
 
-function ifgp(records: readonly { id: number; red: number }[]): ArrayBuffer {
-  const stride = 164;
+function ifgp(records: readonly { id: number; red: number }[], finish?: { metallic: number; roughness: number }): ArrayBuffer {
+  const finishBytes = finish ? 8 : 0;
+  const stride = 164 + finishBytes;
   const view = new DataView(new ArrayBuffer(12 + records.length * stride));
   view.setUint32(0, 0x50474649, true);
   view.setUint32(4, 1, true);
   view.setUint32(8, records.length, true);
   records.forEach(({ id, red }, i) => {
     const off = 12 + stride * i;
+    if (finish) view.setUint32(off, 0x8000_0000, true);
     view.setUint32(off + 4, id, true);
     view.setFloat32(off + 8, red, true);
     view.setFloat32(off + 20, 1, true);
     IDENTITY_3X4.forEach((value, j) => view.setFloat64(off + 24 + j * 8, j === 3 ? id * 10 : value, true));
-    view.setUint32(off + 120, 40, true);
-    view.setFloat32(off + 128, 2, true);
-    view.setFloat32(off + 132, 1, true);
-    view.setFloat32(off + 136, 1, true);
+    view.setUint32(off + 120, 40 + finishBytes, true);
+    if (finish) {
+      view.setFloat32(off + 124, finish.metallic, true);
+      view.setFloat32(off + 128, finish.roughness, true);
+    }
+    const payload = off + 124 + finishBytes;
+    view.setFloat32(payload + 4, 2, true);
+    view.setFloat32(payload + 8, 1, true);
+    view.setFloat32(payload + 12, 1, true);
   });
   return view.buffer as ArrayBuffer;
 }
@@ -162,7 +169,7 @@ END-ISO-10303-21;`);
 }
 
 const local = (id: number) => BIAS + id;
-const enqueue = (records: Parameters<typeof ifgp>[0]) => enqueueGpuParametricBlobs(MODEL, [ifgp(records)], gpuParametricGeneration());
+const enqueue = (...args: Parameters<typeof ifgp>) => enqueueGpuParametricBlobs(MODEL, [ifgp(...args)], gpuParametricGeneration());
 
 async function waitFor(predicate: () => boolean): Promise<void> {
   for (let i = 0; i < 200; i++) {
@@ -174,7 +181,9 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 
 test('IFGP fallback keeps good neighbours and remeshes a multi-colour federated entity once (#13182)', async (t) => {
   const { inputs, copies, cpuRequests, scene } = await testDrain(t);
-  enqueue([{ id: 11, red: 0 }, { id: 12, red: 0 }, { id: 13, red: 0 }, { id: 12, red: 1 }]);
+  // #13658: the surviving batch must retain the authored finish after compaction.
+  const finish = { metallic: 0.5, roughness: 0.25 };
+  enqueue([{ id: 11, red: 0 }, { id: 12, red: 0 }, { id: 13, red: 0 }, { id: 12, red: 1 }], finish);
   await waitFor(() => inputs.length === 2);
   inputs[0]!.flags.resolve(new Uint32Array(3));
   assert.deepEqual(scene.getGpuTessellatedBatches?.(), []);
@@ -187,6 +196,7 @@ test('IFGP fallback keeps good neighbours and remeshes a multi-colour federated 
   assert.deepEqual(scene.getGpuTessellatedBatches?.().map((batch) => ({ ids: batch.expressIds, models: batch.modelIndices })), [
     { ids: [local(11), local(13)], models: [1, 1] },
   ]);
+  assert.deepEqual(scene.getGpuTessellatedBatches?.()[0]?.finish, finish);
   assert.deepEqual(copies, [[0, 0, 144], [288, 144, 144]]);
   for (const id of [11, 13]) {
     assert.ok(scene.getGpuTessellatedEntityBounds?.(local(id), 1));

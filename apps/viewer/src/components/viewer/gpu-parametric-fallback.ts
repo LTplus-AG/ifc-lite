@@ -84,7 +84,7 @@ export function filterCpuReplacedBuckets(
     const revolved = keep(b.revolved);
     const surfaceSweep = keep(b.surfaceSweep);
     if (parametric.length + arbitrary.length + sweptDisk.length + revolved.length + surfaceSweep.length > 0) {
-      out.push({ colorKey: b.colorKey, color: b.color, parametric, arbitrary, sweptDisk, revolved, surfaceSweep });
+      out.push({ ...b, parametric, arbitrary, sweptDisk, revolved, surfaceSweep });
     }
   }
   return out;

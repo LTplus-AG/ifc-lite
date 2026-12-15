@@ -305,11 +305,11 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
 }
 
 /// #13710 review (Astra): a parse's peak depends on its geometry. Round
-/// columns peak past 100x the model, so a worker held to a fixed multiple of
-/// it refused valid models; under the defaults it is held to what the budget
-/// leaves beside the model, and they parse.
+/// columns peak at up to 102x the model, which 48x refused. They parse at
+/// the default factor alone: the 32 MiB floor [`start_with`] sets is below
+/// 128x this model, so the 1 GiB default floor does not decide it.
 #[test]
-fn curved_geometry_parses_under_the_default_charge() {
+fn curved_geometry_parses_under_the_default_factor() {
     let mut server = start_with("curved", &[("IFC_MEM_BUDGET_MB", "4096")]);
     let model = columns(20_000);
     for route in ["/api/v1/parse", "/api/v1/parse/parquet"] {

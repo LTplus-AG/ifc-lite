@@ -102,6 +102,16 @@ parses whole in about 2 s) is killed, and its stream ends in an error or its
 data model is not cached. Raise `IFC_STREAM_IDLE_TIMEOUT_SECS` for models
 that need more.
 
+A stream reads its worker's output one frame at a time, as its client takes
+it, so a client that stops reading parks the worker at its pipe. A paused or
+trickling client so holds its slot, its charge and its worker until the
+connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
+default; `0` leaves it unbounded), as on main. The worker cuts geometry
+batches into frames of about 8 MiB. While the server turns a frame into an
+event it holds a few copies of it (the decoded meshes, the JSON, the SSE
+line), which are not charged: a few tens of MiB per stream, more for a
+single mesh larger than a frame, which is never cut.
+
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back
 after the worker exits, so the result is never held by both processes. On

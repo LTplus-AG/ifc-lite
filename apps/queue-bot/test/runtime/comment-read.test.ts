@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readWorld } from '../../src/github/read-world.js';
+import { advanceCursor, PENDING_MAX } from '../../src/runtime/state.js';
 import type { RawComment } from '../../src/github/read-world-query.js';
 import { POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness } from '../github/fake-github.js';
@@ -39,12 +40,12 @@ describe('comment windows (#13724)', () => {
   it.each([
     ['PR #1', 1, [gql(11, '/queue hold'), null], []],
     ['the control issue', 77, [], [null, gql(10, '/queue pause')]],
-  ] as const)('reads %s by REST since the last read when its window has a null comment', async (_, n, on1, control) => {
+  ] as const)('reads %s by REST from the hour of the last read when its window has a null comment', async (_, n, on1, control) => {
     const { client, restCalls } = setup({ policy: CONTROL, prs: [rawPr(1, { comments: { nodes: [...on1] } })], control: [...control] }, { [n]: [rest(12, '/queue release'), rest(13, 'plain words')] });
     const { world } = await read(client);
     expect(world.commands.map((c) => c.commentId)).toContain(12);
     expect(restCalls(n)).toHaveLength(1);
-    expect(new URL(restCalls(n)[0].url).searchParams.get('since')).toBe(iso(READ_AT));
+    expect(new URL(restCalls(n)[0].url).searchParams.get('since')).toBe('2026-12-01T11:00:00.000Z'); // READ_AT is 11:50; a whole hour repeats the URL
   });
 
   it('reads a window that newer comments overran by REST, so a command pushed out is still handed over', async () => {
@@ -100,6 +101,20 @@ describe('comment windows (#13724)', () => {
     const { world } = await read(client, { ...CURSOR, pending: [release] });
     expect(world.commands).toEqual([release]);
     expect(gh.calls('GET', `${API}/collaborators/maintainer/permission`)).toHaveLength(0);
+  });
+
+  it('trusts a control window of 40 comments: its window is 50, not 30', async () => {
+    const forty = Array.from({ length: 40 }, (_, i) => gql(100 + i, `chatter ${i}`));
+    const { client, restCalls } = setup({ policy: CONTROL, control: forty });
+    await read(client);
+    expect(restCalls(77)).toHaveLength(0);
+  });
+
+  it('keeps the newest PENDING_MAX deferred commands and never repeats a seen id', () => {
+    const cmds = Array.from({ length: PENDING_MAX + 2 }, (_, i) => ({ commentId: i + 1, target: 1, author: 'm', authorCanWrite: true, body: '/queue hold', grokRun: null, createdAt: NOW }));
+    const next = advanceCursor({ since: 0, seen: [1] }, cmds, cmds.slice(1).map((c) => c.commentId));
+    expect(next.seen).toEqual([1]);
+    expect(next.pending?.map((c) => c.commentId)).toEqual(cmds.slice(2).map((c) => c.commentId));
   });
 
   it('moves `readAt` to 5 minutes before this read, never back', async () => {

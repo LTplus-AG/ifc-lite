@@ -388,7 +388,7 @@ describe('runTick', () => {
     const { report } = await runTick(deps(storage, harness(), async (o) => ({ ...(await read(o)), readAt: T0 - 300_000 })));
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [98], readAt: T0 - 300_000, pending: [{ ...release, body: '/queue release', grokRun: 'r-7' }] });
     expect(report.commands.map((c) => c.commentId)).toEqual([98]); // the pending one is reported once, when it applies
-    const long = { ...release, body: `/queue release ${'y'.repeat(600)}` };
+    const long = { ...release, body: `/queue hold ${'y'.repeat(600)}` }; // a hold takes a reason
     await runTick(deps(storage, harness(), stubRead(() => ({ prs: [pr(42, { readIncomplete: true })], commands: [long] }))));
     expect((storage.data.get('cursor') as { pending: { body: string }[] }).pending[0].body).toHaveLength(500);
   });

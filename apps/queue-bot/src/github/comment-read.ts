@@ -16,14 +16,16 @@
 import type { Command, Millis } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { LabelEventCache } from './label-provenance.js';
-import { grokMarker, headAtComment, isBotComment, isQueueCommand, type RawComment, type RawPr } from './read-world-query.js';
+import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
 import type { WorkflowApprovalAnchor } from './workflow-approval.js';
 
 const REST_PAGES = 10;
+const HOUR_MS = 3_600_000;
 /** A comment made this long before a read may still have been missing from it (clock skew, replication). */
 export const READ_SKEW_MS = 5 * 60_000;
 
+/** Which `/queue` comments were already handed to a tick. */
 export interface CommandCursor {
   /** Comments older than this are never commands (set at first boot: no replay of history). */
   since: Millis;
@@ -44,19 +46,17 @@ export interface CommandCursor {
 /** One target's comment window as GraphQL returned it, oldest first. A PR read twice has a window per copy. */
 export interface CommentWindow {
   target: number | 'control';
-  issue: number;
   nodes: ReadonlyArray<RawComment | null>;
-  size: number;
 }
 
 /** True when the window holds every comment created at or after `floor`, each readable. */
-export function covers(w: CommentWindow, floor: Millis): boolean {
+function covers(w: CommentWindow, floor: Millis): boolean {
   for (let i = w.nodes.length - 1; i >= 0; i--) {
     const c = w.nodes[i];
     if (c === null) return false;
     if (Date.parse(c.createdAt) < floor) return true;
   }
-  return w.nodes.length < w.size;
+  return w.nodes.length < (w.target === 'control' ? CONTROL_COMMENT_WINDOW : PR_COMMENT_WINDOW);
 }
 
 interface RestComment {
@@ -68,7 +68,7 @@ interface RestComment {
 }
 
 async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis): Promise<RawComment[]> {
-  const since = new Date(floor).toISOString();
+  const since = new Date(floor - (floor % HOUR_MS)).toISOString(); // a whole hour: the URL repeats, so a repeat read can be a free 304
   const rows = await client.paginate<RestComment>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
   if (rows.length >= REST_PAGES * 100) throw new Error(`#${issue} has ${REST_PAGES * 100} or more comments since ${since}; the tick stops rather than skip one (#13724)`);
   return rows.map((r) => ({
@@ -84,14 +84,14 @@ async function restComments(client: GitHubClient, api: string, issue: number, fl
  * Every target's readable comments: its windows' when they all cover, else those and a REST read since `readAt`,
  * merged by id, oldest first. Null nodes are dropped: once covered, a null is older than the last read, or REST read it.
  */
-export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], cursor: CommandCursor): Promise<Map<number | 'control', RawComment[]>> {
+export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], cursor: CommandCursor, controlIssue: number): Promise<Map<number | 'control', RawComment[]>> {
   const floor = cursor.readAt ?? cursor.since;
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
   const out = new Map<number | 'control', RawComment[]>();
   for (const [target, ws] of byTarget) {
     const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null);
-    if (!ws.every((w) => covers(w, floor))) read.push(...(await restComments(client, api, ws[0].issue, floor)));
+    if (!ws.every((w) => covers(w, floor))) read.push(...(await restComments(client, api, target === 'control' ? controlIssue : target, floor)));
     const byId = new Map(read.map((c) => [c.databaseId, c]));
     out.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
   }
@@ -104,7 +104,8 @@ export async function collectCommands(
   api: string,
   comments: ReadonlyMap<number | 'control', readonly RawComment[]>,
   cursor: CommandCursor,
-  prOf: (target: number | 'control') => { pr: RawPr; seenAt: Millis } | null,
+  prs: ReadonlyMap<number, RawPr>,
+  seenAt: (pr: RawPr) => Millis,
 ): Promise<Command[]> {
   const pending = cursor.pending ?? [];
   const seen = new Set([...cursor.seen, ...pending.map((c) => c.commentId)]);
@@ -118,7 +119,7 @@ export async function collectCommands(
     const author = comment.author?.login ?? '';
     if (author && !permission.has(author)) permission.set(author, await canWrite(client, api, author));
     const updatedAt = Date.parse(comment.updatedAt ?? '');
-    const on = prOf(target);
+    const pr = typeof target === 'number' ? prs.get(target) : undefined;
     out.push({
       commentId: comment.databaseId,
       target,
@@ -128,7 +129,7 @@ export async function collectCommands(
       grokRun: grokMarker(comment.body),
       createdAt,
       updatedAt: Number.isFinite(updatedAt) ? Math.max(updatedAt, createdAt) : createdAt,
-      prHeadSha: on ? headAtComment(on.pr, createdAt, on.seenAt) : null,
+      prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
     });
   }
   return out.sort((a, b) => a.createdAt - b.createdAt || a.commentId - b.commentId);

@@ -22,7 +22,7 @@
  * which Cloudflare applies atomically.
  */
 
-import { commandText, grokRunOf } from '../core/commands.js';
+import { commandLines, grokRunOf } from '../core/commands.js';
 import { emptyMemory, type Command, type DoMemory, type Millis, type World } from '../core/world.js';
 import type { OutcomeStatus, PreparedAction } from '../github/apply-types.js';
 import type { CommandCursor } from '../github/read-world.js';
@@ -123,13 +123,13 @@ export function pruneLedger(ledger: Record<string, LedgerEntry>, now: Millis): R
  * they apply later without a re-read that newer comments could push out of the window (#13724). Keeps the newest ids.
  */
 export function advanceCursor(cursor: CommandCursor, commands: readonly Command[], deferred: readonly number[]): CommandCursor {
-  const handed = commands.filter((c) => !deferred.includes(c.commentId)).map((c) => c.commentId);
-  const seen = [...cursor.seen, ...handed.filter((id) => !cursor.seen.includes(id))].slice(-CURSOR_MAX);
-  const pending = commands
-    .filter((c) => deferred.includes(c.commentId))
-    .slice(-PENDING_MAX)
-    .map((c) => ({ ...c, grokRun: grokRunOf(c), body: commandText(c.body).find((l) => /^\s*\/queue(\s|$)/i.test(l))?.slice(0, 500) ?? '' }));
-  return { since: cursor.since, seen, ...(pending.length > 0 ? { pending } : {}) };
+  const seen = [...cursor.seen];
+  const pending: Command[] = [];
+  for (const c of commands) {
+    if (deferred.includes(c.commentId)) pending.push({ ...c, grokRun: grokRunOf(c), body: commandLines(c.body).join('\n').slice(0, 500) });
+    else if (!seen.includes(c.commentId)) seen.push(c.commentId);
+  }
+  return { since: cursor.since, seen: seen.slice(-CURSOR_MAX), ...(pending.length > 0 ? { pending: pending.slice(-PENDING_MAX) } : {}) };
 }
 
 export function snapshot(memory: DoMemory, at: Millis, extra: Pick<StatusSnapshot, 'ok' | 'error' | 'requests' | 'switches' | 'actions' | 'shadowed' | 'holdLabel' | 'controlIssue' | 'failingSince' | 'stopPaged'>): StatusSnapshot {

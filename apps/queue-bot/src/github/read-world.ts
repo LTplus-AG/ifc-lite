@@ -43,8 +43,6 @@ import {
   type RawContextsBatchPage,
   type RawContextsPage,
   type RawPr,
-  CONTROL_COMMENT_WINDOW,
-  PR_COMMENT_WINDOW,
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
@@ -56,7 +54,6 @@ import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-appr
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
-/** Which `/queue` comments were already handed to a tick. */
 export type { CommandCursor } from './comment-read.js';
 
 export interface PrMeta {
@@ -110,7 +107,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const comments = await readComments(client, api, raws.windows, opts.cursor);
+  const comments = await readComments(client, api, raws.windows, opts.cursor, policy.controlIssue);
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
@@ -136,8 +133,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-  const byNumber = new Map(raws.prs.map((pr) => [pr.number, pr]));
-  const commands = await collectCommands(client, api, comments, opts.cursor, (t) => { const pr = typeof t === 'number' ? byNumber.get(t) : undefined; return pr ? { pr, seenAt: seenAt(pr) } : null; });
+  const commands = await collectCommands(client, api, comments, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -208,11 +204,11 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
         const extra = r[`pr${n}`];
         if (extra?.state === 'OPEN') found.push(extra); else if (extra) closed.push(n); else if (extra === null) incomplete = true;
       }
-      if (r.control) windows.push({ target: 'control', issue: policy.controlIssue, nodes: r.control.comments.nodes, size: CONTROL_COMMENT_WINDOW });
+      if (r.control) windows.push({ target: 'control', nodes: r.control.comments.nodes });
     }
     for (const pr of found) {
       addPrNode(byNumber, pr);
-      windows.push({ target: pr.number, issue: pr.number, nodes: pr.comments.nodes, size: PR_COMMENT_WINDOW });
+      windows.push({ target: pr.number, nodes: pr.comments.nodes });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;

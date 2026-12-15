@@ -57,9 +57,9 @@ function run(gateway: FlowHost['bcfWrites'], transport: FetchTransport, title = 
     registry: createStandardRegistry(), features: headlessFeatures() });
 }
 /**
- * Hold every fetch until two have arrived. An arrival counts even when its
- * fetch fails, so one host's network error cannot leave the other waiting
- * until the test times out.
+ * Hold every fetch until two have arrived. A failed fetch counts as an
+ * arrival and opens the barrier at once, so a network error fails the test's
+ * assertions instead of leaving a host waiting until the timeout.
  */
 function barrierTransport(transport: FetchTransport) {
   let arrivals = 0;
@@ -67,10 +67,14 @@ function barrierTransport(transport: FetchTransport) {
   const barrier = new Promise<void>(resolve => { release = resolve; });
   const held: FetchTransport = async (url, init) => {
     try {
-      return await transport(url, init);
-    } finally {
+      const response = await transport(url, init);
       if (++arrivals === 2) release();
       await barrier;
+      return response;
+    } catch (error) {
+      arrivals += 1;
+      release();
+      throw error;
     }
   };
   return { held, arrivals: () => arrivals };
@@ -606,7 +610,7 @@ describe('native durable BCF publication (#7374)', () => {
     const results = await Promise.allSettled([restored, competing].map(host => host.check(entry.id, {
       token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous.held,
     })));
-    expect(simultaneous.arrivals()).toBe(4); // Two resumers each complete the populated and empty next page.
+    expect(simultaneous.arrivals()).toBe(4); // Two resumers each fetch the populated and empty next page.
     expect(results.filter(result => result.status === 'fulfilled').length).toBe(1);
     expect(results.filter(result => result.status === 'rejected').length).toBe(1);
     const guid = [...peer.state.topics.keys()][0];
@@ -618,7 +622,7 @@ describe('native durable BCF publication (#7374)', () => {
     expect(await readdir(first)).not.toContain(`${entry.id}.check-17.json`);
   }, 30000); // #9165: 16 durable recovery checks plus two fresh hosts, like its neighbours.
 
-  it('releases the two-host barrier when one fetch fails', async () => {
+  it('releases the two-host barrier when one fetch fails (#9165 check16 timeout)', async () => {
     let calls = 0;
     const flaky: FetchTransport = async () => {
       if (++calls === 1) throw new TypeError('fetch failed');
@@ -626,8 +630,9 @@ describe('native durable BCF publication (#7374)', () => {
     };
     const { held } = barrierTransport(flaky);
     const url = new URL('http://127.0.0.1/');
-    const settled = await Promise.allSettled([held(url, {}), held(url, {})]);
-    expect(settled.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const [failed, passed] = await Promise.allSettled([held(url, {}), held(url, {})]);
+    expect(failed).toMatchObject({ status: 'rejected', reason: new TypeError('fetch failed') });
+    expect(passed.status === 'fulfilled' && await passed.value.text()).toBe('ok');
   });
 
   it('refuses generation257 before sending while all256 real-effect receipts remain readable (#7374)', async () => {

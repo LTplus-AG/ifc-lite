@@ -377,7 +377,7 @@ The world query reads the 30 newest comments per PR and the 50 newest on the con
 
 A command on a PR read in part waits (see `PlanContext.readInPart`). It is kept in `CommandCursor.pending` with its command line, marker and author permission, so it applies once the PR reads in full even after newer comments push it out of the window, and its author's permission is not asked again. A pending command whose comment is gone from a read that covers its time was deleted, and is dropped.
 
-Workflow approvals read only the window. A null after the latest approval may be a newer approval that blocks, so it binds nothing; a null before it cannot be, so a fresh approval clears it.
+Workflow approvals read only the window. A null after the latest approval may be a newer approval that blocks, so it binds nothing; a null before it cannot be, so a fresh approval clears it. While a null may hide it, the stored approval is kept but approves nothing. A pending command's head is taken again from the read that applies it.
 
 `/queue decide` is judged by when its comment was last edited (`Command.updatedAt`), not when the tick reads it. When the plan takes a decision's default it records it as the answer, so an answer written in time but first read after that is still late.
 

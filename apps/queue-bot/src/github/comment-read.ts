@@ -120,7 +120,11 @@ export async function collectCommands(
   const pending = (cursor.pending ?? []).filter((c) => listed.has(c.commentId) || !comments.has(c.target) || c.createdAt < floor);
   const seen = new Set([...cursor.seen, ...pending.map((c) => c.commentId)]);
   const permission = new Map<string, boolean>();
-  const out: Command[] = [...pending];
+  // A pending command was read on a PR read in part: its head is taken again from this read (#13724 review).
+  const out: Command[] = pending.map((c) => {
+    const pr = typeof c.target === 'number' ? prs.get(c.target) : undefined;
+    return pr ? { ...c, prHeadSha: headAtComment(pr, c.createdAt, seenAt(pr)) } : c;
+  });
   for (const [target, list] of comments) for (const comment of list) {
     if (comment.databaseId === null || seen.has(comment.databaseId) || isBotComment(comment)) continue;
     const createdAt = Date.parse(comment.createdAt);
@@ -153,6 +157,7 @@ async function canWrite(client: GitHubClient, api: string, login: string): Promi
     const res = await client.get<{ permission: string }>(`${api}/collaborators/${login}/permission`);
     return WRITE_PERMISSIONS.has(res.data.permission);
   } catch {
+    /* swallow-ok: an unreadable permission is no permission; the command is refused with a reply */
     return false;
   }
 }

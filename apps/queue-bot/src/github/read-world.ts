@@ -142,9 +142,12 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
   const compare = workflowComparisonBudget(client, api);
+  const unread = new Set(raws.prs.filter((r) => r.comments.nodes.includes(null)).map((r) => r.number));
   for (const pr of prs) {
     const key = String(pr.number);
-    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    const prior = opts.cursor.heads?.[key]?.workflowApproval;
+    // A null comment may hide the approval: keep its anchor for the next read, approve nothing now (#13724 review).
+    const approval = pr.workflowApproval === null && unread.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
     if (approval) heads[key].workflowApproval = approval;
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });

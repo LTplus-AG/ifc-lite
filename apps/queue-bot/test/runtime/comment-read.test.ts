@@ -98,8 +98,8 @@ describe('comment windows (#13724)', () => {
     const release = { commentId: 12, target: 1, author: 'maintainer', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: NOW - 3_000_000 };
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(1, { comments: { nodes: [gql(12, '/queue release', NOW - 3_000_000)] } })] });
-    const { world } = await read(client, { ...CURSOR, pending: [release] });
-    expect(world.commands).toEqual([release]);
+    const { world } = await read(client, { ...CURSOR, pending: [{ ...release, prHeadSha: 'from the partial read' }] });
+    expect(world.commands).toEqual([{ ...release, prHeadSha: null }]); // its head is taken again: #1 is first seen now, after the comment
     expect(gh.calls('GET', `${API}/collaborators/maintainer/permission`)).toHaveLength(0);
   });
 
@@ -131,6 +131,15 @@ describe('comment windows (#13724)', () => {
     const { gh, client } = harness();
     scriptRepo(gh, s as Parameters<typeof scriptRepo>[1]);
     expect((await read(client)).readAt).toBe(READ_AT);
+  });
+
+  it('keeps a PR\'s workflow approval anchor while a null comment may hide the approval', async () => {
+    const anchor = { commentId: 3, atHeadSha: 'a'.repeat(40) };
+    const { client } = setup({ prs: [rawPr(5, { comments: { nodes: [null] } })] }, { 5: [] });
+    const cursor = { ...CURSOR, heads: { '5': { sha: rawPr(5).headRefOid, at: CURSOR.since, workflowApproval: anchor } } };
+    const r = await read(client, cursor);
+    expect(r.heads?.['5'].workflowApproval).toEqual(anchor);
+    expect(r.world.prs[0].workflowApproval).toBeNull(); // nothing is approved on it this tick
   });
 
   it('trusts a control window of 40 comments: its window is 50, not 30', async () => {

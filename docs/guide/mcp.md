@@ -444,10 +444,10 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     Do not copy a digest an MCP client reports back: the client can show you
     one graph and send another. Changing the graph or an input invalidates the
     configured grant. Repeat the flag for every approved external request.
-    `describe_flow` reports the same verdict `run_flow` would apply without
+    `describe_flow` applies `run_flow`'s capability authorization without
     Player inputs: a malformed capability, an ungranted external request or a
     malformed host grant comes back as `ok: false` with `grantError` saying
-    which. It takes no inputs, so for a graph approved with Player inputs it
+    which. It does not check secret references or the environment. It takes no inputs, so for a graph approved with Player inputs it
     reports `grantError` and the secret nodes as unavailable even though
     `run_flow` with those inputs is authorized.
 

@@ -26,59 +26,57 @@ const MIN_ENCODED_MESH: usize = 4 + 8 + 4 + 8 * 3 + 16 + 2 + 1 + 1 + 24;
 /// the SSE line), none charged, so frames stay small whatever the model.
 pub(crate) const BATCH_FRAME_BYTES: usize = 8 << 20;
 
-/// About what `mesh` encodes to: every buffer, the texture's pixels (one
-/// copy per mesh on the wire, though shared in memory) and the text.
-fn encoded_len(mesh: &ifc_lite_processing::MeshData) -> usize {
-    let floats = mesh.positions.len() + mesh.normals.len() + mesh.indices.len();
-    let uvs = mesh.uvs.as_ref().map_or(0, Vec::len);
-    let pixels = (mesh.texture.as_ref())
-        .and_then(|texture| texture.rgba.as_ref())
-        .map_or(0, |rgba| rgba.len());
-    let text: usize = [&mesh.global_id, &mesh.name, &mesh.presentation_layer, &mesh.material_name]
-        .iter()
-        .map(|text| text.as_ref().map_or(0, String::len))
-        .chain(mesh.properties.iter().flatten().map(|(k, v)| k.len() + v.len() + 16))
-        .sum();
-    (floats + uvs) * 4 + pixels + text + mesh.ifc_type.len() + 256
-}
-
-/// `meshes` cut into runs that each encode to about [`BATCH_FRAME_BYTES`] at
-/// most; a mesh larger than that alone is a run of its own.
-pub(crate) fn frame_runs(meshes: &[ifc_lite_processing::MeshData]) -> Vec<std::ops::Range<usize>> {
-    let (mut runs, mut start, mut bytes) = (Vec::new(), 0, 0);
-    for (i, mesh) in meshes.iter().enumerate() {
-        let len = encoded_len(mesh);
-        if i > start && bytes + len > BATCH_FRAME_BYTES {
-            runs.push(start..i);
-            (start, bytes) = (i, 0);
-        }
-        bytes += len;
-    }
-    if start < meshes.len() {
-        runs.push(start..meshes.len());
-    }
-    runs
-}
-
 /// Encode one batch: its number, its baked basis, its meshes and their
 /// finishes (`finishes[i]` is `meshes[i]`'s; missing ones are unauthored).
+#[cfg(test)]
 pub(crate) fn encode_batch(
     batch_number: usize,
     baked_basis: Option<&[f64; 16]>,
     meshes: &[ifc_lite_processing::MeshData],
     finishes: &[Option<SpecularMaterial>],
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(meshes.iter().map(encoded_len).sum::<usize>() + 160);
-    put_u64(&mut out, batch_number as u64);
-    put_opt(&mut out, baked_basis, |out, basis| {
-        basis.iter().for_each(|v| put_f64(out, *v))
+    let mut number = batch_number - 1;
+    let mut out = Vec::new();
+    encode_batches(&mut number, baked_basis, meshes, finishes, usize::MAX, |batch| {
+        out = batch;
+        true
     });
-    put_u64(&mut out, meshes.len() as u64);
+    out
+}
+
+/// Encode `meshes` as batches, each handed to `send` once what it holds
+/// reaches `bound` bytes, so a batch passes the bound by at most its last
+/// mesh. Each takes the next `number`. Stops when `send` returns `false`.
+pub(crate) fn encode_batches(
+    number: &mut usize,
+    baked_basis: Option<&[f64; 16]>,
+    meshes: &[ifc_lite_processing::MeshData],
+    finishes: &[Option<SpecularMaterial>],
+    bound: usize,
+    mut send: impl FnMut(Vec<u8>) -> bool,
+) {
+    let (mut out, mut count_at, mut count) = (Vec::new(), 0, 0u64);
     for (i, mesh) in meshes.iter().enumerate() {
+        if count == 0 {
+            *number += 1;
+            put_u64(&mut out, *number as u64);
+            put_opt(&mut out, baked_basis, |out, basis| {
+                basis.iter().for_each(|v| put_f64(out, *v))
+            });
+            count_at = out.len();
+            put_u64(&mut out, 0);
+        }
         let finish = finishes.get(i).copied().flatten().unwrap_or_default();
         encode_mesh(&mut out, mesh, finish);
+        count += 1;
+        if out.len() >= bound || i + 1 == meshes.len() {
+            out[count_at..count_at + 8].copy_from_slice(&count.to_le_bytes());
+            count = 0;
+            if !send(std::mem::take(&mut out)) {
+                return;
+            }
+        }
     }
-    out
 }
 
 /// Decode what [`encode_batch`] wrote.

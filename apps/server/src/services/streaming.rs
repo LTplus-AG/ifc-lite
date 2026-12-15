@@ -23,7 +23,7 @@
 
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
-use crate::parse_worker::mesh_codec::{decode_batch, encode_batch, frame_runs};
+use crate::parse_worker::mesh_codec::{decode_batch, encode_batches, BATCH_FRAME_BYTES};
 use crate::parse_worker::protocol::{from_cbor, to_cbor};
 use crate::parse_worker::{Emit, Frame, FrameCredit, Job, JobKind, Mode, Tag, Worker};
 use crate::routes::parse::{DataModelFill, ParseQuery};
@@ -351,17 +351,13 @@ impl ProcessingSink for FrameSink<'_> {
         if let Some(mesh) = meshes.last() {
             self.last_type = mesh.ifc_type.clone();
         }
+        let (emit, broken) = (self.emit, &mut self.broken);
         let finishes = std::mem::take(&mut self.finishes);
-        let n = finishes.len();
-        for run in frame_runs(meshes) {
-            if self.broken {
-                break;
-            }
-            self.batch_number += 1;
-            let finishes = &finishes[run.start.min(n)..run.end.min(n)];
-            let batch = encode_batch(self.batch_number, self.baked_basis.as_ref(), &meshes[run], finishes);
-            self.broken |= self.emit.frame(Tag::Batch, &batch).is_err();
-        }
+        let basis = self.baked_basis.as_ref();
+        encode_batches(&mut self.batch_number, basis, meshes, &finishes, BATCH_FRAME_BYTES, |batch| {
+            *broken |= emit.frame(Tag::Batch, &batch).is_err();
+            !*broken
+        });
         let progress = StreamEvent::Progress {
             processed,
             total,

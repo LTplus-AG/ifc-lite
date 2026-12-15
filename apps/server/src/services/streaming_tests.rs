@@ -148,7 +148,7 @@ async fn issue_7782_d66_stream_option_reaches_router() {
 
 /// #13710 round 9 (Astra): the server holds a few uncharged copies of each
 /// frame, so a batch is cut into frames of at most about
-/// [`BATCH_FRAME_BYTES`]. Here one surface instanced 400 times, about 96 MiB
+/// [`BATCH_FRAME_BYTES`] plus one mesh. Here one surface instanced 400 times, about 96 MiB
 /// in one batch, the shape that took a 1 GiB box down.
 #[test]
 fn an_instanced_surface_batch_is_cut_into_small_frames() {
@@ -186,8 +186,9 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     let frames = emit.0.into_inner().unwrap();
     let batches: Vec<_> = frames.iter().filter(|(tag, _)| *tag == Tag::Batch).collect();
     assert!(batches.len() > 1, "the batch went out whole");
+    let one = crate::parse_worker::mesh_codec::encode_batch(1, None, &meshes[..1], &[]).len();
     let largest = batches.iter().map(|(_, b)| b.len()).max().unwrap();
-    assert!(largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
+    assert!(largest < BATCH_FRAME_BYTES + one, "a {largest}-byte frame");
     let ids: Vec<u32> = batches
         .iter()
         .flat_map(|(_, b)| decode_batch(b).unwrap().2)
@@ -196,35 +197,45 @@ fn an_instanced_surface_batch_is_cut_into_small_frames() {
     assert_eq!(ids, (0..400).collect::<Vec<_>>(), "every mesh, in order");
 }
 
-/// A mesh past the frame bound cannot be cut, and goes alone.
+/// A batch goes out once it reaches the bound, so it passes it by at most
+/// its last mesh; a mesh past the bound is a batch of its own.
 #[test]
-fn a_mesh_past_the_frame_bound_is_a_frame_of_its_own() {
-    use crate::parse_worker::mesh_codec::{frame_runs, BATCH_FRAME_BYTES};
+fn a_batch_passes_the_bound_by_at_most_its_last_mesh() {
+    use crate::parse_worker::mesh_codec::encode_batches;
     let mesh = |vertices: usize| {
         ifc_lite_processing::MeshData::new(1, "IfcSlab".into(), vec![0.0; vertices * 3], vec![], vec![], [0.0; 4])
     };
-    let huge = BATCH_FRAME_BYTES / 12 + 1;
-    assert_eq!(frame_runs(&[mesh(3), mesh(huge), mesh(3)]), vec![0..1, 1..2, 2..3]);
-    assert_eq!(frame_runs(&[mesh(3), mesh(3)]), vec![0..2]);
-    assert!(frame_runs(&[]).is_empty());
+    let counts = |meshes: &[ifc_lite_processing::MeshData], bound| {
+        let (mut number, mut counts) = (0, Vec::new());
+        encode_batches(&mut number, None, meshes, &[], bound, |batch| {
+            counts.push(decode_batch(&batch).unwrap().2.len());
+            true
+        });
+        (number, counts)
+    };
+    assert_eq!(counts(&[mesh(3), mesh(10_000), mesh(3)], 1000), (2, vec![2, 1]));
+    assert_eq!(counts(&[mesh(10_000), mesh(3), mesh(3)], 1000), (2, vec![1, 2]));
+    assert_eq!(counts(&[mesh(3), mesh(3)], 1 << 20), (1, vec![2]));
+    assert_eq!(counts(&[], 1000), (0, vec![]));
 }
 
 /// #13710 round 9 review: a texture shared in memory is written once per
-/// mesh, so the frame bound counts its pixels. 100 small meshes sharing one
-/// 1 MiB image must not go out as one 100 MiB frame.
+/// mesh, as CBOR, so the bound is on what is written, not an estimate. 100
+/// small meshes sharing one 256 KiB image are not one 50 MiB frame.
 #[test]
-fn meshes_sharing_a_texture_are_cut_by_their_pixels() {
-    use crate::parse_worker::mesh_codec::{frame_runs, BATCH_FRAME_BYTES};
-    let image = std::sync::Arc::new(vec![0u8; 1 << 20]);
+fn meshes_sharing_a_texture_are_cut_by_what_they_encode_to() {
+    use crate::parse_worker::mesh_codec::{encode_batches, BATCH_FRAME_BYTES};
+    let image = std::sync::Arc::new(vec![0xFFu8; 256 << 10]);
     let meshes: Vec<_> = (0..100)
         .map(|id| {
-            let mut mesh = ifc_lite_processing::MeshData::new(id, "IfcWall".into(), vec![0.0; 9], vec![0.0; 9], vec![0, 1, 2], [1.0; 4]);
+            let mut mesh =
+                ifc_lite_processing::MeshData::new(id, "IfcWall".into(), vec![0.0; 9], vec![0.0; 9], vec![0, 1, 2], [1.0; 4]);
             mesh.uvs = Some(vec![0.0; 6]);
             mesh.texture = Some(ifc_lite_processing::MeshTextureData {
                 texture_id: 1,
                 rgba: Some(std::sync::Arc::clone(&image)),
-                width: 512,
-                height: 512,
+                width: 256,
+                height: 256,
                 url: None,
                 repeat_s: true,
                 repeat_t: true,
@@ -232,10 +243,13 @@ fn meshes_sharing_a_texture_are_cut_by_their_pixels() {
             mesh
         })
         .collect();
-    let runs = frame_runs(&meshes);
-    assert!(runs.len() > 1, "100 copies of a 1 MiB image in one frame");
-    for run in runs {
-        let frame = encode_batch(1, None, &meshes[run], &[]);
-        assert!(frame.len() <= BATCH_FRAME_BYTES, "a {}-byte frame", frame.len());
-    }
+    let one = crate::parse_worker::mesh_codec::encode_batch(1, None, &meshes[..1], &[]).len();
+    let mut sizes = Vec::new();
+    encode_batches(&mut 0, None, &meshes, &[], BATCH_FRAME_BYTES, |batch| {
+        sizes.push(batch.len());
+        true
+    });
+    assert!(sizes.len() > 1, "100 copies of the image in one frame");
+    let largest = sizes.iter().max().unwrap();
+    assert!(*largest < BATCH_FRAME_BYTES + one, "a {largest}-byte frame");
 }

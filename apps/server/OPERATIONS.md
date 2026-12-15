@@ -106,11 +106,12 @@ A stream reads its worker's output one frame at a time, as its client takes
 it, so a client that stops reading parks the worker at its pipe. A paused or
 trickling client so holds its slot, its charge and its worker until the
 connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
-default; `0` leaves it unbounded). The worker cuts geometry
-batches into frames of about 8 MiB. While the server turns a frame into an
-event it holds a few copies of it (the decoded meshes, the JSON, the SSE
-line), which are not charged: a few tens of MiB per stream, more for a
-single mesh larger than a frame, which is never cut.
+default; `0` leaves it unbounded). The worker sends a geometry batch once
+it reaches 8 MiB, so a frame passes that by at most its last mesh. While
+the server turns a frame into an event it holds a few copies of it (the
+decoded meshes, the JSON, the SSE line), which are not charged: a few tens
+of MiB per stream, more for a single mesh larger than 8 MiB, which is never
+cut.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

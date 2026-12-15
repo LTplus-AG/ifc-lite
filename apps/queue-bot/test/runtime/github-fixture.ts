@@ -73,6 +73,7 @@ export interface RepoScript {
   /** Aliased batch PRs returned on the first page (`pr<N>`). */
   extras?: Record<number, RawPr | null>;
   control?: Array<RawComment | null> | null; // null: the issue reads as null
+  writers?: string[]; // logins that hold write; default the policy maintainer
   queueRefs?: Array<{ name: string; sha: string }>;
   stagingRefs?: Array<{ name: string; sha: string }>;
   queueEnabled?: FakeResponse;
@@ -114,6 +115,7 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
     if (query.includes('control:')) repository.control = s.control === null ? null : { comments: { nodes: s.control ?? [] } };
     return { status: 200, body: { data: { rateLimit: { cost: 1, remaining: 4999 }, repository } } };
   });
+  for (const login of s.writers ?? ['louistrue']) gh.on('GET', `${API}/collaborators/${login}/permission`, { status: 200, body: { permission: 'write' } });
   gh.on('GET', `${API}/git/matching-refs/heads/queue/main/`, {
     status: 200,
     body: (s.queueRefs ?? []).map((r) => ({ ref: `refs/heads/${r.name}`, object: { sha: r.sha } })),

@@ -290,11 +290,23 @@ describe('approve-workflows feeds workflowApproval', () => {
     expect(of(actions, 'buildBatch')).toEqual([]);
   });
 
-  it('an unmarked maintainer approval at the current head lets it into this tick\'s batch', () => {
-    const p = WF_PR();
-    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [approve()] }));
+  const bound = (c: Command, by = c.author) => ({ by, atHeadSha: sha('h1'), grokRun: null, commentId: c.commentId });
+
+  it('an unmarked maintainer approval at the current head, the PR\'s latest, lets it into this tick\'s batch', () => {
+    const c = approve();
+    const p = WF_PR({ workflowApproval: bound(c) });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [c] }));
     expect(of(actions, 'buildBatch').map((a) => a.prs)).toEqual([[1]]);
     expect(replies(actions)[0]).toMatch(/approved at h100000/);
+  });
+
+  // #13768 review: the latest approval comment decides; an older maintainer command must not replace a newer one.
+  it('an approval command older than the PR\'s latest approval comment approves nothing', () => {
+    const c = approve();
+    const p = WF_PR({ workflowApproval: { ...bound(c, 'someone'), commentId: c.commentId + 1 } });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [c] }));
+    expect(of(actions, 'buildBatch')).toEqual([]);
+    expect(replies(actions)[0]).toMatch(/Not approved: a newer `\/queue approve-workflows` comment on this PR decides/);
   });
 
   // #13768 review: a null comment after the approval may be a newer one that blocks; the command must not approve.

@@ -18,13 +18,13 @@
  *   verifies the remaining pages at the same head. A truncated file list is completed by REST in the reader.
  */
 
+import { parseCommand } from '../core/commands.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
 import { approvalUnread, labelNames, readIncomplete } from './null-nodes.js';
 
-// Check-run folding lives in check-run-fold.ts; re-exported for existing callers.
-export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js';
+export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js'; // re-exported for existing callers
 export type { RawContext } from './check-run-fold.js';
 
 /** The `Review posted` check: the reviewer's verdict reached the current head. */
@@ -36,8 +36,8 @@ const GROK_MARKER = /<!--\s*grok-bot-run:\s*([A-Za-z0-9._:-]{1,128})\s*-->/;
 const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 /** Optional `Grok-Bot-Finding: <what it fixes>` trailer. */
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
-/** `/queue approve-workflows` on a line of its own. */
-const isApproval = (c: RawComment): boolean => !isBotComment(c) && /^\s*\/queue\s+approve-workflows\s*$/im.test(c.body);
+/** A comment that runs as `/queue approve-workflows`: its first `/queue` line, as `parseCommand` reads it (#13768 review). */
+const isApproval = (c: RawComment): boolean => { const p = !isBotComment(c) && parseCommand(c.body); return !!p && p.kind === 'ok' && p.command.verb === 'approve-workflows'; };
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 

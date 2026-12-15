@@ -98,7 +98,10 @@ export interface CommentRead {
   covered(target: number | 'control', at: Millis): boolean;
   /** PRs with more comments since `floor` than REST reads: read in part, so their commands wait (#13724 review). */
   capped: Set<number>;
-  /** The window with its nulls filled from the REST read when that read accounts for each; else as it came. */
+  /**
+   * The window cut at `now`, as every comment read is. When the REST read accounts for each null, it is the target's
+   * merged comments instead, nulls filled; else the nulls stay and may hide a newer approval (#13768 review).
+   */
   fill(target: number | 'control', nodes: ReadonlyArray<RawComment | null>): ReadonlyArray<RawComment | null>;
 }
 
@@ -114,7 +117,8 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   const viaRest = new Set<number | 'control'>();
   const capped = new Set<number>();
   for (const [target, ws] of byTarget) {
-    const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null);
+    // One made after the tick began may postdate the head it would bind to, by GraphQL as by REST: the next tick reads it.
+    const read = ws.flatMap((w) => w.nodes).filter((c): c is RawComment => c !== null && Date.parse(c.createdAt) < now);
     const floor = floorOf(target);
     if (!ws.every((w) => covers(w, floor))) {
       const issue = target === 'control' ? controlIssue : target;
@@ -128,15 +132,31 @@ export async function readComments(client: GitHubClient, api: string, windows: r
     comments.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
-  // A null after a readable comment made since `floor` is itself that recent, so the REST read listed it (or GitHub hides it).
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
-    const first = nodes.find((c): c is RawComment => c !== null);
-    const floor = floorOf(target);
-    const accounted = viaRest.has(target) && nodes.every((c, i) => c !== null || (i > 0 && nodes[i - 1] !== null && Date.parse((nodes[i - 1] as RawComment).createdAt) >= floor));
-    if (!first || !nodes.includes(null) || !accounted) return nodes;
-    return (comments.get(target) ?? []).filter((c) => Date.parse(c.createdAt) >= Date.parse(first.createdAt));
+    const cut = nodes.filter((c) => c === null || Date.parse(c.createdAt) < now);
+    return viaRest.has(target) && nullsListed(cut, comments.get(target) ?? [], floorOf(target), now) ? (comments.get(target) ?? []) : cut;
   };
   return { comments, covered, capped, fill };
+}
+
+/**
+ * True when the REST rows account for every null: each run of nulls lies after a readable comment made since `floor`,
+ * and REST listed at least as many comments the window lacks between its neighbours. A null REST left out (hidden, or
+ * made after `now`) is not accounted for, so it is not taken for the comment before it (#13768 review).
+ */
+function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly RawComment[], floor: Millis, now: Millis): boolean {
+  const inWindow = new Set(nodes.map((c) => c?.databaseId));
+  const extra = merged.filter((c) => !inWindow.has(c.databaseId)).map((c) => Date.parse(c.createdAt));
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i] !== null) continue;
+    let j = i;
+    while (j < nodes.length && nodes[j] === null) j++;
+    const lo = i > 0 ? Date.parse((nodes[i - 1] as RawComment).createdAt) : Number.NaN;
+    const hi = j < nodes.length ? Date.parse((nodes[j] as RawComment).createdAt) : now;
+    if (!(lo >= floor) || extra.filter((t) => t >= lo && t <= hi).length < j - i) return false;
+    i = j;
+  }
+  return true;
 }
 
 /**
@@ -183,13 +203,8 @@ export async function collectCommands(
   seenAt: (pr: RawPr) => Millis,
   waits: (target: number) => boolean,
   held: Command[],
+  ask: (login: string) => Promise<boolean>,
 ): Promise<Command[]> {
-  const permission = new Map<string, Promise<boolean>>();
-  const ask = (login: string) => {
-    let p = permission.get(login);
-    if (!p) permission.set(login, (p = canWrite(client, api, login)));
-    return p;
-  };
   const stored = cursor.pending ?? [];
   const seen = new Set([...cursor.seen, ...stored.map((c) => c.commentId)]);
   const out: Command[] = [];
@@ -223,6 +238,16 @@ export async function collectCommands(
 }
 
 const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
+
+/** Whether a login holds write on the repo, asked once per login per tick: for commands and the approval a PR reads. */
+export function writeAccess(client: GitHubClient, api: string): (login: string) => Promise<boolean> {
+  const permission = new Map<string, Promise<boolean>>();
+  return (login) => {
+    let p = permission.get(login);
+    if (!p) permission.set(login, (p = canWrite(client, api, login)));
+    return p;
+  };
+}
 
 async function canWrite(client: GitHubClient, api: string, login: string): Promise<boolean> {
   if (!/^[A-Za-z0-9-]{1,39}$/.test(login)) return false; // bots (`name[bot]`) never hold repo write through a comment

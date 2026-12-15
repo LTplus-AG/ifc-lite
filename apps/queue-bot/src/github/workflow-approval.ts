@@ -43,7 +43,7 @@ export async function carryWorkflowApproval(
     return { commentId: approval.commentId, atHeadSha: pr.headSha };
   }
   if (prior?.commentId !== approval.commentId) return undefined;
-  if (policy.readiness.workflowChanges === 'allow' || !pr.changesFiles.some(isWorkflowPath)) return prior;
+  if (!approvalMatters(pr, policy)) return prior;
 
   if (prior.atHeadSha === pr.headSha) {
     pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha };
@@ -57,6 +57,11 @@ export async function carryWorkflowApproval(
     pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha, verifiedHeadSha: pr.headSha };
   }
   return { ...prior, comparison: { headSha: pr.headSha, unchanged } };
+}
+
+/** True when the PR's workflow approval decides its admission: it changes workflow files the policy holds. */
+export function approvalMatters(pr: PrState, policy: QueuePolicy): boolean {
+  return policy.readiness.workflowChanges !== 'allow' && pr.changesFiles.some(isWorkflowPath);
 }
 
 function isWorkflowPath(path: string): boolean {

@@ -145,7 +145,8 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (cmd.prHeadSha !== pr.headSha) {
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }
-      ctx.patchPr(pr.number, (p) => ({ ...p, workflowApproval: { by: cmd.author, atHeadSha: cmd.prHeadSha ?? '', grokRun: null } }));
+      // The PR's approval is its latest approval comment, read with this check (read-world.ts): an older one never replaces it (#13768 review).
+      if (pr.workflowApproval?.commentId !== cmd.commentId) return 'Not approved: a newer `/queue approve-workflows` comment on this PR decides, or this one is no longer among the comments the queue reads. Comment again.';
       return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. This approval carries forward when the queue can verify that the workflow files are unchanged.`;
     }
     case 'train':

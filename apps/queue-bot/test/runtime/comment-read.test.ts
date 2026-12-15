@@ -22,8 +22,8 @@ const CURSOR = { since: NOW - 3_600_000, seen: [], readAt: READ_AT };
 const CONTROL = { status: 200, body: POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77') };
 
 const iso = (at: number) => new Date(at).toISOString();
-const gql = (id: number, body: string, at = NOW - 60_000): RawComment => ({ databaseId: id, body, createdAt: iso(at), author: { login: 'maintainer', __typename: 'User' } });
-const rest = (id: number, body: string, at = NOW - 60_000, type = 'User') => ({ id, body, created_at: iso(at), updated_at: iso(at), user: { login: 'maintainer', type } });
+const gql = (id: number, body: string, at = NOW - 60_000, login = 'maintainer'): RawComment => ({ databaseId: id, body, createdAt: iso(at), author: { login, __typename: 'User' } });
+const rest = (id: number, body: string, at = NOW - 60_000, type = 'User', login = 'maintainer') => ({ id, body, created_at: iso(at), updated_at: iso(at), user: { login, type } });
 
 function setup(s: Parameters<typeof scriptRepo>[1], restComments: Record<number, unknown[]> = {}) {
   const { gh, client } = harness();
@@ -199,7 +199,7 @@ describe('comment windows (#13724)', () => {
 
   it.each([
     ['after an approval older than the last read', [gql(5, '/queue approve-workflows', READ_AT - 60_000), null], true],
-    ['after a recent approval, and REST lists nothing newer', [gql(5, '/queue approve-workflows'), null], false],
+    ['after a recent approval, and REST lists nothing newer (a hidden comment: the maintainer approves again)', [gql(5, '/queue approve-workflows'), null], true],
     ['before the approval', [null, gql(5, '/queue approve-workflows')], false],
   ] as const)('flags the approval unread for a null comment %s only when nothing accounts for it', async (_, nodes, unread) => {
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [...nodes] } })] }, { 1: [] });
@@ -266,5 +266,78 @@ describe('comment windows (#13724)', () => {
     const c = { ...rest(12, '/queue hold'), updated_at: iso(NOW - 1_000) };
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [c] });
     expect((await read(client)).world.commands[0]).toMatchObject({ createdAt: NOW - 60_000, updatedAt: NOW - 1_000 });
+  });
+});
+
+describe('how a workflow approval binds (#13768 review)', () => {
+  const WF_FILES = { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] };
+  const APPROVE = '/queue approve-workflows';
+  const wfPr = (nodes: Array<RawComment | null>) => rawPr(1, { comments: { nodes }, files: WF_FILES });
+  const louis = (id: number, body = APPROVE, at = NOW - 60_000) => gql(id, body, at, 'louistrue');
+  // Head first seen long ago, so an approval made now binds to it.
+  const HEADS = { ...CURSOR, heads: { '1': { sha: rawPr(1).headRefOid, at: CURSOR.since } } };
+
+  it('binds the maintainer\'s approval while they hold write, and nothing once write is revoked', async () => {
+    for (const [writers, by] of [[['louistrue'], 'louistrue'], [[], undefined]] as const) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [wfPr([louis(5)])], writers: [...writers] });
+      expect((await read(client, HEADS)).world.prs[0].workflowApproval?.by).toBe(by);
+    }
+  });
+
+  it('takes a comment as an approval only when its first `/queue` line is one', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([louis(5, `/queue status\n${APPROVE}`)])] });
+    expect((await read(client, HEADS)).world.prs[0].workflowApproval).toBeNull();
+  });
+
+  it('lets a newer unauthorized approval REST finds behind a null decide over an older maintainer command', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, NOW - 120_000), null])] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(5, APPROVE, NOW - 60_000, 'User', 'drive-by')] });
+    gh.on('GET', `${API}/collaborators/drive-by/permission`, { status: 200, body: { permission: 'read' } });
+    const { world } = await read(client, HEADS);
+    expect(world.prs[0].workflowApproval).toBeNull(); // the latest approval comment, not authorized
+    const replies = step(world).actions.flatMap((a) => (a.kind === 'comment' && a.inReplyTo === 4 ? [a.body] : []));
+    expect(replies).toEqual([expect.stringMatching(/^Not approved: a newer `\/queue approve-workflows` comment on this PR decides/)]);
+  });
+
+  it.each([0, 1])('reads no GraphQL comment made at the tick\'s start + %ims, as a command or an approval', async (late) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([gql(4, '/queue hold'), louis(5, APPROVE, NOW + late)])] });
+    const { world } = await read(client, HEADS);
+    expect(world.commands.map((c) => c.commentId)).toEqual([4]);
+    expect(world.prs[0].workflowApproval).toBeNull();
+  });
+
+  it.each([
+    ['REST left it out as made after the tick began', [rest(6, APPROVE, NOW, 'User', 'drive-by')]],
+    ['REST lists only a comment before the null', [rest(6, 'chatter', NOW - 150_000)]],
+    ['REST lists only a comment after the null\'s next neighbour', [rest(6, 'chatter', NOW - 30_000)], [gql(7, 'chatter', NOW - 90_000)]],
+    ['the null may be older than the floor REST reads from', [rest(6, 'chatter', NOW - 60_000)], [], READ_AT - 60_000],
+  ] as const)('keeps the approval before a null unread when %s', async (_, rows, after: readonly RawComment[] = [], at = NOW - 120_000) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([louis(4, APPROVE, at), null, ...after])] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: rows });
+    const { world } = await read(client, HEADS);
+    expect(world.prs[0]).toMatchObject({ approvalUnread: true, workflowApproval: null });
+  });
+
+  it.each([
+    ['its PR node read as null', [null]],
+    ['its PR was not in the read', []],
+  ])('keeps a capped PR\'s floor when %s', async (_, prs: null[]) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs });
+    const r = await read(client, { ...CURSOR, floors: { '1': READ_AT - 60_000 } });
+    expect(r.floors).toEqual({ '1': READ_AT - 60_000 });
+  });
+
+  it('clamps a kept floor to an hour back, and drops it once the PR reads in full', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [] });
+    expect((await read(client, { ...CURSOR, floors: { '1': NOW - 7_200_000 } })).floors).toEqual({ '1': NOW - 3_600_000 });
+    const full = setup({ prs: [rawPr(1, { comments: { nodes: [null] } })] }, { 1: [] });
+    expect((await read(full.client, { ...CURSOR, floors: { '1': READ_AT - 60_000 } })).floors).toEqual({});
   });
 });

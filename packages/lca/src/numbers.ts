@@ -4,6 +4,7 @@
 
 /** Numbers in authored and KBOB names: values, lengths in mm, and the keys that compare them. */
 
+import { TYPE_MARK } from './clean.js';
 import { UNITS } from './normalize.js';
 import { affirmed } from './words.js';
 
@@ -45,15 +46,17 @@ export function numbers(text: string): NameNumber[] {
 
 const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
 const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN}|ep\.?)\s*[:=]?|d\s*=)\s*$`, 'u');
-const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse)(?![a-z0-9])`, 'u');
+const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*$`, 'u');
 const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION})(?![a-z0-9])`, 'u');
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
 /** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
 const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
+const MEASUREMENT_CONTINUES = String.raw`[.,]\d|\s*(?:[x×]\s*\d|(?:${UNITS})(?![\p{L}\p{N}]))`;
 /** A bare type identifier, leaving a measurement or dimension chain after `type` intact. */
-const TYPE_NUMBER = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:typ|type)\s+\d+(?![\p{L}\p{N}]|[.,]\d|\s*(?:[x×]\s*\d|(?:${UNITS})(?![\p{L}\p{N}])))`, 'gu');
+const TYPE_NUMBER = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:typ|type)\s+\d+(?![\p{L}\p{N}]|${MEASUREMENT_CONTINUES})`, 'gu');
+const MARK_MEASUREMENT = new RegExp(String.raw`^(?:${MEASUREMENT_CONTINUES}|\s*±)`, 'iu');
 const UNITLESS_CHAIN = /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+(?![\p{L}\p{N}]|[.,]\d)/u;
 
 /** A dataset label can list dimensions without stating either their unit or their roles. */
@@ -61,7 +64,12 @@ export const hasUnitlessDimensionChain = (name: string): boolean => UNITLESS_CHA
 
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
-  const text = parts.map(affirmed).join(':').replace(FIRE_CLASS, ' ').replace(TYPE_NUMBER, ' ');
+  const text = parts.map((part) => {
+    // Type marks are case-sensitive, but a following measurement unit is not.
+    const withoutMarks = part.replace(TYPE_MARK, (mark: string, offset: number) =>
+      MARK_MEASUREMENT.test(part.slice(offset + mark.length)) ? mark : ' ');
+    return affirmed(withoutMarks);
+  }).join(':').replace(FIRE_CLASS, ' ').replace(TYPE_NUMBER, ' ');
   // Compare the nominal dimension whether the unit appears before or after the tolerance.
   const { read, found } = scanAffirmed(text.replace(TOLERANCE, (measurement, nominal: string, nominalUnit?: string, toleranceUnit?: string) => {
     const unit = nominalUnit ?? toleranceUnit;

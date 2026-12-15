@@ -79,6 +79,19 @@ describe('sample material names (#13669, #13691)', () => {
     });
   });
 
+  it('keeps a slab measurement alongside an authored type mark (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm T-01', 'Granite slab T-30 mm', 'Granite slab T-30 MM', 'Granite slab T-30 ± 1 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Granite slab 15 mm T-01'])).toEqual({ 'Granite slab 15 mm T-01': '11.015' });
+  });
+
+  it('reads trailing French slab thickness after either apostrophe (#13751)', async () => {
+    const conflicts = ["Dalle en pierre naturelle 2 m x 3 m, 30 mm d'épaisseur", 'Dalle en pierre naturelle 2 m x 3 m, 30 mm d’épaisseur'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ["Dalle en pierre naturelle 2 m x 3 m, 15 mm d'épaisseur", 'Dalle en pierre naturelle 2 m x 3 m, 15 mm d’épaisseur'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
   it('ranks an authored slab chain without guessing its thickness axis (#13751)', async () => {
     const chains = ['Granite slab 600 x 600 x 150 mm', 'Granite slab 600 x 600 x 150 mm B-s1, d0', 'Granite slab type 600 x 600 x 150 mm'];
     expect(await assigned(chains)).toEqual(all(chains, '11.015'));
@@ -133,10 +146,12 @@ describe('sample material names (#13669, #13691)', () => {
       ...dataset,
       materials: [{ ...slab, name: { de: 'Kalksteinplatte, Dicke 15 mm', fr: 'Dalle en calcaire, épaisseur 15 mm' } }],
     });
-    const names = ['Kalksteinplatte 30 mm', 'Dalle en calcaire 30 mm', 'Kalksteinplatte 15 mm', 'Dalle en calcaire 15 mm'];
+    const names = ['Kalksteinplatte 30 mm', 'Dalle en calcaire 30 mm', 'Kalksteinplatte 15 mm', 'Dalle en calcaire 15 mm',
+      'Kalksteinplatte Arbeitsplatte Dach', 'Kalksteinplatte'];
     expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, names))).toEqual({
       'Kalksteinplatte 30 mm': null, 'Dalle en calcaire 30 mm': null,
       'Kalksteinplatte 15 mm': '11.015', 'Dalle en calcaire 15 mm': '11.015',
+      'Kalksteinplatte Arbeitsplatte Dach': null, Kalksteinplatte: '11.015',
     });
   });
 

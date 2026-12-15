@@ -9,7 +9,7 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
+import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { hasUnitlessDimensionChain, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
@@ -23,11 +23,6 @@ const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\
 const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
-/**
- * A type mark as authored: one letter, a dash and a number (`T-01`, `F-02`), or a wall type (`IW 175`, `AW 01`, `TW-3`) (Opus on
- * 715ad158c7). Two other letters before a number may be a material (`PU 20`, `GK 12.5`, `CW 50`); glued ones (`K01`) are no lone letters.
- */
-const TYPE_MARK = /(?<![\p{L}\d.])(?:[A-Z]-\d{1,4}|(?:IW|AW|TW)[- ]?\d{1,4})(?![\p{L}\d])/gu;
 /** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95); not a steel grade (`U100 ST37`). */
 const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST(?!(?:33|37|44|52)(?!\d))\d{1,2}(?!\d)/gu;
 /**
@@ -129,7 +124,8 @@ export function undecided(
   const metadata = parts.map((part) => ID_OR_LEVEL.test(folded(part)));
   const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
-  if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
+  if (conflictingWorktop(authoredWords) &&
+    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
   if (e.material.unit === 'm2' &&
     (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {

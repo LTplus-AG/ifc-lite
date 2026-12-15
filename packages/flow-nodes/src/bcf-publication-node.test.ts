@@ -57,9 +57,9 @@ function run(gateway: FlowHost['bcfWrites'], transport: FetchTransport, title = 
     registry: createStandardRegistry(), features: headlessFeatures() });
 }
 /**
- * Hold every fetch until two have arrived. A failed fetch counts as an
- * arrival and opens the barrier at once, so a network error fails the test's
- * assertions instead of leaving a host waiting until the timeout.
+ * Hold the first two fetches until both have arrived. A failed fetch counts
+ * as an arrival and opens the barrier at once, so a network error fails the
+ * test's assertions instead of leaving a host waiting until the timeout.
  */
 function barrierTransport(transport: FetchTransport) {
   let arrivals = 0;
@@ -633,6 +633,9 @@ describe('native durable BCF publication (#7374)', () => {
     const [failed, passed] = await Promise.allSettled([held(url, {}), held(url, {})]);
     expect(failed).toMatchObject({ status: 'rejected', reason: new TypeError('fetch failed') });
     expect(passed.status === 'fulfilled' && await passed.value.text()).toBe('ok');
+    // A failure with no second host in sight must not wait for one.
+    const alone = barrierTransport(async () => { throw new TypeError('fetch failed'); });
+    await expect(alone.held(url, {})).rejects.toThrow('fetch failed');
   });
 
   it('refuses generation257 before sending while all256 real-effect receipts remain readable (#7374)', async () => {

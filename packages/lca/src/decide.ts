@@ -19,7 +19,7 @@ import { tokens } from './words.js';
 const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
- * elision (`l'extérieur`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). Of the rest, two in a row
+ * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). Of the rest, two in a row
  * are a code (`Typ P U`, `p=u`, `60 P.U.`); one alone is known as `à`, German `u.`, a type (`Typ A`, `KS-L`), a symbol before `=`
  * (`d=30`) or a fire class (`B-s1, d0`).
  */
@@ -27,11 +27,13 @@ const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
 const KNOWN_BEFORE = /(?:typ|type|variante|klasse|class|ks)\W*$/;
 const KNOWN_AFTER = /^(?:\s*=|\W*s\d)/;
 const LETTER_PAIR = /(?<![a-z0-9])[a-z][^a-z0-9]+[a-z](?![a-z0-9])/;
+/** A lone letter next, `x` aside: a unit is no unit beside a spelled code (`2 S U`). */
+const NEXT_LONE = /^[^a-z0-9]+[a-wyz](?![a-z0-9])/;
 const DIMENSION_BEFORE = new RegExp(`(?:\\d|${UNITS})$`);
 const plain = (l: string, before: string, after: string) =>
-  /[cdjlmnst]/.test(l) && /^['’][a-z]/.test(after) ||
+  /[cdjlmnst]/.test(l) && /^['’]\s*[a-z]{2}/.test(after) ||
   l === 'x' && DIMENSION_BEFORE.test(before) && /^\s*\d/.test(after) ||
-  /[mltgwnkhsv]/.test(l) && /\d$/.test(before);
+  /[mltgwnkhsv]/.test(l) && /\d$/.test(before) && !NEXT_LONE.test(after);
 const known = (l: string, before: string, after: string) =>
   l === 'a' || l === 'u' || KNOWN_BEFORE.test(before) || KNOWN_AFTER.test(after);
 const lonelyLetter = (flat: string) => {

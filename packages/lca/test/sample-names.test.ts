@@ -261,6 +261,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite plan;de travail', 'Granite plan de;travail',
       // /simplify on a9b3a36ae4: one unknown letter alone.
       'Granite tiles P', 'MDF Platte E',
+      // /code-review on f54827b7fe: an elision or a unit letter in a spelled code.
+      "Granite slab L'U", 'Granite slab 2 S U',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -288,7 +290,9 @@ describe('sample material names (#13669, #13691)', () => {
       "Dalle en granit à l'extérieur": '11.015', 'Granitplatte 2 m x 3 m': '11.015', 'Kalksandstein λ 0.99 W/mK': '02.002', 'MDF Platte 0.1 W/mK': '07.012',
       'Dalle d\u02bcextérieur en granit': '11.015', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012',
       // Mutation on 09d6ad68a9: a capital sharp s is readable.
-      'Granitplatte GROẞ': '11.015' };
+      'Granitplatte GROẞ': '11.015',
+      // /code-review on f54827b7fe: a space after an elision.
+      "Dalle d' extérieur en granit": '11.015' };
     expect(await assigned(Object.keys(said))).toEqual(said);
     // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
     const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });

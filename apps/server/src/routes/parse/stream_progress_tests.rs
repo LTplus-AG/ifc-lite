@@ -26,6 +26,22 @@ fn only_progress_events_that_follow_a_batch_become_checkpoints() {
     assert_eq!(progress.after_batch, vec![12, 40]);
 }
 
+/// #13710: a pipeline batch cut into several frames is several `Batch`
+/// events before one `Progress`. Each needs a checkpoint, or the cache's row
+/// groups and the checkpoints stop lining up and a cache hit drops them.
+#[test]
+fn every_frame_of_a_cut_batch_gets_a_checkpoint() {
+    let mut recorder = StreamProgressRecorder::default();
+    recorder.on_progress(0, 10);
+    recorder.on_batch();
+    recorder.on_batch();
+    recorder.on_batch();
+    recorder.on_progress(4, 10);
+    recorder.on_batch();
+    recorder.on_progress(10, 10);
+    assert_eq!(recorder.take().after_batch, vec![4, 4, 4, 10]);
+}
+
 /// `take` must leave the recorder empty, so a second Complete on the same
 /// stream cannot re-cache the first one's checkpoints.
 #[test]

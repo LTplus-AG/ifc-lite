@@ -26,9 +26,20 @@ const MIN_ENCODED_MESH: usize = 4 + 8 + 4 + 8 * 3 + 16 + 2 + 1 + 1 + 24;
 /// the SSE line), none charged, so frames stay small whatever the model.
 pub(crate) const BATCH_FRAME_BYTES: usize = 8 << 20;
 
-/// About what `mesh` encodes to.
+/// About what `mesh` encodes to: every buffer, the texture's pixels (one
+/// copy per mesh on the wire, though shared in memory) and the text.
 fn encoded_len(mesh: &ifc_lite_processing::MeshData) -> usize {
-    (mesh.positions.len() + mesh.normals.len() + mesh.indices.len()) * 4 + 128
+    let floats = mesh.positions.len() + mesh.normals.len() + mesh.indices.len();
+    let uvs = mesh.uvs.as_ref().map_or(0, Vec::len);
+    let pixels = (mesh.texture.as_ref())
+        .and_then(|texture| texture.rgba.as_ref())
+        .map_or(0, |rgba| rgba.len());
+    let text: usize = [&mesh.global_id, &mesh.name, &mesh.presentation_layer, &mesh.material_name]
+        .iter()
+        .map(|text| text.as_ref().map_or(0, String::len))
+        .chain(mesh.properties.iter().flatten().map(|(k, v)| k.len() + v.len() + 16))
+        .sum();
+    (floats + uvs) * 4 + pixels + text + mesh.ifc_type.len() + 256
 }
 
 /// `meshes` cut into runs that each encode to about [`BATCH_FRAME_BYTES`] at

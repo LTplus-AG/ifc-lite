@@ -208,3 +208,34 @@ fn a_mesh_past_the_frame_bound_is_a_frame_of_its_own() {
     assert_eq!(frame_runs(&[mesh(3), mesh(3)]), vec![0..2]);
     assert!(frame_runs(&[]).is_empty());
 }
+
+/// #13710 round 9 review: a texture shared in memory is written once per
+/// mesh, so the frame bound counts its pixels. 100 small meshes sharing one
+/// 1 MiB image must not go out as one 100 MiB frame.
+#[test]
+fn meshes_sharing_a_texture_are_cut_by_their_pixels() {
+    use crate::parse_worker::mesh_codec::{frame_runs, BATCH_FRAME_BYTES};
+    let image = std::sync::Arc::new(vec![0u8; 1 << 20]);
+    let meshes: Vec<_> = (0..100)
+        .map(|id| {
+            let mut mesh = ifc_lite_processing::MeshData::new(id, "IfcWall".into(), vec![0.0; 9], vec![0.0; 9], vec![0, 1, 2], [1.0; 4]);
+            mesh.uvs = Some(vec![0.0; 6]);
+            mesh.texture = Some(ifc_lite_processing::MeshTextureData {
+                texture_id: 1,
+                rgba: Some(std::sync::Arc::clone(&image)),
+                width: 512,
+                height: 512,
+                url: None,
+                repeat_s: true,
+                repeat_t: true,
+            });
+            mesh
+        })
+        .collect();
+    let runs = frame_runs(&meshes);
+    assert!(runs.len() > 1, "100 copies of a 1 MiB image in one frame");
+    for run in runs {
+        let frame = encode_batch(1, None, &meshes[run], &[]);
+        assert!(frame.len() <= BATCH_FRAME_BYTES, "a {}-byte frame", frame.len());
+    }
+}

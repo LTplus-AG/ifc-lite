@@ -119,6 +119,8 @@ export const QUALIFIERS = new Set([
   'cloison', 'partition', 'partitions', 'bad', 'sockel',
   // Engineering units (`15MPa`; `kN` is a short qualifier) (Astra on 715ad158c7)
   'mpa', 'kpa', 'gpa',
+  // Board and sand-lime makers (`EGGER MDF Platte`) (Astra on 03964789a0)
+  'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite', 'xella', 'silka', 'calsitherm',
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
@@ -145,8 +147,11 @@ const BOARD_FORMS = new Set([
   'lastra', 'lastre', 'pannello', 'pannelli',
 ]);
 /** A treated or shaped board is still the board (`MDF lackiert`, `Panneau MDF hydrofuge`, `MDF Sockelleiste`) (Opus on 715ad158c7). */
-const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'furniert', 'veneered', 'melaminbeschichtet', 'beschichtet', 'grundiert',
-  'feuchtebestaendig', 'hydrofuge', 'ignifuge', 'laque', 'laquee', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste']);
+export const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'furniert', 'veneered', 'melaminbeschichtet', 'beschichtet', 'grundiert',
+  'feuchtebestaendig', 'hydrofuge', 'ignifuge', 'laque', 'laquee', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste',
+  // Opus and Astra on 03964789a0: Italian and French treatments, more uses, emission classes, through-coloured MDF.
+  'laccato', 'verniciato', 'impiallacciato', 'peint', 'plaque', 'melamine', 'skirting', 'wandverkleidung', 'wandbekleidung', 'tuerblatt', 'fronten',
+  'carb', 'durchgefaerbt']);
 /** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
 export function formsOf(key: string): ReadonlySet<string> {
   if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
@@ -179,10 +184,12 @@ export const WRAPPER_WORDS = new Set(['basic', 'casework', 'furniture', 'systems
 /** A `:` part that is an id or a level (`123456`, `EG`, `1. Obergeschoss`, `Level 2`, `1er étage`, `Rez-de-chaussée`), folded. */
 export const ID_OR_LEVEL = new RegExp(String.raw`^[^a-z]*$|^\W*(?:\d+\W*(?:er|e|st|nd|rd|th)?\W*)?(?:eg|og|ug|dg|kg|level|etage|(?:erd|ober|unter|dach)?geschoss|attika|niveau|storey|stockwerk|ebene|rdc|rez\W*de\W*chaussee|sous\W*sol|ground\W*floor|basement|piano\W*terra)(?:\W*(?:\d{1,3}[a-z]?|[a-z]))?\W*$`);
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'kn', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'kn', 'ae', 'ca', 'nr', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);
+/** Moisture-resistant MDF, beside an MDF pick only (`MDF MR`) (Opus on 03964789a0). */
+export const MDF_CODES = new Set(['mr']);
 
 /**
  * The German word a foreign key's material family shares, excluded with the

@@ -285,6 +285,8 @@ describe('sample material names (#13669, #13691)', () => {
       // Astra and Opus on 5442a61500: a material in a wrapper part, a rough finish, `EP` before an area or volume.
       'Kalksandstein Mörtel: frei', 'MDF board PU 20', 'MDF board PU-20', 'Granitplatte EP 20', 'MDF Platte ohne Formaldehyd', 'MDF Platte formaldehydfrei', 'M_Granite:MDF board',
       'MDF board PU20', 'Granitplatte EP20', 'MDF Platte GK 12.5', 'MDF board CW 50', 'Granitplatte GF 30', 'Pannello MDF senza formaldeide',
+      'Stairs:St 37-2:Granitplatte 30 mm', 'MDF Platte 19 mm:Schicht St 37-2 2 mm', 'Panneau MDF sans formol', 'MDF Platte:Eiche', 'Granite slab MR',
+      'Granite slab:lackiert',
       'Backstein compound wall', 'Backstein compound: Wall', 'Compound: Ceiling:MDF board', 'MDF board T 01',       'Compound:MDF board', 'MDF board compound: Ceiling', 'Doors:MDF board:Oak', 'Ground Floor:Granite worktop floor',
       'EG PVC:MDF Platte', 'Level EPS:Granite slab', 'MDF Platte:2 kg PU', 'OG PU:MDF board:123456',
       'Basic Wall:Granite slab:Marble', 'Granite slab:Marmorplatte', 'Plastic:Granite slab:123456', 'Granite slab:Kupfer', 'Granite worktop:Plastic',
@@ -333,7 +335,11 @@ describe('sample material names (#13669, #13691)', () => {
       'Belag:Granite slab': '11.015', 'Granite slab:Belag': '11.015', 'T-01:MDF board': '07.012', 'MDF board T-01': '07.012', 'IW 175 MDF board': '07.012',
       'AW 01:MDF board': '07.012', 'F-02 MDF Platte': '07.012', 'MDF Platte lackiert': '07.012', 'Panneau MDF hydrofuge': '07.012',
       'MDF Sockelleiste': '07.012', 'Lastra in MDF 19 mm': '07.012', 'Pannello MDF 19 mm': '07.012', 'MDF board 15MPa': '07.012',
-      'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012', 'TW 3:MDF board': '07.012',
+      'MDF board 5kN/m²': '07.012', '1er étage:Panneau MDF': '07.012',
+      // Astra and Opus on 03964789a0.
+      'EGGER MDF™ Platte 19 mm': '07.012', 'SWISS KRONO MDF Platte 19 mm': '07.012', 'MDF Platte 10 St': '07.012',
+      'Doors:M_Single-Flush:MDF board 19 mm': '07.012', 'EG:Türen:T-01 MDF 40 mm:lackiert': '07.012', 'Panneau MDF peint 19 mm': '07.012',
+      'Piano terra:Pannello MDF laccato 19 mm': '07.012', 'MDF Türblatt': '07.012', 'MDF MR': '07.012', 'MDF CARB2': '07.012', 'MDF Eiche furniert': '07.012', 'TW 3:MDF board': '07.012',
       // Mutation on 8552e5b9a6: `λ` is in the closed set.
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.

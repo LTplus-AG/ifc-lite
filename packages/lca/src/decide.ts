@@ -12,7 +12,7 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MDF_CODES, MDF_FORMS, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
@@ -103,7 +103,9 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
-  const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ');
+  // A Revit metric family prefix in any part (`Doors:M_Single-Flush`); oak veneer is a veneer (`Eiche furniert`) (Astra and Opus on 03964789a0).
+  const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ').replace(/(?<=^|:)(\s*)M_(?=\p{L})/gu, '$1')
+    .replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert');
   const parts = clauses(read);
   const name = parts.join(' ; ');
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
@@ -139,7 +141,7 @@ export function undecided(
   // A character outside the closed set may hide another key or material (`M̶D̶F̶ Holz`, `🅟🅤 MDF Platte`, `MDF Holz: ρU`).
   if (outsideCharset(materialName)) return true;
   // KBOB's MDF is UF-bonded; a formaldehyde-free board is another product. `formaldehydfrei` is an unknown word anyway; a negation would drop it.
-  if (/formald[eé]h?[iy]d/iu.test(read)) return true;
+  if (/formald[eé]h?[iy]d|(?<!\p{L})formol(?!\p{L})/iu.test(read)) return true;
   // `plan de travail` split by marks or digits is no worktop phrase (`plan;de;travail`, `plan;;de`, `plan 2 de`), though the synonyms read it as one.
   if (/(?<!\p{L})plans?\P{L}*[^\p{L}\s-]\P{L}*de(?!\p{L})|(?<!\p{L})de\P{L}*[^\p{L}\s-]\P{L}*travail(?!\p{L})/iu.test(read)) return true;
   // A `:` part without a deciding key must be a wrapper: an id, a level, a Revit category or qualifiers only (`Casework:MDF board:123456`,
@@ -147,13 +149,17 @@ export function undecided(
   const decidingWords = deciding.flatMap((c) => c.words);
   const keyed = byPart.map((ws) => ws.some((w) => decidingWords.includes(w)));
   const level = parts.map((p, k) => !keyed[k] && ID_OR_LEVEL.test(folded(p)));
-  if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w)))) return true;
+  // A part of the pick's own forms is no other material either (`MDF 40 mm:lackiert`).
+  const forms = byStem ? entryForms(e.material.code, e.nameTokens) : deciding.map((c) => formsOf(c.key));
+  const isForm = (w: string) => forms.some((f) => f.has(w));
+  if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w) || isForm(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  // `St` is Stück after a number (`10 St`), else maybe steel (`St 37-2`) (Astra on 03964789a0).
+  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(/(\d\s*)st(?![\p{L}\d])/giu, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
-  if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
+  if (flat.split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !(forms.includes(MDF_FORMS) && MDF_CODES.has(t)) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = [...decidingWords];
   const rest = words.flatMap((w, i) => {
@@ -168,8 +174,6 @@ export function undecided(
   // Nor is a whole word of the entry's own name (`colle UF` of KBOB's MDF, KBOB's `Grès` for sand-lime), unless a binder leads the name;
   // `Sandstein` inside Kalksandstein is another stone.
   const own = (w: string, i: number) => e.nameTokens.includes(w) && !(binder[i] && leads(i));
-  const forms = byStem ? entryForms(e.material.code, e.nameTokens) : deciding.map((c) => formsOf(c.key));
-  const isForm = (w: string) => forms.some((f) => f.has(w));
   // A stem names no form, so the name must, alone or ending a compound (`Natursteinplatte`); `Granite Naturstein plancher` is no worktop.
   // Not headedBy: its 4-letter heads would let `plan` or `bloc` end a compound.
   const formWords = forms.flatMap((f) => [...f]).filter((x) => x.length > 5);

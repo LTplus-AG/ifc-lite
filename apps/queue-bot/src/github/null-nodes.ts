@@ -8,9 +8,13 @@ import type { RawComment, RawPr } from './read-world-query.js';
 
 const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
 
-/** Creation order that cannot tie: GitHub dates comments to the second, and their ids only grow (#13768 review). */
+/**
+ * Creation order: GitHub dates comments to the second, and their ids only grow (#13768 review). A tie with a missing id
+ * stays a tie (0), never a guess; `approvalUnread` then binds no approval.
+ */
 export function byCreation(a: RawComment, b: RawComment): number {
-  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.databaseId ?? 0) - (b.databaseId ?? 0);
+  const at = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  return at || a.databaseId === null || b.databaseId === null ? at : a.databaseId - b.databaseId;
 }
 
 /** Where the latest approval is, by `byCreation` rather than the order GitHub listed them in; -1 when none. */
@@ -28,9 +32,11 @@ export function inOrder(nodes: readonly (RawComment | null)[]): boolean {
 
 /**
  * A null comment after the latest readable approval may be a newer approval that blocks (#13700); one before it cannot
- * (#13724). In a list out of creation order a null's place dates nothing, so any null counts (#13768 review).
+ * (#13724). In a list out of creation order a null's place dates nothing, so any null counts. A comment without an id
+ * leaves which approval is latest unknown, so it counts too (#13768 review).
  */
 export function approvalUnread(nodes: readonly (RawComment | null)[], isApproval: (c: RawComment) => boolean): boolean {
+  if (nodes.some((c) => c !== null && c.databaseId === null)) return true;
   return nodes.includes(null) && (!inOrder(nodes) || nodes.slice(latestApproval(nodes, isApproval) + 1).includes(null));
 }
 

@@ -181,6 +181,13 @@ describe('workflow approval and comment heads', () => {
     expect(workflowApproval(rawPr(4, { comments: { nodes: [null, comment(4, 'chatter', at), comment(5, '/queue approve-workflows', at)] } }), 0)?.commentId).toBe(5);
   });
 
+  it('binds no approval while a comment has no id: the latest one is unknown (#13768 review)', () => {
+    const at = '2026-12-01T10:05:00Z';
+    const noId = { ...comment(9, '/queue approve-workflows\n<!-- grok-bot-run: run-1 -->', at), databaseId: null };
+    const pr = rawPr(4, { comments: { nodes: [comment(4, '/queue approve-workflows', at), noId] } });
+    expect([workflowApproval(pr, 0), toPrState(pr, 0).approvalUnread]).toEqual([null, true]);
+  });
+
   it('ignores bot comments and the queue bot\'s own replies', () => {
     expect(isBotComment(comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot'))).toBe(true);
     expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);

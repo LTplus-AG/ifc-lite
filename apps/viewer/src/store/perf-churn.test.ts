@@ -30,7 +30,9 @@ describe('withStoreChurnCounters', () => {
     assert.deepEqual(store.getState(), { a: 3, b: 2 }, 'a write without replace is forwarded as a merge, not forced to replace');
     store.setState({ a: 4 }, true);
     assert.deepEqual(store.getState(), { a: 4 }, 'replace is forwarded, so the omitted key is dropped');
+    // #13805: returning the same state counts as a write without notifying subscribers.
+    store.setState(state => state, false);
     assert.deepEqual(seen, [[3, 1], [4, 3]], 'the counting listener wrapper passes state and previous through');
-    assert.deepEqual(diffCounters(perfCounters.read(), before), { 'store.setState': 2, 'store.notifications': 2 }, 'each write and each notification is counted once');
+    assert.deepEqual(diffCounters(perfCounters.read(), before), { 'store.setState': 3, 'store.notifications': 2 }, 'each write and each notification is counted once');
   });
 });

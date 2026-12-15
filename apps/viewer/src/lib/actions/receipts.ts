@@ -27,7 +27,7 @@ const scalar = (value: unknown) => value === null || ['string', 'number', 'boole
 const OPS = new Set<string>(['property.set', 'property.delete', 'quantity.set', 'attribute.set', 'room.command', 'zones.emit', ...AUTHORING_OPS, ...COST_OPS, ...STRUCTURAL_OPS, ...GROUP_OPS]);
 
 function applied(value: unknown): value is AppliedChange {
-  return record(value) && Number.isInteger(value.index) && OPS.has(String(value.op)) && typeof value.globalId === 'string'
+  return record(value) && Number.isInteger(value.index) && typeof value.op === 'string' && OPS.has(value.op) && typeof value.globalId === 'string'
     && (value.expressId === undefined || Number.isSafeInteger(value.expressId) && (value.expressId as number) > 0)
     && (!COST_OPS.includes(value.op as typeof COST_OPS[number]) || Number.isSafeInteger(value.expressId))
     && (!STRUCTURAL_OPS.includes(value.op as typeof STRUCTURAL_OPS[number]) || Number.isSafeInteger(value.expressId))

@@ -274,11 +274,14 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
     stream.write_all(head.as_bytes()).unwrap();
     stream.write_all(&upload).unwrap();
     std::thread::sleep(full_parse / 4);
+    // With one slot and no queue, a parse is refused (503) while the slot is
+    // held. Checked before the hang-up, while the parse is a quarter in:
+    // after it, a fast cleanup may free the slot before any probe lands.
+    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
+    assert_eq!(status, 503, "the upload never held the slot: {body}");
     drop(stream);
     let dropped = Instant::now();
 
-    // With one slot and no queue, a parse is refused (503) while it is held.
-    let mut refused = false;
     loop {
         let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
         assert!(
@@ -290,9 +293,7 @@ fn a_dropped_request_kills_its_worker_and_frees_the_slot() {
             break;
         }
         assert_eq!(status, 503, "{body}");
-        refused = true;
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(refused, "the dropped parse never held the slot: the test saw no drop");
     assert_still_serving(&mut server, "a dropped request");
 }

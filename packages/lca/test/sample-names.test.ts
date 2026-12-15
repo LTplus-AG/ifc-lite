@@ -74,9 +74,9 @@ describe('sample material names (#13669, #13691)', () => {
   });
 
   it('keeps a lone slab measurement alongside a type number (#13751)', async () => {
-    expect(await assigned(['Granite slab 150 mm type 1', 'Granite slab 15 mm type 1'])).toEqual({
-      'Granite slab 150 mm type 1': null, 'Granite slab 15 mm type 1': '11.015',
-    });
+    const conflicts = ['Granite slab 150 mm type 1', 'Granite slab type 30 ± 15 mm', 'Granite slab type 30 mm ± 15'];
+    const compatible = ['Granite slab 15 mm type 1', 'Granite slab type 15 ± 1 mm', 'Granite slab type 15 mm ± 1'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
   });
 
   it('keeps a slab measurement alongside an authored type mark (#13751)', async () => {
@@ -97,6 +97,23 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(chains)).toEqual(all(chains, '11.015'));
     const labelled = ['Granite slab 600 x 600 x 150 mm thick'];
     expect(await assigned(labelled)).toEqual(all(labelled, null));
+  });
+
+  it('keeps slab thickness alongside piece counts and reads a labelled axis with a shared unit (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm 2 St`,
+      `Granitplatte ${thickness} mm 2 St.`,
+      `Granitplatte 2 St. ${thickness} mm`,
+      `Granitplatte ${thickness} mm 2 Stück`,
+      `Granitplatte Dicke ${thickness} x 600 x 600 mm`,
+      `Granitplatte Dicke ${thickness} × 600 × 600 mm`,
+    ];
+    expect(await assigned(names(30))).toEqual(all(names(30), null));
+    expect(await assigned(names(15))).toEqual(all(names(15), '11.015'));
+    const ambiguous = ['Granitplatte 30 x 600 x 600 mm', 'Granitplatte Dicke 30 x 600 cm x 600 mm'];
+    expect(await assigned(ambiguous)).toEqual(all(ambiguous, '11.015'));
+    const steel = ['Granitplatte 15 mm 2 St 37', 'Granitplatte 30 mm 2 St 37'];
+    expect(await assigned(steel)).toEqual(all(steel, null));
   });
 
   it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {
@@ -139,9 +156,19 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
   });
 
-  it('checks thickness for limestone slabs in both dataset languages (#13751)', async () => {
+  it('checks thickness for granite and limestone slabs in both dataset languages (#13751)', async () => {
     const slab = dataset.materials.find((entry) => entry.code === '11.015');
     if (!slab) throw new Error('Expected synthetic natural stone slab');
+    for (const name of [
+      { de: 'Granitplatte, Dicke 15 mm', fr: 'Dalle en granit, épaisseur 15 mm' },
+      { de: 'Granitplatte, Dicke 15 x 600 x 600 mm', fr: 'Dalle en granit, épaisseur 15 × 600 × 600 mm' },
+    ]) {
+      const granite = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      const conflicts = ['Granitplatte Dicke 30 mm', 'Dalle en granit épaisseur 30 mm'];
+      const compatible = ['Granitplatte Dicke 15 mm', 'Dalle en granit épaisseur 15 mm'];
+      expect(Object.fromEntries(await assignedAll(matchMaterials, granite, [...conflicts, ...compatible])))
+        .toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+    }
     const limestone = parseDataset({
       ...dataset,
       materials: [{ ...slab, name: { de: 'Kalksteinplatte, Dicke 15 mm', fr: 'Dalle en calcaire, épaisseur 15 mm' } }],
@@ -153,6 +180,14 @@ describe('sample material names (#13669, #13691)', () => {
       'Kalksteinplatte 15 mm': '11.015', 'Dalle en calcaire 15 mm': '11.015',
       'Kalksteinplatte Arbeitsplatte Dach': null, Kalksteinplatte: '11.015',
     });
+
+    const worktop = dataset.materials.find((entry) => entry.code === '21.007');
+    if (!worktop) throw new Error('Expected synthetic natural stone worktop');
+    const worktops = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Granitarbeitsplatte, Dicke 15 mm', fr: 'Plan de travail en granit, épaisseur 15 mm' },
+    }] });
+    const worktopName = 'Granitarbeitsplatte 30 mm';
+    expect(Object.fromEntries(await assignedAll(matchMaterials, worktops, [worktopName]))).toEqual(all([worktopName], '21.007'));
   });
 
   it('compares a slab measurement with the dataset thickness only (#13751)', async () => {

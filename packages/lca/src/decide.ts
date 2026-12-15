@@ -11,9 +11,9 @@
 import type { LcaMaterial } from './dataset.js';
 import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { hasUnitlessDimensionChain, slabThicknesses } from './numbers.js';
+import { STUECK_SUFFIX, hasUnitlessDimensionChain, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
@@ -25,13 +25,7 @@ const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/gi
 const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
 /** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95); not a steel grade (`U100 ST37`). */
 const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST(?!(?:33|37|44|52)(?!\d))\d{1,2}(?!\d)/gu;
-/**
- * `St` after a number is Stück where it ends a clause, a word (not a letter: `19 St S 235`) or a dimension with a unit follows (`10 St`, `10 St lackiert`, `10 St 12 mm`,
- * `10 St. 2800 × 2070 mm`); anything else may be a steel grade (`St 37`, `19 St 37-2`, `2 St 37.4`, `2 St 37 x 50`) (Astra on 03964789a0,
- * bf6aa23f95).
- */
-const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
-const STUECK = new RegExp(String.raw`(\d\s*)st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`, 'giu');
+const STUECK = new RegExp(String.raw`(\d\s*)${STUECK_SUFFIX}`, 'giu');
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
 const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**
@@ -127,12 +121,13 @@ export function undecided(
   if (conflictingWorktop(authoredWords) &&
     (authoredWords.some((word) => STONE_SLAB_NAMES.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
-  if (e.material.unit === 'm2' &&
-    (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {
-    const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
-    if (requested.length > 0) {
-      const names = [e.material.name.de, e.material.name.fr];
-      if (e.lengths.size > 0 || names.some(hasUnitlessDimensionChain)) {
+  if (e.material.unit === 'm2') {
+    const names = [e.material.name.de, e.material.name.fr];
+    if ((e.lengths.size > 0 || names.some(hasUnitlessDimensionChain)) &&
+      (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
+        names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))))) {
+      const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
+      if (requested.length > 0) {
         const reference = slabThicknesses(...names.map((name) => name.split(':')));
         if (requested.some((mm) => !reference.includes(mm))) return true;
       }

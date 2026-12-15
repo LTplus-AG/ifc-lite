@@ -29,10 +29,11 @@ function scanAffirmed(text: string): { read: string; found: RegExpExecArray[] } 
   return { read, found: [...read.matchAll(NUMBER)] };
 }
 
-function nameNumber([, raw, unit, percent]: RegExpExecArray): NameNumber {
+function nameNumber([, raw, unit, percent]: RegExpExecArray, sharedUnit?: string): NameNumber {
   const n = Number(raw.replace(',', '.'));
   const value = canonical(n);
-  return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value: percent ? `${value}%` : value };
+  const lengthUnit = unit ?? sharedUnit;
+  return lengthUnit ? { value, mm: canonical(n * MM_PER[lengthUnit]) } : { value: percent ? `${value}%` : value };
 }
 
 /**
@@ -41,7 +42,7 @@ function nameNumber([, raw, unit, percent]: RegExpExecArray): NameNumber {
  * volume unit (`cm²`, `m³`) is no length.
  */
 export function numbers(text: string): NameNumber[] {
-  return scanAffirmed(affirmed(text)).found.map(nameNumber);
+  return scanAffirmed(affirmed(text)).found.map((match) => nameNumber(match));
 }
 
 const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
@@ -53,10 +54,17 @@ const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
 /** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
 const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
-const MEASUREMENT_CONTINUES = String.raw`[.,]\d|\s*(?:[x×]\s*\d|(?:${UNITS})(?![\p{L}\p{N}]))`;
+const MEASUREMENT_CONTINUES = String.raw`[.,]\d|\s*(?:[x×]\s*\d|±|(?:${UNITS})(?![\p{L}\p{N}]))`;
 /** A bare type identifier, leaving a measurement or dimension chain after `type` intact. */
 const TYPE_NUMBER = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:typ|type)\s+\d+(?![\p{L}\p{N}]|${MEASUREMENT_CONTINUES})`, 'gu');
-const MARK_MEASUREMENT = new RegExp(String.raw`^(?:${MEASUREMENT_CONTINUES}|\s*±)`, 'iu');
+const MARK_MEASUREMENT = new RegExp(`^(?:${MEASUREMENT_CONTINUES})`, 'iu');
+const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
+/** After a number, `St` is Stück before a clause end, word or unit-bearing dimension. A steel grade such as `St 37` is neither. */
+export const STUECK_SUFFIX = String.raw`st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`;
+/** Whole piece counts. Leave a number in a dimension chain or a steel grade for the normal scanner. */
+const PIECE_COUNT = new RegExp(String.raw`(?<![\p{L}\p{N}.,+-]|\d\s*[x×]\s*)\d+(?:\s+(?:stueck|stk)\.?(?![\p{L}\d])|\s*${STUECK_SUFFIX})`, 'gu');
+/** A chain whose only unit follows its final dimension, such as `x 600 x 600 mm`. */
+const SHARED_CHAIN_TAIL = new RegExp(String.raw`^(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+\s*(${UNITS})(?![a-z0-9²³]|\s*[x×]\s*\d)`, 'u');
 const UNITLESS_CHAIN = /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+(?![\p{L}\p{N}]|[.,]\d)/u;
 
 /** A dataset label can list dimensions without stating either their unit or their roles. */
@@ -69,20 +77,22 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const withoutMarks = part.replace(TYPE_MARK, (mark: string, offset: number) =>
       MARK_MEASUREMENT.test(part.slice(offset + mark.length)) ? mark : ' ');
     return affirmed(withoutMarks);
-  }).join(':').replace(FIRE_CLASS, ' ').replace(TYPE_NUMBER, ' ');
+  }).join(':').replace(FIRE_CLASS, ' ').replace(TYPE_NUMBER, ' ').replace(PIECE_COUNT, ' ');
   // Compare the nominal dimension whether the unit appears before or after the tolerance.
   const { read, found } = scanAffirmed(text.replace(TOLERANCE, (measurement, nominal: string, nominalUnit?: string, toleranceUnit?: string) => {
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));
   const explicit = found.flatMap((m, i) => {
-    const { mm } = nameNumber(m);
-    if (mm === undefined) return [];
+    const end = m.index + m[0].length;
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
-    if (THICKNESS_LABEL.test(read.slice(start, m.index))) return [mm];
+    const prefix = THICKNESS_LABEL.test(read.slice(start, m.index));
+    const sharedUnit = prefix && !m[2] && !m[3] ? SHARED_CHAIN_TAIL.exec(read.slice(end))?.[1] : undefined;
+    const { mm } = nameNumber(m, sharedUnit);
+    if (mm === undefined) return [];
+    if (prefix) return [mm];
 
-    const end = m.index + m[0].length;
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
     const trailing = TRAILING_THICKNESS_LABEL.exec(gap);

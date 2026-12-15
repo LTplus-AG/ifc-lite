@@ -25,18 +25,20 @@ const wasm = vi.hoisted(() => {
     setTessellationQuality(level?: string | null) { this.log('setTessellationQuality', level); }
     setSkipSmallCuts(on: boolean) { this.log('setSkipSmallCuts', on); }
     setSkipVoids(on: boolean) { this.log('setSkipVoids', on); }
-    setEntityIndex(ids: Uint32Array) { this.log('setEntityIndex', [...ids]); }
+    setEntityIndex(...columns: Uint32Array[]) { this.log('setEntityIndex', columns.map(column => [...column])); }
     setReferencedRepmaps(ids: Uint32Array) { this.log('setReferencedRepmaps', [...ids]); }
     setInstantiatedTypeIds(ids: Uint32Array) { this.log('setInstantiatedTypeIds', [...ids]); }
     setMappedInstancePlan(plan: Uint32Array) { this.log('setMappedInstancePlan', [...plan]); }
-    setMaterialLayerIndex(elementIds: Uint32Array) { this.log('setMaterialLayerIndex', [...elementIds]); }
+    setMaterialLayerIndex(...columns: (Uint32Array | Float64Array)[]) {
+      this.log('setMaterialLayerIndex', columns.map(column => [...column]));
+    }
     setGlobalInstancePlan(sourceIds: Uint32Array, counts: Uint32Array) { this.log('setGlobalInstancePlan', [[...sourceIds], [...counts]]); }
     addGlobalKeyPlan(jobIds: Uint32Array, planIndex: Uint32Array) { this.log('addGlobalKeyPlan', [[...jobIds], [...planIndex]]); }
     processGeometryBatch() {
       this.log('processGeometryBatch');
       throw new WebAssembly.RuntimeError('unreachable');
     }
-    sparseBegin() {}
+    sparseBegin() { this.log('sparseBegin'); }
     sparseSetInverseEdges() {}
     sparseStats() { return Float64Array.of(0); }
     free() {}
@@ -81,21 +83,22 @@ const COLUMNS = {
   referencedRepmaps: Uint32Array.of(7),
   instantiatedTypeIds: Uint32Array.of(8),
   mappedInstancePlan: Uint32Array.of(6),
-  mliElementIds: Uint32Array.of(9), mliAxis: new Uint32Array(), mliLayerCounts: new Uint32Array(),
-  mliDirectionSense: new Float64Array(), mliOffset: new Float64Array(),
-  mliLayerMaterialIds: new Uint32Array(), mliLayerThicknesses: new Float64Array(),
+  mliElementIds: Uint32Array.of(9), mliAxis: Uint32Array.of(1), mliLayerCounts: Uint32Array.of(2),
+  mliDirectionSense: Float64Array.of(-1), mliOffset: Float64Array.of(0.25),
+  mliLayerMaterialIds: Uint32Array.of(10, 11), mliLayerThicknesses: Float64Array.of(0.125, 0.375),
 };
 
-const INDEX = { type: 'set-entity-index', ids: Uint32Array.of(1, 2), starts: Uint32Array.of(0, 5), lengths: Uint32Array.of(5, 5) };
+const INDEX = { type: 'set-entity-index', ids: Uint32Array.of(1, 2), starts: Uint32Array.of(0, 5), lengths: Uint32Array.of(5, 3) };
 
-/** What INDEX then COLUMNS install on a handle, in order. */
-const CONTENT: Array<[string, unknown]> = [
-  ['setEntityIndex', [1, 2]],
+const INDEX_CALL: [string, unknown] = ['setEntityIndex', [[1, 2], [0, 5], [5, 3]]];
+const COLUMN_CALLS: Array<[string, unknown]> = [
   ['setReferencedRepmaps', [7]],
   ['setInstantiatedTypeIds', [8]],
   ['setMappedInstancePlan', [6]],
-  ['setMaterialLayerIndex', [9]],
+  ['setMaterialLayerIndex', [[9], [1], [2], [-1], [0.25], [10, 11], [0.125, 0.375]]],
 ];
+
+const CONTENT = [INDEX_CALL, ...COLUMN_CALLS];
 
 /** COLUMNS that arm the global instance plan, and what arming installs after them. */
 const ARMED_COLUMNS = { type: 'set-prepass-columns', ...COLUMNS, globalInstancing: true, mappedInstanceCounts: Uint32Array.of(12) };
@@ -196,7 +199,7 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     const full = [...replayed(s), ...CONTENT];
     expect(callsOn(first)).toEqual(full);
 
-    await quietly(streamStart(), { type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 5, 2, 5, 5), seq: 0 });
+    await quietly(streamStart(), { type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 5, 2, 5, 3), seq: 0 });
     // The two-entity batch trapped, so the worker freed the handle and split the batch onto a fresh one.
     expect(wasm.state.handles).toBeGreaterThan(first);
     expect(callsOn(first + 1, notBatch)).toEqual(full);
@@ -223,7 +226,7 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     expect(callsOn(first + 1, isContent)).toEqual(CONTENT);
   });
 
-  it('drops the cached index and columns when a sparse source replaces the content', async () => {
+  it('drops stale columns on sparse replacement and replays the source between the fresh index and pre-pass columns', async () => {
     await send({ type: 'init', wasmModule });
     await send(INDEX);
     await send({ type: 'set-prepass-columns', ...COLUMNS });
@@ -233,7 +236,14 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
       indexIds: new Uint32Array(), indexStarts: new Uint32Array(), indexLengths: new Uint32Array(),
     });
     await send({ type: 'init', wasmModule });
-    expect(callsOn(wasm.state.handles, isContent)).toEqual([]);
+    const sparse = wasm.state.handles;
+    expect(callsOn(sparse, isContent)).toEqual([['sparseBegin', undefined]]);
+
+    await send(INDEX);
+    await send({ type: 'set-prepass-columns', ...COLUMNS });
+    await send({ type: 'init', wasmModule });
+    expect(wasm.state.handles).toBe(sparse + 1);
+    expect(callsOn(sparse + 1, isContent)).toEqual([INDEX_CALL, ['sparseBegin', undefined], ...COLUMN_CALLS]);
   });
 
   it('keeps the armed global plan (#11390) and every key-plan chunk of a load across a rebuild, then disarms it at stream-end so the next load replays only its own', async () => {
@@ -266,7 +276,7 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     // The next load's columns arm a plan of their own and replay only this load's chunk, not the last load's.
     await send(ARMED_COLUMNS);
     expect(callsOn(nextLoad, isContent)).toEqual([
-      ...CONTENT.filter(([name]) => name !== 'setEntityIndex'), ARMED_PLAN, ['addGlobalKeyPlan', [[2], [4]]],
+      ...COLUMN_CALLS, ARMED_PLAN, ['addGlobalKeyPlan', [[2], [4]]],
     ]);
   });
 
@@ -276,6 +286,6 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     await send({ type: 'set-prepass-columns', ...COLUMNS });
     await send({ type: 'set-entity-index', ids: Uint32Array.of(3), starts: Uint32Array.of(0), lengths: Uint32Array.of(4) });
     await send({ type: 'init', wasmModule });
-    expect(callsOn(wasm.state.handles, isContent)).toEqual([['setEntityIndex', [3]]]);
+    expect(callsOn(wasm.state.handles, isContent)).toEqual([['setEntityIndex', [[3], [0], [4]]]]);
   });
 });

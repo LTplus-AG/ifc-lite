@@ -145,7 +145,8 @@ function deferRelease(release: () => void) {
 }
 
 /**
- * Release what a map whose constructor threw still holds. Only needed where
+ * Release what a map whose constructor threw still holds, or a built map our
+ * setup failed on before it reached `mapRef` (#13713). Only needed where
  * the failure does NOT latch the session gate (#13645): the next mount
  * retries, and each try would otherwise keep its context and listeners. The
  * release waits out an in-flight model load, like every other
@@ -212,10 +213,10 @@ export function nonDeviceErrorKind(err: unknown): string {
  * Undo what MapLibre's `_setupContainer` did to our div.
  *
  * It adds its class and builds the canvas plus control containers BEFORE the
- * context is requested, so both failure paths (v5 threw, v6 leaves `painter`
- * undefined) leave that debris behind with `mapRef` never assigned, which puts
- * it out of reach of the unmount cleanup. Purging before the fallback renders
- * keeps any frame from showing a dead canvas.
+ * context is requested, so a constructor that throws, or a built map our setup
+ * then fails on, leaves that debris behind with `mapRef` never assigned, which
+ * puts it out of reach of the unmount cleanup. Purging before the fallback
+ * renders keeps any frame from showing a dead canvas.
  */
 export function purgeMapContainer(container: HTMLElement) {
   container.replaceChildren();

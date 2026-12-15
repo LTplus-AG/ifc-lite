@@ -277,8 +277,10 @@ export function useLocationMapInstance({
         markerRef.current = marker;
       } catch (err) {
         // Built but not yet in `mapRef`, so the unmount cleanup cannot reach it.
-        // Release it here, then let the backstop degrade and report (#13713).
-        disposeMap(map);
+        // Counted and released like a failed construction, then the backstop
+        // degrades and reports (#13713).
+        recordMapConstructionFailure();
+        releaseFailedMap(map, container);
         purgeMapContainer(container);
         throw err;
       }

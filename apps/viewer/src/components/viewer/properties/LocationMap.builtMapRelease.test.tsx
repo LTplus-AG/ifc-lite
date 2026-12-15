@@ -49,9 +49,10 @@ afterEach(() => {
 /**
  * A map that builds fully, with a painter-like object holding a stand-in
  * WebGL2 context, and then fails when we add its first control. Counts the
- * contexts released and the painters destroyed.
+ * contexts released and the painters destroyed; `painterDestroyThrows` makes
+ * `remove()` stop at the painter.
  */
-function buildThenFailOnControls(error: Error) {
+function buildThenFailOnControls(error: Error, { painterDestroyThrows = false } = {}) {
   const counts = { released: 0, paintersDestroyed: 0 };
   const probeContext = { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: () => {} } : null) };
   mock.method(HTMLCanvasElement.prototype, 'getContext', function (this: HTMLCanvasElement, kind: string) {
@@ -62,7 +63,10 @@ function buildThenFailOnControls(error: Error) {
     return { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? loseContext : null), isContextLost: () => lost };
   });
   mock.method(maplibre.Map.prototype, '_setupPainter', function (this: maplibre.Map) {
-    Reflect.set(this, 'painter', { destroy: () => { counts.paintersDestroyed += 1; }, context: { gl: this.getCanvas().getContext('webgl2') } });
+    Reflect.set(this, 'painter', { destroy: () => {
+      counts.paintersDestroyed += 1;
+      if (painterDestroyThrows) throw new TypeError('painter teardown failed');
+    }, context: { gl: this.getCanvas().getContext('webgl2') } });
   });
   // No sizing or style fetch: the map only has to get far enough to take its controls.
   mock.method(maplibre.Map.prototype, 'resize', function (this: maplibre.Map) { return this; });
@@ -89,15 +93,20 @@ function trackMapListeners() {
   });
 }
 
+async function mountUntilFallback() {
+  const ui = render(<StrictMode><LocationMap mapConversion={conversion} projectedCRS={crs} /></StrictMode>);
+  await waitFor(() => (ui.textContent ?? '').includes(resolve('properties.locationMap.mapLoadFailed')), 'the map degrades to its fallback');
+  await new Promise<void>((done) => { setTimeout(done, 10); });
+  return ui;
+}
+
 it('a map that fails after it is built is released: its context, painter and listeners come back (#13713)', async () => {
   const error = new TypeError('control failed');
   const counts = buildThenFailOnControls(error);
   const capture = mock.method(posthog, 'captureException', () => undefined);
   const live = trackMapListeners();
 
-  const ui = render(<StrictMode><LocationMap mapConversion={conversion} projectedCRS={crs} /></StrictMode>);
-  await waitFor(() => (ui.textContent ?? '').includes(resolve('properties.locationMap.mapLoadFailed')), 'the map degrades to its fallback');
-  await new Promise<void>((done) => { setTimeout(done, 10); });
+  const ui = await mountUntilFallback();
 
   assert.equal(counts.released, 1, 'the built map hands back its WebGL context');
   assert.equal(counts.paintersDestroyed, 1, 'its painter is destroyed');
@@ -106,4 +115,16 @@ it('a map that fails after it is built is released: its context, painter and lis
   assert.deepEqual(capture.mock.calls.map((call) => call.arguments[0]), [error], 'the error is reported once, unchanged');
   assert.deepEqual(getMapWebglVerdict(), { supported: true }, 'the session gate is not latched');
   assert.deepEqual(uncaught, [], 'the release throws nothing from a DOM handler');
+});
+
+it('a built map whose teardown stops partway still hands back its context (#13713)', async () => {
+  const counts = buildThenFailOnControls(new TypeError('control failed'), { painterDestroyThrows: true });
+  mock.method(posthog, 'captureException', () => undefined);
+
+  const ui = await mountUntilFallback();
+
+  assert.equal(counts.paintersDestroyed, 1, 'its teardown reached the painter and stopped there');
+  assert.equal(counts.released, 1, 'its WebGL context is still handed back');
+  assert.equal(ui.querySelector('.maplibregl-canvas'), null, 'its canvas is gone from the container');
+  assert.deepEqual(uncaught, [], 'nothing throws from a DOM handler');
 });

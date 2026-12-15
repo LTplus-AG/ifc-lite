@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use super::{page_atlas::{self, AtlasInput}, page_raster::Raster, source::Source, *};
-use ifc_lite_core::slot;
+use ifc_lite_core::{slot, SchemaVersion};
 use ifc_lite_geometry::TextureSource;
 use std::collections::{BTreeMap, BTreeSet};
 use crate::fingerprint::sha256_hex;
@@ -141,13 +141,23 @@ pub(super) fn encode_png(atlas: &page_atlas::Atlas, limit: usize) -> Result<Vec<
     writer.finish().map_err(|e| e.to_string())?;
     Ok(output.bytes)
 }
+/// `IfcImageTexture.URLReference` in the record the plan authors. Appearance
+/// authoring is IFC4/IFC4X3 only (`plan_with_source`), and both put it at 5
+/// (it is 4 in IFC2X3, #13804); the build fails if those two ever differ.
+const IMAGE_URL_REFERENCE: usize = {
+    let url = slot::IfcImageTexture::URL_REFERENCE;
+    match (url.at(SchemaVersion::Ifc4), url.at(SchemaVersion::Ifc4x3)) {
+        (Some(ifc4), Some(ifc4x3)) if ifc4.index() == ifc4x3.index() => ifc4.index(),
+        _ => panic!("IfcImageTexture.URLReference must sit at one position in IFC4 and IFC4X3"),
+    }
+};
 fn bind_images(plan: &mut AppearancePlan, images: &[AppearanceItemImage], source: &mut Source<'_>, styles: &super::owned_context::Styles) -> Result<(), String> {
     if images.is_empty() { return Ok(()); }
     let master_image = plan.created.iter().find(|e| e.r#type == "IfcImageTexture").ok_or("Missing planned image")?.clone();
     let master_textures = plan.created.iter().find(|e| e.r#type == "IfcSurfaceStyleWithTextures").ok_or("Missing planned textures")?.clone();
     let master_style = plan.created.iter().find(|e| e.r#type == "IfcSurfaceStyle").ok_or("Missing planned style")?.clone();
     for (index, image) in images.iter().enumerate() {
-        let mut attributes = master_image.attributes.clone(); attributes[slot::IfcImageTexture::URL_REFERENCE.index()] = json!(image.image_uri);
+        let mut attributes = master_image.attributes.clone(); attributes[IMAGE_URL_REFERENCE] = json!(image.image_uri);
         let (image_id, style_id) = if index == 0 {
             plan.created.iter_mut().find(|e| e.express_id == master_image.express_id).unwrap().attributes = attributes;
             (master_image.express_id, master_style.express_id)

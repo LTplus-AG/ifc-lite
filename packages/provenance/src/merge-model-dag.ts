@@ -8,6 +8,7 @@
  * certificates carry.
  */
 
+import { encodePropertySet } from './composite-encoding.js';
 import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
 import type {
   ElementPayload,
@@ -22,29 +23,41 @@ import type { EntityState, ModelState } from './merge-model.js';
 /* Canonical bytes ("the deterministic kernel model")                    */
 /* ------------------------------------------------------------------ */
 
-function sortByName<T extends { name: string }>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+/** Keep the sign of -0: the `geometry-mesh` hash encodes raw float bits, so
+ *  -0 and 0 are different meshes there, while `JSON.stringify` writes both as
+ *  `0`. */
+function signedNumbers(values: ArrayLike<number>): (number | string)[] {
+  return Array.from(values, (v) => (Object.is(v, -0) ? '-0' : v));
 }
 
 function canonicalMesh(payload: GeometryMeshPayload): unknown {
   return {
     expressId: payload.expressId,
     geometryClass: payload.geometryClass,
-    positions: Array.from(payload.positions as ArrayLike<number>),
-    normals: Array.from(payload.normals as ArrayLike<number>),
+    positions: signedNumbers(payload.positions),
+    normals: signedNumbers(payload.normals),
     indices: Array.from(payload.indices as ArrayLike<number>),
-    origin: [...payload.origin],
+    origin: signedNumbers(payload.origin),
   };
 }
 
+/** A pset as the hex of the exact bytes its node hash covers, so the oracle
+ *  inherits that encoding's rules instead of restating them: NFC names sorted
+ *  by their normalized bytes, duplicate names rejected, -0 folded to 0, and
+ *  null / NaN / ±Infinity kept distinct. */
+function canonicalPset(payload: PropertySetPayload): string {
+  return Array.from(encodePropertySet(payload), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * Canonical serialization of the whole state: entities sorted by node id,
- * psets/meshes sorted by node id, properties sorted by name. Insertion order
- * never leaks into the output, so two replicas that hold the same logical
- * state produce byte-identical output regardless of the order edits arrived
- * in -- this string (UTF-8) IS the "model bytes" the merge-soundness contract quantifies
- * over in this prototype. (JSON.stringify normalizes -0 to "0", matching
- * node-hash.ts's own -0 normalization.)
+ * Canonical serialization of the whole state: storeys and entities sorted,
+ * psets/meshes sorted by node id, each pset in its node-hash encoding.
+ * Insertion order never leaks into the output, so two replicas that hold the
+ * same logical state produce byte-identical output regardless of the order
+ * edits arrived in -- this string (UTF-8) IS the "model bytes" the
+ * merge-soundness contract quantifies over in this prototype. Pset contents,
+ * storey order and mesh -0 use the same canonical form as
+ * {@link hashModelState}, so the two agree on convergence there (#13756).
  */
 export function canonicalStateBytes(state: ModelState): string {
   const entityIds = [...state.entities.keys()].sort();
@@ -60,14 +73,11 @@ export function canonicalStateBytes(state: ModelState): string {
       // Hosting is part of the logical state (an opening cut into a different
       // wall is a different model), so the convergence oracle sees it.
       hostId: entity.hostId ?? null,
-      psets: psetIds.map((pid) => {
-        const p = entity.psets.get(pid) as PropertySetPayload;
-        return { id: pid, name: p.name, properties: sortByName(p.properties) };
-      }),
+      psets: psetIds.map((pid) => ({ id: pid, pset: canonicalPset(entity.psets.get(pid) as PropertySetPayload) })),
       meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
     };
   });
-  return JSON.stringify({ storeys: [...state.storeyIds], entities });
+  return JSON.stringify({ storeys: [...state.storeyIds].sort(), entities });
 }
 
 /* ------------------------------------------------------------------ */

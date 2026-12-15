@@ -1,0 +1,117 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The convergence oracle (`canonicalStateBytes`) and the Merkle commitment
+ * (`hashModelState`) must agree on whether two states are the same (#13756).
+ * Each case pairs two states and checks both functions give the same verdict:
+ * equal, different, or rejected.
+ */
+
+import { describe, expect, it } from 'vitest';
+import type { GeometryMeshPayload, PropertyValue } from '../src/node-hash.js';
+import { canonicalStateBytes, hashModelState, type ModelState } from '../src/merge-model.js';
+
+function mesh(positions: number[]): GeometryMeshPayload {
+  return {
+    expressId: 1,
+    geometryClass: 0,
+    positions,
+    normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+    indices: [0, 1, 2],
+    origin: [0, 0, 0],
+  };
+}
+
+const POSITIONS = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+
+function state(opts: {
+  storeyIds?: string[];
+  properties?: { name: string; value: PropertyValue }[];
+  positions?: number[];
+}): ModelState {
+  return {
+    storeyIds: opts.storeyIds ?? ['S0', 'S1'],
+    entities: new Map([
+      [
+        'element:a',
+        {
+          key: 'GUID-a',
+          ifcType: 'IfcWall',
+          storeyId: 'S0',
+          psets: new Map([['pset:a', { name: 'Pset_Common', properties: opts.properties ?? [] }]]),
+          meshes: new Map([['mesh:a', mesh(opts.positions ?? POSITIONS)]]),
+        },
+      ],
+    ]),
+  };
+}
+
+type Verdict = 'same' | 'different' | 'rejected';
+
+async function verdicts(a: ModelState, b: ModelState): Promise<{ bytes: Verdict; hash: Verdict }> {
+  const outcome = async (f: (s: ModelState) => unknown): Promise<Verdict> => {
+    try {
+      return (await f(a)) === (await f(b)) ? 'same' : 'different';
+    } catch {
+      return 'rejected';
+    }
+  };
+  return { bytes: await outcome(canonicalStateBytes), hash: await outcome(hashModelState) };
+}
+
+// Built from code points so no formatter can renormalize the test into passing.
+const NFC = `${String.fromCharCode(0x00c9)}paisseur`;
+const NFD = `E${String.fromCharCode(0x0301)}paisseur`;
+
+describe('canonicalStateBytes and hashModelState agree on convergence (#13756)', () => {
+  it('property names that differ only in Unicode normalization', async () => {
+    const v = await verdicts(
+      state({ properties: [{ name: NFC, value: 1 }] }),
+      state({ properties: [{ name: NFD, value: 1 }] }),
+    );
+    expect(v).toEqual({ bytes: 'same', hash: 'same' });
+  });
+
+  it('duplicated property names, in either order', async () => {
+    const v = await verdicts(
+      state({ properties: [{ name: 'A', value: 1 }, { name: 'A', value: 2 }] }),
+      state({ properties: [{ name: 'A', value: 2 }, { name: 'A', value: 1 }] }),
+    );
+    expect(v).toEqual({ bytes: 'rejected', hash: 'rejected' });
+  });
+
+  it('storey order', async () => {
+    const v = await verdicts(state({ storeyIds: ['S0', 'S1'] }), state({ storeyIds: ['S1', 'S0'] }));
+    expect(v).toEqual({ bytes: 'same', hash: 'same' });
+  });
+
+  it('-0 vs 0 in mesh coordinates', async () => {
+    const negZero = [...POSITIONS];
+    negZero[0] = -0;
+    const v = await verdicts(state({ positions: POSITIONS }), state({ positions: negZero }));
+    expect(v).toEqual({ bytes: 'different', hash: 'different' });
+  });
+
+  it.each([
+    ['NaN vs null', NaN, null],
+    ['Infinity vs null', Infinity, null],
+    ['-Infinity vs null', -Infinity, null],
+    ['NaN vs Infinity', NaN, Infinity],
+  ])('%s as a property value', async (_label, x, y) => {
+    const v = await verdicts(
+      state({ properties: [{ name: 'A', value: x }] }),
+      state({ properties: [{ name: 'A', value: y }] }),
+    );
+    expect(v).toEqual({ bytes: 'different', hash: 'different' });
+  });
+
+  it('-0 vs 0 as a property value stays the same in both', async () => {
+    const v = await verdicts(
+      state({ properties: [{ name: 'A', value: -0 }] }),
+      state({ properties: [{ name: 'A', value: 0 }] }),
+    );
+    expect(v).toEqual({ bytes: 'same', hash: 'same' });
+  });
+});

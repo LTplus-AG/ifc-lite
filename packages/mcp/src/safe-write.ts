@@ -79,13 +79,22 @@ export async function removeOutputFile(
 
 /** MCP checkpoint storage whose lock, temporary, and destination paths share the anchored parent. */
 export class SafeCheckpointStore implements CheckpointStore {
-  /** Roots pinned on first use, so unloading a model cannot strand the checkpoint. */
-  private pinned: Promise<PathContext> | undefined;
+  /**
+   * Roots pinned when the store is built (read synchronously before the first
+   * await), so unloading a model cannot strand the checkpoint. Pinned without
+   * the tool call's signal: a flow writes its paused checkpoint after
+   * cancellation, so only the timeout may stop the helper.
+   */
+  private readonly pinned: Promise<PathContext>;
 
   constructor(
     readonly path: string,
-    private readonly ctx: ToolContext,
-  ) {}
+    ctx: ToolContext,
+  ) {
+    this.pinned = pinAllowedRoots({ config: ctx.config, registry: ctx.registry });
+    // Surfaced by the first call that awaits it.
+    this.pinned.catch(() => {});
+  }
 
   read(id: string): Promise<StoredCheckpoint | null> {
     return this.call<StoredCheckpoint | null>('read', [id]);
@@ -100,9 +109,6 @@ export class SafeCheckpointStore implements CheckpointStore {
   }
 
   private async call<T>(method: CheckpointMethod, args: readonly unknown[]): Promise<T> {
-    // Pinned without the tool call's signal: a flow writes its paused
-    // checkpoint after cancellation, so only the timeout may stop the helper.
-    this.pinned ??= pinAllowedRoots({ config: this.ctx.config, registry: this.ctx.registry });
     const plan = await unchangedPlan(this.path, await this.pinned, method === 'write' ? 'write' : 'read');
     return runChild<T>({
       ...plan,
@@ -146,6 +152,13 @@ async function unchangedPlan(
  */
 export const SHORT_OPERATION_TIMEOUT_MS = 60_000;
 
+/**
+ * A cancelled write stops feeding the helper, which then refuses the short
+ * payload and removes its own partial file. One still running this long
+ * after that is hung and is killed.
+ */
+export const CANCEL_GRACE_MS = 5_000;
+
 interface RunOptions {
   readonly payload?: Uint8Array;
   readonly signal?: AbortSignal;
@@ -158,7 +171,9 @@ function helperStartFailure(error: unknown): ToolExecutionError {
     message: `The safe output helper could not start (${code ?? 'unknown error'}): it runs this server's Node binary at '${process.execPath}' as a child process.`,
     hint: code === 'ENOENT'
       ? 'The Node binary was removed or replaced (for example by a Node upgrade); restart the MCP server.'
-      : 'Under Node\'s permission model, allow child processes (--allow-child-process).',
+      : code === 'ERR_ACCESS_DENIED'
+        ? 'Under Node\'s permission model, allow child processes (--allow-child-process).'
+        : undefined,
     details: { reason: 'helper-start', errno: code },
   });
 }
@@ -168,9 +183,11 @@ async function runChild<T>(
   { payload = new Uint8Array(0), signal }: RunOptions = {},
 ): Promise<T> {
   const timeoutMs = config.operation === 'write' ? undefined : SHORT_OPERATION_TIMEOUT_MS;
-  if (signal?.aborted) {
-    throw new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'The write was cancelled before it started.' });
-  }
+  const cancelled = (detail: string) => new ToolExecutionError({
+    code: ToolErrorCode.CANCELLED,
+    message: `The ${String(config.operation)} of '${config.path}' was cancelled ${detail}.`,
+  });
+  if (signal?.aborted) throw cancelled('before it started');
   const header = Buffer.from(JSON.stringify({ ...config, payloadLength: payload.byteLength }), 'utf-8');
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(header.length);
@@ -196,15 +213,22 @@ async function runChild<T>(
   const stderr: Buffer[] = [];
   child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+  // Killing a helper mid-swap could leave a partial or missing destination,
+  // so it is killed only when it is hung: past the timeout of a payload-free
+  // operation, or past the grace period after a cancelled write.
   let stopped: ToolExecutionError | undefined;
+  let aborted = false;
+  let grace: NodeJS.Timeout | undefined;
   const stop = (reason: ToolExecutionError) => {
     stopped ??= reason;
     child.kill('SIGKILL');
   };
-  const onAbort = () => stop(new ToolExecutionError({
-    code: ToolErrorCode.CANCELLED,
-    message: 'The write was cancelled; the helper was stopped before it finished.',
-  }));
+  const onAbort = () => {
+    aborted = true;
+    // Unsent payload is dropped; the helper sees a short body and cleans up.
+    child.stdin.destroy();
+    grace = setTimeout(() => stop(cancelled('and its helper was stopped')), CANCEL_GRACE_MS);
+  };
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = timeoutMs === undefined ? undefined : setTimeout(() => stop(new ToolExecutionError({
     code: ToolErrorCode.TIMEOUT,
@@ -227,6 +251,7 @@ async function runChild<T>(
   }).finally(() => {
     signal?.removeEventListener('abort', onAbort);
     if (timer) clearTimeout(timer);
+    if (grace) clearTimeout(grace);
   });
   let inputError: NodeJS.ErrnoException | undefined;
   child.stdin.on('error', (error: NodeJS.ErrnoException) => {
@@ -239,7 +264,7 @@ async function runChild<T>(
   child.stdin.end(payload);
   await completion;
   if (stopped) throw stopped;
-  if (inputError) throw inputError;
+  if (inputError && !aborted) throw inputError;
   let response: ChildFailure | ChildSuccess<T>;
   try {
     response = JSON.parse(Buffer.concat(stdout).toString('utf-8')) as ChildFailure | ChildSuccess<T>;
@@ -254,7 +279,9 @@ async function runChild<T>(
   // stderr they did when the store ran in-process.
   const diagnostics = Buffer.concat(stderr).toString('utf-8').trim();
   if (diagnostics) process.stderr.write(`${diagnostics}\n`);
+  // A cancel that arrived after the helper finished does not undo its work.
   if (response.ok) return response.result;
+  if (aborted) throw cancelled('before it finished; nothing was written');
   if (response.code === 'SAFE_PATH_CHANGED') {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,

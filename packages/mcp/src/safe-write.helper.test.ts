@@ -4,6 +4,7 @@
 
 /** #13675: the write helper can be stopped, fails clearly, and keeps its roots. */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ vi.mock('./safe-write-child.js', async (original) => {
   return { get SAFE_WRITE_CHILD_SOURCE() { return child.source ?? actual.SAFE_WRITE_CHILD_SOURCE; } };
 });
 
-const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS } = await import('./safe-write.js');
+const { removeOutputFile, writeOutputFile, SafeCheckpointStore, SHORT_OPERATION_TIMEOUT_MS, CANCEL_GRACE_MS } = await import('./safe-write.js');
 const { prepareSafeWritePath } = await import('./safe-path.js');
 const { SAFE_WRITE_CHILD_SOURCE } = await import('./safe-write-child.js');
 const { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } = await import('./context.js');
@@ -26,6 +27,7 @@ const HUNG = 'setInterval(() => {}, 1000);';
 
 describe('safe write helper lifecycle (#13675)', () => {
   let scratch: string;
+  let otherTemp: string | undefined;
   beforeEach(async () => {
     scratch = await realpath(await mkdtemp(join(tmpdir(), 'mcp-helper-')));
   });
@@ -34,6 +36,8 @@ describe('safe write helper lifecycle (#13675)', () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     await rm(scratch, { recursive: true, force: true });
+    if (otherTemp) await rm(otherTemp, { recursive: true, force: true });
+    otherTemp = undefined;
   });
 
   const ctx = (signal = new AbortController().signal) => ({
@@ -42,12 +46,29 @@ describe('safe write helper lifecycle (#13675)', () => {
     signal,
   });
 
-  it('stops a hung helper when the tool call is cancelled', async () => {
-    child.source = HUNG;
+  it('cancels a write mid-payload and leaves no partial file', async () => {
+    // The helper starts reading late, so most of the body is still unsent when the call is cancelled.
+    const { SAFE_WRITE_CHILD_SOURCE: real } = await vi.importActual<typeof import('./safe-write-child.js')>('./safe-write-child.js');
+    child.source = `setTimeout(() => { ${real} }, 500);`;
+    const abort = new AbortController();
+    const target = join(scratch, 'map.json');
+    const write = writeOutputFile(target, Buffer.alloc(16 * 1024 * 1024, 0x61), ctx(abort.signal), { exclusive: true });
+    setTimeout(() => abort.abort(), 100);
+    await expect(write).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('nothing was written') });
+    expect(await readdir(scratch)).toEqual([]);
+  }, 10_000);
+
+  it('kills a helper that is still running after a cancelled write', async () => {
+    // Runs in the anchor (scratch); the marker shows the helper has started.
+    child.source = `require('node:fs').writeFileSync('started', ''); ${HUNG}`;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const abort = new AbortController();
     const write = writeOutputFile(join(scratch, 'out.ifc'), 'x', ctx(abort.signal));
-    setTimeout(() => abort.abort(), 200);
-    await expect(write).rejects.toMatchObject({ code: 'CANCELLED' });
+    const settled = expect(write).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('helper was stopped') });
+    await vi.waitFor(() => expect(existsSync(join(scratch, 'started'))).toBe(true), { timeout: 5000 });
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS + 1);
+    await settled;
   }, 10_000);
 
   it('stops a hung payload-free operation after its timeout', async () => {
@@ -120,7 +141,8 @@ describe('safe write helper lifecycle (#13675)', () => {
   it('keeps a checkpoint store working after the model that granted its root unloads', async () => {
     // No --allow: roots are cwd, the temp dir, and loaded models' folders.
     // Move the temp dir elsewhere so only the model folder covers `scratch`.
-    vi.stubEnv('TMPDIR', await realpath(await mkdtemp(join(tmpdir(), 'mcp-helper-other-'))));
+    otherTemp = await realpath(await mkdtemp(join(tmpdir(), 'mcp-helper-other-')));
+    vi.stubEnv('TMPDIR', otherTemp);
     vi.stubEnv('TMP', process.env.TMPDIR);
     vi.stubEnv('TEMP', process.env.TMPDIR);
     let models = [{ filePath: join(scratch, 'model.ifc') }];
@@ -131,9 +153,8 @@ describe('safe write helper lifecycle (#13675)', () => {
       config: { ...DEFAULT_CONFIG, allowedPaths: undefined },
     };
     const store = new SafeCheckpointStore(join(scratch, 'review.json'), toolCtx as never);
-    await expect(store.read('missing')).resolves.toBeNull();
+    // Unloaded before the store's first use, as when a flow pauses later.
     models = [];
     await expect(store.read('missing')).resolves.toBeNull();
-    await rm(process.env.TMPDIR as string, { recursive: true, force: true });
   });
 });

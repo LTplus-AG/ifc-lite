@@ -100,7 +100,7 @@ export async function contentDiffCommand(options: ContentDiffOptions): Promise<v
   const keyProperty = keySpec?.kind === 'tag' ? 'Tag' : options.keyFrom?.trim();
 
   // Before anything is read, and long before anything is written.
-  await refuseOverwritingAnInput(options);
+  refuseOverwritingAnInput(options);
 
   const baseBytes = await readModel(basePath);
   const headBytes = await readModel(headPath);

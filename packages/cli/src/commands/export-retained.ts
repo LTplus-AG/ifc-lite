@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 import { once } from 'node:events';
 import { open } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { logger } from '../logger.js';
 import { getFlag } from '../output.js';
+import { isSameFile } from '../same-file.js';
 import { validateEngine, type RetainedEngine } from '../retained/engine.js';
 import { runRetained } from '../retained/run.js';
 import { retainedObj } from '../retained/obj.js';
@@ -27,7 +27,7 @@ export async function exportKernel(args: string[], format: string): Promise<Reta
   }
   if (format !== 'obj') throw new Error('--kernel retained requires --format obj');
   const out = getFlag(args, '--out');
-  if (out && report && resolve(out) === resolve(report)) throw new Error('OBJ and retained report must have different paths');
+  if (out && report && isSameFile(out, report)) throw new Error('OBJ and retained report must have different paths');
   return validateEngine(directory ?? process.env.IFCLITE_RETAINED_ENGINE);
 }
 

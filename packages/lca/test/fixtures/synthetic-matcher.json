@@ -1,0 +1,4803 @@
+{
+ "schema": "lcadata/dataset@1",
+ "source": "kbob",
+ "version": "synthetic-matcher-13669",
+ "attribution": "Synthetic test data: KBOB codes and names only, for matcher tests. Factors and masses are invented; do not use for assessments.",
+ "materials": [
+  {
+   "code": "00.004",
+   "uuid": "00000000-0000-4000-8000-000000000034",
+   "group": {
+    "de": "Vorbereitungsarbeiten",
+    "fr": "Travaux de préparation"
+   },
+   "name": {
+    "de": "Baugrubensicherung, Nagelwand",
+    "fr": "Blindage de fouille, paroi clouée"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "00.005",
+   "uuid": "00000000-0000-4000-8000-000000000035",
+   "group": {
+    "de": "Vorbereitungsarbeiten",
+    "fr": "Travaux de préparation"
+   },
+   "name": {
+    "de": "Baugrubensicherung, Rühlwand, auskragend",
+    "fr": "Blindage de fouille, paroi berlinoise, en porte-à-faux"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "00.010",
+   "uuid": "00000000-0000-4000-8000-000000000036",
+   "group": {
+    "de": "Vorbereitungsarbeiten",
+    "fr": "Travaux de préparation"
+   },
+   "name": {
+    "de": "Baugrubensicherung, Spundwand, auskragend",
+    "fr": "Blindage de fouille, paroi de palplanche, en porte-à-faux"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "00.019",
+   "uuid": "00000000-0000-4000-8000-000000000033",
+   "group": {
+    "de": "Vorbereitungsarbeiten",
+    "fr": "Travaux de préparation"
+   },
+   "name": {
+    "de": "Tiefgründung, Rüttelstopfsäule",
+    "fr": "Fondations profondes, colonnes ballastées"
+   },
+   "unit": "m",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m",
+    "value": 1000
+   }
+  },
+  {
+   "code": "01.002",
+   "uuid": "00000000-0000-4000-8000-000000000037",
+   "group": {
+    "de": "Beton",
+    "fr": "Béton"
+   },
+   "name": {
+    "de": "Hochbaubeton (ohne Bewehrung)",
+    "fr": "Béton pour bâtiment (sans armature)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "01.002.15",
+   "uuid": "00000000-0000-4000-8000-000000000038",
+   "group": {
+    "de": "Beton",
+    "fr": "Béton"
+   },
+   "name": {
+    "de": "Hochbaubeton, Q-C330-M D, 180 kg CEM II/B (ohne Bewehrung)",
+    "fr": "Béton pour bâtiment, Q-C330-M D, 180 kg CEM II/B (sans armature)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "01.042",
+   "uuid": "00000000-0000-4000-8000-000000000031",
+   "group": {
+    "de": "Beton",
+    "fr": "Béton"
+   },
+   "name": {
+    "de": "Betonfertigteil, Normalbeton, ab Werk",
+    "fr": "Élément préfabriqué en béton, béton normal, sortie d'usine"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.001",
+   "uuid": "00000000-0000-4000-8000-000000000001",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Backstein",
+    "fr": "Brique en terre cuite"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.001.01",
+   "uuid": "00000000-0000-4000-8000-000000000039",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Backstein, perlitgefüllt, zzwancor",
+    "fr": "Brique en terre cuite, remplie de perlite, zz wancor"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.002",
+   "uuid": "00000000-0000-4000-8000-000000000002",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Kalksandstein",
+    "fr": "Grès"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.11,
+     "production": 0.088,
+     "disposal": 0.022
+    },
+    "ubp21": {
+     "total": 165.0,
+     "production": 132.0,
+     "disposal": 33.0
+    },
+    "pe": {
+     "total": 0.44,
+     "production": 0.352,
+     "disposal": 0.088
+    },
+    "peRenewable": {
+     "total": 0.044,
+     "production": 0.035,
+     "disposal": 0.009
+    },
+    "peNonRenewable": {
+     "total": 0.396,
+     "production": 0.317,
+     "disposal": 0.079
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.002.01",
+   "uuid": "00000000-0000-4000-8000-000000000040",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Kalksandstein, FBB",
+    "fr": "Grès, FBB"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.003",
+   "uuid": "00000000-0000-4000-8000-000000000041",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Leichtlehmstein",
+    "fr": "Brique en argile légère"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.004",
+   "uuid": "00000000-0000-4000-8000-000000000105",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Leichtzementstein, Blähton",
+    "fr": "Pierre en béton léger: argile expansée"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.005",
+   "uuid": "00000000-0000-4000-8000-000000000042",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Leichtzementstein, Naturbims",
+    "fr": "Pierre en béton léger: pierre ponce naturelle"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.006",
+   "uuid": "00000000-0000-4000-8000-000000000043",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Porenbetonstein",
+    "fr": "Béton cellulaire"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.007",
+   "uuid": "00000000-0000-4000-8000-000000000003",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Zementstein",
+    "fr": "Plot de ciment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.12,
+     "production": 0.096,
+     "disposal": 0.024
+    },
+    "ubp21": {
+     "total": 180.0,
+     "production": 144.0,
+     "disposal": 36.0
+    },
+    "pe": {
+     "total": 0.48,
+     "production": 0.384,
+     "disposal": 0.096
+    },
+    "peRenewable": {
+     "total": 0.048,
+     "production": 0.038,
+     "disposal": 0.01
+    },
+    "peNonRenewable": {
+     "total": 0.432,
+     "production": 0.346,
+     "disposal": 0.086
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "02.007.01",
+   "uuid": "00000000-0000-4000-8000-000000000028",
+   "group": {
+    "de": "Mauersteine",
+    "fr": "Pierres de taille"
+   },
+   "name": {
+    "de": "Erdstein, aus gepresster Erde, Terrabloc",
+    "fr": "Bloc de terre compressé, terrabloc"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.001",
+   "uuid": "00000000-0000-4000-8000-000000000107",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Betonziegel",
+    "fr": "Tuiles en béton"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.002",
+   "uuid": "00000000-0000-4000-8000-000000000044",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Faserzement-Dachschindel",
+    "fr": "Bardeau de fibrociment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.003",
+   "uuid": "00000000-0000-4000-8000-000000000045",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Faserzementplatte gross",
+    "fr": "Dalle de fibrociment, grande"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.005",
+   "uuid": "00000000-0000-4000-8000-000000000027",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Flachglas beschichtet",
+    "fr": "Verre plat, enduit"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.006",
+   "uuid": "00000000-0000-4000-8000-000000000046",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Flachglas unbeschichtet",
+    "fr": "Verre plat, non enduit"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.008",
+   "uuid": "00000000-0000-4000-8000-000000000022",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Gipskartonplatte",
+    "fr": "Plaque de plâtre cartonnée"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.009",
+   "uuid": "00000000-0000-4000-8000-000000000004",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Hartsandsteinplatte",
+    "fr": "Plaque de grès dur"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.13,
+     "production": 0.104,
+     "disposal": 0.026
+    },
+    "ubp21": {
+     "total": 195.0,
+     "production": 156.0,
+     "disposal": 39.0
+    },
+    "pe": {
+     "total": 0.52,
+     "production": 0.416,
+     "disposal": 0.104
+    },
+    "peRenewable": {
+     "total": 0.052,
+     "production": 0.042,
+     "disposal": 0.01
+    },
+    "peNonRenewable": {
+     "total": 0.468,
+     "production": 0.374,
+     "disposal": 0.094
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.010",
+   "uuid": "00000000-0000-4000-8000-000000000047",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Keramik-/Steinzeugplatte",
+    "fr": "Dalle de céramique/grès"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.011",
+   "uuid": "00000000-0000-4000-8000-000000000020",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Kies gebrochen",
+    "fr": "Gravier concassé"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.012",
+   "uuid": "00000000-0000-4000-8000-000000000048",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Rundkies",
+    "fr": "Gravier rond"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.013",
+   "uuid": "00000000-0000-4000-8000-000000000005",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Sand",
+    "fr": "Sable"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.14,
+     "production": 0.112,
+     "disposal": 0.028
+    },
+    "ubp21": {
+     "total": 210.0,
+     "production": 168.0,
+     "disposal": 42.0
+    },
+    "pe": {
+     "total": 0.56,
+     "production": 0.448,
+     "disposal": 0.112
+    },
+    "peRenewable": {
+     "total": 0.056,
+     "production": 0.045,
+     "disposal": 0.011
+    },
+    "peNonRenewable": {
+     "total": 0.504,
+     "production": 0.403,
+     "disposal": 0.101
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.017",
+   "uuid": "00000000-0000-4000-8000-000000000049",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Kalksteinplatte",
+    "fr": "Plaque de calcaire dur"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.020",
+   "uuid": "00000000-0000-4000-8000-000000000050",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Stampflehm",
+    "fr": "Mur en pisé"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "03.023.01",
+   "uuid": "00000000-0000-4000-8000-000000000023",
+   "group": {
+    "de": "Andere Massivbaustoffe",
+    "fr": "Autres matériaux massifs"
+   },
+   "name": {
+    "de": "Glasfaserbeton Ecomur",
+    "fr": "Composite ciment-verre Ecomur"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.001",
+   "uuid": "00000000-0000-4000-8000-000000000051",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Gips-/Weissputz",
+    "fr": "Crépi de plâtre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.002",
+   "uuid": "00000000-0000-4000-8000-000000000052",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Baukleber/Einbettmörtel organisch",
+    "fr": "Colle de construction/mortier d'enrobage organique"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.004",
+   "uuid": "00000000-0000-4000-8000-000000000053",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Lehmputz",
+    "fr": "Enduit de glaise"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.006",
+   "uuid": "00000000-0000-4000-8000-000000000106",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Unterlagsboden Zement, 85 mm",
+    "fr": "Chape de ciment, 85 mm"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.008",
+   "uuid": "00000000-0000-4000-8000-000000000054",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Baukleber/Einbettmörtel mineralisch",
+    "fr": "Colle de construction/mortier d'enrobage minéral(e)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.009",
+   "uuid": "00000000-0000-4000-8000-000000000055",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Zementputz",
+    "fr": "Enduit de ciment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.010",
+   "uuid": "00000000-0000-4000-8000-000000000056",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Baukleber/Einbettmörtel mineralisch Leichtzuschlag",
+    "fr": "Colle de construction/mortier d'enrobage minéral(e) avec agrégats légers"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.011",
+   "uuid": "00000000-0000-4000-8000-000000000016",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Silikatputz (Dispersionssilikatputz)",
+    "fr": "Crépi silicate (silicate de dispersion)"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.012",
+   "uuid": "00000000-0000-4000-8000-000000000057",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Silikonharzputz",
+    "fr": "Crépi à la résine de silicone"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.013",
+   "uuid": "00000000-0000-4000-8000-000000000058",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Kalk-Zement/Zement-Kalk-Putz",
+    "fr": "Crépi chaux-ciment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "04.017",
+   "uuid": "00000000-0000-4000-8000-000000000059",
+   "group": {
+    "de": "Mörtel und Putze",
+    "fr": "Mortiers et enduits"
+   },
+   "name": {
+    "de": "Gips-Kalk-Putz",
+    "fr": "Enduit en plâtre et chaux"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.001",
+   "uuid": "00000000-0000-4000-8000-000000000017",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Isolierverglasung 2-fach, Ug-Wert 1.1 W/m2K, Dicke 24 mm",
+    "fr": "Double vitrage, U<1.1 W/m2K, épaisseur 24 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.002",
+   "uuid": "00000000-0000-4000-8000-000000000060",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Isolierverglasung 2-fach, VSG, Ug-Wert 1.1 W/m2K",
+    "fr": "Double vitrage, verre VSG, U<1.1 W/m2K"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.003",
+   "uuid": "00000000-0000-4000-8000-000000000061",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Isolierverglasung 3-fach, Ug-Wert 0.5 W/m2K, Dicke 36 mm",
+    "fr": "Triple vitrage, U<0.5 W/m2K, épaisseur 36 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.004",
+   "uuid": "00000000-0000-4000-8000-000000000062",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fensterrahmen Aluminium",
+    "fr": "Cadre de fenêtre en aluminium"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.005",
+   "uuid": "00000000-0000-4000-8000-000000000063",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fensterrahmen Holz",
+    "fr": "Cadre de fenêtre en bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.006",
+   "uuid": "00000000-0000-4000-8000-000000000006",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fensterrahmen Holz-Metall",
+    "fr": "Cadre de fenêtre bois-métal"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.15,
+     "production": 0.12,
+     "disposal": 0.03
+    },
+    "ubp21": {
+     "total": 225.0,
+     "production": 180.0,
+     "disposal": 45.0
+    },
+    "pe": {
+     "total": 0.6,
+     "production": 0.48,
+     "disposal": 0.12
+    },
+    "peRenewable": {
+     "total": 0.06,
+     "production": 0.048,
+     "disposal": 0.012
+    },
+    "peNonRenewable": {
+     "total": 0.54,
+     "production": 0.432,
+     "disposal": 0.108
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.008",
+   "uuid": "00000000-0000-4000-8000-000000000018",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassade, Pfosten-Riegel, Alu/Glas",
+    "fr": "Façade, à montants et traverses, Alu/Glas"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.010",
+   "uuid": "00000000-0000-4000-8000-000000000064",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Isolierverglasung 2-fach, ESG, Ug-Wert 1.1 W/m2K",
+    "fr": "Double vitrage, verre ESG, U<1.1 W/m2K"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.022",
+   "uuid": "00000000-0000-4000-8000-000000000030",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassadenplatte, Aluverbund, 4 mm",
+    "fr": "Panneau de façade, en aluminium, 4 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.025",
+   "uuid": "00000000-0000-4000-8000-000000000065",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassadenplatte, Kalkstein, 30 mm",
+    "fr": "Panneau de façade, calcaire, 30 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.027",
+   "uuid": "00000000-0000-4000-8000-000000000066",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Rahmenverbreiterung, Spanplatte",
+    "fr": "Élargissement du cadre, panneau de particules"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.028.01",
+   "uuid": "00000000-0000-4000-8000-000000000067",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fassadenplatte, Glasfaserbeton Ecomur, 15mm",
+    "fr": "Élément de façade, composite ciment-verre Ecomur, 15mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "05.030",
+   "uuid": "00000000-0000-4000-8000-000000000068",
+   "group": {
+    "de": "Fenster, Sonnenschutz, Fassadenverkleidungen",
+    "fr": "Fenêtre et façades verre/métal"
+   },
+   "name": {
+    "de": "Fensterrahmen Holz",
+    "fr": "Cadre de fenêtre en bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.002",
+   "uuid": "00000000-0000-4000-8000-000000000029",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Aluminiumprofil, blank",
+    "fr": "Profil d'aluminium, nu"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.003",
+   "uuid": "00000000-0000-4000-8000-000000000069",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Armierungsstahl",
+    "fr": "Acier d'armature"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.004",
+   "uuid": "00000000-0000-4000-8000-000000000007",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Chromnickelstahlblech 18/8 blank",
+    "fr": "Tôle d'acier nickel-chrome 18/8, nue"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.16,
+     "production": 0.128,
+     "disposal": 0.032
+    },
+    "ubp21": {
+     "total": 240.0,
+     "production": 192.0,
+     "disposal": 48.0
+    },
+    "pe": {
+     "total": 0.64,
+     "production": 0.512,
+     "disposal": 0.128
+    },
+    "peRenewable": {
+     "total": 0.064,
+     "production": 0.051,
+     "disposal": 0.013
+    },
+    "peNonRenewable": {
+     "total": 0.576,
+     "production": 0.461,
+     "disposal": 0.115
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.006",
+   "uuid": "00000000-0000-4000-8000-000000000008",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Chromstahlblech blank",
+    "fr": "Tôle d'acier chromé, nue"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.17,
+     "production": 0.136,
+     "disposal": 0.034
+    },
+    "ubp21": {
+     "total": 255.0,
+     "production": 204.0,
+     "disposal": 51.0
+    },
+    "pe": {
+     "total": 0.68,
+     "production": 0.544,
+     "disposal": 0.136
+    },
+    "peRenewable": {
+     "total": 0.068,
+     "production": 0.054,
+     "disposal": 0.014
+    },
+    "peNonRenewable": {
+     "total": 0.612,
+     "production": 0.49,
+     "disposal": 0.122
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.010",
+   "uuid": "00000000-0000-4000-8000-000000000070",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Stahlblech, blank",
+    "fr": "Tôle d'acier nue"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "06.012",
+   "uuid": "00000000-0000-4000-8000-000000000009",
+   "group": {
+    "de": "Metallbaustoffe",
+    "fr": "Produits en métal"
+   },
+   "name": {
+    "de": "Stahlprofil, blank",
+    "fr": "Profil en acier, nu"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.18,
+     "production": 0.144,
+     "disposal": 0.036
+    },
+    "ubp21": {
+     "total": 270.0,
+     "production": 216.0,
+     "disposal": 54.0
+    },
+    "pe": {
+     "total": 0.72,
+     "production": 0.576,
+     "disposal": 0.144
+    },
+    "peRenewable": {
+     "total": 0.072,
+     "production": 0.058,
+     "disposal": 0.014
+    },
+    "peNonRenewable": {
+     "total": 0.648,
+     "production": 0.518,
+     "disposal": 0.13
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.001",
+   "uuid": "00000000-0000-4000-8000-000000000071",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "3- und 5-Schicht Massivholzplatte",
+    "fr": "Bois massif 3 et 5 plis"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.002",
+   "uuid": "00000000-0000-4000-8000-000000000010",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Brettschichtholz",
+    "fr": "Bois lamellé-collé"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.19,
+     "production": 0.152,
+     "disposal": 0.038
+    },
+    "ubp21": {
+     "total": 285.0,
+     "production": 228.0,
+     "disposal": 57.0
+    },
+    "pe": {
+     "total": 0.76,
+     "production": 0.608,
+     "disposal": 0.152
+    },
+    "peRenewable": {
+     "total": 0.076,
+     "production": 0.061,
+     "disposal": 0.015
+    },
+    "peNonRenewable": {
+     "total": 0.684,
+     "production": 0.547,
+     "disposal": 0.137
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.002.02",
+   "uuid": "00000000-0000-4000-8000-000000000072",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Brettstapel Strattura, Produktion Schweiz",
+    "fr": "Bois massif assemblé mécaniquement Strattura, fabriqué en Suisse"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.003",
+   "uuid": "00000000-0000-4000-8000-000000000073",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Brettschichtholz",
+    "fr": "Bois lamellé-collé"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.004",
+   "uuid": "00000000-0000-4000-8000-000000000074",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Hartfaserplatte",
+    "fr": "Panneau de particules dur"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.005",
+   "uuid": "00000000-0000-4000-8000-000000000021",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Holzwolle-Leichtbauplatte, zementgebunden",
+    "fr": "Panneau de bois léger à paille de bois liée par du ciment"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.012",
+   "uuid": "00000000-0000-4000-8000-000000000011",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Mitteldichte Faserplatte (MDF), UF-gebunden",
+    "fr": "Panneau de fibres à densité moyenne (MDF), colle UF"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.2,
+     "production": 0.16,
+     "disposal": 0.04
+    },
+    "ubp21": {
+     "total": 300.0,
+     "production": 240.0,
+     "disposal": 60.0
+    },
+    "pe": {
+     "total": 0.8,
+     "production": 0.64,
+     "disposal": 0.16
+    },
+    "peRenewable": {
+     "total": 0.08,
+     "production": 0.064,
+     "disposal": 0.016
+    },
+    "peNonRenewable": {
+     "total": 0.72,
+     "production": 0.576,
+     "disposal": 0.144
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.013",
+   "uuid": "00000000-0000-4000-8000-000000000075",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "OSB Platte, PF-gebunden, Feuchtbereich",
+    "fr": "Panneau d'aggloméré type OSB, colle PF, zone humide"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.021",
+   "uuid": "00000000-0000-4000-8000-000000000076",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Balkenschichtholz",
+    "fr": "Bois d'équarrissage"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "07.023",
+   "uuid": "00000000-0000-4000-8000-000000000012",
+   "group": {
+    "de": "Holz und Holzwerkstoffe",
+    "fr": "Bois et produits en bois"
+   },
+   "name": {
+    "de": "Konstruktionsvollholz",
+    "fr": "Bois massif de construction"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.21,
+     "production": 0.168,
+     "disposal": 0.042
+    },
+    "ubp21": {
+     "total": 315.0,
+     "production": 252.0,
+     "disposal": 63.0
+    },
+    "pe": {
+     "total": 0.84,
+     "production": 0.672,
+     "disposal": 0.168
+    },
+    "peRenewable": {
+     "total": 0.084,
+     "production": 0.067,
+     "disposal": 0.017
+    },
+    "peNonRenewable": {
+     "total": 0.756,
+     "production": 0.605,
+     "disposal": 0.151
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.001",
+   "uuid": "00000000-0000-4000-8000-000000000077",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Glaswolle",
+    "fr": "Laine de verre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.002",
+   "uuid": "00000000-0000-4000-8000-000000000078",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Korkplatte",
+    "fr": "Panneau en liège"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.004.02",
+   "uuid": "00000000-0000-4000-8000-000000000032",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "swissporEPS Roof ECO",
+    "fr": "swissporEPS Roof ECO"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.004.03",
+   "uuid": "00000000-0000-4000-8000-000000000025",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "swissporEPS R 100",
+    "fr": "swissporEPS R 100"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.004.05",
+   "uuid": "00000000-0000-4000-8000-000000000079",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "swissporLAMBDA White Mono REC100%",
+    "fr": "swissporLAMBDA White Mono REC100%"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.004.06",
+   "uuid": "00000000-0000-4000-8000-000000000024",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "swissporLAMBDA White REC 100%",
+    "fr": "swissporLAMBDA White REC 100%"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.006.03",
+   "uuid": "00000000-0000-4000-8000-000000000019",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Polyurethan, puren, mit Kaschierung aus Glasfaservlies",
+    "fr": "Polyuréthane, puren, avec laminage en non-tissé de fibre de verre"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.008",
+   "uuid": "00000000-0000-4000-8000-000000000080",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Steinwolle",
+    "fr": "Laine de roche"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.009",
+   "uuid": "00000000-0000-4000-8000-000000000081",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Weichfaserplatte",
+    "fr": "Panneau de fibres mou"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.013",
+   "uuid": "00000000-0000-4000-8000-000000000082",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Schaumglasschotter",
+    "fr": "Gravier de verre cellulaire"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.013.01",
+   "uuid": "00000000-0000-4000-8000-000000000083",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Schaumglasschotter 10/75, Misapor",
+    "fr": "Gravier de verre cellulaire 10/75, Misapor"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "10.015",
+   "uuid": "00000000-0000-4000-8000-000000000084",
+   "group": {
+    "de": "Wärmedämmstoffe",
+    "fr": "Produits d'isolation thermique"
+   },
+   "name": {
+    "de": "Strohballenwand",
+    "fr": "Botte de paille pour la construction"
+   },
+   "unit": "kg",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m3",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.001",
+   "uuid": "00000000-0000-4000-8000-000000000026",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "2K-Fliessbelag Industrie (Epoxidharz), 2.25 mm",
+    "fr": "Revêtement coulé à 2 comp., industrie (résine époxy), 2,25 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.009",
+   "uuid": "00000000-0000-4000-8000-000000000085",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Kork Fertigparkett, 10.5 mm",
+    "fr": "Parquet préfabriqué en liège, 10,5 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.010",
+   "uuid": "00000000-0000-4000-8000-000000000086",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Kork PVC-beschichtet, 3.2 mm",
+    "fr": "Parquet en liège, revêtement PVC, 3,2 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.015",
+   "uuid": "00000000-0000-4000-8000-000000000013",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Natursteinplatte geschliffen, 15 mm",
+    "fr": "Dalle en pierre naturelle rectifiée, 15 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.22,
+     "production": 0.176,
+     "disposal": 0.044
+    },
+    "ubp21": {
+     "total": 330.0,
+     "production": 264.0,
+     "disposal": 66.0
+    },
+    "pe": {
+     "total": 0.88,
+     "production": 0.704,
+     "disposal": 0.176
+    },
+    "peRenewable": {
+     "total": 0.088,
+     "production": 0.07,
+     "disposal": 0.018
+    },
+    "peNonRenewable": {
+     "total": 0.792,
+     "production": 0.634,
+     "disposal": 0.158
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.016",
+   "uuid": "00000000-0000-4000-8000-000000000087",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Natursteinplatte geschnitten, 15 mm",
+    "fr": "Dalle en pierre naturelle coupée, 15 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.018",
+   "uuid": "00000000-0000-4000-8000-000000000088",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Parkett 2-Schicht werkversiegelt, 11 mm",
+    "fr": "Parquet, 2 plis, vitrifié d'usine, 11 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.019",
+   "uuid": "00000000-0000-4000-8000-000000000089",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Parkett 3-Schicht werkversiegelt, 15 mm",
+    "fr": "Parquet, 3 plis, vitrifié d'usine, 15 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "11.027",
+   "uuid": "00000000-0000-4000-8000-000000000090",
+   "group": {
+    "de": "Bodenbeläge",
+    "fr": "Revêtements de sol"
+   },
+   "name": {
+    "de": "Terrazzo versiegelt, 40 mm",
+    "fr": "Terrazzo vitrifié, 40 mm"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.002",
+   "uuid": "00000000-0000-4000-8000-000000000091",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Aussentüre, Holz, Glaseinsatz",
+    "fr": "Portes extérieures bois, avec vitrage"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.003",
+   "uuid": "00000000-0000-4000-8000-000000000092",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Innentüre, Zimmertüre, Holz, Holzrahmen",
+    "fr": "Porte intérieure, porte de chambre, bois, cadre en bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.004",
+   "uuid": "00000000-0000-4000-8000-000000000093",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Innentüre, Zimmertüre, Holz, Glaseinsatz, Holzrahmen",
+    "fr": "Porte intérieure, porte de chambre, bois, vitrage, cadre en bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.008",
+   "uuid": "00000000-0000-4000-8000-000000000094",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Aussentüre, Holz",
+    "fr": "Portes extérieures bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.009",
+   "uuid": "00000000-0000-4000-8000-000000000095",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Innentüre, Funktionstüre, Holz, Holzrahmen",
+    "fr": "Porte intérieure, porte fonctionnelle, bois, cadre en bois"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.010",
+   "uuid": "00000000-0000-4000-8000-000000000096",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Innentüre, Zimmertüre, Holz, Stahlzarge",
+    "fr": "Porte intérieure, porte de chambre, bois, huisserie en acier"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "12.012",
+   "uuid": "00000000-0000-4000-8000-000000000097",
+   "group": {
+    "de": "Türen",
+    "fr": "Portes"
+   },
+   "name": {
+    "de": "Innentüre, Funktionstüre, Holz, Stahlzarge",
+    "fr": "Porte intérieure, porte fonctionnelle, bois, huisserie en acier"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "14.004",
+   "uuid": "00000000-0000-4000-8000-000000000014",
+   "group": {
+    "de": "Anstrichstoffe, Beschichtungen",
+    "fr": "Enduits et revêtements"
+   },
+   "name": {
+    "de": "Emaillieren, Metall",
+    "fr": "Émaillage, métal"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.23,
+     "production": 0.184,
+     "disposal": 0.046
+    },
+    "ubp21": {
+     "total": 345.0,
+     "production": 276.0,
+     "disposal": 69.0
+    },
+    "pe": {
+     "total": 0.92,
+     "production": 0.736,
+     "disposal": 0.184
+    },
+    "peRenewable": {
+     "total": 0.092,
+     "production": 0.074,
+     "disposal": 0.018
+    },
+    "peNonRenewable": {
+     "total": 0.828,
+     "production": 0.662,
+     "disposal": 0.166
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "14.005",
+   "uuid": "00000000-0000-4000-8000-000000000098",
+   "group": {
+    "de": "Anstrichstoffe, Beschichtungen",
+    "fr": "Enduits et revêtements"
+   },
+   "name": {
+    "de": "Pulverbeschichten, Aluminium",
+    "fr": "Revêtement pulvérisé, aluminium"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "14.006",
+   "uuid": "00000000-0000-4000-8000-000000000099",
+   "group": {
+    "de": "Anstrichstoffe, Beschichtungen",
+    "fr": "Enduits et revêtements"
+   },
+   "name": {
+    "de": "Pulverbeschichten, Stahl",
+    "fr": "Revêtement pulvérisé, acier"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "14.007",
+   "uuid": "00000000-0000-4000-8000-000000000015",
+   "group": {
+    "de": "Anstrichstoffe, Beschichtungen",
+    "fr": "Enduits et revêtements"
+   },
+   "name": {
+    "de": "Verchromen, Stahl",
+    "fr": "Chromage, acier"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.24,
+     "production": 0.192,
+     "disposal": 0.048
+    },
+    "ubp21": {
+     "total": 360.0,
+     "production": 288.0,
+     "disposal": 72.0
+    },
+    "pe": {
+     "total": 0.96,
+     "production": 0.768,
+     "disposal": 0.192
+    },
+    "peRenewable": {
+     "total": 0.096,
+     "production": 0.077,
+     "disposal": 0.019
+    },
+    "peNonRenewable": {
+     "total": 0.864,
+     "production": 0.691,
+     "disposal": 0.173
+    }
+   },
+   "biogenicCarbon": 0,
+   "massPer": {
+    "unit": "kg/m2",
+    "value": 1000
+   }
+  },
+  {
+   "code": "21.005",
+   "uuid": "00000000-0000-4000-8000-000000000100",
+   "group": {
+    "de": "Kücheneinbauten und -möbel",
+    "fr": "Installations et meubles de cuisine"
+   },
+   "name": {
+    "de": "Arbeitsplatte kunstharzbeschichtet",
+    "fr": "Plan de travail en résine synthétique"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0
+  },
+  {
+   "code": "21.006",
+   "uuid": "00000000-0000-4000-8000-000000000101",
+   "group": {
+    "de": "Kücheneinbauten und -möbel",
+    "fr": "Installations et meubles de cuisine"
+   },
+   "name": {
+    "de": "Arbeitsplatte Massivholz",
+    "fr": "Plan de travail en bois massif"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0
+  },
+  {
+   "code": "21.007",
+   "uuid": "00000000-0000-4000-8000-000000000102",
+   "group": {
+    "de": "Kücheneinbauten und -möbel",
+    "fr": "Installations et meubles de cuisine"
+   },
+   "name": {
+    "de": "Arbeitsplatte Naturstein",
+    "fr": "Plan de travail en pierre naturelle"
+   },
+   "unit": "m2",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0
+  },
+  {
+   "code": "21.009",
+   "uuid": "00000000-0000-4000-8000-000000000103",
+   "group": {
+    "de": "Kücheneinbauten und -möbel",
+    "fr": "Installations et meubles de cuisine"
+   },
+   "name": {
+    "de": "Küche, Massivholz, 16-teilig",
+    "fr": "Cuisine, bois massif, 16 éléments"
+   },
+   "unit": "pcs",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0
+  },
+  {
+   "code": "21.011",
+   "uuid": "00000000-0000-4000-8000-000000000104",
+   "group": {
+    "de": "Kücheneinbauten und -möbel",
+    "fr": "Installations et meubles de cuisine"
+   },
+   "name": {
+    "de": "Küche, Spanplatte, 16-teilig",
+    "fr": "Cuisine, bois reconstitué, 16 éléments"
+   },
+   "unit": "pcs",
+   "impacts": {
+    "gwp": {
+     "total": 0.1,
+     "production": 0.08,
+     "disposal": 0.02
+    },
+    "ubp21": {
+     "total": 150.0,
+     "production": 120.0,
+     "disposal": 30.0
+    },
+    "pe": {
+     "total": 0.4,
+     "production": 0.32,
+     "disposal": 0.08
+    },
+    "peRenewable": {
+     "total": 0.04,
+     "production": 0.032,
+     "disposal": 0.008
+    },
+    "peNonRenewable": {
+     "total": 0.36,
+     "production": 0.288,
+     "disposal": 0.072
+    }
+   },
+   "biogenicCarbon": 0
+  }
+ ]
+}

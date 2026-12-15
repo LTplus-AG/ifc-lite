@@ -11859,7 +11859,7 @@ pub(crate) fn table() -> Vec<Row> {
             IfcImageTexture::TEXTURE_TRANSFORM,
         ),
         moving("IfcImageTexture", "Parameter", IfcImageTexture::PARAMETER),
-        fixed(
+        moving(
             "IfcImageTexture",
             "URLReference",
             IfcImageTexture::URL_REFERENCE,

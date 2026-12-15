@@ -2,25 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { stat } from 'node:fs/promises';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { collectGeorefFacts } from '@ifc-lite/georef-check';
 import type { GeorefFixPlan } from '@ifc-lite/sdk';
-import { GeorefUsageError } from './georef-args.js';
-
-/** Resolve symlinks and hard links through filesystem identity before opening the output for writing. */
-export async function assertDistinctOutput(input: string, output: string): Promise<void> {
-  let destination;
-  try { destination = await stat(output); }
-  catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
-    throw error;
-  }
-  const source = await stat(input);
-  if (source.dev === destination.dev && source.ino === destination.ino) {
-    throw new GeorefUsageError('georef fix never overwrites its input: --out points to the input file');
-  }
-}
 
 /** Verify all site fields, including elevation, from the bytes that would be saved. */
 export function verifySiteWrites(store: IfcDataStore, plan: GeorefFixPlan): string[] {

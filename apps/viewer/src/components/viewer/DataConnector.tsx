@@ -61,6 +61,7 @@ import { defaultAuthoringModelId } from '@/lib/model-placement/history';
 import { PropertyValueType } from '@ifc-lite/data';
 import {
   CsvConnector,
+  parseCsv,
   type CsvRow,
   type MatchStrategy,
   type PropertyMapping,
@@ -237,89 +238,57 @@ export function DataConnector(props: ToolDialogProps) {
       setCsvContent(text);
       setParsedRows([]); setCsvColumns([]); setMappings([]); setMatchColumn('');
 
-      // Use CsvConnector to parse if available, otherwise do basic parsing for preview
-      if (csvConnector) {
-        try {
-          const rows = csvConnector.parse(text);
-          setParsedRows(rows);
-
-          // Extract column names and sample values
-          if (rows.length > 0) {
-            const headers = Object.keys(rows[0]);
-            const columns: CsvColumn[] = headers.map((name) => ({
-              name,
-              sampleValues: rows.slice(0, 3).map((row) => row[name] || ''),
-            }));
-            setCsvColumns(columns);
-
-            // Auto-detect match column
-            const globalIdCol = columns.find(
-              (c) =>
-                c.name.toLowerCase().includes('globalid') ||
-                c.name.toLowerCase().includes('guid')
-            );
-            if (globalIdCol) {
-              setMatchColumn(globalIdCol.name);
-              setMatchType('globalId');
-            }
-
-            // Auto-detect property mappings
-            const autoMappings = csvConnector.autoDetectMappings(headers);
-            const mappingRows: MappingRow[] = autoMappings.map((m, idx) => ({
-              id: `auto_${idx}_${Date.now()}`,
-              sourceColumn: m.sourceColumn,
-              targetPset: m.targetPset,
-              targetProperty: m.targetProperty,
-              valueType: m.valueType,
-            }));
-
-            // Filter out ID columns from auto mappings
-            const filteredMappings = mappingRows.filter(
-              (m) =>
-                !m.sourceColumn.toLowerCase().includes('globalid') &&
-                !m.sourceColumn.toLowerCase().includes('expressid') &&
-                !m.sourceColumn.toLowerCase().includes('guid') &&
-                m.sourceColumn.toLowerCase() !== 'id'
-            );
-
-            if (filteredMappings.length > 0) {
-              setMappings(filteredMappings);
-            }
-          }
-        } catch (err) {
-          setError(`Failed to parse CSV: ${err instanceof Error ? err.message : 'Unknown error'}`);
-        }
-      } else {
-        // Basic parsing for preview before model selected
-        const lines = text.split('\n').filter((line) => line.trim());
-        if (lines.length < 2) {
-          setError('CSV must have at least a header row and one data row');
-          return;
-        }
-
-        const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
-        const columns: CsvColumn[] = headers.map((name, idx) => ({
-          name,
-          sampleValues: lines
-            .slice(1, 4)
-            .map((line) => {
-              const values = line.split(',');
-              return values[idx]?.trim().replace(/^"|"$/g, '') || '';
-            }),
-        }));
-        setCsvColumns(columns);
-
-        // Auto-detect match column
-        const globalIdCol = columns.find(
-          (c) =>
-            c.name.toLowerCase().includes('globalid') ||
-            c.name.toLowerCase().includes('guid')
-        );
-        if (globalIdCol) {
-          setMatchColumn(globalIdCol.name);
-          setMatchType('globalId');
-        }
+      // One reader before and after a model is chosen, so the columns never differ from what import reads (#13761).
+      let rows: CsvRow[];
+      try {
+        rows = parseCsv(text);
+      } catch (err) {
+        setError(`Failed to parse CSV: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        return;
       }
+      if (rows.length === 0) {
+        setError('CSV must have at least a header row and one data row');
+        return;
+      }
+      setParsedRows(rows);
+
+      // A row wider than the header adds `col<N>` keys, so read the names off every row.
+      const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+      const columns: CsvColumn[] = headers.map((name) => ({
+        name,
+        sampleValues: rows.slice(0, 3).map((row) => row[name] || ''),
+      }));
+      setCsvColumns(columns);
+
+      // Auto-detect match column
+      const globalIdCol = columns.find(
+        (c) =>
+          c.name.toLowerCase().includes('globalid') ||
+          c.name.toLowerCase().includes('guid')
+      );
+      if (globalIdCol) {
+        setMatchColumn(globalIdCol.name);
+        setMatchType('globalId');
+      }
+      if (!csvConnector) return;
+
+      // Auto-detect property mappings, leaving out ID columns
+      const filteredMappings: MappingRow[] = csvConnector.autoDetectMappings(headers)
+        .map((m, idx) => ({
+          id: `auto_${idx}_${Date.now()}`,
+          sourceColumn: m.sourceColumn,
+          targetPset: m.targetPset,
+          targetProperty: m.targetProperty,
+          valueType: m.valueType,
+        }))
+        .filter(
+          (m) =>
+            !m.sourceColumn.toLowerCase().includes('globalid') &&
+            !m.sourceColumn.toLowerCase().includes('expressid') &&
+            !m.sourceColumn.toLowerCase().includes('guid') &&
+            m.sourceColumn.toLowerCase() !== 'id'
+        );
+      if (filteredMappings.length > 0) setMappings(filteredMappings);
     };
 
     reader.readAsText(file);

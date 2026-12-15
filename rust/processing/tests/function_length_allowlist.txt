@@ -9,9 +9,6 @@
 # Keys: 'fn', 'Type::fn', 'Type@Trait::fn', 'outer::inner'; a repeated key gets #2, #3.
 # Seeded by G4 (#7697). Re-seed aid: see the module docs of function_length_ratchet.rs.
 
-   184 rust/export/src/collada.rs try_export_collada_from_meshes
-   186 rust/export/src/collada_document.rs write_dae
-   260 rust/export/src/merged/mod.rs export_merged_models
    182 rust/geometry/src/profiles/simplify.rs simplify_smooth_curve_polyline
    161 rust/geometry/src/router/voids/prism_cut/caps.rs build_face_cap
    233 rust/geometry/src/router/voids/prism_cut/cut.rs cut_prism

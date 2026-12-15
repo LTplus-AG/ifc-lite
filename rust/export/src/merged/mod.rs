@@ -35,23 +35,14 @@ mod line_edit;
 pub(crate) use line_edit::arg_refs;
 mod orphan_shape;
 mod plan;
+mod run;
 mod single_parents;
 mod spatial;
 mod type_sets;
 mod units;
 mod warnings;
 
-use std::collections::{HashMap, HashSet};
-
-use crate::schema_detect::detect_schema;
-
-use guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidMinter, GuidRecord, KeptApart, Origin};
 pub use guid::{deterministic_global_id, extract_global_id_fast, leading_rooted_global_id};
-use line_edit::{rewrite_refs, LineDecision};
-use plan::{build_plan, model_salt, ModelIndex, PlanCtx};
-use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
-use crate::schema_enum::ConversionChecks;
-use units::resolve_model_modes;
 pub use units::UnitReconciliation;
 
 pub use spatial::{ContainerMergeStrategy, StoreyMergeStrategy};
@@ -154,228 +145,17 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         return (out, stats);
     }
 
-    // Total `#<digits>` references above `u32::MAX` refused (issue #3421)
-    // while resolving every model's reachable set below. Surfaced in
-    // `stats.warnings` once the loop finishes — see `resolve_included`'s doc
-    // for why this is a diagnostic about the source file, not a completeness
-    // gap in the merge (#3752).
-    let mut refused_refs_total = 0usize;
-    let mut upgrade = warnings::MergedUpgrade::default();
-    let mut upgrade_omissions = HashSet::new();
-    // #5116: a non-rooted type with no representation in the target schema
-    // (e.g. `IfcCartesianPointList3D` downgraded to IFC2X3) cannot become an
-    // `IFCPROXY` either, so `convert_step_line` errs instead of guessing.
-    // `export_merged_models` has no fallible signature to propagate that
-    // through today, and this is common enough real-world input (any IFC4
-    // model with tessellated geometry) that panicking here would abort a
-    // merge that the SINGLE-model path only ever silently mis-converted —
-    // a regression, not an improvement. Counted here and kept as the prior
-    // (pass-through-unchanged) behavior instead; see the fallback below.
-    let mut unrepresented_types_kept: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
-        first_model::FirstModelFacts::build(&models[0]);
-    let primary_scale = units::primary_scale(models);
-
-    // Unit verdicts for every model, resolved once: the empty-container pre-pass
-    // has to know which models unify before anything is written, and the emit
-    // loop below must reach the same verdict — so both read this one answer.
-    let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
-    let origins = Origin::all(models, &modes, crate::schema_convert::canon(&schema), opts.unit_reconciliation == UnitReconciliation::Normalize); // #12648, #12720
-    let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes, &origins);
-    stats.dropped_container_count = drop_plan.as_ref().map_or(0, |p| p.count);
-
-    let mut guid_to_final: HashMap<String, GuidRecord> = HashMap::new();
-    let mut emitted_guids: HashSet<String> = HashSet::new();
-    let mut minter = GuidMinter::new();
-    let mut kept_apart = KeptApart::default(); // #12648
-    let mut applications = application::WrittenApplications::new(); // UR1/UR2: one per identifier, name, version
-    let mut dropped_shapes: HashSet<u32> = HashSet::new(); // #12738
-    let mut offset: u32 = 0;
-    let mut slot_fill = Ifc2x3SlotFill::new(None);
-    let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(crate::schema_convert::canon(&schema)));
-    checks.structural.defer_varying = crate::schema_convert::canon(&schema) == "IFC4";
-    checks.merged = true;
-    checks.forms.defer_temporal_values();
-    checks.typed_properties.enabled = true;
-    let mut parents = single_parents::ParentClaims::for_schema(&schema); // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
-
-    for (i, model) in models.iter().enumerate() {
-        let is_first = i == 0;
-        let index = ModelIndex::build(model.content);
-        origins[i].share(&index); // content keys read members through it (#12648)
-        let included = plan::resolve_included(&index, &model.included, Some(&mut refused_refs_total));
-        // Placing this model would push the merged EXPRESS-id space past u32::MAX,
-        // so stop here instead: the file emitted so far is valid, and the unmerged
-        // tail is reported for the caller to gate. `plan::next_offset` is the single
-        // home for that bound — the drop pre-pass stops at the same model.
-        let Some(next) = plan::next_offset(offset, &included) else {
-            warnings::unmerged_tail(&mut stats, i, models.len());
-            break;
-        };
-        // A repeated id writes only its last record (EXPORT-MERGE-18, #7683).
-        stats.warnings.extend(index.duplicates.iter().map(|&id| format!("Model {i}: {}", crate::step_index::RecordIndex::duplicate_warning(id))));
-
-        // Unit mode. Counted here, not where the verdicts are resolved, so an
-        // id-space break above still reports only the models actually merged.
-        let mode = &modes[i];
-        let (compatible, effective_scale) = (mode.compatible, mode.scale);
-        stats.federated_model_count += usize::from(mode.federated);
-        stats.unit_rescale_required |= mode.rescale_required;
-
-        // Empty spatial containers this model must not write (#3643). The plan
-        // covers only the models that will actually be emitted, so a model past
-        // the id-space cut has no entry — `get` rather than index.
-        let dropped_containers =
-            drop_plan.as_ref().and_then(|p| p.per_model.get(i)).filter(|d| !d.is_empty());
-
-        let salt = model_salt(model, i);
-        kept_apart.begin_model(offset, &salt);
-        let source_schema = detect_schema(model.content);
-        let mut plan = build_plan(&index, is_first, compatible, PlanCtx {
-            canonical_project,
-            first_infra: &first_infra,
-            spatial_lookup: &spatial_lookup,
-            merge_sites: opts.merge_sites,
-            merge_buildings: opts.merge_buildings,
-            merge_storeys: opts.merge_storeys,
-            primary_scale,
-            guid_to_final: &guid_to_final,
-            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
-            origin: &origins[i],
-            kept_apart: &kept_apart,
-            included: &included,
-            selected: model.included.as_deref(),
-        });
-        application::unify_applications(&index, &included, offset, &mut plan, &mut applications);
-
-        parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
-        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, offset, &mut dropped_shapes); }
-        kept_apart.note_container_diffs(&plan.container_diffs, &salt);
-
-        // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
-        if crate::schema_convert::targets_ifc2x3(&schema) {
-            slot_fill.prefer(index.order.iter().copied().find(|&id| {
-                index.type_of.get(&id).is_some_and(|t| t == "IFCOWNERHISTORY")
-                    && included.contains(&id)
-                    && !plan.skip.contains(&id)
-            }).map(|id| id.saturating_add(offset)));
+    let setup = run::MergeSetup::new(models, opts, &schema);
+    stats.dropped_container_count = setup.drop_plan.as_ref().map_or(0, |p| p.count);
+    let mut merge = run::MergeRun::new(&schema);
+    for i in 0..models.len() {
+        match merge.merge_model(&setup, i, &mut out, &mut stats) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => return stats.refused(error),
         }
-
-        let converting = index.add_materials(&mut checks.materials, &source_schema, &schema, &included, &plan, offset);
-        let upgrading = crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, &schema);
-        let preserve_latin1 = crate::schema_typed_properties::applies_to_source(model.content, &source_schema, &schema);
-        let model_start = out.len();
-        let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(model.content, &source_schema, &schema); // D57
-        let writes = |id: &u32| included.contains(id) && !plan.skip.contains(id);
-        flatten.retain_grids(|id| writes(&id));
-        let mut reserved = None; // `plan::reserved_guids`, read at the first re-stamp (#12719)
-        for &id in &index.order {
-            if !writes(&id) {
-                continue;
-            }
-            let Some(bytes) = index.line_bytes(id) else { continue };
-            let source_text = preserve_latin1.then(|| crate::schema_typed_properties::source_text(bytes, true));
-            let bytes = source_text.as_deref().map_or(bytes, str::as_bytes);
-            // A dropped container is never written, and any line naming one is
-            // rewritten without it (or dropped with it), so the merge emits no
-            // reference to a line it did not write — no clean-up pass needed.
-            let mut pruned: Option<String> = None;
-            if let Some(dropped) = dropped_containers {
-                if dropped.contains(&id) {
-                    continue;
-                }
-                match line_edit::decide_line(&String::from_utf8_lossy(bytes), dropped) {
-                    LineDecision::Skip => continue,
-                    LineDecision::Rewrite(text) => pruned = Some(text),
-                    LineDecision::Keep => {}
-                }
-            }
-            if flatten.drops(id) {
-                continue;
-            }
-            match flatten.bytes(&source_schema, pruned.as_deref().map_or(bytes, str::as_bytes)) {
-                crate::schema_style_flatten::Flat::Drop => continue,
-                crate::schema_style_flatten::Flat::Write(text) => pruned = Some(text),
-                crate::schema_style_flatten::Flat::Keep => {}
-            }
-            let bytes: &[u8] = pruned.as_deref().map_or(bytes, str::as_bytes);
-            let remapped = if offset == 0 && plan.shared_remap.is_empty() {
-                String::from_utf8_lossy(bytes).into_owned()
-            } else {
-                rewrite_refs(bytes, offset, &|n| plan.shared_remap.get(&n).copied())
-            };
-            let final_text = if converting {
-                // Pass the remapped id so a proxy that needs a generated GlobalId
-                // has a distinct seed even when two models share the same local id.
-                //
-                // Falls back to the UNCONVERTED line for unknown types: the
-                // merged API has no fallible signature (a separate, deliberate
-                // change; the TS twin documents the same scope, #5114), and a
-                // non-rooted type with no target representation is COMMON input
-                // (any IFC4 model with tessellated geometry), so panicking would
-                // abort a merge the single-model path only mis-converted before
-                // #5116, and wasm cannot unwind. Reported in `stats.warnings`.
-                match crate::schema_convert::convert_step_line(
-                    &remapped,
-                    &source_schema,
-                    &schema,
-                    id.saturating_add(offset),
-                    &mut slot_fill,
-                    Some(&mut checks),
-                ) {
-                    Ok(text) => text,
-                    Err(e) if e.reason.is_some() => return stats.refused(e),
-                    Err(e) => {
-                        unrepresented_types_kept.insert(e.entity_type);
-                        remapped
-                    }
-                }
-            } else {
-                remapped
-            };
-
-            if final_text.is_empty() && checks.boundaries.left_out(id.saturating_add(offset)) { upgrade.omitted.insert(id.saturating_add(offset)); }
-            let ty = index.type_of.get(&id).map_or("", String::as_str);
-            let Some(mut final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| parents.claim(ty, t, !is_first && compatible)) else { continue }; // empty: not written (#10763)
-
-            let has_guid_slot = plan.local_guids.contains_key(&id) || (converting && is_rooted_entity_type(ty));
-            if let Some(mut emitted) = has_guid_slot.then(|| read_leading_guid(&final_text)).flatten() {
-                // A schema-conversion placeholder (an alignment/linear entity
-                // downgraded to IFCPROXY) is minted at emit time, AFTER GlobalId
-                // reconciliation, so it can still collide with a rooted GlobalId an
-                // earlier model already emitted. Reconciliation never saw it —
-                // re-stamp it here so the merged file keeps no duplicate GlobalIds
-                // (Greptile P1 #2952).
-                if emitted_guids.contains(&emitted) {
-                    let reserved = reserved.get_or_insert_with(|| plan::reserved_guids(plan.local_guids.iter()
-                        .filter(|(id, _)| writes(id) && !dropped_containers.is_some_and(|d| d.contains(id)))
-                        .map(|(id, g)| (index.type_of.get(id).map_or("", String::as_str), g.as_str())), &emitted_guids));
-                    let minted = minter.mint(&emitted, &salt, &emitted_guids, reserved);
-                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted, &minted, id.saturating_add(offset)); }
-                    final_text = replace_global_id(&final_text, &minted);
-                    emitted = minted;
-                }
-                guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: effective_scale,
-                    can_unify: can_unify_by_global_id(ty, converting.then_some(&final_text)), source: origins[i].record(index.line_bytes(id)) });
-                emitted_guids.insert(emitted);
-            }
-
-            upgrade.note(upgrading, &schema, ty, id.saturating_add(offset), &final_text);
-            out.push_str(&final_text);
-            out.push('\n');
-            stats.written += 1;
-        }
-        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], &schema, &upgrade.omitted, &mut upgrade_omissions, &mut guid_to_final, &mut emitted_guids, &mut parents, &mut kept_apart); }
-        checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
-        offset = next;
     }
-    warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    let retyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, &dropped_shapes, offset, data) {
-        Ok(retyped) => retyped,
-        Err(error) => return stats.refused(error),
-    };
-    stats.warnings.extend(kept_apart.warnings(&out, &retyped)); // on the final records, as TypeScript reads them
-    (out, stats)
+    merge.finish(&schema, out, stats, data)
 }
 
 #[cfg(test)]

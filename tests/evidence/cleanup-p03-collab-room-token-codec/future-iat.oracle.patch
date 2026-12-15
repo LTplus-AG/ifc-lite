@@ -1,0 +1,10 @@
+--- a/packages/collab-server/src/room-token-codec.ts
++++ b/packages/collab-server/src/room-token-codec.ts
+@@ -152,6 +152,7 @@
+   const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
+   const tolerance = opts.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;
+   if (claims.exp + tolerance < nowSec) return null; // expired
++  if (claims.iat - tolerance > nowSec) return null; // issued in the future
+ 
+   if (opts.room !== undefined && claims.room !== opts.room) return null;
+ 

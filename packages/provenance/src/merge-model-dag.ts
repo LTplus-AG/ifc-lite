@@ -8,7 +8,9 @@
  * certificates carry.
  */
 
+import { assertUniqueComponentKeys, encodePropertySet } from './composite-encoding.js';
 import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
+import { assertGeometryMeshDomain, bytesToHex } from './node-hash.js';
 import type {
   ElementPayload,
   GeometryMeshPayload,
@@ -22,29 +24,49 @@ import type { EntityState, ModelState } from './merge-model.js';
 /* Canonical bytes ("the deterministic kernel model")                    */
 /* ------------------------------------------------------------------ */
 
-function sortByName<T extends { name: string }>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+/** Keep the sign of -0: the `geometry-mesh` hash encodes raw float bits, so
+ *  -0 and 0 are different meshes there, while `JSON.stringify` writes both as
+ *  `0`. */
+function signedNumbers(values: ArrayLike<number>): (number | string)[] {
+  return Array.from(values, (v) => (Object.is(v, -0) ? '-0' : v));
 }
 
+/** A mesh after the same domain check its `geometry-mesh` hash runs. Values
+ *  stay f64 on purpose: the hash narrows to f32, but an oracle that did too
+ *  would call replicas with different f64 geometry converged. */
 function canonicalMesh(payload: GeometryMeshPayload): unknown {
+  assertGeometryMeshDomain(payload);
   return {
     expressId: payload.expressId,
     geometryClass: payload.geometryClass,
-    positions: Array.from(payload.positions as ArrayLike<number>),
-    normals: Array.from(payload.normals as ArrayLike<number>),
+    positions: signedNumbers(payload.positions),
+    normals: signedNumbers(payload.normals),
     indices: Array.from(payload.indices as ArrayLike<number>),
-    origin: [...payload.origin],
+    origin: signedNumbers(payload.origin),
   };
 }
 
+/** The element hash's component keys, shared so the oracle checks the same ones. */
+const meshComponentKey = (meshId: string) => `geometry-mesh:${meshId}`;
+const psetComponentKey = (psetId: string) => `pset:${psetId}`;
+
+/** A pset as the hex of the exact bytes its node hash covers, so the oracle
+ *  inherits that encoding's rules instead of restating them: NFC names sorted
+ *  by their normalized bytes, duplicate names rejected, -0 folded to 0, and
+ *  null / NaN / ±Infinity kept distinct. */
+function canonicalPset(payload: PropertySetPayload): string {
+  return bytesToHex(encodePropertySet(payload));
+}
+
 /**
- * Canonical serialization of the whole state: entities sorted by node id,
- * psets/meshes sorted by node id, properties sorted by name. Insertion order
- * never leaks into the output, so two replicas that hold the same logical
- * state produce byte-identical output regardless of the order edits arrived
- * in -- this string (UTF-8) IS the "model bytes" the merge-soundness contract quantifies
- * over in this prototype. (JSON.stringify normalizes -0 to "0", matching
- * node-hash.ts's own -0 normalization.)
+ * Canonical serialization of the whole state: storeys and entities sorted,
+ * psets/meshes sorted by node id, each pset in its node-hash encoding.
+ * Insertion order never leaks into the output, so two replicas that hold the
+ * same logical state produce byte-identical output regardless of the order
+ * edits arrived in -- this string (UTF-8) IS the "model bytes" the
+ * merge-soundness contract quantifies over in this prototype. Pset contents,
+ * storey order and meshes use the same canonical form as
+ * {@link hashModelState}, so the two agree on convergence there (#13756).
  */
 export function canonicalStateBytes(state: ModelState): string {
   const entityIds = [...state.entities.keys()].sort();
@@ -52,22 +74,21 @@ export function canonicalStateBytes(state: ModelState): string {
     const entity = state.entities.get(id) as EntityState;
     const psetIds = [...entity.psets.keys()].sort();
     const meshIds = [...entity.meshes.keys()].sort();
+    assertUniqueComponentKeys([...meshIds.map(meshComponentKey), ...psetIds.map(psetComponentKey)]);
     return {
       id,
-      key: entity.key,
-      ifcType: entity.ifcType,
+      // NFC, as the element hash encodes them.
+      key: entity.key.normalize('NFC'),
+      ifcType: entity.ifcType.normalize('NFC'),
       storeyId: entity.storeyId,
       // Hosting is part of the logical state (an opening cut into a different
       // wall is a different model), so the convergence oracle sees it.
       hostId: entity.hostId ?? null,
-      psets: psetIds.map((pid) => {
-        const p = entity.psets.get(pid) as PropertySetPayload;
-        return { id: pid, name: p.name, properties: sortByName(p.properties) };
-      }),
+      psets: psetIds.map((pid) => ({ id: pid, pset: canonicalPset(entity.psets.get(pid) as PropertySetPayload) })),
       meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
     };
   });
-  return JSON.stringify({ storeys: [...state.storeyIds], entities });
+  return JSON.stringify({ storeys: [...state.storeyIds].sort(), entities });
 }
 
 /* ------------------------------------------------------------------ */
@@ -120,8 +141,8 @@ export function buildStateDag(state: ModelState): ProvenanceDag {
         key: entity.key,
         ifcType: entity.ifcType,
         components: [
-          ...meshIds.map((mid) => ({ componentKey: `geometry-mesh:${mid}`, hash: h.get(mid) as string })),
-          ...psetIds.map((pid) => ({ componentKey: `pset:${pid}`, hash: h.get(pid) as string })),
+          ...meshIds.map((mid) => ({ componentKey: meshComponentKey(mid), hash: h.get(mid) as string })),
+          ...psetIds.map((pid) => ({ componentKey: psetComponentKey(pid), hash: h.get(pid) as string })),
         ],
       }),
     });

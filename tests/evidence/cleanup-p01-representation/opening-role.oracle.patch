@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/representation/select/effective_type.rs b/rust/geometry/src/representation/select/effective_type.rs
+--- a/rust/geometry/src/representation/select/effective_type.rs
++++ b/rust/geometry/src/representation/select/effective_type.rs
+@@ -39,5 +39,5 @@
+     if element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+         && shape_rep
+-            .string_at(slot::IfcRepresentation::REPRESENTATION_TYPE.index())
++            .string_at(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER.index())
+             .is_some_and(|id| id.trim().eq_ignore_ascii_case("Reference"))
+     {

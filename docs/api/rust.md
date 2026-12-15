@@ -366,9 +366,10 @@ let placement = wall.ref_at(slot::IfcWall::OBJECT_PLACEMENT);      // inherited 
 ```
 
 * One zero-sized struct per entity (all 1,021 the bundled schemas declare), one const per
-  attribute, named by its IFC4X3 spelling in SCREAMING_SNAKE. A same-position rename
-  between releases shares one const (`attribute-renames.json` in `@ifc-lite/codegen`);
-  a semantic replacement does not (`IfcSpace.PredefinedType` is absent in IFC2X3).
+  attribute, named by its IFC4X3 spelling in SCREAMING_SNAKE. A renamed attribute shares
+  one const with its older spelling (`attribute-renames.json` in `@ifc-lite/codegen`); one
+  that also moved is a `SchemaSlot` (`IfcImageTexture::URL_REFERENCE` is 4 in IFC2X3, 5
+  after). A semantic replacement does not share (`IfcSpace.PredefinedType` is absent in IFC2X3).
 * `Slot<K>` has the same position in every bundled schema that declares the entity, so it
   folds to the same immediate as the literal. `SchemaSlot<K>` moves between schemas and
   has no `index()`: resolve it with `SchemaSlot::at(SchemaVersion)` (an explicit pin) or

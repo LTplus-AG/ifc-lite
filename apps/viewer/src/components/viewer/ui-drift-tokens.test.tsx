@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyFilterGroup } from '@ifc-lite/rules';
-import { cleanup, click, render } from '@/test/render';
+import { cleanup, click, press, render } from '@/test/render';
 import { setLocale } from '@/i18n';
 import type { ManualReportBlock } from '@/lib/document/manual-report-types';
 import type { IdsReportBlock } from '@/lib/document/types';
@@ -21,6 +21,7 @@ import { CodeEditor } from './CodeEditor';
 import { AutoColorRow, RuleRow } from './LensLegendRows';
 import { PropertyBooleanChoices } from './PropertyBooleanChoices';
 import { SearchableSelect } from './SearchableSelect';
+import { TextAnnotationEditor } from './TextAnnotationEditor';
 import { IdsReportPreview } from './document/IdsReportPreview';
 import { ManualReportPreview } from './document/ManualReportPreview';
 
@@ -256,6 +257,19 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     assert.deepEqual(collectClassNames(document.body).filter((c) => RAW_PALETTE_OR_BW_CLASS.test(c)), []);
     click(option!);
     assert.deepEqual(picked, ['IfcSlab']);
+  });
+
+  it('text-annotation editor: the frame on its fixed white paper is the strong line edge; Escape still cancels', () => {
+    const cancelled: string[] = [];
+    const annotation = { id: 'a1', position: { x: 0, y: 0 }, text: '', fontSize: 14, color: '#000000', backgroundColor: '#ffffff', borderColor: '#000000' };
+    const root = render(<TextAnnotationEditor annotation={annotation} screenX={0} screenY={0} onConfirm={() => {}} onCancel={(id) => cancelled.push(id)} />);
+    const textarea = root.querySelector('textarea')!;
+    // --ifl-line-strong on #fff: 3.71:1 light, 5.21:1 dark (WCAG non-text >= 3:1); the overlay accent fell to 2.52:1 in dark.
+    assertTokens(textarea, 'border-2', 'border-line-strong');
+    assert.equal(textarea.classList.contains('border-overlay-accent'), false);
+    assert.equal(textarea.style.backgroundColor, '#ffffff');
+    press(textarea, 'Escape');
+    assert.deepEqual(cancelled, ['a1']);
   });
 
   it('script editor: its CodeMirror theme reads the semantic colour variables', () => {

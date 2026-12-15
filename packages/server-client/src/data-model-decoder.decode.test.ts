@@ -120,15 +120,18 @@ function section(bytes: Uint8Array): Uint8Array[] {
   return [u32le(bytes.length), bytes];
 }
 
-function entitiesTable(rows: { id: number; type: string; globalId: string; name: string }[]) {
+function entitiesTable(
+  rows: { id: number; type: string; globalId: string; name: string; hasGeometry?: boolean }[],
+) {
   return new arrow.Table({
     entity_id: arrow.vectorFromArray(rows.map((r) => r.id), new arrow.Uint32()),
     type_name: arrow.vectorFromArray(rows.map((r) => r.type), new arrow.Utf8()),
     global_id: arrow.vectorFromArray(rows.map((r) => r.globalId), new arrow.Utf8()),
     name: arrow.vectorFromArray(rows.map((r) => r.name), new arrow.Utf8()),
+    // Boolean, as the server's writer emits it (core_tables.rs).
     has_geometry: arrow.vectorFromArray(
-      rows.map(() => 1),
-      new arrow.Uint8()
+      rows.map((r) => r.hasGeometry ?? true),
+      new arrow.Bool()
     ),
   });
 }
@@ -475,6 +478,17 @@ describe('decodeDataModel — bounding controls (well-formed buffers still decod
     expect(model.classifications).toEqual([]);
     expect(model.materials).toEqual([]);
     expect(model.documents).toEqual([]);
+  });
+
+  it('decodes a false has_geometry Boolean as false (#13755)', async () => {
+    const entitiesBytes = toParquetBytes(entitiesTable([
+      { id: 1, type: 'IfcWall', globalId: 'GUID-1', name: 'Wall', hasGeometry: true },
+      { id: 2, type: 'IfcSpace', globalId: 'GUID-2', name: 'Space', hasGeometry: false },
+    ]));
+    const model = await decodeDataModel(buildDataModelBuffer({ entitiesBytes }));
+    expect(model.entities.get(1)?.has_geometry).toBe(true);
+    expect(model.entities.get(2)?.has_geometry).toBe(false);
+    expect(Array.from(model.entities.columns.hasGeometry)).toEqual([1, 0]);
   });
 
   it('round-trips the relationships `rel_id` column when the server sends it (v6 payload)', async () => {

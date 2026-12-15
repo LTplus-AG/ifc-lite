@@ -83,7 +83,6 @@
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts
    421 packages/drawing-2d/src/edge-extractor.ts
-   561 packages/drawing-2d/src/index.ts
    613 packages/export/src/reference-collector.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts

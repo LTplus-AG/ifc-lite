@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the sheet and style re-exports out of index.ts must keep every moved export reachable from the package entry, bound to its source; a dropped re-export (here calculateDrawingTransformForAxis) must fail the entry pins.",
+  "key": "packages/drawing-2d/src/sheet-style-exports.ts",
+  "mutation": "tests/evidence/cleanup-p03-drawing-2d-index/drawing-transform-for-axis.oracle.patch",
+  "test": "packages/drawing-2d/src/index-sheet-style.test.ts"
+}

@@ -64,3 +64,56 @@ async fn the_background_cache_writes_hold_the_admission_until_they_end() {
         "the cache writes never released it"
     );
 }
+
+/// #13710 round 10 (Opus): the geometry cache fill lives in the server,
+/// outside the worker's limit, and grows with the model. Past the request's
+/// charge it is dropped; the client still gets every batch.
+#[tokio::test]
+async fn a_cache_fill_past_the_charge_is_skipped_and_the_stream_goes_on() {
+    // Varied, so the tables do not compress away.
+    let floats = || (0..3 * 20_000).map(|i| (i as f32 * 0.37).sin()).collect::<Vec<_>>();
+    let surface = |id| MeshData::new(id, "IfcSlab".into(), floats(), floats(), (0..60_000).rev().collect(), [0.5; 4]);
+    for (charge, cached) in [(64 << 10, false), (1 << 30, true)] {
+        let key = format!("live-cache-cap-{charge}");
+        let mut state = crate::parity_tests::test_state(&key).await;
+        state.admission = Arc::new(crate::admission::Admission::new(crate::admission::AdmissionCfg {
+            max_concurrent_parses: 1,
+            mem_budget_bytes: 2 << 30,
+            queue_depth: 0,
+            queue_timeout: Duration::from_millis(50),
+            shed_pct: 0,
+        }));
+        let mut live = LiveStreamState::new(
+            key.clone(),
+            ParquetLayout::default(),
+            StreamShapes::default(),
+            state.cache.clone(),
+            state.data_model_in_flight.begin(format!("{key}-symbolic")),
+            Arc::new(state.admission.acquire(charge).await.unwrap()),
+        );
+        for batch_number in 1..=3 {
+            let batch = StreamEvent::Batch {
+                meshes: vec![surface(batch_number as u32)],
+                batch_number,
+                baked_basis: None,
+            };
+            let _sse = live.handle_event(batch).expect("the client's batch");
+        }
+        let _sse = live.handle_event(StreamEvent::Complete {
+            stats: Default::default(),
+            metadata: Default::default(),
+            mesh_coordinate_space: None,
+            site_transform: None,
+            building_transform: None,
+            symbolic_data: Default::default(),
+        });
+        let geometry = parquet_geometry_key(&key, ParquetLayout::default());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut found = false;
+        while !found && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            found = state.cache.lookup(&geometry).await.unwrap().is_some();
+        }
+        assert_eq!(found, cached, "charge {charge}: cached {found}");
+    }
+}

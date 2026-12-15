@@ -195,6 +195,8 @@ impl LiveStreamState {
                 baked_basis.as_ref(),
                 self.planner.as_mut(),
                 &self.cache_writer,
+                // No budget, no charge: then nothing caps the fill.
+                Some(self.admission.reserved()).filter(|&charge| charge > 0).unwrap_or(u64::MAX),
             )
         });
 

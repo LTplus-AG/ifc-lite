@@ -24,14 +24,17 @@ pub(super) type EncodedBatch = (Bytes, Option<(u32, u32)>);
 /// Cross-batch (`planner` is `Some`): ONE plan feeds both the client blob and
 /// the cache row group, so the two cannot disagree on a range. Batch-local:
 /// the cache writer plans whole-stream offsets and the client blob stays
-/// batch-local, as before. A cache-writer error drops the cache fill (the slot
-/// goes `None`) and never the client's batch.
+/// batch-local, as before. A cache-writer error, or a fill past `cache_cap`
+/// bytes (the request's charge: the fill sits in the server, outside the
+/// worker), drops the cache fill (the slot goes `None`) and never the
+/// client's batch.
 pub(super) fn encode_batch(
     meshes: &[MeshData],
     layout: ParquetLayout,
     baked_basis: Option<&[f64; 16]>,
     planner: Option<&mut StreamShapePlanner>,
     cache_writer: &Mutex<Option<StreamingParquetCacheWriter>>,
+    cache_cap: u64,
 ) -> Result<EncodedBatch, ParquetError> {
     let planned = planner.map(|p| p.plan(meshes, baked_basis)).transpose()?;
     if let Ok(mut slot) = cache_writer.lock() {
@@ -40,8 +43,12 @@ pub(super) fn encode_batch(
                 Some(batch) => writer.append_planned(batch),
                 None => writer.append(meshes),
             };
+            let past_cap = writer.buffered_bytes() as u64 > cache_cap;
             if let Err(e) = appended {
                 tracing::error!(error = %e, "Streaming cache writer failed; skipping cache fill");
+                *slot = None;
+            } else if past_cap {
+                tracing::warn!(cap_bytes = cache_cap, "Streamed geometry passed the request's charge; skipping cache fill");
                 *slot = None;
             }
         }

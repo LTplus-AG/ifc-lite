@@ -72,6 +72,8 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(none)).toEqual(all(none, null));
     // Not even as a suggestion: the ranking offers no entry (mutation on 742d76a3af).
     expect(['Sandlime sand steel', 'Granit Stein', 'Natural stone Stein', 'Granit Küche'].flatMap((name) => lexicalMatch({ name }, dataset, 3))).toEqual([]);
+    // Ranking reads the normalized name: full-width letters rank as plain ones (mutation on 09d6ad68a9).
+    expect(lexicalMatch({ name: 'ＭＤＦ' }, dataset, 1)[0]?.code).toBe('07.012');
     // The model matcher's admissible list reads the name as ranking does: an invisible mark keeps the negation (/code-review on bc967a0a58).
     const negated = admissible('Beton ohne Bewehrung', dataset).map((m) => m.code);
     expect(['Beton ohne Bew\u200behrung', 'Beton ohne Bew\ufeffehrung'].map((n) => admissible(n, dataset).map((m) => m.code))).toEqual([negated, negated]);
@@ -255,6 +257,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite slab Typ P U', 'Granite slab 2 P U', 'Granite slab p=u', "Granite slab P'U", 'Granite tiles 60 P.U.', 'Granite tiles B-s1, d0 P U',
       'Granitplatte 3 P.A.', 'Granite tiles + ᴘ.ᴠ.ᴄ.', 'MDF Holz: ʜᴘʟ', 'Granitplatte Ł', 'МDF Holz PVC', 'M\u1ab0DF Holz PVC', 'MDF Holz ohne Lack: mit PVC',
       'Granite plan;de;travail', 'Granite plan:de:travail', 'Granite worktop Decke', 'Granite worktop roof',
+      // Mutations on 09d6ad68a9: either half of the split phrase.
+      'Granite plan;de travail', 'Granite plan de;travail',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -280,7 +284,9 @@ describe('sample material names (#13669, #13691)', () => {
       'Sand lime brick KS-L 2DF': '02.002', 'Granitplatte geschliffen u. geflammt': '11.015', 'Plan-de-travail en granit': '21.007', 'Plan\u2011de\u2011travail en granit': '21.007',
       // /code-review on df4caf2707: plain letters beside one another, units after a number, a modifier apostrophe.
       "Dalle en granit à l'extérieur": '11.015', 'Granitplatte 2 m x 3 m': '11.015', 'Kalksandstein λ 0.99 W/mK': '02.002', 'MDF Platte 0.1 W/mK': '07.012',
-      'Dalle d\u02bcextérieur en granit': '11.015', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012' };
+      'Dalle d\u02bcextérieur en granit': '11.015', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012',
+      // Mutation on 09d6ad68a9: a capital sharp s is readable.
+      'Granitplatte GROẞ': '11.015' };
     expect(await assigned(Object.keys(said))).toEqual(said);
     // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
     const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });

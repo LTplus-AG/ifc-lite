@@ -9,7 +9,7 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleaning, folded, normalized, qualifiedAlike, unreadable, withoutImitatedStone } from './clean.js';
+import { cleaning, folded, qualifiedAlike, unreadable, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, entryForms, formsOf, otherForm } from './synonyms.js';
@@ -75,7 +75,7 @@ const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
 
 /**
- * Whether the name leaves its best lexical entry `e` undecided. A unit entry
+ * Whether the normalized name `read` leaves its best lexical entry `e` undecided. A unit entry
  * (KBOB's masonry, or what a unit, stone or MDF key names) beside a binder may
  * mean the mortar (`Kalksandstein Klebemörtel`, `Granite tiles adhesive`). A
  * decisive key decides only when every other word is a known qualifier
@@ -83,10 +83,9 @@ export const isFamilyKey = (key: string, families: readonly string[]) => familie
  * (`Granit Optik Platte`, `Ceramic tiles granite`) is never decided.
  */
 export function undecided(
-  materialName: string,
+  read: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
 ): boolean {
-  const read = normalized(materialName);
   // A letter no step can read may hide a key or another material (`МDF Holz PVC`, `Granite tiles + ᴘ.ᴠ.ᴄ.`).
   if (unreadable(read)) return true;
   const name = decidedName(read);

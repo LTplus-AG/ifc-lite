@@ -10,7 +10,6 @@
 9 rust/geometry/src/material_layer_index.rs
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
-2 rust/geometry/src/processors/tessellated/mod.rs
 14 rust/geometry/src/processors/texture/mod.rs
 10 rust/geometry/src/profiles/curves_2d.rs
 8 rust/geometry/src/profiles/curves_3d.rs

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/mesh_orient/weld.rs b/rust/geometry/src/mesh_orient/weld.rs
+--- a/rust/geometry/src/mesh_orient/weld.rs
++++ b/rust/geometry/src/mesh_orient/weld.rs
+@@ -22,3 +22,3 @@
+     super::tests::note_inline_round();
+-    (v as f64 * WELD_SCALE) as i64
++    crate::grid::round_i64(v as f64 * WELD_SCALE)
+ }

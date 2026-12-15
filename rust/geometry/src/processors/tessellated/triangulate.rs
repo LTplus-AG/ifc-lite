@@ -4,11 +4,11 @@
 
 use super::polygonal::PolygonalFaceSetProcessor;
 
+mod winding;
+
 impl PolygonalFaceSetProcessor {
-    /// Triangulate a polygon (optionally with holes) using ear-clipping (earcutr)
-    /// This works correctly for both convex and concave polygons
-    /// IFC indices are 1-based, so we subtract 1 to get 0-based indices
-    /// positions is flattened [x0, y0, z0, x1, y1, z1, ...]
+    /// Triangulate one IFC polygon, mapping its one-based corners to the
+    /// original position buffer and keeping the outer ring's winding.
     ///
     /// A face with a corner that does not resolve to a position (`0`, past the
     /// end of the point list) is dropped whole and counted under `face_type`
@@ -24,96 +24,21 @@ impl PolygonalFaceSetProcessor {
             return;
         }
 
-        // Helper to get 3D position from flattened array
-        let get_pos = |idx: u32| -> Option<(f32, f32, f32)> {
-            if idx == 0 {
-                return None;
-            }
-            // Checked so a huge 1-based index in malformed input drops the vertex
-            // (returns None) instead of overflowing the `(idx - 1) * 3` u32
-            // multiply and panicking in debug builds (idx > ~1.43e9). The
-            // `checked_add` keeps the bound test safe on wasm32, where usize is
-            // 32-bit and `base + 2` could itself overflow.
-            let base = (idx - 1).checked_mul(3)? as usize;
-            if base.checked_add(2).is_some_and(|b2| b2 < positions.len()) {
-                Some((positions[base], positions[base + 1], positions[base + 2]))
-            } else {
-                None
-            }
-        };
-
-        // Guard: empty outer_indices would panic on any [0] access below
-        if outer_indices.is_empty() {
-            return;
-        }
+        let points = winding::Positions(positions);
         // A dangling corner drops the whole face (a fan would include bad
         // vertices); it used to vanish silently, now it is counted (D3).
-        if outer_indices.iter().chain(inner_indices.iter().flatten()).any(|&i| get_pos(i).is_none()) {
+        if outer_indices
+            .iter()
+            .chain(inner_indices.iter().flatten())
+            .any(|&i| points.get(i).is_none())
+        {
             super::super::advanced_face::note_face_refused(face_type);
             return;
         }
 
-        // For complex polygons (5+ vertices), use ear-clipping triangulation
-        // This handles concave polygons correctly (like opening cutouts)
-
-        // Extract 2D coordinates by projecting to best-fit plane
-        // Find dominant normal direction to choose projection plane
-        let mut sum_x = 0.0f64;
-        let mut sum_y = 0.0f64;
-        let mut sum_z = 0.0f64;
-
-        // Calculate centroid-based normal approximation using Newell's method
-        for i in 0..outer_indices.len() {
-            // Every corner resolved above; this `else` is unreachable.
-            let (Some(v0), Some(v1)) =
-                (get_pos(outer_indices[i]), get_pos(outer_indices[(i + 1) % outer_indices.len()]))
-            else {
-                return;
-            };
-
-            sum_x += (v0.1 - v1.1) as f64 * (v0.2 + v1.2) as f64;
-            sum_y += (v0.2 - v1.2) as f64 * (v0.0 + v1.0) as f64;
-            sum_z += (v0.0 - v1.0) as f64 * (v0.1 + v1.1) as f64;
-        }
-        let expected_normal = (sum_x, sum_y, sum_z);
-
-        let mut push_oriented_triangle = |a: u32, b: u32, c: u32| {
-            if a == 0 || b == 0 || c == 0 {
-                return;
-            }
-            let i0 = a - 1;
-            let mut i1 = b - 1;
-            let mut i2 = c - 1;
-
-            if expected_normal.0.abs() + expected_normal.1.abs() + expected_normal.2.abs() > 1e-12 {
-                if let (Some(p0), Some(p1), Some(p2)) = (get_pos(a), get_pos(b), get_pos(c)) {
-                    let e1 = (
-                        (p1.0 - p0.0) as f64,
-                        (p1.1 - p0.1) as f64,
-                        (p1.2 - p0.2) as f64,
-                    );
-                    let e2 = (
-                        (p2.0 - p0.0) as f64,
-                        (p2.1 - p0.1) as f64,
-                        (p2.2 - p0.2) as f64,
-                    );
-                    let tri_normal = (
-                        e1.1 * e2.2 - e1.2 * e2.1,
-                        e1.2 * e2.0 - e1.0 * e2.2,
-                        e1.0 * e2.1 - e1.1 * e2.0,
-                    );
-                    let dot = tri_normal.0 * expected_normal.0
-                        + tri_normal.1 * expected_normal.1
-                        + tri_normal.2 * expected_normal.2;
-                    if dot < 0.0 {
-                        std::mem::swap(&mut i1, &mut i2);
-                    }
-                }
-            }
-
-            output.push(i0);
-            output.push(i1);
-            output.push(i2);
+        let Some(normal) = points.outer_normal(outer_indices) else { return };
+        let mut push_oriented_triangle = |a, b, c| {
+            points.emit([a, b, c], normal, output);
         };
 
         // For triangles, no triangulation needed (but still enforce orientation)
@@ -126,9 +51,9 @@ impl PolygonalFaceSetProcessor {
         // (`triangulation::quad_split_3d` / `triangulate_planar_face`, shared with
         // faceted breps, surface models and planar advanced faces), so the
         // concave-quad and hole-failure rules cannot drift from it again (#7795).
-        // Positions are widened to f64 first, as the Newell sum above already is.
+        // Widen positions for triangulation only after computing the outer normal.
         let widen = |idx: u32| -> Option<nalgebra::Point3<f64>> {
-            get_pos(idx).map(|p| nalgebra::Point3::new(p.0 as f64, p.1 as f64, p.2 as f64))
+            points.get(idx).map(|p| nalgebra::Point3::new(p.0 as f64, p.1 as f64, p.2 as f64))
         };
         let valid_holes: Vec<&[u32]> = inner_indices
             .iter()

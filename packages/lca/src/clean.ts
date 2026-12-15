@@ -121,14 +121,19 @@ export function trimEndWhile(text: string, drop: (ch: string) => boolean): strin
 
 /**
  * An authored name as every matching step reads it: NFKC (`ＰＵ`), without invisible marks (soft hyphen, zero-width space, BOM)
- * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`), a modifier apostrophe an apostrophe (`dʼ`).
+ * or combining marks left over (`M᪰DF`), every dash a hyphen (`Plan‑de‑travail`, `−`), a modifier apostrophe an apostrophe (`dʼ`).
  */
 export const normalized = (name: string) =>
-  name.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/\p{Pd}/gu, '-').replace(/[\u02b9\u02bc]/gu, "'");
-/** Letters matching can read: ASCII, the accents of German, French and Italian, and unit symbols (`λ`, `µ`, `Ω`). */
-const UNREADABLE = /[^\P{L}a-zA-ZäöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλμΩρδ]/u;
-/** Whether a normalized name holds a letter no step can read (`бетон`, `МDF`, `ᴘ.ᴠ.ᴄ.`, `Ł`). */
-export const unreadable = (name: string) => UNREADABLE.test(name);
+  dashed(name.normalize('NFKC')).replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
+const dashed = (name: string) => name.replace(/\p{Dash}/gu, '-');
+/**
+ * Characters a name may hold for a decisive pick, after NFKC with every dash a hyphen: printable ASCII, the letters of German,
+ * French, Italian, Spanish, Danish, Norwegian and Swedish, `λ` and `µ`, and common quotes and apostrophes, `°` and `×`. Anything else, an
+ * invisible or format character, a combining mark, a symbol or another script, may hide a key or another material.
+ */
+const OUTSIDE = /[^\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×]/u;
+/** Whether an authored name holds a character outside {@link OUTSIDE}'s closed set (`бетон`, `M̶D̶F̶`, `🅟🅤`, `Bew\ufff9ehrung`). */
+export const outsideCharset = (name: string) => OUTSIDE.test(dashed(name.normalize('NFKC')));
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

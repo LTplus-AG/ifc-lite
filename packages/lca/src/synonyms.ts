@@ -112,7 +112,7 @@ export const QUALIFIERS = new Set([
   // Status, type, dimension nouns and places (Opus on 8f0b696101)
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
   'staerke', 'epaisseur', 'thickness', 'breite', 'hoehe', 'laenge', 'grossformat', 'stk', 'stueck', 'innenwand', 'aussenwand', 'trennwand',
-  'cloison', 'bad', 'sockel',
+  'cloison', 'partition', 'partitions', 'bad', 'sockel',
   // Connectives
   'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
 ]);
@@ -146,13 +146,21 @@ export function formsOf(key: string): ReadonlySet<string> {
 }
 /** A floor, roof or ceiling beside a worktop is a second form, not a place (`Granite worktop floor`, `… Decke`) (Opus on 71ce31fac4, 88a8b55094). */
 export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => NOT_WORKTOP.has(word) && forms.includes(WORKTOP_FORMS);
+/**
+ * A rough or textured stone finish, a slab other than KBOB's honed one (Opus on a28d8566f1): beside a stone form it contradicts
+ * the entry, as cut or polished do; beside MDF or masonry it is a qualifier (`MDF brut`).
+ */
+const STONE_FINISHES = new Set(['raw', 'roh', 'brut', 'rough', 'split', 'gespalten', 'flamed', 'geflammt', 'flamme', 'gestockt', 'boucharde',
+  'bush', 'hammered', 'tumbled', 'leathered']);
+export const otherFinish = (forms: readonly ReadonlySet<string>[], word: string) =>
+  STONE_FINISHES.has(word) && forms.some((f) => f === SLAB_FORMS || f === WORKTOP_FORMS);
 /** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
 export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
   if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'mk', 'ae', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'mk', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);

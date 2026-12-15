@@ -12,6 +12,8 @@
  */
 
 import type { LcaDataset, matchMaterials } from '../src/index.js';
+// The one rule shared with the matcher, so the closed character set cannot drift (Central on a28d8566f1).
+import { outsideCharset } from '../src/clean.js';
 
 const SAND_LIME_STEMS = ['Sand lime', 'Sandlime', 'Calcium silicate'];
 const STEMS = ['Granite', 'Natural stone', ...SAND_LIME_STEMS, 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
@@ -49,7 +51,16 @@ function astraNames(): string[] {
   return out;
 }
 
-export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`]))])];
+/** Revit `Category:Type:id` names, with a material in a wrapper part or none (Opus on a28d8566f1). */
+const WRAPPED_TYPES = ['MDF board', 'MDF', 'MDF Platte', 'Sand lime brick 175', 'Kalksandstein', 'Granite slab', 'Granitplatte', 'Granite worktop', 'Plan de travail en granit', 'MDF Platte Beton', 'Sand lime brick mortar'];
+const WRAPPED = WRAPPED_TYPES.flatMap((t) => [
+  ...['Basic Wall', 'Casework', 'Furniture', 'Möbel', 'Generic Models'].flatMap((c) => [`${c}:${t}:123456`, `${c}:${t}`]),
+  `Beton:${t}`, `${t}:PVC`, `${t}: mit Glas`, `Stahl:${t}:349051`,
+]);
+/** Names with no decisive key and a letter outside the closed set: as on main. */
+const OUT_OF_SCOPE = ['Kalksandstein Wienerberger Łódź', 'Brettschichtholz Fichte č', 'Beton ΔT 20', 'Stahl α', 'EPS ε', 'Beton C25/30 Š', 'Holz Ł', 'Stahlbeton Ω', 'Bew\ufff9ehrung', 'МDF Holz PVC'];
+
+export const SWEEP_NAMES = [...new Set([...astraNames(), ...STEMS.flatMap((s) => MODIFIERS.flatMap((m) => [`${s} ${m}`, `${m} ${s}`])), ...WRAPPED, ...OUT_OF_SCOPE])];
 
 /** What `match` (this branch's `matchMaterials`, or a ref's in the baseline script) assigns each name. */
 export async function assignedAll(match: typeof matchMaterials, dataset: LcaDataset, names: readonly string[]): Promise<Map<string, string | null>> {
@@ -69,8 +80,8 @@ const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|gro
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
 const KNOWN = [
   'fa[cç]ade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'walls?', 'wand', 'mauer', 'murs?', 'floor', 'boden', 'sol', 'plancher',
-  'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
-  'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
+  'honed', 'geschliffen', 'adouci', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
+  'gestrahlt', 'rau', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
   'satin', 'smooth', 'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt',
   'laid', 'glued', 'bedded',
   'white', 'wei(?:ss|ß)', 'blanc(?:he)?', 'gr[ae]y', 'grau', 'grise?', 'black', 'schwarz', 'noire?', 'red', 'rot', 'rouge', 'beige', 'brown', 'braun',
@@ -82,7 +93,7 @@ const KNOWN = [
   'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
-  'gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'feingeschliffen', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'rectifiée?',
+  'antik', 'satiniert', 'feingeschliffen', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'rectifiée?',
   'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
 ];
 /**
@@ -96,9 +107,12 @@ const VARIANT: Record<string, RegExp> = {
   '11.016': /(?<!\p{L})(?:cut|sawn|gesägt|scié|geschnitten|coupée?)(?!\p{L})/iu,
   '11.017': /(?<!\p{L})(?:polished|poliert|polie?|gloss|glossy|hochglanz)(?!\p{L})/iu,
 };
+/** Rough or textured stone finishes: no honed slab (11.015) or worktop, but a plain qualifier beside sand-lime or MDF (Opus on a28d8566f1). */
+const STONE_FINISH = ['flamed', 'geflammt', 'flammé', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'gestockt', 'bouchardée?', 'bush', 'hammered',
+  'leathered', 'tumbled'];
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
-    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie'],
+    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', ...STONE_FINISH],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
     'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?'],
   '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?',
@@ -108,9 +122,9 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '11.017': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'platten?', 'fliesen?', 'dalles?', 'plaques?',
     'polished', 'poliert', 'polie?', 'gloss', 'glossy', 'hochglanz'],
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
-    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
+    'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding', ...STONE_FINISH],
 };
-const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|mk|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|mk|ae|ca|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
 /** Sand-lime formats, known beside Kalksandstein only. */
@@ -119,19 +133,25 @@ const FORMAT = /^(?:nf|df|ks|xl)$/i;
  * A letter standing alone may spell a code (`P. U.`, `p.v.c.`). Known only as `z.B.`, `u.a.`, `d.h.`, `i.a.` or `o.ä.`, French `à` or
  * an elision (`d'outre-mer`), `x` between numbers, after `Typ` or before `=`.
  */
-const LONE_LETTER = /(?<!\p{L}|\p{N})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|\s*=)/iu;
+const LONE_LETTER = /(?<!\p{L})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|\s*=)/iu;
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
-const UNIT_LETTER = /(\d)\s*[mltgwnkhsv](?!\p{L})(?![^\p{L}\p{N}]+[a-wyz](?![\p{L}\p{N}]))/giu;
+const UNIT_LETTER = /(\d)\s*[mltgwnhsv](?!\p{L})(?![^\p{L}\p{N}]+[a-wyz](?![\p{L}\p{N}])(?!\s*=|\P{L}*s\d))/giu;
+/** French `ép.`, or `ep` before a dot or a number; a bare `EP` is a code. */
+const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})|ep(?=\s*[.\d]))\.?/giu;
 /** A French elision (`l'extérieur`, `d'outre-mer`). */
 const ELISION = /(?<!\p{L})[cdjlmnst]['’]\s*(?=\p{L}{2})/giu;
 const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})/giu;
 const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 /** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
-const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
+const ABBREVIATION = /(?<!\p{L})(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ä)\./giu;
+/** Another material in a `:` wrapper part, typed here apart from the matcher's lists. */
+const SIDE_MATERIAL = /(?<!\p{L})(?:beton|béton|concrete|stahl\p{L}*|steel|acier|glas|glass|verre|holz|wood|bois|timber|pvc|eps|xps|gips|plâtre|ziegel|backstein|aluminium|kupfer|copper|zink|zinc|kunststoff|plastic)(?!\p{L})/iu;
+const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
-const allKnown = (affirmed: string, now: string) => {
+const allKnown = (text: string, now: string) => {
+  const affirmed = text.replace(THICKNESS, ' ');
   const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1');
   if (LETTER_PAIR.test(plainLetters)) return false;
   if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
@@ -151,20 +171,24 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * name with any word outside {@link KNOWN_FOR} its target. Nothing else moves.
  */
 export function allowedChange(authored: string, main: string | null, now: string | null): boolean {
-  const name = authored.normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/\p{Pd}/gu, '-').replace(/[\u02b9\u02bc]/gu, "'");
+  const name = authored.normalize('NFKC').replace(/\p{Dash}/gu, '-').replace(/[\p{Default_Ignorable_Code_Point}\p{M}]/gu, '').replace(/[\u02b9\u02bc]/gu, "'");
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
-  // A letter outside the scripts KBOB's languages use, or `plan de travail` split by marks, decides nothing.
-  if (/[^\P{L}a-zA-ZäöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòãõåøÁÍÓÚÌÒÃÕÅØñÑλµμΩρδ]/u.test(name)) return false;
-  if (/(?<!\p{L})plans?\s*[^\p{L}\p{N}\s-]\s*de(?!\p{L})|(?<!\p{L})de\s*[^\p{L}\p{N}\s-]\s*travail(?!\p{L})/iu.test(name)) return false;
+  // A character outside the closed set, or `plan de travail` split by marks, decides nothing.
+  if (outsideCharset(authored)) return false;
+  if (/(?<!\p{L})plans?[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*de(?!\p{L})|(?<!\p{L})de[^\p{L}\p{N}]*[^\p{L}\p{N}\s-][^\p{L}\p{N}]*travail(?!\p{L})/iu.test(name)) return false;
   // KBOB's own MDF names `colle UF` after MDF; before it, or beside any other code, it is a binder (`Colle UF pour MDF`).
   const affirmed = name.replace(/plans?[\s-]+de[\s-]+travail/giu, ' worktop ').replace(NEGATED_WORD, ' ').replace(WITHOUT_BINDER, ' ').replace(now === '07.012' ? /(?<=(?:mdf|densit[eé]\P{L}+moyenne)\P{L}.*)colle[^\p{L}]+uf/giu : /$^/, ' ');
   if (BINDER.test(affirmed)) return false;
+  // A `:` part without the key is a wrapper (`Casework:MDF board:123456`): only another material there counts.
+  const parts = affirmed.split(':'), keyed = parts.filter((p) => KEYED.test(p));
+  if (parts.some((p) => !KEYED.test(p) && SIDE_MATERIAL.test(p))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.
-  if (!allKnown(affirmed, now)) return false;
+  if (!allKnown(keyed.length > 0 ? keyed.join(' ; ') : affirmed, now)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
+  if (stone && (now === '11.015' || now === '21.007') && new RegExp(`(?<!\\p{L})(?:${STONE_FINISH.join('|')})(?!\\p{L})`, 'iu').test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
   if (now === '11.016' || now === '11.017') return stone && SLAB_FORM.test(name) && VARIANT[now].test(affirmed);
   // A floor, roof or ceiling beside a worktop names a second form.

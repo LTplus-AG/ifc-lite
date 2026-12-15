@@ -344,6 +344,7 @@ export async function matchMaterials(
   signal.throwIfAborted();
   // Exclusions and unclear negations hold for every matcher, not only the lexical one.
   const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
+  const vocabulary = new Set(indexed(dataset).flatMap((e) => e.nameTokens));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     // Every check reads the name as ranking did (`Stahl\u00adbeton`, `EPS ２００`).
@@ -360,7 +361,7 @@ export async function matchMaterials(
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(read))) &&
       !lacksAffirmed(top, nameAffirms(read)) &&
-      (matcher !== lexicalMatcher || !undecided(read, top))
+      (matcher !== lexicalMatcher || !undecided(m.materialName, top, vocabulary))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

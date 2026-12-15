@@ -255,7 +255,7 @@ describe('sample material names (#13669, #13691)', () => {
       'PU-Kleber: MDF Holz',
       // Astra and Opus on 88a8b55094: letters in pairs, unreadable letters, a broken key, a negation across `:`, a split phrase, a ceiling.
       'Granite slab Typ P U', 'Granite slab 2 P U', 'Granite slab p=u', "Granite slab P'U", 'Granite tiles 60 P.U.', 'Granite tiles B-s1, d0 P U',
-      'Granitplatte 3 P.A.', 'Granite tiles + ᴘ.ᴠ.ᴄ.', 'MDF Holz: ʜᴘʟ', 'Granitplatte Ł', 'МDF Holz PVC', 'M\u1ab0DF Holz PVC', 'MDF Holz ohne Lack: mit PVC',
+      'Granitplatte 3 P.A.', 'Granite tiles + ᴘ.ᴠ.ᴄ.', 'MDF Holz: ʜᴘʟ', 'Granitplatte Ł', 'M\u1ab0DF Holz PVC', 'MDF Holz ohne Lack: mit PVC',
       'Granite plan;de;travail', 'Granite plan:de:travail', 'Granite worktop Decke', 'Granite worktop roof',
       // Mutations on 09d6ad68a9: either half of the split phrase.
       'Granite plan;de travail', 'Granite plan de;travail',
@@ -263,6 +263,12 @@ describe('sample material names (#13669, #13691)', () => {
       'Granite tiles P', 'MDF Platte E',
       // /code-review on f54827b7fe: an elision or a unit letter in a spelled code.
       "Granite slab L'U", 'Granite slab 2 S U',
+      // Astra and Opus on a28d8566f1: a bare `EP`, a letter glued to a number, a rough finish, an abbreviation eating a code, doubled marks,
+      // characters outside the closed set.
+      'Granite tiles + EP', 'Granitplatte EP', 'Granite tiles 2K', 'EP 2K Granitplatte', 'Granite tiles 60P.U.', 'Granite tiles B-s1,d0P U',
+      'Dalle granit brut', 'Granite slab raw', 'Granitplatte gestockt', 'Granite worktop leathered', 'Granitplatte geschliffen u. geflammt', 'Granite slab split', 'Granite slab flamed', 'Granitplatte geflammt', "Dalle en granit type P.U. à l'extérieur",
+      'Granite plan;;de;;travail', 'Granite plan::de::travail', 'Granite plan//de//travail', 'MDF Holz: ρU', '🅟🅤 MDF Platte', 'M\u0336D\u0336F\u0336 Holz',
+      'MDF Platte \ufff9PU', 'Granitplatte \u00adPU',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -280,19 +286,26 @@ describe('sample material names (#13669, #13691)', () => {
     const stemmed = { 'Sand lime white masonry': '02.002', 'Sand lime blanc masonry': '02.002', 'Plan de travail en granit': '21.007', 'Dalle de sol en granit': '11.015' };
     expect(await assigned(Object.keys(stemmed))).toEqual(stemmed);
     // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
-    const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012', 'Granitplatte gestockt': '11.015',
-      'Granite worktop leathered': '21.007', 'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
+    const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012',
+      'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
       'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=30 mm': '11.015',
       // /code-review on bc967a0a58: units, dimensions, sand-lime types, fire classes, `u.`, a dashed `plan-de-travail`.
       'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'Granitplatte 2 m': '11.015', 'MDF Platte B-s1, d0': '07.012',
-      'Sand lime brick KS-L 2DF': '02.002', 'Granitplatte geschliffen u. geflammt': '11.015', 'Plan-de-travail en granit': '21.007', 'Plan\u2011de\u2011travail en granit': '21.007',
+      'Sand lime brick KS-L 2DF': '02.002', 'Plan-de-travail en granit': '21.007', 'Plan\u2011de\u2011travail en granit': '21.007',
       // /code-review on df4caf2707: plain letters beside one another, units after a number, a modifier apostrophe.
       "Dalle en granit à l'extérieur": '11.015', 'Granitplatte 2 m x 3 m': '11.015', 'Kalksandstein λ 0.99 W/mK': '02.002', 'MDF Platte 0.1 W/mK': '07.012',
       'Dalle d\u02bcextérieur en granit': '11.015', 'Granitplatte geschliffen o.ä.': '11.015', 'Sand lime brick z.B. KS XL': '02.002', 'MDF Platte 80 µm': '07.012',
       // Mutation on 09d6ad68a9: a capital sharp s is readable.
       'Granitplatte GROẞ': '11.015',
       // /code-review on f54827b7fe: a space after an elision.
-      "Dalle d' extérieur en granit": '11.015' };
+      "Dalle d' extérieur en granit": '11.015',
+      // Opus and Astra on a28d8566f1: Revit `Category:Type:id` wrappers, a dimension before a symbol or fire class, `ep` before a number.
+      'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
+      'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=30 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
+      'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
+      'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
+      'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };
     expect(await assigned(Object.keys(said))).toEqual(said);
     // Opus on 8f0b696101: a key whose entry the dataset lacks decides no other entry.
     const lacking = parseDataset({ ...(readJson('./fixtures/synthetic-matcher.json') as object), materials: dataset.materials.filter((m) => !['21.007', '07.012'].includes(m.code)) });
@@ -310,6 +323,10 @@ describe('sample material names (#13669, #13691)', () => {
       // Astra on 8f0b696101: spelled abbreviations and the adhesive itself.
       ['H.P.L. granite worktop', '21.007'], ['Granite tiles + P‑U', '11.015'], ['Granite tiles + ＰＵ', '11.015'], ['Colle UF pour MDF brut', '07.012'],
       ['Granite tiles + P. U.', '11.015'], ['Granite slab Typ P U', '11.015'], ['Granite tiles + ᴘ.ᴠ.ᴄ.', '11.015'], ['Granite worktop Decke', '21.007'],
+      // Opus and Astra on a28d8566f1: the oracle shared the matcher's slips.
+      ['Granitplatte geflammt', '11.015'], ['Granite slab raw', '11.015'], ['Granite worktop flamed', '21.007'], ['Granite tiles + EP', '11.015'], ['Granite tiles 2K', '11.015'],
+      ['Granite tiles 60P.U.', '11.015'], ["Dalle en granit type P.U. à l'extérieur", '11.015'], ['Granite plan;;de;;travail', '21.007'], ['M\u0336D\u0336F\u0336 Holz', '07.012'],
+      ['🅟🅤 MDF Platte', '07.012'], ['MDF Holz: ρU', '07.012'], ['Casework:MDF board:Beton', '07.012'], ['MDF Platte \ufff9PU', '07.012'],
       ['Granite plan;de;travail', '21.007'], ['Granite slab poliert', '11.015'], ['Granite slab Travail', '21.007'], ['p.v.c. granite tiles', '11.015'], ['Granite tiles P\u00adU', '11.015'],
       // Opus on 71ce31fac4: a variant finish, a sand-lime format beside stone, a lowercase code, a second form.
       ['Granitplatte cut', '11.015'], ['Granite slab polished', '11.015'], ['Granite tiles KS', '11.015'], ['h.p.l. granite worktop', '21.007'], ['Granite worktop floor', '21.007'],
@@ -317,7 +334,10 @@ describe('sample material names (#13669, #13691)', () => {
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
     const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=30 mm', '11.015'],
       ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'], ['Granitplatte 2 m', '11.015'],
-      ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Granitplatte geschliffen u. geflammt', '11.015'], ['Plan-de-travail en granit', '21.007'], ["Dalle en granit à l'extérieur", '11.015'], ['Granitplatte 2 m x 3 m', '11.015'], ['Granite slab poliert', '11.017'], ['Granitplatte geschnitten', '11.016'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012']];
+      ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Plan-de-travail en granit', '21.007'], ["Dalle en granit à l'extérieur", '11.015'], ['Granitplatte 2 m x 3 m', '11.015'], ['Granite slab poliert', '11.017'], ['Granitplatte geschnitten', '11.016'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012'],
+      // Opus and Astra on a28d8566f1: wrappers, a dimension before a symbol or fire class, `ep` before a number, a rough MDF.
+      ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=30 mm', '11.015'],
+      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });
 });

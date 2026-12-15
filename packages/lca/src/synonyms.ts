@@ -127,8 +127,8 @@ export const QUALIFIERS = new Set([
 const MASONRY_FORMS = new Set([
   'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry',
   'mauerwerk', 'stein', 'steine', 'planstein', 'kalksandstein', 'kalksandsteine', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie',
-  // Sand-lime makers (`Xella Kalksandstein`) (Astra on 03964789a0)
-  'xella', 'silka', 'calsitherm',
+  // Xella's sand-lime brand (`Silka Kalksandstein`) (Astra on 03964789a0); not Xella or Calsitherm, who also make insulation boards.
+  'silka',
 ]);
 const SLAB_FORMS = new Set([
   'stone', 'stones', 'stein', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'paver', 'pavers', 'cladding', 'flooring', 'platte', 'platten',

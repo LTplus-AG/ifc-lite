@@ -105,7 +105,9 @@ export function undecided(
 ): boolean {
   // A Revit metric family prefix in any part (`Doors:M_Single-Flush`); oak veneer is a veneer (`Eiche furniert`) (Astra and Opus on 03964789a0).
   const read = normalized(materialName).replace(GLUED_DIMENSION, '$1 $2 x ').replace(/(?<=^|:)(\s*)M_(?=\p{L})/gu, '$1')
-    .replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert');
+    .replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert')
+    // French `plaqué` is veneered, not the `plaque` (slab) folding makes of it: an MDF form, no stone slab.
+    .replace(/(?<!\p{L})plaqu[éÉ]e?s?(?!\p{L})/giu, 'veneered');
   const parts = clauses(read);
   const name = parts.join(' ; ');
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
@@ -154,8 +156,8 @@ export function undecided(
   const isForm = (w: string) => forms.some((f) => f.has(w));
   if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w) || isForm(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  // `St` is Stück after a number (`10 St`), else maybe steel (`St 37-2`) (Astra on 03964789a0).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(/(\d\s*)st(?![\p{L}\d])/giu, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  // `St` is Stück after a number (`10 St`), else steel (`St 37-2`, `19 St 37`) (Astra on 03964789a0).
+  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(/(\d\s*)st(?![\p{L}\d])(?!\.?\s*\d)/giu, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

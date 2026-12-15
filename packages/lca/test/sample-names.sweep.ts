@@ -82,7 +82,8 @@ const REALISTIC = [
     .flatMap((w) => [`MDF Platte ${w}`, `Panneau MDF ${w}`, `Sand lime brick ${w}`, `Granitplatte ${w}`]),
   // Astra and Opus on 03964789a0: steel grades, makers, a family prefix or treatment in its own part, more treatments and uses.
   'Stairs:St 37-2:Granitplatte 30 mm', 'MDF Platte 19 mm:Schicht St 37-2 2 mm', 'MDF Platte 10 St', 'Kalksandstein St 37', 'EGGER MDF™ Platte 19 mm',
-    'Kronospan MDF Platte 19 mm', 'SWISS KRONO MDF Platte 19 mm', 'Xella Kalksandstein 175', 'Silka Kalksandstein', 'Doors:M_Single-Flush:MDF board 19 mm',
+    'Kronospan MDF Platte 19 mm', 'SWISS KRONO MDF Platte 19 mm', 'Xella Kalksandstein 175', 'Silka Kalksandstein', 'Calsitherm calcium silicate 50 mm', 'Xella calcium silicate', 'MDF Platte 19 St 37-2', 'Plaqué granit',
+  'Dalle granit plaquée', 'Panneau MDF plaqué', 'Doors:M_Single-Flush:MDF board 19 mm',
     'EG:Türen:T-01 MDF 40 mm:lackiert', 'Granite slab:lackiert', 'MDF Platte:Eiche', 'Panneau MDF sans formol', 'Granite slab MR', 'Sand lime brick MR',
   ...['laccato', 'verniciato', 'impiallacciato', 'peint', 'plaqué', 'mélaminé', 'skirting', 'Wandverkleidung', 'Wandbekleidung', 'Türblatt', 'Fronten', 'MR',
     'E1', 'CARB2', 'durchgefärbt', 'Eiche furniert'].flatMap((w) => [`MDF ${w}`, `Pannello MDF ${w} 19 mm`, `MDF Platte 19 mm:${w}`, `Granitplatte ${w}`]),
@@ -145,11 +146,9 @@ const STONE_FINISH = ['rau', 'sandblasted', 'gestrahlt', 'textured', 'strukturie
 const STONE_FINISHED = new RegExp(`(?<!\\p{L})(?:${STONE_FINISH.join('|')})(?!\\p{L})`, 'iu');
 const KNOWN_FOR: Record<string, readonly string[]> = {
   '02.002': ['sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', 'kalksand\\p{L}*', 'bricks?', 'brickwork', 'blocks?', 'blockwork',
-    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', 'xella', 'silka', 'calsitherm', ...STONE_FINISH],
+    'masonry(?:work)?', 'stones?', 'units?', 'mauerwerk', 'steine?', 'planstein', 'blocs?', 'briques?', 'maçonnerie', 'silka', ...STONE_FINISH],
   '11.015': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?',
-    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?',
-    // Folded, `plaqué` (veneered) is `plaque`, the slab.
-    'plaquée?'],
+    'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?', 'plaques?', 'carrelage', 'revêtement', 'pavés?', 'steine?'],
   '21.007': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'worktops?', 'countertops?', 'arbeitsplatten?',
     'kitchen', 'küche', 'cuisine'],
   '11.016': ['(?:granit|naturstein)\\p{L}*', 'granite', 'stones?', 'pierre', 'slabs?', 'tiles?', 'platten?', 'fliesen?', 'dalles?', 'plaques?',
@@ -159,7 +158,7 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding', 'lastr[ae]', 'pannell[oi]', 'lackiert', 'painted', 'primed', 'furniert', 'veneered', '(?:melamin)?beschichtet',
     'grundiert', 'feuchtebeständig', 'hydrofuge', 'ignifuge', 'laquée?', 'paneel', 'verkleidung', 'holzwerkstoff', 'sockelleiste', 'laccato', 'verniciato',
-    'impiallacciato', 'peinte?', 'plaques?', 'plaquée?', 'mélaminée?', 'skirting', 'wand[bv]e[rk]{0,2}kleidung', 'türblatt', 'fronten', 'carb2?', 'durchgefärbt', 'mr', 'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite',
+    'impiallacciato', 'peinte?', 'plaques?', 'plaquée?', 'mélaminée?', 'skirting', 'wand(?:ver|be)kleidung', 'türblatt', 'fronten', 'carb2?', 'durchgefärbt', 'mr', 'egger', 'kronospan', 'swiss', 'krono', 'pfleiderer', 'finsa', 'sonae', 'arauco', 'fibraplac', 'valchromat', 'medite',
     ...STONE_FINISH],
 };
 const SHORT = /^(?:mm|cm|dm|[µμ]m|kg|kn|mk|ae|ca|nr|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
@@ -195,7 +194,7 @@ const KNOWN_RE = new Map<string, RegExp>();
 const knownFor = (now: string) => KNOWN_RE.get(now) ?? KNOWN_RE.set(now, new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu')).get(now)!;
 /** A type mark (`T-01`) or wall type (`IW 175`), not a code before a number (`PU 20`, `GK 12.5`), typed here apart from the matcher. */
 const TYPE_MARK = /(?<![\p{L}\d.])(?:\p{Lu}-\d+|(?:IW|AW|TW)[- ]?\d+)(?![\p{L}\d])/gu;
-const wrapper = (part: string, known: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) : known.test(w) || CATEGORY.test(w)));
+const wrapper = (part: string, known: RegExp) => ID_LEVEL.test(part.trim()) || part.split(/[^\p{L}]+/u).filter((w) => w.length > 1).every((w) => (w.length === 2 ? SHORT.test(w) || known.test(w) : known.test(w) || CATEGORY.test(w)));
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (text: string, now: string, known: RegExp) => {
@@ -233,7 +232,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (BINDER.test(affirmed)) return false;
   // A `:` part without the key must be a wrapper (`Casework:MDF board:123456`): an id, a level, categories and known words only.
   // `St` is Stück only after a number; oak veneer is a veneer.
-  const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\d\s*)st(?!\p{L})/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
+  const parts = affirmed.replace(TYPE_MARK, ' ').replace(/(\d\s*)st(?![\p{L}\d])(?!\.?\s*\d)/giu, '$1').replace(/(?<!\p{L})(?:eiche\s+furniert|furniert\s+eiche)(?!\p{L})/giu, 'furniert').split(':'), keyed = parts.filter((p) => KEYED.test(p));
   const known = knownFor(now);
   if (parts.some((p) => !KEYED.test(p) && !wrapper(p, known))) return false;
   // A decisive pick stands only beside known words, whatever an unknown one is.

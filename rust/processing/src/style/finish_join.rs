@@ -238,13 +238,14 @@ impl<'c> ModelFinishes<'c> {
         let mut geometry_styles = FxHashMap::default();
         // The resolver keeps no state between items beyond these maps, so
         // slices in file order resolve what one call over all of them would.
-        let slices = if finishes.is_empty() { &[][..] } else { styled_items };
-        for slice in slices.chunks(1024) {
-            if stop() {
-                return None;
-            }
+        if !finishes.is_empty() {
             let (mut orphans, mut deferred) = (FxHashMap::default(), Vec::new());
-            crate::prepass::resolve_styled_items_into(slice, &mut decoder, false, &mut orphans, &mut geometry_styles, &mut deferred);
+            for slice in styled_items.chunks(1024) {
+                if stop() {
+                    return None;
+                }
+                crate::prepass::resolve_styled_items_into(slice, &mut decoder, false, &mut orphans, &mut geometry_styles, &mut deferred);
+            }
         }
         (!stop()).then_some(Self { decoder, geometry_styles, finishes, sources: StyleSources::default() })
     }

@@ -43,7 +43,7 @@ describe('sample material names (#13669, #13691)', () => {
   it('lets a unit key decide only when no other word names another material', async () => {
     // A second material, or a qualifier KBOB has as a product (`white`, `Platte`).
     // A word the entry only contains counts too (`sand` and `Kalk` in Kalksandstein).
-    const undecided = ['Sandlime blocks Platte', 'Sand lime brick weiss', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
+    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
     expect(await assigned(undecided)).toEqual(all(undecided, null));
     // A word that names the entry itself (`Stein`) leaves it decided.
     const decided = ['Sandlime blocks Stein', 'Sand lime brick wall'];
@@ -100,7 +100,11 @@ describe('sample material names (#13669, #13691)', () => {
     // A qualifier that names nothing keeps the masonry; one that names the entry itself, too.
     const masonry = ['Sand lime grey masonry', 'Sand lime 115 mm masonry', 'Sand lime load bearing masonry', 'Sand lime blocks masonry', 'Kalksandstein mörtelfrei', 'Kalksandstein mörtelfreies Mauerwerk',
       // Beside the stem, a word counts as another material only as strongly as a synonym (`Wand`, `weiss`, `fine`).
-      'Sand lime weiss masonry', 'Sand lime Wand masonry', 'Sand lime fine masonry', 'Sand lime Dach masonry'];
+      'Sand lime weiss masonry', 'Sand lime Wand masonry', 'Sand lime fine masonry', 'Sand lime Dach masonry',
+      // After the key too, whatever compound the qualifier appears in (Opus on f3d4c3b564).
+      'Sand lime brick weiss', 'Sand lime masonry Wand', 'Sand lime masonry weiss', 'Sand lime masonry massiv', 'Sand lime masonry intérieur',
+      // A treated unit is the unit: a participle is no binder.
+      'Kalksandstein beschichtet', 'Kalksandstein gespachtelt', 'Kalksandstein hydrofugé'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
   });
 
@@ -132,11 +136,11 @@ describe('sample material names (#13669, #13691)', () => {
     const lookWords = [
       'dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitation', 'faux', 'effet', 'aspect', 'façon', 'laminate', 'Schichtstoff', 'HPL', 'résine', 'vinyl', 'ceramic', 'céramique', 'cérame', 'keramik', 'steinzeug',
       'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamine', 'komposit', 'composite', 'quarz', 'quartz', 'engineered',
-      'mineralwerkstoff', 'acryl',
+      'mineralwerkstoff', 'acryl', 'simulated', 'Nachbildung', 'solid surface', 'sintered', 'agglomerated', 'Corian', 'Dekton', 'Silestone',
     ];
     const treatments = [
       'mastic', 'sealing', 'Fliesenkleber', 'Dichtmasse', 'Dichtstoff', 'grouting', 'joint', 'waterproofing',
-      'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofuge', 'imperméabilisant', 'Silikonfuge', 'Fugenfüller', 'Grundierung', 'Beschichtung', 'Abdichtung', 'Anstrich', 'Spachtelmasse', 'primaire', 'étanchéité',
+      'impregnation', 'Imprägnierung', 'primer', 'coating', 'hydrofugeant', 'imperméabilisant', 'Dichtmittel', 'Impregnator', 'water repellent', 'Caulk', 'Adhésif', 'Silikonfuge', 'Fugenfüller', 'Grundierung', 'Beschichtung', 'Abdichtung', 'Anstrich', 'Spachtelmasse', 'primaire', 'étanchéité',
     ];
     const names = [...[...lookWords, ...treatments].map((w) => `Granite tiles ${w}`), 'Dalle pierre naturelle décor', 'Natursteinplatte ohne Fase Dekor', 'Granitplatte keine Kante Optik', 'MDF colle UF colle pour bois', 'Kalksandstein Freimörtel'];
     expect(await assigned(names)).toEqual(all(names, null));
@@ -150,14 +154,20 @@ describe('sample material names (#13669, #13691)', () => {
     for (const w of lookWords) expect(lexicalName!(`Granit Platte ${w}`), w).toBe(`Platte ${w}`);
     const binders = [
       'mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing',
-      'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofuge', 'impermeabilisant',
-      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugen', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
+      'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'hydrofugeant', 'impermeabilisant', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif',
+      'klebemoertel', 'fliesenkleber', 'fugenversiegelung', 'dichtmasse', 'dichtstoff', 'impraegnierung', 'silikon', 'silikonfuge', 'fugenmasse', 'fugenfueller', 'dichtmittel', 'impraegniermittel', 'grundiermittel', 'spachtelung', 'primaire', 'etancheite', 'grundierung', 'beschichtung', 'abdichtung', 'anstrich', 'spachtelmasse',
     ];
     expect(binders.filter((w) => !isBinder!(w))).toEqual([]);
-    expect(['mortarboard', 'rendering', 'moertelfrei', 'fugenlose'].filter((w) => isBinder!(w))).toEqual([]);
+    const notBinders = ['mortarboard', 'rendering', 'moertelfrei', 'fugenlose', 'beschichtet', 'melaminbeschichtet', 'grundiert', 'impraegniert', 'gespachtelt', 'hydrofuge', 'dehnfuge', 'kreuzfuge', 'fugenbild', 'refuge'];
+    expect(notBinders.filter((w) => isBinder!(w))).toEqual([]);
+    // `hpl` only whole, not inside `Dachplatte`; any dash joins `natural stone` (Astra on f3d4c3b564).
+    expect(['Natursteinplatte als Dachplatte', 'Ceramic natural\u2011stone tiles'].map((n) => lexicalName!(n))).toEqual(['Natursteinplatte als Dachplatte', 'Ceramic tiles']);
     // A second material that scores as a compound does is another material too.
-    const competing = ['Sand lime masonry Kunstharz', 'Sand lime masonry Steinzeug', 'Sand lime brick Kunstharz', 'Sand lime brick Porenbeton'];
+    const competing = ['Sand lime masonry Kunstharz', 'Sand lime masonry Steinzeug', 'Sand lime brick Kunstharz', 'Sand lime brick Porenbeton', 'Granite tiles Ziegel', 'MDF Porenbeton'];
     expect(await assigned(competing)).toEqual(all(competing, null));
+    // Also for a caller stricter than the default score (Astra on f3d4c3b564).
+    const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, [...competing, 'Sand lime brick']));
+    expect(strict).toEqual({ ...all(competing, null), 'Sand lime brick': '02.002' });
   });
 
   it('never vetoes another matcher\'s pick (Astra and Opus on 92d046a3af)', async () => {
@@ -181,4 +191,14 @@ describe('sample material names (#13669, #13691)', () => {
     // The fix moves names at all: the sand-lime units, the binders and the wood MDF phrases.
     for (const code of ['02.002', '07.012', null]) expect(moved.some((n) => now.get(n) === code), String(code)).toBe(true);
   }, 60_000);
+
+  it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {
+    const wrong: [string, string][] = [
+      ['Granite tiles without resin, ceramic', '11.015'], ['Granite tiles sealant', '11.015'], ['Granite tiles', '21.007'],
+      ['Granite worktop', '11.015'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
+    ];
+    expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
+    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002']];
+    expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
+  });
 });

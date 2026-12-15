@@ -13,7 +13,7 @@ import { cleanMaterialName, qualifiedAlike, withoutImitatedStone } from './clean
 import type { MatchCandidate } from './match.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_STEMS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, PHRASE_FAMILY } from './synonyms.js';
+import { BINDER_STEMS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, OTHER_MATERIALS, PHRASE_FAMILY } from './synonyms.js';
 import { tokens } from './words.js';
 
 /** A binder word or a compound it heads (`klebemoertel`, `moertelbett`), not `mortarboard`, `rendering` or `moertelfrei`. */
@@ -35,7 +35,6 @@ export function undecided(
   materialName: string,
   e: { material: LcaMaterial; nameTokens: readonly string[] },
   named: (word: string) => MatchCandidate | undefined,
-  minScore: number,
 ): boolean {
   const name = cleanMaterialName(materialName);
   // A stone-look product, ranked without its stone, is left to the user: its other words pick too much (`Platte` as OSB).
@@ -58,8 +57,9 @@ export function undecided(
   const ofFamily = (w: string) => families.length > 0 && expandSynonyms(w).concepts.some((c) => isFamilyKey(c.key, families));
   // Nor is the head of the entry's own compound (`Platte` of Faserplatte, `Stein` of Kalksandstein), but `sand` there is.
   const other = rest.filter((w) => !ofFamily(w) && !e.nameTokens.some((t) => headedBy(t, w)));
+  // `named` already holds a synonym's confidence; minScore does not apply, so a strict caller keeps the veto.
   return other.some((w) => {
     const n = named(w);
-    return n !== undefined && n.score >= minScore && n.code !== e.material.code;
+    return (n !== undefined && n.code !== e.material.code) || OTHER_MATERIALS.some((m) => within(w, m));
   });
 }

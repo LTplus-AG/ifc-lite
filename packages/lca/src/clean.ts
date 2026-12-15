@@ -4,7 +4,7 @@
 
 /** Cleanup of authored material names: case and accent folding, authoring-tool noise, `:` wrappers. */
 
-import { ABBREVIATIONS, IMITATIONS, STONE_WORDS } from './synonyms.js';
+import { ABBREVIATIONS, IMITATION_WORDS, IMITATIONS, STONE_WORDS } from './synonyms.js';
 
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 function fold(text: string): string {
@@ -168,7 +168,8 @@ const NEGATED_WORD = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS}|sans)\s+\
 export function withoutImitatedStone(cleaned: string): string {
   // Only the word right after the keyword: `ohne Fase Dekor` is still a look.
   const flat = folded(cleaned).replace(NEGATED_WORD, ' ');
-  return IMITATIONS.some((i) => flat.includes(i)) ? cleaned.replace(STONE_WORDS, ' ').trim() : cleaned;
+  const look = IMITATIONS.some((i) => flat.includes(i)) || IMITATION_WORDS.some((w) => new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(flat));
+  return look ? cleaned.replace(STONE_WORDS, ' ').replace(/\s+/g, ' ').trim() : cleaned;
 }
 
 /** The name as the lexical matcher reads it: cleaned, a stone look without its stone. */

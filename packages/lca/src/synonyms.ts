@@ -60,13 +60,24 @@ export const DECISIVE_KEYS = new Set(
   [SAND_LIME_UNITS, SAND_LIME_MASONRY, STONE_SLABS, STONE_WORKTOPS].flatMap((keys) => Object.keys(keys)).concat('mdf'),
 );
 /** A stone's name, wherever it stands, alone or heading a compound (`Granit`, `natural-stone`, `Granitplatte`, `Natursteinplatte`). */
-export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[\s_-]+stone|pierre[\s_-]+naturelle)(?!\p{L})/giu;
+export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[^\p{L}\p{N}]+stone|pierre[^\p{L}\p{N}]+naturelle)(?!\p{L})/giu;
 /** Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`). */
-export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'hpl', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl'];
+export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone'];
+/** Look words too short to find inside a compound (`Dachplatte`), so only whole. */
+export const IMITATION_WORDS = ['hpl'];
 /** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'primaire', 'etancheite'];
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
 /** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`), not one without it (`moertelfrei`). */
-export const BINDER_STEMS = ['moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'impraegn', 'silikon', 'fuge', 'grundier', 'beschicht', 'abdicht', 'anstrich', 'spachtel'];
+export const BINDER_STEMS = [
+  'moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'dichtmittel', 'silikon', 'fugenmasse', 'fugenfuell', 'anstrich',
+  // Nouns only: a treated unit (`beschichtet`, `grundiert`, `gespachtelt`) is still the unit.
+  'impraegnierung', 'impraegniermittel', 'grundierung', 'grundiermittel', 'beschichtung', 'abdichtung', 'spachtelmasse', 'spachtelung',
+];
+/**
+ * Folded materials that score only as a compound part, too weakly to read as
+ * another entry on their own, but are one beside a unit (`Sand lime brick Porenbeton`).
+ */
+export const OTHER_MATERIALS = ['kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'porenbeton', 'gasbeton', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen'];
 
 /**
  * The German word a foreign key's material family shares, excluded with the

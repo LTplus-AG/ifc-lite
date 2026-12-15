@@ -56,29 +56,33 @@ export async function assignedAll(match: typeof matchMaterials, dataset: LcaData
 const SAND_LIME = /\b(?:sand[ -]?lime|calcium silicate|silico-calcaire)\b/i;
 const UNIT_FORM = /\b(?:brick|block|stone|stein|masonry|mauerwerk|maçonnerie|brique|bloc)(?:s|e|work)?(?!\p{L})/iu;
 const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu;
-const STONE_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag|worktop|countertop|arbeitsplatte|plan de travail)(?!\p{L})/iu;
+const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
+const WORKTOP_FORM = /(?<!\p{L})(?:worktops?|countertops?|(?:granit)?arbeitsplatten?|plans? de travail)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
-const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|faux|laminat|schichtstoff|hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl/i;
+const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl(?!\p{L})|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid surface|sinter|agglom[eé]r|corian|dekton|silestone/iu;
 const MDF = /\bmdf\b/i;
-const BINDER = /(?:mortars?|renders?|adhesives?|plasters?|glue|grout|seal(?:er|ant)|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|hydrofuge|imperméabilisant|imprägn\p{L}*|\p{L}*silikon\p{L}*|\p{L}*fugen?|primaire|[eé]tanch[eé]it[eé]|\p{L}*(?:grundier|beschicht|abdicht|anstrich|spachtel)\p{L}*)(?:\s|$)/iu;
+const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|dichtmittel|grundierung|grundiermittel|beschichtung|abdichtung|anstrich|spachtelmasse|spachtelung|impr(?:ä|ae)gnierung|impr(?:ä|ae)gniermittel)\p{L}*)(?:\s|$)/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
-/** A look word right after a negation keyword, as the matcher reads it. */
-const NEGATED_LOOK = new RegExp(String.raw`(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+(?:${IMITATION.source})`, 'iu');
+/** A negation keyword and the word after it, as the matcher reads a look or a binder. */
+const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
 
 /**
  * Whether a name may assign `now` where main assigned `main`: Kalksandstein
- * for a sand-lime unit, a natural stone slab or worktop for a granite or
- * natural stone slab, tile or worktop, and MDF for an MDF name. Those names
- * may also drop to unassigned, and so may a masonry unit beside a binder.
- * A stone-look name, unless the look is negated, may only drop to
- * unassigned. Nothing else moves.
+ * for a sand-lime unit, a natural stone slab for a granite or natural stone
+ * slab or tile, the worktop for a worktop, and MDF for an MDF name. Those
+ * names may also drop to unassigned, and so may a masonry unit beside a
+ * binder. A stone-look name or one with a binder (each unless negated, and
+ * KBOB's own `colle UF` aside) may only drop to unassigned. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
   const sandLime = SAND_LIME.test(name), stone = STONE.test(name), mdf = MDF.test(name);
   if (now === null) return sandLime || stone || mdf;
+  const affirmed = name.replace(NEGATED_WORD, ' ');
+  if (BINDER.test(affirmed) && !/colle\s+uf/i.test(name)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
-  if (stone && IMITATION.test(name) && !NEGATED_LOOK.test(name)) return false;
-  if (now === '11.015' || now === '21.007') return stone && STONE_FORM.test(name);
+  if (stone && IMITATION.test(affirmed)) return false;
+  if (now === '11.015') return stone && SLAB_FORM.test(name);
+  if (now === '21.007') return stone && WORKTOP_FORM.test(name);
   return now === '07.012' && mdf;
 }

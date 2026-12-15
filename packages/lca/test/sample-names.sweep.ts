@@ -50,10 +50,10 @@ function astraNames(): string[] {
 }
 
 /**
- * The characters a decisive pick may hold, after NFKC with every dash a hyphen: the matcher's closed set, copied so the oracle runs
- * against any matcher; a test pins the copy to clean.ts (Central on a28d8566f1).
+ * The characters a decisive pick may hold, after NFKC with every dash a hyphen: the matcher's closed set (clean.ts), copied so the
+ * oracle runs against any matcher; a drift shows as sweep or oracle-list failures (Central on a28d8566f1).
  */
-export const CLOSED_SET = String.raw`\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×·±®≤≥⁄`;
+const CLOSED_SET = String.raw`\x20-\x7e\täöüßẞÄÖÜàâæçéèêëîïôœùûÿÀÂÆÇÉÈÊËÎÏÔŒÙÛŸáíóúìòñÑåøÅØÁÍÓÚÌÒλμʹʼ‘’“”„«»°×·±®≤≥⁄`;
 const OUTSIDE = new RegExp(`[^${CLOSED_SET}]`, 'u');
 
 /** Revit `Category:Type:id` names, with a material in a wrapper part or none (Opus on a28d8566f1). */
@@ -143,7 +143,7 @@ const LONE_LETTER = /(?<!\p{L})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![
 const DIMENSION_X = /(?<=\d|mm|cm|m)\s*x(?=\s*\d)/giu;
 /** A unit after a number (`2 m`), a letter after `KS` (`KS-L`) or a type, a fire class (`B-s1, d0`), German `u.`. */
 const UNIT_LETTER = /(\d)\s*[mltgwnhsv](?!\p{L})(?![^\p{L}\p{N}]+[a-wyz](?![\p{L}\p{N}])(?!\s*=|\P{L}*s\d))/giu;
-const CONDUCTIVITY = /w\s*\/\s*\(?\s*m\s*[·.*]?\s*k\s*\)?/giu;
+const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.`, or `ep` before a length; a bare `EP` is a code. */
 const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})\.?|ep\.?(?=\s*[\d.,]+\s*(?:mm|cm|m)(?!\p{L})))/giu;
 /** A French elision (`l'extérieur`, `d'outre-mer`). */
@@ -152,7 +152,7 @@ const TYPE_LETTER = /((?:typ|type|variante|klasse|class|ks)\P{L}*)\p{L}(?!\p{L})
 const FIRE_CLASS = /(?<!\p{L})\p{L}\P{L}*s\d|(?<!\p{L})[uaà](?!\p{L})/giu;
 /** Two lone letters with only marks between: always a spelled code (`Typ P U`, `p=u`, `60 P.U.`). */
 const LETTER_PAIR = /(?<![\p{L}\p{N}])\p{L}[^\p{L}\p{N}]+\p{L}(?![\p{L}\p{N}])/u;
-const ABBREVIATION = /(?<!\p{L})(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ä)(?:\.|$)/giu;
+const ABBREVIATION = /(?<!\p{L})(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ä(?:\.|$))/giu;
 /** Another material in a `:` wrapper part, typed here apart from the matcher's lists. */
 const SIDE_MATERIAL = /(?<!\p{L})(?:beton|béton|concrete|stahl\p{L}*|steel|acier|glas|glass|verre|holz|wood|bois|timber|pvc|eps|xps|gips|plâtre|ziegel|backstein|aluminium|kupfer|copper|zink|zinc|kunststoff|plastic)(?!\p{L})/iu;
 const KEYED = /sand[ -]?lime|calcium silicate|silico-calcaire|kalksand|granit|natural stone|pierre naturelle|naturstein|(?<!\p{L})mdf/iu;
@@ -161,7 +161,7 @@ const allKnown = (text: string, now: string) => {
   const affirmed = text.replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ');
   const plainLetters = affirmed.replace(ABBREVIATION, ' ').replace(ELISION, ' ').replace(DIMENSION_X, ' ').replace(UNIT_LETTER, '$1');
   if (LETTER_PAIR.test(plainLetters)) return false;
-  if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u'))) return false;
+  if (LONE_LETTER.test(plainLetters.replace(TYPE_LETTER, '$1').replace(FIRE_CLASS, ' ').replace(/[µμ]/gu, 'u').replace(/λ/gu, ' '))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
   return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
 };

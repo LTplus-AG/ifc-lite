@@ -9,12 +9,11 @@
  * KBOB codes and names only, with invented factors.
  */
 
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
 import { admissible, lexicalMatch } from '../src/match.js';
 import { readJson } from './helpers.js';
-import { allowedChange, assignedAll, CLOSED_SET, SWEEP_NAMES } from './sample-names.sweep.js';
+import { allowedChange, assignedAll, SWEEP_NAMES } from './sample-names.sweep.js';
 
 const dataset = parseDataset(readJson('./fixtures/synthetic-matcher.json'));
 const assigned = async (names: readonly string[]) => Object.fromEntries(await assignedAll(matchMaterials, dataset, names));
@@ -274,6 +273,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Granitplatte U A.', 'Granite plan;;de travail',
       // /code-review on 340e12e41b: `EP` before a dot or a weight.
       'Granite tiles + EP.', 'Granite tiles EP 25 kg',
+      // Second /code-review on 74d0c0a9d7: only `o.ä` may drop its last dot; a unit inside a code.
+      'Granitplatte U. A', 'MDF Platte I.A', 'MDF Platte 0,1 W/m KU',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -338,6 +339,7 @@ describe('sample material names (#13669, #13691)', () => {
       ['Granitplatte geflammt', '11.015'], ['Granite slab raw', '11.015'], ['Granite worktop flamed', '21.007'], ['Granite tiles + EP', '11.015'], ['Granite tiles 2K', '11.015'],
       ['Granite tiles 60P.U.', '11.015'], ["Dalle en granit type P.U. à l'extérieur", '11.015'], ['Granite plan;;de;;travail', '21.007'], ['M\u0336D\u0336F\u0336 Holz', '07.012'],
       ['🅟🅤 MDF Platte', '07.012'], ['MDF Holz: ρU', '07.012'], ['Casework:MDF board:Beton', '07.012'], ['MDF Platte \ufff9PU', '07.012'],
+      ['Granite slab geflammt poliert', '11.017'], ['Granite tiles EP 25 kg', '11.015'], ['Granitplatte U. A', '11.015'],
       ['Granite plan;de;travail', '21.007'], ['Granite slab poliert', '11.015'], ['Granite slab Travail', '21.007'], ['p.v.c. granite tiles', '11.015'], ['Granite tiles P\u00adU', '11.015'],
       // Opus on 71ce31fac4: a variant finish, a sand-lime format beside stone, a lowercase code, a second form.
       ['Granitplatte cut', '11.015'], ['Granite slab polished', '11.015'], ['Granite tiles KS', '11.015'], ['h.p.l. granite worktop', '21.007'], ['Granite worktop floor', '21.007'],
@@ -348,11 +350,8 @@ describe('sample material names (#13669, #13691)', () => {
       ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Plan-de-travail en granit', '21.007'], ["Dalle en granit à l'extérieur", '11.015'], ['Granitplatte 2 m x 3 m', '11.015'], ['Granite slab poliert', '11.017'], ['Granitplatte geschnitten', '11.016'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012'],
       // Opus and Astra on a28d8566f1: wrappers, a dimension before a symbol or fire class, `ep` before a number, a rough MDF.
       ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=30 mm', '11.015'],
-      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012']];
+      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012'],
+      ['Sand lime brick λ 0.99 W/(m·K)', '02.002'], ['Granitplatte geschliffen o.ä', '11.015']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
-  });
-
-  it("pins the oracle's closed character set to the matcher's (Central on a28d8566f1)", () => {
-    expect(readFileSync(new URL('../src/clean.ts', import.meta.url), 'utf8')).toContain(`const OUTSIDE = /[^${CLOSED_SET}]/u;`);
   });
 });

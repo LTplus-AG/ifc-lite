@@ -8763,6 +8763,14 @@ the following restrictions:
 
 3. This notice may not be removed or altered from any source distribution.
 
+=== foldhash 0.2.0 ===
+Licence declaration: Zlib
+Source: registry+https://github.com/rust-lang/crates.io-index
+Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
+
+--- LICENSE (sha256 b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744) ---
+Full text reproduced above under this SHA-256.
+
 === futures-channel 0.3.34 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
@@ -15958,6 +15966,22 @@ Full text reproduced above under this SHA-256.
 --- https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
+=== wasm-encoder 0.264.0 ===
+Licence declaration: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Source: registry+https://github.com/rust-lang/crates.io-index
+Scope: pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
+Licence election: MIT
+Attribution: wasm-encoder 0.264.0, licensed under MIT by maintainer default from Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+
+--- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
+Full text reproduced above under this SHA-256.
+
+--- LICENSE-Apache-2.0_WITH_LLVM-exception (sha256 268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5) ---
+Full text reproduced above under this SHA-256.
+
+--- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
+Full text reproduced above under this SHA-256.
+
 === wasm-metadata 0.244.0 ===
 Licence declaration: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
@@ -16227,6 +16251,22 @@ Full text reproduced above under this SHA-256.
 Full text reproduced above under this SHA-256.
 
 --- https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
+Full text reproduced above under this SHA-256.
+
+=== wasmparser 0.264.0 ===
+Licence declaration: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Source: registry+https://github.com/rust-lang/crates.io-index
+Scope: pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
+Licence election: MIT
+Attribution: wasmparser 0.264.0, licensed under MIT by maintainer default from Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+
+--- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
+Full text reproduced above under this SHA-256.
+
+--- LICENSE-Apache-2.0_WITH_LLVM-exception (sha256 268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5) ---
+Full text reproduced above under this SHA-256.
+
+--- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
 === web-sys 0.3.107 ===

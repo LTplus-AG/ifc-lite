@@ -4,7 +4,7 @@
 
 //! Section parser and bulk-op scanner for WebAssembly fuel instrumentation.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 use wasmparser::{Operator, Parser, Payload, RefType};
 
 pub struct ParsedSections<'a> {
@@ -74,7 +74,7 @@ pub fn parse_module(bytes: &[u8]) -> Result<ParsedSections<'_>, String> {
                 }
                 parsed.order.push(SectionEntry::Raw {
                     id: wasm_encoder::SectionId::Import as u8,
-                    data: &bytes[range],
+                    data: section_bytes(bytes, range)?,
                 });
             }
             Payload::FunctionSection(reader) => {
@@ -91,7 +91,7 @@ pub fn parse_module(bytes: &[u8]) -> Result<ParsedSections<'_>, String> {
                 }
                 parsed.order.push(SectionEntry::Raw {
                     id: wasm_encoder::SectionId::Table as u8,
-                    data: &bytes[range],
+                    data: section_bytes(bytes, range)?,
                 });
             }
             Payload::MemorySection(reader) => {
@@ -118,13 +118,21 @@ pub fn parse_module(bytes: &[u8]) -> Result<ParsedSections<'_>, String> {
                 if let Some((id, range)) = other.as_section() {
                     parsed.order.push(SectionEntry::Raw {
                         id,
-                        data: &bytes[range],
+                        data: section_bytes(bytes, range)?,
                     });
                 }
             }
         }
     }
     Ok(parsed)
+}
+
+fn section_bytes(bytes: &[u8], range: Range<u64>) -> Result<&[u8], String> {
+    let start = usize::try_from(range.start).map_err(|_| "section offset exceeds address space")?;
+    let end = usize::try_from(range.end).map_err(|_| "section offset exceeds address space")?;
+    bytes
+        .get(start..end)
+        .ok_or_else(|| "section range lies outside the module".to_string())
 }
 
 pub fn scan_bulk_ops(parsed: &ParsedSections<'_>) -> Result<BulkSummary, String> {
